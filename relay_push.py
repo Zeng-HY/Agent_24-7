@@ -129,6 +129,26 @@ def language_of(value):
     return 'en' if str(value or '').lower().startswith('en') else 'zh-Hans'
 
 
+def _parse_protocol(value, default=1):
+    """Client protocol version from a register body or push event; missing or invalid values fall back to default."""
+    if value is None or value == '':
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number >= 1 else default
+
+
+def _clean_meta(value, limit):
+    """Normalize optional assistant metadata (name/color/icon) from a computer event."""
+    if isinstance(value, dict):
+        value = value.get('path') or value.get('key') or ''
+    if not isinstance(value, str):
+        return ''
+    return value.strip()[:limit]
+
+
 def english(value):
     return language_of(value) == 'en'
 
@@ -291,6 +311,75 @@ class Push:
         self.pump_lock = None       # made in start(), on the service's loop
         self.task = None
         self.woken = None           # made in start(), on the service's own loop (Python 3.9 ties it at creation)
+        self._ensure_tables()
+
+    def _ensure_tables(self):
+        """Additive tables for client protocol and assistant metadata. Existing tables keep their exact columns so
+        rolling back to an earlier relay_push.py never breaks INSERT INTO push_phones VALUES (...)."""
+        if self.store is None:
+            return
+        with self.store.connect() as db:
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS push_phone_protocol(
+                    token TEXT PRIMARY KEY,
+                    protocol INTEGER NOT NULL DEFAULT 1
+                );
+                CREATE TABLE IF NOT EXISTS push_agent_meta(
+                    app TEXT PRIMARY KEY,
+                    name TEXT,
+                    color TEXT,
+                    icon TEXT
+                );
+            ''')
+
+    def protocol_of(self, phone):
+        """Protocol version reported by this phone (1 for older apps that do not send it)."""
+        if isinstance(phone, dict) and 'protocol' in phone and phone['protocol'] is not None:
+            return _parse_protocol(phone['protocol'], 1)
+        token = phone.get('token', '') if isinstance(phone, dict) else str(phone or '')
+        if not token:
+            return 1
+        with self.store.connect() as db:
+            row = db.execute('SELECT protocol FROM push_phone_protocol WHERE token=?', (token,)).fetchone()
+        return _parse_protocol(row['protocol'], 1) if row else 1
+
+    def remember_meta(self, app, payload, db=None):
+        """Store optional assistant display metadata from an event or snapshot item."""
+        if not app or not isinstance(payload, dict):
+            return
+        name = _clean_meta(payload.get('app_name'), 60)
+        color = _clean_meta(payload.get('app_color'), 32)
+        icon = _clean_meta(payload.get('app_icon'), 120)
+        if not (name or color or icon):
+            return
+        sql = ('INSERT INTO push_agent_meta(app,name,color,icon) VALUES (?,?,?,?) '
+               'ON CONFLICT(app) DO UPDATE SET '
+               'name=CASE WHEN excluded.name!="" THEN excluded.name ELSE push_agent_meta.name END,'
+               'color=CASE WHEN excluded.color!="" THEN excluded.color ELSE push_agent_meta.color END,'
+               'icon=CASE WHEN excluded.icon!="" THEN excluded.icon ELSE push_agent_meta.icon END')
+        if db is not None:
+            db.execute(sql, (app, name, color, icon))
+            return
+        with self.store.connect() as conn:
+            conn.execute(sql, (app, name, color, icon))
+
+    def agent_meta(self, app, payload=None):
+        """Merged assistant metadata (stored + current event payload), containing only non-empty fields."""
+        result = {}
+        if app:
+            with self.store.connect() as db:
+                row = db.execute('SELECT name,color,icon FROM push_agent_meta WHERE app=?', (app,)).fetchone()
+            if row:
+                for col, key in (('name', 'app_name'), ('color', 'app_color'), ('icon', 'app_icon')):
+                    val = _clean_meta(row[col], 120)
+                    if val:
+                        result[key] = val
+        if isinstance(payload, dict):
+            for key, limit in (('app_name', 60), ('app_color', 32), ('app_icon', 120)):
+                val = _clean_meta(payload.get(key), limit)
+                if val:
+                    result[key] = val
+        return result
 
     @property
     def available(self):
@@ -314,8 +403,11 @@ class Push:
             self.wake()
             return {'ok': True}
         if action == 'unregister':
+            phone_token = data.get('token', '').strip().lower()
             with self.store.connect() as db:
-                db.execute('DELETE FROM push_phones WHERE owner=? AND token=?', (owner, data.get('token', '').strip().lower()))
+                removed = db.execute('DELETE FROM push_phones WHERE owner=? AND token=?', (owner, phone_token)).rowcount
+                if removed:
+                    db.execute('DELETE FROM push_phone_protocol WHERE token=?', (phone_token,))
             return {'ok': True}
         if action == 'test':
             return await self.test(owner, data.get('token', '').strip().lower())
@@ -334,6 +426,7 @@ class Push:
         platform, environment = data.get('platform', 'ios'), data.get('environment', 'production')
         label, version = data.get('label', '').strip()[:40] or 'iPhone', data.get('version', '').strip()[:20]
         language = language_of(data.get('language'))
+        protocol = _parse_protocol(data.get('protocol'), 1)
         if not TOKEN.fullmatch(token):
             raise ValueError('推送令牌无效')
         if platform not in PLATFORMS:
@@ -347,12 +440,15 @@ class Push:
             if row:  # the same phone again, or signed in to another account now: it follows the sign-in
                 db.execute('UPDATE push_phones SET owner=?,platform=?,environment=?,label=?,version=?,refreshed=?,'
                            'language=? WHERE id=?', (owner, platform, environment, label, version, now, language, row['id']))
-                return
-            stale = db.execute('SELECT id FROM push_phones WHERE owner=? ORDER BY refreshed DESC LIMIT -1 OFFSET ?',
-                               (owner, PHONES - 1)).fetchall()
-            db.executemany('DELETE FROM push_phones WHERE id=?', [(r['id'],) for r in stale])
-            db.execute('INSERT INTO push_phones VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                       (secrets.token_hex(16), owner, platform, environment, token, label, version, now, now, '', language))
+            else:
+                stale = db.execute('SELECT id,token FROM push_phones WHERE owner=? ORDER BY refreshed DESC LIMIT -1 OFFSET ?',
+                                   (owner, PHONES - 1)).fetchall()
+                db.executemany('DELETE FROM push_phones WHERE id=?', [(r['id'],) for r in stale])
+                db.executemany('DELETE FROM push_phone_protocol WHERE token=?', [(r['token'],) for r in stale])
+                db.execute('INSERT INTO push_phones VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                           (secrets.token_hex(16), owner, platform, environment, token, label, version, now, now, '', language))
+            db.execute('INSERT INTO push_phone_protocol(token,protocol) VALUES (?,?) '
+                       'ON CONFLICT(token) DO UPDATE SET protocol=excluded.protocol', (token, protocol))
 
     async def test(self, owner, token):
         with self.store.connect() as db:
@@ -1450,6 +1546,7 @@ class Push:
         with self.store.connect() as db:
             if gone:
                 db.execute('DELETE FROM push_phones WHERE id=?', (phone['id'],))
+                db.execute('DELETE FROM push_phone_protocol WHERE token=?', (phone['token'],))
             else:
                 result = time.strftime('%m-%d %H:%M', time.localtime(self.clock())) + (' ok' if status == 200 else f' {status} {reason}'.rstrip())
                 db.execute('UPDATE push_phones SET result=? WHERE id=?', (result, phone['id']))

@@ -1249,5 +1249,60 @@ class IslandTests(RelayTests):
         self.assertEqual(waits, [5])
 
 
+class ProtocolAndMetaTableTests(unittest.IsolatedAsyncioTestCase):
+    """Additive tables (push_phone_protocol, push_agent_meta) and phone protocol registration without changing
+    existing table columns."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Identity(Path(self.tmp.name) / 'state.sqlite3')
+        self.hub = type('Hub', (), {'connections': {}})()
+        self.sender = FakeSender()
+        self.push = relay_push.Push(self.store, self.hub, sender=self.sender, clock=lambda: 1_800_000_000.0)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_additive_tables_created_and_existing_tables_keep_exact_columns(self):
+        with self.store.connect() as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertIn('push_phone_protocol', tables)
+            self.assertIn('push_agent_meta', tables)
+            phone_cols = [r[1] for r in db.execute('PRAGMA table_info(push_phones)')]
+            act_cols = [r[1] for r in db.execute('PRAGMA table_info(push_activities)')]
+            conv_cols = [r[1] for r in db.execute('PRAGMA table_info(push_conversations)')]
+        self.assertEqual(len(phone_cols), 11)
+        self.assertEqual(phone_cols, ['id', 'owner', 'platform', 'environment', 'token', 'label', 'version',
+                                      'created', 'refreshed', 'result', 'language'])
+        self.assertNotIn('protocol', phone_cols)
+        self.assertNotIn('app_name', act_cols)
+        self.assertNotIn('app_name', conv_cols)
+
+    def test_register_records_protocol_defaults_to_one_and_updates_on_reregister(self):
+        self.push.register('owner-1', {'token': PHONE})
+        self.assertEqual(self.push.protocol_of({'token': PHONE}), 1)
+        self.push.register('owner-1', {'token': PHONE, 'protocol': '2'})
+        self.assertEqual(self.push.protocol_of({'token': PHONE}), 2)
+        self.push.register('owner-1', {'token': OTHER, 'protocol': 2})
+        self.assertEqual(self.push.protocol_of({'token': OTHER}), 2)
+        # Missing row in push_phone_protocol (e.g. phone registered by old code) defaults to 1.
+        with self.store.connect() as db:
+            db.execute('DELETE FROM push_phone_protocol WHERE token=?', (OTHER,))
+        self.assertEqual(self.push.protocol_of({'token': OTHER}), 1)
+
+    def test_remember_meta_and_agent_meta_preserve_non_empty_fields(self):
+        self.assertEqual(self.push.agent_meta('testing'), {})
+        self.push.remember_meta('testing', {'app_name': '测试助手', 'app_color': '#7C3AED', 'app_icon': 'generic'})
+        self.assertEqual(self.push.agent_meta('testing'),
+                         {'app_name': '测试助手', 'app_color': '#7C3AED', 'app_icon': 'generic'})
+        # A later event with only app_name keeps stored color/icon intact.
+        self.push.remember_meta('testing', {'app_name': '测试助手2'})
+        self.assertEqual(self.push.agent_meta('testing'),
+                         {'app_name': '测试助手2', 'app_color': '#7C3AED', 'app_icon': 'generic'})
+        # An event with no metadata writes nothing for legacy apps.
+        self.push.remember_meta('claude', {'kind': 'done', 'app': 'claude'})
+        self.assertEqual(self.push.agent_meta('claude'), {})
+
+
 if __name__ == '__main__':
     unittest.main()
