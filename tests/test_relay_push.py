@@ -313,8 +313,9 @@ class WithAppleTests(RelayTests):
         self.assertNotIn('sound', self.sender.sent[1]['payload']['aps'])
         self.assertEqual(self.sender.sent[1]['payload']['aps']['interruption-level'], 'passive')
         await self.events[0].put({**event, 'id': 'e3', 'kind': 'done'})  # the same again within a minute: held back
-        await self.events[0].put({**event, 'id': 'e4', 'app': 'mail'})   # not an app the relay knows
-        await asyncio.sleep(.3)
+        await self.events[0].put({**event, 'id': 'e4', 'app': 'Bad App!'})  # not a valid app id
+        self.assertTrue(await self.until(lambda: self.service.push.since.get(self.devices[0]) == 'e4'))
+        await asyncio.sleep(.2)
         self.assertEqual(len(self.sender.sent), 2)
         self.assertEqual(self.service.push.since[self.devices[0]], 'e4')
 
@@ -1042,7 +1043,7 @@ class IslandTests(RelayTests):
     async def test_what_is_not_an_island_is_turned_away(self):
         cases = [(self.registration(device=self.devices[1]), '这台电脑不属于这个账号'),
                  (self.registration(token='not-hex'), '岛的推送令牌无效'),
-                 (self.registration(app='mail'), '岛的内容无效'),
+                 (self.registration(app='BadApp'), '岛的内容无效'),
                  (self.registration(environment='staging'), '推送环境无效'),
                  (self.registration(op='dance'), '不认识的操作')]
         for data, words in cases:

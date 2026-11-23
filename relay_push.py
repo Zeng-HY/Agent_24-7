@@ -42,7 +42,8 @@ TOPIC = 'com.pocketagentdesk.teleply'
 ISLAND_TOPIC = TOPIC + '.push-type.liveactivity'
 HOSTS = {'production': 'api.push.apple.com', 'development': 'api.sandbox.push.apple.com'}
 PLATFORMS = ('ios',)        # an Android channel (Huawei, FCM) would add its own name and sender here
-APPS = {'codex': 'Codex', 'claude': 'Claude', 'deepseek': 'DeepSeek'}
+LEGACY_APPS = {'codex': 'Codex', 'claude': 'Claude', 'deepseek': 'DeepSeek'}
+APP_ID = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
 LANGS = ('zh-Hans', 'en')
 WORDS = {'done': '有个对话好了', 'failed': '有个对话出错停了', 'waiting': '有个对话在等你处理'}
 ISLAND_STATES = ('working', 'waiting', 'done', 'failed', 'offline', 'limited')
@@ -200,11 +201,48 @@ def alert_text(raw, language='zh-Hans'):
     return raw
 
 
-def notice_title(title, app, label):
+def valid_app(app):
+    """Whether app matches the assistant id format (^[a-z][a-z0-9_-]{0,31}$)."""
+    return isinstance(app, str) and bool(APP_ID.fullmatch(app))
+
+
+def app_name(app, payload=None):
+    """Display name for an assistant: event/stored app_name, then legacy fallback, then the id itself."""
+    name = ''
+    if payload is not None:
+        if isinstance(payload, dict):
+            raw = payload.get('app_name')
+        elif hasattr(payload, 'keys'):
+            raw = payload['app_name'] if 'app_name' in payload.keys() else None
+        else:
+            raw = None
+        if isinstance(raw, str):
+            name = raw.strip()
+    return name or LEGACY_APPS.get(app) or (app if isinstance(app, str) else '')
+
+
+def app_label(app, label, payload=None):
+    """'Assistant · Computer', or just Computer when app is empty (e.g. a computer-wide island)."""
+    name = app_name(app, payload)
+    return f'{name} · {label}' if name else label
+
+
+def teleply_payload(device, app, chat, meta=None):
+    """Notification 'teleply' payload: keeps d/a/c unchanged and adds optional n/k/m only when non-empty."""
+    data = {'d': device, 'a': app, 'c': chat}
+    if isinstance(meta, dict):
+        for source_key, wire_key, limit in (('app_name', 'n', 60), ('app_color', 'k', 32), ('app_icon', 'm', 120)):
+            value = _clean_meta(meta.get(source_key), limit)
+            if value:
+                data[wire_key] = value
+    return data
+
+
+def notice_title(title, app, label, payload=None):
     """A notice's first line: the conversation's title, or the fallback when the computer has none (user 10-28)."""
     title = (title or '').strip()
     if title in ('', '（无标题）'):
-        return f'{APPS.get(app, "")} · {label}'
+        return app_label(app, label, payload)
     return title
 
 
@@ -485,7 +523,7 @@ class Push:
         if not re.fullmatch(r'[0-9a-f]{32}', device):
             raise ValueError('电脑标识无效')
         computer_island = not app and not chat  # 0.6.3: the island of a whole computer
-        if not computer_island and (app not in APPS or not isinstance(chat, str) or not 0 < len(chat) <= 200):
+        if not computer_island and (not valid_app(app) or not isinstance(chat, str) or not 0 < len(chat) <= 200):
             raise ValueError('岛的内容无效')
         if environment not in HOSTS:
             raise ValueError('推送环境无效')
@@ -571,10 +609,11 @@ class Push:
             raise ValueError('先在这部手机上开一个岛，再点这个。')
         now = int(self.clock())
         lang = language_of(row['language'] if 'language' in row.keys() else 'zh-Hans')
+        meta = self.agent_meta(row['app']) if row['app'] else None
         payload = {'aps': {'timestamp': now, 'event': 'update',
                            'content-state': island_state('done', now, row['turn'] or now, ended=now),
                            'relevance-score': 10,
-                           'alert': {'title': f'{APPS[row["app"]]} · {row["label"]}',
+                           'alert': {'title': app_label(row['app'], row['label'], meta),
                                      'body': 'Done' if english(lang) else '好了', 'sound': 'default'}}}
         status, reason = await self.send_island(dict(row), payload)
         if status == 200:
@@ -751,7 +790,7 @@ class Push:
         if kind == 'snapshot':  # 0.6.4: what a restarted relay missed
             await self.snapshot(device, event)
             return
-        if kind not in (*WORDS, 'running', 'step') or app not in APPS or not isinstance(chat, str) or not 0 < len(chat) <= 200:
+        if kind not in (*WORDS, 'running', 'step') or not valid_app(app) or not isinstance(chat, str) or not 0 < len(chat) <= 200:
             return
         now = self.clock()
         self.last_event[device] = now  # an event just came from this computer: its stream is alive
@@ -768,9 +807,15 @@ class Push:
                 legacy = db.execute('SELECT a.*, d.label FROM push_activities a JOIN devices d ON d.id=a.device '
                                     'WHERE a.device=? AND a.app=? AND a.chat=? ORDER BY a.refreshed DESC LIMIT 1',
                                     (device, app, chat)).fetchone()
-            phones = [dict(r) for r in db.execute('SELECT * FROM push_phones WHERE owner=?', (computer['owner'],))] if computer else []
+            phones = [dict(r) for r in db.execute(
+                'SELECT p.*, COALESCE(pp.protocol, 1) AS protocol FROM push_phones p '
+                'LEFT JOIN push_phone_protocol pp ON pp.token=p.token WHERE p.owner=?',
+                (computer['owner'],))] if computer else []
         if not fresh or not computer:
             return
+        self.remember_meta(app, event)
+        meta = self.agent_meta(app, event)
+        min_protocol = _parse_protocol(event.get('min_protocol'), default=1 if app in LEGACY_APPS else 2)
         owner, conv = computer['owner'], (device, app, chat)
         aged = self._aged(event, now)  # read back after a break: only the island changes, no banner or sound
         quiet = bool(event.get('quiet')) or aged  # the phone has this conversation open: no banner, but the island still changes
@@ -799,7 +844,7 @@ class Push:
             if kind in ('done', 'failed') and not aged:
                 # The record goes in at once (user 10-28): the island can stay up for the computer's other work.
                 await self.notice(owner, device, app, chat, kind, computer['label'], phones, now, turn, title,
-                                  loud=False, force=True, ended=ended)
+                                  loud=False, force=True, ended=ended, min_protocol=min_protocol, meta=meta)
             if kind == 'running':
                 self.starts[conv] = {'since': since, 'title': title}
             loud = self.may_pop(owner, conv, kind, now) and not quiet
@@ -811,7 +856,7 @@ class Push:
                     return
                 loud2 = self.may_ring(owner, now)
                 went, why = await self.notice(owner, device, app, chat, kind, computer['label'], phones, now, turn,
-                                              title, loud2, ended=ended)
+                                              title, loud2, ended=ended, min_protocol=min_protocol, meta=meta)
                 if went and loud2:
                     self.rang[owner] = now
                 self.decided(kind, app, chat, ('通知响' if loud2 else '通知静默') if went else '不发',
@@ -823,7 +868,7 @@ class Push:
                                                   priority=10 if state_change else 5, force=state_change,
                                                   working=agg['working'], waiting=agg['waiting'], peers=agg['peers'],
                                                   step=agg.get('step'), ended=agg.get('ended'), more=agg.get('more'),
-                                                  alert_title=notice_title(title, app, computer['label']),
+                                                  alert_title=notice_title(title, app, computer['label'], meta),
                                                   alert_body=notice_body(kind, turn, now, ended),
                                                   fallback=fallback_notice if not quiet else None)
                 took = status in ('sent', 'queued', 'same') or took
@@ -833,7 +878,7 @@ class Push:
             if not took and kind != 'running' and not quiet:  # every island's token is dead: the notice is the only word
                 loud = self.may_ring(owner, now)
                 went, why = await self.notice(owner, device, app, chat, kind, computer['label'], phones, now, turn,
-                                              title, loud, ended=ended)
+                                              title, loud, ended=ended, min_protocol=min_protocol, meta=meta)
                 if went and loud:
                     self.rang[owner] = now
                 self.decided(kind, app, chat, ('通知响' if loud else '通知静默') if went else '不发',
@@ -881,7 +926,7 @@ class Push:
             return
         loud = self.may_ring(owner, now)
         went, why = await self.notice(owner, device, app, chat, kind, computer['label'], phones, now, turn, title, loud,
-                                      ended=ended)
+                                      ended=ended, min_protocol=min_protocol, meta=meta)
         if went and loud:
             self.rang[owner] = now
         self.decided(kind, app, chat, ('通知响' if loud else '通知静默') if went else '不发', fallback + why,
@@ -986,8 +1031,9 @@ class Push:
                     continue
                 app, chat = item.get('app'), item.get('chat')
                 state = item.get('state')
-                if app not in APPS or not isinstance(chat, str) or not 0 < len(chat) <= 200 or state not in ('working', 'waiting'):
+                if not valid_app(app) or not isinstance(chat, str) or not 0 < len(chat) <= 200 or state not in ('working', 'waiting'):
                     continue
+                self.remember_meta(app, item, db=db)
                 started = self._moment(item.get('started'), item.get('since') or now)
                 since = started if state == 'working' else int(now)
                 step = str(item.get('step') or '')
@@ -1128,13 +1174,16 @@ class Push:
                  source or '不知道')
 
     async def notice(self, owner, device, app, chat, kind, label, phones, now, turn=0, title='', loud=True, force=False,
-                     ended=0):
+                     ended=0, min_protocol=1, meta=None):
         """A normal notification on the lock screen: the conversation's title over 模型 · 电脑 over the state (user
         10-28), one stack per computer and one row per conversation. Only for a conversation without a working island,
         and never while the phone shows it. [force] is the computer island's record, which skips the per-chat hold.
         Says whether it went, and why it did not or why it was silent."""
         if not phones:
             return False, '这个账号没有登记的手机'
+        eligible = [phone for phone in phones if self.protocol_of(phone) >= min_protocol]
+        if not eligible:
+            return False, '登记的手机协议版本太低，不推这个助手'
         if not force and now - self.sent.get((device, app, chat, kind), -PER_CHAT) < PER_CHAT:
             return False, '同一对话同一种事一分钟内已经发过'
         hour = [t for t in self.hours.get(owner, []) if now - t < 3600]
@@ -1145,18 +1194,22 @@ class Push:
             self.hours[owner] = hour + [now]
         self.sent = {k: t for k, t in self.sent.items() if now - t < PER_CHAT}
         self.sent[(device, app, chat, kind)] = now
-        fallback = f'{APPS[app]} · {label}'
+        meta = self.agent_meta(app, meta)
+        fallback = app_label(app, label, meta)
         collapse = notice_collapse(device, app, chat)
+        teleply = teleply_payload(device, app, chat, meta)
         for phone in phones:
+            if self.protocol_of(phone) < min_protocol:
+                continue
             lang = language_of(phone.get('language'))
-            aps = {'alert': {'title': notice_title(title, app, label), 'subtitle': fallback,
+            aps = {'alert': {'title': notice_title(title, app, label, meta), 'subtitle': fallback,
                              'body': notice_body(kind, turn, now, ended, lang)},
                    'thread-id': notice_thread(device), 'category': NOTICE_CATEGORY}
             if loud:
                 aps['sound'] = 'default'
             else:
                 aps['interruption-level'] = 'passive'
-            payload = {'aps': aps, 'teleply': {'d': device, 'a': app, 'c': chat}}
+            payload = {'aps': aps, 'teleply': dict(teleply)}
             await self.send(phone, payload, collapse, now + KEEP[kind], priority=10 if loud else 5)
         return True, '第一件，响一次' if loud else f'{RING_GAP} 秒内刚响过，静默进通知中心'
 
@@ -1199,7 +1252,8 @@ class Push:
                                step=step, ended=ended or None, more=more)
         alert_payload = None
         if alert:
-            alert_payload = {'title': alert_title or f'{APPS[row["app"]]} · {row["label"]}',
+            meta = self.agent_meta(row['app']) if row.get('app') else None
+            alert_payload = {'title': alert_title or app_label(row['app'], row['label'], meta),
                              'body': alert_body or {'waiting': '有个对话在等你处理', 'done': '有个对话好了',
                                                     'failed': '有个对话出错停了'}.get(state, '有个对话好了'),
                              'sound': 'default'}
@@ -1314,6 +1368,7 @@ class Push:
         content = island_state(agg['state'], agg['since'], agg['turn'], peers=agg['peers'],
                                working=agg['working'], waiting=agg['waiting'], step=agg.get('step'),
                                ended=agg.get('ended') or None, more=agg.get('more'))
+        meta = self.agent_meta(app)
         sent = False
         for start in starts:
             lang = language_of(start.get('language'))
@@ -1322,7 +1377,7 @@ class Push:
                                               'computer': computer['label'], 'title': ''},
                                'content-state': content,
                                # Apple wants an alert to start an island from afar; it carries no sound (user 10-28).
-                               'alert': {'title': notice_title(title, app, computer['label']),
+                               'alert': {'title': notice_title(title, app, computer['label'], meta),
                                          'body': 'Work started' if english(lang) else '开始干活了'},
                                'input-push-token': 1}}
             status, reason = await self.send_live(start['environment'], start['token'], payload, priority=10)
@@ -1499,7 +1554,10 @@ class Push:
             if row['app']:  # a 0.6.2 phone's island for one conversation: its record is left now
                 if await self.end_island(row, int(now)):
                     with self.store.connect() as db:
-                        phones = [dict(r) for r in db.execute('SELECT * FROM push_phones WHERE owner=?', (row['owner'],))]
+                        phones = [dict(r) for r in db.execute(
+                            'SELECT p.*, COALESCE(pp.protocol, 1) AS protocol FROM push_phones p '
+                            'LEFT JOIN push_phone_protocol pp ON pp.token=p.token WHERE p.owner=?',
+                            (row['owner'],))]
                     recorded = await self.record_notice(row, phones, int(now))
                     with self.store.connect() as db:
                         db.execute('DELETE FROM push_activities WHERE id=?', (row['id'],))
@@ -1516,16 +1574,24 @@ class Push:
         if not phones:
             return False
         app, chat, label = row['app'], row['chat'], row['label']
-        fallback = f'{APPS[app]} · {label}'
+        min_protocol = 1 if app in LEGACY_APPS else 2
+        eligible = [phone for phone in phones if self.protocol_of(phone) >= min_protocol]
+        if not eligible:
+            return False
+        meta = self.agent_meta(app)
+        fallback = app_label(app, label, meta)
         collapse = notice_collapse(row['device'], app, chat)
+        teleply = teleply_payload(row['device'], app, chat, meta)
         for phone in phones:
+            if self.protocol_of(phone) < min_protocol:
+                continue
             lang = language_of(phone.get('language'))
-            aps = {'alert': {'title': notice_title(row.get('title', ''), app, label), 'subtitle': fallback,
+            aps = {'alert': {'title': notice_title(row.get('title', ''), app, label, meta), 'subtitle': fallback,
                              'body': notice_body(row['state'], row['turn'], row['since'] or now, row['since'] or now,
                                                  lang)},
                    'thread-id': notice_thread(row['device']), 'category': NOTICE_CATEGORY,
                    'interruption-level': 'passive'}
-            payload = {'aps': aps, 'teleply': {'d': row['device'], 'a': app, 'c': chat}}
+            payload = {'aps': aps, 'teleply': dict(teleply)}
             await self.send(phone, payload, collapse, now + KEEP.get(row['state'], 86400), priority=5)
         return True
 
