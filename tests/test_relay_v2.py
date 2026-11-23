@@ -111,6 +111,8 @@ class V2Tests(unittest.IsolatedAsyncioTestCase):
                     try:await stream.write(b'data: after-revoke\n\n');await stream.write_eof()
                     except (ConnectionError,RuntimeError):pass
                     return stream
+                if req.path=='/api/echo-headers':
+                    return web.json_response({k.lower():v for k,v in req.headers.items()})
                 if req.method=='POST':
                     data=await req.read();return web.json_response({'size':len(data),'hash':hashlib.sha256(data).hexdigest()})
                 if req.path=='/': return web.Response(text='<html><head></head><body><img src="/image"></body></html>',content_type='text/html')
@@ -243,6 +245,62 @@ class V2Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('/d/'+row['id']+'/image',await r.text())
         finally:
             await asyncio.to_thread(gateway.shutdown);gateway.server_close();thread.join()
+
+    async def test_teleply_protocol_and_client_headers_forwarded_over_wss_and_legacy_proxy(self):
+        # 1. WSS tunnel path (TunnelHub.proxy -> Agent.stream -> local backend)
+        with_headers={**self.headers(),'X-Teleply-Protocol':'2','X-Teleply-Client':'ios/0.10.0',
+                      'X-Unlisted-Header':'drop-me','X-Forwarded-For':'1.2.3.4'}
+        async with self.client.get(self.origin+'/d/'+self.devices[0]+'/api/echo-headers',headers=with_headers) as r:
+            self.assertEqual(r.status,200)
+            self.assertEqual(r.headers.get('X-Agent-Remote-Transport'),'wss')
+            seen=await r.json()
+        self.assertEqual(seen.get('x-teleply-protocol'),'2')
+        self.assertEqual(seen.get('x-teleply-client'),'ios/0.10.0')
+        self.assertNotIn('x-unlisted-header',seen)
+        self.assertNotIn('x-forwarded-for',seen)
+        self.assertEqual(seen.get('cookie'),'lbr=local-0')
+
+        plain_headers={**self.headers(),'X-Unlisted-Header':'drop-me'}
+        async with self.client.get(self.origin+'/d/'+self.devices[0]+'/api/echo-headers',headers=plain_headers) as r:
+            self.assertEqual(r.status,200)
+            seen_plain=await r.json()
+        self.assertNotIn('x-teleply-protocol',seen_plain)
+        self.assertNotIn('x-teleply-client',seen_plain)
+        self.assertNotIn('x-unlisted-header',seen_plain)
+
+        # 2. Legacy proxy path (Service.legacy_proxy -> legacy upstream gateway)
+        row=self.store.bind(self.store.grant('bind',self.store.owner(self.tokens[0])),'LegacyHeaders','alice')
+        async def legacy_upstream(req):
+            if req.headers.get('Authorization')!='Bearer '+row['gateway_secret']:
+                return web.Response(status=401)
+            return web.json_response({k.lower():v for k,v in req.headers.items()})
+        upstream_app=web.Application()
+        upstream_app.router.add_route('*','/{path:.*}',legacy_upstream)
+        upstream_port=await self.start(upstream_app)
+        with self.store.connect() as db:
+            db.execute('UPDATE devices SET port=? WHERE id=?',(upstream_port,row['id']))
+
+        legacy_with={**self.headers(),'X-Teleply-Protocol':'2','X-Teleply-Client':'android/0.10.0',
+                     'X-Unlisted-Header':'drop-me','X-Forwarded-For':'5.6.7.8'}
+        async with self.client.get(self.origin+'/d/'+row['id']+'/api/echo-headers',headers=legacy_with) as r:
+            self.assertEqual(r.status,200)
+            self.assertEqual(r.headers.get('X-Agent-Remote-Transport'),'legacy')
+            seen_legacy=await r.json()
+        self.assertEqual(seen_legacy.get('x-teleply-protocol'),'2')
+        self.assertEqual(seen_legacy.get('x-teleply-client'),'android/0.10.0')
+        self.assertNotIn('x-unlisted-header',seen_legacy)
+        self.assertNotIn('x-forwarded-for',seen_legacy)
+        self.assertNotIn('cookie',seen_legacy)
+
+        legacy_plain={**self.headers(),'X-Unlisted-Header':'drop-me'}
+        async with self.client.get(self.origin+'/d/'+row['id']+'/api/echo-headers',headers=legacy_plain) as r:
+            self.assertEqual(r.status,200)
+            self.assertEqual(r.headers.get('X-Agent-Remote-Transport'),'legacy')
+            seen_legacy_plain=await r.json()
+        self.assertNotIn('x-teleply-protocol',seen_legacy_plain)
+        self.assertNotIn('x-teleply-client',seen_legacy_plain)
+        self.assertNotIn('x-unlisted-header',seen_legacy_plain)
+        self.assertNotIn('cookie',seen_legacy_plain)
 
     async def test_answers_on_its_other_address_held_to_the_one_each_request_came_in_on(self):
         port=self.origin.rsplit(':',1)[1];other='http://localhost:'+port;signed={'Cookie':COOKIE+'='+self.tokens[0]}
