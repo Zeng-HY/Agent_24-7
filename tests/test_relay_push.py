@@ -3,8 +3,10 @@ phones' registry behind the sign-in, and a computer's event read through its tun
 only. Apple is never asked: a fake sender takes what would go, and httpx's MockTransport answers for Apple."""
 import asyncio
 import base64
+import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -340,6 +342,30 @@ class WithAppleTests(RelayTests):
         await self.service.hub.disconnect(self.devices[0])
         self.service.push.look()
         self.assertNotIn(self.devices[0], self.service.push.watchers)
+
+    async def test_register_protocol_and_filter_over_http_and_tunnel(self):
+        self.assertEqual((await self.post('register', {'token': PHONE}))[0], 200)
+        self.assertEqual((await self.post('register', {'token': OTHER, 'protocol': '2'}))[0], 200)
+        with self.store.connect() as db:
+            rows = dict(db.execute('SELECT token, protocol FROM push_phone_protocol').fetchall())
+        self.assertEqual(rows, {PHONE: 1, OTHER: 2})
+        self.assertTrue(await self.until(lambda: self.asked[0]))
+        await self.events[0].put({
+            'id': 'ev-new-1', 'event': 'message', 'kind': 'done', 'app': 'testing', 'chat': 'c1',
+            'min_protocol': 2, 'app_name': '测试助手', 'app_color': '#7C3AED', 'app_icon': 'generic',
+        })
+        self.assertTrue(await self.until(lambda: self.sender.sent))
+        await asyncio.sleep(.2)
+        self.assertEqual([s['token'] for s in self.sender.sent], [OTHER])
+        self.assertEqual(self.sender.sent[0]['payload']['aps']['alert']['subtitle'], '测试助手 · alice的电脑')
+        self.assertEqual(self.sender.sent[0]['payload']['teleply'], {
+            'd': self.devices[0], 'a': 'testing', 'c': 'c1',
+            'n': '测试助手', 'k': '#7C3AED', 'm': 'generic',
+        })
+        self.assertEqual(await self.post('unregister', {'token': OTHER}), (200, {'ok': True}))
+        with self.store.connect() as db:
+            remaining = dict(db.execute('SELECT token, protocol FROM push_phone_protocol').fetchall())
+        self.assertEqual(remaining, {PHONE: 1})
 
 
 class IslandTests(RelayTests):
@@ -1303,6 +1329,309 @@ class ProtocolAndMetaTableTests(unittest.IsolatedAsyncioTestCase):
         # An event with no metadata writes nothing for legacy apps.
         self.push.remember_meta('claude', {'kind': 'done', 'app': 'claude'})
         self.assertEqual(self.push.agent_meta('claude'), {})
+
+
+class AgentPushTests(unittest.IsolatedAsyncioTestCase):
+    """Step 3: APP_ID validation, min_protocol filtering, optional teleply n/k/m, app_name titles,
+    and rollback compatibility with 9f58f40."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / 'state.sqlite3'
+        self.store = Identity(self.db_path)
+        self.owner = 'owner-test-1'
+        self.device = '11' * 16
+        with self.store.connect() as db:
+            db.execute('INSERT INTO users VALUES (?,?,?)', (self.owner, 'tester', '00' * 16 + ':' + '00' * 64))
+            db.execute('INSERT INTO devices VALUES (?,?,?,?,?,?,?,0)',
+                       (self.device, self.owner, '测试电脑', '', '', None, None))
+        self.hub = type('Hub', (), {'connections': {self.device: object()}})()
+        self.sender = FakeSender()
+        self.now = 1_800_000_000.0
+        self.push = relay_push.Push(self.store, self.hub, sender=self.sender, clock=lambda: self.now)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    async def test_unknown_app_allowed_by_regex_and_invalid_ids_rejected_across_all_three_gates(self):
+        self.push.register(self.owner, {'token': PHONE, 'protocol': '2'})
+        # Valid custom ids: single char, underscores/dashes/digits, 32-char boundary.
+        max_id = 'a' + 'b' * 31
+        for idx, app in enumerate(('testing', 'a', 'helper_1-x', max_id)):
+            await self.push.deliver(self.device, {
+                'id': f'ok-{idx}', 'event': 'message', 'kind': 'done', 'app': app,
+                'chat': f'c-{idx}', 'min_protocol': 2, 'app_name': f'助手{idx}',
+            })
+        self.assertEqual([s['payload']['teleply']['a'] for s in self.sender.sent],
+                         ['testing', 'a', 'helper_1-x', max_id])
+
+        # Invalid ids rejected by deliver(), snapshot(), and activity().
+        self.sender.sent.clear()
+        bad_ids = ['', 'Testing', '1agent', 'bad!id', 'bad id', 'bad/id', 'a' + 'b' * 32, 'abc\n', None, 123]
+        for idx, bad in enumerate(bad_ids):
+            await self.push.deliver(self.device, {
+                'id': f'bad-{idx}', 'event': 'message', 'kind': 'done', 'app': bad, 'chat': 'c-bad', 'min_protocol': 1,
+            })
+            with self.assertRaises(ValueError):
+                self.push.activity(self.owner, {
+                    'op': 'register', 'token': f'{idx + 1:064x}', 'device': self.device,
+                    'app': bad, 'chat': 'c-bad', 'environment': 'production', 'state': 'working',
+                })
+        self.assertEqual(self.sender.sent, [])
+
+        # Chat length (1..200) and snapshot state ('working'/'waiting') limits still enforced.
+        await self.push.deliver(self.device, {
+            'id': 'bad-chat-empty', 'event': 'message', 'kind': 'done', 'app': 'testing', 'chat': '', 'min_protocol': 2,
+        })
+        await self.push.deliver(self.device, {
+            'id': 'bad-chat-long', 'event': 'message', 'kind': 'done', 'app': 'testing', 'chat': 'x' * 201, 'min_protocol': 2,
+        })
+        self.assertEqual(self.sender.sent, [])
+        with self.assertRaises(ValueError):
+            self.push.activity(self.owner, {
+                'op': 'register', 'token': 'aa' * 32, 'device': self.device,
+                'app': 'testing', 'chat': 'x' * 201, 'environment': 'production', 'state': 'working',
+            })
+
+        # Snapshot accepts valid unknown app + stores its metadata, rejects bad id and invalid state.
+        await self.push.deliver(self.device, {
+            'id': 'snap-mixed', 'event': 'message', 'kind': 'snapshot',
+            'items': [
+                {'app': 'antigravity', 'chat': 'ag-1', 'state': 'working', 'started': int(self.now),
+                 'title': '测试快照', 'app_name': 'Antigravity', 'app_color': '#4285F4', 'app_icon': '/api/agents/antigravity/icon.png'},
+                {'app': 'BadId', 'chat': 'x1', 'state': 'working', 'started': int(self.now)},
+                {'app': 'antigravity', 'chat': 'ag-2', 'state': 'done', 'started': int(self.now)},
+                {'app': 'antigravity', 'chat': 'x' * 201, 'state': 'working', 'started': int(self.now)},
+            ],
+        })
+        with self.store.connect() as db:
+            snapped = [(r['app'], r['chat'], r['state']) for r in db.execute(
+                'SELECT app,chat,state FROM push_conversations WHERE app="antigravity" OR app="BadId"')]
+        self.assertEqual(snapped, [('antigravity', 'ag-1', 'working')])
+        self.assertEqual(self.push.agent_meta('antigravity'),
+                         {'app_name': 'Antigravity', 'app_color': '#4285F4', 'app_icon': '/api/agents/antigravity/icon.png'})
+
+        # Valid unknown app accepted by activity() island registration.
+        self.assertEqual(self.push.activity(self.owner, {
+            'op': 'register', 'token': 'cc' * 32, 'device': self.device,
+            'app': 'testing', 'chat': 'c-island', 'environment': 'production', 'state': 'working',
+        }), {'ok': True})
+
+    async def test_min_protocol_filters_old_phones_without_blocking_legacy_apps(self):
+        old_phone = PHONE
+        new_phone = OTHER
+        self.push.register(self.owner, {'token': old_phone})                  # legacy phone: protocol=1
+        self.push.register(self.owner, {'token': new_phone, 'protocol': '2'}) # new phone: protocol=2
+
+        # Legacy three-app event (no min_protocol): both phones get it.
+        await self.push.deliver(self.device, {
+            'id': 'leg-1', 'event': 'message', 'kind': 'done', 'app': 'claude', 'chat': 'c1', 'title': '任务一',
+        })
+        self.assertEqual({s['token'] for s in self.sender.sent}, {old_phone, new_phone})
+        self.sender.sent.clear()
+
+        # New assistant with min_protocol=2: only new phone gets it.
+        self.now += 20
+        await self.push.deliver(self.device, {
+            'id': 'new-1', 'event': 'message', 'kind': 'done', 'app': 'testing', 'chat': 't1',
+            'title': '测试任务', 'min_protocol': 2, 'app_name': '测试助手',
+        })
+        self.assertEqual([s['token'] for s in self.sender.sent], [new_phone])
+        self.sender.sent.clear()
+
+        # New assistant omitting min_protocol still defaults to 2 so old phones stay shielded.
+        self.now += 20
+        await self.push.deliver(self.device, {
+            'id': 'new-2', 'event': 'message', 'kind': 'done', 'app': 'antigravity', 'chat': 'a1',
+        })
+        self.assertEqual([s['token'] for s in self.sender.sent], [new_phone])
+
+    async def test_filtered_event_for_old_only_account_does_not_spend_ring_or_rate_limit(self):
+        self.push.register(self.owner, {'token': PHONE})  # only an old phone (protocol=1)
+        await self.push.deliver(self.device, {
+            'id': 't1', 'event': 'message', 'kind': 'done', 'app': 'testing', 'chat': 'c1', 'min_protocol': 2,
+        })
+        self.assertEqual(self.sender.sent, [])
+        self.assertEqual(self.push.hours.get(self.owner, []), [])
+        self.assertNotIn(self.owner, self.push.rang)
+
+        # Two seconds later a legacy app finishes: it must still ring with sound.
+        self.now += 2
+        await self.push.deliver(self.device, {
+            'id': 'c1', 'event': 'message', 'kind': 'done', 'app': 'codex', 'chat': 'c2',
+        })
+        self.assertEqual(len(self.sender.sent), 1)
+        self.assertEqual(self.sender.sent[0]['payload']['aps'].get('sound'), 'default')
+
+    async def test_teleply_n_k_m_only_present_when_set_and_titles_use_app_name(self):
+        self.push.register(self.owner, {'token': PHONE, 'protocol': '2'})
+
+        # 1. Legacy app without computer-sent metadata -> byte-for-byte identical teleply {d, a, c}.
+        await self.push.deliver(self.device, {
+            'id': 'm1', 'event': 'message', 'kind': 'done', 'app': 'claude', 'chat': 'c1',
+        })
+        first = self.sender.sent[-1]['payload']
+        self.assertEqual(first['teleply'], {'d': self.device, 'a': 'claude', 'c': 'c1'})
+        self.assertEqual(first['aps']['alert']['title'], 'Claude · 测试电脑')
+        self.assertEqual(first['aps']['alert']['subtitle'], 'Claude · 测试电脑')
+
+        # 2. New assistant with full metadata -> n/k/m all present, title/subtitle use app_name.
+        self.now += 20
+        await self.push.deliver(self.device, {
+            'id': 'm2', 'event': 'message', 'kind': 'done', 'app': 'testing', 'chat': 't1',
+            'min_protocol': 2, 'app_name': '测试助手', 'app_color': '#7C3AED', 'app_icon': 'generic',
+        })
+        second = self.sender.sent[-1]['payload']
+        self.assertEqual(second['teleply'], {
+            'd': self.device, 'a': 'testing', 'c': 't1',
+            'n': '测试助手', 'k': '#7C3AED', 'm': 'generic',
+        })
+        self.assertEqual(second['aps']['alert']['title'], '测试助手 · 测试电脑')
+        self.assertEqual(second['aps']['alert']['subtitle'], '测试助手 · 测试电脑')
+
+        # 3. Partial metadata (only app_name) -> only n appears, k and m omitted.
+        self.now += 20
+        await self.push.deliver(self.device, {
+            'id': 'm3', 'event': 'message', 'kind': 'done', 'app': 'helper_partial', 'chat': 'p1',
+            'title': '实际标题', 'min_protocol': 2, 'app_name': '部分助手',
+        })
+        third = self.sender.sent[-1]['payload']
+        self.assertEqual(third['teleply'], {
+            'd': self.device, 'a': 'helper_partial', 'c': 'p1', 'n': '部分助手',
+        })
+        self.assertEqual(third['aps']['alert']['title'], '实际标题')
+        self.assertEqual(third['aps']['alert']['subtitle'], '部分助手 · 测试电脑')
+
+        # 4. Unknown app without any metadata -> fallback title/subtitle uses id, teleply has no n/k/m.
+        self.now += 20
+        await self.push.deliver(self.device, {
+            'id': 'm4', 'event': 'message', 'kind': 'done', 'app': 'helper_bare', 'chat': 'b1',
+            'min_protocol': 2,
+        })
+        fourth = self.sender.sent[-1]['payload']
+        self.assertEqual(fourth['teleply'], {'d': self.device, 'a': 'helper_bare', 'c': 'b1'})
+        self.assertEqual(fourth['aps']['alert']['title'], 'helper_bare · 测试电脑')
+        self.assertEqual(fourth['aps']['alert']['subtitle'], 'helper_bare · 测试电脑')
+
+    async def test_island_test_update_island_and_record_notice_use_app_name_without_key_error(self):
+        self.push.register(self.owner, {'token': PHONE})                    # old phone: protocol=1
+        self.push.register(self.owner, {'token': OTHER, 'protocol': '2'})   # new phone: protocol=2
+        self.push.remember_meta('testing', {'app_name': '测试助手', 'app_color': '#7C3AED', 'app_icon': 'generic'})
+
+        # 1. Computer-wide island (app='') -> island_test must not raise KeyError.
+        self.push.activity(self.owner, {
+            'op': 'register', 'token': '10' * 32, 'device': self.device,
+            'app': '', 'chat': '', 'environment': 'production', 'state': 'working',
+            'since': str(int(self.now)), 'turn': str(int(self.now)),
+        })
+        res = await self.push.island_test(self.owner, {'device': self.device})
+        self.assertTrue(res['ok'])
+        self.assertEqual(self.sender.sent[-1]['payload']['aps']['alert']['title'], '测试电脑')
+
+        # 2. Unknown-app island -> island_test uses stored app_name, no KeyError.
+        self.now += 5
+        self.push.activity(self.owner, {
+            'op': 'register', 'token': '20' * 32, 'device': self.device,
+            'app': 'testing', 'chat': 't-island', 'environment': 'production', 'state': 'working',
+            'since': str(int(self.now)), 'turn': str(int(self.now)),
+        })
+        res2 = await self.push.island_test(self.owner, {'device': self.device})
+        self.assertTrue(res2['ok'])
+        self.assertEqual(self.sender.sent[-1]['payload']['aps']['alert']['title'], '测试助手 · 测试电脑')
+
+        # 3. Legacy per-conversation island finishing for unknown app -> update_island fallback title & record_notice
+        #    use stored metadata, and record_notice filters out the protocol=1 phone.
+        self.sender.sent.clear()
+        with self.store.connect() as db:
+            db.execute('DELETE FROM push_activities WHERE app=""')
+            row = dict(db.execute(
+                'SELECT a.*, d.label FROM push_activities a JOIN devices d ON d.id=a.device '
+                'WHERE a.app="testing" AND a.chat="t-island"').fetchone())
+        await self.push.update_island(row, 'waiting', int(self.now), int(self.now), alert=True, priority=10)
+        self.assertEqual(self.sender.sent[-1]['payload']['aps']['alert']['title'], '测试助手 · 测试电脑')
+
+        self.sender.sent.clear()
+        self.now += relay_push.END_AFTER + 5
+        with self.store.connect() as db:
+            db.execute('UPDATE push_activities SET state="done", since=? WHERE id=?', (int(self.now - relay_push.END_AFTER - 1), row['id']))
+        await self.push.sweep_islands()
+        alerts = [s for s in self.sender.sent if s['push_type'] == 'alert']
+        self.assertEqual([s['token'] for s in alerts], [OTHER])
+        self.assertEqual(alerts[0]['payload']['aps']['alert']['subtitle'], '测试助手 · 测试电脑')
+        self.assertEqual(alerts[0]['payload']['teleply'], {
+            'd': self.device, 'a': 'testing', 'c': 't-island',
+            'n': '测试助手', 'k': '#7C3AED', 'm': 'generic',
+        })
+
+    async def test_rollback_old_9f58f40_relay_push_runs_cleanly_on_new_database(self):
+        """Prove rollback safety: a database created and written by the new relay_push.py still works with the
+        deployed 9f58f40 relay_push.py (register, deliver, activity, island_test), leaving the additive tables intact."""
+        repo = Path(__file__).resolve().parents[1]
+        proc = subprocess.run(['git', '-C', str(repo), 'show', '9f58f40:relay_push.py'],
+                              capture_output=True, text=True, encoding='utf-8')
+        if proc.returncode != 0 or not proc.stdout:
+            self.skipTest('git commit 9f58f40 unavailable in this environment')
+
+        # Step 1: Exercise the NEW relay_push.py so both new tables are populated and normal tables have rows.
+        self.push.register(self.owner, {'token': PHONE})
+        self.push.register(self.owner, {'token': OTHER, 'protocol': '2'})
+        await self.push.deliver(self.device, {
+            'id': 'new-ev-1', 'event': 'message', 'kind': 'done', 'app': 'testing', 'chat': 't1',
+            'min_protocol': 2, 'app_name': '测试助手', 'app_color': '#7C3AED', 'app_icon': 'generic',
+        })
+        await self.push.deliver(self.device, {
+            'id': 'new-ev-2', 'event': 'message', 'kind': 'done', 'app': 'claude', 'chat': 'c1',
+        })
+        self.push.activity(self.owner, {
+            'op': 'register', 'token': '30' * 32, 'device': self.device,
+            'app': 'claude', 'chat': 'c1', 'environment': 'production', 'state': 'working',
+            'since': str(int(self.now)), 'turn': str(int(self.now)),
+        })
+
+        # Confirm push_phones still has 11 columns before rolling back.
+        with self.store.connect() as db:
+            self.assertEqual(len(db.execute('PRAGMA table_info(push_phones)').fetchall()), 11)
+            self.assertEqual(db.execute('SELECT count(*) FROM push_phone_protocol').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT count(*) FROM push_agent_meta').fetchone()[0], 1)
+
+        # Step 2: Load the exact 9f58f40 relay_push.py into the temporary directory and run it against the SAME DB.
+        old_path = Path(self.tmp.name) / 'relay_push_9f58f40.py'
+        old_path.write_text(proc.stdout, encoding='utf-8')
+        spec = importlib.util.spec_from_file_location('relay_push_9f58f40', old_path)
+        old_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old_mod)
+
+        old_sender = FakeSender()
+        old_clock = self.now + 120
+        old_push = old_mod.Push(self.store, self.hub, sender=old_sender, clock=lambda: old_clock)
+
+        # Old register() (11-column INSERT INTO push_phones VALUES) and update existing phone both succeed.
+        third_phone = 'ef' * 32
+        old_push.register(self.owner, {'token': third_phone, 'label': 'OldPhone', 'version': '0.6.6'})
+        old_push.register(self.owner, {'token': PHONE, 'label': 'UpdatedPhone', 'version': '0.6.6'})
+
+        # Old deliver() sends legacy notifications normally and silently ignores unknown apps.
+        await old_push.deliver(self.device, {
+            'id': 'old-ev-1', 'event': 'message', 'kind': 'done', 'app': 'codex', 'chat': 'cx-1', 'title': '回退测试',
+        })
+        self.assertEqual({s['token'] for s in old_sender.sent}, {PHONE, OTHER, third_phone})
+        self.assertEqual(old_sender.sent[0]['payload']['teleply'], {'d': self.device, 'a': 'codex', 'c': 'cx-1'})
+
+        old_sender.sent.clear()
+        await old_push.deliver(self.device, {
+            'id': 'old-ev-2', 'event': 'message', 'kind': 'done', 'app': 'testing', 'chat': 't2',
+        })
+        self.assertEqual(old_sender.sent, [])
+
+        # Old island_test() works on the legacy island row.
+        res = await old_push.island_test(self.owner, {'device': self.device})
+        self.assertTrue(res['ok'])
+        self.assertEqual(old_sender.sent[0]['payload']['aps']['alert']['title'], 'Claude · 测试电脑')
+
+        # Additive tables remain untouched after rollback.
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT protocol FROM push_phone_protocol WHERE token=?', (OTHER,)).fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT name FROM push_agent_meta WHERE app="testing"').fetchone()[0], '测试助手')
 
 
 if __name__ == '__main__':
