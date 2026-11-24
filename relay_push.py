@@ -943,14 +943,8 @@ class Push:
             elif message.type == WSMsgType.PONG:
                 link.last = time.monotonic()
             elif message.type == WSMsgType.TEXT:
-                # 1.3: the phone sends no business messages; a bare ping in words gets the same answer
+                # 1.3: the phone sends no business messages; a word from it only says the connection is alive
                 link.last = time.monotonic()
-                if str(message.data).strip().lower() == 'ping':
-                    try:
-                        async with link.lock:
-                            await link.ws.send_str('pong')
-                    except (ConnectionError, RuntimeError):
-                        return '回 pong 时连接断了'
             elif message.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED):
                 return '手机断开了连接'
             elif message.type == WSMsgType.ERROR:

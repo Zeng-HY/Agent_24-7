@@ -526,6 +526,11 @@ class AndroidTests(RelayTests):
             'id': 'p1', 'event': 'message', 'kind': 'step', 'app': 'claude', 'chat': 'c1', 'step': 'edit'})
         step = await self.next_frame(ws, 'conversation')
         self.assertEqual((step['state'], step['step'], step['chat']), ('working', 'edit', 'c1'))
+        for frame in (running, step):  # every frame carries type, seq and boot (B's parser skips them otherwise)
+            self.assertTrue({'type', 'seq', 'boot'} <= set(frame))
+            self.assertIsInstance(frame['seq'], int)
+            self.assertTrue(frame['boot'])
+            self.assertNotIn(frame['state'], ('running', 'step'))  # the conversation's state, not the event's name
 
     async def test_a_finished_turn_is_a_notice_and_a_quiet_or_replayed_one_is_not(self):
         now = [1_800_000_000.0]
