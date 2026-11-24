@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -470,11 +471,17 @@ class AndroidTests(RelayTests):
         await self.register_android()
         first = await self.connect()
         await self.next_frame(first, 'hello')
-        second = await self.connect()
-        await self.next_frame(second, 'hello')
-        message = await first.receive(timeout=10)
-        self.assertEqual(message.type, WSMsgType.CLOSE)
-        self.assertEqual(first.close_code, 1000)
+        with self.assertLogs('relay.push', 'INFO') as logged:
+            second = await self.connect()
+            await self.next_frame(second, 'hello')
+            message = await first.receive(timeout=10)
+            self.assertEqual(message.type, WSMsgType.CLOSE)
+            self.assertEqual(message.data, 1000)  # the close frame says 1000 (close_code can read 1006 after the TCP race)
+            for _ in range(40):  # the old handler writes its line just after its receive returns
+                if any('同一部手机又连了一条新的' in line for line in logged.output):
+                    break
+                await asyncio.sleep(.05)
+        self.assertTrue(any('同一部手机又连了一条新的' in line for line in logged.output))
 
     async def test_pings_are_answered_by_hand_and_silence_closes_the_connection(self):
         await self.register_android()
@@ -488,7 +495,7 @@ class AndroidTests(RelayTests):
             self.assertEqual((await ws.receive(timeout=5)).type, WSMsgType.PONG)
             closed = await ws.receive(timeout=5)
             self.assertEqual(closed.type, WSMsgType.CLOSE)
-            self.assertEqual(ws.close_code, 1000)
+            self.assertEqual(closed.data, 1000)  # the relay closed it after the silence
 
     async def test_a_since_from_another_boot_only_gets_hello(self):
         await self.register_android()
@@ -581,6 +588,11 @@ class AndroidTests(RelayTests):
         replayed = [await self.next_frame(ws) for _ in range(2)]
         self.assertEqual([(f['type'], f['kind'], f['chat']) for f in replayed],
                          [('notice', 'done', 'c1'), ('notice', 'failed', 'c2')])
+        self.assertEqual([f['loud'] for f in replayed], [False, True])  # one sound for the whole replay, at its end
+        with self.store.connect() as db:
+            phone = dict(db.execute('SELECT * FROM push_phones WHERE token=?',
+                                    (hashlib.sha256(SECRET.encode()).hexdigest(),)).fetchone())
+        self.assertEqual([m['loud'] for _, _, m in self.service.push.android.buffers[phone['id']]], [True, True])
         with self.assertRaises(asyncio.TimeoutError):
             await ws.receive(timeout=.3)
 
@@ -659,7 +671,7 @@ class AndroidTests(RelayTests):
         await self.service.push.sweep_android()
         closed = await ws.receive(timeout=10)
         self.assertEqual(closed.type, WSMsgType.CLOSE)
-        self.assertEqual(ws.close_code, 1000)
+        self.assertEqual(closed.data, 1000)  # the phone's row is gone: its connection is closed
 
 
 class FakeLinkWS:
@@ -680,6 +692,38 @@ class FakeLinkWS:
 
     async def close(self, code=1000, message=b''):
         self.closed = (code, message)
+
+
+class HangingWS:
+    """A phone whose TCP is still open but takes a frame and never finishes sending it."""
+
+    def __init__(self):
+        self.sent = []
+
+    async def send_json(self, message):
+        await asyncio.sleep(3600)
+
+    async def send_str(self, text):
+        await asyncio.sleep(3600)
+
+    async def pong(self, data=b''):
+        await asyncio.sleep(3600)
+
+    async def close(self, code=1000, message=b''):
+        await asyncio.sleep(3600)
+
+
+class FakeTransport:
+    """What abort() is called on; counts it."""
+
+    def __init__(self):
+        self.aborted = False
+
+    def is_closing(self):
+        return self.aborted
+
+    def abort(self):
+        self.aborted = True
 
 
 class AndroidMessageTests(unittest.IsolatedAsyncioTestCase):
@@ -791,6 +835,38 @@ class AndroidMessageTests(unittest.IsolatedAsyncioTestCase):
         kept = self.push.android.buffers[english['id']]
         self.assertEqual([(m['chat'], m['body']) for _, _, m in kept], [('c1', 'Done')])  # away: kept for its reconnect
         self.assertEqual(self.push.android.buffers[self.phone['id']][-1][2]['body'], '好了')
+
+    async def test_a_stuck_android_write_never_holds_the_iphone_notice_or_the_sweep(self):
+        """review 1: a phone that takes a frame and never sends it is cut off, so the computers' events, the iPhone's
+        notices and the sweep's computer messages do not queue behind it."""
+        self.push.register(self.owner, {'token': PHONE})  # an iPhone: its notice must still go out
+        transport = FakeTransport()
+        link = relay_push.AndroidLink(self.phone, HangingWS())
+        link.transport = transport
+        self.push.android.links[self.phone['id']] = link
+        started = time.monotonic()
+        with unittest.mock.patch.object(relay_push, 'ANDROID_WRITE', 0.2):
+            await self.push.deliver(self.device, {'id': 'h1', 'event': 'message', 'kind': 'done',
+                                                  'app': 'claude', 'chat': 'c1'})
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual([s['token'] for s in self.sender.sent], [PHONE])  # the iPhone's notice still went
+        self.assertNotIn(self.phone['id'], self.push.android.links)
+        self.assertTrue(link.closed)
+        self.assertTrue(transport.aborted)
+        self.assertIn('没发出去', link.why)
+        # a computer message goes through the same write: the sweep does not wait on it either
+        stuck = relay_push.AndroidLink(self.phone, HangingWS())
+        transport2 = FakeTransport()
+        stuck.transport = transport2
+        self.push.android.links[self.phone['id']] = stuck
+        self.push.android.online[self.owner] = {self.device, 'bb' * 16}
+        started = time.monotonic()
+        with unittest.mock.patch.object(relay_push, 'ANDROID_WRITE', 0.2):
+            await self.push.sweep_android()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertNotIn(self.phone['id'], self.push.android.links)
+        self.assertTrue(stuck.closed)
+        self.assertTrue(transport2.aborted)
 
 
 class IslandTests(RelayTests):

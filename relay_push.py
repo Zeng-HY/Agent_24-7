@@ -73,6 +73,7 @@ PER_CHAT = 60               # seconds between two notices of one kind for one co
 PER_HOUR = 30               # notices an account gets in an hour
 RING_GAP = 10               # seconds in which an account's events make one sound only (user 10-28)
 ANDROID_IDLE = 420          # seconds without a word from an Android phone before the relay closes its connection (1.2)
+ANDROID_WRITE = 10          # seconds to hand one frame to a phone; a stuck write cuts it off (2.2: never Apple's queue)
 ANDROID_KEEP = 300          # notices kept per phone so a reconnect can replay them (1.3 item 2)
 ANDROID_KEEP_AGE = 12 * 3600  # ...and for how long
 ANDROID_ENDED = 2 * 60      # a done or failed conversation this recent is still in hello's list (1.3 item 1)
@@ -343,9 +344,11 @@ class AndroidLink:
 
     def __init__(self, phone, ws):
         self.phone, self.ws = phone, ws
+        self.transport = None           # request.transport: a stuck connection is cut with abort(), never with close()
         self.lock = asyncio.Lock()      # one frame at a time: the sweeps and the events both write here
         self.started = self.last = time.monotonic()
         self.closed = False
+        self.why = ''                   # why it ended, so android_ws' one log line says the truth
 
 
 class Android:
@@ -369,14 +372,34 @@ class Android:
         return message
 
     async def write(self, link, message):
+        """Hand one frame to one phone, but never wait on it forever: ANDROID_WRITE covers the whole thing, taking the
+        lock and sending. A phone that cannot take it is cut off here, so the computers' events and the iPhone's
+        notices never queue behind a half-dead connection (design-2 2.2)."""
         if link.closed:
             return False
-        try:
+
+        async def send():
             async with link.lock:
                 await link.ws.send_json(message)
+
+        try:
+            await asyncio.wait_for(send(), ANDROID_WRITE)
             return True
+        except asyncio.TimeoutError:
+            self.abort(link, f'写给手机的这一帧 {ANDROID_WRITE:g} 秒没发出去')
+            return False
         except (ConnectionError, RuntimeError):
             return False
+
+    def abort(self, link, why):
+        """Take a stuck phone's connection out of the table and cut it: not await close(), which can hang as well."""
+        link.closed = True
+        link.why = why
+        if self.links.get(link.phone['id']) is link:
+            self.links.pop(link.phone['id'], None)
+        transport = link.transport
+        if transport is not None and not transport.is_closing():
+            transport.abort()
 
     def links_of(self, owner):
         return [link for link in list(self.links.values()) if link.phone['owner'] == owner]
@@ -903,14 +926,18 @@ class Push:
         ws = web.WebSocketResponse(autoping=False, max_msg_size=ANDROID_FRAME, compress=False)
         await ws.prepare(request)
         link = AndroidLink(phone, ws)
+        link.transport = request.transport
         self.android.links[phone['id']] = link
         log.info('push: android 连上（账号 %s）', chat_tail(phone['owner']))
         why = '手机断开了连接'
         try:
             await self.android.write(link, self.android.hello(phone))
             missed = self.android.replay(phone, request.query.get('since', ''))
-            for message in missed:
-                await self.android.write(link, message)
+            for index, message in enumerate(missed):
+                if index < len(missed) - 1:  # a replay rings once, at its end (review: one sound, not one per notice)
+                    message = {**message, 'loud': False}  # a copy: the buffer keeps what really happened
+                if not await self.android.write(link, message):
+                    break
             if missed:
                 log.info('push: android 补发 %s 条', len(missed))
             why = await self.android_read(link)
@@ -919,11 +946,14 @@ class Push:
                 self.android.links.pop(phone['id'], None)
             link.closed = True
             try:
-                await ws.close(code=1000)
-            except (ConnectionError, RuntimeError):
+                await asyncio.wait_for(ws.close(code=1000), ANDROID_WRITE)
+            except asyncio.TimeoutError:  # a close that hangs is a dead connection: cut it (never await it)
+                self.android.abort(link, link.why or why)
+            except (ConnectionError, RuntimeError):  # already closed by android_close: nothing more to do
                 pass
             log.info('push: android 断开（账号 %s，连了 %s，%s）', chat_tail(phone['owner']),
-                     _span(time.monotonic() - link.started), why)
+                     _span(time.monotonic() - link.started), link.why or why)
+        return ws  # the response was prepared above; the guard middleware needs it back
 
     async def android_read(self, link):
         """Wait for the phone's pings; ANDROID_IDLE seconds of silence closes the connection (1.2)."""
@@ -951,13 +981,17 @@ class Push:
                 return '连接出错'
 
     async def android_close(self, ident, code, reason):
-        """Close one phone's connection: a new one from the same phone replaces it (1.2)."""
+        """Close one phone's connection: a new one from the same phone replaces it (1.2). Bounded like a write, because
+        a half-dead phone's close can hang too; the reason is kept for that connection's own log line."""
         link = self.android.links.pop(ident, None)
         if link is None:
             return False
         link.closed = True
+        link.why = reason
         try:
-            await link.ws.close(code=code, message=reason.encode('utf-8')[:120])
+            await asyncio.wait_for(link.ws.close(code=code, message=reason.encode('utf-8')[:120]), ANDROID_WRITE)
+        except asyncio.TimeoutError:  # close can hang like a write: cut it, the reason is already kept
+            self.android.abort(link, reason)
         except (ConnectionError, RuntimeError):
             pass
         return True
