@@ -203,6 +203,8 @@ class Service:
 
     async def route(self, request):
         path=request.path
+        if path=='/push/android' and request.method=='GET':  # an Android phone's own connection (relay_push.py, 1.2)
+            return await self.push.android_ws(request)
         token=request.cookies.get(COOKIE,'')
         theme_files = {'theme.js': 'application/javascript', 'theme.css': 'text/css', 'favicon.svg': 'image/svg+xml', 'favicon-dark.svg': 'image/svg+xml', 'favicon.ico': 'image/x-icon', 'icon-maskable-512.png': 'image/png', 'apple-touch-icon.png': 'image/png'}
         if path.startswith('/account/') and path[9:] in theme_files and request.method in ('GET','HEAD'):

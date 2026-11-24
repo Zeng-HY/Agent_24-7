@@ -30,7 +30,7 @@ import secrets
 import time
 from urllib.parse import quote
 
-from aiohttp import web
+from aiohttp import web, WSMsgType
 
 from relay_transport import Refused
 
@@ -72,6 +72,11 @@ PHONES = 10                 # an account's phones; the one not seen for longest 
 PER_CHAT = 60               # seconds between two notices of one kind for one conversation
 PER_HOUR = 30               # notices an account gets in an hour
 RING_GAP = 10               # seconds in which an account's events make one sound only (user 10-28)
+ANDROID_IDLE = 420          # seconds without a word from an Android phone before the relay closes its connection (1.2)
+ANDROID_KEEP = 300          # notices kept per phone so a reconnect can replay them (1.3 item 2)
+ANDROID_KEEP_AGE = 12 * 3600  # ...and for how long
+ANDROID_ENDED = 2 * 60      # a done or failed conversation this recent is still in hello's list (1.3 item 1)
+ANDROID_FRAME = 16384       # an Android phone sends pings and nothing else
 NOTICE_CATEGORY = 'teleply.conversation'   # the app registers it: its group summary reads 还有 N 个对话
 SWEEP = 10                  # seconds between looks at which computers to listen to (user 10-28: faster islands)
 TOKEN_AGE = 50 * 60         # a provider token is used this long (APNs: renewed after 20 to 60 minutes)
@@ -123,6 +128,17 @@ def island_gone(status, reason):
 def chat_tail(chat):
     """The last six characters of a conversation's id, for a log line that says which one without its title."""
     return '…' + str(chat)[-6:]
+
+
+def _span(seconds):
+    """'45 秒', '12 分钟', '2 小时 5 分钟' for an Android connection's log line (relay_transport.span's words)."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f'{seconds} 秒'
+    if seconds < 3600:
+        return f'{seconds // 60} 分钟'
+    hours, rest = divmod(seconds // 60, 60)
+    return f'{hours} 小时' if rest == 0 else f'{hours} 小时 {rest} 分钟'
 
 
 def language_of(value):
@@ -317,6 +333,93 @@ def from_env(env=None):
         return None
 
 
+class AndroidLink:
+    """One Android phone's WebSocket (design-2 1.2), and the moment it last said anything."""
+
+    def __init__(self, phone, ws):
+        self.phone, self.ws = phone, ws
+        self.lock = asyncio.Lock()      # one frame at a time: the sweeps and the events both write here
+        self.started = self.last = time.monotonic()
+        self.closed = False
+
+
+class Android:
+    """The Android phones' own channel (design-2 1.2-1.3): their connections, one buffer of notices per phone, and
+    the boot id and sequence number every frame carries. The relay never pings; a phone pings every 180 s, so it wakes
+    once every three minutes, and 420 s of silence ends the connection."""
+
+    def __init__(self, push):
+        self.push = push
+        self.links = {}     # push_phones.id -> AndroidLink (one connection per phone)
+        self.buffers = {}   # push_phones.id -> [(seq, when, message)]: notices a reconnect may replay
+        self.online = {}    # account -> the computers online at the last sweep (2.6)
+        self.boot = secrets.token_hex(4)
+        self.seq = 0
+
+    def frame(self, kind, **fields):
+        """One frame: each carries its type, this process's sequence number and this boot's id (1.3)."""
+        self.seq += 1
+        message = {'type': kind, 'seq': self.seq, 'boot': self.boot}
+        message.update(fields)
+        return message
+
+    async def write(self, link, message):
+        if link.closed:
+            return False
+        try:
+            async with link.lock:
+                await link.ws.send_json(message)
+            return True
+        except (ConnectionError, RuntimeError):
+            return False
+
+    def links_of(self, owner):
+        return [link for link in list(self.links.values()) if link.phone['owner'] == owner]
+
+    def phones(self, owner):
+        with self.push.store.connect() as db:
+            return [dict(r) for r in db.execute(
+                'SELECT * FROM push_phones WHERE owner=? AND platform="android" ORDER BY refreshed', (owner,))]
+
+    def hello(self, phone):
+        """The whole picture at once (1.3 item 1): the account's computers and its running conversations."""
+        now = self.push.clock()
+        with self.push.store.connect() as db:
+            computers = [dict(r) for r in db.execute(
+                'SELECT id,label FROM devices WHERE owner=? AND revoked=0 ORDER BY label', (phone['owner'],))]
+            conversations = [dict(r) for r in db.execute(
+                'SELECT c.device,c.app,c.chat,c.title,c.state,c.since,c.turn,c.ended,c.step,d.label '
+                'FROM push_conversations c JOIN devices d ON d.id=c.device '
+                'WHERE c.owner=? AND d.revoked=0 AND (c.state IN ("working","waiting") '
+                'OR (c.state IN ("done","failed") AND c.ended>=?)) ORDER BY c.refreshed DESC',
+                (phone['owner'], int(now) - ANDROID_ENDED))]
+        return self.frame('hello', computers=[
+            {'device': row['id'], 'label': row['label'], 'online': self.push.heard(row['id'], now)}
+            for row in computers], conversations=[
+            {'device': row['device'], 'label': row['label'], 'app': row['app'], 'chat': row['chat'],
+             'title': row['title'] or '', 'state': row['state'], 'since': int(row['since'] or 0),
+             'turn': int(row['turn'] or 0), 'ended': int(row['ended'] or 0), 'step': row['step'] or ''}
+            for row in conversations])
+
+    def remember(self, phone, message, now):
+        """Keep a notice for a phone that is away (12 hours, 300 at most), for the reconnect's since (1.3 item 2)."""
+        kept = [(seq, when, item) for seq, when, item in self.buffers.get(phone['id'], [])
+                if now - when <= ANDROID_KEEP_AGE]
+        kept.append((message['seq'], now, message))
+        self.buffers[phone['id']] = kept[-ANDROID_KEEP:]
+
+    def replay(self, phone, since):
+        """The notices this phone missed, while the relay's boot is the one the phone remembers (1.3 item 2)."""
+        boot, _, seq = str(since or '').partition(':')
+        if boot != self.boot:
+            return []
+        try:
+            last = int(seq) if seq else 0
+        except ValueError:
+            return []
+        return [item for number, _, item in self.buffers.get(phone['id'], []) if number > last]
+
+
 class Push:
     """The phones' registry, the streams from the computers and the sending (module docstring)."""
 
@@ -345,6 +448,7 @@ class Push:
         self.step_last = {}         # (device, app, chat) -> when its last progress push went (STEP_GAP)
         self.pending = {}           # island id -> the latest content waiting for its 10-second turn
         self.sent_content = {}      # island id -> canonical content last sent, to skip unchanged snapshots
+        self.android = Android(self)   # the Android phones' own connections (design-2 1.2)
         self.pump_task = None
         self.pump_lock = None       # made in start(), on the service's loop
         self.task = None
@@ -707,8 +811,92 @@ class Push:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self.task, self.pump_task, self.watchers = None, None, {}
+        for ident in list(self.android.links):  # no phone keeps a connection to a relay that is going away
+            await self.android_close(ident, 1001, '中转在关闭')
         if self.sender is not None and hasattr(self.sender, 'close'):
             await self.sender.close()
+
+    # -- an Android phone's own connection (design-2 1.2-1.3)
+
+    async def android_ws(self, request):
+        """GET /push/android: the phone's secret, hashed, is a row's token; then hello, the since replay and pings."""
+        value = request.headers.get('Authorization', '')
+        secret = value[7:] if value.startswith('Bearer ') else ''
+        fingerprint = hashlib.sha256(secret.encode()).hexdigest() if secret else ''
+        with self.store.connect() as db:
+            phone = db.execute('SELECT * FROM push_phones WHERE token=? AND platform="android"',
+                               (fingerprint,)).fetchone()
+        if not phone:
+            raise web.HTTPUnauthorized()
+        phone = dict(phone)
+        await self.android_close(phone['id'], 1000, '同一部手机又连了一条新的')  # one connection per phone (1.2)
+        ws = web.WebSocketResponse(autoping=False, max_msg_size=ANDROID_FRAME, compress=False)
+        await ws.prepare(request)
+        link = AndroidLink(phone, ws)
+        self.android.links[phone['id']] = link
+        log.info('push: android 连上（账号 %s）', chat_tail(phone['owner']))
+        why = '手机断开了连接'
+        try:
+            await self.android.write(link, self.android.hello(phone))
+            missed = self.android.replay(phone, request.query.get('since', ''))
+            for message in missed:
+                await self.android.write(link, message)
+            if missed:
+                log.info('push: android 补发 %s 条', len(missed))
+            why = await self.android_read(link)
+        finally:
+            if self.android.links.get(phone['id']) is link:
+                self.android.links.pop(phone['id'], None)
+            link.closed = True
+            try:
+                await ws.close(code=1000)
+            except (ConnectionError, RuntimeError):
+                pass
+            log.info('push: android 断开（账号 %s，连了 %s，%s）', chat_tail(phone['owner']),
+                     _span(time.monotonic() - link.started), why)
+
+    async def android_read(self, link):
+        """Wait for the phone's pings; ANDROID_IDLE seconds of silence closes the connection (1.2)."""
+        while True:
+            left = ANDROID_IDLE - (time.monotonic() - link.last)
+            try:
+                message = await asyncio.wait_for(link.ws.receive(), max(left, 0.01))
+            except asyncio.TimeoutError:
+                return f'{ANDROID_IDLE} 秒没收到手机的 ping'
+            if message.type == WSMsgType.PING:  # answered by hand (autoping=False): 1.2
+                link.last = time.monotonic()
+                try:
+                    async with link.lock:
+                        await link.ws.pong(message.data)
+                except (ConnectionError, RuntimeError):
+                    return '回 pong 时连接断了'
+            elif message.type == WSMsgType.PONG:
+                link.last = time.monotonic()
+            elif message.type == WSMsgType.TEXT:
+                # 1.3: the phone sends no business messages; a bare ping in words gets the same answer
+                link.last = time.monotonic()
+                if str(message.data).strip().lower() == 'ping':
+                    try:
+                        async with link.lock:
+                            await link.ws.send_str('pong')
+                    except (ConnectionError, RuntimeError):
+                        return '回 pong 时连接断了'
+            elif message.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED):
+                return '手机断开了连接'
+            elif message.type == WSMsgType.ERROR:
+                return '连接出错'
+
+    async def android_close(self, ident, code, reason):
+        """Close one phone's connection: a new one from the same phone replaces it (1.2)."""
+        link = self.android.links.pop(ident, None)
+        if link is None:
+            return False
+        link.closed = True
+        try:
+            await link.ws.close(code=code, message=reason.encode('utf-8')[:120])
+        except (ConnectionError, RuntimeError):
+            pass
+        return True
 
     def wake(self):
         """A phone was added: look at once instead of within SWEEP seconds."""

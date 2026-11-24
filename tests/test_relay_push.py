@@ -13,7 +13,7 @@ import tempfile
 import unittest
 import unittest.mock
 
-from aiohttp import web, ClientSession, ClientTimeout
+from aiohttp import web, ClientSession, ClientTimeout, WSMsgType, WSServerHandshakeError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import relay_push  # noqa: E402
@@ -32,6 +32,7 @@ except ImportError:  # the relay's own requirements: pip install -r requirements
 PHONE = 'ab' * 32   # an APNs device token as the app sends it: 64 hex characters
 OTHER = 'cd' * 32
 ANDROID = 'f1' * 32  # an Android phone's fingerprint (sha256 of its own secret, design-2 1.1)
+SECRET = 'b7' * 32  # the Android app's own 32 random bytes (64 hex characters, design-2 1.1)
 
 
 def unb64(text):
@@ -404,6 +405,109 @@ class WithAppleTests(RelayTests):
         with self.store.connect() as db:
             remaining = dict(db.execute('SELECT token, protocol FROM push_phone_protocol').fetchall())
         self.assertEqual(remaining, {PHONE: 1})
+
+
+class AndroidTests(RelayTests):
+    """design-2 1.2-1.3: an Android phone's own WebSocket to the relay — the secret, hello, one connection, pings."""
+
+    def setUp(self):
+        self.sender = FakeSender()
+
+    async def register_android(self, secret=SECRET, user=0, **extra):
+        data = {'token': hashlib.sha256(secret.encode()).hexdigest(), 'platform': 'android',
+                'environment': 'relay', 'label': 'Pixel 9', 'version': '1.0.10', 'language': 'zh-Hans'}
+        data.update(extra)
+        return await self.post('register', data, user=user)
+
+    async def connect(self, secret=SECRET, since=None, **options):
+        url = self.origin.replace('http://', 'ws://') + '/push/android'
+        if since is not None:
+            url += '?since=' + since
+        headers = {} if secret is None else {'Authorization': 'Bearer ' + secret}
+        return await self.client.ws_connect(url, headers=headers, **options)
+
+    async def next_frame(self, ws, kind=None, timeout=10):
+        while True:
+            message = await ws.receive(timeout=timeout)
+            self.assertEqual(message.type, WSMsgType.TEXT, message)
+            data = json.loads(message.data)
+            if kind is None or data['type'] == kind:
+                return data
+
+    async def test_a_secret_the_relay_does_not_know_is_turned_away(self):
+        await self.register_android()
+        for secret in ('ff' * 32, None):  # a made-up secret, and no Authorization header at all
+            with self.assertRaises(WSServerHandshakeError) as caught:
+                await self.connect(secret=secret)
+            self.assertEqual(caught.exception.status, 401)
+
+    async def test_the_phone_gets_the_whole_picture_first(self):
+        await self.register_android()
+        now = int(self.service.push.clock())
+        await self.service.push.deliver(self.devices[0], {
+            'id': 'r1', 'event': 'message', 'kind': 'running', 'app': 'claude', 'chat': 'c1',
+            'title': '改登录页', 'since': now - 60})
+        await self.service.push.deliver(self.devices[0], {
+            'id': 'd1', 'event': 'message', 'kind': 'done', 'app': 'codex', 'chat': 'c2',
+            'title': '跑测试', 'ended': now - 30})
+        await self.service.push.deliver(self.devices[0], {
+            'id': 'd2', 'event': 'message', 'kind': 'done', 'app': 'codex', 'chat': 'c3',
+            'title': '早结束了', 'ended': now - 300})
+        ws = await self.connect(since='ff:0')  # another boot: no replay, only the whole picture
+        hello = await self.next_frame(ws, 'hello')
+        self.assertEqual(len(hello['boot']), 8)
+        self.assertGreater(hello['seq'], 0)
+        self.assertEqual(hello['computers'],
+                         [{'device': self.devices[0], 'label': 'alice的电脑', 'online': True}])
+        self.assertEqual([(c['chat'], c['state']) for c in hello['conversations']],
+                         [('c2', 'done'), ('c1', 'working')])  # newer first; ended 5 min ago is left out
+        rows = {c['chat']: c for c in hello['conversations']}
+        self.assertEqual((rows['c1']['app'], rows['c1']['title'], rows['c1']['label'], rows['c1']['device']),
+                         ('claude', '改登录页', 'alice的电脑', self.devices[0]))
+        self.assertEqual((rows['c2']['since'], rows['c2']['ended']), (now - 30, now - 30))
+
+    async def test_a_second_connection_replaces_the_first(self):
+        await self.register_android()
+        first = await self.connect()
+        await self.next_frame(first, 'hello')
+        second = await self.connect()
+        await self.next_frame(second, 'hello')
+        message = await first.receive(timeout=10)
+        self.assertEqual(message.type, WSMsgType.CLOSE)
+        self.assertEqual(first.close_code, 1000)
+
+    async def test_pings_are_answered_by_hand_and_silence_closes_the_connection(self):
+        await self.register_android()
+        with unittest.mock.patch.object(relay_push, 'ANDROID_IDLE', 0.6):
+            ws = await self.connect(autoping=False)
+            await self.next_frame(ws, 'hello')
+            await ws.ping()
+            self.assertEqual((await ws.receive(timeout=5)).type, WSMsgType.PONG)
+            await asyncio.sleep(.35)  # past the first deadline: the ping above kept the connection alive
+            await ws.ping()
+            self.assertEqual((await ws.receive(timeout=5)).type, WSMsgType.PONG)
+            closed = await ws.receive(timeout=5)
+            self.assertEqual(closed.type, WSMsgType.CLOSE)
+            self.assertEqual(ws.close_code, 1000)
+
+    async def test_a_since_from_another_boot_only_gets_hello(self):
+        await self.register_android()
+        ws = await self.connect(since='deadbeef:0')
+        hello = await self.next_frame(ws, 'hello')
+        self.assertNotEqual(hello['boot'], 'deadbeef')
+        with self.assertRaises(asyncio.TimeoutError):
+            await ws.receive(timeout=.4)
+
+    async def test_a_new_password_turns_the_phone_away(self):
+        await self.register_android()
+        ws = await self.connect()
+        await self.next_frame(ws, 'hello')
+        await asyncio.to_thread(self.store.change_password, self.tokens[0],
+                                'password-for-alice', 'a-new-password-for-alice')
+        with self.assertRaises(WSServerHandshakeError) as caught:
+            await self.connect()
+        self.assertEqual(caught.exception.status, 401)
+        await ws.close()
 
 
 class IslandTests(RelayTests):
