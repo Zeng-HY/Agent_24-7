@@ -30,6 +30,7 @@ except ImportError:  # the relay's own requirements: pip install -r requirements
 
 PHONE = 'ab' * 32   # an APNs device token as the app sends it: 64 hex characters
 OTHER = 'cd' * 32
+ANDROID = 'f1' * 32  # an Android phone's fingerprint (sha256 of its own secret, design-2 1.1)
 
 
 def unb64(text):
@@ -1562,6 +1563,28 @@ class AgentPushTests(unittest.IsolatedAsyncioTestCase):
             'd': self.device, 'a': 'testing', 'c': 't-island',
             'n': '测试助手', 'k': '#7C3AED', 'm': 'generic',
         })
+
+    async def test_apple_never_sees_an_android_phone_and_its_errors_leave_it_alone(self):
+        """design-2 2.2: only platform='ios' goes to APNs; an Android row is never sent there, and an answer about
+        the iPhone must not drop it."""
+        self.push.register(self.owner, {'token': PHONE})
+        with self.store.connect() as db:  # an Android row as register() will write it from step 2 on
+            db.execute('INSERT INTO push_phones (id,owner,platform,environment,token,label,version,created,'
+                       'refreshed,result,language) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                       ('phone-android', self.owner, 'android', 'relay', ANDROID, 'Pixel 9', '1.0.10',
+                        self.now, self.now, '', 'zh-Hans'))
+        self.sender.answers = [(410, 'Unregistered')]
+        await self.push.deliver(self.device, {'id': 'a1', 'event': 'message', 'kind': 'done',
+                                              'app': 'claude', 'chat': 'c1'})
+        self.assertEqual([s['token'] for s in self.sender.sent], [PHONE])  # the Android fingerprint never went
+        with self.store.connect() as db:
+            kept = [dict(r) for r in db.execute('SELECT * FROM push_phones')]
+        self.assertEqual([row['platform'] for row in kept], ['android'])   # the dead iPhone dropped, the Android kept
+        # even asked directly, send() never hands an Android row to Apple
+        self.sender.sent.clear()
+        status, _ = await self.push.send(dict(kept[0]), {'aps': {}}, '', self.now + 60)
+        self.assertEqual(self.sender.sent, [])
+        self.assertNotEqual(status, 200)
 
     async def test_rollback_old_9f58f40_relay_push_runs_cleanly_on_new_database(self):
         """Prove rollback safety: a database created and written by the new relay_push.py still works with the

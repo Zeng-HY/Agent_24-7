@@ -490,7 +490,8 @@ class Push:
 
     async def test(self, owner, token):
         with self.store.connect() as db:
-            phone = db.execute('SELECT * FROM push_phones WHERE owner=? AND token=?', (owner, token)).fetchone()
+            phone = db.execute('SELECT * FROM push_phones WHERE owner=? AND token=? AND platform="ios"',
+                               (owner, token)).fetchone()
         if not phone:
             raise ValueError('这部手机还没登记遥应通知，请重新打开')
         lang = language_of(phone['language'])
@@ -809,7 +810,7 @@ class Push:
                                     (device, app, chat)).fetchone()
             phones = [dict(r) for r in db.execute(
                 'SELECT p.*, COALESCE(pp.protocol, 1) AS protocol FROM push_phones p '
-                'LEFT JOIN push_phone_protocol pp ON pp.token=p.token WHERE p.owner=?',
+                'LEFT JOIN push_phone_protocol pp ON pp.token=p.token WHERE p.owner=? AND p.platform="ios"',
                 (computer['owner'],))] if computer else []
         if not fresh or not computer:
             return
@@ -1179,6 +1180,7 @@ class Push:
         10-28), one stack per computer and one row per conversation. Only for a conversation without a working island,
         and never while the phone shows it. [force] is the computer island's record, which skips the per-chat hold.
         Says whether it went, and why it did not or why it was silent."""
+        phones = [phone for phone in phones if phone.get('platform', 'ios') == 'ios']  # APNs knows iPhones only (2.2)
         if not phones:
             return False, '这个账号没有登记的手机'
         eligible = [phone for phone in phones if self.protocol_of(phone) >= min_protocol]
@@ -1556,7 +1558,8 @@ class Push:
                     with self.store.connect() as db:
                         phones = [dict(r) for r in db.execute(
                             'SELECT p.*, COALESCE(pp.protocol, 1) AS protocol FROM push_phones p '
-                            'LEFT JOIN push_phone_protocol pp ON pp.token=p.token WHERE p.owner=?',
+                            'LEFT JOIN push_phone_protocol pp ON pp.token=p.token '
+                            'WHERE p.owner=? AND p.platform="ios"',
                             (row['owner'],))]
                     recorded = await self.record_notice(row, phones, int(now))
                     with self.store.connect() as db:
@@ -1571,6 +1574,7 @@ class Push:
     async def record_notice(self, row, phones, now):
         """The record a finished island leaves: a silent notice in the notification centre, with the same stack and
         row as any other notice of that conversation. It never makes a sound or a banner."""
+        phones = [phone for phone in phones if phone.get('platform', 'ios') == 'ios']  # APNs knows iPhones only (2.2)
         if not phones:
             return False
         app, chat, label = row['app'], row['chat'], row['label']
@@ -1597,7 +1601,12 @@ class Push:
 
     async def send(self, phone, payload, collapse, expires, priority=10):
         """To one phone, once more after a moment when Apple or the network had a hiccup. A token Apple says is
-        dead is dropped. Priority 5 for a silent notice (user 10-28)."""
+        dead is dropped. Priority 5 for a silent notice (user 10-28). Only ever an iPhone's (design-2 2.2)."""
+        if self.sender is None:
+            return 0, 'push off'
+        if phone.get('platform', 'ios') != 'ios':  # Apple would refuse an Android phone's fingerprint (2.2)
+            log.warning('push: %s -> 不发给苹果（这一行不是 iPhone）', short(phone.get('token', '')))
+            return 0, 'not an iPhone'
         for attempt in (1, 2):
             try:
                 status, reason = await self.sender.send(phone['environment'], phone['token'], payload, collapse, expires,
