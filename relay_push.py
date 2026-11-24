@@ -146,6 +146,11 @@ def language_of(value):
     return 'en' if str(value or '').lower().startswith('en') else 'zh-Hans'
 
 
+def automation_of(event):
+    """The event's automation flag as the computer sent it (design-2 2.4), or None when it said nothing about it."""
+    return event.get('automation') if isinstance(event, dict) and 'automation' in event else None
+
+
 def _parse_protocol(value, default=1):
     """Client protocol version from a register body or push event; missing or invalid values fall back to default."""
     if value is None or value == '':
@@ -356,10 +361,10 @@ class Android:
         self.boot = secrets.token_hex(4)
         self.seq = 0
 
-    def frame(self, kind, **fields):
+    def frame(self, name, **fields):
         """One frame: each carries its type, this process's sequence number and this boot's id (1.3)."""
         self.seq += 1
-        message = {'type': kind, 'seq': self.seq, 'boot': self.boot}
+        message = {'type': name, 'seq': self.seq, 'boot': self.boot}
         message.update(fields)
         return message
 
@@ -419,6 +424,63 @@ class Android:
             return []
         return [item for number, _, item in self.buffers.get(phone['id'], []) if number > last]
 
+    async def conversation(self, owner, device, app, chat, automation=None):
+        """2.4: one conversation's current row to every connected Android phone of its account."""
+        links = self.links_of(owner)
+        if not links:
+            return False
+        with self.push.store.connect() as db:
+            row = db.execute('SELECT c.*, d.label FROM push_conversations c JOIN devices d ON d.id=c.device '
+                             'WHERE c.device=? AND c.app=? AND c.chat=? AND d.revoked=0',
+                             (device, app, chat)).fetchone()
+        if not row:
+            return False
+        message = self.frame('conversation', device=device, label=row['label'], app=app, chat=chat,
+                             title=row['title'] or '', state=row['state'], since=int(row['since'] or 0),
+                             turn=int(row['turn'] or 0), ended=int(row['ended'] or 0), step=row['step'] or '')
+        if automation is not None:
+            message['automation'] = automation
+        for link in links:
+            await self.write(link, message)
+        return True
+
+    async def notice(self, owner, device, app, chat, kind, title, subtitle, turn, now, ended, loud, automation=None,
+                     phones=None):
+        """2.3: a notice to every registered Android phone of the account, its body in that phone's own language; a
+        phone that is away gets it in its buffer for the reconnect's since."""
+        phones = self.phones(owner) if phones is None else phones
+        for phone in phones:
+            message = self.frame('notice', device=device, app=app, chat=chat, kind=kind, title=title,
+                                 subtitle=subtitle, body=notice_body(kind, turn, now, ended,
+                                                                     language_of(phone['language'])),
+                                 loud=bool(loud))
+            if automation is not None:
+                message['automation'] = automation
+            self.remember(phone, message, now)
+            for link in self.links_of(owner):
+                if link.phone['id'] == phone['id']:
+                    await self.write(link, message)
+        return bool(phones)
+
+    async def computer(self, owner, device, label, online):
+        """2.6: a computer went online or offline, as the sweep found it (at most ten seconds late)."""
+        message = self.frame('computer', device=device, label=label, online=bool(online))
+        for link in self.links_of(owner):
+            await self.write(link, message)
+
+    async def test(self, phone):
+        """1.3 item 6: one test notice to this phone, if it is connected; nothing goes through Apple."""
+        links = [link for link in self.links_of(phone['owner']) if link.phone['id'] == phone['id']]
+        if not links:
+            return False
+        lang = language_of(phone['language'])
+        message = self.frame('test', title='Teleply' if english(lang) else '遥应',
+                             body='Test notification. Notifications are working.' if english(lang)
+                             else '试推一条：通知是好的')
+        for link in links:
+            await self.write(link, message)
+        return True
+
 
 class Push:
     """The phones' registry, the streams from the computers and the sending (module docstring)."""
@@ -434,6 +496,9 @@ class Push:
         self.sent = {}              # (computer, app, conversation, kind) -> when its last notice went
         self.hours = {}             # account -> when its notices of the last hour went
         self.rang = {}              # account -> when something last made a sound (RING_GAP)
+        self.android_sent = {}      # (device, app, chat, kind) -> when its last Android notice went (2.3, counted apart)
+        self.android_hours = {}     # account -> when its Android notices of the last hour went (2.3)
+        self.android_rang = {}      # account -> when an Android notice last made a sound (2.3)
         self.starts = {}            # (computer, app, conversation) -> when the turn began, for a remote start
         self.away = {}              # computer -> when it was first missed, for 断开了
         self.seen = set()           # computers seen connected since this relay started
@@ -622,7 +687,10 @@ class Push:
         if not phone:
             raise ValueError('这部手机还没登记遥应通知，请重新打开')
         if phone['platform'] == 'android':
-            raise ValueError('这部手机现在没连着中转，稍后再试')
+            if not await self.android.test(dict(phone)):
+                raise ValueError('这部手机现在没连着中转，稍后再试')
+            return {'ok': True, 'text': 'Sent. Check your notifications.'
+                    if english(language_of(phone['language'])) else '刚推了一条，看看通知'}
         if phone['platform'] != 'ios':  # never hand anything but an iPhone to APNs (design-2 2.2)
             raise ValueError('这种手机还不能收遥应通知')
         lang = language_of(phone['language'])
@@ -761,6 +829,8 @@ class Push:
 
     async def send_live(self, environment, token, payload, priority=10, expires=None):
         """One Live Activity push to Apple, tried once more after a hiccup; no database row of its own."""
+        if self.sender is None:  # a relay without an APNs key still sweeps for Android; nothing to send here
+            return 0, 'push off'
         expires = self.clock() + 600 if expires is None else expires
         status, reason = 0, ''
         for attempt in (1, 2):
@@ -907,6 +977,7 @@ class Push:
         while True:
             try:
                 self.look()
+                await self.sweep_android()
                 await self.sweep_islands()
             except Exception as exc:  # the database busy for a moment: the next look tries again
                 log.warning('push: %s', type(exc).__name__)
@@ -1049,6 +1120,7 @@ class Push:
                 return
             self.step_last[conv] = now
             since, turn, started, ended, source = self.remember_step(owner, device, app, chat, action, title, now)
+            await self.android.conversation(owner, device, app, chat, automation=automation_of(event))  # 2.4
             if islands:
                 agg = self.aggregate(device, now)
                 for row in islands:
@@ -1061,6 +1133,8 @@ class Push:
                 self.decided(kind, app, chat, '岛静默', f'动作变成 {action}', started=started, ended=now, source=source)
             return
         state, since, turn, started, ended, source = self.remember(owner, device, app, chat, kind, event, title, now)
+        await self.android_event(owner, device, app, chat, kind, event, now, turn, ended, title, computer['label'],
+                                 quiet, aged, meta)  # 2.3-2.4: the Android phones' conversation and notice
         if islands:  # 0.6.3: one island for the whole computer, its counts and list built from every conversation
             if kind in ('done', 'failed') and not aged:
                 # The record goes in at once (user 10-28): the island can stay up for the computer's other work.
@@ -1238,6 +1312,7 @@ class Push:
         now = self.clock()
         self.snapshots[device] = now  # the computer's own word on what it is doing, after a break (11-01)
         self.last_event[device] = now  # a snapshot is an event too: the stream is alive
+        gone = []  # conversations this snapshot took as over: their Android cards must go too (2.4)
         with self.store.connect() as db:
             computer = db.execute('SELECT owner,label FROM devices WHERE id=? AND revoked=0', (device,)).fetchone()
             if not computer:
@@ -1294,6 +1369,7 @@ class Push:
                     db.execute('UPDATE push_conversations SET state="gone",refreshed=?,step="" '
                                'WHERE device=? AND app=? AND chat=?', (now, device, *key))
                     self.snapshot_misses.pop((device, *key), None)
+                    gone.append(key)
                     log.info('push: snapshot %s：%s %s 不在电脑的清单里，算结束（原来%s）', chat_tail(device), key[0],
                              chat_tail(key[1]), '等你' if row['state'] == 'waiting' else '在干活')
                 else:
@@ -1301,6 +1377,8 @@ class Push:
             for conv in list(self.snapshot_misses):
                 if conv[0] == device and (conv[1], conv[2]) in seen:
                     self.snapshot_misses.pop(conv, None)
+        for app, chat in gone:
+            await self.android.conversation(owner, device, app, chat)  # 2.4: state gone takes the card away
         if islands:
             agg = self.aggregate(device, now)
             for row in islands:
@@ -1393,6 +1471,62 @@ class Push:
         timing = f'用时 {used}' if used else '用时 不到一分钟或不知道'
         log.info('push: %s %s %s -> %s (%s; %s; 开始 %s)', kind, app, chat_tail(chat), route, why, timing,
                  source or '不知道')
+
+    async def android_event(self, owner, device, app, chat, kind, event, now, turn, ended, title, label, quiet, aged,
+                            meta=None):
+        """design-2 2.3/2.4: what an Android phone hears of one event. The conversation always goes (the lock screen
+        card); a notice follows the iPhone's own rules, with this account's Android notices counted apart."""
+        automation = automation_of(event)
+        await self.android.conversation(owner, device, app, chat, automation=automation)
+        if quiet or aged or kind not in WORDS:  # 2.3: fresh, not quiet, done/failed/waiting
+            return False
+        phones = self.android.phones(owner)  # also the ones that are away: their buffers are filled below
+        if not phones:
+            return False
+        key = (device, app, chat, kind)
+        if now - self.android_sent.get(key, -PER_CHAT) < PER_CHAT:
+            return False
+        hour = [t for t in self.android_hours.get(owner, []) if now - t < 3600]
+        if len(hour) >= PER_HOUR:
+            self.android_hours[owner] = hour
+            return False
+        self.android_hours[owner] = hour + [now]
+        self.android_sent = {k: t for k, t in self.android_sent.items() if now - t < PER_CHAT}
+        self.android_sent[key] = now
+        meta = self.agent_meta(app, meta)
+        loud = owner not in self.android_rang or now - self.android_rang[owner] >= RING_GAP
+        went = await self.android.notice(owner, device, app, chat, kind, notice_title(title, app, label, meta),
+                                         app_label(app, label, meta), turn, now, ended, loud, automation, phones)
+        if went and loud:
+            self.android_rang[owner] = now
+        return went
+
+    async def sweep_android(self):
+        """design-2 2.6: which of an account's computers are online, said when it changes; a phone whose row is gone
+        (a new password) loses its connection too, as an iPhone's row would be dropped."""
+        now = self.clock()
+        with self.store.connect() as db:
+            owners = {r[0] for r in db.execute("SELECT DISTINCT owner FROM push_phones WHERE platform='android'")}
+            owned = {r['id']: (r['owner'], r['label']) for r in db.execute(
+                'SELECT id,owner,label FROM devices WHERE revoked=0')}
+            known = {r[0] for r in db.execute('SELECT id FROM push_phones')}
+        for ident in list(self.android.links):
+            if ident not in known:
+                await self.android_close(ident, 1000, '这部手机已经不在账号里了')
+        for owner in owners:
+            online = {device for device, (who, _) in owned.items()
+                      if who == owner and device in self.hub.connections and self.heard(device, now)}
+            before = self.android.online.get(owner)
+            self.android.online[owner] = online
+            if before is None:
+                continue  # the phone's hello just said which computers are online
+            for device in before - online:
+                await self.android.computer(owner, device, owned.get(device, (owner, ''))[1], False)
+            for device in online - before:
+                await self.android.computer(owner, device, owned[device][1], True)
+        for owner in list(self.android.online):
+            if owner not in owners:
+                self.android.online.pop(owner, None)
 
     async def notice(self, owner, device, app, chat, kind, label, phones, now, turn=0, title='', loud=True, force=False,
                      ended=0, min_protocol=1, meta=None):
