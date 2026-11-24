@@ -3,6 +3,7 @@ phones' registry behind the sign-in, and a computer's event read through its tun
 only. Apple is never asked: a fake sender takes what would go, and httpx's MockTransport answers for Apple."""
 import asyncio
 import base64
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -240,6 +241,25 @@ class WithoutAppleTests(RelayTests):
         self.assertEqual(answer['error'], '服务器还没开通遥应通知')
         self.assertEqual((await self.post('state', {}, cookie=False))[0], 401)
 
+    async def test_an_android_phone_registers_without_an_apns_key(self):
+        """design-2 1.1: the relay has no Apple key, yet an Android phone registers, asks its state, unregisters and
+        asks for a test; only the test says the phone is not connected (there is no channel yet)."""
+        fingerprint = hashlib.sha256(b'a-secret-for-android').hexdigest()
+        self.assertEqual(await self.post('register', {'token': fingerprint, 'platform': 'android',
+                                                      'environment': 'relay', 'label': 'Pixel 9',
+                                                      'version': '1.0.10', 'language': 'zh-Hans'}),
+                         (200, {'ok': True}))
+        self.assertEqual(await self.post('state', {'token': fingerprint}),
+                         (200, {'available': True, 'registered': True, 'phones': 1}))
+        status, answer = await self.post('test', {'token': fingerprint})
+        self.assertEqual(status, 400)
+        self.assertIn('没连着中转', answer['error'])
+        self.assertEqual(await self.post('unregister', {'token': fingerprint}), (200, {'ok': True}))
+        self.assertEqual(await self.post('state', {'token': fingerprint}),
+                         (200, {'available': False, 'registered': False, 'phones': 0}))
+        # an iPhone still cannot register on this relay (nothing changed for Apple's way)
+        self.assertEqual((await self.post('register', {'token': PHONE}))[1]['code'], 'push_unavailable')
+
 
 class WithAppleTests(RelayTests):
     def setUp(self):
@@ -272,10 +292,27 @@ class WithAppleTests(RelayTests):
         self.assertEqual(self.phones(), [])
 
     async def test_what_is_not_a_phones_token_is_turned_away(self):
-        for data, words in (({'token': 'not-hex'}, '推送令牌无效'), ({'token': PHONE, 'platform': 'android'}, '这种手机还不能收遥应通知'),
+        for data, words in (({'token': 'not-hex'}, '推送令牌无效'), ({'token': PHONE, 'platform': 'harmony'}, '这种手机还不能收遥应通知'),
                             ({'token': PHONE, 'environment': 'staging'}, '推送环境无效')):
             status, answer = await self.post('register', data)
             self.assertEqual((status, answer['error']), (400, words))
+        self.assertEqual(self.phones(), [])
+
+    async def test_an_android_phone_registers_with_the_relay_environment(self):
+        """design-2 1.1: an Android phone's environment is 'relay', not an Apple host; the same fingerprint may
+        register, ask its state and unregister on a relay that does have an APNs key."""
+        self.assertEqual(await self.post('register', {'token': ANDROID, 'platform': 'android',
+                                                      'environment': 'relay', 'label': 'Pixel 9',
+                                                      'version': '1.0.10'}),
+                         (200, {'ok': True}))
+        phone = self.phones()[0]
+        self.assertEqual((phone['platform'], phone['environment'], phone['label'], phone['language']),
+                         ('android', 'relay', 'Pixel 9', 'zh-Hans'))
+        self.assertEqual(await self.post('state', {'token': ANDROID}),
+                         (200, {'available': True, 'registered': True, 'phones': 1}))
+        self.assertEqual((await self.post('register', {'token': ANDROID, 'platform': 'android',
+                                                       'environment': 'production'}))[1]['error'], '推送环境无效')
+        self.assertEqual(await self.post('unregister', {'token': ANDROID}), (200, {'ok': True}))
         self.assertEqual(self.phones(), [])
 
     async def test_ten_phones_at_most_and_a_new_password_drops_them(self):

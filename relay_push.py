@@ -41,7 +41,7 @@ TOPIC = 'com.pocketagentdesk.teleply'
 # developer portal lists themes by Bundle ID, so the topic is the app's plus Apple's suffix; 阶段零 proves it.
 ISLAND_TOPIC = TOPIC + '.push-type.liveactivity'
 HOSTS = {'production': 'api.push.apple.com', 'development': 'api.sandbox.push.apple.com'}
-PLATFORMS = ('ios',)        # an Android channel (Huawei, FCM) would add its own name and sender here
+PLATFORMS = ('ios', 'android')  # android: the phone's own WebSocket to this relay (design-2 1.2), no Apple involved
 LEGACY_APPS = {'codex': 'Codex', 'claude': 'Claude', 'deepseek': 'DeepSeek'}
 APP_ID = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
 LANGS = ('zh-Hans', 'en')
@@ -433,12 +433,15 @@ class Push:
             given = data.get('token', '').strip().lower()
             with self.store.connect() as db:
                 phones = db.execute('SELECT count(*) FROM push_phones WHERE owner=?', (owner,)).fetchone()[0]
-                mine = bool(given) and db.execute('SELECT 1 FROM push_phones WHERE owner=? AND token=?',
-                                                  (owner, given)).fetchone() is not None
-            return {'available': self.available, 'registered': mine, 'phones': phones}
+                mine = db.execute('SELECT platform FROM push_phones WHERE owner=? AND token=?',
+                                  (owner, given)).fetchone() if given else None
+            # An Android phone can get notices from a relay without an APNs key (design-2 1.1).
+            return {'available': self.available or bool(mine and mine['platform'] == 'android'),
+                    'registered': mine is not None, 'phones': phones}
         if action == 'register':
             self.register(owner, data)
             self.wake()
+            await self.start()  # an Android phone starts the sweeps on a relay without an APNs key
             return {'ok': True}
         if action == 'unregister':
             phone_token = data.get('token', '').strip().lower()
@@ -461,16 +464,24 @@ class Push:
 
     def register(self, owner, data):
         token = data.get('token', '').strip().lower()
-        platform, environment = data.get('platform', 'ios'), data.get('environment', 'production')
-        label, version = data.get('label', '').strip()[:40] or 'iPhone', data.get('version', '').strip()[:20]
+        platform = str(data.get('platform', 'ios')).strip().lower() or 'ios'
+        label, version = data.get('label', '').strip()[:40], data.get('version', '').strip()[:20]
         language = language_of(data.get('language'))
         protocol = _parse_protocol(data.get('protocol'), 1)
         if not TOKEN.fullmatch(token):
             raise ValueError('推送令牌无效')
         if platform not in PLATFORMS:
             raise ValueError('这种手机还不能收遥应通知')
-        if environment not in HOSTS:
-            raise ValueError('推送环境无效')
+        if platform == 'android':  # its own connection carries the notices: no APNs host, no Apple key (1.1)
+            environment = str(data.get('environment', 'relay')).strip() or 'relay'
+            if environment != 'relay':
+                raise ValueError('推送环境无效')
+            label = label or 'Android'
+        else:
+            environment = data.get('environment', 'production')
+            if environment not in HOSTS:
+                raise ValueError('推送环境无效')
+            label = label or 'iPhone'
         now = self.clock()
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -488,12 +499,28 @@ class Push:
             db.execute('INSERT INTO push_phone_protocol(token,protocol) VALUES (?,?) '
                        'ON CONFLICT(token) DO UPDATE SET protocol=excluded.protocol', (token, protocol))
 
+    def for_android(self, action, data):
+        """Whether this push request belongs to an Android phone, which needs no APNs key (design-2 1.1)."""
+        if action == 'register':
+            return str(data.get('platform', 'ios')).strip().lower() == 'android'
+        if action in ('unregister', 'test'):
+            token = str(data.get('token', '')).strip().lower()
+            if not token:
+                return False
+            with self.store.connect() as db:
+                return db.execute('SELECT 1 FROM push_phones WHERE token=? AND platform="android"',
+                                  (token,)).fetchone() is not None
+        return False
+
     async def test(self, owner, token):
         with self.store.connect() as db:
-            phone = db.execute('SELECT * FROM push_phones WHERE owner=? AND token=? AND platform="ios"',
-                               (owner, token)).fetchone()
+            phone = db.execute('SELECT * FROM push_phones WHERE owner=? AND token=?', (owner, token)).fetchone()
         if not phone:
             raise ValueError('这部手机还没登记遥应通知，请重新打开')
+        if phone['platform'] == 'android':
+            raise ValueError('这部手机现在没连着中转，稍后再试')
+        if phone['platform'] != 'ios':  # never hand anything but an iPhone to APNs (design-2 2.2)
+            raise ValueError('这种手机还不能收遥应通知')
         lang = language_of(phone['language'])
         payload = {'aps': {'alert': {'title': 'Teleply' if english(lang) else '遥应',
                                      'body': 'Test notification. Notifications are working.' if english(lang)
@@ -663,11 +690,16 @@ class Push:
     # -- listening to the computers
 
     async def start(self, app=None):
-        if self.available and self.task is None:
+        if self.task is None and (self.available or self.has_android()):
             self.woken = asyncio.Event()
             self.pump_lock = asyncio.Lock()
             self.task = asyncio.create_task(self.sweep())
             self.pump_task = asyncio.create_task(self.island_loop())
+
+    def has_android(self):
+        """Whether an Android phone is registered: its channel runs without an APNs key (design-2 2.1)."""
+        with self.store.connect() as db:
+            return db.execute('SELECT 1 FROM push_phones WHERE platform="android" LIMIT 1').fetchone() is not None
 
     async def stop(self, app=None):
         tasks = [t for t in [self.task, self.pump_task, *self.watchers.values()] if t]

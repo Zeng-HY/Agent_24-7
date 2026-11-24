@@ -304,7 +304,8 @@ class Service:
                 return web.json_response({'error':'电脑已离线，请等待上线后再连接','code':'device_offline'},status=409,headers={'Cache-Control':'no-store'})
             result['url']='/d/'+ident+'/'
         elif action.startswith('push/'):  # 遥应通知 on this phone (relay_push.py)
-            if action!='push/state' and not self.push.available:
+            # An Android phone needs no APNs key: its own connection carries its notices (design-2 1.1).
+            if action!='push/state' and not self.push.available and not self.push.for_android(action[5:],data):
                 return web.json_response({'error':'服务器还没开通遥应通知','code':'push_unavailable'},status=409,headers={'Cache-Control':'no-store'})
             result=await self.push.account(action[5:],token,data)
         else: raise web.HTTPNotFound()
