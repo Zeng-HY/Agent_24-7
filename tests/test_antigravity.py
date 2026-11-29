@@ -1453,6 +1453,60 @@ class PictureTests(ControlBase):
             self.assertEqual(item["mimeType"], "image/png")
             self.assertTrue(base64.b64decode(item["inlineData"]).startswith(b"\x89PNG\r\n\x1a\n"))
 
+    def send_file(self, **extras):
+        ref = {"kind": "file", "app": "antigravity", "id": "sample", "upload": "sample-upload"}
+        files = Mock()
+        files.resolve.return_value = {"kind": "file", "path": "X:/fixtures/sample.txt",
+                                      "type": "text", "size": 12, "from_phone": True}
+        self.handler.server.references = References(None, home=self.home, files=files)
+        antigravity.AGENT().http_send(self.handler, {"id": "a", "references": [ref], **extras})
+        self.assertEqual(self.handler.sent[-1][0], 200)
+        files.mark_used.assert_called_once_with(["sample-upload"])
+        return self.app_hub.calls("SendUserCascadeMessage")[-1]["body"]
+
+    def test_file_only_message_can_be_confirmed_from_its_composed_text(self):
+        self.transcript_path("a").parent.mkdir(parents=True, exist_ok=True)
+        text = self.send_file()["items"][0]["text"]
+        self.assertTrue(text.startswith("请查看附带的文件。\n\n"))
+        self.assertIn("X:/fixtures/sample.txt", text)
+        agent = antigravity.AGENT()
+        self.assertFalse(agent.check("a")["delivered"])
+        self.append_user_input(text)
+        self.assertTrue(agent.check("a")["delivered"])
+
+    def test_file_description_follows_the_original_text(self):
+        text = self.send_file(text="测试正文")["items"][0]["text"]
+        self.assertTrue(text.startswith("测试正文\n\n附带的文件"))
+        self.assertIn("X:/fixtures/sample.txt", text)
+
+    def test_picture_and_file_are_sent_together(self):
+        picture = self.store(fake.picture("PNG"))
+        body = self.send_file(attachments=[picture["id"]])
+        self.assertEqual(len(body["media"]), 1)
+        self.assertEqual(body["media"][0]["mimeType"], "image/png")
+        self.assertIn("X:/fixtures/sample.txt", body["items"][0]["text"])
+
+    def test_invalid_references_are_refused_before_composing(self):
+        self.handler.server.references = Mock()
+        for refs in ([{"kind": "skill"}], None, {}, [None]):
+            with self.subTest(refs=refs):
+                antigravity.AGENT().http_send(self.handler, {"id": "a", "text": "测试", "references": refs})
+                self.assertEqual(self.handler.sent[-1], (400, {
+                    "error": "Antigravity 不能用技能，只能引用对话、附文件", "not_submitted": True}))
+        self.handler.server.references.compose.assert_not_called()
+        self.assertEqual(self.app_hub.requests, [])
+
+    def test_missing_references_service_stops_the_send(self):
+        antigravity.AGENT().http_send(self.handler, {"id": "a", "references": [{"kind": "file"}]})
+        self.assertEqual(self.handler.sent[-1], (503, {"error": "引用服务暂不可用", "not_submitted": True}))
+        self.assertEqual(self.app_hub.requests, [])
+
+    def test_composition_error_stops_the_send(self):
+        self.handler.server.references = References(None, home=self.home)
+        antigravity.AGENT().http_send(self.handler, {"id": "a", "references": [{"kind": "file"}]})
+        self.assertEqual(self.handler.sent[-1], (400, {"error": "引用无效或重复，请重新选择", "not_submitted": True}))
+        self.assertEqual(self.app_hub.requests, [])
+
     def test_one_bad_picture_stops_the_whole_message(self):
         good = self.store(fake.picture("PNG"))
         broken = "b" * 32

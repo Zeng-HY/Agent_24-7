@@ -1885,6 +1885,7 @@ class AntigravityAgent(Agent):
 
     def http_send(self, handler, body: dict) -> None:
         """A message with pictures: every picture is decoded and re-encoded before any of them is sent."""
+        import chats
         import time
         started = time.monotonic()
         images = []
@@ -1906,9 +1907,23 @@ class AntigravityAgent(Agent):
                     raise ControlError("图片合计太大，这条没有发出去", 400)
             # The phone's own media field is never forwarded: only the pictures prepared just above may go out.
             payload = {key: value for key, value in body.items() if key != "media"}
-            if media:
-                if not str(payload.get("text") or "").strip():
-                    payload["text"] = "请查看这些图片。"
+            if "references" in body:
+                refs = body["references"]
+                if not isinstance(refs, list) or any(
+                    not isinstance(ref, dict) or ref.get("kind") not in ("chat", "file", "folder")
+                    for ref in refs
+                ):
+                    raise ControlError("Antigravity 不能用技能，只能引用对话、附文件", 400)
+                references = getattr(handler.server, "references", None)
+                if references is None:
+                    raise ControlError("引用服务暂不可用", 503)
+                try:
+                    payload["text"], _ = references.compose(
+                        self.id, str(body.get("id") or ""), str(body.get("text") or ""), refs)
+                except chats.ChatError as exc:
+                    raise ControlError(str(exc), 400) from exc
+            if media and not str(payload.get("text") or "").strip():
+                payload["text"] = "请查看这些图片。"
             result = self.send(payload, media=media)
             for image in images:
                 image["used"] = True

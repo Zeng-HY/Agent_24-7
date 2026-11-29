@@ -135,6 +135,7 @@ Windows 打包配置 `deploy/windows/AgentRemote.spec` 使用 `collect_submodule
 只有把对应 `capabilities` 改成 `True`（或把模式加入 `send_modes`）时才需要实现：
 
 - **发送与回执**：`send(payload)`、`check(conv_id, offset, text)`
+  自行接管 `http_send` 的助手要像 Claude、DeepSeek 一样调用 `references.compose` 把引用合成进正文，否则手机发来的文件会被丢掉。
 - **停止 / 队列 / 回答 / 电脑上打开**：`stop(payload)`、`queue(payload)`、`answer(payload)`、`open(conv_id)`
 - **新建对话**：`new_options(svc)`、`create(payload)`、`create_status(request_id)`（若直接自己管理新建流程而非走 `new_conversations.NewConversations` 状态机，将类属性设为 `new_managed = False`，参考 `agents/testing.py`）
 - **归档 / 恢复 / 删除**：`archive(conv_id)`、`restore(conv_id)`、`delete(conv_id)`、`archived_list(svc)`
