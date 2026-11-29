@@ -1,9 +1,9 @@
-# 遥应 Teleply iOS 版（原生 SwiftUI；1.0 构建 41（语音试用，不送审）已传 TestFlight；1.0 构建 40 已传 TestFlight；1.0 构建 39 已传 TestFlight；0.9.4 构建 38 已传 TestFlight；0.9.3 构建 37 已传 TestFlight；0.9.2 构建 36 已传 TestFlight；0.9.1 构建 35 已传 TestFlight；0.9.0 构建 34 已传 TestFlight；0.8.0 构建 33 已传 TestFlight；0.7.6 构建 32 已传 TestFlight；0.7.5 构建 31 已传 TestFlight；0.7.4 构建 30 滚动诊断测试版已传 TestFlight；0.7.4 构建 29 已传 TestFlight；0.7.3 构建 28 已传 TestFlight；0.7.2 构建 27 已传 TestFlight；0.7.1 构建 26 已传 TestFlight；0.7.0 构建 25 已传 TestFlight；0.6.6 构建 24 已传 TestFlight；0.6.5 构建 23 已传 TestFlight；0.6.0 灵动岛）
+# 遥应 Teleply iOS 版（原生 SwiftUI；1.0 构建 41（语音：iPhone 先出字、电脑再转写；不送审）已传 TestFlight；1.0 构建 40 已传 TestFlight；1.0 构建 39 已传 TestFlight；0.9.4 构建 38 已传 TestFlight；0.9.3 构建 37 已传 TestFlight；0.9.2 构建 36 已传 TestFlight；0.9.1 构建 35 已传 TestFlight；0.9.0 构建 34 已传 TestFlight；0.8.0 构建 33 已传 TestFlight；0.7.6 构建 32 已传 TestFlight；0.7.5 构建 31 已传 TestFlight；0.7.4 构建 30 滚动诊断测试版已传 TestFlight；0.7.4 构建 29 已传 TestFlight；0.7.3 构建 28 已传 TestFlight；0.7.2 构建 27 已传 TestFlight；0.7.1 构建 26 已传 TestFlight；0.7.0 构建 25 已传 TestFlight；0.6.6 构建 24 已传 TestFlight；0.6.5 构建 23 已传 TestFlight；0.6.0 灵动岛）
 
 ## 1.0 构建 41：语音「iPhone 先出字，电脑再转写」（11-29，已传 TestFlight；只是试用，送审仍选构建 40）
 
 - 构建 41（Codemagic `6b0bf59faaa203c69a48108f`，约 5 分钟，`UPLOAD SUCCEEDED`），从 `ios-voice-hybrid`（`e3ae4b9`）打；版本 1.0。打包前 `TeleplyCore` 436 项测试（55 个套件）全过，包检查通过；编译检查 `6b0bf3fc72740f00601024ff` 也过了。只进内部测试。
-- 分支 `ios-voice-hybrid` 是构建 40 的代码（`61515e9`）加语音改动，**没有并进 `ipad-adapt`**，真机试过再并。苹果要是打回构建 40，修复版从 `ipad-adapt` 打，不带这次的改动。
+- 分支 `ios-voice-hybrid` 是构建 40 的代码（`61515e9`）加语音改动。11-29 电脑端打开语音后，你在 iPhone 上试过，说好用，于是 `ipad-adapt` 快进到了这里，以后的 iOS 都从 `ipad-adapt` 打。`ios-1.0` 留在 `61515e9`，就是送审的构建 40 的代码：苹果要是打回构建 40，修复版从 `ios-1.0` 打，不带这次的改动。
 - **这一版是什么**（设计 `docs/handoff-ios-voice-hybrid.md`）：电脑开了语音、但没有本地识别时，说话时用 iPhone 自带识别即时出字；松手后整段录音交给电脑转写，几秒后正式文字自动换掉 iPhone 的字；开着「录音后自动整理」时再换成整理后的字。每一步都能撤销。打包版电脑端就是这种电脑：只能整段转写，用的钥匙和模型与 VoiceAnywhere 相同（`openai/gpt-transcribe`）。
 - **三种走法**按电脑 `voice/status` 的回答选：有本地识别，照旧边说边送电脑；只能转写，用上面这种；没开语音，只用 iPhone 识别，和以前一样。回答记 60 秒；回到前台、或隔一分钟以上再录音时重新问。
 - **谁做的**：DeepSeek 实现（`2e319f6`），Codex（gpt-6.2-astra）按复审意见修改（`e3ae4b9`）。修改包括：补上两处编译不过的写法；「电脑转写中…」不再一直挂着；连着录时，等这段录完再换上一段的字；松手后两秒内取消，麦克风不再按不动；换电脑时不再记错语音状态。
