@@ -14,7 +14,7 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     for action in ('pro', 'free', 'show'):
         command = sub.add_parser(action)
-        command.add_argument('email')
+        command.add_argument('account', help='账号名或绑定的邮箱')
         if action == 'pro':
             command.add_argument('--until', type=date.fromisoformat, required=True)
     args = parser.parse_args()
@@ -31,7 +31,7 @@ def main():
         parser.error('找不到账号库')
     store = Identity(args.state)
     RelayVoice.ensure_tables(store)
-    row = store.user(store.email(args.email))
+    row = store.user(args.account)
     if row is None:
         parser.error('找不到账号')
     if args.action != 'show':

@@ -58,10 +58,10 @@ sudo bash teleply-voice-0.1.0/install-voice.sh
 
 ## 三、给账号开 Pro、查用量、关 Pro
 
-在大陆站终端运行，按提示填账号邮箱和到期日。按 UTC 计算，到期日当天全天有效。
+在大陆站终端运行，按提示填账号名（登录用的名字，也可以填账号绑定的邮箱）和到期日。按 UTC 计算，到期日当天全天有效。
 
 ```bash
-read -rp '账号邮箱：' email
+read -rp '账号名或邮箱：' email
 read -rp '到期日期（YYYY-MM-DD）：' until
 sudo /opt/agent-relay-027/.venv/bin/python /opt/agent-relay-027/relay_admin.py pro "$email" --until "$until"
 ```
