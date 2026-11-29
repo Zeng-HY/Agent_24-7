@@ -219,8 +219,8 @@ public final class AppModel {
     /// Clears the page just left once its slide-out is over.
     @ObservationIgnored var leaving: Task<Void, Never>?
     @ObservationIgnored var undoSerial = 0
-    /// Whether each computer has its voice service on, as asked once.
-    @ObservationIgnored var voiceOn: [String: Bool] = [:]
+    /// How each computer's voice goes, and when it was last asked (ms; see AppModel+Archive).
+    @ObservationIgnored var voiceRoutes: [String: VoiceRouteDecision] = [:]
     /// Archives under way by row; 撤销 waits for its own to finish first.
     @ObservationIgnored var archiving: [String: Task<Bool, Never>] = [:]
     /// The new conversation's sheet being filled and opened (tests wait for it).

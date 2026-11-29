@@ -225,7 +225,57 @@ public func rangeAfterSwap(start: Int, end: Int, swappedAt: Int, removed: Int, i
 
 ## 5 结果（实现的人填）
 
-（待填：做了什么、改了哪些文件、怎么核对的、没做什么、最担心编不过的地方。）
+**结论**：第 2.1–2.7 节按设计做完；这台电脑没有 Swift，未编译、未跑测试，等 Codemagic 编译、跑测试和第 6 节的真机核对。本机只跑了 `check-strings.py`（0 缺口）。
+
+**做了什么**
+
+- 纯函数（2.1、2.4）：`VoiceRoute`（`.phone` / `.computer` / `.phoneThenComputer`）和 `voiceRoute(status:)`，规则照设计按顺序判。`swapDictation` 原位对不上时在整个输入框里找那段字，正好出现一次才换，零次或多次返回 nil。新增 `rangeAfterSwap(start:end:swappedAt:removed:inserted:)`：换的字在光标前（含正好末尾）按长度差挪，在后面不动，重叠返回 nil。
+- 问电脑（2.2）：`voiceOn` 换成 `voiceRoutes: [String: VoiceRouteDecision]`（走法 + 问的毫秒）；`voiceRoute()` 同一台电脑一分钟内直接答记下的，404 记 `.phone`，别的失败回 `.phoneThenComputer` 且不记。`forgetVoiceRoute(_:)` 在电脑转写回 404 时把这台电脑记成 `.phone`（如果这一分钟里已经问出别的走法，就不覆盖）。`voiceRoute(force: true)` 是给 `refresh()` 绕过一分钟缓存用的，`voiceRoute()` 照样能调。
+- `Voice.swift`（2.3）：`computer: Bool?` 换成 `route: VoiceRoute?`；`check` 先置 nil 再问（换了电脑时旧回答不写回）；新增 `refresh`，不清旧值、问到才换，`begin()` 时离上次问超过一分钟和 `MicButton` 回到前台时调用。`Session` 记开始时的走法、当时的草稿和可挪的 `start`/`end`。松手时 `.phoneThenComputer` 先把整段录音 `POST voice`（`tidy=0`、`audio/wav`）发出去，再照旧等 iPhone 最后两秒、把它的字放进输入框（不整理）。回来以后按顺序：404 → 失败（重试同一段录音）→ 转写为空 → 换了对话（填到这里）→ iPhone 没字（放在开始时的光标或末尾）→ 换字（一样就不换）→ 换不上（填到末尾）。录音进行中回来的交换照做但不显示任何提示，并按 `rangeAfterSwap` 挪新录音的位置，重叠就不换；此时也不启动整理（它的结果本来会被 `tidyIn` 丢掉）。`.computer` 的流程一行没改。
+- 设置页（2.5）：`VoiceSection` 改用 `voiceRoute()`；只有 `.phone` 禁用「录音后自动整理」和「语音词典」；底部说明按三种走法三选一。
+- 文字（2.6）：7 条新句子进 `Localizable.xcstrings`（5 条提示、「填到末尾」、设置页那句），英文照设计里的建议，用同一个文件末尾的格式追加。
+- 测试（2.7）：`VoiceRouteTests`（local ready / loading / 有错误且 cloud ready / 有错误且 cloud 不 ready / 没有 local 键）、`MovedDictationTests`（原位置、前面插字、出现两次、改过）、`RangeAfterSwapTests`（前、后、重叠、光标正好在末尾），共 9 项，只追加。
+
+**和设计的几处出入**
+
+- `voiceAvailable()` 没有删：已有测试 `theComputersRecogniserHearsPiecesThenTheSentenceAndTidies` 在用它，规则是已有测试不改。留了一行包装 `await voiceRoute() != .phone`；`Voice.swift` 和设置页都不再用它。
+- `voiceRoute(force:)` 比设计多一个 `force` 参数（默认 false），因为「回到前台就问一次」必须绕过一分钟缓存；`voiceRoute()` 的写法不变。
+- iPhone 没字、整理关着时只把转写放进输入框，不弹「已换成电脑转写」和「撤销」：没有 iPhone 的字可撤销。设计说「按第 6 条后半段处理整理」，这里只做了整理那一半。
+- 转写回来时又在录新的一段：所有提示都不显示（包括失败、空的、404 的「没听清」），换字、填空和挪位置照做；这段录音如果失败也不弹「重试」，它自己的 iPhone 字保留。设计原文只写了换字那一条不显示提示。
+
+**改了哪些文件**
+
+- `apps/ios/TeleplyCore/Sources/TeleplyModel/VoiceText.swift`
+- `apps/ios/TeleplyCore/Sources/TeleplyState/AppModel.swift`（只 `voiceOn` 那一行和它上面那行注释）
+- `apps/ios/TeleplyCore/Sources/TeleplyState/AppModel+Archive.swift`（语音那几个函数，加了 `VoiceRouteDecision`）
+- `apps/ios/Teleply/Composer/Voice.swift`
+- `apps/ios/Teleply/Settings/NotifyVoiceSettings.swift`
+- `apps/ios/Teleply/Resources/Localizable.xcstrings`（只追加 7 条）
+- `apps/ios/TeleplyCore/Tests/TeleplyCoreTests/VoiceTests.swift`（只追加 3 个 struct）
+- 本文件第 5 节
+
+没动版本号、README、`project.yml`、包依赖；没动 `.computer` 的流程；已有中文和已有测试一字没改；电脑端代码一行没改。
+
+**怎么核对的**
+
+- 本机跑 `python apps/ios/scripts/check-strings.py`：917 条中文串全部有英文，0 缺口，退出码 0。
+- `Localizable.xcstrings` 用 Python 的 `json.load` 读了一遍，1007 条，新加的 7 条都在、能取到值。
+- 没有 Swift，所以没编译、没跑测试。用脚本按「跳过注释和字符串」数了改过的 5 个 Swift 文件的括号，全部配平；再逐段读 diff，对着设计一条一条核。
+- 类型和并发逐处看过：`Session` 只在主线程用；识别回调仍然只把普通值带回主线程；新起的 `Task` 都从主线程方法里起、继承主线程隔离；没有新增带标签初始化器引用这类以前编不过的写法。
+
+**没做 / 没验**
+
+- 没编译、没跑测试、没上 Codemagic、没推、没打包、没动 TestFlight；第 6 节五条真机核对没做。
+- 没调用正在运行的电脑端，也没读真实对话。
+- 一个原来就有的边角没动：录音正在收尾的那两秒里换对话会走 `cancel()` → `drop()`，`.phone` 那条路会把 `busy` 停在 true（`drop` 不管 `busy`），`.phoneThenComputer` 沿用同一条路。这不在设计里，没有改。
+
+**最担心编不过的地方**
+
+1. `AppModel+Archive.swift` 里的 `TeleplyModel.voiceRoute(status: status)`：方法 `voiceRoute(force:)` 和自由函数同名，只能靠参数标签和模块限定分开，这一处最不放心。
+2. `Voice.swift` 里 `if let lastAsked`（属性上的可选绑定简写）和 `route == VoiceRoute.phone`（故意写成显式类型，避开可选成员推断）。
+3. `Session` 上新加的 `Task<Void, Never>`、`(reply: JSONValue?, off: Bool)?` 元组（赋值时元素和整个元组两级可选提升），以及 `Task {}` 在主线程上的隔离推断。
+4. `startPhone` 现在先看 `SFSpeechRecognizer.authorizationStatus() == .authorized` 再建识别请求；权限被拒时 `.phoneThenComputer` 不丢录音，`.phone` 照旧报错。
+5. `rangeAfterSwap` 带标签元组的 `public` 返回值，以及测试里用 `?.start` / `?.end` 逐个比。
 
 ## 6 真机核对（审核的人做）
 

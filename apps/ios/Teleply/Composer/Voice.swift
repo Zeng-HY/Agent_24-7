@@ -69,7 +69,8 @@ struct VoicePill: Equatable {
 /// of audio goes to its recogniser at a time and the words show in the card as they come; ✓ (or letting go after
 /// holding) puts them where the cursor was, and with 录音后自动整理 the computer then tidies them, which 撤销 undoes.
 /// When the computer loses the recording, all of it goes to its cloud recogniser instead. A computer with voice
-/// turned off leaves the phone's own recogniser. Nothing is ever sent by itself, and no audio is kept.
+/// turned off leaves the phone's own recogniser; one that can only transcribe (no recogniser of its own) lets the
+/// phone show its own words while the whole recording goes to the computer, whose transcript then replaces them.
 @Observable
 final class VoiceInput {
     enum Mode { case idle, press, hold, recording, finishing }
@@ -81,13 +82,15 @@ final class VoiceInput {
     var cancelArmed = false
     var pill: VoicePill?
     private(set) var levels: [Float] = []
-    /// Whether the computer in use has its voice service; nil until asked.
-    private(set) var computer: Bool?
+    /// How the computer in use does voice (handoff iOS 语音 §2.1); nil until asked.
+    private(set) var route: VoiceRoute?
     var active: Bool { mode != .idle }
 
     @ObservationIgnored private var session: Session?
     @ObservationIgnored private var busy = false
     @ObservationIgnored private var pillAction: (() -> Void)?
+    /// When the computer's voice was last asked about (a recording over a minute later asks again).
+    @ObservationIgnored private var lastAsked: Date?
 
     /// One recording: where its words go, and what was said.
     private final class Session {
@@ -96,23 +99,30 @@ final class VoiceInput {
         let app: String
         let title: String
         let folder: String
-        let start: Int
-        let end: Int
-        let phone: Bool
+        var start: Int
+        var end: Int
+        let route: VoiceRoute
+        /// The box as it was when the recording began, to tell whether its cursor still means the same place.
+        let draft: String
         var all: [Int16] = []
         var queue: [Int16] = []
         var sid: String?
         var local = true
         var stopping = false
+        var dropped = false
         var capturing = false
         let capture = VoiceCapture()
         var sender: Task<Void, Never>?
+        /// The computer transcribing the whole recording after the phone's own words (phoneThenComputer).
+        var transcript: Task<Void, Never>?
+        /// That request's answer: its reply, or no reply with [off] (404, its voice is off). nil: not answered.
+        var transcriptAnswer: (reply: JSONValue?, off: Bool)?
         var request: SFSpeechAudioBufferRecognitionRequest?
         var recognition: SFSpeechRecognitionTask?
         /// What the phone's recogniser heard, every stretch of it: after a pause it starts afresh.
         var stretches = HeardStretches()
 
-        init(model: AppModel, chat: ChatKey, start: Int, end: Int, phone: Bool) {
+        init(model: AppModel, chat: ChatKey, start: Int, end: Int, route: VoiceRoute) {
             self.model = model
             self.chat = chat
             app = chat.app
@@ -120,14 +130,29 @@ final class VoiceInput {
             folder = model.chat?.folder ?? ""
             self.start = start
             self.end = end
-            self.phone = phone
+            self.route = route
+            draft = model.conversation.draft
         }
     }
 
-    /// Asks once per computer whether it has its voice on.
+    /// Asks once per computer how its voice goes; until it answers, nothing is known and the microphone is off.
     func check(_ model: AppModel) async {
-        computer = nil
-        computer = await model.voiceAvailable()
+        route = nil
+        let id = model.device?.id
+        lastAsked = Date()
+        let next = await model.voiceRoute()
+        guard model.device?.id == id else { return }
+        route = next
+    }
+
+    /// Asks again without clearing what is known: the recording starting now keeps the old answer, the next one uses
+    /// this. Called when a recording starts over a minute after the last answer and when the app comes back.
+    func refresh(_ model: AppModel) {
+        lastAsked = Date()
+        Task { [weak self] in
+            let next = await model.voiceRoute(force: true)
+            self?.route = next
+        }
     }
 
     func runPill() {
@@ -146,9 +171,8 @@ final class VoiceInput {
 
     /// Starts listening for [model]'s open conversation; [start]…[end] is the cursor or selection, in characters.
     func begin(_ model: AppModel, start: Int, end: Int) {
-        guard !active, !busy, let chat = model.conversation.key else { return }
-        let phone = computer == false
-        let s = Session(model: model, chat: chat, start: start, end: end, phone: phone)
+        guard !active, !busy, let chat = model.conversation.key, let route = route else { return }
+        let s = Session(model: model, chat: chat, start: start, end: end, route: route)
         session = s
         mode = .press
         heard = ""
@@ -157,28 +181,33 @@ final class VoiceInput {
         levels = []
         cancelArmed = false
         pill = nil
-        if phone {
-            startPhone(s)
-            return
-        }
-        // The computer starts listening while the phone does; without it, the cloud gets the whole recording.
-        Task { [weak self] in
-            do {
-                let started = try await model.voiceCall("voice/stream/start", query: [("tidy", VoiceSettings.tidy ? "1" : "0")])
-                let sid = started["sid"].string()
-                s.sid = sid.isEmpty ? nil : sid
-                if s.sid == nil {
+        // This recording goes with the answer known now; one over a minute old is asked again for the next.
+        if let lastAsked, Date().timeIntervalSince(lastAsked) > 60 { refresh(model) }
+        switch route {
+        case .phone:
+            startPhone(s, notice: true)
+        case .phoneThenComputer:
+            startPhone(s, notice: false)
+        case .computer:
+            // The computer starts listening while the phone does; without it, the cloud gets the whole recording.
+            Task { [weak self] in
+                do {
+                    let started = try await model.voiceCall("voice/stream/start", query: [("tidy", VoiceSettings.tidy ? "1" : "0")])
+                    let sid = started["sid"].string()
+                    s.sid = sid.isEmpty ? nil : sid
+                    if s.sid == nil {
+                        s.local = false
+                    } else if self?.session === s {
+                        self?.send(s)
+                    } else {
+                        self?.cancelOnComputer(s)
+                    }
+                } catch {
                     s.local = false
-                } else if self?.session === s {
-                    self?.send(s)
-                } else {
-                    self?.cancelOnComputer(s)
                 }
-            } catch {
-                s.local = false
             }
+            startCapture(s, buffers: nil)
         }
-        startCapture(s, buffers: nil)
     }
 
     /// A short tap: it keeps listening until ✓.
@@ -200,7 +229,7 @@ final class VoiceInput {
     private func feed(_ s: Session, _ samples: [Int16]) {
         guard session === s, !s.stopping else { return }
         s.all += samples
-        if !s.phone { s.queue += samples }
+        if s.route == .computer { s.queue += samples }
         levels.append(voiceLevel(samples))
         if levels.count > 160 { levels.removeFirst(levels.count - 160) }
         seconds = s.all.count / voiceRate
@@ -244,7 +273,11 @@ final class VoiceInput {
         busy = true
         s.capture.stop()
         s.capturing = false
-        if s.phone {
+        if s.route != .computer {
+            if s.route == .phoneThenComputer, s.all.count >= voiceRate / 2 {
+                // The whole recording starts on its way at once, while the phone says its last words.
+                s.transcript = transcribe(s)
+            }
             finishPhone(s)
             return
         }
@@ -299,9 +332,11 @@ final class VoiceInput {
 
     private func drop(_ s: Session) {
         s.stopping = true
+        s.dropped = true
         if s.capturing { s.capture.stop() }
         s.capturing = false
         s.sender?.cancel()
+        s.transcript?.cancel()
         s.recognition?.cancel()
         end()
         session = nil
@@ -326,24 +361,185 @@ final class VoiceInput {
 
     // MARK: The words in the draft
 
-    private func place(_ s: Session, _ text: String, raw: String, tidied: Bool, cloud: Bool) {
+    @discardableResult
+    private func place(_ s: Session, _ text: String, raw: String, tidied: Bool, cloud: Bool) -> VoicePlacement? {
         let chat = s.model.conversation
         if chat.key != s.chat {
             show("对话已经换了", action: "填到这里", hideAfter: .seconds(12)) {
                 if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
             }
-            return
+            return nil
         }
-        guard let placed = chat.insertVoice(s.chat, text, start: s.start, end: s.end) else { return }
+        guard let placed = chat.insertVoice(s.chat, text, start: s.start, end: s.end) else { return nil }
         if cloud {
             if tidied && !raw.isEmpty && raw != text {
                 tidiedPill(s, VoicePlacement(at: placed.at, text: placed.text, raw: raw, draft: placed.draft))
             } else {
                 pill = nil
             }
+            return placed
+        }
+        if VoiceSettings.tidy && s.route == .computer { tidyIn(s, placed) }
+        return placed
+    }
+
+    /// Where the words go when the phone heard none: the cursor's place when the box is still as it was, else the end.
+    private func placeTranscript(_ s: Session, text: String, raw: String) {
+        let chat = s.model.conversation
+        let same = chat.draft == s.draft
+        let before = chat.draft
+        let start = same ? min(max(0, s.start), before.count) : before.count
+        let end = same ? min(max(start, s.end), before.count) : before.count
+        guard let placed = chat.insertVoice(s.chat, text, start: start, end: end) else { return }
+        // A recording going on meanwhile moves along with the words put before it.
+        if let current = session, current !== s,
+           let moved = rangeAfterSwap(start: current.start, end: current.end, swappedAt: start, removed: 0,
+                                      inserted: chat.draft.count - before.count) {
+            current.start = moved.start
+            current.end = moved.end
+        }
+        finishTranscript(s, placed: placed, raw: raw, undo: nil)
+    }
+
+    /// The transcript replaces the phone's own words, when the box still holds them.
+    private func replacePhoneWords(_ s: Session, _ placed: VoicePlacement, text: String, raw: String) {
+        let chat = s.model.conversation
+        guard let wanted = swapDictation(chat.draft, placed, with: text) else {
+            wordsChanged(s, text: text)
             return
         }
-        if VoiceSettings.tidy && !s.phone { tidyIn(s, placed) }
+        // A recording going on meanwhile: its place moves by the change, or the swap falls over its words and waits.
+        var moved: (start: Int, end: Int)?
+        if let current = session, current !== s {
+            guard let next = rangeAfterSwap(start: current.start, end: current.end, swappedAt: wanted.at,
+                                            removed: placed.text.count, inserted: text.count) else { return }
+            moved = next
+        }
+        guard let swapped = chat.swapVoice(s.chat, placed, with: text) else {
+            wordsChanged(s, text: text)
+            return
+        }
+        if let moved, let current = session, current !== s {
+            current.start = moved.start
+            current.end = moved.end
+        }
+        finishTranscript(s, placed: swapped, raw: raw, undo: placed.text)
+    }
+
+    /// 填到末尾: the words the phone put in were changed or are gone, so the transcript goes to the end instead.
+    private func wordsChanged(_ s: Session, text: String) {
+        guard !active else { return }
+        show("输入框改过了，转写没换上", action: "填到末尾", hideAfter: .seconds(8)) {
+            let chat = s.model.conversation
+            if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
+        }
+    }
+
+    /// The transcript is in the box: 整理 next when that is on, otherwise say it replaced the phone's words.
+    private func finishTranscript(_ s: Session, placed: VoicePlacement, raw: String, undo: String?) {
+        // Another recording owns the card: the swap still stands, but no message (and 整理 would be dropped).
+        guard !active else { return }
+        if VoiceSettings.tidy {
+            tidyIn(s, VoicePlacement(at: placed.at, text: placed.text, raw: raw, draft: placed.draft))
+        } else if let undo {
+            show("已换成电脑转写", action: "撤销", hideAfter: .seconds(5)) {
+                _ = s.model.conversation.swapVoice(s.chat, placed, with: undo)
+            }
+        } else {
+            pill = nil
+        }
+    }
+
+    // MARK: The computer's transcript, after the phone's words
+
+    /// The whole recording to the computer's cloud recogniser with tidy=0: the transcript stays as it was said, and
+    /// 整理 is a step of its own afterwards (so its 撤销 goes back to the transcript).
+    private func transcribe(_ s: Session) -> Task<Void, Never> {
+        s.transcriptAnswer = nil
+        return Task {
+            do {
+                let reply = try await s.model.voiceCall("voice", query: [("tidy", "0"), ("app", s.app),
+                                                                         ("title", String(s.title.prefix(120))),
+                                                                         ("folder", String(s.folder.prefix(120)))],
+                                                        audio: wavBytes(s.all), type: "audio/wav")
+                s.transcriptAnswer = (reply: reply, off: false)
+            } catch let failure as ServiceFailure where failure.status == 404 {
+                s.transcriptAnswer = (reply: nil, off: true)
+            } catch {
+                // No answer: the phone's words stay, and 重试 sends the same recording again.
+            }
+        }
+    }
+
+    /// Waits for that transcript once the phone's words are in the box ([placed], when it heard any).
+    private func waitForTranscript(_ s: Session, placed: VoicePlacement?) {
+        guard let request = s.transcript else {
+            if placed == nil { show("没听清", hideAfter: .seconds(4)) }
+            return
+        }
+        if !active { show("电脑转写中…") }
+        Task { [weak self] in
+            await request.value
+            guard let self, !s.dropped else { return }
+            self.applyTranscript(s, placed: placed)
+        }
+    }
+
+    /// 重试: the same recording, sent again.
+    private func retryTranscript(_ s: Session, placed: VoicePlacement?) {
+        s.transcript = transcribe(s)
+        waitForTranscript(s, placed: placed)
+    }
+
+    private func applyTranscript(_ s: Session, placed: VoicePlacement?) {
+        // Asked again meanwhile and found without voice: the phone's words stay, and nothing more is said.
+        if route == VoiceRoute.phone { return }
+        guard let answer = s.transcriptAnswer else {
+            transcriptFailed(s, placed: placed)
+            return
+        }
+        if answer.off {
+            s.model.forgetVoiceRoute(s.route)
+            route = VoiceRoute.phone
+            if placed == nil, !active { show("没听清", hideAfter: .seconds(4)) }
+            return
+        }
+        guard let reply = answer.reply else { return }
+        let text = reply["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            if !active { show(placed == nil ? "没听清" : "电脑没听清，保留 iPhone 的识别", hideAfter: .seconds(4)) }
+            return
+        }
+        let said = reply["raw"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = said.isEmpty ? text : said
+        let chat = s.model.conversation
+        guard chat.key == s.chat else {
+            if !active {
+                show("对话已经换了", action: "填到这里", hideAfter: .seconds(12)) {
+                    if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
+                }
+            }
+            return
+        }
+        guard let placed else {
+            placeTranscript(s, text: text, raw: raw)
+            return
+        }
+        guard placed.text != text else {
+            // The same words: nothing to swap, but 整理 may still tidy them.
+            finishTranscript(s, placed: placed, raw: raw, undo: nil)
+            return
+        }
+        replacePhoneWords(s, placed, text: text, raw: raw)
+    }
+
+    /// The request came back with nothing: the phone's words stay, with 重试 for the same recording.
+    private func transcriptFailed(_ s: Session, placed: VoicePlacement?) {
+        guard !active else { return }
+        let text = placed == nil ? "没转成文字" : "电脑转写没成功，保留 iPhone 的识别"
+        show(text, action: "重试", error: true, hideAfter: .seconds(8)) { [weak self] in
+            self?.retryTranscript(s, placed: placed)
+        }
     }
 
     private func tidyIn(_ s: Session, _ placed: VoicePlacement) {
@@ -407,34 +603,42 @@ final class VoiceInput {
         }
     }
 
-    // MARK: The phone's own recogniser (the computer's voice is off)
+    // MARK: The phone's own recogniser (the computer's voice is off, or only transcribes)
 
-    private func startPhone(_ s: Session) {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable else {
+    private func startPhone(_ s: Session, notice: Bool) {
+        if SFSpeechRecognizer.authorizationStatus() == .authorized,
+           let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable {
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            request.shouldReportPartialResults = true
+            if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+            s.request = request
+            // The recogniser answers on a queue of its own: only plain values cross to the main actor. With the words go
+            // whether the answer closes a stretch (it carries metadata) and when its words start and end, so that a
+            // fresh start after a pause is told from a revision (HeardStretches).
+            s.recognition = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
+                let text = result?.bestTranscription.formattedString
+                let closes = result?.speechRecognitionMetadata != nil
+                let segments = result?.bestTranscription.segments ?? []
+                let startsAt = segments.first?.timestamp ?? 0
+                let endsAt = segments.last.map { $0.timestamp + $0.duration } ?? 0
+                let done = result?.isFinal == true || error != nil
+                Task { @MainActor in self?.heardOnPhone(s, text: text, closes: closes, start: startsAt, end: endsAt, done: done) }
+            }
+            if notice {
+                show(L(recognizer.supportsOnDeviceRecognition ? "这台电脑没开语音，用 iPhone 自带的识别" : "这台电脑没开语音，用 iPhone 自带的识别（可能联网）"))
+            }
+            // The request takes audio from any thread (Speech framework).
+            nonisolated(unsafe) let feed = request
+            startCapture(s) { buffer in feed.append(buffer) }
+            return
+        }
+        // No words from the phone are coming; the recording is not lost where the computer can transcribe it.
+        if s.route == .phone {
             drop(s)
             show("iPhone 的语音识别现在用不了，可以继续打字", error: true, hideAfter: .seconds(6))
             return
         }
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
-        s.request = request
-        // The recogniser answers on a queue of its own: only plain values cross to the main actor. With the words go
-        // whether the answer closes a stretch (it carries metadata) and when its words start and end, so that a
-        // fresh start after a pause is told from a revision (HeardStretches).
-        s.recognition = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
-            let text = result?.bestTranscription.formattedString
-            let closes = result?.speechRecognitionMetadata != nil
-            let segments = result?.bestTranscription.segments ?? []
-            let startsAt = segments.first?.timestamp ?? 0
-            let endsAt = segments.last.map { $0.timestamp + $0.duration } ?? 0
-            let done = result?.isFinal == true || error != nil
-            Task { @MainActor in self?.heardOnPhone(s, text: text, closes: closes, start: startsAt, end: endsAt, done: done) }
-        }
-        show(L(recognizer.supportsOnDeviceRecognition ? "这台电脑没开语音，用 iPhone 自带的识别" : "这台电脑没开语音，用 iPhone 自带的识别（可能联网）"))
-        // The request takes audio from any thread (Speech framework).
-        nonisolated(unsafe) let feed = request
-        startCapture(s) { buffer in feed.append(buffer) }
+        startCapture(s)
     }
 
     /// Each answer replaces only its own stretch; the stretches before a pause stay, shown as settled words.
@@ -451,7 +655,12 @@ final class VoiceInput {
     }
 
     private func finishPhone(_ s: Session) {
-        s.request?.endAudio()
+        guard let request = s.request else {
+            // No phone's words are coming (its recogniser was unavailable): settle at once for the computer's.
+            settlePhone(s)
+            return
+        }
+        request.endAudio()
         // The recogniser says its last word shortly after the audio ends; it gets two seconds.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
@@ -466,6 +675,12 @@ final class VoiceInput {
         let text = s.stretches.text
         s.recognition?.cancel()
         end()
+        if s.route == .phoneThenComputer {
+            // The phone's words go in at once; the computer's transcript replaces them when it comes.
+            let placed: VoicePlacement? = text.isEmpty ? nil : place(s, text, raw: text, tidied: false, cloud: false)
+            waitForTranscript(s, placed: placed)
+            return
+        }
         if text.isEmpty {
             show("没听清", hideAfter: .seconds(4))
             return
@@ -572,7 +787,7 @@ struct MicButton: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        let enabled = model.conversation.ready && voice.computer != nil
+        let enabled = model.conversation.ready && voice.route != nil
         ZStack {
             Circle().fill(fill)
             switch voice.mode {
@@ -605,7 +820,11 @@ struct MicButton: View {
             }
         }
         .task(id: model.device?.id) { await voice.check(model) }
-        .onChange(of: scenePhase) { if scenePhase == .background && voice.active { voice.finish() } }
+        .onChange(of: scenePhase) {
+            if scenePhase == .background && voice.active { voice.finish() }
+            // Back in the app, the computer's voice may have been turned on or off meanwhile.
+            if scenePhase == .active && voice.route != nil { voice.refresh(model) }
+        }
         .onChange(of: model.conversation.key) { if voice.active { voice.cancel() } }
         .onDisappear { if voice.active { voice.cancel() } }
     }
@@ -663,19 +882,23 @@ struct MicButton: View {
             }
     }
 
-    /// Listening needs the microphone, and the phone's recogniser its own permission; asked the first time, after
-    /// which it listens until ✓.
+    /// Listening needs the microphone, and the phone's recogniser its own permission. The computer's own recogniser
+    /// needs neither Speech; the iPhone-then-computer way goes on without Speech, only the computer then transcribes.
     private func start(tap: Bool) {
-        let phone = voice.computer == false
+        guard let route = voice.route else { return }
+        let phoneOnly = route == .phone
+        let speech = route != .computer
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
-            if phone && SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+            if speech && SFSpeechRecognizer.authorizationStatus() == .notDetermined {
                 Task {
-                    if await requestSpeech() == .authorized { begin(tap: true) }
+                    _ = await requestSpeech()
+                    if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized { return }
+                    begin(tap: true)
                 }
                 return
             }
-            if phone && SFSpeechRecognizer.authorizationStatus() != .authorized {
+            if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized {
                 model.workspace.error = "没有语音识别权限：到 设置 → 遥应 里打开语音识别；可以继续打字。"
                 return
             }
@@ -686,7 +909,8 @@ struct MicButton: View {
                     model.workspace.error = "没有麦克风权限：到 设置 → 遥应 里打开麦克风；可以继续打字。"
                     return
                 }
-                if phone && SFSpeechRecognizer.authorizationStatus() == .notDetermined, await requestSpeech() != .authorized { return }
+                if speech && SFSpeechRecognizer.authorizationStatus() == .notDetermined { _ = await requestSpeech() }
+                if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized { return }
                 begin(tap: true)
             }
         default:

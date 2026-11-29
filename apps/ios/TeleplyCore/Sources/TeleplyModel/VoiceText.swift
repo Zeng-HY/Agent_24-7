@@ -1,5 +1,23 @@
 import Foundation
 
+/// How the phone's voice goes with the computer in use (handoff iOS 语音 §2.1): the computer hears it as you talk,
+/// the phone shows its own words while the computer transcribes the recording after, or the phone alone.
+public enum VoiceRoute: Equatable, Sendable {
+    case phone
+    case computer
+    case phoneThenComputer
+}
+
+/// GET voice/status's answer → how voice goes: the computer's own recogniser ready (or still loading) hears it as you
+/// talk; without it, its cloud recogniser can transcribe the whole recording once the phone has shown its words;
+/// otherwise the phone alone.
+public func voiceRoute(status: JSONValue) -> VoiceRoute {
+    let local = status["local"]
+    if local["ready"].bool() || local["loading"].bool() { return .computer }
+    if status["cloud"]["ready"].bool() { return .phoneThenComputer }
+    return .phone
+}
+
 /// Where voice put its words in the draft (Android VoicePlacement): [at] (in characters) and the [text] there now,
 /// the words as heard ([raw]), and the new draft.
 public struct VoicePlacement: Equatable, Sendable {
@@ -39,13 +57,47 @@ public func placeDictation(_ existing: String, _ text: String, start: Int, end: 
     return VoicePlacement(at: before.count + separator.count, text: text, raw: text, draft: before + separator + text + after)
 }
 
-/// Swaps the words voice put in for others (整理, or its 撤销), only while they are still there as they were.
+/// Swaps the words voice put in for others (整理, or its 撤销), while they are still there as they were. Words that
+/// have moved (text added before them, or an earlier recording's words) are taken from the one place in the box that
+/// holds them; words found nowhere, or more than once, are left alone.
 public func swapDictation(_ draft: String, _ placed: VoicePlacement, with text: String) -> VoicePlacement? {
     let characters = Array(draft)
     let count = placed.text.count
-    guard placed.at >= 0, placed.at + count <= characters.count, String(characters[placed.at..<(placed.at + count)]) == placed.text else { return nil }
-    let next = String(characters[..<placed.at]) + text + String(characters[(placed.at + count)...])
-    return VoicePlacement(at: placed.at, text: text, raw: placed.raw, draft: next)
+    let at: Int
+    if placed.at >= 0, placed.at + count <= characters.count, String(characters[placed.at..<(placed.at + count)]) == placed.text {
+        at = placed.at
+    } else if let found = onlyPlace(of: placed.text, in: characters) {
+        at = found
+    } else {
+        return nil
+    }
+    let next = String(characters[..<at]) + text + String(characters[(at + count)...])
+    return VoicePlacement(at: at, text: text, raw: placed.raw, draft: next)
+}
+
+/// Where [text] is in [characters], when it is there exactly once.
+private func onlyPlace(of text: String, in characters: [Character]) -> Int? {
+    let words = Array(text)
+    guard !words.isEmpty, words.count <= characters.count else { return nil }
+    var found: Int?
+    for at in 0...(characters.count - words.count) where Array(characters[at..<(at + words.count)]) == words {
+        if found != nil { return nil }
+        found = at
+    }
+    return found
+}
+
+/// Where a recording's words go after words elsewhere in the box were swapped (a transcript replacing an earlier
+/// recording's): [start]…[end] is where this recording began (its cursor or selection, in characters), and [removed]
+/// characters at [swappedAt] became [inserted] ones meanwhile. nil when the change overlaps this recording's place.
+public func rangeAfterSwap(start: Int, end: Int, swappedAt: Int, removed: Int, inserted: Int) -> (start: Int, end: Int)? {
+    // Before the cursor, or ending exactly where it is: the cursor goes with the length change.
+    if swappedAt + removed <= start {
+        let moved = inserted - removed
+        return (start + moved, end + moved)
+    }
+    if swappedAt >= end { return (start, end) }
+    return nil
 }
 
 /// Stretches of talk one after another (voice_local.py _join): a space between English words and after English

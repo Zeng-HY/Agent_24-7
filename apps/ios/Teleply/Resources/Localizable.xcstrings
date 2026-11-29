@@ -10048,6 +10048,76 @@
           }
         }
       }
+    },
+    "电脑转写中…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing on the computer…"
+          }
+        }
+      }
+    },
+    "电脑转写没成功，保留 iPhone 的识别": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer transcription failed; kept iPhone’s text"
+          }
+        }
+      }
+    },
+    "电脑没听清，保留 iPhone 的识别": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer didn’t catch that; kept iPhone’s text"
+          }
+        }
+      }
+    },
+    "已换成电脑转写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replaced with the computer’s transcript"
+          }
+        }
+      }
+    },
+    "输入框改过了，转写没换上": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The text box changed; transcript not applied"
+          }
+        }
+      }
+    },
+    "填到末尾": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to End"
+          }
+        }
+      }
+    },
+    "说话时先用 iPhone 自带的识别出字；录音同时交给电脑转写，转写好后自动换上。录音不保存在手机上，文字只放进输入框，不会自动发送。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While you talk, iPhone’s own recognition shows the words; the recording also goes to the computer, and its transcript replaces them when ready. Recordings aren’t kept on the phone, and text only goes into the text box, never sent by itself."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -60,11 +60,12 @@ struct NotifySection: View {
 }
 
 /// 设置 → 语音输入 (spec 4.6; web voice-ui.js): 录音后自动整理 and 语音词典, both of the computer's voice service.
-/// A computer with voice turned off leaves the microphone to the phone's own recogniser, and this says so.
+/// A computer with voice turned off leaves the microphone to the phone's own recogniser; one that can only
+/// transcribe shows the phone's words first and replaces them with the computer's transcript, and this says so.
 struct VoiceSection: View {
     let model: AppModel
     @State private var tidy = VoiceSettings.tidy
-    @State private var available: Bool?
+    @State private var route: VoiceRoute?
 
     var body: some View {
         Section {
@@ -76,20 +77,30 @@ struct VoiceSection: View {
                         .foregroundStyle(Palette.muted)
                 }
             }
-            .disabled(available == false)
+            .disabled(route == VoiceRoute.phone)
             .onChange(of: tidy) { VoiceSettings.tidy = tidy }
-            .task(id: model.device?.id) { available = await model.voiceAvailable() }
+            .task(id: model.device?.id) { route = await model.voiceRoute() }
             NavigationLink("语音词典") { VoiceTermsView(model: model) }
-                .disabled(available == false)
+                .disabled(route == VoiceRoute.phone)
         } header: {
             Text("语音输入")
         } footer: {
-            Text(L(available == false ? "这台电脑没开语音：麦克风会改用 iPhone 自带的识别，结果同样只放进输入框。"
-                : "录音交给电脑上的语音服务识别，不保存在手机上；识别出的文字只放进输入框，不会自动发送。"))
+            Text(L(footer))
         }
         .listRowBackground(Palette.controlFill)
         // Green, as 遥应通知's switch above and as iOS draws one.
         .tint(.green)
+    }
+
+    /// What voice does on this computer (handoff iOS 语音 §2.5): the two ways the computer hears it, or the phone alone.
+    private var footer: String {
+        if route == VoiceRoute.phone {
+            return "这台电脑没开语音：麦克风会改用 iPhone 自带的识别，结果同样只放进输入框。"
+        }
+        if route == VoiceRoute.phoneThenComputer {
+            return "说话时先用 iPhone 自带的识别出字；录音同时交给电脑转写，转写好后自动换上。录音不保存在手机上，文字只放进输入框，不会自动发送。"
+        }
+        return "录音交给电脑上的语音服务识别，不保存在手机上；识别出的文字只放进输入框，不会自动发送。"
     }
 }
 

@@ -122,6 +122,73 @@ struct HeardStretchesTests {
     }
 }
 
+/// How the phone's voice goes with the computer in use (handoff iOS 语音 §2.1): its own recogniser hears it as you
+/// talk, or its cloud recogniser transcribes the recording after the phone has shown its own words.
+struct VoiceRouteTests {
+    private func answer(local: JSONValue = .null, cloudReady: Bool) -> JSONValue {
+        .object(["local": local, "cloud": .object(["ready": .bool(cloudReady)])])
+    }
+
+    @Test func theComputersOwnRecogniserKeepsTheComputerFlow() {
+        #expect(voiceRoute(status: answer(local: .object(["ready": .bool(true)]), cloudReady: false)) == .computer)
+        #expect(voiceRoute(status: answer(local: .object(["ready": .bool(false), "loading": .bool(true)]), cloudReady: false)) == .computer)
+    }
+
+    @Test func aComputerThatOnlyTranscribesComesAfterThePhonesWords() {
+        let loadingError = JSONValue.object(["ready": .bool(false), "loading": .bool(false), "error": .string("No module named 'numpy'")])
+        #expect(voiceRoute(status: answer(local: loadingError, cloudReady: true)) == .phoneThenComputer)
+        #expect(voiceRoute(status: answer(local: loadingError, cloudReady: false)) == .phone)
+        #expect(voiceRoute(status: answer(cloudReady: true)) == .phoneThenComputer)
+    }
+}
+
+/// Words that moved are found again, but only when the box holds them exactly once (handoff iOS 语音 §2.4).
+struct MovedDictationTests {
+    @Test func wordsAreSwappedInPlaceWhenTheyHaveNotMoved() {
+        let placed = placeDictation("开头", "好的帮我", start: 2)
+        #expect(swapDictation(placed.draft, placed, with: "好的，帮我。")?.draft == "开头好的，帮我。")
+    }
+
+    @Test func wordsAreFoundAgainAfterTextIsAddedBeforeThem() throws {
+        let placed = VoicePlacement(at: 0, text: "好的帮我", raw: "好的帮我", draft: "好的帮我")
+        let moved = try #require(swapDictation("先说：好的帮我", placed, with: "好的，帮我。"))
+        #expect(moved.draft == "先说：好的，帮我。")
+        #expect(moved.at == 3)
+        #expect(moved.raw == "好的帮我")
+    }
+
+    @Test func wordsFoundTwiceOrNotAtAllAreLeftAlone() {
+        let placed = VoicePlacement(at: 0, text: "好的帮我", raw: "好的帮我", draft: "x好的帮我x好的帮我")
+        #expect(swapDictation("x好的帮我x好的帮我", placed, with: "改") == nil)
+        #expect(swapDictation("x好的帮了", placed, with: "改") == nil)
+    }
+}
+
+/// A new recording's place moves when an earlier one's words are swapped before it (handoff iOS 语音 §2.4).
+struct RangeAfterSwapTests {
+    @Test func wordsSwappedBeforeThePlaceMoveItByTheLengthChange() {
+        let moved = rangeAfterSwap(start: 10, end: 12, swappedAt: 2, removed: 3, inserted: 5)
+        #expect(moved?.start == 12)
+        #expect(moved?.end == 14)
+    }
+
+    @Test func wordsSwappedAfterThePlaceLeaveItAlone() {
+        let kept = rangeAfterSwap(start: 4, end: 6, swappedAt: 10, removed: 3, inserted: 5)
+        #expect(kept?.start == 4)
+        #expect(kept?.end == 6)
+    }
+
+    @Test func aSwapOverThePlaceDoesNotGoAhead() {
+        #expect(rangeAfterSwap(start: 4, end: 9, swappedAt: 6, removed: 4, inserted: 7) == nil)
+    }
+
+    @Test func aCursorAtTheEndOfTheSwappedWordsMoves() {
+        let cursor = rangeAfterSwap(start: 6, end: 6, swappedAt: 2, removed: 4, inserted: 1)
+        #expect(cursor?.start == 3)
+        #expect(cursor?.end == 3)
+    }
+}
+
 /// Voice and notifications through the demo computer (Android ReaderUiScenarios voice and ntfy cases, Bark here).
 @MainActor
 struct VoiceAndNotifyTests {

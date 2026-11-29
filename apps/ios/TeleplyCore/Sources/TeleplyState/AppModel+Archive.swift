@@ -10,6 +10,12 @@ public struct ArchiveUndo: Equatable, Sendable {
     public var serial: Int
 }
 
+/// What one computer's voice was last found to do, and when it was asked (ms since 1970, as [AppModel.now]).
+struct VoiceRouteDecision {
+    var route: VoiceRoute
+    var asked: Int64
+}
+
 /// 左滑归档, 撤销 and 已归档对话 (spec 4.1, 4.6; web archive-ui.js; Android ReaderViewModel): the archive is made on
 /// the computer; the row leaves the list at once and comes back if the computer says no.
 extension AppModel {
@@ -102,22 +108,36 @@ extension AppModel {
         return try await client.voice(device: device.id, route: route, query: query, audio: audio, type: type)
     }
 
-    /// Whether this computer has its voice service on (web window.MACHINE.voice); asked once per computer. Only a
-    /// 404 means off; another failure is not taken as an answer.
-    public func voiceAvailable() async -> Bool {
-        guard let id = device?.id else { return false }
-        if let known = voiceOn[id] { return known }
+    /// How this computer's voice goes (handoff iOS 语音 §2.1), asked at most once a minute per computer. Only a 404
+    /// means the computer has its voice turned off; a network failure falls back to the iPhone's words and then the
+    /// computer's transcript, which cannot lose them, and is asked again next time.
+    public func voiceRoute(force: Bool = false) async -> VoiceRoute {
+        guard let id = device?.id else { return .phone }
+        if !force, let known = voiceRoutes[id], now() - known.asked < 60_000 { return known.route }
         do {
-            _ = try await deviceCall("voice/status")
-            voiceOn[id] = true
-            return true
+            let status = try await deviceCall("voice/status")
+            let route = TeleplyModel.voiceRoute(status: status)
+            voiceRoutes[id] = VoiceRouteDecision(route: route, asked: now())
+            return route
         } catch let failure as ServiceFailure where failure.status == 404 {
-            voiceOn[id] = false
-            return false
+            voiceRoutes[id] = VoiceRouteDecision(route: .phone, asked: now())
+            return .phone
         } catch {
-            return true
+            return .phoneThenComputer
         }
     }
+
+    /// The computer's transcription answered 404: its voice is off. This computer is remembered as such, unless a
+    /// fresher answer has replaced what [route] was asked for.
+    public func forgetVoiceRoute(_ route: VoiceRoute) {
+        guard let id = device?.id else { return }
+        if let known = voiceRoutes[id], known.route != route { return }
+        voiceRoutes[id] = VoiceRouteDecision(route: .phone, asked: now())
+    }
+
+    /// Whether this computer has its voice service on, for callers that only need that much; how voice goes is
+    /// [voiceRoute]'s.
+    public func voiceAvailable() async -> Bool { await voiceRoute() != .phone }
 
     /// A request to the computer in use from a settings page: archived conversations, notifications, voice.
     public func deviceCall(_ route: String, query: [(String, String?)] = [], body: JSONValue? = nil) async throws -> JSONValue {
