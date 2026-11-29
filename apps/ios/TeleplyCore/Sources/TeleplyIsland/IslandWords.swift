@@ -171,25 +171,19 @@ public enum IslandWords {
         return now - max(state.since, state.turn) > staleAfter
     }
 
-    /// "6 分 12 秒", "12 秒", "1 小时 3 分".
-    public static func duration(_ seconds: Int) -> String {
+    /// "6 分 12 秒", "12 秒", "1 小时 3 分"; the English short form when the phone is English.
+    public static func duration(_ seconds: Int, language: String = IslandWords.language) -> String {
         let total = max(0, seconds)
-        if english {
-            if total < 60 { return "\(total) sec" }
-            if total < 3600 {
-                let minutes = total / 60, rest = total % 60
-                return rest == 0 ? "\(minutes) min" : "\(minutes) min \(rest) sec"
-            }
-            let hours = total / 3600, minutes = total % 3600 / 60
-            return minutes == 0 ? "\(hours) hr" : "\(hours) hr \(minutes) min"
-        }
-        if total < 60 { return "\(total) 秒" }
+        let english = language.hasPrefix("en")
+        if total < 60 { return english ? "\(total) sec" : "\(total) 秒" }
         if total < 3600 {
             let minutes = total / 60, rest = total % 60
-            return rest == 0 ? "\(minutes) 分" : "\(minutes) 分 \(rest) 秒"
+            if rest == 0 { return english ? "\(minutes) min" : "\(minutes) 分" }
+            return english ? "\(minutes) min \(rest) sec" : "\(minutes) 分 \(rest) 秒"
         }
         let hours = total / 3600, minutes = total % 3600 / 60
-        return minutes == 0 ? "\(hours) 小时" : "\(hours) 小时 \(minutes) 分"
+        if minutes == 0 { return english ? "\(hours) hr" : "\(hours) 小时" }
+        return english ? "\(hours) hr \(minutes) min" : "\(hours) 小时 \(minutes) 分"
     }
 
     /// "2:13:05" (an hour or more), "13:05" (less). For 额度用完 and the compact limited island.
@@ -211,29 +205,21 @@ public enum IslandWords {
     /// phone has one (handoff 3.5).
     public static func accessibility(app: String, state: IslandState, now: Int, computer: String = "",
                                      name: String? = nil) -> String {
-        if english {
-            if let line = aggregate(state) { return "Teleply, " + line }
-            if let peer = finished(state) { return "Teleply, \(title(peer, computer: computer)), \(detail(state, now: now))" }
-            let shown = appName(app, name: name), word = self.state(state.status ?? .working)
-            switch state.status ?? .working {
-            case .waiting: return "\(shown) \(word), " + (ask(state) ?? "")
-            case .done: return "\(shown) done, took " + duration((state.ended ?? now) - state.turn)
-            case .limited: return "\(shown) limit reached, " + countdown((state.resets ?? now) - now) + " until reset"
-            default: return "\(shown) \(word) for \(duration(now - state.since))"
-            }
+        if let line = aggregate(state) { return (english ? "Teleply, " : "遥应，") + line }
+        if let peer = finished(state) {
+            let cardTitle = title(peer, computer: computer)
+            return english ? "Teleply, \(cardTitle), \(detail(state, now: now))" : "遥应，\(cardTitle)"
         }
-        if let line = aggregate(state) { return "遥应，" + line }
-        if let peer = finished(state) { return "遥应，\(title(peer, computer: computer))" }
         let shown = appName(app, name: name), word = self.state(state.status ?? .working), elapsed = duration(now - state.since)
         switch state.status ?? .working {
         case .working, .offline, .failed:
-            return "\(shown)\(word)，已经 \(elapsed)"
+            return english ? "\(shown) \(word) for \(elapsed)" : "\(shown)\(word)，已经 \(elapsed)"
         case .waiting:
-            return "\(shown)\(word)，" + (ask(state) ?? "")
+            return (english ? "\(shown) \(word), " : "\(shown)\(word)，") + (ask(state) ?? "")
         case .done:
-            return "\(shown)好了，用了 " + duration((state.ended ?? now) - state.turn)
+            return english ? "\(shown) done, took \(duration((state.ended ?? now) - state.turn))" : "\(shown)好了，用了 \(duration((state.ended ?? now) - state.turn))"
         case .limited:
-            return "\(shown)额度用完，" + countdown((state.resets ?? now) - now) + " 后恢复"
+            return english ? "\(shown) limit reached, \(countdown((state.resets ?? now) - now)) until reset" : "\(shown)额度用完，\(countdown((state.resets ?? now) - now)) 后恢复"
         }
     }
 

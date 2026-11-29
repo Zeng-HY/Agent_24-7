@@ -158,7 +158,7 @@ struct PendingSheet: View {
                         let missing = record.label == missingLabel
                         let unsure = record.action == "send" && !missing && chat.mayBeMissing(record)
                         VStack(alignment: .leading, spacing: 10) {
-                            Text(L(record.label))
+                            Text(Hints.text(L(record.label)))
                                 .buttonFont()
                                 .foregroundStyle(missing || record.label == unknownReceiptLabel ? Palette.warning : Palette.ink)
                             Text(record.text)

@@ -12,7 +12,10 @@ enum SteerDemoSeed {
     /// The request id of the demo's waiting interjection; its body's request_id matches it, as a real send's does.
     static let request = "fixture-steer-waiting"
     /// What the user wrote; the copy's words and the body's text are the same.
-    static let text = "顺便把检查的日志也发我一份。"
+    static var text: String {
+        let english = Labels.language.hasPrefix("en")
+        return english ? "Also send me a copy of the check log." : "顺便把检查的日志也发我一份。"
+    }
 
     static let on: Bool = {
         #if DEBUG

@@ -11,6 +11,11 @@ Strings that are deliberately not translated (debug-only sections, the diagnosti
 export, demo content) go one per line in ``strings-allowlist.txt``, with the reason
 after `` # ``.  The file lives next to this script.
 
+``--packages`` is the same check for the Swift package's words, which the app does not
+read from a String Catalog: a literal is handled when its line says ``english`` (the
+package switches language in code), when the literal is already a catalog key, or when
+it is allowlisted.  That mode only prints; it never fails the build.
+
 Exit status: 0 when every literal is covered or allowlisted, 1 otherwise.
 """
 
@@ -26,6 +31,10 @@ IOS = os.path.dirname(HERE)
 TARGETS = [
     ("Teleply", os.path.join(IOS, "Teleply", "Resources", "Localizable.xcstrings")),
     ("TeleplyIslandWidget", os.path.join(IOS, "TeleplyIslandWidget", "Localizable.xcstrings")),
+]
+PACKAGE_ROOTS = [
+    os.path.join(IOS, "TeleplyCore", "Sources", name)
+    for name in ("TeleplyModel", "TeleplyState", "TeleplyIsland")
 ]
 ALLOWLIST = os.path.join(HERE, "strings-allowlist.txt")
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
@@ -206,7 +215,50 @@ def allowlisted():
     return entries
 
 
+def packages() -> int:
+    """Print the package's Chinese literals that are not in English; never fail (design §2.5)."""
+    allowed = allowlisted()
+    keys = set()
+    for _, catalog_path in TARGETS:
+        if os.path.exists(catalog_path):
+            keys.update(json.load(open(catalog_path, encoding="utf-8"))["strings"].keys())
+    missing = []
+    scanned = covered = allowed_hits = 0
+    for root in PACKAGE_ROOTS:
+        for dirpath, _, names in os.walk(root):
+            for name in sorted(names):
+                if not name.endswith(".swift"):
+                    continue
+                path = os.path.join(dirpath, name)
+                source = open(path, encoding="utf-8").read().splitlines()
+                for line, body in literals(path):
+                    scanned += 1
+                    actual = unescape(body)
+                    if actual in keys:
+                        covered += 1
+                        continue
+                    if "\\(" in body and any(key_pattern(body).match(key) for key in keys):
+                        covered += 1
+                        continue
+                    line_text = source[line - 1] if 0 < line <= len(source) else ""
+                    if "english" in line_text:
+                        covered += 1
+                        continue
+                    if actual in allowed:
+                        allowed_hits += 1
+                        continue
+                    missing.append((os.path.relpath(path, IOS), line, actual))
+    for path, line, body in missing:
+        print(f"{path}:{line}: {body}")
+    print(f"check-strings --packages: {scanned} Chinese string literal(s) in "
+          f"TeleplyModel, TeleplyState and TeleplyIsland, {len(missing)} without English, "
+          f"{covered} already handled, {allowed_hits} allowlisted.")
+    return 0
+
+
 def main() -> int:
+    if "--packages" in sys.argv[1:]:
+        return packages()
     allowed = allowlisted()
     missing = []
     allowed_hits = 0

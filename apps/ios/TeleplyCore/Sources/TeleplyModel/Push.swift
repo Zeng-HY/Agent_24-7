@@ -84,7 +84,8 @@ public enum PushNotice {
     public static let category = "teleply.conversation"
     /// 0.6.5: the notification stack's summary follows the phone language.
     public static var summaryFormat: String {
-        Hints.language.hasPrefix("en") ? "And %u more conversations" : "还有 %u 个对话"
+        let english = Hints.language.hasPrefix("en")
+        return english ? "And %u more conversations" : "还有 %u 个对话"
     }
 
     /// What the app shows for a notice that arrives while it is in front.

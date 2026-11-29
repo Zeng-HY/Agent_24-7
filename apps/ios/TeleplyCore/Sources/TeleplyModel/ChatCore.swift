@@ -257,19 +257,21 @@ public func agentReceiptLabel(state: String, result: JSONValue, action: String, 
 
 /// The one line a finished 核对 leaves for a few seconds (handoff 11-26 §3.1 point 5), from the receipt itself, not
 /// from the label a send happened to keep. The words are the same as Android's (ChatCore.kt checkResultText).
-public func checkResultText(state: String, missing: Bool, label: String) -> String {
-    if state == "unknown", missing { return "已核对：电脑没收到" }
-    if state == "unknown" { return "已核对：电脑查不到这条的记录" }
-    if state == "dispatching" { return "已核对：电脑收到了，还在处理" }
-    return "已核对：" + label
+public func checkResultText(state: String, missing: Bool, label: String, language: String = Labels.language) -> String {
+    let english = language.hasPrefix("en")
+    if state == "unknown", missing { return english ? "Checked: Computer didn’t receive it" : "已核对：电脑没收到" }
+    if state == "unknown" { return english ? "Checked: The computer has no record of it" : "已核对：电脑查不到这条的记录" }
+    if state == "dispatching" { return english ? "Checked: The computer received it and is still working on it" : "已核对：电脑收到了，还在处理" }
+    return (english ? "Checked: " : "已核对：") + label
 }
 
 /// Claude's 核对 line: the computer's delivery record says nothing useful, so its own record is what was looked at
 /// (handoff 11-26 §3.1 point 5).
-public func claudeCheckResultText(delivered: Bool, queued: Bool) -> String {
-    if delivered { return "已核对：已送达" }
-    if queued { return "已核对：已排队" }
-    return "已核对：Claude 的记录里还没看到这条"
+public func claudeCheckResultText(delivered: Bool, queued: Bool, language: String = Labels.language) -> String {
+    let english = language.hasPrefix("en")
+    if delivered { return english ? "Checked: Delivered" : "已核对：已送达" }
+    if queued { return english ? "Checked: Queued" : "已核对：已排队" }
+    return english ? "Checked: Not in Claude’s record yet" : "已核对：Claude 的记录里还没看到这条"
 }
 
 // MARK: 11-27 提速 (design docs/handoff-1127-speed.md §4)
@@ -297,17 +299,21 @@ public struct SendKeyModes: Sendable, Equatable {
 
 /// 11-27 (design §4.2, S5): the grey line while an interjection waits for the step under way — "等 Codex 做完这一步再插进
 /// 去 · 已等 3 秒", with the assistant's own name. The seconds are the phone's own count, from the computer's answer.
-public func steerWaitingText(name: String, seconds: Int) -> String {
-    "等 " + name + " 做完这一步再插进去 · 已等 " + String(max(0, seconds)) + " 秒"
+public func steerWaitingText(name: String, seconds: Int, language: String = Labels.language) -> String {
+    let english = language.hasPrefix("en"), waited = max(0, seconds)
+    return english ? "Waiting for \(name) to finish this step · \(waited) s" : "等 \(name) 做完这一步再插进去 · 已等 \(waited) 秒"
 }
 
 /// 11-27 (design §4.3 point 2): the confirmation before the command is ended.
-public func killCommandConfirmText(name: String) -> String {
-    name + " 正在跑的这条命令会被结束，它的结果作废；你的话会马上交给 " + name + "。"
+public func killCommandConfirmText(name: String, language: String = Labels.language) -> String {
+    let english = language.hasPrefix("en")
+    return english ? "The command that \(name) is running will be ended and its result discarded; your words go to \(name) right away." : "\(name) 正在跑的这条命令会被结束，它的结果作废；你的话会马上交给 \(name)。"
 }
 
 /// 11-27 (design §4.3 point 3): what is said once the command stopped and the words are on their way in.
-public let killCommandStartedText = "已结束命令，正在插话…"
+public var killCommandStartedText: String {
+    Labels.english ? "Command ended. Steering now…" : "已结束命令，正在插话…"
+}
 
 /// A send's `intent` from its stored request body ("" when it has none: 执行计划, and copies of an older build).
 public func sendIntent(_ body: String) -> String {
@@ -368,9 +374,10 @@ public func clientPrev(_ timing: PhoneTiming?) -> JSONValue? {
 
 /// 11-27 (design §4.4.3): the extra words the speed toast shows for a send — "手机→电脑 0.6 秒 · 电脑处理 3.2 秒". Nothing
 /// for a computer that did not say its own time, so the toast reads exactly as it did.
-public func timingWords(_ timing: PhoneTiming?) -> String {
+public func timingWords(_ timing: PhoneTiming?, language: String = Labels.language) -> String {
     guard let timing, let network = timing.networkMs, let server = timing.serverMs else { return "" }
-    return "手机→电脑 " + secondsWords(network) + " 秒 · 电脑处理 " + secondsWords(server) + " 秒"
+    let english = language.hasPrefix("en")
+    return english ? "Phone → computer \(secondsWords(network)) s · Computer \(secondsWords(server)) s" : "手机→电脑 \(secondsWords(network)) 秒 · 电脑处理 \(secondsWords(server)) 秒"
 }
 
 /// Milliseconds as the one-decimal seconds the toast and the log read ("0.6").

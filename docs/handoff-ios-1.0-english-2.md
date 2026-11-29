@@ -68,4 +68,53 @@
 
 ## 5 结果
 
-（待填：改了哪些句子，按文件列；误报和例外；`check-strings.py --packages` 的输出；新增的测试；最担心编不过的地方。）
+**结论**：129 处核对完，**80 处补了英文，49 处是误报**；`check-strings.py --packages` 在本机跑过，0 条漏；这台电脑没有 Swift，**没编译、没跑测试**，等 Codemagic。
+
+**逐条核对**
+
+明细在工作区子文件夹的 `classification.md`（129 行，逐条写结论和原因）。按文件：
+
+- 要翻 80：AccountEmail 2、AnswerFiles 25、ChatCore 9、ComposerChips 1、Interaction 3、MarkdownReader 5、Models 1、Relay 4、TextViewerRules 1、Usage 22、ViewerRules 3、ChatModel+SendDemo 1、ChatModel+SteerDemo 1、ChatModel 2。
+- 误报 49：Hints 36（第 9 行起的中英对照表）、IslandWords 9（上面已经有一份 `english` 分支）、AgentCatalog 1（`waiting_text` 只是数据，界面上不显示）、ChatCore 1（`missingLabel` 存起来做比较）、SentPictures 1（正则）、Push 1（本来就有 `Hints.language` 切换）。
+
+**改了哪些句子（按文件）**
+
+- `Usage.swift`：`resetLine`、`resetExpiryLine`、`sourceLine`、`agentUsageLine`、`agentWindowLine`、`confirmText`。日期用 `DateFormatter` 配 `en_US_POSIX`、格式 `MMM d`：`Today`、`Tomorrow`、`Nov 21`；剩余时间是 `10 hr 32 min`、`1 d 10 hr`、`25 min`、`soon`；确认框第一行、`Using: …`、`… still has 16% left; …`。
+- `AnswerFiles.swift`：12 条短原因（`File deleted`、`File not found`、`Can’t show this file` 等）和 13 条整句原因。
+- `ChatCore.swift`：`checkResultText`（`Checked: …`）、`claudeCheckResultText`、`steerWaitingText`（`Waiting for … to finish this step · N s`）、`killCommandConfirmText`、`killCommandStartedText`（`Command ended. Steering now…`）、`timingWords`（`Phone → computer N s · Computer N s`）。
+- `MarkdownReader.swift`：`[Image: …]`、`(File not found)`、`(This is the computer’s own address; …)`、`(link not available)`。
+- `Interaction.swift`：审批/提问标题（`Codex Is Waiting for You on the Computer`、`… Is Waiting for Your Approval`、`… Has a Question for You`）；`ComposerChips.swift`：`Level N`；`Models.swift`：`Show Full Text (N characters)`；`Relay.swift`：上传、缩略图、文件太大、`ServiceFailure.message` 的五类请求失败；`TextViewerRules.swift`、`ViewerRules.swift`：文件不直接显示的原因。
+- `IslandWords.swift`：`duration` 收成中英各一行并加 `language:` 参数；`accessibility` 合成一个 switch，英文句子保持原样。小组件扩展 `IslandLiveActivity.init` 本来就是设 `IslandWords.language` 的地方，没改。
+- `TeleplyState`：实时示例改成 `## Live Demo N` / `A sentence being written.`；两个示例的提交文字（`SendDemoSeed.text`、`SteerDemoSeed.text`）改成按 `Labels.language` 取中英。
+- `Hints.swift` 加 `"电脑没收到": "Not Received"`；`ChatSheets` 的待核对发送记录显示改成 `Text(Hints.text(L(record.label)))`，存进 `Submission` 的中文标签能显示成英文，比较仍是同一个常量。
+- 所有要测的函数都加了 `language: String = Labels.language`（灵动岛是 `IslandWords.language`）；中文分支一字未改。
+
+**`check-strings.py --packages`**
+
+- 规则：只看 `TeleplyCore/Sources` 下 TeleplyModel、TeleplyState、TeleplyIsland；行里有 `english` 算已处理；已经是 App 或小组件目录的键也算（和 129 清单的筛法一致）；其余误报进 `strings-allowlist.txt`（新增 35 行：Hints 32、AgentCatalog 1、`missingLabel` 1、正则 1；扫描计数 36，因为 `missingLabel` 在 ChatCore 和 Hints 各有一处）。只打印，退出码 0。
+- 本机输出：
+
+```
+check-strings --packages: 503 Chinese string literal(s) in TeleplyModel, TeleplyState and TeleplyIsland, 0 without English, 467 already handled, 36 allowlisted.
+check-strings: 902 Chinese string literal(s), all covered (5 allowlisted).
+```
+
+**测试**
+
+- 新增 `TeleplyCoreTests/EnglishWordsTests.swift`（8 项）：用量页的日期/今天明天/剩余时间/过期日/来源，灵动岛的 `12 sec` 到 `2 hr 5 min`，文件打不开的短原因/整句/不直接显示/截断/展开全文，插话等待/结束命令确认/核对行/耗时。
+- 每个测试都传 `language: "en"`，没有改 `Labels.language` / `IslandWords.language`，可以和别的测试并行。
+- 新增参数都有默认值，已有调用处不用改；已有测试的中文断言原样保留。
+
+**没做什么**
+
+- 没推送、没合并、没跑 Codemagic/TestFlight，没改版本号、README、`project.yml`，没加依赖，没动 `.xcstrings`。
+- 诊断测速的整条 toast 仍是中文（`消息提交：… 秒 · …`），这次只把 `timingWords` 的两段改成英文；周围文字在 App 目标，不在这次范围。
+- `TeleplyDemo/DemoSend`、`DemoSteer` 里的演示消息仍是中文；第 3 节只允许改 TeleplyState 的示例种子文字。
+
+**最担心编不过的地方**
+
+1. 很多中英三元写在同一行（Usage、AnswerFiles、ChatCore、MarkdownReader），本机没有编译器；已过括号/字符串配平脚本（19 个文件，0 处不闭合）。
+2. `Usage.resetLine` 的 `english ? ("…" + (source == "records" ? … : "")) : (…)` 和 `remainingText` 的多段字符串拼接，括号最多。
+3. `killCommandStartedText` 从 `let` 改成计算属性；两个示例的 `text` 从 `let` 改成计算属性，调用处不变，但 grep 只能确认同文件在用。
+4. `ChatSheets` 的 `Text(Hints.text(L(record.label)))`：`Hints` 在 TeleplyModel 里是 public，App 已经 import TeleplyModel。
+5. `IslandWords.duration` 的默认参数写成 `IslandWords.language`；`accessibility` 的 switch 现在穷举六个状态，以后加状态会编译失败，现在六个都齐。

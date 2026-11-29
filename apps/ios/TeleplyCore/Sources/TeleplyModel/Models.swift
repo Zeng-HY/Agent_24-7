@@ -224,6 +224,10 @@ public func keepWhole(_ messages: [Message], _ whole: [String: Message]) -> [Mes
 }
 
 /// The words of 展开全文 (web reading-ui.js): with the whole length when the computer gave it.
-public func expandLabel(_ message: Message) -> String {
-    message.length > 0 ? "展开全文（\(message.length) 字）" : "展开全文"
+public func expandLabel(_ message: Message, language: String = Labels.language) -> String {
+    let english = language.hasPrefix("en")
+    if message.length > 0 {
+        return english ? "Show Full Text (\(message.length) characters)" : "展开全文（\(message.length) 字）"
+    }
+    return english ? "Show Full Text" : "展开全文"
 }
