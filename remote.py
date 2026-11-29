@@ -91,6 +91,11 @@ VERSION = desktop_metadata()["version"]
 # the page is served without a cache, so stamp_page fills the version in as it goes out (10-19).
 SCRIPT_SRC = re.compile(rb'(<script src="(/[A-Za-z0-9_.\-]+\.js))(?:\?[^"]*)?"')
 
+# 11-29: a phone request may look at the app list again, but not more often than this per computer. An assistant
+# installed after the service started (or one whose data file only appears when it is first used) used to show up
+# only after a restart or a page load.
+APPS_RECHECK_SECONDS = 30.0
+
 
 def stamp_page(page: bytes) -> bytes:
     return SCRIPT_SRC.sub(lambda m: m.group(1) + b"?v=" + VERSION.encode("ascii") + b'"', page).replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii'))
@@ -360,6 +365,7 @@ class Handler(BaseHTTPRequestHandler):
         return bool(agent.manifest()["legacy"])
 
     def _visible_apps(self) -> list[str]:
+        self._recheck_apps_if_due()
         machine = getattr(self.server, "machine", None) or {}
         apps = machine.get("apps") if isinstance(machine, dict) else None
         if apps is None:
@@ -404,8 +410,58 @@ class Handler(BaseHTTPRequestHandler):
     def _recheck_apps(self) -> None:
         """Which desktop apps this computer has, looked at again each time the page opens (a few folder checks), so an
         app installed after the service started shows on the next load. A new dict, not a change to the shared one."""
+        lock = getattr(self.server, "apps_lock", None)
+        if lock is None:  # a server that did not start through main(): look as before, with nothing to keep in step
+            self._look_at_apps()
+            return
+        with lock:
+            self._look_at_apps()
+
+    def _recheck_apps_if_due(self) -> None:
+        """11-29: look at the app list again at most once every APPS_RECHECK_SECONDS, on the phone's own requests.
+
+        /api/agents, /api/chats and /api/chat/projects all come through _visible_apps(); an assistant installed while
+        the service runs (or one whose data file only appears when it is first used) used to stay invisible there
+        until the service restarted or someone opened the page. detect() is a few folder checks, so 30 s is cheap.
+        The lock is taken without waiting: a look already running means this request answers with the list it has.
+        """
+        lock = getattr(self.server, "apps_lock", None)
+        if lock is None:  # a server that did not start through main() (a test): keep the list it was given
+            return
+        last = getattr(self.server, "apps_checked_at", None)
+        if last is not None and time.monotonic() - last < APPS_RECHECK_SECONDS:
+            return
+        if not lock.acquire(blocking=False):
+            return  # another request is looking right now: answer with the old list, as before
+        try:
+            last = getattr(self.server, "apps_checked_at", None)
+            if last is not None and time.monotonic() - last < APPS_RECHECK_SECONDS:
+                return  # that request finished the look while this one was taking the lock
+            self._look_at_apps()
+        finally:
+            lock.release()
+
+    def _look_at_apps(self) -> None:
+        """Read the app list, put it on the server and note when; a changed list is one log line with ids only.
+
+        The page's own look, the startup look and a phone's timed look all come through here, so all of them say
+        when the list was last read and all of them write the line when an assistant appeared or went away."""
         apps = machine_facts(self.cfg)["apps"]
-        self.server.machine = {**self.server.machine, "apps": apps}  # type: ignore[attr-defined]
+        machine = self.server.machine  # type: ignore[attr-defined]
+        old = machine.get("apps") if isinstance(machine, dict) else None
+        old = [str(a) for a in old] if isinstance(old, list) else []
+        self.server.machine = {**machine, "apps": apps}  # type: ignore[attr-defined]
+        self.server.apps_checked_at = time.monotonic()  # type: ignore[attr-defined]
+        if set(old) != set(apps):
+            appeared = [a for a in apps if a not in old]
+            gone = [a for a in old if a not in apps]
+            note = "，".join(v for v in ("新出现 " + "、".join(appeared) if appeared else "",
+                                         "不见了 " + "、".join(gone) if gone else "") if v)
+            now = "、".join(apps) if apps else "（无）"
+            try:
+                self.server.log.write(f"助手：这台电脑现在有 {now}（{note}）")  # ids only, never names or paths
+            except Exception:
+                pass  # a log that cannot be written must not cost the phone its answer
         for agent in agent_registry.load():
             agent.on_apps_rechecked(self.server, apps)
 
@@ -1218,6 +1274,16 @@ def machine_facts(cfg: dict) -> dict:
             "voice": cfg.get("voice") is not False}
 
 
+def start_app_rechecks(server, cfg: dict) -> None:
+    """The app list once, when the service starts, plus the clock and lock that limit looking at it again (11-29).
+
+    The startup look counts as the last one, so the first phone request within 30 s answers with this list; a
+    changed list is picked up on the next request after that, without a restart or a page load."""
+    server.machine = machine_facts(cfg)  # type: ignore[attr-defined]
+    server.apps_lock = threading.Lock()  # type: ignore[attr-defined]  one request looks at a time
+    server.apps_checked_at = time.monotonic()  # type: ignore[attr-defined]
+
+
 def hook_settings(cfg: dict, claude: bool, log) -> None:
     """Compatibility wrapper: Claude's own module installs/removes its hook now (agents/claude.py).
 
@@ -1290,7 +1356,7 @@ def main(argv: list[str] | None = None) -> int:
     server.codex.references = server.references
     server.new_chats = new_conversations.NewConversations(server.history,server.references,server.codex,server.desktop)
     server.new_chats.claude = server.claude  # a new Claude conversation's model and effort are picked through its menus
-    server.machine = machine_facts(cfg)  # type: ignore[attr-defined]
+    start_app_rechecks(server, cfg)  # this computer's apps, and when they were last looked at (11-29)
     server.owner = machines.Owner()  # type: ignore[attr-defined]  (this computer's Tailscale account, let in without the token)
     server.computers = machines.Computers(server.machine["name"], DATA / "attachments" / "computers.json")  # type: ignore[attr-defined]
     server.computers.spawn(server.computers.look)  # the first tap on the computer's name need not wait for it

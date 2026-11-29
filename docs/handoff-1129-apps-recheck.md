@@ -46,4 +46,48 @@
 
 ## 5 结果
 
-（待填）
+结论：第 2 节 1-5 条都做完了。手机来问时最多每 30 秒重看一次名单，名单变了写一行只有助手 id 的日志；相关测试 200 通过，全量 pytest 1708 通过、3 失败（就是那 3 个老失败）、7 跳过。
+
+**做了什么**
+
+1. `Handler._visible_apps()` 开头调用新的 `_recheck_apps_if_due()`：`server.apps_checked_at`（`time.monotonic()`）距上次看一眼不到 30 秒就直接用旧名单；到点后用 `server.apps_lock.acquire(blocking=False)` 拿锁，拿不到说明别的请求正在看，这次也直接用旧名单（不等待）。`/api/agents`、`/api/chats`、`/api/chat/projects` 都从 `_visible_apps()` 走，一起覆盖；以后再加的接口也自动覆盖。
+2. 真正的重看放在新方法 `_look_at_apps()`：用 `machine_facts(self.cfg)` 算名单、换 `server.machine`（新 dict，和原来一样不改共享的老 dict）、记下时间、名单变了写一行日志，再照旧对每个助手调 `on_apps_rechecked(self.server, apps)`。日志只写助手 id，例如「助手：这台电脑现在有 codex、claude、antigravity（新出现 antigravity）」「助手：这台电脑现在有 codex（不见了 claude、antigravity）」；没变不写。
+3. `_recheck_apps()`（打开网页）行为照旧：每次都马上重看；只是现在也拿同一把锁、也走 `_look_at_apps()`，所以重看完同样记时间，网页触发的变更也写同一行日志。
+4. 启动改成 `start_app_rechecks(server, cfg)`：第一次算名单的同时放上锁和时间戳，启动这次算「上次看过」。服务启动后 30 秒内手机来问直接用启动名单，以后最多 30 秒看一次。
+5. 没动 `machine_facts`（`remote_config.json` 写了 `apps` 就照旧以它为准）、各助手 `detect()`、网页和手机端、`/api/status`、`ui_version`、版本号和更新说明。没有新助手时名单不变，接口输出和原来一样（不写日志，返回同样的 JSON）。
+6. 重看只在一个由 `main()` 启动的服务上生效：`start_app_rechecks` 放的 `apps_lock` 就是开关。测试里临时拼的假 server 没有它，保持原来的名单，现有测试的假 server 不会被真实 `detect()` 改掉名单。
+7. 重看和网页那次重看共用一把锁；`on_apps_rechecked` 在锁里调用，它们都很快、不碰桌面也不等 I/O（DeepSeek 只是在事件线程没跑时启动它，已经在跑就直接返回）。
+
+**`on_apps_rechecked` 核对**
+
+- 实现它的只有 `agents/base.py`（空方法）和 `agents/deepseek.py`；`codex`、`claude`、`antigravity` 和测试助手都用空实现，重复调用没有副作用。
+- DeepSeek 的实现在 `self.id in apps` 时调 `deepseek.events.start()` 再 `set_service(server, deepseek.events)`：`deepseek_control.Interactions.start()` 先看工作线程是否还活着，活着就直接返回；`set_service` 只是覆盖同一个对象。每 30 秒多调一次是安全的。
+- 网页打开时的重看原来就会调它们，这次只是手机上也会触发；没有新增不能重复调用的路径。
+
+**测试**
+
+`tests/test_machines.py` 新增 `AppsRecheckTests`（9 个用例），用假的单调时钟和假的 `detect()`（替换 `agents.registry.installed`），不真等 30 秒：
+
+1. 启动时只有 codex，之后 detect 出现 antigravity：29.9 秒时 `/api/agents`、`/api/chats` 还是旧名单；到 30 秒后 `/api/agents`、`/api/chats`、`/api/chat/projects` 都带上 antigravity，而且这三下只重看一次；
+2. 助手不见了：30 秒后名单去掉；
+3. `remote_config.json` 写了 `apps`：名单不随 detect 变，detect 一次都没被问；
+4. 名单变了写一行、没变不写、日志里只有 id（没有显示名和路径），网页触发的重看也写；
+5. 两个请求同时到：第一个的 detect 被挡住时，第二个立刻用旧名单返回，detect 只调用一次；
+6. 老手机（协议 1）30 秒后仍只看到老助手：`/api/agents` 照旧 404，`/api/chats`、`/api/chat/projects` 里没有 antigravity；
+7. 打开网页照旧马上重看并记下时间，刚看完 30 秒内手机请求不再看；
+8. `start_app_rechecks` 放好名单、锁和时间戳；
+9. 没经过启动的临时 server 保持原名单、不重看。
+
+数字：
+
+- 相关文件（`test_machines.py`、`test_agents.py`、`test_antigravity.py`、`test_chats_visible_apps.py`、`test_read_compat.py`、`test_action_golden.py`）：200 通过、0 失败（另有 5 个子测试通过），196.82 秒。
+- 全量 `pytest -q`：1708 通过、3 失败、7 跳过（另有 136 个子测试通过），821.70 秒。3 个失败就是交代的 3 个老失败：`test_mobile_polish` 的 snippet 测试 webkit 和 chromium 各一个、`test_relay_mobile_layout` 的 account home。`tests/test_action_golden.py` 通过。
+
+**改了哪些文件**：`remote.py`、`tests/test_machines.py`。
+
+**要我看的地方**
+
+1. 30 秒是上限：名单正好在两次手机请求之间变了，最多要等 30 秒才看到，和设计一致。
+2. 拿不到锁的那次请求用旧名单（可能还看不到刚出现的助手），下一次请求就会看到。
+3. 日志的文字和分隔符是我定的；只有助手 id，没有显示名、路径或别的数据。
+
