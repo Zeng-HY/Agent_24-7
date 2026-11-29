@@ -191,7 +191,6 @@ final class VoiceInput {
     /// When the computer's voice was last asked about (a recording over a minute later asks again).
     @ObservationIgnored private var lastAsked: Date?
 
-    @ObservationIgnored private var proSession: Session?
     @ObservationIgnored private var termCache: (scope: String, device: String, words: [String])?
 
     /// One recording: where its words go, and what was said.
@@ -209,7 +208,9 @@ final class VoiceInput {
         var all: [Int16] = []
         var queue: [Int16] = []
         var segmenter = VoiceSegmenter()
-        var chunks: [Task<Data, Error>] = []
+        var cloudClosed = false
+        var waitingToApply = false
+        var chunks: [Task<Data, Never>] = []
         var socket: URLSessionWebSocketTask?
         var connectionID = UUID()
         var receiver: Task<Void, Never>?
@@ -302,7 +303,6 @@ final class VoiceInput {
     func begin(_ model: AppModel, start: Int, end: Int) {
         guard !active, !busy, let chat = model.conversation.key, let known = route else { return }
         let route = model.recordingRoute(known: known)
-        if let previous = proSession { closeCloud(previous); proSession = nil }
         pillAction = nil
         let s = Session(model: model, chat: chat, start: start, end: end, route: route)
         session = s
@@ -317,9 +317,8 @@ final class VoiceInput {
         if let lastAsked, Date().timeIntervalSince(lastAsked) > 60 { refresh(model) }
         switch route {
         case .cloud:
-            proSession = s
+            connectCloud(s)
             startPhone(s, notice: false)
-            if session === s { connectCloud(s) }
         case .phone:
             startPhone(s, notice: true)
         case .phoneThenComputer:
@@ -481,7 +480,6 @@ final class VoiceInput {
             let socket = s.socket
             s.socket = nil
             closeCloud(s)
-            proSession = nil
             Task {
                 try? await socket?.send(.string(#"{"type":"cancel"}"#))
                 socket?.cancel(with: .normalClosure, reason: nil)
@@ -518,7 +516,7 @@ final class VoiceInput {
 
     private func encode(_ s: Session, _ range: Range<Int>) {
         let samples = Array(s.all[range])
-        s.chunks.append(Task.detached { try VoiceCapture.m4a(samples) })
+        s.chunks.append(Task.detached { (try? VoiceCapture.m4a(samples)) ?? wavBytes(samples) })
         s.wake?.yield(())
     }
 
@@ -540,6 +538,11 @@ final class VoiceInput {
         let id = s.connectionID
         s.parts.removeAll()
         s.cloudError = nil
+        let readyBy = ContinuousClock.now.advanced(by: .seconds(3))
+        s.deadline = Task {
+            do { try await Task.sleep(until: readyBy, clock: .continuous) } catch { return }
+            if s.connectionID == id { failCloud(s, "offline") }
+        }
         s.receiver = Task { [weak self] in
             guard let self else { return }
             do {
@@ -550,10 +553,6 @@ final class VoiceInput {
                 let socket = URLSession.shared.webSocketTask(with: request)
                 s.socket = socket
                 socket.resume()
-                s.deadline = Task {
-                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                    if s.connectionID == id { self.failCloud(s, "offline") }
-                }
                 let sameDictionary = termCache?.scope == s.chat.scope && termCache?.device == s.chat.device
                 let words = sameDictionary ? (termCache?.words ?? []) : []
                 let start: JSONValue = ["type": "start", "format": "m4a", "app": .string(s.app),
@@ -569,6 +568,10 @@ final class VoiceInput {
                     switch message {
                     case .ready:
                         guard s.sender == nil else { continue }
+                        guard ContinuousClock.now < readyBy else {
+                            self.failCloud(s, "offline")
+                            return
+                        }
                         s.deadline?.cancel()
                         self.upload(s, socket: socket, id: id)
                     case let .segment(seq, text): s.parts[seq] = text
@@ -613,7 +616,7 @@ final class VoiceInput {
             do {
                 for await _ in events {
                     while seq < s.chunks.count {
-                        let bytes = try await s.chunks[seq].value
+                        let bytes = await s.chunks[seq].value
                         guard s.connectionID == id else { return }
                         let header: JSONValue = ["type": "segment", "seq": .number(Double(seq))]
                         try await socket.send(.string(String(decoding: try header.encoded(), as: UTF8.self)))
@@ -671,7 +674,21 @@ final class VoiceInput {
     }
 
     private func applyCloud(_ s: Session) {
-        guard proSession === s, s.settled else { return }
+        guard !s.dropped, !s.cloudClosed, s.settled, !s.waitingToApply else { return }
+        guard s.model.conversation.key == s.chat else {
+            s.cloudClosed = true
+            closeCloud(s)
+            return
+        }
+        if active {
+            s.waitingToApply = true
+            Task {
+                while active && !s.dropped { try? await Task.sleep(for: .milliseconds(250)) }
+                s.waitingToApply = false
+                applyCloud(s)
+            }
+            return
+        }
         if let code = s.cloudError {
             let notice = cloudNotice(s, code)
             switch code {
@@ -680,6 +697,7 @@ final class VoiceInput {
                     self?.connectCloud(s)
                 }
             case "too_long":
+                s.cloudClosed = true
                 let words = s.parts.sorted { $0.key < $1.key }.map { $0.value }.joined()
                 if !words.isEmpty { applyCloudWords(s, words) }
                 if pill?.action == nil { show(notice, hideAfter: .seconds(5)) }
@@ -690,14 +708,17 @@ final class VoiceInput {
                 s.chunks.removeAll()
                 Task {
                     let fallback = await s.model.computerVoiceRoute()
-                    guard proSession === s, s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device,
+                    guard !s.dropped, !s.cloudClosed, s.model.conversation.key == s.chat,
+                          s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device,
                           fallback != .phone, s.all.count >= voiceRate / 2 else {
                         s.all.removeAll()
                         return
                     }
                     s.transcript = transcribe(s)
                     await s.transcript?.value
-                    if proSession === s {
+                    while active && !s.dropped { try? await Task.sleep(for: .milliseconds(250)) }
+                    if !s.dropped, !s.cloudClosed, s.model.conversation.key == s.chat {
+                        s.cloudClosed = true
                         applyTranscript(s, placed: s.placed)
                         if s.transcriptAnswer?.reply != nil { s.all.removeAll() }
                     }
@@ -706,6 +727,7 @@ final class VoiceInput {
             return
         }
         guard let final = s.finalWords else { return }
+        s.cloudClosed = !s.wantsTidy || s.tidyWords != nil || s.tidyFailed
         if !s.applied {
             s.applied = true
             pill = nil
@@ -782,6 +804,7 @@ final class VoiceInput {
     private func wordsChanged(_ s: Session, text: String) {
         show("输入框改过了，转写没换上", action: "填到末尾", hideAfter: .seconds(8)) {
             let chat = s.model.conversation
+            if s.route == .cloud && chat.key != s.chat { return }
             if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
         }
     }
@@ -836,6 +859,7 @@ final class VoiceInput {
             guard let self else { return }
             if self.pill == waiting { self.pill = nil }
             guard !s.dropped else { return }
+            if s.route == .cloud && s.model.conversation.key != s.chat { return }
             self.applyTranscript(s, placed: placed)
         }
     }

@@ -174,7 +174,10 @@ extension AppModel {
             guard epoch == passEpoch, cloudVoiceAvailable, pass.expiry > now else { throw CancellationError() }
             return pass
         }
-        if !force, let pass = cachedVoicePass, pass.fresh(now: now) { return pass }
+        if !force, let pass = cachedVoicePass, pass.fresh(now: now) {
+            scheduleVoiceRenewal(pass, now: now)
+            return pass
+        }
         if force { cachedVoicePass = nil }
         let epoch = passEpoch
         let request = Task { [client] in
@@ -185,6 +188,11 @@ extension AppModel {
         let pass = try await request.value
         guard epoch == passEpoch, cloudVoiceAvailable, pass.expiry > now else { throw CancellationError() }
         cachedVoicePass = pass
+        scheduleVoiceRenewal(pass, now: now)
+        return pass
+    }
+
+    private func scheduleVoiceRenewal(_ pass: VoicePass, now: Double) {
         voiceRenewal?.cancel()
         if foreground {
             let delay = min(900, max(10, pass.expiry - now - 179))
@@ -193,7 +201,6 @@ extension AppModel {
                 self?.requestVoiceRenewal(force: true)
             }
         }
-        return pass
     }
 
     public func computerVoiceRoute(force: Bool = false) async -> VoiceRoute {

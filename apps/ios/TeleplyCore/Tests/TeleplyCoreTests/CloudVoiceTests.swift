@@ -11,7 +11,22 @@ struct CloudVoiceTests {
         let cuts = stream.feed(Array(repeating: 0, count: end - loud.count + 13))
         #expect(cuts == [0..<end])
         let tail = stream.finish()
-        #expect(tail == (end..<(end + 13)))
+        #expect(tail == nil)
+    }
+
+    @Test func silenceAndSpeechWindowBoundary() {
+        var stream = VoiceSegmenter()
+        let silence = Array(repeating: Int16(0), count: 3 * voiceRate)
+        let window = Array(repeating: Int16(9000), count: voiceRate / 10)
+        let cuts = stream.feed(silence)
+        #expect(cuts.isEmpty)
+        _ = stream.feed(window + window)
+        let shortTail = stream.finish()
+        #expect(shortTail == nil)
+        _ = stream.feed(silence)
+        _ = stream.feed(window + window + window)
+        let spokenTail = stream.finish()
+        #expect(spokenTail == (silence.count..<(silence.count + 3 * window.count)))
     }
 
     @Test func shortAndForced() {
@@ -22,7 +37,10 @@ struct CloudVoiceTests {
         let dip = 23 * voiceRate + voiceRate / 2
         rest.replaceSubrange(dip..<(dip + voiceRate / 10), with: Array(repeating: 200, count: voiceRate / 10))
         let cuts = stream.feed(rest)
-        #expect(cuts == [0..<(voiceRate + dip + voiceRate / 10)])
+        let cut = voiceRate + dip + voiceRate / 10
+        #expect(cuts == [0..<cut])
+        let tail = stream.finish()
+        #expect(tail == (cut..<(25 * voiceRate)))
     }
 
     @Test func messagesAndPass() throws {

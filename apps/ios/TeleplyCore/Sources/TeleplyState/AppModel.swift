@@ -773,7 +773,7 @@ public final class AppModel {
     /// The app came to the front or went to the background (not a brief pull of Control Center).
     public func setForeground(_ active: Bool) {
         foreground = active
-        if active { requestVoiceRenewal(force: true) } else { voiceRenewal?.cancel() }
+        if active { requestVoiceRenewal() } else { voiceRenewal?.cancel() }
         if !active { Task { await conversation.flushDraft() } }
         // Back at the front on 登录: ask again if 注册 was never known or its answer is ten minutes old (design 11-29).
         if active, screen == .login { signupPageShown() }

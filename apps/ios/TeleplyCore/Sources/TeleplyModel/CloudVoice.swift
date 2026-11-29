@@ -78,6 +78,9 @@ public struct VoiceSegmenter: Sendable {
     private static let quietWindows = 7
     private static let searchWindows = 10
     private static let threshold: Float = 0.18
+    private static let speechThreshold: Float = 0.45
+    private static let minimumSpeechWindows = 3
+    private var speechWindows = 0
     private var pending: [Int16] = []
     private var recent: [Float] = []
     private var quiet = 0
@@ -95,6 +98,7 @@ public struct VoiceSegmenter: Sendable {
             let level = voiceLevel(Array(pending[offset..<next]))
             offset = next
             scanned += Self.window
+            if level > Self.speechThreshold { speechWindows += 1 }
             recent.append(level)
             if recent.count > Self.searchWindows { recent.removeFirst() }
             quiet = level <= Self.threshold ? quiet + 1 : 0
@@ -106,7 +110,12 @@ public struct VoiceSegmenter: Sendable {
                 let index = recent.indices.min { recent[$0] < recent[$1] } ?? 0
                 cut = scanned - (recent.count - 1 - index) * Self.window
             } else { continue }
-            cuts.append(start..<cut)
+            let carried = recent.suffix((scanned - cut) / Self.window)
+            let carriedSpeech = carried.filter { $0 > Self.speechThreshold }.count
+            if speechWindows - carriedSpeech >= Self.minimumSpeechWindows {
+                cuts.append(start..<cut)
+            }
+            speechWindows = carriedSpeech
             start = cut
             if cut == scanned { quiet = 0 }
         }
@@ -117,6 +126,6 @@ public struct VoiceSegmenter: Sendable {
     public mutating func finish() -> Range<Int>? {
         let end = scanned + pending.count
         defer { self = Self() }
-        return end > start ? start..<end : nil
+        return speechWindows >= Self.minimumSpeechWindows ? start..<end : nil
     }
 }
