@@ -1,0 +1,229 @@
+import asyncio
+import base64
+import http.client
+import io
+import json
+import os
+from pathlib import Path
+import secrets
+import struct
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import wave
+
+from aiohttp import web, WSServerHandshakeError
+from aiohttp.test_utils import TestClient, TestServer
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import voice
+from relay_voice import encoded
+from voice_service import VoiceService, duration
+
+
+def wav(marker=1):
+    data = io.BytesIO()
+    with wave.open(data, 'wb') as out:
+        out.setparams((1,1,8000,0,'NONE',''))
+        out.writeframes(bytes([marker])*8000)
+    return data.getvalue()
+
+
+class ServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.state = root
+        self.enterContext(patch.dict(os.environ, AR_DATA_DIR=str(root)))
+        self.key = Ed25519PrivateKey.generate()
+        self.reports = []
+        self.ack = True
+        self.provider_ok = True
+        self.calls = 0
+        async def asr(request):
+            self.calls += 1
+            fields = await request.post()
+            marker = fields['file'].file.read()[-1]
+            if marker == 1:
+                await asyncio.sleep(.04)
+            return web.json_response({'text':'word'+str(marker)},status=200 if self.provider_ok else 503)
+        async def tidy(request):
+            await request.json()
+            return web.json_response({'choices':[{'message':{'content':'{"text":"done"}'}}]})
+        async def report(request):
+            self.reports.append(await request.json())
+            return web.json_response({'ok':self.ack})
+        provider = web.Application()
+        provider.router.add_post('/audio/transcriptions',asr)
+        provider.router.add_post('/chat/completions',tidy)
+        provider.router.add_post('/voice/usage',report)
+        fake = TestServer(provider)
+        await fake.start_server()
+        self.addAsyncCleanup(fake.close)
+        base = str(fake.make_url('/')).rstrip('/')
+        engine = voice.Voice({},None)
+        conf = dict(asr_base=base,text_base=base,asr_key='test',text_key='test',terms=[],
+                    asr_model='test',text_model='test',text_provider='openrouter')
+        self.enterContext(patch.object(engine,'settings',return_value=conf))
+        self.enterContext(patch.object(voice.urllib.request,'getproxies',return_value={}))
+        pool = voice._Connections()
+        def close_pool():
+            for entries in pool.idle.values():
+                for connection, _ in entries:
+                    connection.close()
+        self.addCleanup(close_pool)
+        self.enterContext(patch.object(voice,'_CONNECTIONS',pool))
+        self.enterContext(patch.object(pool,'_new',side_effect=lambda host,timeout: http.client.HTTPConnection(host,timeout=timeout)))
+        issuers = {'cn': dict(public_key=base64.b64encode(self.key.public_key().public_bytes_raw()).decode(),
+                              report_url=base+'/voice/usage',report_token='test')}
+        self.service = VoiceService(root,issuers,engine)
+        self.client = TestClient(TestServer(self.service.app))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+    def token(self, **overrides):
+        now = int(time.time())
+        claims = dict(v=1, iss='cn',acct='a'*16,plan='pro',iat=now,exp=now+900,pid=secrets.token_hex(8),
+                      max_rec_s=300,left_s=36000)
+        claims.update(overrides)
+        prefix = 'v1.' + encoded(json.dumps(claims).encode())
+        return prefix+'.'+encoded(self.key.sign(prefix.encode()))
+
+    async def connect(self, token):
+        return await self.client.ws_connect('/v1/dictate',headers={'Authorization':'Bearer '+token})
+
+    async def start(self, **claims):
+        ws = await self.connect(self.token(**claims))
+        self.assertEqual((await ws.receive_json())['type'],'ready')
+        await ws.send_json(dict(type='start',format='wav',tidy=True))
+        return ws
+
+    async def send(self,ws,seq,audio):
+        await ws.send_json(dict(type='segment',seq=seq))
+        await ws.send_bytes(audio)
+
+    async def test_pass(self):
+        good = self.token()
+        for token in (self.token(exp=1),self.token(iss='unknown'), self.token(v=2),
+                      good.replace('v1.','v2.'),good.rsplit('.',1)[0]+'.'+encoded(bytes(64))):
+            with self.assertRaises(WSServerHandshakeError) as caught:
+                await self.connect(token)
+            self.assertEqual(caught.exception.status,401)
+        for claims,code in [({'plan':'free'},'not_pro'),({'left_s':0},'quota')]:
+            ws = await self.connect(self.token(**claims))
+            self.assertEqual((await ws.receive_json())['code'],code)
+            await ws.close()
+
+    async def test_three_segments(self):
+        ws = await self.start()
+        for i in range(3):
+            await self.send(ws,i,wav(i+1))
+        await ws.send_json({'type':'end'})
+        messages = [await ws.receive_json() for _ in range(5)]
+        self.assertEqual(sorted(m['seq'] for m in messages[:3]),[0,1,2])
+        self.assertEqual(messages[3]['text'],'word1 word2 word3')
+        self.assertEqual(messages[4],dict(type='tidy',text='done',seconds=messages[4]['seconds']))
+        await ws.close()
+        await self.wait_reports(1)
+        self.assertEqual(self.reports[0]['seconds'],3)
+
+    async def wait_reports(self,n):
+        async with asyncio.timeout(3):
+            while len(self.reports)<n:
+                await asyncio.sleep(.01)
+
+    async def test_retry_cancel(self):
+        self.ack = False
+        ws = await self.start()
+        await self.send(ws,0,wav())
+        await ws.receive_json()
+        await ws.send_json({'type':'cancel'})
+        await ws.receive()
+        await self.wait_reports(1)
+        await asyncio.sleep(.05)
+        due,attempts = self.service.db.execute('SELECT due,attempts FROM outbox').fetchone()
+        self.assertEqual(attempts,1)
+        self.assertTrue(8 < due-time.time() <= 10)
+        self.ack = True
+        with self.service.db:
+            self.service.db.execute('UPDATE outbox SET due=0')
+        self.service.wake.set()
+        await self.wait_reports(2)
+        self.assertEqual(self.reports[0],self.reports[1])
+        self.assertEqual(self.reports[0]['segments'],1)
+
+    async def test_restart_resumes_outbox(self):
+        self.ack = False
+        ws = await self.start()
+        await self.send(ws,0,wav())
+        await ws.receive_json()
+        await ws.send_json({'type':'cancel'})
+        await ws.receive()
+        await self.wait_reports(1)
+        await self.client.close()
+        restarted = VoiceService(self.state, self.service.issuers, self.service.engine)
+        with restarted.db:
+            restarted.db.execute('UPDATE outbox SET due=0')
+        self.ack = True
+        client = TestClient(TestServer(restarted.app))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+        await self.wait_reports(2)
+        self.assertEqual(self.reports[0],self.reports[1])
+
+    async def test_limits_and_errors(self):
+        for claim,code in [('left_s','quota'),('max_rec_s','too_long')]:
+            ws = await self.start(**{claim:1})
+            await self.send(ws,0,wav())
+            await self.send(ws,1,wav())
+            self.assertEqual([(await ws.receive_json())['type'] for _ in range(2)],['segment','final'])
+            self.assertEqual((await ws.receive_json())['code'],code)
+            await ws.close()
+        ws = await self.start()
+        await self.send(ws,0,b'?')
+        self.assertEqual((await ws.receive_json())['code'],'bad_audio')
+        await ws.close()
+        self.provider_ok = False
+        ws = await self.start()
+        before = self.calls
+        await self.send(ws,0,wav())
+        self.assertEqual((await ws.receive_json())['code'],'provider')
+        self.assertEqual(self.calls-before,2)
+        await ws.close()
+
+    async def test_busy(self):
+        sockets = [await self.start() for _ in range(2)]
+        third = await self.connect(self.token())
+        self.assertEqual((await third.receive_json())['code'],'busy')
+        for ws in [third]+sockets:
+            await ws.close()
+
+    async def test_parallel_connections_share_pass_budget(self):
+        token = self.token(left_s=1)
+        first, second = await self.connect(token), await self.connect(token)
+        for ws in (first, second):
+            self.assertEqual((await ws.receive_json())['left_s'], 1)
+            await ws.send_json(dict(type='start',format='wav'))
+        await self.send(first,0,wav())
+        await first.receive_json()
+        await self.send(second,0,wav())
+        self.assertEqual((await second.receive_json())['type'],'final')
+        self.assertEqual((await second.receive_json())['code'],'quota')
+        await first.close()
+        await second.close()
+
+    async def test_tidy_failure_keeps_final(self):
+        with patch.object(self.service.engine,'tidy',side_effect=ValueError):
+            ws = await self.start()
+            await self.send(ws,0,wav())
+            await ws.send_json({'type':'end'})
+            self.assertEqual([(await ws.receive_json())['type'] for _ in range(3)],
+                             ['segment','final','tidy_failed'])
+            await ws.close()
+
+    def test_durations(self):
+        def box(kind,body):
+            return struct.pack('>I4s',len(body)+8,kind)+body
+        m4a = box(b'ftyp',b'M4A '+bytes(4))+box(b'moov',box(b'mvhd',bytes(12)+struct.pack('>II',1000,1250)))
+        self.assertEqual(duration(m4a,'m4a'),1.25)
+        self.assertEqual(duration(wav(),'wav'),1)

@@ -1,0 +1,353 @@
+"""Pro voice WebSocket endpoint and durable issuer reports."""
+import argparse
+import asyncio
+import base64
+from collections import Counter
+import io
+import json
+import logging
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import struct
+import time
+import wave
+
+from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+VERSION = '0.1.0'
+MAX_FRAME = 4 * 1024 * 1024
+
+
+class Failure(Exception):
+    pass
+
+
+def verify(token, issuers):
+    try:
+        version, payload, signature = token.split('.')
+        if version != 'v1' or len(token) > 4096:
+            raise ValueError
+        def decode(value):
+            return base64.b64decode(value + '=' * (-len(value) % 4), altchars=b'-_', validate=True)
+        claims = json.loads(decode(payload))
+        issuer = issuers[claims['iss']]
+        key = Ed25519PublicKey.from_public_bytes(base64.b64decode(issuer['public_key'], validate=True))
+        key.verify(decode(signature), (version + '.' + payload).encode('ascii'))
+        if (claims['v'] != 1 or not re.fullmatch('[0-9a-f]{16}', claims['acct']) or
+                not re.fullmatch('[A-Za-z0-9_-]{1,128}', claims['pid']) or
+                not all(type(claims[k]) is int for k in ('iat','exp','left_s','max_rec_s')) or
+                not claims['iat'] <= time.time() < claims['exp'] <= claims['iat'] + 900):
+            raise ValueError
+        return claims
+    except (ValueError, KeyError, TypeError, InvalidSignature, RecursionError):
+        raise Failure('pass_expired') from None
+
+
+def boxes(data):
+    offset = 0
+    while offset < len(data):
+        size, kind = struct.unpack_from('>I4s', data, offset)
+        header = 8
+        if size == 1:
+            size, = struct.unpack_from('>Q', data, offset+8)
+            header = 16
+        elif size == 0:
+            size = len(data)-offset
+        if size < header or size > len(data)-offset:
+            raise ValueError
+        yield kind, data[offset+header:offset+size]
+        offset += size
+
+
+def duration(audio, fmt):
+    try:
+        if fmt == 'wav':
+            with wave.open(io.BytesIO(audio)) as stream:
+                frames = stream.getnframes()
+                if len(stream.readframes(frames)) != frames * stream.getsampwidth() * stream.getnchannels():
+                    raise ValueError
+                seconds = frames / stream.getframerate()
+        elif fmt == 'm4a':
+            movie = next(body for kind,body in boxes(memoryview(audio)) if kind == b'moov')
+            header = next(body for kind,body in boxes(movie) if kind == b'mvhd')
+            version = header[0]
+            if version not in (0,1):
+                raise ValueError
+            scale, ticks = struct.unpack_from('>II' if version == 0 else '>IQ', header, 12 if version == 0 else 20)
+            seconds = ticks / scale
+        else:
+            raise ValueError
+        if seconds <= 0:
+            raise ValueError
+        return seconds
+    except (ValueError, IndexError, EOFError, wave.Error, ZeroDivisionError, StopIteration, struct.error):
+        raise Failure('bad_audio') from None
+
+
+def join_text(parts):
+    result = ''
+    for part in parts:
+        if re.search('[A-Za-z0-9]$',result) and re.match('[A-Za-z0-9]',part):
+            result += ' '
+        result += part
+    return result
+
+
+class VoiceService:
+    def __init__(self, state, issuers, engine=None):
+        os.environ.setdefault('AR_DATA_DIR',str(state))
+        from voice import Voice
+        self.engine = engine or Voice({}, lambda _: None)
+        self.issuers = issuers
+        state.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(state/'outbox.db')
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS outbox(rid TEXT PRIMARY KEY, issuer TEXT, body TEXT, due REAL, attempts INTEGER);
+            CREATE TABLE IF NOT EXISTS passes(issuer TEXT,pid TEXT,used REAL,exp INTEGER,PRIMARY KEY(issuer,pid));
+        """)
+        self.counts = Counter()
+        self.connections = set()
+        self.handlers = set()
+        self.wake = asyncio.Event()
+        self.app = web.Application()
+        self.app.router.add_get('/healthz',self.health)
+        self.app.router.add_get('/v1/dictate',self.dictate)
+        self.app.cleanup_ctx.append(self.background)
+        self.app.on_shutdown.append(self.shutdown)
+
+    async def shutdown(self, app):
+        if self.handlers:
+            _, pending = await asyncio.wait(tuple(self.handlers), timeout=10)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    async def health(self, request):
+        return web.json_response(dict(ok=True,version=VERSION,connections=len(self.connections)))
+
+    async def background(self, app):
+        async with ClientSession(timeout=ClientTimeout(total=8)) as client:
+            task = asyncio.create_task(self.deliver(client))
+            try:
+                yield
+            finally:
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+                self.db.close()
+
+    async def deliver(self, client):
+        while True:
+            self.wake.clear()
+            row = self.db.execute('SELECT rid,issuer,body,due,attempts FROM outbox ORDER BY due LIMIT 1').fetchone()
+            if not row or row[3] > time.time():
+                try:
+                    await asyncio.wait_for(self.wake.wait(),max(0,row[3]-time.time()) if row else None)
+                except asyncio.TimeoutError:
+                    pass
+                continue
+            rid, issuer, body, _, attempts = row
+            try:
+                target = self.issuers[issuer]
+                async with client.post(target['report_url'], json=json.loads(body), allow_redirects=False,
+                                       headers={'Authorization':'Bearer '+target['report_token']}) as response:
+                    ok = response.status == 200 and (await response.json()).get('ok') is True
+            except Exception:
+                ok = False
+            with self.db:
+                if ok:
+                    self.db.execute('DELETE FROM outbox WHERE rid=?',(rid,))
+                else:
+                    delay = (10,30,60,300)[min(attempts,3)]
+                    self.db.execute('UPDATE outbox SET attempts=attempts+1,due=? WHERE rid=?',(time.time()+delay,rid))
+
+    async def dictate(self, request):
+        auth = request.headers.get('Authorization','')
+        try:
+            if not auth.startswith('Bearer '):
+                raise Failure('pass_expired')
+            claims = verify(auth[7:],self.issuers)
+        except Failure as exc:
+            return web.json_response(dict(error=str(exc),code=str(exc)),status=401)
+        ws = web.WebSocketResponse(max_msg_size=MAX_FRAME, heartbeat=30, timeout=0.1)
+        await ws.prepare(request)
+        account = claims['iss'], claims['acct']
+        try:
+            if claims['plan'] != 'pro':
+                raise Failure('not_pro')
+            if len(self.connections) >= 300 or self.counts[account] >= 2:
+                raise Failure('busy')
+            self.counts[account] += 1
+            self.connections.add(ws)
+            handler = asyncio.current_task()
+            self.handlers.add(handler)
+            try:
+                await self.record(ws, claims)
+            finally:
+                self.connections.remove(ws)
+                self.handlers.discard(handler)
+                self.counts[account] -= 1
+                if not self.counts[account]:
+                    del self.counts[account]
+        except Failure as exc:
+            if not ws.closed:
+                await ws.send_json(dict(type='error',code=str(exc),message=str(exc)))
+        except (ConnectionError, asyncio.TimeoutError):
+            pass
+        finally:
+            await ws.close()
+        return ws
+
+    async def record(self, ws, claims):
+        key = claims['iss'], claims['pid']
+        with self.db:
+            self.db.execute('DELETE FROM passes WHERE exp<=?',(int(time.time()),))
+            self.db.execute('INSERT OR IGNORE INTO passes VALUES (?,?,0,?)',(*key,claims['exp']))
+        def remaining():
+            used = self.db.execute('SELECT used FROM passes WHERE issuer=? AND pid=?',key).fetchone()
+            return max(0,claims['left_s'] - used[0]) if used else 0
+        if remaining() <= 0:
+            raise Failure('quota')
+        await ws.send_json(dict(type='ready',left_s=int(remaining()),max_rec_s=claims['max_rec_s']))
+        context = None
+        tasks = set()
+        results = {}
+        elapsed = {}
+        accepted = completed = 0.0
+        count = 0
+        expecting = False
+        error = None
+
+        async def transcribe(seq, audio, length):
+            nonlocal completed
+            before = join_text(results[i] for i in sorted(results) if i < seq)[-150:]
+            started = time.monotonic()
+            for attempt in range(2):
+                try:
+                    text = await asyncio.to_thread(self.engine.transcribe,audio,mime,conf,dict(context,before=before))
+                    break
+                except Exception:
+                    if attempt:
+                        raise Failure('provider') from None
+            results[seq] = text
+            completed += length
+            elapsed[seq] = time.monotonic()-started
+            await ws.send_json(dict(type='segment',seq=seq,text=text))
+
+        reader = None
+        try:
+            while True:
+                if reader is None and len(tasks) < 3:
+                    reader = asyncio.create_task(ws.receive())
+                pending = tasks | ({reader} if reader else set())
+                done, _ = await asyncio.wait(pending,timeout=max(0,claims['exp']-time.time()),
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    raise Failure('pass_expired')
+                for task in done & tasks:
+                    task.result()
+                    tasks.remove(task)
+                if reader not in done:
+                    continue
+                msg = reader.result()
+                reader = None
+                if msg.type in (WSMsgType.CLOSE,WSMsgType.CLOSED,WSMsgType.CLOSING):
+                    return
+                if msg.type == WSMsgType.BINARY and expecting:
+                    expecting = False
+                    length = duration(msg.data,fmt)
+                    reserve = math.ceil(accepted + length) - math.ceil(accepted)
+                    if reserve > remaining():
+                        error = 'quota'
+                        break
+                    if accepted + length > claims['max_rec_s']:
+                        error = 'too_long'
+                        break
+                    with self.db:
+                        self.db.execute('UPDATE passes SET used=used+? WHERE issuer=? AND pid=?',(reserve,*key))
+                    accepted += length
+                    tasks.add(asyncio.create_task(transcribe(count,msg.data,length)))
+                    count += 1
+                    continue
+                if msg.type != WSMsgType.TEXT or len(msg.data)>32768:
+                    raise Failure('bad_audio')
+                try:
+                    data = json.loads(msg.data)
+                except (ValueError,RecursionError):
+                    raise Failure('bad_audio') from None
+                kind = data.get('type') if isinstance(data,dict) else None
+                if kind == 'cancel':
+                    return
+                if expecting:
+                    raise Failure('bad_audio')
+                if context is None and kind == 'start':
+                    fmt = data.get('format','m4a')
+                    terms = data.get('terms',[])
+                    if fmt not in ('m4a','wav') or not isinstance(terms,list) or not all(isinstance(t,str) for t in terms):
+                        raise Failure('bad_audio')
+                    context = {k:data.get(k,'') for k in ('app','title','folder','existing')}
+                    if not all(isinstance(v,str) for v in context.values()):
+                        raise Failure('bad_audio')
+                    mime = 'audio/mp4' if fmt == 'm4a' else 'audio/wav'
+                    tidy = data.get('tidy') is True
+                    conf = dict(self.engine.settings(), terms=terms[:60])
+                elif context is not None and kind == 'segment' and type(data.get('seq')) is int and data['seq']==count:
+                    expecting = True
+                elif context is not None and kind == 'end':
+                    break
+                else:
+                    raise Failure('bad_audio')
+            await asyncio.gather(*tasks)
+            text = join_text(results[i] for i in range(count))
+            await ws.send_json(dict(type='final',text=text,seconds=round(elapsed.get(count-1,0),2),left_s=int(remaining())))
+            if error:
+                raise Failure(error)
+            if tidy:
+                started = time.monotonic()
+                try:
+                    cleaned = await asyncio.to_thread(self.engine.tidy,text,conf,context)
+                except Exception:
+                    await ws.send_json(dict(type='tidy_failed',message='整理失败'))
+                else:
+                    await ws.send_json(dict(type='tidy',text=cleaned,seconds=round(time.monotonic()-started,2)))
+        finally:
+            if reader:
+                tasks.add(reader)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
+            with self.db:
+                self.db.execute('UPDATE passes SET used=max(0,used-?) WHERE issuer=? AND pid=?',
+                                (math.ceil(accepted)-math.ceil(completed),*key))
+                if context is not None:
+                    rid = secrets.token_hex(16)
+                    report = dict(rid=rid,pid=claims['pid'],acct=claims['acct'],seconds=math.ceil(completed),
+                                  segments=len(results),at=int(time.time()))
+                    self.db.execute('INSERT INTO outbox VALUES (?,?,?,0,0)',(rid,key[0],json.dumps(report)))
+                    self.wake.set()
+                    logging.info('语音 pid=%s %d 段 %d 秒',key[1],len(results),report['seconds'])
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--host',default='127.0.0.1')
+    parser.add_argument('--port',type=int,default=8790)
+    parser.add_argument('--state',type=Path,default=Path('/var/lib/teleply-voice'))
+    parser.add_argument('--issuers',type=Path,default=Path('/etc/teleply-voice/issuers.json'))
+    args = parser.parse_args()
+    service = VoiceService(args.state,json.loads(args.issuers.read_text(encoding='utf-8')))
+    logging.basicConfig(level=logging.INFO)
+    web.run_app(service.app,host=args.host,port=args.port,access_log=None,shutdown_timeout=0.1)
+    # All reports are committed and the application has closed its database. A blocking
+    # provider request in a cancelled to_thread call cannot hold SIGTERM past the deadline.
+    logging.shutdown()
+    os._exit(0)
+
+
+if __name__ == '__main__':
+    main()

@@ -6,11 +6,12 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+VOICE_FILES = ['relay_voice.py', 'relay_admin.py', 'voice-admin.py']
 RELAY = ['relay_service.py', 'relay_identity.py', 'relay_accounts.py', 'relay_mail.py', 'relay_transport.py', 'relay_pages.py',
          'relay_push.py', 'windows-version.json', 'relay_routing.js', 'relay_account.html', 'relay_account.css', 'relay_account.js',
-         'requirements-relay.txt']
+         'requirements-relay.txt', 'relay_voice.py', 'relay_admin.py']
 DEPLOY = ['stage-027.sh', 'update-027.sh', 'switch-027.py', 'switch-domain.py', 'configure-mail.py', 'configure-push.py',
-          'check-island-topic.py', 'agent-relay-027.service', 'README-027.md']
+          'check-island-topic.py', 'agent-relay-027.service', 'README-027.md', 'voice-admin.py']
 # pocketagentdesk.com's pages (switch-domain.py puts them in /var/www/pocketagentdesk), with the account page's icons
 SITE = ['index.html', 'privacy.html', 'support.html', 'site.css']
 ICONS = ['favicon.svg', 'favicon-dark.svg', 'apple-touch-icon.png']
@@ -38,6 +39,13 @@ def main():
                 info.external_attr = 0o755 << 16
             data=(ROOT / 'deploy' / 'relay' / name).read_bytes()
             if name.endswith('.sh'):data=data.replace(b'\r\n',b'\n')
+            if name in ('stage-027.sh', 'update-027.sh'):
+                # Both installers use a literal list. Extend the packaged copy without
+                # changing the existing release scripts in the source tree.
+                anchor = b'relay_pages.py relay_push.py relay_routing.js'
+                if data.count(anchor) != 1:
+                    raise ValueError(f'Check the install file list in {name}')
+                data = data.replace(anchor, anchor + b' ' + ' '.join(VOICE_FILES).encode())
             z.writestr(info, data, zipfile.ZIP_DEFLATED)
     print(out)
 

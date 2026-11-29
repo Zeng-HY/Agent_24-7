@@ -219,10 +219,18 @@ class Voice:
     def transcribe(self, audio: bytes, mime: str, conf: dict, context: dict) -> str:
         ext = EXTENSIONS.get(mime.split(";")[0].strip().lower(), "wav")
         fields = {"model": conf["asr_model"]}
-        hint = "可能出现的词：" + "、".join(self._terms(conf))
+        terms = self._terms(conf)
+        hint = "可能出现的词：" + "、".join(terms)
         if context.get("title"):
             hint += "。对话标题：" + context["title"]
         fields["prompt"] = hint[:400]
+        if context.get("before"):
+            suffix = "。前文：" + context["before"][-150:]
+            title = "。对话标题：" + context["title"] if context.get("title") else ""
+            prefix = "可能出现的词："
+            while terms and len(prefix + "、".join(terms) + title + suffix) > 400:
+                terms.pop()
+            fields["prompt"] = (prefix + "、".join(terms) + title)[:400-len(suffix)] + suffix
         url = conf["asr_base"] + "/audio/transcriptions"
         body, ctype = _multipart(fields, f"voice.{ext}", audio, mime.split(";")[0] or "audio/wav")
         try:
