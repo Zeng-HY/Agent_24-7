@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a Chinese string in the iPhone app or the island widget has no English.
+r"""Fail when a Chinese string in the iPhone app or the island widget has no English.
 
 Every Swift string literal that contains a Han character must have an entry in the
 String Catalog of its target (``Teleply/Resources/Localizable.xcstrings`` for the app,
