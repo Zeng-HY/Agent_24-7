@@ -56,7 +56,8 @@ trap pack_results EXIT
 # The UDID of an available simulator on runtime $1 whose name $2 asks for. iPhone: $2 as the machine has it, or made
 # new when the runtime supports it; another 6.9-inch phone (a Pro Max, newest first), had or made; else, as before,
 # an ordinary phone with a warning that the pictures are not the App Store size. Build #4 showed that a fixed
-# "iPhone 17" is refused on iOS 27.1 ("Incompatible device"). iPad: $2, else an iPad mini, else any iPad.
+# "iPhone 17" is refused on iOS 27.1 ("Incompatible device"). iPad: $2, any 13-inch iPad when $2 asks for one
+# (iPad Pro 13… / iPad Air 13…), else an iPad mini, else any iPad.
 pick_device() {
   python3 - "$1" "$2" <<'PY'
 import json, re, subprocess, sys
@@ -107,12 +108,20 @@ if preferred.startswith("iPad"):
         if device["name"] == preferred: use_pad(device, "the preferred iPad")
     for kind in pad_kinds:
         if kind["name"] == preferred: make_pad(kind, "the preferred iPad")
-    # 2. An iPad mini, had or made (its portrait window is the one to look at first).
+    # 2. A 13-inch iPad for the App Store's iPad pictures (design iOS 1.0 §2.3): the name asks for a generation this
+    #    Xcode may not have ("iPad Pro 13-inch (M5)"), so any 13-inch iPad does, had or made; iPad Air 13-inch too.
+    if preferred.startswith("iPad Pro 13") or preferred.startswith("iPad Air 13"):
+        for device in pads:
+            if "13-inch" in device["name"]: use_pad(device, "a 13-inch iPad")
+        for kind in pad_kinds:
+            if "13-inch" in kind["name"]: make_pad(kind, "a 13-inch iPad")
+        sys.stderr.write("WARNING: no 13-inch iPad on %s; the iPad pictures are not the App Store's 13-inch size\n" % key)
+    # 3. An iPad mini, had or made (its portrait window is the one to look at first).
     for device in pads:
         if device["name"].startswith("iPad mini"): use_pad(device, preferred + " is missing; an iPad mini")
     for kind in pad_kinds:
         if kind["name"].startswith("iPad mini"): make_pad(kind, preferred + " is missing; an iPad mini")
-    # 3. Any iPad.
+    # 4. Any iPad.
     if pads: use_pad(pads[0], "fallback")
     if pad_kinds: make_pad(pad_kinds[0], "fallback")
     sys.stderr.write("No iPad simulator for %s. Runtimes here: %s\n" % (runtime_id, ", ".join(r["identifier"] for r in runtimes)))

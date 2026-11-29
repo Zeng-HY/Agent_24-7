@@ -90,7 +90,7 @@ struct ChatListView: View {
     private var notes: some View {
         VStack(spacing: 0) {
             DelayedProgressLine(busy: model.listPageBusy)
-            if model.fixture {
+            if model.fixture && !LaunchOptions.storeShots {
                 NoteBar(text: "本地示例 · 固定数据 · 未连接真实服务", tone: .info)
             }
             // 11-02: the island's 还有 N 个 leaves the list on one state, with nothing on the page to say so.

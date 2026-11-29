@@ -314,7 +314,7 @@ struct ConversationView: View {
     private func notes(control: Control) -> some View {
         VStack(spacing: 0) {
             DelayedProgressLine(busy: model.busy)
-            if model.fixture {
+            if model.fixture && !LaunchOptions.storeShots {
                 NoteBar(text: "本地示例 · 固定数据 · 未连接真实服务", tone: .info)
             }
             if let error = model.error {
