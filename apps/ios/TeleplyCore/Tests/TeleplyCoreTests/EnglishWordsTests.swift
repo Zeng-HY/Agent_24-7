@@ -31,11 +31,11 @@ struct EnglishWordsTests {
 
     @Test func theResetDayAndTimeInEnglish() {
         #expect(resetLine(weekly(seconds(11, 17, 20, 54)), source: "live", nowMs: now, zone: zone, language: "en")
-                == "Today 20:54 reset (in 10 hr 32 min)")
+                == "Resets today 20:54 (in 10 hr 32 min)")
         #expect(resetLine(weekly(seconds(11, 18, 20, 54)), source: "live", nowMs: now, zone: zone, language: "en")
-                == "Tomorrow 20:54 reset (in 1 d 10 hr)")
+                == "Resets tomorrow 20:54 (in 1 d 10 hr)")
         #expect(resetLine(weekly(seconds(11, 21, 15, 0)), source: "live", nowMs: now, zone: zone, language: "en")
-                == "Nov 21 15:00 reset (in 4 d 4 hr)")
+                == "Resets Nov 21 15:00 (in 4 d 4 hr)")
         #expect(resetLine(weekly(seconds(11, 17, 9, 0)), source: "live", nowMs: now, zone: zone, language: "en")
                 == "Reset time has passed")
         #expect(resetLine(weekly(seconds(11, 17, 9, 0)), source: "records", nowMs: now, zone: zone, language: "en")
@@ -44,12 +44,12 @@ struct EnglishWordsTests {
 
     @Test func theTimeLeftInEnglishIsTheLongestUnitThatFits() {
         #expect(resetLine(weekly(seconds(11, 17, 13, 34)), source: "live", nowMs: now, zone: zone, language: "en")
-                == "Today 13:34 reset (in 3 hr 12 min)")
+                == "Resets today 13:34 (in 3 hr 12 min)")
         #expect(resetLine(weekly(seconds(11, 17, 10, 47)), source: "live", nowMs: now, zone: zone, language: "en")
-                == "Today 10:47 reset (in 25 min)")
+                == "Resets today 10:47 (in 25 min)")
         #expect(resetLine(weekly(seconds(11, 17, 10, 23)), source: "live", nowMs: moment(11, 17, 10, 22, 30), zone: zone,
                           language: "en")
-                == "Today 10:23 reset (soon)")
+                == "Resets today 10:23 (soon)")
     }
 
     @Test func theExpiryAndTheSourceInEnglish() {

@@ -238,10 +238,15 @@ public func resetLine(_ window: UsageWindow, source: String, nowMs: Int64, zone:
     guard let resetsAt = window.resetsAt else { return "" }
     let english = language.hasPrefix("en")
     let left = resetsAt * 1000 - nowMs
+    let records = source == "records"
     if left <= 0 {
-        return english ? "Reset time has passed" + (source == "records" ? "; it updates at Codex’s next reply on the computer." : "") : "已过重置时间" + (source == "records" ? "，等电脑上 Codex 下一次回话就会更新" : "")
+        return english ? (records ? "Reset time has passed; it updates at Codex’s next reply on the computer." : "Reset time has passed") : (records ? "已过重置时间，等电脑上 Codex 下一次回话就会更新" : "已过重置时间")
     }
-    return dayLabel(resetsAt * 1000, nowMs, zone, english: english) + " " + clockText(resetsAt * 1000, zone) + (english ? " reset" : " 重置") + remainingText(left, english: english)
+    let day = dayLabel(resetsAt * 1000, nowMs, zone, english: english), clock = clockText(resetsAt * 1000, zone)
+    let remaining = remainingText(left, english: english)
+    // "Resets today 20:54 (in 10 hr 32 min)": today and tomorrow read in lower case mid-sentence.
+    let shownDay = english && (day == "Today" || day == "Tomorrow") ? day.lowercased() : day
+    return english ? "Resets \(shownDay) \(clock)\(remaining)" : "\(day) \(clock) 重置\(remaining)"
 }
 
 /// {M月d日} 到期, or 不会过期.
@@ -276,7 +281,8 @@ public func confirmText(_ credit: ResetCredit?, windows: [UsageWindow], zone: Ti
     var lines = [english ? "Codex’s usage limits come back right away. Once used, a reset can’t be taken back." : "会马上恢复 Codex 的用量限额。用掉就没了，不能撤回。"]
     if let credit {
         let title = credit.title.isEmpty ? (english ? "Usage reset" : "用量重置") : credit.title
-        lines.append((english ? "Using: " : "这次用：") + title + (english ? ", " : "，") + resetExpiryLine(credit, zone: zone, language: language))
+        let expiry = resetExpiryLine(credit, zone: zone, language: language)
+        lines.append(english ? "Using: \(title), \(expiry)" : "这次用：\(title)，\(expiry)")
     }
     if let tightest = windows.max(by: { $0.usedPercent < $1.usedPercent }), windows.allSatisfy({ $0.usedPercent < 90 }) {
         lines.append(english ? "\(tightest.name) still has \(100 - tightest.usedPercent)% left; using a reset now may waste it." : "现在\(tightest.name)还剩 \(100 - tightest.usedPercent)%，还没用完，现在用可能浪费。")
@@ -325,10 +331,12 @@ private func remainingText(_ left: Int64, english: Bool) -> String {
     if minutes < 1 { return english ? " (soon)" : "（马上）" }
     let days = minutes / 1440, hours = (minutes % 1440) / 60, rest = minutes % 60
     if days > 0 {
-        return english ? " (in \(days) d" + (hours > 0 ? " \(hours) hr" : "") + ")" : "（还有 \(days) 天" + (hours > 0 ? " \(hours) 小时" : "") + "）"
+        let more = hours > 0 ? (english ? " \(hours) hr" : " \(hours) 小时") : ""
+        return english ? " (in \(days) d\(more))" : "（还有 \(days) 天\(more)）"
     }
     if hours > 0 {
-        return english ? " (in \(hours) hr" + (rest > 0 ? " \(rest) min" : "") + ")" : "（还有 \(hours) 小时" + (rest > 0 ? " \(rest) 分" : "") + "）"
+        let more = rest > 0 ? (english ? " \(rest) min" : " \(rest) 分") : ""
+        return english ? " (in \(hours) hr\(more))" : "（还有 \(hours) 小时\(more)）"
     }
     return english ? " (in \(rest) min)" : "（还有 \(rest) 分钟）"
 }
