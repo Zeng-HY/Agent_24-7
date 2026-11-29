@@ -57,6 +57,8 @@ struct LoginView: View {
             let digits = AccountInput.code(code)
             if digits != code { code = digits } else if digits != model.forms.code { model.enterCode(digits) }
         }
+        // 注册开没开 is asked again when this page comes up and its answer is unknown or ten minutes old (design 11-29).
+        .onAppear { model.signupPageShown() }
         .onDisappear { password = "" }
     }
 
@@ -171,7 +173,8 @@ struct LoginView: View {
         }
     }
 
-    /// Web .links: 忘记密码？ and 创建账号 under 登录 while the service sends email (else 暂未开放注册), 返回登录 under
+    /// Web .links: 忘记密码？ and 创建账号 under 登录 while the relay says email is on, 暂未开放注册 when it says off,
+    /// and 正在确认是否开放注册… / 重新检查是否开放注册 until it has answered at all (design 11-29 §2.3); 返回登录 under
     /// the other forms and the demo.
     @ViewBuilder
     private var links: some View {
@@ -180,15 +183,21 @@ struct LoginView: View {
                 AccountTextButton(title: "返回登录") { model.back() }
             } else if mode != .login {
                 AccountTextButton(title: "返回登录") { model.showForm(.login) }
-            } else if model.emailEnabled {
-                AccountTextButton(title: "忘记密码？") { model.showForm(.forgot) }
-                AccountTextButton(title: "创建账号") { model.showForm(.register) }
             } else {
-                Text("暂未开放注册")
-                    .scaledFont(14, relativeTo: .subheadline)
-                    .foregroundStyle(AccountPalette.hint)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                let notice = signupNotice(model.signupFlag, reading: model.signupReading)
+                switch notice {
+                case .forms:
+                    AccountTextButton(title: "忘记密码？") { model.showForm(.forgot) }
+                    AccountTextButton(title: "创建账号") { model.showForm(.register) }
+                case .recheck:
+                    AccountTextButton(title: notice.text ?? "") { model.recheckSignup() }
+                case .closed, .checking:
+                    Text(LK(notice.text ?? ""))
+                        .scaledFont(14, relativeTo: .subheadline)
+                        .foregroundStyle(AccountPalette.hint)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                }
             }
         }
         .frame(maxWidth: .infinity)

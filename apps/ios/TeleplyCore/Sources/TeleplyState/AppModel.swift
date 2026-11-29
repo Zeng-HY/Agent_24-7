@@ -95,7 +95,11 @@ public final class AppModel {
     public internal(set) var account: Account?
     public internal(set) var device: Computer?
     public internal(set) var serverVersion = ""
-    public internal(set) var emailEnabled = false
+    /// 注册开没开 (GET /account/config; design 11-29): unknown until the relay answers once. A failed read changes
+    /// nothing, so 登录 shows 重新检查是否开放注册 rather than 暂未开放注册 (AppModel+Signup).
+    public internal(set) var signupFlag = SignupFlag.unknown
+    /// A quiet read of /account/config is under way (while nothing is known, 登录 shows 正在确认是否开放注册…).
+    public internal(set) var signupReading = false
     /// The sign-in ran out; the place is kept for after signing in again.
     public internal(set) var expired = false
     public internal(set) var busy = false
@@ -228,6 +232,11 @@ public final class AppModel {
     @ObservationIgnored var draftsTouched: Set<String> = []
     /// Messages of the open conversation that 展开全文 made whole, by id: a later read keeps them whole.
     @ObservationIgnored var wholeMessages: [String: Message] = [:]
+    /// When /account/config last answered for the address in use, and the quiet read under way (AppModel+Signup).
+    @ObservationIgnored var signupAnsweredAt: Date?
+    @ObservationIgnored var signupTask: Task<Void, Never>?
+    /// Goes up when a read starts and when an address is dropped, so a late answer is not taken for the new one.
+    @ObservationIgnored var signupReads = 0
 
     public init(services: AppServices) {
         self.services = services
@@ -363,6 +372,10 @@ public final class AppModel {
             await running.value
             if agentsTask == running { break }
         }
+        while let running = signupTask {
+            await running.value
+            if signupTask == running { break }
+        }
         await leaving?.value
     }
 
@@ -465,6 +478,8 @@ public final class AppModel {
         origin = (try? ServiceOrigin(place.origin)) ?? services.defaultOrigin
         screen = .launch
         useClient(RelayClient(origin: origin, transport: services.transport, vault: services.vault))
+        // Another address starts from "not known yet": what the old one said no longer counts (design 11-29 §2.4).
+        forgetSignup()
         try await restore(g)
     }
 
@@ -510,7 +525,7 @@ public final class AppModel {
         }
         guard current(g) else { return }
         serverVersion = config.version
-        emailEnabled = config.emailEnabled
+        noteSignup(config)
         screen = .login
         let place = pendingRestore
         if let saved = place?.device, !saved.isEmpty { device = Computer(id: saved, label: "待核对电脑", connectable: false) }
@@ -559,10 +574,18 @@ public final class AppModel {
     }
 
     func signIn(_ g: Int, name: String, password: String) async throws {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !password.isEmpty else { throw ReadFailure("请输入账号与密码。") }
-        try await client.login(name: name, password: password)
-        try await signedIn(g)
+        do {
+            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !password.isEmpty else { throw ReadFailure("请输入账号与密码。") }
+            try await client.login(name: name, password: password)
+            try await signedIn(g)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // 登录 failed (a wrong password or a lost connection): ask /account/config again while 注册 is unknown.
+            signupAfterFailedLogin()
+            throw error
+        }
     }
 
     /// The relay gave a sign-in (登录, or 验证 and 保存密码 with the emailed code): back where the app was when the same
@@ -726,6 +749,8 @@ public final class AppModel {
     public func setForeground(_ active: Bool) {
         foreground = active
         if !active { Task { await conversation.flushDraft() } }
+        // Back at the front on 登录: ask again if 注册 was never known or its answer is ten minutes old (design 11-29).
+        if active, screen == .login { signupPageShown() }
         live()
     }
 
@@ -806,7 +831,7 @@ public final class AppModel {
         fixture = true
         scope = "fixture"
         serverVersion = "fixture"
-        emailEnabled = false
+        forgetSignup()
         useClient(RelayClient(origin: services.defaultOrigin, transport: services.demo(), vault: MemoryCookieVault()))
         screen = .login
         live()
