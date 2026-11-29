@@ -276,15 +276,20 @@ fun LoginPage(s: ReaderState, vm: ReaderViewModel) {
                 Rise(4, key = s.fixture) { AccountButton(if (s.fixture) "进入示例" else "登录", submit, busy = s.busy && s.screen == Screen.Login, enabled = ready) }
                 Rise(5, Modifier.fillMaxWidth().padding(top = 16.dp), key = s.fixture) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        val quiet = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         when {
                             s.fixture -> AccountTextButton("返回登录") { vm.back() }
                             // Signing up and resetting by email belong to the web page; the phone hands over to it.
-                            s.emailEnabled -> {
+                            s.emailSignup == EmailSignup.Open -> {
                                 AccountTextButton("忘记密码？") { openAccountPage(context, s.origin) }
                                 Spacer(Modifier.width(28.dp))
                                 AccountTextButton("创建账号") { openAccountPage(context, s.origin) }
                             }
-                            else -> Text("暂未开放注册", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = Color(0xFFB4B4B9), modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                            s.emailSignup == EmailSignup.Closed -> Text("暂未开放注册", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = Color(0xFFB4B4B9), modifier = quiet)
+                            // 11-29: the service has not said yet (a read failed, or none has finished). It is not 没开:
+                            // say it is being checked, and once idle let the reader ask again.
+                            s.emailSignupReading -> Text("正在确认是否开放注册…", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = Color(0xFFB4B4B9), modifier = quiet)
+                            else -> AccountTextButton("重新检查是否开放注册") { vm.checkSignup() }
                         }
                     }
                 }

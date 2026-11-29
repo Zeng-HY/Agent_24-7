@@ -50,10 +50,19 @@ class NativeReaderStore(private val settings: SettingsStore, private val dao: Re
 /** [Launch]: the Teleply mark while the app finds out where it stands (0.9, web account page while booting). */
 /** [Developer]: 开发者选项 under 设置 (0.9: the service address, the local demo and diagnostics, off the main pages). */
 enum class Screen { Launch, Service, Login, Devices, Chats, Reading, Settings, Developer }
+/**
+ * 注册开没开, the three answers 登录 needs (11-29): [Unknown] until a read of `/account/config` answers — a read that
+ * failed leaves it as it was, so a service out of reach at launch is not taken for one that turned sign-ups off.
+ */
+enum class EmailSignup { Unknown, Open, Closed }
+/** How long an answer to [EmailSignup] stands: 登录 asks again once the last successful read is older than this (11-29). */
+const val EmailSignupFreshMillis = 10 * 60 * 1000L
 data class ReaderState(
     val screen: Screen = Screen.Launch, val settingsReturn: Screen = Screen.Service,
     /** Where 更改服务地址 goes back to; whether the server lets people register and reset passwords by email. */
-    val serviceReturn: Screen = Screen.Login, val emailEnabled: Boolean = false,
+    val serviceReturn: Screen = Screen.Login, val emailSignup: EmailSignup = EmailSignup.Unknown,
+    /** A read of `/account/config` under way: 登录 says 正在确认是否开放注册… while nobody knows yet (11-29). */
+    val emailSignupReading: Boolean = false,
     val app:String="codex", val origin: String = "", val scope: String = "", val device: Computer? = null,
     val account: Account? = null, val chats: List<Chat> = emptyList(), val query: String = "",
     val listCursor: String? = null, val listMore: Boolean = false,
@@ -152,7 +161,7 @@ const val OldDefaultOrigin = "https://8.166.15.235"
  * [accountDeleted] runs once 删除账号 is done, for what the phone keeps of the account outside the app's pages: the
  * background check of a conversation (10-31; 退出登录 leaves it on).
  */
-class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin: String = DefaultOrigin, private val prepare: suspend () -> Unit = {}, private val accountDeleted: () -> Unit = {}, private val apiFactory: (String) -> ReadApi) : ViewModel() {
+class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin: String = DefaultOrigin, private val prepare: suspend () -> Unit = {}, private val accountDeleted: () -> Unit = {}, private val now: () -> Long = { System.currentTimeMillis() }, private val apiFactory: (String) -> ReadApi) : ViewModel() {
     private val mutable = MutableStateFlow(ReaderState())
     val state: StateFlow<ReaderState> = mutable.asStateFlow()
     private var api: ReadApi? = null
@@ -226,6 +235,9 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                     current.copy(messages=kept(current,mergeLive(current.messages,frame.messages))) else current
             }
         }
+        // 11-29: 登录 showing (a page change) or back in front on it — ask again while nobody knows whether registrations
+        // are open, or the last answer is over ten minutes old. The window is set up by the page, like the polls above.
+        if (foreground && s.screen==Screen.Login) askSignupWhenStale()
     }
     /** The local demo's API ([fixture]); tests may hand in one that also streams live frames (11-16). */
     internal var fixtureApi:() -> ReadApi = { FixtureApi() }
@@ -234,6 +246,15 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     private var work: Job? = null
     private var generation = 0
     private var pendingRestore: Preferences? = null
+    // --- 注册开没开 (登录, 11-29): asked at launch, while 登录 shows with no fresh answer, after a sign-in that failed,
+    // and when 重新检查是否开放注册 is tapped. One read at a time, quiet: a failed one changes nothing and says nothing.
+    private var signupJob: Job? = null
+    /** Bumped whenever an answer stops being wanted (a newer read, another service address): an old one then lands nowhere. */
+    private var signupSerial = 0
+    /** The address the read in [signupJob] is about. */
+    private var signupOrigin = ""
+    /** When a read last succeeded ([now]); 0 until one does. */
+    private var signupAt = 0L
     /** Where the open conversation's page stood when it was last taken down ([keepPlace]); memory only. */
     private var place: ReadingPlace? = null
     /** Messages that 展开全文 made whole, by id, in the conversation [wholeIn]: a later read keeps them whole. */
@@ -254,6 +275,9 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     }
     /** From nothing held (leaving the local demo, another service): only what this phone saved carries over. */
     private suspend fun begin(g: Int) {
+        // 更改服务地址, or the app starting over: what another address answered about registrations is not this one's
+        // answer, so the question goes back to 还不知道 and a read still in flight is dropped (11-29).
+        signupJob?.cancel(); signupSerial++; signupAt = 0L
         val p = store.preferences(); pendingRestore = p
         val origin = p.origin.ifBlank { defaultOrigin }
         commit(g) { ReaderState(app=p.app, origin=origin, scope=p.scope, theme=p.theme, dynamic=p.dynamic, screen=if(origin.isBlank()) Screen.Service else Screen.Launch, busy=true) }
@@ -266,7 +290,12 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         work = viewModelScope.launch {
             try { block(g) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { commit(g) { s -> s.copy(error=when(e) { is ServiceFailure -> e.message; is IllegalArgumentException -> e.message; else -> "连接失败，请检查网络和服务地址后重试。" }, screen=if (e is ServiceFailure && e.status==401) Screen.Login else s.screen, expired=s.expired || (e is ServiceFailure && e.status==401)) } }
+            catch (e: Exception) {
+                commit(g) { s -> s.copy(error=when(e) { is ServiceFailure -> e.message; is IllegalArgumentException -> e.message; else -> "连接失败，请检查网络和服务地址后重试。" }, screen=if (e is ServiceFailure && e.status==401) Screen.Login else s.screen, expired=s.expired || (e is ServiceFailure && e.status==401)) }
+                // 11-29: a sign-in that failed (a wrong password as much as the network) is a good moment to ask again
+                // whether this service takes registrations, quietly, while nobody has answered that yet.
+                if (state.value.screen==Screen.Login) askSignupAfterFailure()
+            }
             finally { commit(g) { it.copy(busy=false) } }
         }
     }
@@ -277,9 +306,12 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     private suspend fun restore(g: Int) {
         val service = requireNotNull(api)
         val config = try { service.accountConfig() } catch (e: CancellationException) { throw e } catch (_: Exception) {
+            // Out of reach: the computer is still to be checked, and what registrations are is not known (not 没开: 11-29).
             commit(g) { it.copy(screen=Screen.Login,error="连不上服务器，请检查网络后重试。") }; return
         }
-        commit(g) { it.copy(serverVersion=config.string("version"),emailEnabled=config.optBoolean("email_enabled"),screen=Screen.Login,
+        signupAt = now()
+        val emailSignup = if (config.optBoolean("email_enabled")) EmailSignup.Open else EmailSignup.Closed
+        commit(g) { it.copy(serverVersion=config.string("version"),emailSignup=emailSignup,screen=Screen.Login,
             device=pendingRestore?.device?.takeIf { d -> d.isNotBlank() }?.let { d -> Computer(d,"待核对电脑",false) },
             chat=pendingRestore?.chat?.takeIf { c -> c.isNotBlank() }?.let { c -> Chat(c,pendingRestore?.title.orEmpty()) }) }
         val account = try { service.account() } catch (e: ServiceFailure) {
@@ -359,7 +391,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     private suspend fun signedOut(g:Int,s:ReaderState,note:String?=null) {
         mediaDir?.let { AnswerCaches.clearAll(it) }
         persistSelection(s.scope,"","","")
-        commit(g) { ReaderState(app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailEnabled=s.emailEnabled,fixture=s.fixture,accountNote=note) }
+        commit(g) { ReaderState(app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailSignup=s.emailSignup,fixture=s.fixture,accountNote=note) }
     }
     /** 重命名 a computer (web device menu); the list is read again. */
     fun renameDevice(device: Computer, label: String) = operation { g ->
@@ -416,7 +448,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                 if(previous.chat!=null) readChat(g,previous.chat) else loadChats(g)
             }
         } else {
-            commit(g) { ReaderState(app=previous.app,origin=previous.origin,scope=scope,account=account,screen=Screen.Devices,theme=previous.theme,dynamic=previous.dynamic,serverVersion=previous.serverVersion,busy=true,fixture=previous.fixture) }
+            commit(g) { ReaderState(app=previous.app,origin=previous.origin,scope=scope,account=account,screen=Screen.Devices,theme=previous.theme,dynamic=previous.dynamic,serverVersion=previous.serverVersion,emailSignup=previous.emailSignup,busy=true,fixture=previous.fixture) }
         }
         persistSelection(scope,if(sameOwner) previous.device!!.id else "",if(sameOwner) previous.chat?.id.orEmpty() else "",if(sameOwner) previous.chat?.title.orEmpty() else "")
         val destination=pendingNotification
@@ -883,8 +915,45 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         else if(s.screen==Screen.Devices && s.device!=null) { work?.cancel(); generation++; mutable.update { it.copy(screen=Screen.Chats,busy=false,error=null) } }
     }
     fun retry() { when(state.value.screen) { Screen.Devices -> computers(); Screen.Chats -> searchChats(state.value.query); Screen.Reading -> state.value.chat?.let(::open); Screen.Login -> if(state.value.account==null && !state.value.fixture) relaunch(); else -> Unit } }
+
+    // --- 注册开没开 (登录, 11-29): three states, read quietly and at most one at a time. A read that fails keeps the
+    // last answer (and 还不知道 stays 还不知道); it sets neither busy nor error, so the sign-in button and the page's
+    // own words are not touched, and nothing is reported about it.
+    /** 重新检查是否开放注册 under the sign-in form: read again, however fresh the last answer is. */
+    fun checkSignup() { readSignup() }
+    /** 登录 shows, or comes back to the front: read while nobody knows, or the last answer is over ten minutes old. */
+    private fun askSignupWhenStale() {
+        val s=state.value
+        if(s.emailSignup==EmailSignup.Unknown || now()-signupAt>=EmailSignupFreshMillis) readSignup()
+    }
+    /** A password or the network turned a sign-in down: ask while the question is still open (a known answer stands). */
+    private fun askSignupAfterFailure() { if(state.value.emailSignup==EmailSignup.Unknown) readSignup() }
+    private fun readSignup() {
+        val s=state.value
+        if(s.fixture) return
+        val service=api ?: return
+        val origin=s.origin
+        if(signupJob?.isActive==true && signupOrigin==origin) return
+        // A read about another address is of no use here: it is dropped, and its answer will not land either.
+        signupJob?.cancel()
+        signupOrigin=origin
+        val serial=++signupSerial
+        mutable.update { if(it.emailSignupReading) it else it.copy(emailSignupReading=true) }
+        signupJob=viewModelScope.launch {
+            try {
+                val config=service.accountConfig()
+                currentCoroutineContext().ensureActive()
+                if(serial!=signupSerial || state.value.origin!=origin) return@launch
+                signupAt=now()
+                val answer=if(config.optBoolean("email_enabled")) EmailSignup.Open else EmailSignup.Closed
+                mutable.update { it.copy(emailSignup=answer) }
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { /* 读失败：保持原状态，不弹任何错误 */ }
+            finally { mutable.update { if(serial==signupSerial) it.copy(emailSignupReading=false) else it } }
+        }
+    }
     fun fixture() {
-        api?.close(); work?.cancel(); catalogJob?.cancel(); agentCatalog.clear(); generation++
+        api?.close(); work?.cancel(); catalogJob?.cancel(); signupJob?.cancel(); signupSerial++; agentCatalog.clear(); generation++
         // 11-16: a test may hand in a demo that also streams frames; the app's own is the fixed one.
         api=fixtureApi()
         mutable.value=ReaderState(screen=Screen.Login,origin="fixture://local",scope="fixture",theme=state.value.theme,dynamic=state.value.dynamic,fixture=true)

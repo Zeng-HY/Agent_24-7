@@ -202,4 +202,40 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
         compose.onNodeWithContentDescription("模式：普通执行").assertExists()
     }
 
+    /**
+     * 11-29 注册开关：登录下面那一行分开三种状态。读不到时是「重新检查是否开放注册」，不是「暂未开放注册」；点了再读，
+     * 服务器说开着就出现「创建账号」「忘记密码？」；服务器明确说 false 才是「暂未开放注册」。
+     */
+    @Test fun signupLineTellsUnknownApartFromNotOpen() {
+        val relay = object : ReadApi by FixtureApi() {
+            /** What /account/config says about sign-ups; null is an address that does not answer. */
+            var email: Boolean? = null
+            override fun forSource(app: String): ReadApi = this
+            override suspend fun accountConfig(): org.json.JSONObject {
+                val said = email ?: throw java.io.IOException("连不上服务器")
+                return org.json.JSONObject().put("version", "test").put("email_enabled", said)
+            }
+            // Not signed in: the app stops on 登录.
+            override suspend fun account(): Account = throw ServiceFailure(401)
+        }
+        launch(api = { relay })
+        compose.waitUntil(10000) { vm.state.value.screen == Screen.Login && !vm.state.value.busy }
+        // 读不成：还不知道，给一个可以再查一次的按钮，不说「暂未开放注册」。
+        compose.waitUntil(10000) { vm.state.value.emailSignup == EmailSignup.Unknown && !vm.state.value.emailSignupReading }
+        compose.onNodeWithText("暂未开放注册").assertDoesNotExist()
+        compose.onNodeWithText("重新检查是否开放注册").assertExists()
+        // 点一下，这次读通了：服务器说开着。
+        relay.email = true
+        compose.onNodeWithText("重新检查是否开放注册").performClick()
+        compose.waitUntil(10000) { vm.state.value.emailSignup == EmailSignup.Open }
+        compose.onNodeWithText("创建账号").assertExists()
+        compose.onNodeWithText("忘记密码？").assertExists()
+        // 服务器明确说 false：才写「暂未开放注册」。
+        relay.email = false
+        compose.runOnIdle { vm.checkSignup() }
+        compose.waitUntil(10000) { vm.state.value.emailSignup == EmailSignup.Closed }
+        compose.onNodeWithText("暂未开放注册").assertExists()
+        compose.onNodeWithText("重新检查是否开放注册").assertDoesNotExist()
+    }
+
 }
