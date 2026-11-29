@@ -91,3 +91,11 @@
 2. 拿不到锁的那次请求用旧名单（可能还看不到刚出现的助手），下一次请求就会看到。
 3. 日志的文字和分隔符是我定的；只有助手 id，没有显示名、路径或别的数据。
 
+## 6 审查（Claude，11-29）
+
+0c9a4ac 合乎第 2、3 节。三条手机的路（`/api/agents`、`/api/chats`、`/api/chat/projects`）确实都先经过 `_visible_apps()`；按 id 读单个对话的路用的是 `_app_visible()`，它不看这份名单，所以不受影响。`ui_version` 和 `/api/status` 没动。
+
+补了一处：重看那一下如果出错，比如 AppData 被重定向到网络盘、某个文件夹一时读不到，原来这次手机请求会失败。而且时间没记下，之后每个请求都会再试、再失败，手机上的列表就一直打不开。现在 `_recheck_apps_if_due()` 接住这个错：保留原来的名单，记下时间，30 秒后再看。日志写一行「助手：重看名单时出错（PermissionError），30 秒后再看」，只写错误类型，不写内容，因为内容可能带路径。网页那条路照旧。新测试 `test_a_look_that_fails_keeps_the_list_and_waits_30_seconds` 在 0c9a4ac 上失败，补上以后通过。
+
+还剩一个老限制，这次不改：Claude 的钩子只在电脑端启动时装（`agents/claude.py` 的 `on_server_start` → `hook_settings`）。所以电脑端开着时才装的 Claude，修好以后手机上能看到它的对话，但要在手机上批准 Claude 的操作，还得重启一次电脑端。Antigravity 的 `on_server_start` 只记下日志写入器，不管它在不在名单里都会调，所以不受这个限制。
+

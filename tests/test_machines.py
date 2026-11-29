@@ -330,6 +330,29 @@ class AppsRecheckTests(unittest.TestCase):
         self.assertEqual(handler._visible_apps(),['codex'])
         self.assertEqual(self.detect.count,0)
 
+    def test_a_look_that_fails_keeps_the_list_and_waits_30_seconds(self):
+        """Review 11-29: a folder check that raises must not fail the phone's lists, nor be retried on every request."""
+        server=self.server(['codex'])
+        calls=[]
+        def broken(include_testing=False):
+            calls.append(include_testing);raise PermissionError(13,'denied')
+        self.clock[0]=130.0
+        with patch('agents.registry.installed',new=broken):
+            code,body=self.ask(server,'/api/agents?t=secret')
+            self.assertEqual(code,200)
+            self.assertEqual([a['id'] for a in body['agents']],['codex'])  # the list it already had
+            code,body=self.ask(server,'/api/chats?app=all&t=secret')
+            self.assertEqual(code,200)
+            self.assertEqual([v['app'] for v in body['items']],['codex'])
+            self.clock[0]=159.9
+            self.ask(server,'/api/agents?t=secret')
+            self.assertEqual(len(calls),1)  # not again until 30 s have passed
+        self.assertEqual(self.lines,['助手：重看名单时出错（PermissionError），30 秒后再看'])  # the type, no message or path
+        self.detect.apps=['codex','antigravity']
+        self.clock[0]=160.0
+        code,body=self.ask(server,'/api/agents?t=secret')
+        self.assertEqual([a['id'] for a in body['agents']],['codex','antigravity'])  # the next look works again
+
 
 class AccessTests(unittest.TestCase):
     """Who gets in (10-20): through tailscale serve the account in Tailscale-User-Login decides; without it, the token."""

@@ -437,7 +437,17 @@ class Handler(BaseHTTPRequestHandler):
             last = getattr(self.server, "apps_checked_at", None)
             if last is not None and time.monotonic() - last < APPS_RECHECK_SECONDS:
                 return  # that request finished the look while this one was taking the lock
-            self._look_at_apps()
+            try:
+                self._look_at_apps()
+            except Exception as exc:
+                # Review 11-29: a folder that cannot be read right now (a redirected AppData, a denied folder) must
+                # not cost the phone its list, and must not be tried again on every request: keep the list it has,
+                # try again in 30 s. The type only, never the message (it can carry a path).
+                self.server.apps_checked_at = time.monotonic()  # type: ignore[attr-defined]
+                try:
+                    self.server.log.write(f"助手：重看名单时出错（{type(exc).__name__}），30 秒后再看")
+                except Exception:
+                    pass
         finally:
             lock.release()
 
