@@ -1,0 +1,146 @@
+# Pro 语音第一步 · iPhone 端：接上语音程序
+
+- **分支**：`pro-voice-ios`
+- **工作树**：`D:\Personal\agent_remote_lanes\pro-voice-ios`
+- **起点**：`ipad-adapt` 的 05bcdc0，已经带着总设计 `docs/design-pro-voice.md`；最上面一个提交加了本文
+- **实现**：Codex（gpt-6.2-astra）
+- **审核**：Claude
+- **服务器端**：另一条线 `pro-voice-server`，和这条线同时做
+
+总设计是这条线的说明书，要用的几节是：
+- 第 3.1 节：一次语音输入怎么走；
+- 第 5 节：通行证；
+- 第 6.2 节：连接里的消息；
+- 第 8.2–8.6 节：iPhone 端。
+
+本文只写这条线的范围、已经查到的事实和验收。本文和总设计不一致的地方，以本文为准。
+
+## 1 做什么、不做什么
+
+做：
+- `VoiceRoute.cloud` 和判断规则（总设计 8.2）；
+- 领、存、续通行证（第 5 节）；
+- WebSocket 连接和收发消息（6.2）；
+- 分段和 AAC 压缩（8.3）；
+- 换字、出错时退回（8.4、8.5）；
+- 设置页语音一节的 Pro 状态行，用量页的一行（8.6 里除订阅以外的部分）；
+- 英文。
+
+不做：
+- 选站（8.1）；
+- 订阅和 StoreKit（8.6 里的订阅页和 `apple-verify`）；
+- 方案 B；
+- 逐段换字（8.4 说的以后再做的那版）。
+
+## 2 已经查到的事实
+
+- **两条线以总设计为准。** 服务器端同时在写，接口以总设计第 5、6.2 节为准。发现总设计自己前后有出入时，在第 6 节写出来。
+- **什么时候走 `.cloud`**，三个条件同时满足：
+  - `/account/config` 里 `voice.enabled == true`；
+  - `/account/state` 里 `plan == "pro"`；
+  - `pro_until` 没过。
+- **怎么领通行证。** 发 `POST /account/voice-pass`，登录方式和其他账号接口一样（`Relay.swift` 的 `accountPost`）。请求体是 `{"region": "<Locale.current.region?.identifier>"}`。
+- **现成的代码在哪：**
+  - `AccountConfig.swift`：解析 `/account/config`；
+  - `Relay.swift`：`accountConfig()`、`accountPost(_:_:)`、`account()`（读 `/account/state`）；
+  - `Models.swift`：`Account`；
+  - `Voice.swift`、`VoiceText.swift`：`voiceRate`（16 kHz）、`voiceLevel`、`swapDictation`、`finishTranscript`，以及 `.phoneThenComputer` 的 iPhone 识别流程；
+  - `Teleply/Settings/UsageView.swift`：用量页；
+  - `Teleply/Settings/NotifyVoiceSettings.swift`：`VoiceSection`；
+  - `TeleplyDemo/DemoTransport.swift`：演示模式的假数据。
+- **编译和测试在 Codemagic 上做。** 这台电脑没有 Swift，编译不了 iOS 代码。我推送以后，在 Codemagic 上编译、跑测试。
+
+## 3 要做的
+
+### 3.1 纯函数（放在 `TeleplyModel`，都要写测试）
+
+- **`VoiceSegmenter`**：喂进 16 kHz 的 Int16 样本块，按总设计 8.3 的规则吐出一段段的起止样本位置。
+  - 常量：至少说满 3 秒才切；安静 0.7 秒就切；最长 25 秒；强切时在最近 1 秒里找最安静的 100 毫秒。
+  - 判断安静用和 `voiceLevel` 同一套音量算法，门限写成常量。
+- **`VoicePass`**：解析 `voice-pass` 的回答，判断剩余有效期是否还有 3 分钟以上。
+- **`CloudVoiceMessage`**：解析服务器发来的消息，类型有 `ready`、`segment`、`final`、`tidy`、`tidy_failed`、`error`；不认识的类型忽略。
+- **路由判断**：现有的 `voiceRoute(status:)` 保留，旁边新加一个考虑 Pro 的函数（例如 `voiceRoute(status:cloud:)`）：`.cloud` 优先，其他规则不变。
+- **账号字段**：`AccountConfig` 加上 `voiceEnabled`；`Account` 加上 `plan`、`proUntil`、`voice`（`used_s`、`cap_s`、`resets`）。缺这些字段时都按默认值处理，老服务器不受影响。
+
+### 3.2 `AppModel`
+
+- **通行证只存在内存里**，不进钥匙串，也不写盘。三种时候续领：回到前台、登录后、剩不到 3 分钟。
+- **`voiceRoute()` 加上 `.cloud`**，顺序照总设计 8.2。
+
+### 3.3 `Voice.swift`
+
+- **`.cloud` 流程：**
+  1. 按下话筒：建 WebSocket 连接（`URLSessionWebSocketTask`，请求头带通行证），同时启动 iPhone 识别；
+  2. 说话中：分段，每段用 `AVAudioConverter` 压成单声道 32 kbps 的 AAC，写成 m4a 数据；先发 `segment` 消息，紧跟一条二进制消息；
+  3. 松手：发 `end`；
+  4. 收到 `final`：用 `swapDictation` 换字；
+  5. 收到 `tidy`：用 `finishTranscript`，提示「已整理」+「撤销」。
+- **出错时**（3 秒内没收到 `ready`、连不上、各种错误码）：照总设计 8.5 的表处理。退回时走现有的 `.phoneThenComputer` 或 `.phone` 逻辑，不重写。
+- **重试**：各段录音留在内存里，直到收到 `final`。遇到 `provider` 错误时，「重试」用一条新连接重发全部段。
+- **取消**：上滑取消时发 `cancel`。
+- **开关**：设置里加「用我的电脑转写」，只对 Pro 用户显示，存在 UserDefaults。
+
+### 3.4 设置和用量
+
+- **设置页的 `VoiceSection`**：Pro 用户显示「Pro 转写 · 本月还剩 X 小时」，按 `cap_s - used_s` 算，不到 1 小时就显示分钟。非 Pro 用户先什么都不显示，因为订阅还没做。
+- **用量页**：加一行「Pro 语音」，显示已用多少、每月上限多少、哪天重置。
+
+### 3.5 英文
+
+新加的文字都要有英文：只往 `Localizable.xcstrings` 里追加。改完跑一遍 `check-strings.py`。
+
+### 3.6 测试
+
+- **分段**：安静时切；满 25 秒强切；说得太短不切；结尾剩下的一小段。
+- **解析和判断**：
+  - 消息解析；
+  - 通行证有效期判断；
+  - 账号新字段缺失时的默认值；
+  - 路由判断：Pro 且 `voice.enabled` 时走 `.cloud`；打开「用我的电脑转写」时按原规则走；非 Pro 也按原规则走。
+- **演示模式**：在 `DemoTransport` 里给 `/account/state` 加上 voice 字段的假数据。演示模式下不连真服务器，选最简单的做法，可以干脆不出现 `.cloud`，选了哪种写进第 6 节。
+
+## 4 可以改的文件
+
+- `apps/ios/TeleplyCore/Sources/TeleplyModel/` 下的新文件（例如 `CloudVoice.swift`），以及 `VoiceText.swift`、`AccountConfig.swift`、`Models.swift`（只加字段）；
+- `apps/ios/TeleplyCore/Sources/TeleplyModel/Relay.swift`：只加 `voice-pass` 的请求和读新字段；
+- `apps/ios/TeleplyCore/Sources/TeleplyState/AppModel.swift`、`AppModel+Archive.swift`：只加和通行证、语音有关的部分；
+- `apps/ios/Teleply/Composer/Voice.swift`；
+- `apps/ios/Teleply/Settings/NotifyVoiceSettings.swift`、`apps/ios/Teleply/Settings/UsageView.swift`；
+- `apps/ios/Teleply/Resources/Localizable.xcstrings`：只追加；
+- `apps/ios/TeleplyCore/Sources/TeleplyDemo/DemoTransport.swift`：只加假数据；
+- `apps/ios/TeleplyCore/Tests/TeleplyCoreTests/` 下的新测试文件；
+- 本文第 6 节。
+
+## 5 规矩
+
+`docs/handoff-1126-fixes.md` 第 9 节的每一条都要守。下面几条再强调一遍：
+
+**文件和 git**
+- 草稿放进工作区子文件夹 `F:\Android-Dev\work\20261101-island-duplicates\20261129-pro-voice-ios`。
+- 提交前 `git status` 里只能剩要提交的文件；用 `git add <文件>` 一个一个加。
+- 只改第 4 节列出的文件。已有中文一字不改，已有测试不改。
+- 不推送、不合并、不切换分支、不用 `git stash`，也不碰别的工作树。
+
+**不能碰的**
+- 这台电脑没有 Swift，不要下载或安装任何软件。
+- 推送、Codemagic（包括 `apps/ios/scripts/codemagic.ps1`）、TestFlight、苹果后台、服务器、密钥：遇到这些一律停下来，等用户。
+- 不加新的 Swift 包依赖。不改版本号、README、`project.yml`、Info.plist；麦克风说明第二阶段再改。
+- `.computer`、`.phoneThenComputer`、`.phone` 这三条现有流程，行为一点不变。为了退回时复用而要抽出函数的话，抽出后行为也不能变。
+
+**编译要小心**
+- Swift 6 并发：识别回调在别的队列上，只把普通值传回主线程，照 `startPhone` 现有的写法；WebSocket 的回调也一样。`Session` 是 class，只在主线程用。
+- 前几批编不过的写法，别再犯：
+  - `compactMap(SomeType.init)` 在有两个同名构造函数时有歧义，改用闭包；
+  - 应用目标默认在主线程上，给系统协议写的类型要加 `nonisolated`；
+  - 很长的 `+` 拼接里混着三元运算，会让类型检查超时，先拆成几个 `let`。
+
+**命令和删除**
+- PowerShell 里不用自动变量当变量名（`$home`、`$HOME`、`$pwd`、`$args`、`$input`、`$host`、`$profile`）。
+- 不在自己的文件夹以外递归删除；删除前先打印绝对路径。
+
+**提交和汇报**
+- 提交说明用中文写，最后一行写 `Co-Authored-By: Codex (gpt-6.2-astra) <noreply@openai.com>`。可以分几次提交。
+- 做完在第 6 节写结果，和代码一起提交，然后停下。
+- 最后用中文简短汇报：先说结论，再说做了什么、怎么核对的、没做什么、最担心编不过的地方。一句话说一件事。
+
+## 6 结果（实现的人填）
