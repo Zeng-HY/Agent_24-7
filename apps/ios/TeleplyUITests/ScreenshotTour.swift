@@ -37,6 +37,13 @@ final class ScreenshotTour: XCTestCase {
     @MainActor func testSiteIslandEnglishLight() throws { try islandPreview(variant: "site-en-light", appearance: "light", language: "en", site: true) }
     @MainActor func testSiteIslandEnglishDark() throws { try islandPreview(variant: "site-en-dark", appearance: "dark", language: "en", site: true) }
 
+    /// 11-29 (iOS 1.0, design §2): the App Store pictures. The website's demo (DemoSite), the sample notice left out
+    /// (-TeleplyStoreShots), five pages named `store-1…5`; an iPad adds its two columns as `store-6-ipad-split`. Run
+    /// them alone: `codemagic.ps1 -Mode shots -Devices "iPhone 17 Pro Max,iPad Pro 13-inch (M5)" -Only
+    /// "testStoreShotsChinese testStoreShotsEnglish"`.
+    @MainActor func testStoreShotsChinese() throws { try storeShots(language: "zh-Hans") }
+    @MainActor func testStoreShotsEnglish() throws { try storeShots(language: "en") }
+
     /// 0.9.0 (handoff 第三段): the fake testing helper alone, on the demo opened with -TeleplyDemoAgents — the list
     /// with its rows, its conversation with the generic card, and 新建对话 with it picked. Run them alone:
     /// `codemagic.ps1 -Mode shots -Only "testAgentsLight testAgentsDark"`.
@@ -111,6 +118,15 @@ final class ScreenshotTour: XCTestCase {
         snap(app, page: page, variant: variant)
     }
 
+    /// The App Store pictures are the whole screen at its own size (no crop, no scale): the same wait as siteSnap,
+    /// then screenSnap. An iPad's own screenshot is the one used.
+    @MainActor private func storeSnap(_ app: XCUIApplication, page: String, variant: String) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Apple Intelligence")).firstMatch
+        for _ in 0..<30 where notice.exists { sleep(1) }
+        screenSnap(app, page: page, variant: variant)
+    }
+
     @MainActor private func siteShots(variant: String, language: String) throws {
         continueAfterFailure = true
         let app = launch(appearance: "light", language: language, extra: ["-TeleplyDemo", "-TeleplyDemoSite"])
@@ -181,6 +197,95 @@ final class ScreenshotTour: XCTestCase {
             }
         }
         app.terminate()
+    }
+
+    /// 11-29 (iOS 1.0, design §2): the five App Store pages, taken from the same demo as the website's pictures with
+    /// the sample notice hidden; an iPad adds the two columns. Nothing is cropped or scaled (screenSnap): a 6.9-inch
+    /// iPhone gives 1320 x 2868, a 13-inch iPad in portrait 2064 x 2752. The iPad's pictures are named `ipad-…` so
+    /// they cannot take the iPhone set's names in build/shots.
+    @MainActor private func storeShots(language: String) throws {
+        continueAfterFailure = true
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        if pad {
+            // App Store Connect asks for the 13-inch iPad's portrait pictures; the tour's other iPad tests do the same.
+            XCUIDevice.shared.orientation = .portrait
+            addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        }
+        let variant = (pad ? "ipad-" : "") + (language == "en" ? "en" : "zh")
+        let app = launch(appearance: "light", language: language,
+                         extra: ["-TeleplyDemo", "-TeleplyDemoSite", "-TeleplyStoreShots"])
+        let enter = app.buttons[word("进入示例", "Open Sample", language)]
+        XCTAssertTrue(enter.waitForExistence(timeout: 20), "the demo's 登录 never showed")
+        enter.tap()
+        XCTAssertTrue(app.staticTexts[word("我的电脑", "My Computers", language)].waitForExistence(timeout: 10), "我的电脑 never showed")
+        // §2.1: the picture must not say it is a sample.
+        XCTAssertFalse(app.staticTexts[word("本地示例 · 固定数据 · 未连接真实服务",
+                                            "Local sample · Fixed data · Not connected to a real service", language)].exists,
+                       "the sample notice is still shown")
+        storeSnap(app, page: "store-1-devices", variant: variant)
+
+        let connect = row(app, word("书房的电脑", "Home PC", language))
+        XCTAssertTrue(connect.waitForExistence(timeout: 5), "the demo computer had no connect button")
+        connect.tap()
+
+        // store-2: 等待处理 and 运行中 are the first two rows (DemoSite.rows).
+        let question = row(app, word("重做登录页的样式", "Restyle the login page", language))
+        XCTAssertTrue(question.waitForExistence(timeout: 10), "the list never showed its rows")
+        let running = row(app, word("把接口文档做成 Word", "Turn the API notes into a Word file", language))
+        XCTAssertTrue(running.waitForExistence(timeout: 5), "the list showed no running row")
+        storeSnap(app, page: "store-2-list", variant: variant)
+
+        // store-3: the question card with one option chosen (the website's first picture).
+        question.tap()
+        let option = row(app, word("保留现在的布局", "Keep the layout", language))
+        XCTAssertTrue(option.waitForExistence(timeout: 10), "the question card never showed")
+        // A left-over fold from an earlier run would take the list away; the two-column pictures want it back.
+        if pad { showListIfFolded(app) }
+        option.tap()
+        app.swipeUp()
+        storeSnap(app, page: "store-3-question", variant: variant)
+        if pad { showListIfFolded(app) } else { back(app) }
+
+        // store-4: the approval card.
+        let approval = row(app, word("清理构建缓存", "Clear the build cache", language))
+        XCTAssertTrue(approval.waitForExistence(timeout: 10), "the approval row never showed")
+        approval.tap()
+        XCTAssertTrue(app.buttons[word("仅允许本次", "Allow Once", language)].waitForExistence(timeout: 10), "the approval card never showed")
+        app.swipeUp()
+        storeSnap(app, page: "store-4-approval", variant: variant)
+        if pad { showListIfFolded(app) } else { back(app) }
+
+        // store-5: the running conversation, its process under way.
+        running.tap()
+        XCTAssertTrue(app.staticTexts[word("把接口文档做成 Word", "Turn the API notes into a Word file", language)].firstMatch.waitForExistence(timeout: 10),
+                      "the running conversation never opened")
+        storeSnap(app, page: "store-5-running", variant: variant)
+
+        guard pad else {
+            app.terminate()
+            return
+        }
+        // store-6: the iPad's two columns, the list on the left and a conversation on the right. A finished turn shows
+        // more of the page than the running one just taken.
+        let done = row(app, word("修复列表排序", "Fix the list order", language))
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "the finished row never showed")
+        done.tap()
+        XCTAssertTrue(app.staticTexts[word("修复列表排序", "Fix the list order", language)].firstMatch.waitForExistence(timeout: 10),
+                      "the finished conversation never opened")
+        showListIfFolded(app)
+        sleep(1)
+        storeSnap(app, page: "store-6-ipad-split", variant: variant)
+        app.terminate()
+    }
+
+    /// 11-27: an earlier run may have left the iPad's list folded; the two-column picture needs it beside the
+    /// conversation, and the same button unfolds it.
+    @MainActor private func showListIfFolded(_ app: XCUIApplication) {
+        let unfold = app.buttons["展开对话列表"].firstMatch
+        if unfold.waitForExistence(timeout: 1) {
+            unfold.tap()
+            sleep(1)
+        }
     }
 
     /// 0.6.5: the first main pages in English: sign-in, computers, list, one conversation.
