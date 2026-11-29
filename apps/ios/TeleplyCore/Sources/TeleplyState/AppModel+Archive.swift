@@ -10,7 +10,7 @@ public struct ArchiveUndo: Equatable, Sendable {
     public var serial: Int
 }
 
-/// What one computer's voice was last found to do, and when it was asked (ms since 1970, as [AppModel.now]).
+/// What one computer's voice was last found to do, and when it was asked (ms since 1970).
 struct VoiceRouteDecision {
     var route: VoiceRoute
     var asked: Int64
@@ -113,14 +113,14 @@ extension AppModel {
     /// computer's transcript, which cannot lose them, and is asked again next time.
     public func voiceRoute(force: Bool = false) async -> VoiceRoute {
         guard let id = device?.id else { return .phone }
-        if !force, let known = voiceRoutes[id], now() - known.asked < 60_000 { return known.route }
+        if !force, let known = voiceRoutes[id], services.now() - known.asked < 60_000 { return known.route }
         do {
             let status = try await deviceCall("voice/status")
             let route = TeleplyModel.voiceRoute(status: status)
-            voiceRoutes[id] = VoiceRouteDecision(route: route, asked: now())
+            voiceRoutes[id] = VoiceRouteDecision(route: route, asked: services.now())
             return route
         } catch let failure as ServiceFailure where failure.status == 404 {
-            voiceRoutes[id] = VoiceRouteDecision(route: .phone, asked: now())
+            voiceRoutes[id] = VoiceRouteDecision(route: .phone, asked: services.now())
             return .phone
         } catch {
             return .phoneThenComputer
@@ -132,7 +132,7 @@ extension AppModel {
     public func forgetVoiceRoute(_ route: VoiceRoute) {
         guard let id = device?.id else { return }
         if let known = voiceRoutes[id], known.route != route { return }
-        voiceRoutes[id] = VoiceRouteDecision(route: .phone, asked: now())
+        voiceRoutes[id] = VoiceRouteDecision(route: .phone, asked: services.now())
     }
 
     /// Whether this computer has its voice service on, for callers that only need that much; how voice goes is

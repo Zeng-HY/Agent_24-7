@@ -65,7 +65,7 @@ public func voiceRoute(status: JSONValue) -> VoiceRoute
 
 - `VoiceInput.computer: Bool?` 换成 `route: VoiceRoute?`。
 - `check(_:)` 在换电脑时调用（`MicButton` 的 `.task(id: model.device?.id)`）：先置 nil，再问。
-- 新增 `refresh(_:)`：不置 nil，问到就换掉。两个时候调用：
+- 新增 `refresh(_:)`：保留当前走法，记下发请求时的电脑 id，收到回答时仍是同一台才更新。两个时候调用：
   - `begin()` 时，离上次问过超过 60 秒，就在后台调一次（这次录音先用旧结果）；
   - `MicButton` 回到前台（`scenePhase == .active`）时。
 - `MicButton`：
@@ -75,7 +75,7 @@ public func voiceRoute(status: JSONValue) -> VoiceRoute
 
 #### 一次录音
 
-- `Session.phone: Bool` 换成 `route: VoiceRoute`，记开始时的走法；`start`、`end` 改成 `var`（见第 2.4 节）。
+- `Session.route`、`start`、`end` 记下录音开始时的走法和选区，都是常量。
 - 开始：
   - `.computer`：照旧。
   - `.phone`：照旧，包括那句提示。
@@ -85,15 +85,13 @@ public func voiceRoute(status: JSONValue) -> VoiceRoute
   - `.phoneThenComputer` 下录音不短于半秒：**马上**在后台开始电脑转写的请求，不等 iPhone 最后两秒。请求存在 Session 上。
   - 然后照旧 `finishPhone`、`settlePhone`：iPhone 的字马上放进输入框，不整理。
   - `place` 改成返回放下的位置（`@discardableResult`）。
-- 字放下以后：
-  - 再看一眼 `self.route`，它可能已经刷新。是 `.phone` 就到此为止，不用转写结果，也不提示。
-  - 否则等那个请求，按下面处理。
+- 字放下以后等这次请求的结果。期间刷新走法只影响后续录音，已经发出的请求按实际回答处理。
 
 #### 电脑转写回来以后
 
 `placed` 是 iPhone 的字所在位置；iPhone 没听到字、或字没放进去时为 nil。
 
-- 等待中显示「电脑转写中…」：不自动消失，没有按钮。
+- 等待中显示「电脑转写中…」，没有按钮。处理结果时收起这次请求的等待提示，再按结果决定是否显示新提示。
 - 请求是 `POST voice`：`query` 同 `query(s)`，但 `tidy` 固定为 `"0"`（整理放到后面单独做）；音频是 `wavBytes(s.all)`，类型 `audio/wav`。
 
 按顺序处理：
@@ -112,18 +110,13 @@ public func voiceRoute(status: JSONValue) -> VoiceRoute
 
 #### 转写回来时又在录新的一段
 
-指 `active` 并且 `session !== s` 的情况：
+请求完成后，如果 `active` 仍为真，每 250 毫秒看一次。新录音放进输入框或取消后，再按当前草稿处理前一段的转写。若前一段已被取消，就丢掉它的结果。
 
-- 换字照样做，但不显示任何提示：录音卡片占着那块地方。
-- 新录音的放字位置要跟着挪，用第 2.4 节的 `rangeAfterSwap`：
-  - 换的字在新录音位置前面：按长度差挪；
-  - 在后面：不动；
-  - 和它重叠（比如用户选中 iPhone 的字，再录一段来替换）：不换。
-- 整理（`tidyIn`）照现有规矩：录音进行中回来的整理结果丢掉。
+换字、提示和自动整理都在这次等待之后处理。整理发出后如果又开始录音，`tidyIn` 仍照原有规则丢掉录音期间返回的整理结果。
 
 #### 其它
 
-- `busy`：`.phoneThenComputer` 和 `.phone` 一样，iPhone 的字一放进去就能录下一段，不等电脑转写。
+- `busy`：`.phoneThenComputer` 和 `.phone` 一样，iPhone 的字一放进去就能录下一段，不等电脑转写。松手后等 iPhone 最后几个字时取消，也要立即解除占用。
 - 取消（✕、上滑）：照旧，什么都不发。电脑转写的请求如果已经发出，丢掉它的结果。
 - `.computer` 的流程一行不改。
 
@@ -134,21 +127,7 @@ public func voiceRoute(status: JSONValue) -> VoiceRoute
   - 对不上：在整个输入框里找那段字，**正好出现一次**就换那一处；出现零次或多次就返回 nil。
 
   这样用户在前面补了几个字，或者新录音插在了前面，电脑转写和整理也还能换上。已有测试 `tidyingSwapsOnlyWordsStillThereAsTheyWere` 必须照过。
-- 新纯函数：录音进行中别处换了字，新录音的放字位置怎么挪。
-
-```swift
-/// start…end 是录音开始时的光标或选区（按字符数）；swappedAt 起 removed 个字换成了 inserted 个字。
-/// 返回挪过的位置；和选区重叠时返回 nil（不该换）。
-public func rangeAfterSwap(start: Int, end: Int, swappedAt: Int, removed: Int, inserted: Int) -> (start: Int, end: Int)?
-```
-
-- `swappedAt + removed <= start`：两个都加上 `inserted - removed`；
-- `swappedAt >= end`：不变；
-- 其余：nil。
-
-`start == end`（只有光标）时要能用：光标正好在换的字末尾，算在前面，要挪。
-
-`Voice.swift` 里先用纯函数 `swapDictation(chat.draft, placed, with:)` 算出要换的位置，用 `rangeAfterSwap` 判断能不能换，然后再调 `chat.swapVoice`，最后挪新录音的位置。
+- 新录音结束后，`chat.swapVoice` 用 `swapDictation` 在当前草稿里定位并换掉前一段的字。如果新录音替换了那段字，按「输入框改过了，转写没换上」处理。前一段没有 iPhone 字时，草稿与开始时相同就使用原选区，否则把转写追加到末尾。
 
 ### 2.5 设置页（`Teleply/Settings/NotifyVoiceSettings.swift`）
 
@@ -192,12 +171,6 @@ public func rangeAfterSwap(start: Int, end: Int, swappedAt: Int, removed: Int, i
   - 前面插了字以后还能换；
   - 那段字出现两次 → nil；
   - 改过 → nil。
-- `rangeAfterSwap`：
-  - 换的字在前面 → 挪；
-  - 在后面 → 不动；
-  - 重叠 → nil；
-  - 光标正好在换的字末尾 → 挪。
-- 元组不能直接 `==`，用 `#expect(r?.start == 3)` 这样逐个比。
 
 ## 3 可以改的文件
 
@@ -276,6 +249,15 @@ public func rangeAfterSwap(start: Int, end: Int, swappedAt: Int, removed: Int, i
 3. `Session` 上新加的 `Task<Void, Never>`、`(reply: JSONValue?, off: Bool)?` 元组（赋值时元素和整个元组两级可选提升），以及 `Task {}` 在主线程上的隔离推断。
 4. `startPhone` 现在先看 `SFSpeechRecognizer.authorizationStatus() == .authorized` 再建识别请求；权限被拒时 `.phoneThenComputer` 不丢录音，`.phone` 照旧报错。
 5. `rangeAfterSwap` 带标签元组的 `public` 返回值，以及测试里用 `?.start` / `?.end` 逐个比。
+
+### 5.1 复审修改
+
+- 补齐 `startPhone` 在 iPhone 识别不可用时调用 `startCapture` 的 `buffers: nil` 参数。语音走法缓存的四处时钟调用改用已有的 `services.now()`，原来的 `now()` 在 `AppModel` 中没有定义。
+- `waitForTranscript` 在处理结果前收起本次「电脑转写中…」。每条提示有自己的编号，较早的请求静默结束时会保留后来的提示。即使走法已刷新为 `.phone`，本次转写仍按实际回答处理，404 时保留已放入的 iPhone 文字。
+- 连录时，电脑请求照常完成，等当前录音放入或取消后再换字、提示和按设置整理。这样新录音替换选区时无需推算位置，前一段也能正常启动整理。删掉 `rangeAfterSwap` 和仅为它追加的四个测试，录音开始时的选区恢复为常量。
+- 换字只调用一次 `chat.swapVoice`，由它查找原文。插入转写时复用 `placeDictation` 已有的选区边界检查。`onlyPlace` 逐处比较字符切片，省去每个候选位置的数组复制。
+- 两种 iPhone 录音走法在取消时都释放 `busy`，修复松手后两秒内换对话导致下次按不动麦克风的问题。`refresh` 在请求前后核对电脑 id，丢弃切换电脑前发出的旧回答。
+- 本机 `python apps/ios/scripts/check-strings.py` 检查了 917 条中文，0 缺口。已静态核对调用签名、结果分支和原有测试。本机没有 Swift，编译、Swift 测试和真机录音效果均待验证。
 
 ## 6 真机核对（审核的人做）
 

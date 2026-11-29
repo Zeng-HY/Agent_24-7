@@ -80,24 +80,11 @@ private func onlyPlace(of text: String, in characters: [Character]) -> Int? {
     let words = Array(text)
     guard !words.isEmpty, words.count <= characters.count else { return nil }
     var found: Int?
-    for at in 0...(characters.count - words.count) where Array(characters[at..<(at + words.count)]) == words {
+    for at in 0...(characters.count - words.count) where characters[at..<(at + words.count)].elementsEqual(words) {
         if found != nil { return nil }
         found = at
     }
     return found
-}
-
-/// Where a recording's words go after words elsewhere in the box were swapped (a transcript replacing an earlier
-/// recording's): [start]…[end] is where this recording began (its cursor or selection, in characters), and [removed]
-/// characters at [swappedAt] became [inserted] ones meanwhile. nil when the change overlaps this recording's place.
-public func rangeAfterSwap(start: Int, end: Int, swappedAt: Int, removed: Int, inserted: Int) -> (start: Int, end: Int)? {
-    // Before the cursor, or ending exactly where it is: the cursor goes with the length change.
-    if swappedAt + removed <= start {
-        let moved = inserted - removed
-        return (start + moved, end + moved)
-    }
-    if swappedAt >= end { return (start, end) }
-    return nil
 }
 
 /// Stretches of talk one after another (voice_local.py _join): a space between English words and after English

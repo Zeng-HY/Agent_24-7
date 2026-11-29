@@ -99,8 +99,8 @@ final class VoiceInput {
         let app: String
         let title: String
         let folder: String
-        var start: Int
-        var end: Int
+        let start: Int
+        let end: Int
         let route: VoiceRoute
         /// The box as it was when the recording began, to tell whether its cursor still means the same place.
         let draft: String
@@ -150,7 +150,9 @@ final class VoiceInput {
     func refresh(_ model: AppModel) {
         lastAsked = Date()
         Task { [weak self] in
+            let id = model.device?.id
             let next = await model.voiceRoute(force: true)
+            guard model.device?.id == id else { return }
             self?.route = next
         }
     }
@@ -338,6 +340,7 @@ final class VoiceInput {
         s.sender?.cancel()
         s.transcript?.cancel()
         s.recognition?.cancel()
+        if s.route != .computer { busy = false }
         end()
         session = nil
     }
@@ -387,48 +390,24 @@ final class VoiceInput {
     private func placeTranscript(_ s: Session, text: String, raw: String) {
         let chat = s.model.conversation
         let same = chat.draft == s.draft
-        let before = chat.draft
-        let start = same ? min(max(0, s.start), before.count) : before.count
-        let end = same ? min(max(start, s.end), before.count) : before.count
+        let start = same ? s.start : chat.draft.count
+        let end = same ? s.end : start
         guard let placed = chat.insertVoice(s.chat, text, start: start, end: end) else { return }
-        // A recording going on meanwhile moves along with the words put before it.
-        if let current = session, current !== s,
-           let moved = rangeAfterSwap(start: current.start, end: current.end, swappedAt: start, removed: 0,
-                                      inserted: chat.draft.count - before.count) {
-            current.start = moved.start
-            current.end = moved.end
-        }
         finishTranscript(s, placed: placed, raw: raw, undo: nil)
     }
 
     /// The transcript replaces the phone's own words, when the box still holds them.
     private func replacePhoneWords(_ s: Session, _ placed: VoicePlacement, text: String, raw: String) {
         let chat = s.model.conversation
-        guard let wanted = swapDictation(chat.draft, placed, with: text) else {
-            wordsChanged(s, text: text)
-            return
-        }
-        // A recording going on meanwhile: its place moves by the change, or the swap falls over its words and waits.
-        var moved: (start: Int, end: Int)?
-        if let current = session, current !== s {
-            guard let next = rangeAfterSwap(start: current.start, end: current.end, swappedAt: wanted.at,
-                                            removed: placed.text.count, inserted: text.count) else { return }
-            moved = next
-        }
         guard let swapped = chat.swapVoice(s.chat, placed, with: text) else {
             wordsChanged(s, text: text)
             return
-        }
-        if let moved, let current = session, current !== s {
-            current.start = moved.start
-            current.end = moved.end
         }
         finishTranscript(s, placed: swapped, raw: raw, undo: placed.text)
     }
 
     /// 填到末尾: the words the phone put in were changed or are gone, so the transcript goes to the end instead.
     private func wordsChanged(_ s: Session, text: String) {
-        guard !active else { return }
         show("输入框改过了，转写没换上", action: "填到末尾", hideAfter: .seconds(8)) {
             let chat = s.model.conversation
             if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
@@ -437,16 +416,12 @@ final class VoiceInput {
 
     /// The transcript is in the box: 整理 next when that is on, otherwise say it replaced the phone's words.
     private func finishTranscript(_ s: Session, placed: VoicePlacement, raw: String, undo: String?) {
-        // Another recording owns the card: the swap still stands, but no message (and 整理 would be dropped).
-        guard !active else { return }
         if VoiceSettings.tidy {
             tidyIn(s, VoicePlacement(at: placed.at, text: placed.text, raw: raw, draft: placed.draft))
         } else if let undo {
             show("已换成电脑转写", action: "撤销", hideAfter: .seconds(5)) {
                 _ = s.model.conversation.swapVoice(s.chat, placed, with: undo)
             }
-        } else {
-            pill = nil
         }
     }
 
@@ -477,10 +452,16 @@ final class VoiceInput {
             if placed == nil { show("没听清", hideAfter: .seconds(4)) }
             return
         }
-        if !active { show("电脑转写中…") }
+        show("电脑转写中…")
+        let waiting = pill
         Task { [weak self] in
             await request.value
-            guard let self, !s.dropped else { return }
+            while self?.active == true {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard let self else { return }
+            if self.pill == waiting { self.pill = nil }
+            guard !s.dropped else { return }
             self.applyTranscript(s, placed: placed)
         }
     }
@@ -492,8 +473,6 @@ final class VoiceInput {
     }
 
     private func applyTranscript(_ s: Session, placed: VoicePlacement?) {
-        // Asked again meanwhile and found without voice: the phone's words stay, and nothing more is said.
-        if route == VoiceRoute.phone { return }
         guard let answer = s.transcriptAnswer else {
             transcriptFailed(s, placed: placed)
             return
@@ -501,23 +480,21 @@ final class VoiceInput {
         if answer.off {
             s.model.forgetVoiceRoute(s.route)
             route = VoiceRoute.phone
-            if placed == nil, !active { show("没听清", hideAfter: .seconds(4)) }
+            if placed == nil { show("没听清", hideAfter: .seconds(4)) }
             return
         }
         guard let reply = answer.reply else { return }
         let text = reply["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
-            if !active { show(placed == nil ? "没听清" : "电脑没听清，保留 iPhone 的识别", hideAfter: .seconds(4)) }
+            show(placed == nil ? "没听清" : "电脑没听清，保留 iPhone 的识别", hideAfter: .seconds(4))
             return
         }
         let said = reply["raw"].string().trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = said.isEmpty ? text : said
         let chat = s.model.conversation
         guard chat.key == s.chat else {
-            if !active {
-                show("对话已经换了", action: "填到这里", hideAfter: .seconds(12)) {
-                    if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
-                }
+            show("对话已经换了", action: "填到这里", hideAfter: .seconds(12)) {
+                if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
             }
             return
         }
@@ -535,7 +512,6 @@ final class VoiceInput {
 
     /// The request came back with nothing: the phone's words stay, with 重试 for the same recording.
     private func transcriptFailed(_ s: Session, placed: VoicePlacement?) {
-        guard !active else { return }
         let text = placed == nil ? "没转成文字" : "电脑转写没成功，保留 iPhone 的识别"
         show(text, action: "重试", error: true, hideAfter: .seconds(8)) { [weak self] in
             self?.retryTranscript(s, placed: placed)
@@ -638,7 +614,7 @@ final class VoiceInput {
             show("iPhone 的语音识别现在用不了，可以继续打字", error: true, hideAfter: .seconds(6))
             return
         }
-        startCapture(s)
+        startCapture(s, buffers: nil)
     }
 
     /// Each answer replaces only its own stretch; the stretches before a pause stay, shown as settled words.

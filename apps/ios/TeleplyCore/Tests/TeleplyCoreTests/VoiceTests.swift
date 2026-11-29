@@ -164,31 +164,6 @@ struct MovedDictationTests {
     }
 }
 
-/// A new recording's place moves when an earlier one's words are swapped before it (handoff iOS 语音 §2.4).
-struct RangeAfterSwapTests {
-    @Test func wordsSwappedBeforeThePlaceMoveItByTheLengthChange() {
-        let moved = rangeAfterSwap(start: 10, end: 12, swappedAt: 2, removed: 3, inserted: 5)
-        #expect(moved?.start == 12)
-        #expect(moved?.end == 14)
-    }
-
-    @Test func wordsSwappedAfterThePlaceLeaveItAlone() {
-        let kept = rangeAfterSwap(start: 4, end: 6, swappedAt: 10, removed: 3, inserted: 5)
-        #expect(kept?.start == 4)
-        #expect(kept?.end == 6)
-    }
-
-    @Test func aSwapOverThePlaceDoesNotGoAhead() {
-        #expect(rangeAfterSwap(start: 4, end: 9, swappedAt: 6, removed: 4, inserted: 7) == nil)
-    }
-
-    @Test func aCursorAtTheEndOfTheSwappedWordsMoves() {
-        let cursor = rangeAfterSwap(start: 6, end: 6, swappedAt: 2, removed: 4, inserted: 1)
-        #expect(cursor?.start == 3)
-        #expect(cursor?.end == 3)
-    }
-}
-
 /// Voice and notifications through the demo computer (Android ReaderUiScenarios voice and ntfy cases, Bark here).
 @MainActor
 struct VoiceAndNotifyTests {
