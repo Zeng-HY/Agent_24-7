@@ -201,6 +201,37 @@ struct SignupFlagTests {
         #expect(!model.busy && !model.signupReading)
     }
 
+    /// A quiet read that succeeds takes away the launch's 连不上服务器 line (it is no longer true) and brings the two
+    /// links back; 登录's own wrong-password line is left alone.
+    @Test func aQuietReadThatSucceedsClearsTheOfflineLineAndKeepsLoginsWords() async {
+        let relay = SignupConfigTransport()
+        relay.config.withLock { $0.fails = true }
+        let model = app(relay)
+        model.start()
+        await model.settle()
+        #expect(model.error == "连不上服务器，请检查网络后重试。")
+        #expect(signupNotice(model.signupFlag, reading: model.signupReading) == .recheck)
+
+        // The service is back: the quiet read succeeds, so the launch's line goes and 创建账号/忘记密码？ come back.
+        relay.config.withLock { $0.fails = false; $0.email = true }
+        model.signupPageShown()
+        await model.settle()
+        #expect(model.signupFlag == .enabled)
+        #expect(model.error == nil)
+        #expect(signupNotice(model.signupFlag, reading: model.signupReading) == .forms)
+
+        // 登录 turned down later keeps its own words, even as a quiet read succeeds again.
+        relay.loginRefused.withLock { $0 = true }
+        model.login(name: "账号", password: "密码")
+        await model.settle()
+        #expect(model.error == "账号或密码错误")
+        clock.advance(10 * 60 * 1000 + 1)
+        model.signupPageShown()
+        await model.settle()
+        #expect(model.error == "账号或密码错误")
+        #expect(model.signupFlag == .enabled)
+    }
+
     /// Another service address drops the old answer, and a read left over from it cannot land on the new one (design §2.4).
     @Test func anotherAddressDropsTheOldAnswerAndItsLateOne() async throws {
         let relay = SignupConfigTransport()

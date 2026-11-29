@@ -67,6 +67,15 @@ extension AppModel {
             self.signupReading = false
             guard let config, !self.fixture else { return }
             self.noteSignup(config)
+            // The relay has answered now, so the launch's 连不上服务器 line is no longer true; 登录's own failures stay.
+            self.clearLaunchOffline()
         }
+    }
+
+    /// The launch read failed and 登录 still says 连不上服务器; a read that succeeded means it is back. Only that line,
+    /// and only while nobody is signed in: 账号或密码错误 and the rest are the person's own business.
+    func clearLaunchOffline() {
+        guard account == nil, let said = error, said.hasPrefix("连不上服务器") else { return }
+        error = nil
     }
 }

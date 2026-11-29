@@ -62,6 +62,7 @@
 - 换服务器地址（第 2.4 节）：`begin` 里 `forgetSignup()` 把状态清回 `unknown`，并让这次读的序号加一；旧地址晚到的回答对不上序号，被丢掉，不会算到新地址头上。新地址由 `restore` 自己的 `/account/config` 读重新填。
 - 本地示例（第 2.5 节）：`openDemo` 清掉注册状态，所有读入口都对 `fixture` 直接返回；示例登录页照旧只有「返回登录」。
 - 不影响登录（第 2.6 节）：读不挡登录按钮、不改登录的错误文字；`signIn` 只在失败后顺手触发一次安静的读，错误照原样抛给原来的显示。
+- 11-29 补一处（安卓那一路提出，两路一致）：安静的那次读成功时，如果当前错误正是启动那句「连不上服务器…」（以「连不上服务器」开头）并且还没登录（`account == nil`），就把它清掉，免得「创建账号」已经出来、上面还挂着连不上；其他错误（如登录失败的「账号或密码错误」）不动。
 - `settle()` 多等一个 `signupTask`（和现有 `work` 等写法一样），测试才能确定读已经结束。
 
 **改了哪些文件**
@@ -74,7 +75,7 @@
 - `apps/ios/TeleplyCore/Tests/TeleplyCoreTests/AccountFormsTests.swift`：只把一处 `model.emailEnabled` 改成 `model.signupFlag == .enabled`。
 - 没动版本号、README、`Localizable.xcstrings`，也没动别的路线的文件。
 
-**加了哪些测试**（`SignupFlagTests`，TeleplyCoreTests，9 项）
+**加了哪些测试**（`SignupFlagTests`，TeleplyCoreTests，10 项）
 
 - `whatLoginShowsUnderItsButton`：三种状态、在读和不在读，四种显示和各自的字；「还不知道」时不是「暂未开放注册」。
 - `aFailedFirstReadOffersRecheckInsteadOfClosed`：启动那次读失败 → 状态仍是「还不知道」，显示「重新检查是否开放注册」，错误仍是「连不上服务器…」。
@@ -82,6 +83,7 @@
 - `theRelaysNoClosesRegistrationAndTenMinutesAskAgain`：服务器明确 false → 「暂未开放注册」；刚回前台（不到 10 分钟）不再读；过了 10 分钟回前台再读一次。
 - `aFailedSignInAsksAgainWhileNothingIsKnown`：登录被 400「账号或密码错误」拒绝后，状态还是「还不知道」时补读一次，这次 true → `enabled`。
 - `aFailedReadKeepsTheKnownAnswerAndSaysNothing`：已知 false 后再读失败 → 仍是 false，`error` 没变，`busy` 没被占。
+- `aQuietReadThatSucceedsClearsTheOfflineLineAndKeepsLoginsWords`：启动失败留下「连不上服务器…」，安静读成功后这句没了、「创建账号」出现；之后登录失败的「账号或密码错误」不被再读成功清掉。
 - `anotherAddressDropsTheOldAnswerAndItsLateOne`：旧地址读着的时候换地址 → 新地址的 false 生效；旧地址晚到的 true 被丢掉。
 - `onlyOneReadIsUnderWayAtATime`：第一次读被挂住，再连按两次「重新检查」也只发了一次 `/account/config`。
 - `theLocalDemoNeverAsks`：`openDemo` 之后不读中转（0 次 `/account/config`）。
