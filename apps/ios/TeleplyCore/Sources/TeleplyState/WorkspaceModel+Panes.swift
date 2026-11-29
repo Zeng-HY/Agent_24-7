@@ -536,7 +536,9 @@ extension WorkspaceModel {
     /// How far a download for 保存到文件 or 分享 got: a share of the file's size, or megabytes when it is not known.
     func downloaded(_ got: Int64, of total: Int64, generation g: Int) {
         guard transferring, g == paneGeneration else { return }
-        transfer = total > 0 ? "正在下载 \(min(100, got * 100 / total))%" : "已接收 \(got / 1_048_576) MB"
+        transfer = total > 0
+            ? String(format: NSLocalizedString("正在下载 %lld%%", bundle: .main, comment: ""), min(100, got * 100 / total))
+            : String(format: NSLocalizedString("已接收 %lld MB", bundle: .main, comment: ""), got / 1_048_576)
     }
 
     /// 取消: stops the copy under way.

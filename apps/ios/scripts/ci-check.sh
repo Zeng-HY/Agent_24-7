@@ -21,6 +21,9 @@ for test in ${SHOT_ONLY:-}; do ONLY_TESTS+=("$test"); done
 
 cd "$IOS_DIR"
 mkdir -p build
+# Every Chinese string in the app and the widget must have an English entry (or a reason in
+# scripts/strings-allowlist.txt); it fails the build here, before the slow compile.
+python3 scripts/check-strings.py
 generate_project
 # The widget extension cannot read the app's Assets.xcassets, so its copies of the marks and colours must stay
 # identical to the app's (handoff 5.4); editing one side only fails here instead of drifting silently.

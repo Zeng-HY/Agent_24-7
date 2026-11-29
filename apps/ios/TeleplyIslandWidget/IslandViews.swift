@@ -1,4 +1,5 @@
 import ActivityKit
+import Foundation
 import SwiftUI
 import TeleplyIsland
 import WidgetKit
@@ -386,7 +387,9 @@ struct LockScreenCard: View {
     private var title: String {
         if let peer { return IslandWords.title(peer, computer: attributes.computer) }
         if !attributes.title.isEmpty { return attributes.title }
-        if attributes.app.isEmpty { return "遥应 · \(attributes.computer)" }
+        if attributes.app.isEmpty {
+            return String(format: NSLocalizedString("遥应 · %@", bundle: .main, comment: ""), attributes.computer)
+        }
         return "\(IslandWords.appName(attributes.app, name: attributes.sourceName)) · \(attributes.computer)"
     }
 
@@ -410,7 +413,8 @@ struct SmallCard: View {
     private var title: String {
         if let peer = IslandWords.cardPeer(state) ?? peers.first { return IslandWords.title(peer, computer: attributes.computer) }
         if !attributes.title.isEmpty { return attributes.title }
-        return attributes.app.isEmpty ? "遥应 · \(attributes.computer)"
+        return attributes.app.isEmpty
+            ? String(format: NSLocalizedString("遥应 · %@", bundle: .main, comment: ""), attributes.computer)
             : "\(IslandWords.appName(attributes.app, name: attributes.sourceName)) · \(attributes.computer)"
     }
 

@@ -53,7 +53,7 @@ struct SearchSheet: View {
                                                 .foregroundStyle(Palette.ink)
                                                 .lineLimit(3)
                                                 .multilineTextAlignment(.leading)
-                                            Text(hit.role == "user" ? "你" : Labels.sourceName(model.app, catalog: model.catalog))
+                                            Text(L(hit.role == "user" ? "你" : Labels.sourceName(model.app, catalog: model.catalog)))
                                                 .captionFont()
                                                 .foregroundStyle(Palette.muted)
                                         }
@@ -158,7 +158,7 @@ struct PendingSheet: View {
                         let missing = record.label == missingLabel
                         let unsure = record.action == "send" && !missing && chat.mayBeMissing(record)
                         VStack(alignment: .leading, spacing: 10) {
-                            Text(record.label)
+                            Text(L(record.label))
                                 .buttonFont()
                                 .foregroundStyle(missing || record.label == unknownReceiptLabel ? Palette.warning : Palette.ink)
                             Text(record.text)
@@ -184,7 +184,7 @@ struct PendingSheet: View {
                                 }
                                 .accessibilityElement(children: .combine)
                             } else if let note = chat.checkNotes[record.request] {
-                                Text(note)
+                                Text(checkResultSentence(note))
                                     .noteFont()
                                     .foregroundStyle(Palette.muted)
                             }

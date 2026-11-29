@@ -13,9 +13,10 @@ struct TableViewer: View {
 
     var body: some View {
         let data = table
+        let shownBytes = Int64(text.utf8.count)
         VStack(alignment: .leading, spacing: 0) {
-            if let notice = truncationNotice(shownBytes: Int64(text.utf8.count), totalBytes: totalSize) {
-                Text(notice)
+            if totalSize > shownBytes, shownBytes > 0 {
+                Text(LF("只显示了开头 %@ MB，共 %@ MB，可以保存后看全文", megabytes(shownBytes), megabytes(totalSize)))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -31,7 +32,7 @@ struct TableViewer: View {
                     .padding(.vertical, 4)
             }
             if data.header.isEmpty {
-                Text(text.isEmpty ? "文件是空的" : "这张表格读不出来")
+                Text(L(text.isEmpty ? "文件是空的" : "这张表格读不出来"))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity)

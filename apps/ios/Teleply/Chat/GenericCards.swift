@@ -25,7 +25,7 @@ struct GenericQuestionCard: View {
         let direct = !approval && questions.count == 1
             && !questions[0]["isMultiple"].bool() && !questions[0]["isOther"].bool() && !questions[0]["isSecret"].bool()
         QuestionCard {
-            CardTitle(text: genericCardTitle(card, app: app, catalog: model.catalog), tag: approval ? "批准" : "")
+            CardTitle(text: genericCardTitle(card, app: app, catalog: model.catalog), tag: approval ? L("批准") : "")
             detail
             if approval {
                 approvalChoices(questions.first ?? [:], answers: answers, identity: identity, blocked: blocked, busy: busy)
@@ -39,7 +39,7 @@ struct GenericQuestionCard: View {
                     }
                 }
                 if !direct {
-                    Button(busy ? "提交中…" : "提交") {
+                    Button(LK(busy ? "提交中…" : "提交")) {
                         submit(app: app, answers: answers.isObject ? answers : [:], blocked: blocked)
                     }
                     .buttonStyle(PillStyle(kind: .primary, wide: true))
@@ -47,12 +47,12 @@ struct GenericQuestionCard: View {
                 }
             }
             if !blocked.isEmpty {
-                Text(blocked)
+                Text(L(blocked))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
             }
             if let error = model.workspace.error {
-                Text(error)
+                Text(L(error))
                     .noteFont()
                     .foregroundStyle(Palette.danger)
             }
@@ -74,7 +74,7 @@ struct GenericQuestionCard: View {
                 .padding(10)
                 .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             if lines.count > 12 {
-                Button(expanded ? "收起" : "展开全部 \(lines.count) 行") { expanded.toggle() }
+                Button(expanded ? L("收起") : LF("展开全部 %lld 行", lines.count)) { expanded.toggle() }
                     .buttonStyle(PillStyle(kind: .text, minHeight: 36))
             }
         }
@@ -199,7 +199,7 @@ private struct GenericQuestion: View {
         }
         .fieldBox(multiline: !secret)
         .disabled(!enabled)
-        .accessibilityLabel(Text("自己填写：" + question["question"].string()))
+        .accessibilityLabel(Text(LF("自己填写：%@", question["question"].string())))
     }
 
     private func updated(_ id: String, _ values: [String]) -> JSONValue {

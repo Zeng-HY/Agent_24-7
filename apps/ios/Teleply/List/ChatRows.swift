@@ -55,7 +55,7 @@ struct ChatRow: View {
                 if large {
                     state
                     if !detail.isEmpty {
-                        Text(String(detail.dropFirst(3)))
+                        Text(detailBody)
                             .noteFont()
                             .foregroundStyle(Palette.muted)
                             .lineLimit(3)
@@ -78,7 +78,7 @@ struct ChatRow: View {
                         .smallBodyFont()
                         .foregroundStyle(Palette.muted)
                         .lineLimit(large ? 2 : 1)
-                        .accessibilityLabel(Text("草稿：" + draft))
+                        .accessibilityLabel(Text(LF("草稿：%@", draft)))
                 } else if !chat.preview.isEmpty {
                     Text(chat.preview)
                         .smallBodyFont()
@@ -91,7 +91,7 @@ struct ChatRow: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityValue(Text(open.map { $0 ? "已展开" : "已收起" } ?? ""))
+        .accessibilityValue(Text(L(open.map { $0 ? "已展开" : "已收起" } ?? "")))
     }
 
     private var title: some View {
@@ -114,18 +114,24 @@ struct ChatRow: View {
     private var detail: String {
         var text: String
         if chat.group {
-            text = " · \(chat.childCount) 个" + (chat.childRunning > 0 ? "，\(chat.childRunning) 个运行中" : "")
+            text = LF(" · %lld 个", chat.childCount)
+                + (chat.childRunning > 0 ? LF("，%lld 个运行中", chat.childRunning) : "")
         } else if chat.kind == "subagent" {
-            text = " · 子智能体"
+            text = L(" · 子智能体")
         } else if !chat.folder.isEmpty {
             text = " · " + chat.folder
         } else {
             text = ""
         }
         if !chat.kind.isEmpty {
-            text += chat.parentTitle.isEmpty ? " · 未分组" : " · 属于「\(chat.parentTitle)」"
+            text += chat.parentTitle.isEmpty ? L(" · 未分组") : LF(" · 属于「%@」", chat.parentTitle)
         }
         return text
+    }
+
+    /// The same line without its leading " · ", for the large text sizes that draw it under the title.
+    private var detailBody: String {
+        detail.hasPrefix(" · ") ? String(detail.dropFirst(3)) : detail
     }
 }
 
@@ -159,7 +165,7 @@ struct RunningStatus: View {
                 .minimumScaleFactor(0.85)
                 .frame(width: Labels.language.hasPrefix("en") ? 156 : 112, alignment: .leading)
         }
-        .accessibilityLabel("运行中")
+        .accessibilityLabel(Text("运行中"))
     }
 }
 
@@ -182,7 +188,7 @@ struct FoldRow: View {
                 .padding(.bottom, 12)
         }
         .buttonStyle(RowPressStyle())
-        .accessibilityValue(Text(open ? "已展开" : "已收起"))
+        .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
     }
 }
 

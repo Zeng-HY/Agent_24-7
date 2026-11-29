@@ -92,7 +92,7 @@ struct UsageView: View {
     @ViewBuilder private func codexSection(_ codex: CodexUsage, now: Int64) -> some View {
         Section("Codex") {
             if !codex.available {
-                Text(codex.reason.isEmpty ? "读不到 Codex 的用量" : codex.reason)
+                Text(L(codex.reason.isEmpty ? "读不到 Codex 的用量" : codex.reason))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
             } else {
@@ -111,7 +111,7 @@ struct UsageView: View {
                         .foregroundStyle(Palette.muted)
                 }
                 if !codex.liveError.isEmpty {
-                    Text("读不到实时用量：" + codex.liveError)
+                    Text(LF("读不到实时用量：%@", codex.liveError))
                         .captionFont()
                         .foregroundStyle(Palette.muted)
                 }
@@ -133,12 +133,12 @@ struct UsageView: View {
                 .noteFont()
                 .foregroundStyle(Palette.muted)
         } else {
-            Text("可用重置：" + "\(codex.resetsAvailable ?? codex.credits?.count ?? 0)" + " 次")
+            Text(LF("可用重置：%lld 次", codex.resetsAvailable ?? codex.credits?.count ?? 0))
             if let credits = codex.credits {
                 ForEach(Array(credits.enumerated()), id: \.offset) { _, credit in
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(credit.title.isEmpty ? "用量重置" : credit.title)
+                            Text(L(credit.title.isEmpty ? "用量重置" : credit.title))
                             Text(resetExpiryLine(credit, zone: zone))
                                 .captionFont()
                                 .foregroundStyle(Palette.muted)
@@ -162,7 +162,7 @@ struct UsageView: View {
     @ViewBuilder private func claudeSection(_ claude: ClaudeUsage) -> some View {
         Section("Claude") {
             if !claude.available {
-                Text(claude.reason.isEmpty ? "读不到 Claude 的用量" : claude.reason)
+                Text(L(claude.reason.isEmpty ? "读不到 Claude 的用量" : claude.reason))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
             } else {
@@ -170,11 +170,12 @@ struct UsageView: View {
                     if !claude.text.isEmpty { Text(claude.text) }
                 } else {
                     ForEach(Array(claude.windows.enumerated()), id: \.offset) { _, window in
-                        windowRow(window, line: window.resetsText.isEmpty ? "" : window.resetsText + " 重置")
+                        windowRow(window, line: window.resetsText.isEmpty ? "" : LF("%@ 重置", window.resetsText))
                     }
                 }
-                Text("读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。"
-                     + (claude.minimized ? "Claude 窗口最小化了，数字可能是旧的。" : ""))
+                Text(L(claude.minimized
+                         ? "读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。Claude 窗口最小化了，数字可能是旧的。"
+                         : "读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。"))
                     .captionFont()
                     .foregroundStyle(Palette.muted)
             }

@@ -475,7 +475,13 @@ public final class WorkspaceModel {
                     again = kind != "mode"
                 }
                 let text = reply["text"].string()
-                if self.key == key { self.result = text.isEmpty ? (kind == "mode" ? "已切换到「\(name)」" : "已应用到这个 Claude 对话") : text }
+                if self.key == key {
+                    self.result = text.isEmpty
+                        ? (kind == "mode"
+                            ? String(format: NSLocalizedString("已切换到「%@」", bundle: .main, comment: ""), name)
+                            : "已应用到这个 Claude 对话")
+                        : text
+                }
             } catch {
                 if self?.key == key { self?.error = describe(error) }
             }
@@ -570,7 +576,11 @@ public final class WorkspaceModel {
                 let reply = try await client.detail(device: key.device, route: route, body: .object(payload))
                 guard let self, self.key == key else { return }
                 let text = reply["text"].string()
-                self.cards[card] = "done:" + (text.isEmpty ? "已在电脑上点了「\(label)」" : text)
+                let done = text.isEmpty
+                    ? String(format: NSLocalizedString("已在电脑上点了「%@」", bundle: .main, comment: ""),
+                             NSLocalizedString(label, bundle: .main, comment: ""))
+                    : text
+                self.cards[card] = "done:" + done
                 self.changed()
             } catch {
                 guard let self, self.key == key else { return }
