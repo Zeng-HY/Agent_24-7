@@ -233,7 +233,7 @@ struct AccountFlowTests {
         let model = app(relay, vault: vault)
         model.start()
         await model.settle()
-        #expect(model.screen == .login && model.emailEnabled && model.forms.mode == .login)
+        #expect(model.screen == .login && model.signupFlag == .enabled && model.forms.mode == .login)
         model.showForm(.register)
         model.register(email: " new@example.invalid ", password: "twelve-chars")
         await model.settle()
