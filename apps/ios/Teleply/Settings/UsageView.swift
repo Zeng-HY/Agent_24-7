@@ -25,6 +25,11 @@ struct UsageView: View {
         let report = data.map(UsageReport.parse) ?? UsageReport()
         List {
             statusRows
+            if let voice = model.account?.voice, voice.cap > 0, model.proVoiceAvailable || model.fixture {
+                LabeledContent("Pro 语音") {
+                    Text(LF("已用 %lld 分钟，每月 %lld 分钟，%@ 重置", voice.used / 60, voice.cap / 60, voice.resets))
+                }
+            }
             codexSection(report.codex, now: report.now)
             claudeSection(report.claude)
             ForEach(agentUsageOrder(report, catalog: model.catalog), id: \.self) { id in
@@ -270,11 +275,13 @@ struct UsageView: View {
     private func load() async {
         loading = true
         failure = nil
+        async let usage: Void = model.refreshVoiceUsage()
         do {
             data = try await model.deviceCall("usage", query: [("live", "1")])
         } catch {
             failure = describe(error)
         }
+        await usage
         loading = false
     }
 }

@@ -211,12 +211,19 @@ public struct RelayClient: Sendable {
         _ = try await json(post("/account/logout", json: [:]))
     }
 
+    public func voicePass(region: String?) async throws -> VoicePass {
+        let fields = region.map { ["region": $0] } ?? [:]
+        let reply = try await json(accountPost("/account/voice-pass", fields))
+        guard let pass = VoicePass(reply) else { throw URLError(.badServerResponse) }
+        return pass
+    }
+
     public func account() async throws -> Account {
         let state = try await json(get("/account/state"))
         let devices = try state["devices"].array.map {
             Computer(id: try requiredString($0, "id"), label: $0["label"].string(), connectable: $0["connectable"].bool())
         }
-        return Account(devices: devices, email: state["email"].string())
+        return Account(devices: devices, state: state)
     }
 
     /// Asks the relay to route to [device]; the answer must name exactly that computer's path.
@@ -702,6 +709,7 @@ public struct ServiceFailure: Error, Sendable, Equatable {
     public let notSubmitted: Bool
     public let draft: String
     public let retryAfter: Int
+    public private(set) var voiceResets = ""
 
     public init(status: Int, code: String = "", detail: String = "", notSubmitted: Bool = false, draft: String = "", retryAfter: Int = 0) {
         self.status = status
@@ -716,6 +724,7 @@ public struct ServiceFailure: Error, Sendable, Equatable {
         let error = (try? JSONValue.parse(body)) ?? .null
         self.init(status: status, code: error["code"].string(), detail: error["error"].string(),
                   notSubmitted: error["not_submitted"].bool(), draft: error["draft"].string(), retryAfter: max(0, error["retry_after"].int()))
+        voiceResets = error["resets"].string()
     }
 
     public var message: String {

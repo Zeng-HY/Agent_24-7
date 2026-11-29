@@ -10118,6 +10118,116 @@
           }
         }
       }
+    },
+    "Pro 转写 · 本月还剩 %lld 小时": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro transcription · %lld hr left this month"
+          }
+        }
+      }
+    },
+    "Pro 转写 · 本月还剩 %lld 分钟": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro transcription · %lld min left this month"
+          }
+        }
+      }
+    },
+    "用我的电脑转写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use my computer for transcription"
+          }
+        }
+      }
+    },
+    "说话时由 iPhone 即时出字，松手后换成 Pro 转写。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone shows words as you speak. Pro transcription replaces them when you finish."
+          }
+        }
+      }
+    },
+    "Pro 语音": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro voice"
+          }
+        }
+      }
+    },
+    "已用 %lld 分钟，每月 %lld 分钟，%@ 重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld min used of %lld min per month, resets %@"
+          }
+        }
+      }
+    },
+    "本月 Pro 语音时长用完了，%@ 重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your monthly Pro voice time is used up. Resets %@."
+          }
+        }
+      }
+    },
+    "本月 Pro 语音时长用完了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your monthly Pro voice time is used up."
+          }
+        }
+      }
+    },
+    "单次录音最长 5 分钟": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings can be up to 5 minutes long."
+          }
+        }
+      }
+    },
+    "转写服务暂时出错": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription is temporarily unavailable."
+          }
+        }
+      }
+    },
+    "这次没连上 Pro 转写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t connect to Pro transcription this time."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

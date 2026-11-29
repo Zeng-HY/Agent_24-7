@@ -1,0 +1,61 @@
+import Testing
+import TeleplyModel
+
+struct CloudVoiceTests {
+    @Test func pauseAndTail() {
+        var stream = VoiceSegmenter()
+        let loud = Array(repeating: Int16(9000), count: voiceRate * 3)
+        let short = stream.feed(loud)
+        #expect(short.isEmpty)
+        let end = loud.count + 7 * voiceRate / 10
+        let cuts = stream.feed(Array(repeating: 0, count: end - loud.count + 13))
+        #expect(cuts == [0..<end])
+        let tail = stream.finish()
+        #expect(tail == (end..<(end + 13)))
+    }
+
+    @Test func shortAndForced() {
+        var stream = VoiceSegmenter()
+        let short = stream.feed(Array(repeating: 0, count: voiceRate))
+        #expect(short.isEmpty)
+        var rest = Array(repeating: Int16(9000), count: 24 * voiceRate)
+        let dip = 23 * voiceRate + voiceRate / 2
+        rest.replaceSubrange(dip..<(dip + voiceRate / 10), with: Array(repeating: 200, count: voiceRate / 10))
+        let cuts = stream.feed(rest)
+        #expect(cuts == [0..<(voiceRate + dip + voiceRate / 10)])
+    }
+
+    @Test func messagesAndPass() throws {
+        #expect(CloudVoiceMessage(["type": "ready", "left_s": 17, "max_rec_s": 300]) == .ready(left: 17, maxRecording: 300))
+        #expect(CloudVoiceMessage(["type": "segment", "seq": 2, "text": "abc"]) == .segment(2, "abc"))
+        #expect(CloudVoiceMessage(["type": "final", "text": "abc"]) == .final("abc", seconds: 0, left: 0))
+        #expect(CloudVoiceMessage(["type": "tidy", "text": "abc"]) == .tidy("abc", seconds: 0))
+        #expect(CloudVoiceMessage(["type": "tidy_failed"]) == .tidyFailed(""))
+        #expect(CloudVoiceMessage(["type": "error", "code": "quota"]) == .error("quota", message: ""))
+        #expect(CloudVoiceMessage(["type": "future"]) == nil)
+        let pass = try #require(VoicePass(["pass": "fixture", "exp": 1000, "url": "wss://fixture.invalid/voice"]))
+        #expect(pass.fresh(now: 820))
+        #expect(!pass.fresh(now: 821))
+    }
+
+    @Test func eligibilityAndFallback() {
+        let legacy = Account(devices: [], state: [:])
+        #expect(legacy.plan == "free" && legacy.proUntil == 0 && legacy.voice.cap == 0)
+        #expect(legacy.voice.used == 0 && legacy.voice.resets.isEmpty)
+        #expect(!AccountConfig([:]).voiceEnabled)
+        #expect(AccountConfig(["voice": ["enabled": true]]).voiceEnabled)
+        let pro = Account(devices: [], state: ["plan": "pro", "pro_until": 1000])
+        let usage = VoiceUsage(["used_s": 60, "cap_s": 600, "resets": "2027-01-01"])
+        #expect(usage.used == 60 && usage.cap == 600 && usage.resets == "2027-01-01")
+        let ms = Account(devices: [], state: ["plan": "pro", "pro_until": 1_900_000_000_000])
+        #expect(!ms.hasProVoice(enabled: true, now: 1_900_000_000))
+        let status: JSONValue = ["local": ["ready": true]]
+        for computer in [false, true] {
+            let cloud = pro.hasProVoice(enabled: true, now: 999) && !computer
+            #expect(voiceRoute(status: status, cloud: cloud) == (computer ? .computer : .cloud))
+        }
+        #expect(!pro.hasProVoice(enabled: true, now: 1000))
+        #expect(!pro.hasProVoice(enabled: false, now: 999))
+        #expect(voiceRoute(status: status, cloud: legacy.hasProVoice(enabled: true, now: 0)) == .computer)
+    }
+}

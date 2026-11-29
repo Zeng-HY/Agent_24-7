@@ -156,6 +156,7 @@ public struct DemoTransport: RelayFileTransport {
             let (signedIn, devices) = world.state.withLock { ($0.signedIn, $0.devices) }
             guard signedIn else { return Self.json([:], status: 401) }
             return Self.json(["devices": .array(devices.map { ["id": .string($0.id), "label": .string($0.label), "connectable": .bool($0.connectable)] }),
+                              "voice": ["used_s": 600, "cap_s": 36000, "resets": "2027-01-01"],
                               "email": "fixture@example.invalid"])
         case (.post, "/account/select"):
             let id = body["id"].string()

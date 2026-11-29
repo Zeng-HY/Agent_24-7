@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import Speech
 import SwiftUI
@@ -47,10 +48,108 @@ nonisolated final class VoiceCapture: @unchecked Sendable {
         try engine.start()
     }
 
+    /// The encoder asks for PCM packets synchronously. All its buffers stay on this worker.
+    static func m4a(_ samples: [Int16]) throws -> Data {
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: voiceRate,
+                                       AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000]
+        guard !samples.isEmpty,
+              let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(voiceRate),
+                                      channels: 1, interleaved: false),
+              let aac = AVAudioFormat(settings: settings),
+              let encoder = AVAudioConverter(from: pcm, to: aac) else { throw URLError(.cannotCreateFile) }
+        encoder.bitRate = 32_000
+        let output = AVAudioCompressedBuffer(format: aac, packetCapacity: 16,
+                                             maximumPacketSize: max(1, encoder.maximumOutputPacketSize))
+        let memory = VoiceFileBytes()
+        var fileID: AudioFileID?
+        var description = aac.streamDescription.pointee
+        let context = Unmanaged.passUnretained(memory).toOpaque()
+        try memory.check(AudioFileInitializeWithCallbacks(context, { context, position, count, buffer, actual in
+            let store = Unmanaged<VoiceFileBytes>.fromOpaque(context).takeUnretainedValue()
+            let length = min(Int(count), max(0, store.data.count - Int(position)))
+            if length > 0 {
+                store.data.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self),
+                                     from: Int(position)..<(Int(position) + length))
+            }
+            actual.pointee = UInt32(length)
+            return noErr
+        }, { context, position, count, buffer, actual in
+            let store = Unmanaged<VoiceFileBytes>.fromOpaque(context).takeUnretainedValue()
+            let start = Int(position)
+            let end = start + Int(count)
+            if end > store.data.count { store.data.count = end }
+            let bytes = UnsafeRawBufferPointer(start: buffer, count: Int(count))
+            store.data.replaceSubrange(start..<end, with: bytes)
+            actual.pointee = count
+            return noErr
+        }, { context in
+            Int64(Unmanaged<VoiceFileBytes>.fromOpaque(context).takeUnretainedValue().data.count)
+        }, { context, size in
+            Unmanaged<VoiceFileBytes>.fromOpaque(context).takeUnretainedValue().data.count = Int(size)
+            return noErr
+        }, kAudioFileM4AType, &description, [], &fileID))
+        guard let file = fileID else { throw URLError(.cannotCreateFile) }
+        defer { if fileID != nil { AudioFileClose(file) } }
+        var offset = 0
+        var packet: Int64 = 0
+        while true {
+            var failure: NSError?
+            let status = encoder.convert(to: output, error: &failure) { requested, state in
+                let count = min(Int(requested), samples.count - offset)
+                guard count > 0 else { state.pointee = .endOfStream; return nil }
+                guard let input = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(count)),
+                      let channel = input.int16ChannelData else { state.pointee = .noDataNow; return nil }
+                input.frameLength = input.frameCapacity
+                samples.withUnsafeBufferPointer { source in
+                    channel[0].update(from: source.baseAddress!.advanced(by: offset), count: count)
+                }
+                offset += count
+                state.pointee = .haveData
+                return input
+            }
+            if let failure { throw failure }
+            var count = output.packetCount
+            if count > 0 {
+                let expected = count
+                try memory.check(AudioFileWritePackets(file, false, output.byteLength, output.packetDescriptions,
+                                                       packet, &count, output.data))
+                guard count == expected else { throw URLError(.cannotCreateFile) }
+                packet += Int64(count)
+            }
+            if status == .endOfStream { break }
+            guard status == .haveData, count > 0 else { throw URLError(.cannotCreateFile) }
+        }
+        if let cookie = encoder.magicCookie, !cookie.isEmpty {
+            try cookie.withUnsafeBytes { bytes in
+                try memory.check(AudioFileSetProperty(file, kAudioFilePropertyMagicCookieData,
+                                                      UInt32(bytes.count), bytes.baseAddress!))
+            }
+        }
+        let frames = packet * Int64(description.mFramesPerPacket)
+        let priming = Int32(encoder.primeInfo.leadingFrames)
+        var table = AudioFilePacketTableInfo(mNumberValidFrames: Int64(samples.count), mPrimingFrames: priming,
+                                             mRemainderFrames: Int32(max(0, frames - Int64(priming) - Int64(samples.count))))
+        try memory.check(AudioFileSetProperty(file, kAudioFilePropertyPacketTableInfo,
+                                              UInt32(MemoryLayout.size(ofValue: table)), &table))
+        let closed = AudioFileClose(file)
+        fileID = nil
+        try memory.check(closed)
+        return memory.data
+    }
+
     func stop() {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+/// AudioFile accesses its seekable memory synchronously, only inside one encoder task.
+nonisolated private final class VoiceFileBytes {
+    var data = Data()
+
+    func check(_ status: OSStatus) throws {
+        if status != noErr { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 }
 
@@ -92,6 +191,9 @@ final class VoiceInput {
     /// When the computer's voice was last asked about (a recording over a minute later asks again).
     @ObservationIgnored private var lastAsked: Date?
 
+    @ObservationIgnored private var proSession: Session?
+    @ObservationIgnored private var termCache: (scope: String, device: String, words: [String])?
+
     /// One recording: where its words go, and what was said.
     private final class Session {
         let model: AppModel
@@ -106,6 +208,24 @@ final class VoiceInput {
         let draft: String
         var all: [Int16] = []
         var queue: [Int16] = []
+        var segmenter = VoiceSegmenter()
+        var chunks: [Task<Data, Error>] = []
+        var socket: URLSessionWebSocketTask?
+        var connectionID = UUID()
+        var receiver: Task<Void, Never>?
+        var deadline: Task<Void, Never>?
+        var wake: AsyncStream<Void>.Continuation?
+        var parts: [Int: String] = [:]
+        var quotaReset = ""
+        var cloudError: String?
+        var finalWords: String?
+        var tidyWords: String?
+        var tidyFailed = false
+        var settled = false
+        var placed: VoicePlacement?
+        var applied = false
+        var renewed = false
+        let wantsTidy = VoiceSettings.tidy
         var sid: String?
         var local = true
         var stopping = false
@@ -143,6 +263,13 @@ final class VoiceInput {
         let next = await model.voiceRoute()
         guard model.device?.id == id else { return }
         route = next
+        if next == .cloud, let id {
+            let scope = model.scope
+            guard let reply = try? await model.deviceCall("voice/terms"),
+                  model.scope == scope, model.device?.id == id else { return }
+            let lines = reply["text"].string().split(whereSeparator: { $0.isNewline })
+            termCache = (scope, id, lines.prefix(60).map { String($0) })
+        }
     }
 
     /// Asks again without clearing what is known: the recording starting now keeps the old answer, the next one uses
@@ -173,7 +300,10 @@ final class VoiceInput {
 
     /// Starts listening for [model]'s open conversation; [start]…[end] is the cursor or selection, in characters.
     func begin(_ model: AppModel, start: Int, end: Int) {
-        guard !active, !busy, let chat = model.conversation.key, let route = route else { return }
+        guard !active, !busy, let chat = model.conversation.key, let known = route else { return }
+        let route = model.recordingRoute(known: known)
+        if let previous = proSession { closeCloud(previous); proSession = nil }
+        pillAction = nil
         let s = Session(model: model, chat: chat, start: start, end: end, route: route)
         session = s
         mode = .press
@@ -186,6 +316,10 @@ final class VoiceInput {
         // This recording goes with the answer known now; one over a minute old is asked again for the next.
         if let lastAsked, Date().timeIntervalSince(lastAsked) > 60 { refresh(model) }
         switch route {
+        case .cloud:
+            proSession = s
+            startPhone(s, notice: false)
+            if session === s { connectCloud(s) }
         case .phone:
             startPhone(s, notice: true)
         case .phoneThenComputer:
@@ -231,6 +365,10 @@ final class VoiceInput {
     private func feed(_ s: Session, _ samples: [Int16]) {
         guard session === s, !s.stopping else { return }
         s.all += samples
+        if s.route == .cloud, s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
+            let cuts = s.segmenter.feed(samples)
+            for cut in cuts { encode(s, cut) }
+        }
         if s.route == .computer { s.queue += samples }
         levels.append(voiceLevel(samples))
         if levels.count > 160 { levels.removeFirst(levels.count - 160) }
@@ -275,6 +413,10 @@ final class VoiceInput {
         busy = true
         s.capture.stop()
         s.capturing = false
+        if s.route == .cloud, s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
+            if let tail = s.segmenter.finish() { encode(s, tail) }
+            s.wake?.yield(())
+        }
         if s.route != .computer {
             if s.route == .phoneThenComputer, s.all.count >= voiceRate / 2 {
                 // The whole recording starts on its way at once, while the phone says its last words.
@@ -335,6 +477,16 @@ final class VoiceInput {
     private func drop(_ s: Session) {
         s.stopping = true
         s.dropped = true
+        if s.route == .cloud {
+            let socket = s.socket
+            s.socket = nil
+            closeCloud(s)
+            proSession = nil
+            Task {
+                try? await socket?.send(.string(#"{"type":"cancel"}"#))
+                socket?.cancel(with: .normalClosure, reason: nil)
+            }
+        }
         if s.capturing { s.capture.stop() }
         s.capturing = false
         s.sender?.cancel()
@@ -360,6 +512,226 @@ final class VoiceInput {
 
     private func query(_ s: Session) -> [(String, String?)] {
         [("tidy", VoiceSettings.tidy ? "1" : "0"), ("app", s.app), ("title", String(s.title.prefix(120))), ("folder", String(s.folder.prefix(120)))]
+    }
+
+    // MARK: Pro transcription
+
+    private func encode(_ s: Session, _ range: Range<Int>) {
+        let samples = Array(s.all[range])
+        s.chunks.append(Task.detached { try VoiceCapture.m4a(samples) })
+        s.wake?.yield(())
+    }
+
+    private func closeCloud(_ s: Session) {
+        s.connectionID = UUID()
+        s.deadline?.cancel()
+        s.receiver?.cancel()
+        s.sender?.cancel()
+        s.wake?.finish()
+        s.socket?.cancel(with: .goingAway, reason: nil)
+        s.socket = nil
+        s.sender = nil
+        s.wake = nil
+    }
+
+    private func connectCloud(_ s: Session, renew: Bool = false) {
+        closeCloud(s)
+        guard s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device else { return }
+        let id = s.connectionID
+        s.parts.removeAll()
+        s.cloudError = nil
+        s.receiver = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let pass = try await s.model.obtainVoicePass(force: renew)
+                guard s.connectionID == id, s.model.cloudVoiceAvailable else { throw CancellationError() }
+                var request = URLRequest(url: pass.url)
+                request.setValue("Bearer " + pass.token, forHTTPHeaderField: "Authorization")
+                let socket = URLSession.shared.webSocketTask(with: request)
+                s.socket = socket
+                socket.resume()
+                s.deadline = Task {
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                    if s.connectionID == id { self.failCloud(s, "offline") }
+                }
+                let sameDictionary = termCache?.scope == s.chat.scope && termCache?.device == s.chat.device
+                let words = sameDictionary ? (termCache?.words ?? []) : []
+                let start: JSONValue = ["type": "start", "format": "m4a", "app": .string(s.app),
+                                        "title": .string(s.title), "folder": .string(s.folder),
+                                        "existing": .string(String(s.draft.prefix(max(0, s.start)).suffix(400))),
+                                        "tidy": .bool(s.wantsTidy), "terms": .array(words.map { .string($0) })]
+                try await socket.send(.string(String(decoding: try start.encoded(), as: UTF8.self)))
+                while s.connectionID == id {
+                    let frame = try await socket.receive()
+                    guard s.connectionID == id else { return }
+                    guard case let .string(line) = frame,
+                          let message = CloudVoiceMessage(try JSONValue.parse(Data(line.utf8))) else { continue }
+                    switch message {
+                    case .ready:
+                        guard s.sender == nil else { continue }
+                        s.deadline?.cancel()
+                        self.upload(s, socket: socket, id: id)
+                    case let .segment(seq, text): s.parts[seq] = text
+                    case let .final(text, _, _):
+                        guard s.stopping, s.finalWords == nil else { continue }
+                        s.finalWords = text
+                        s.chunks.removeAll()
+                        s.all.removeAll()
+                        self.applyCloud(s)
+                        if !s.wantsTidy { self.closeCloud(s); return }
+                    case let .tidy(text, _):
+                        s.tidyWords = text
+                        self.applyCloud(s)
+                        self.closeCloud(s)
+                        return
+                    case .tidyFailed:
+                        s.tidyFailed = true
+                        self.applyCloud(s)
+                        self.closeCloud(s)
+                        return
+                    case let .error(code, _):
+                        self.failCloud(s, code)
+                        return
+                    }
+                }
+            } catch {
+                guard s.connectionID == id else { return }
+                let failure = error as? ServiceFailure
+                s.quotaReset = failure?.voiceResets ?? ""
+                let unauthorized = (s.socket?.response as? HTTPURLResponse)?.statusCode == 401
+                self.failCloud(s, unauthorized ? "pass_expired" : failure?.detail ?? "offline")
+            }
+        }
+    }
+
+    private func upload(_ s: Session, socket: URLSessionWebSocketTask, id: UUID) {
+        let (events, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        s.wake = wake
+        wake.yield(())
+        s.sender = Task {
+            var seq = 0
+            do {
+                for await _ in events {
+                    while seq < s.chunks.count {
+                        let bytes = try await s.chunks[seq].value
+                        guard s.connectionID == id else { return }
+                        let header: JSONValue = ["type": "segment", "seq": .number(Double(seq))]
+                        try await socket.send(.string(String(decoding: try header.encoded(), as: UTF8.self)))
+                        try await socket.send(.data(bytes))
+                        seq += 1
+                    }
+                    if s.stopping {
+                        try await socket.send(.string(#"{"type":"end"}"#))
+                        guard s.connectionID == id else { return }
+                        s.deadline = Task {
+                            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                            if s.connectionID == id { self.failCloud(s, "offline") }
+                        }
+                        return
+                    }
+                }
+            } catch {
+                if s.connectionID == id { failCloud(s, "offline") }
+            }
+        }
+    }
+
+    private func failCloud(_ s: Session, _ code: String) {
+        closeCloud(s)
+        if s.finalWords != nil {
+            s.tidyFailed = true
+        } else if (code == "not_pro" || code == "pass_expired") && !s.renewed {
+            s.renewed = true
+            connectCloud(s, renew: true)
+            return
+        } else {
+            s.cloudError = code
+            if code == "too_long" && !s.stopping { finish(); return }
+            if !s.settled { show(cloudNotice(s, code)) }
+        }
+        applyCloud(s)
+    }
+
+    private func cloudNotice(_ s: Session, _ code: String) -> String {
+        switch code {
+        case "quota":
+            let date = s.quotaReset.isEmpty ? (s.model.account?.voice.resets ?? "") : s.quotaReset
+            if !date.isEmpty {
+                let parser = DateFormatter()
+                parser.locale = Locale(identifier: "en_US_POSIX")
+                parser.dateFormat = "yyyy-MM-dd"
+                let day = parser.date(from: date)?.formatted(.dateTime.month().day()) ?? date
+                return LF("本月 Pro 语音时长用完了，%@ 重置", day)
+            }
+            return L("本月 Pro 语音时长用完了")
+        case "too_long": return L("单次录音最长 5 分钟")
+        case "provider", "bad_audio": return L("转写服务暂时出错")
+        default: return L("这次没连上 Pro 转写")
+        }
+    }
+
+    private func applyCloud(_ s: Session) {
+        guard proSession === s, s.settled else { return }
+        if let code = s.cloudError {
+            let notice = cloudNotice(s, code)
+            switch code {
+            case "provider", "bad_audio":
+                show(notice, action: "重试", error: true) { [weak self] in
+                    self?.connectCloud(s)
+                }
+            case "too_long":
+                let words = s.parts.sorted { $0.key < $1.key }.map { $0.value }.joined()
+                if !words.isEmpty { applyCloudWords(s, words) }
+                if pill?.action == nil { show(notice, hideAfter: .seconds(5)) }
+                s.all.removeAll()
+                s.chunks.removeAll()
+            default:
+                show(notice, hideAfter: .seconds(5))
+                s.chunks.removeAll()
+                Task {
+                    let fallback = await s.model.computerVoiceRoute()
+                    guard proSession === s, s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device,
+                          fallback != .phone, s.all.count >= voiceRate / 2 else {
+                        s.all.removeAll()
+                        return
+                    }
+                    s.transcript = transcribe(s)
+                    await s.transcript?.value
+                    if proSession === s {
+                        applyTranscript(s, placed: s.placed)
+                        if s.transcriptAnswer?.reply != nil { s.all.removeAll() }
+                    }
+                }
+            }
+            return
+        }
+        guard let final = s.finalWords else { return }
+        if !s.applied {
+            s.applied = true
+            pill = nil
+            if final.isEmpty && s.placed == nil { show("没听清", hideAfter: .seconds(4)) }
+            applyCloudWords(s, final)
+        }
+        if let tidy = s.tidyWords, !tidy.isEmpty, let placed = s.placed {
+            guard let swapped = s.model.conversation.swapVoice(s.chat, placed, with: tidy) else {
+                wordsChanged(s, text: tidy)
+                return
+            }
+            finishTranscript(s, placed: swapped, raw: final, undo: nil)
+        } else if s.tidyFailed, pill?.action == nil {
+            show("整理没成功，保留原话", error: true, hideAfter: .seconds(4))
+        }
+    }
+
+    private func applyCloudWords(_ s: Session, _ text: String) {
+        guard !text.isEmpty else { return }
+        let chat = s.model.conversation
+        if let placed = s.placed {
+            s.placed = chat.swapVoice(s.chat, placed, with: text)
+        } else if chat.draft == s.draft {
+            s.placed = chat.insertVoice(s.chat, text, start: s.start, end: s.end)
+        }
+        if s.placed == nil { wordsChanged(s, text: text) }
     }
 
     // MARK: The words in the draft
@@ -416,7 +788,9 @@ final class VoiceInput {
 
     /// The transcript is in the box: 整理 next when that is on, otherwise say it replaced the phone's words.
     private func finishTranscript(_ s: Session, placed: VoicePlacement, raw: String, undo: String?) {
-        if VoiceSettings.tidy {
+        if s.route == .cloud && s.cloudError == nil {
+            tidiedPill(s, VoicePlacement(at: placed.at, text: placed.text, raw: raw, draft: placed.draft))
+        } else if VoiceSettings.tidy {
             tidyIn(s, VoicePlacement(at: placed.at, text: placed.text, raw: raw, draft: placed.draft))
         } else if let undo {
             show("已换成电脑转写", action: "撤销", hideAfter: .seconds(5)) {
@@ -478,8 +852,8 @@ final class VoiceInput {
             return
         }
         if answer.off {
-            s.model.forgetVoiceRoute(s.route)
-            route = VoiceRoute.phone
+            s.model.forgetVoiceRoute(s.route == .cloud ? .phoneThenComputer : s.route)
+            if s.route != .cloud { route = VoiceRoute.phone }
             if placed == nil { show("没听清", hideAfter: .seconds(4)) }
             return
         }
@@ -651,6 +1025,12 @@ final class VoiceInput {
         let text = s.stretches.text
         s.recognition?.cancel()
         end()
+        if s.route == .cloud {
+            s.placed = text.isEmpty ? nil : place(s, text, raw: text, tidied: false, cloud: false)
+            s.settled = true
+            applyCloud(s)
+            return
+        }
         if s.route == .phoneThenComputer {
             // The phone's words go in at once; the computer's transcript replaces them when it comes.
             let placed: VoicePlacement? = text.isEmpty ? nil : place(s, text, raw: text, tidied: false, cloud: false)
@@ -796,6 +1176,7 @@ struct MicButton: View {
             }
         }
         .task(id: model.device?.id) { await voice.check(model) }
+        .onChange(of: model.cloudVoiceAvailable) { Task { await voice.check(model) } }
         .onChange(of: scenePhase) {
             if scenePhase == .background && voice.active { voice.finish() }
             // Back in the app, the computer's voice may have been turned on or off meanwhile.
@@ -861,7 +1242,8 @@ struct MicButton: View {
     /// Listening needs the microphone, and the phone's recogniser its own permission. The computer's own recogniser
     /// needs neither Speech; the iPhone-then-computer way goes on without Speech, only the computer then transcribes.
     private func start(tap: Bool) {
-        guard let route = voice.route else { return }
+        guard let known = voice.route else { return }
+        let route = model.recordingRoute(known: known)
         let phoneOnly = route == .phone
         let speech = route != .computer
         switch AVAudioApplication.shared.recordPermission {

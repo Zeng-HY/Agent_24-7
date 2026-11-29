@@ -69,6 +69,13 @@ struct VoiceSection: View {
 
     var body: some View {
         Section {
+            if model.proVoiceAvailable, let voice = model.account?.voice {
+                let left = max(0, voice.cap - voice.used)
+                Text(left >= 3600 ? LF("Pro 转写 · 本月还剩 %lld 小时", left / 3600)
+                                  : LF("Pro 转写 · 本月还剩 %lld 分钟", left / 60))
+                Toggle("用我的电脑转写", isOn: Binding(get: { model.useComputerVoice },
+                                                   set: { model.useComputerVoice = $0 }))
+            }
             Toggle(isOn: $tidy) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("录音后自动整理")
@@ -79,7 +86,11 @@ struct VoiceSection: View {
             }
             .disabled(route == VoiceRoute.phone)
             .onChange(of: tidy) { VoiceSettings.tidy = tidy }
-            .task(id: model.device?.id) { route = await model.voiceRoute() }
+            .task(id: model.device?.id) {
+                await model.refreshVoiceUsage()
+                route = await model.voiceRoute()
+            }
+            .onChange(of: model.cloudVoiceAvailable) { Task { route = await model.voiceRoute() } }
             NavigationLink("语音词典") { VoiceTermsView(model: model) }
                 .disabled(route == VoiceRoute.phone)
         } header: {
@@ -94,6 +105,7 @@ struct VoiceSection: View {
 
     /// What voice does on this computer (handoff iOS 语音 §2.5): the two ways the computer hears it, or the phone alone.
     private var footer: String {
+        if route == .cloud { return "说话时由 iPhone 即时出字，松手后换成 Pro 转写。" }
         if route == VoiceRoute.phone {
             return "这台电脑没开语音：麦克风会改用 iPhone 自带的识别，结果同样只放进输入框。"
         }

@@ -3,6 +3,7 @@ import Foundation
 /// How the phone's voice goes with the computer in use (handoff iOS 语音 §2.1): the computer hears it as you talk,
 /// the phone shows its own words while the computer transcribes the recording after, or the phone alone.
 public enum VoiceRoute: Equatable, Sendable {
+    case cloud
     case phone
     case computer
     case phoneThenComputer

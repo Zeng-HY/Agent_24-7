@@ -92,7 +92,23 @@ public final class AppModel {
     /// The source in use: where opening a conversation reads from.
     public internal(set) var app = "codex"
     public internal(set) var theme = "system"
-    public internal(set) var account: Account?
+    public internal(set) var account: Account? {
+        didSet {
+            if oldValue?.email != account?.email || account == nil { resetVoicePass() }
+            if oldValue != account && cloudVoiceAvailable { requestVoiceRenewal() }
+        }
+    }
+    public internal(set) var voiceEnabled = false
+    public var useComputerVoice = UserDefaults.standard.bool(forKey: "teleply.voice.useComputer") {
+        didSet {
+            UserDefaults.standard.set(useComputerVoice, forKey: "teleply.voice.useComputer")
+            if useComputerVoice { resetVoicePass() } else { requestVoiceRenewal() }
+        }
+    }
+    @ObservationIgnored var cachedVoicePass: VoicePass?
+    @ObservationIgnored var voicePassRequest: Task<VoicePass, Error>?
+    @ObservationIgnored var voiceRenewal: Task<Void, Never>?
+    @ObservationIgnored var passEpoch = 0
     public internal(set) var device: Computer?
     public internal(set) var serverVersion = ""
     /// 注册开没开 (GET /account/config; design 11-29): unknown until the relay answers once. A failed read changes
@@ -395,6 +411,8 @@ public final class AppModel {
 
     func useClient(_ next: RelayClient) {
         client = next
+        resetVoicePass()
+        voiceEnabled = false
         clientGeneration += 1
     }
 
@@ -524,6 +542,7 @@ public final class AppModel {
             return
         }
         guard current(g) else { return }
+        voiceEnabled = config.voiceEnabled
         serverVersion = config.version
         noteSignup(config)
         screen = .login
@@ -593,6 +612,11 @@ public final class AppModel {
     func signedIn(_ g: Int) async throws {
         let account = try await client.account()
         guard current(g) else { return }
+        if account.plan == "pro", !fixture {
+            let config = try? await client.accountConfig()
+            guard current(g) else { return }
+            voiceEnabled = config?.voiceEnabled ?? false
+        }
         forms.reset()
         // A computer id belongs to exactly one account: the same computer means the same account came back.
         let previousDevice = device, previousChat = chat
@@ -619,6 +643,7 @@ public final class AppModel {
             self.scope = scope
             screen = .devices
         }
+        requestVoiceRenewal()
         await persistSelection(scope: scope, device: sameOwner ? previousDevice?.id ?? "" : "",
                                chat: sameOwner ? previousChat?.id ?? "" : "", title: sameOwner ? previousChat?.title ?? "" : "")
     }
@@ -748,6 +773,7 @@ public final class AppModel {
     /// The app came to the front or went to the background (not a brief pull of Control Center).
     public func setForeground(_ active: Bool) {
         foreground = active
+        if active { requestVoiceRenewal(force: true) } else { voiceRenewal?.cancel() }
         if !active { Task { await conversation.flushDraft() } }
         // Back at the front on 登录: ask again if 注册 was never known or its answer is ten minutes old (design 11-29).
         if active, screen == .login { signupPageShown() }

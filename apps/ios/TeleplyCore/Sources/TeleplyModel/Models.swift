@@ -12,6 +12,9 @@ public struct Computer: Sendable, Equatable, Identifiable {
 }
 
 public struct Account: Sendable, Equatable {
+    public var plan = "free"
+    public var proUntil: Double = 0
+    public var voice = VoiceUsage(.null)
     public var devices: [Computer]
     public var email: String
 

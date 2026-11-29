@@ -112,6 +112,91 @@ extension AppModel {
     /// means the computer has its voice turned off; a network failure falls back to the iPhone's words and then the
     /// computer's transcript, which cannot lose them, and is asked again next time.
     public func voiceRoute(force: Bool = false) async -> VoiceRoute {
+        if cloudVoiceAvailable { return .cloud }
+        return await computerVoiceRoute(force: force)
+    }
+
+    /// Recheck expiry and the switch at touch-down, even if the view still shows yesterday's decision.
+    public func recordingRoute(known: VoiceRoute) -> VoiceRoute {
+        if cloudVoiceAvailable { return .cloud }
+        if known != .cloud { return known }
+        guard let id = device?.id else { return .phone }
+        return voiceRoutes[id]?.route ?? .phoneThenComputer
+    }
+
+    public var proVoiceAvailable: Bool {
+        account?.hasProVoice(enabled: voiceEnabled, now: Double(services.now()) / 1000) == true
+    }
+
+    public var cloudVoiceAvailable: Bool {
+        !fixture && !expired && !useComputerVoice && proVoiceAvailable
+    }
+
+    public func refreshVoiceUsage() async {
+        guard account != nil, voiceEnabled || fixture else { return }
+        let epoch = passEpoch
+        guard let latest = try? await client.account(), passEpoch == epoch else { return }
+        account = latest
+    }
+
+    func resetVoicePass() {
+        passEpoch += 1
+        voicePassRequest?.cancel()
+        voicePassRequest = nil
+        cachedVoicePass = nil
+        voiceRenewal?.cancel()
+        voiceRenewal = nil
+    }
+
+    func requestVoiceRenewal(force: Bool = false) {
+        guard foreground, cloudVoiceAvailable else { return }
+        let epoch = passEpoch
+        Task {
+            do {
+                _ = try await obtainVoicePass(force: force)
+            } catch {
+                guard passEpoch == epoch, foreground, cloudVoiceAvailable else { return }
+                voiceRenewal?.cancel()
+                voiceRenewal = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                    self?.requestVoiceRenewal(force: true)
+                }
+            }
+        }
+    }
+
+    public func obtainVoicePass(force: Bool = false) async throws -> VoicePass {
+        guard cloudVoiceAvailable else { throw CancellationError() }
+        let now = Double(services.now()) / 1000
+        if let request = voicePassRequest {
+            let epoch = passEpoch
+            let pass = try await request.value
+            guard epoch == passEpoch, cloudVoiceAvailable, pass.expiry > now else { throw CancellationError() }
+            return pass
+        }
+        if !force, let pass = cachedVoicePass, pass.fresh(now: now) { return pass }
+        if force { cachedVoicePass = nil }
+        let epoch = passEpoch
+        let request = Task { [client] in
+            try await client.voicePass(region: Locale.current.region?.identifier)
+        }
+        voicePassRequest = request
+        defer { if epoch == passEpoch { voicePassRequest = nil } }
+        let pass = try await request.value
+        guard epoch == passEpoch, cloudVoiceAvailable, pass.expiry > now else { throw CancellationError() }
+        cachedVoicePass = pass
+        voiceRenewal?.cancel()
+        if foreground {
+            let delay = min(900, max(10, pass.expiry - now - 179))
+            voiceRenewal = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                self?.requestVoiceRenewal(force: true)
+            }
+        }
+        return pass
+    }
+
+    public func computerVoiceRoute(force: Bool = false) async -> VoiceRoute {
         guard let id = device?.id else { return .phone }
         if !force, let known = voiceRoutes[id], services.now() - known.asked < 60_000 { return known.route }
         do {
