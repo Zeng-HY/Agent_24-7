@@ -1,6 +1,6 @@
 # App Store 上架资料（遥应 iPhone 版）
 
-记于 2026-10-31。这里是要填进 App Store Connect 的文字和选项，照着复制即可。首发地区：中国大陆以外（用户 10-31 定：先上外区，国区等 APP 备案）。
+记于 2026-10-31，11-29 为 1.0 更新（支持的助手加上 Antigravity、iPad、截图尺寸）。这里是要填进 App Store Connect 的文字和选项，照着复制即可。首发地区：中国大陆以外（用户 10-31 定：先上外区，国区等 APP 备案）。
 
 ## 网址
 
@@ -8,7 +8,7 @@
 - 营销网址：`https://pocketagentdesk.com`
 - 隐私政策网址：`https://pocketagentdesk.com/privacy`
 
-这三个网址在服务器换完域名（`docs/handoff-domain.md`）以后才打得开，要在提交审核前打开确认一遍。
+这三个网址 11-29 都打得开（HTTP 200），提交审核前再打开确认一遍。
 
 ## 名称、副标题、类别
 
@@ -30,9 +30,10 @@
 · 随手回复：文字、照片、语音都能发，直接进到电脑上的那段对话里。
 · 回答提问：助手要你选择或批准时，在手机上直接点。
 · 查看文件：打开电脑上的文档、表格和网页预览。
+· iPhone 和 iPad 都能用：iPad 上对话列表和对话左右两栏，列表可以收起来。
 · 只连你自己的电脑：对话内容在手机和电脑之间转发，服务器不保存。
 
-使用前要在 Windows 电脑上安装遥应电脑端（在 pocketagentdesk.com 下载），用同一个账号绑定。支持电脑上的 Claude Code、Codex 和 DeepSeek。
+使用前要在 Windows 电脑上安装遥应电脑端（在 pocketagentdesk.com 下载），用同一个账号绑定。支持电脑上的 Claude Code、Codex、DeepSeek 和 Antigravity。
 ```
 
 English:
@@ -44,9 +45,10 @@ Teleply puts the conversations of the AI coding assistants on your computer onto
 • Reply on the go: text, photos and voice go straight into the conversation on your computer.
 • Answer questions: when an assistant asks you to choose or approve, tap the answer on your phone.
 • Open files: documents, spreadsheets and web previews from your computer.
+• iPhone and iPad: on iPad the conversation list and the conversation sit side by side, and the list can be folded away.
 • Only your own computer: conversations travel between your phone and your computer; our server does not keep them.
 
-Teleply needs the Teleply computer app on a Windows PC (download at pocketagentdesk.com), bound to the same account. Works with Claude Code, Codex and DeepSeek on your computer.
+Teleply needs the Teleply computer app on a Windows PC (download at pocketagentdesk.com), bound to the same account. Works with Claude Code, Codex, DeepSeek and Antigravity on your computer.
 ```
 
 以后加上中国大陆时，国区的描述和截图里去掉 Claude、Codex 这些名字。
@@ -82,7 +84,7 @@ Teleply needs the Teleply computer app on a Windows PC (download at pocketagentd
 - 备注（英文，原样复制）：
 
 ```
-Teleply is a companion app for the Teleply computer app on Windows. It shows and answers the conversations of AI coding assistants (Claude Code, Codex, DeepSeek) running on the user's own PC. Without a bound PC, the account shows an empty "My Computers" list.
+Teleply is a companion app for the Teleply computer app on Windows. It shows and answers the conversations of AI coding assistants (Claude Code, Codex, DeepSeek, Antigravity) running on the user's own PC. It is not a remote desktop: it never mirrors or controls the PC's screen. Without a bound PC, the account shows an empty "My Computers" list.
 
 To see every feature without a PC, use the built-in sample: on the sign-in screen tap the gear at the top right → Developer Options → Open Local Sample. It runs on fixed sample data and does not connect to any server. The attached video shows the app with a real PC.
 
@@ -100,7 +102,11 @@ The app uses only standard HTTPS encryption (ITSAppUsesNonExemptEncryption = NO)
 
 ## 截图
 
-要一组 6.9 英寸 iPhone 的截图（1320 × 2868 或 1290 × 2796），3 到 10 张。iPhone 版改好后，自动截图会改用 iPhone 17 Pro Max 拍。建议顺序：我的电脑、对话列表、对话里回答提问、灵动岛、查看文件。
+App 支持 iPad，所以要两组，每组 3 到 10 张，简体中文和英文各一套：
+- 6.9 英寸 iPhone：1320 × 2868（iPhone 17 Pro Max 拍）；
+- 13 英寸 iPad：2064 × 2752（iPad Pro 13 英寸拍）。
+
+图由界面测试 `testStoreShotsChinese` / `testStoreShotsEnglish`（`-TeleplyStoreShots`，用官网那套编出来的示例，只出现 DeepSeek 这个名字，不显示「本地示例」提示）在 Codemagic 上拍。顺序：我的电脑、对话列表、回答提问、批准、运行中的对话；iPad 多一张左右两栏。灵动岛在模拟器里拍不出真实效果，不放。
 
 ## 提交前核对
 
