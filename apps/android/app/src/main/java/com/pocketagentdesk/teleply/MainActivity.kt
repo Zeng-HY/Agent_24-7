@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
 fun useTwoPane(width:Float,height:Float,fontScale:Float)=width>=840f*fontScale.coerceIn(1f,1.6f) && height>=480f
 
 class NativeApplication : android.app.Application() {
-    override fun onCreate() { super.onCreate(); Diagnostics.load(this); prewarmGlass() }
+    override fun onCreate() { super.onCreate(); CrashRecord.install(this); Diagnostics.load(this); prewarmGlass() }
     val database by lazy { Room.databaseBuilder(this,ReadingDatabase::class.java,"reading.db").addMigrations(CHAT_MIGRATION,INTERACTION_MIGRATION).build() }
     val store by lazy { NativeReaderStore(SettingsStore(this),database.positions()) }
     val vault by lazy { SecureCookieVault(this) }
@@ -53,6 +53,8 @@ data class PushOpen(val device:String,val app:String,val chat:String)
 class MainActivity : ComponentActivity() {
     private var watchToken by mutableStateOf<String?>(null)
     private var pushOpen by mutableStateOf<PushOpen?>(null)
+    override fun onStart() { super.onStart(); CrashRecord.note("回到前台") }
+    override fun onStop() { CrashRecord.note("进入后台"); super.onStop() }
     private fun readPush(intent:android.content.Intent?) {
         val device=intent?.getStringExtra(PushExtraDevice).orEmpty()
         val app=intent?.getStringExtra(PushExtraApp).orEmpty()
@@ -101,8 +103,29 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars=!dark
                 }
             }
-            TeleplyTheme(state.theme,state.dynamic) { ReaderApp(state,vm) }
+            TeleplyTheme(state.theme,state.dynamic) { ReaderApp(state,vm); StartupCrashDialog() }
         }
+    }
+}
+
+private fun copyCrash(context: android.content.Context, report: ExitReport) {
+    context.getSystemService(android.content.ClipboardManager::class.java)
+        .setPrimaryClip(android.content.ClipData.newPlainText("退出记录", report.body))
+    android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+}
+
+@Composable private fun StartupCrashDialog() {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<ExitReport?>(null) }
+    LaunchedEffect(Unit) {
+        pending = withContext(Dispatchers.IO) { runCatching { CrashRecord.pending() }.getOrNull() }
+    }
+    pending?.let { report ->
+        val dismiss = { CrashRecord.markSeen(report); pending = null }
+        AlertDialog(onDismissRequest = dismiss, title = { Text("遥应上次意外退出了") },
+            text = { Text("可以把退出记录复制下来发给开发者，帮我们找原因。记录里没有你的对话内容。") },
+            confirmButton = { TextButton(onClick = { copyCrash(context, report); dismiss() }) { Text("复制记录") } },
+            dismissButton = { TextButton(onClick = dismiss) { Text("不用了") } })
     }
 }
 
@@ -147,6 +170,10 @@ class MainActivity : ComponentActivity() {
     val owner=LocalLifecycleOwner.current
     val fontScale=LocalDensity.current.fontScale
     DisposableEffect(s.scope,s.origin) { onDispose { clearMarkdownCache() } }
+    LaunchedEffect(s.screen, s.app, s.chat?.id) {
+        if (s.screen == Screen.Reading && s.chat != null && isValidAgentId(s.app))
+            CrashRecord.note("打开对话 ${s.app}")
+    }
     DisposableEffect(owner,s.screen,s.scope,s.app,s.device?.id,s.chat?.id,s.expired,s.fixture) {
         fun syncLifecycle() {
             val active=owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -301,6 +328,8 @@ const val PrivacyPolicyUrl = "https://pocketagentdesk.com/privacy"
     val context=LocalContext.current
     var archived by remember { mutableStateOf(false) }
     var usage by remember { mutableStateOf(false) }
+    val lastExit by CrashRecord.latest.collectAsStateWithLifecycle()
+    var showExit by remember { mutableStateOf(false) }
     var licences by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     PageFrame("设置",null,vm::back) {
@@ -330,9 +359,18 @@ const val PrivacyPolicyUrl = "https://pocketagentdesk.com/privacy"
             // In the phone's browser, as 登录's 忘记密码？ and 创建账号.
             CardRow("隐私政策",{ openInBrowser(context,PrivacyPolicyUrl) },chevron=true)
             CardDivider()
+            CardRow("上次意外退出的记录", { showExit = true }, detail = lastExit?.summary ?: "没有记录",
+                chevron = lastExit != null, enabled = lastExit != null)
+            CardDivider()
             CardRow("开源组件",{ licences=true },chevron=true)
         }
         CardSection { CardRow("开发者选项",vm::developer,chevron=true) }
+    }
+    if (showExit) lastExit?.let { report ->
+        AlertDialog(onDismissRequest = { showExit = false }, title = { Text("上次意外退出的记录") },
+            text = { Text(report.body, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = { copyCrash(context, report) }) { Text("复制记录") } },
+            dismissButton = { TextButton(onClick = { showExit = false }) { Text("关闭") } })
     }
     if(archived) ArchivedSheet(vm) { archived=false }
     if(usage) UsageSheet(vm) { usage=false }
@@ -368,6 +406,11 @@ const val PrivacyPolicyUrl = "https://pocketagentdesk.com/privacy"
         }
         SectionLabel("诊断测速")
         DiagnosticsSettings(vm,s)
+        if (BuildConfig.DEBUG) CardSection {
+            CardRow("模拟一次闪退（测试用）", {
+                android.os.Handler(android.os.Looper.getMainLooper()).post { throw IllegalStateException("测试闪退") }
+            })
+        }
         SectionLabel("这个版本")
         CardSection {
             CardRow("版本",null,value=BuildConfig.VERSION_NAME)

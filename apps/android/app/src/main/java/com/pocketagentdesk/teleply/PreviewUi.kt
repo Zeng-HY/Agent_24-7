@@ -110,6 +110,7 @@ fun HtmlPreview(source: String, file: JSONObject, vm: ReaderViewModel, modifier:
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                 webViewClient = object : WebViewClient() {
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        CrashRecord.note("HtmlPreview 渲染进程退出 didCrash=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}")
                         gone = true
                         runCatching { view.stopLoading() }
                         webView[0] = null
@@ -198,6 +199,7 @@ fun OfficePreview(file: JSONObject, bytes: ByteArray?, path: String?, failed: ()
             WebViewGonePage(file.string("name"), "手机内存不足，这一页的网页视图已停止。文件本身没有问题。", modifier)
         } else AndroidView(
             factory = { context ->
+                CrashRecord.note("OfficePreview 开始绘制")
                 WebView(context).apply {
                     webView[0] = this
                     settings.apply {
@@ -214,10 +216,11 @@ fun OfficePreview(file: JSONObject, bytes: ByteArray?, path: String?, failed: ()
                         loadWithOverviewMode = page == "word"
                     }
                     webChromeClient = object : WebChromeClient() {
-                        override fun onReceivedTitle(view: WebView, title: String?) { if (title == "teleply:failed") onFailed() }
+                        override fun onReceivedTitle(view: WebView, title: String?) { if (title == "teleply:failed") { CrashRecord.note("OfficePreview teleply:failed"); onFailed() } }
                     }
                     webViewClient = object : WebViewClient() {
                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            CrashRecord.note("OfficePreview 渲染进程退出 didCrash=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}")
                             gone = true
                             runCatching { view.stopLoading() }
                             webView[0] = null

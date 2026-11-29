@@ -74,6 +74,7 @@ fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: M
                     }
                     webViewClient = object : WebViewClient() {
                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            CrashRecord.note("CodeViewer 渲染进程退出 didCrash=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}")
                             gone = true
                             runCatching { view.stopLoading() }
                             webView[0] = null

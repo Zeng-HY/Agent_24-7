@@ -820,7 +820,13 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 if(phone) put("preview","phone") else if(pdf) put("preview","pdf")
                 if(version.isNotBlank()) put("v",version)
             }
+            fun recordRoute(route: String) {
+                if (g != generation) return
+                val extension = fileExtension(name).takeIf { it.matches(Regex("[a-z0-9]{1,12}")) } ?: "未知"
+                CrashRecord.note("文件 .$extension ${size / 1024} KB $route")
+            }
             if(pdf && !phone) {
+                recordRoute("pdf")
                 // The page and its buttons at once; the PDF when Office on the computer has made it (5-30 s the first time).
                 if(g==generation) update(k) { it.copy(data=data.toString(),busy=false,converting=true) }
                 convert(k,service,FileRef(id=file.getString("id"),name=name,version=version,size=size,modified=meta.optLong("modified")),g)
@@ -828,12 +834,14 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
             }
             // A zip lists what is inside (§5.7); audio and video stream from the file route themselves (§6.2).
             if(data.string("view")=="archive" && zipFile(name)) {
+                recordRoute("下载")
                 val zipped=zipListing(FileRef(id=file.getString("id"),name=name,version=version,size=size))
                 val why=if(zipped!=null) { data.put("zip",zipped.toString());"" } else "这个压缩包读不了，可以保存后用其他应用打开。"
                 if(g==generation) update(k) { it.copy(data=data.toString(),busy=false,previewNote=why) }
                 return@launchSafe
             }
             if(data.string("view") in setOf("audio","video")) {
+                recordRoute("下载")
                 if(g==generation) update(k) { it.copy(data=data.toString(),busy=false) }
                 return@launchSafe
             }
@@ -899,6 +907,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 else if(stored!=null || bytes!=null) officeTooLarge(page,total,if(stored!=null) zipEntrySizes(stored) else zipEntrySizes(bytes!!))?.let { unshown=it }
                 if(unshown.isNotBlank() && pdf) {
                     // Not fetched at all when the file itself is past the limit; the computer's PDF is shown instead.
+                    recordRoute("pdf")
                     data.put("preview","pdf")
                     if(g==generation) update(k) { it.copy(data=data.toString(),busy=false,converting=true,preview=null,previewFile=null,previewNote="",transfer=note) }
                     convert(k,service,FileRef(id=file.getString("id"),name=name,version=version,size=size,modified=meta.optLong("modified")),g)
@@ -911,6 +920,12 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                     if(file.optBoolean("linked")) siblingPdf(k,service,name)?.let { data.put("pdf_file",it) }
                 }
             }
+            recordRoute(when {
+                data.string("preview") in setOf("phone", "pdf", "failed") -> data.string("preview")
+                kind == "image" -> "图片"
+                kind == "text" || kind == "pdf" -> kind
+                else -> "下载"
+            })
             if(g==generation) update(k) { it.copy(data=data.toString(),result=text,preview=bytes,previewFile=keptFile,busy=false,transfer=note,previewNote=unshown) }
         } catch(e:CancellationException) { throw e } catch(e:Exception) { if(g==generation) update(k) { it.copy(error=e.message,busy=false,converting=false) } } }
     }
