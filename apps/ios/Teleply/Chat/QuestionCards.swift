@@ -112,10 +112,10 @@ struct CardStatus: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Text(LK(text))
             .noteFont()
             .foregroundStyle(Palette.accent)
-            .task(id: text) { AccessibilityNotification.Announcement(text).post() }
+            .task(id: text) { AccessibilityNotification.Announcement(L(text)).post() }
     }
 }
 
@@ -211,7 +211,7 @@ private struct CodexQuestionCard: View {
         let questions = card["questions"].array
         if card["status"].string() != "pending" && !editing {
             HStack(spacing: 4) {
-                Text("已答 · " + (questions.first?["question"].string() ?? ""))
+                Text(LF("已答 · %@", questions.first?["question"].string() ?? ""))
                     .processFont()
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
@@ -241,7 +241,7 @@ private struct CodexQuestionCard: View {
                     CardStatus(text: "答案已提交，等 Codex 接着做")
                 }
                 if let error = workspace.error {
-                    Text(error)
+                    Text(LK(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -290,7 +290,7 @@ private struct ChoiceQuestion: View {
             .lineLimit(1...4)
             .fieldBox(multiline: true)
             .disabled(!enabled)
-            .accessibilityLabel(Text("自由回答：" + question["question"].string()))
+            .accessibilityLabel(Text(LF("自由回答：%@", question["question"].string())))
     }
 
     private func update(_ id: String, _ values: [String]) {
@@ -319,7 +319,7 @@ private struct CodexApprovalCard: View {
         let cwd = card["cwd"].string()
         let sent = pendingAction(workspace.saved, "codex/answer")
         QuestionCard {
-            CardTitle(text: file ? "Codex 想改文件" : "Codex 想运行命令", tag: file ? "文件" : "终端")
+            CardTitle(text: file ? "Codex 想改文件" : "Codex 想运行命令", tag: file ? L("文件") : L("终端"))
             if !answerable {
                 Text(card["question"].string())
                     .scaledFont(15, relativeTo: .callout, lineHeight: 1.6)
@@ -340,7 +340,7 @@ private struct CodexApprovalCard: View {
                     CodePanel(label: "要改的文件", code: files.joined(separator: "\n"), copyLabel: "复制文件路径")
                 }
                 if !cwd.isEmpty {
-                    Text("工作文件夹：" + cwd)
+                    Text(LF("工作文件夹：%@", cwd))
                         .captionFont()
                         .foregroundStyle(Palette.muted)
                 }
@@ -348,7 +348,7 @@ private struct CodexApprovalCard: View {
                     CardStatus(text: "已交给 Codex")
                 }
                 if let error = workspace.error {
-                    Text(error)
+                    Text(LK(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -389,9 +389,12 @@ private struct ClaudePromptCard: View {
         let workspace = model.workspace
         let title = prompt["title"].string()
         let progress = prompt["progress"].string()
+        let heading = title.isEmpty
+            ? (progress.isEmpty ? L("Claude 想问你") : LF("Claude 想问你（%@）", progress))
+            : (progress.isEmpty ? title : LF("%@（%@）", title, progress))
         let tapping = workspace.busy && pendingAction(workspace.saved, "claude/choose") != nil
         QuestionCard {
-            CardTitle(text: (title.isEmpty ? "Claude 想问你" : title) + (progress.isEmpty ? "" : "（\(progress)）"))
+            CardTitle(text: heading)
             ForEach(Array(prompt["choices"].array.enumerated()), id: \.offset) { _, choice in
                 let token = choice["token"].string()
                 OptionCard(title: claudeChoiceLabel(choice), detail: choice["description"].string(), selected: choice["pressed"].bool(),
@@ -557,7 +560,7 @@ private struct DeepSeekQuestion: View {
             .lineLimit(1...4)
             .fieldBox(multiline: true)
             .disabled(!enabled)
-            .accessibilityLabel(Text("补充回答：" + question["question"].string()))
+            .accessibilityLabel(Text(LF("补充回答：%@", question["question"].string())))
     }
 }
 

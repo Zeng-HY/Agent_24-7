@@ -295,7 +295,7 @@ private struct ProcessHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(Text(open ? "已展开" : "已收起"))
+        .accessibilityValue(Text(LK(open ? "已展开" : "已收起")))
     }
 }
 
@@ -327,7 +327,7 @@ private struct ProcessStep: View {
                     Button {
                         diff(ref)
                     } label: {
-                        Text("本轮差异：" + change["path"].string())
+                        Text(LF("本轮差异：%@", change["path"].string()))
                             .processFont()
                             .foregroundStyle(ref.isEmpty ? Palette.muted : Palette.accent)
                             .multilineTextAlignment(.leading)
@@ -403,7 +403,7 @@ struct UserBubble: View {
                 // A long message the page cut short: 展开全文 inside the bubble (web .bub.user .message-actions).
                 if message.truncated {
                     Button { actions.expand(message) } label: {
-                        Text(expandLabel(message))
+                        Text(message.length > 0 ? LF("展开全文（%lld 字）", message.length) : L("展开全文"))
                             .captionFont()
                             .foregroundStyle(Palette.onBubble)
                             .padding(.horizontal, 10)
@@ -489,7 +489,7 @@ private struct SentPictureTile: View {
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("查看 " + picture.name))
+        .accessibilityLabel(Text(LF("查看 %@", picture.name)))
         // Drawn small from the computer's copy, away from the screen.
         .task(id: picture.id) {
             guard image == nil, let small = await load(picture, false) else { return }
@@ -557,7 +557,7 @@ private struct AnswerBlock: View {
                     .buttonStyle(PillStyle(kind: .text))
             }
             if message.truncated {
-                Button(expandLabel(message)) { actions.expand(message) }
+                Button(message.length > 0 ? LF("展开全文（%lld 字）", message.length) : L("展开全文")) { actions.expand(message) }
                     .buttonStyle(PillStyle(kind: .text))
                     .disabled(actions.busy)
             }

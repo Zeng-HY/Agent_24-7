@@ -36,7 +36,7 @@ struct PictureViewerPage: View {
                     topBar(files)
                     Spacer(minLength: 0)
                     if let note {
-                        Text(note)
+                        Text(LK(note))
                             .noteFont()
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -55,7 +55,7 @@ struct PictureViewerPage: View {
         }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             if let sharing {
-                ShareSheet(items: [sharing]) { done in note = done ? "已分享" : nil }
+                ShareSheet(items: [sharing]) { done in note = done ? L("已分享") : nil }
                     .presentationDetents([.medium, .large])
             }
         }
@@ -108,7 +108,7 @@ struct PictureViewerPage: View {
             do {
                 then(try await model.workspace.copyForViewer(file))
             } catch is CancellationError {
-                note = "已取消"
+                note = L("已取消")
             } catch {
                 note = describe(error)
             }
@@ -316,7 +316,7 @@ private final class PicturePageView: UIView, UIScrollViewDelegate {
         imageView.contentMode = .scaleAspectFit
         imageView.clipsToBounds = true
         scroll.addSubview(imageView)
-        let shownName = file.name.isEmpty ? "图片" : file.name
+        let shownName = file.name.isEmpty ? L("图片") : file.name
         label.text = shownName
         label.textColor = .white.withAlphaComponent(0.7)
         label.font = .preferredFont(forTextStyle: .body)
@@ -334,7 +334,7 @@ private final class PicturePageView: UIView, UIScrollViewDelegate {
         doubleTap.numberOfTapsRequired = 2
         scroll.addGestureRecognizer(doubleTap)
         isAccessibilityElement = true
-        accessibilityLabel = "查看 " + shownName
+        accessibilityLabel = LF("查看 %@", shownName)
         load()
     }
 
@@ -395,7 +395,7 @@ private final class PicturePageView: UIView, UIScrollViewDelegate {
 
     private func fail() {
         label.isHidden = false
-        label.text = "没能打开这张图"
+        label.text = L("没能打开这张图")
     }
 
     func resetZoom() { scroll.setZoomScale(1, animated: false); onZoomChange?(false) }

@@ -70,4 +70,56 @@
 
 ## 5 结果
 
-（待填：补了多少条、改了哪些显示方式、例外清单、`check-strings.py` 在本机的输出、最担心编不过的地方。）
+**结论**：第 2 节的字面量补完了；`check-strings.py` 在本机跑过，0 条漏；这台电脑没有 Swift，**没编译、没跑测试、没跑截图**，等 Codemagic。
+
+**补了多少条**
+
+- 第一次跑脚本：107 条（92 条纯字面量 + 15 条带插值）。
+- `Teleply/Resources/Localizable.xcstrings`：849 → 1000 条，新增 151 条。
+- `TeleplyIslandWidget/Localizable.xcstrings`：6 → 7 条，新增 1 条（`遥应 · %@`）。
+- 新增条目都带 `en`；单复数敏感的两处（`可用重置`、`需要你批准 · %lld 步`）改成不分单复数的写法或加了复数变体。
+
+**改了哪些显示方式**
+
+- 收 String 的控件改成内部查目录：`CardStatus`、`CardNote`、`CheckRow`、`ChoiceRowLabel`、`CodePanel` 的 `copyLabel`、附件 Tile 的 status、文件页的 `fileNote`/`transfer`、各处 `Text(error)`/`Text(note)`。`AccountTextButton` 和 `NoteBar` 原本就查目录，没动。
+- 三元表达式不再落到 String 的 verbatim 重载：`Text`/`Button`/`accessibility*` 里 `cond ? "…" : "…"` 改用 `LK(...)` 或 `L(...)`，例如展开/收起、运行中/已完成、隐藏/显示、附件搜索提示、保存/分享菜单。
+- 拼接句整句化：在 `Localized.swift` 新增 `LF(_:_:)`，把 `" · 已更新"`、`"打开 " + 名字`、`"读不到 " + 原因`、`"第 N 行：" + 内容`、`"删除（N）"`、`"归档于 " + 时间` 等改成一条带 `%@`/`%lld` 的整句。
+- 带插值的状态/辅助句在显示处用 `LF` 重建：发送等待、结束命令确认、本轮差异、展开全文、表格截断、上下文用量、检查清单进度。
+- `TeleplyState` 里 7 句带数字/名字的句子（新建对话读项目失败、图片数量/大小、下载进度、Claude 设置、卡片已点）用 `String(format: NSLocalizedString(…, bundle: .main))` 拼；显式指向 App 目录。测试在包里跑时主 bundle 取不到目录，仍返回中文，旧断言不变。
+- `Text(verbatim:)` 改成会查目录的 `Text(...)`：上下文环的无障碍标签和大内容视图；发送等待、结束命令确认不再用 `verbatim`。
+- 灵动岛：`遥应 · <电脑>` 用扩展自己的目录查 `遥应 · %@`；其余岛词仍走 `IslandWords` 现有的中英切换。
+- 另外新增 `checkResultSentence`，把「已核对：」加回执标签（回执标签已由 `Hints` 译成英文）拼成整句再查一次。
+
+**例外清单**（`apps/ios/scripts/strings-allowlist.txt`，5 条）
+
+- `内置命令`：`SuggestionRow` 只拿它比对电脑返回的 `scope`，不显示。
+- `已核对：`：核对行的前缀，只在代码里拼；整句由 `checkResultSentence` 查目录。
+- `按窄窗口显示`、`窗口`、`把界面按手机宽度显示，检查窄窗口的列表和推出的对话。只在这个调试版里有。`：`#if DEBUG` 的 iPad 调试项，不上架。
+
+**脚本最后一次输出**
+
+```
+check-strings: 902 Chinese string literal(s), all covered (5 allowlisted).
+```
+
+**怎么核对的**
+
+- 本机没有 Swift：没编译、没跑测试、没跑模拟器或 Codemagic。
+- 改了 35 个 Swift 文件，全部过了括号/字符串配平脚本（放在工作区子文件夹，不进仓库）：0 处不闭合。
+- 两个 `.xcstrings` 先用 `json.load` 读入，确认 `json.dumps(indent=2, ensure_ascii=False) + "\n"` 与原文件逐字节相同后才写；新条目都加在末尾。目录的 diff 只有新增，0 行删除。
+- 新代码里没有原始字符串，没有新依赖；没改版本号、README、`project.yml`。
+
+**没做什么 / 知道的缺口**
+
+- 没推送、没合并、没跑 Codemagic/TestFlight、没上真机。
+- 没改 `TeleplyModel`（不在第 3 节可改范围）。那里有几类句子是辅助函数拼好的：用量页的日期/重置行（`resetLine`/`resetExpiryLine`/`sourceLine`）、新建对话的进度和顶部条（`newJobProgress`/`newJobDock`/`newJobState`）、会话状态页脚（`footer`）。界面只能整句查目录，带日期/数量的那些仍是中文；要补齐得改 `TeleplyModel`，等指示。
+- 调试页（`#if DEBUG`）和诊断记录正文按第 2 节第 3 条没翻。
+
+**最担心编不过的几处**
+
+1. `LF` 的 `CVarArg...` 配 `String(format:)`：`%lld` 收到 `Int`/`Int64`、`%@` 收到 `String` 的地方很多（`ArchivedView` 的删除、`GenericCards` 的展开行数、`ChatRows` 的子对话数、`UsageView` 的重置次数），本机不能编译核对。
+2. `Text(LK(...))` / `Button(LK(...))` 的重载：`LK` 返回 `LocalizedStringKey`；三元里同时出现 `L(...)`（String）和 `LK(...)` 的地方都按分支写开了，但 `Button` 的 `StringProtocol` 与 `LocalizedStringKey` 两个初始化器只能等编译器确认。
+3. `NotifyVoiceSettings` 里 `LabeledContent { … } label: { … }` 的双闭包初始化器。
+4. `TeleplyState` 里 `NSLocalizedString(…, bundle: .main)` 与 `String(format:)` 在 Swift 6 MainActor 默认隔离的包里能否直接编译；`swift test` 时主 bundle 不是 App，仍返回中文。
+5. `RuntimePanel.contextAccessibility` 的 `Int?` map/coalesce，和 `ChatRows.detailBody` 用 `hasPrefix(" · ")` 去掉前缀的假设（英文译文也保留了这个前缀）。
+6. 灵动岛扩展里 `NSLocalizedString(…, bundle: .main)` 取的是扩展自己的目录；如果 Xcode 把扩展的 `.xcstrings` 编到别处，英文会回退中文，只能等 Codemagic 看。

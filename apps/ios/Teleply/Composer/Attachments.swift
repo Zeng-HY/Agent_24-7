@@ -232,9 +232,11 @@ struct AttachmentTiles: View {
                         let status = row["status"].string()
                         let failed = status != "ready" && status != "uploading" && status != "checking"
                         let preview = row["preview"].string().isEmpty ? nil : WorkspaceModel.photoFolder.appendingPathComponent(row["preview"].string())
+                        let statusText: String? = status == "ready" ? nil
+                            : failed ? (row["error"].string().isEmpty ? L("上传失败") : row["error"].string()) : L("上传中")
                         Tile(symbol: row["image"].bool() ? "photo" : "doc", name: row["name"].string(),
-                             status: status == "ready" ? nil : failed ? (row["error"].string().isEmpty ? "上传失败" : row["error"].string()) : "上传中",
-                             failed: failed, removeLabel: "移除附件 " + row["name"].string(),
+                             status: statusText,
+                             failed: failed, removeLabel: LF("移除附件 %@", row["name"].string()),
                              markName: row["image"].bool() ? nil : row["name"].string(),
                              preview: preview, look: { looking = $0 }) {
                             workspace.removeUpload(row["local"].string())
@@ -244,7 +246,7 @@ struct AttachmentTiles: View {
                         let kind = reference["kind"].string()
                         let name = reference["name"].string().isEmpty ? reference["title"].string() : reference["name"].string()
                         let symbol = kind == "skill" ? "wand.and.stars" : kind == "chat" ? "bubble.left" : kind == "folder" ? "folder" : "doc"
-                        Tile(symbol: symbol, name: name, status: nil, failed: false, removeLabel: "移除引用 " + name,
+                        Tile(symbol: symbol, name: name, status: nil, failed: false, removeLabel: LF("移除引用 %@", name),
                              markName: symbol == "doc" ? name : nil) {
                             workspace.removeReference(reference["id"].string())
                         }
@@ -284,7 +286,7 @@ private struct Tile: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.vertical, 4)
-                .accessibilityLabel(Text("放大看 " + name))
+                .accessibilityLabel(Text(LF("放大看 %@", name)))
             } else if let markName {
                 FileTypeIcon(name: markName, size: 24)
                     .accessibilityHidden(true)
@@ -302,7 +304,7 @@ private struct Tile: View {
                         .lineLimit(1)
                 }
                 if let status {
-                    Text(status)
+                    Text(LK(status))
                         .scaledFont(11, relativeTo: .caption2)
                         .foregroundStyle(failed ? Palette.danger : Palette.muted)
                         .lineLimit(1)
@@ -322,7 +324,7 @@ private struct Tile: View {
         .frame(maxWidth: 200, alignment: .leading)
         .background(failed ? Palette.stopFill : Palette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(name + (status.map { "，" + $0 } ?? "")))
+        .accessibilityLabel(Text(status.map { LF("%@，%@", name, L($0)) } ?? name))
         // Drawn small from the preview, away from the screen.
         .task(id: preview) {
             guard let preview else { return }
@@ -370,7 +372,7 @@ struct PickerSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if workspace.paneBusy && workspace.picker != "file" { ProgressView().frame(maxWidth: .infinity) }
                     if let error = workspace.paneError, workspace.picker != "file" {
-                        Text(error)
+                        Text(LK(error))
                             .noteFont()
                             .foregroundStyle(Palette.danger)
                     }
@@ -384,7 +386,7 @@ struct PickerSheet: View {
                 .padding(.vertical, 12)
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(name == "remote" ? "从电脑选择文件" : name == "skill" ? "引用技能" : "引用对话")
+            .navigationTitle(LK(name == "remote" ? "从电脑选择文件" : name == "skill" ? "引用技能" : "引用对话"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -409,11 +411,11 @@ struct PickerSheet: View {
         let workspace = model.workspace
         let items = data["items"].array
         HStack(spacing: 8) {
-            TextField("", text: $query, prompt: Text(name == "skill" ? "搜索技能" : "搜索对话").foregroundStyle(Palette.muted))
+            TextField("", text: $query, prompt: Text(LK(name == "skill" ? "搜索技能" : "搜索对话")).foregroundStyle(Palette.muted))
                 .submitLabel(.search)
                 .onSubmit { workspace.refresh(name, query: query) }
                 .fieldBox()
-                .accessibilityLabel(Text(name == "skill" ? "搜索技能" : "搜索对话"))
+                .accessibilityLabel(Text(LK(name == "skill" ? "搜索技能" : "搜索对话")))
             Button("搜索") { workspace.refresh(name, query: query) }
                 .buttonStyle(PillStyle())
                 .disabled(workspace.paneBusy)

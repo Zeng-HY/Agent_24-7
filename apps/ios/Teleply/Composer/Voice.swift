@@ -431,7 +431,7 @@ final class VoiceInput {
             let done = result?.isFinal == true || error != nil
             Task { @MainActor in self?.heardOnPhone(s, text: text, closes: closes, start: startsAt, end: endsAt, done: done) }
         }
-        show(recognizer.supportsOnDeviceRecognition ? "这台电脑没开语音，用 iPhone 自带的识别" : "这台电脑没开语音，用 iPhone 自带的识别（可能联网）")
+        show(L(recognizer.supportsOnDeviceRecognition ? "这台电脑没开语音，用 iPhone 自带的识别" : "这台电脑没开语音，用 iPhone 自带的识别（可能联网）"))
         // The request takes audio from any thread (Speech framework).
         nonisolated(unsafe) let feed = request
         startCapture(s) { buffer in feed.append(buffer) }
@@ -484,7 +484,7 @@ struct VoiceLive: View {
         ScrollView {
             Group {
                 if voice.heard.isEmpty && voice.partial.isEmpty {
-                    Text(voice.mode == .finishing ? "正在出字…" : "正在听…")
+                    Text(LK(voice.mode == .finishing ? "正在出字…" : "正在听…"))
                         .foregroundStyle(Palette.muted)
                 } else {
                     Text("\(Text(voice.heard).foregroundStyle(Palette.ink))\(Text(voice.partial).foregroundStyle(Palette.muted))")
@@ -547,7 +547,7 @@ struct VoiceBar: View {
                 .foregroundStyle(Palette.muted)
                 .padding(.horizontal, 6)
             if voice.mode == .hold {
-                Text(voice.cancelArmed ? "松开取消" : "松开放入 · 上滑取消")
+                Text(LK(voice.cancelArmed ? "松开取消" : "松开放入 · 上滑取消"))
                     .captionFont()
                     .foregroundStyle(voice.cancelArmed ? Palette.danger : Palette.muted)
                     .lineLimit(1)

@@ -42,7 +42,7 @@ struct FilesSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity) }
                     if let error = workspace.paneError {
-                        Text(error)
+                        Text(LK(error))
                             .noteFont()
                             .foregroundStyle(Palette.danger)
                     }
@@ -136,7 +136,7 @@ struct FilePage: View {
         let workspace = model.workspace
         let data = workspace.data
         let meta = data["meta"]
-        let name = data["name"].string().isEmpty ? "文件" : data["name"].string()
+        let name = data["name"].string().isEmpty ? L("文件") : data["name"].string()
         let kind = meta["kind"].string()
         let view = data["view"].string()
         let lower = name.lowercased()
@@ -188,7 +188,7 @@ struct FilePage: View {
             } else if html && rendered && !text.isEmpty {
                 HtmlPreview(model: model, source: text, file: data)
                     .ignoresSafeArea(edges: .bottom)
-                    .accessibilityLabel(Text("网页预览：" + name))
+                    .accessibilityLabel(Text(LF("网页预览：%@", name)))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -228,7 +228,7 @@ struct FilePage: View {
             switch result {
             case .success(let url):
                 saved = url
-                note = "已保存到所选位置：" + name
+                note = LF("已保存到所选位置：%@", name)
             case .failure:
                 note = "没保存"
             }
@@ -304,7 +304,7 @@ struct FilePage: View {
             ? { await workspace.previewResource(for: workspace.data, path: $0) } : nil
         if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
         if let error = workspace.paneError {
-            Text(error)
+            Text(LK(error))
                 .noteFont()
                 .foregroundStyle(Palette.danger)
         }
@@ -318,7 +318,7 @@ struct FilePage: View {
             unshown(name, size: workspace.data["meta"]["size"].int64())
         }
         if !workspace.fileNote.isEmpty {
-            Text(workspace.fileNote)
+            Text(LK(workspace.fileNote))
                 .noteFont()
                 .foregroundStyle(Palette.muted)
                 .frame(maxWidth: .infinity)
@@ -359,14 +359,14 @@ struct FilePage: View {
             HStack(spacing: 12) {
                 if workspace.transferring {
                     ProgressView()
-                    Text(workspace.transfer.isEmpty ? "正在准备…" : workspace.transfer)
+                    Text(LK(workspace.transfer.isEmpty ? "正在准备…" : workspace.transfer))
                         .noteFont()
                         .monospacedDigit()
                         .foregroundStyle(Palette.ink)
                     Button("取消") { workspace.cancelCopy() }
                         .buttonStyle(PillStyle(kind: .text))
                 } else if let note {
-                    Text(note)
+                    Text(LK(note))
                         .noteFont()
                         .foregroundStyle(Palette.ink)
                         .lineLimit(2)
@@ -455,7 +455,7 @@ struct DiffPage: View {
                 }
                 if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity) }
                 if let error = workspace.paneError {
-                    Text(error)
+                    Text(LK(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -546,10 +546,10 @@ private struct DiffHunk: View {
 
     static func spoken(_ line: Line) -> String {
         switch line.sign {
-        case "+": return "新增第\(line.new)行：" + line.text
-        case "−": return "删除原第\(line.old)行：" + line.text
+        case "+": return LF("新增第%@行：%@", line.new, line.text)
+        case "−": return LF("删除原第%@行：%@", line.old, line.text)
         case "@": return line.text
-        default: return "第\(line.new)行：" + line.text
+        default: return LF("第%@行：%@", line.new, line.text)
         }
     }
 

@@ -41,13 +41,13 @@ struct AccountField: View {
                     .padding(.top, 25)
                     .padding(.bottom, 9)
                 if password {
-                    Button(shown ? "隐藏" : "显示") { shown.toggle() }
+                    Button(LK(shown ? "隐藏" : "显示")) { shown.toggle() }
                         .scaledFont(13, relativeTo: .footnote)
                         .foregroundStyle(AccountPalette.muted)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
-                        .accessibilityLabel(Text(shown ? "隐藏密码" : "显示密码"))
+                        .accessibilityLabel(Text(LK(shown ? "隐藏密码" : "显示密码")))
                         .padding(.trailing, 8)
                 }
             }

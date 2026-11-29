@@ -161,7 +161,7 @@ private struct MarkdownBlockView: View {
             }
         case .code(let language, let text):
             CodePanel(label: language.isEmpty ? "代码" : language, code: text,
-                      copyLabel: language.isEmpty ? "复制代码" : "复制 \(language) 代码")
+                      copyLabel: language.isEmpty ? L("复制代码") : LF("复制 %@ 代码", language))
         case .quote(let children):
             HStack(alignment: .top, spacing: 12) {
                 Rectangle().fill(Palette.line).frame(width: 3)
@@ -254,12 +254,12 @@ struct CodePanel: View {
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(original ? "自动换行" : "原始行") { original.toggle() }
+                Button(LK(original ? "自动换行" : "原始行")) { original.toggle() }
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .padding(.horizontal, 8)
                     .frame(minHeight: 44)
-                Button(copied ? "已复制" : "复制") {
+                Button(LK(copied ? "已复制" : "复制")) {
                     UIPasteboard.general.string = full
                     copied = true
                 }
@@ -267,7 +267,7 @@ struct CodePanel: View {
                 .foregroundStyle(Palette.muted)
                 .padding(.horizontal, 8)
                 .frame(minHeight: 44)
-                .accessibilityLabel(Text(copyLabel))
+                .accessibilityLabel(Text(LK(copyLabel)))
                 .task(id: copied) {
                     guard copied else { return }
                     try? await Task.sleep(for: .seconds(1.5))

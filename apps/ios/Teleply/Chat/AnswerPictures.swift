@@ -95,7 +95,7 @@ struct AnswerPicture: View {
                         .foregroundStyle(Palette.accent)
                 }
             } else {
-                Text(label)
+                Text(LK(label))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .lineLimit(2)
@@ -112,7 +112,7 @@ struct AnswerPicture: View {
             openURL(url)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("查看 " + label))
+        .accessibilityLabel(Text(LF("查看 %@", label)))
     }
 
     private func load() async {
@@ -150,7 +150,7 @@ struct ResourcePicture: View {
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: 360)
             } else {
-                Text(failed ? "这张图没能加载" : name)
+                Text(failed ? LK("这张图没能加载") : LK(name))
                     .noteFont()
                     .foregroundStyle(failed ? Palette.danger : Palette.muted)
                     .lineLimit(2)
@@ -225,11 +225,11 @@ private struct FileStripCard: View {
 
     private var label: String { file.name.isEmpty ? "文件" : file.name }
 
-    private var mark: String {
+    private var line: String {
         switch file.state {
-        case "updated": return " · 已更新"
-        case "missing": return " · 已删除"
-        default: return ""
+        case "updated": return LF("%@ · 已更新", byteSize(file.size))
+        case "missing": return LF("%@ · 已删除", byteSize(file.size))
+        default: return byteSize(file.size)
         }
     }
 
@@ -253,13 +253,13 @@ private struct FileStripCard: View {
                 }
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                Text(label)
+                Text(LK(label))
                     .captionFont()
                     .foregroundStyle(Palette.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                if file.size > 0 || !mark.isEmpty {
-                    Text(byteSize(file.size) + mark)
+                if !line.isEmpty {
+                    Text(line)
                         .captionFont()
                         .foregroundStyle(Palette.muted)
                         .lineLimit(1)
@@ -270,7 +270,7 @@ private struct FileStripCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("打开 " + label))
+        .accessibilityLabel(Text(LF("打开 %@", label)))
         .task(id: "\(file.id)|\(file.version)|\(file.view)") {
             guard file.picture, let thumb, let data = await thumb(file, 320) else { return }
             image = decodeThumbnail(data, maxPixel: 320)

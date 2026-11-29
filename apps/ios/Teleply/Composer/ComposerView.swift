@@ -87,7 +87,7 @@ private struct RecoveryBar: View {
                 .padding(.vertical, 2)
                 .accessibilityElement(children: .combine)
             } else if let note = chat.checkNotes[record.request] {
-                Text(note)
+                Text(checkResultSentence(note))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .lineLimit(3)
@@ -228,7 +228,8 @@ private struct SteerWaitBar: View {
                 if let waiting = chat.steerWait {
                     HStack(spacing: 4) {
                         TimelineView(.periodic(from: Self.start, by: 1)) { _ in
-                            Text(verbatim: steerWaitingText(name: name, seconds: chat.steerWaitSeconds(waiting)))
+                            Text(LF("等 %@ 做完这一步再插进去 · 已等 %lld 秒", name,
+                                    max(0, chat.steerWaitSeconds(waiting))))
                                 .noteFont()
                                 .foregroundStyle(Palette.muted)
                                 .lineLimit(3)
@@ -242,7 +243,7 @@ private struct SteerWaitBar: View {
                     }
                 }
                 if let note = chat.killNote {
-                    Text(note)
+                    Text(LK(note))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                         .lineLimit(3)
@@ -259,7 +260,7 @@ private struct SteerWaitBar: View {
                 Button("取消", role: .cancel) {}
                 Button("结束命令", role: .destructive) { chat.killCommand() }
             } message: {
-                Text(verbatim: killCommandConfirmText(name: name))
+                Text(LF("%@ 正在跑的这条命令会被结束，它的结果作废；你的话会马上交给 %@。", name, name))
             }
         }
     }
@@ -278,7 +279,7 @@ private struct RejectedBar: View {
         let box = notes[SendNote.desktopDraft].string()
         let reason = notes[SendNote.sendError].string()
         VStack(alignment: .leading, spacing: 2) {
-            Text("上一条没发出去" + (reason.isEmpty ? "" : "：" + reason))
+            Text(reason.isEmpty ? L("上一条没发出去") : LF("上一条没发出去：%@", reason))
                 .noteFont()
                 .foregroundStyle(Palette.stopInk)
                 .lineLimit(3)
@@ -477,7 +478,7 @@ struct ComposerCard: View {
         let raw = model.conversation.control.raw
         let labels = chipLabels(app: app, raw: raw, saved: model.workspace.saved)
         let narrow = width + 24 < 370
-        let modeName = app == "deepseek" ? "权限" : "模式"
+        let modeName = app == "deepseek" ? L("权限") : L("模式")
         let generic = model.isGeneric(app)
         return Group {
             if chipAway(app: app, raw: raw) && model.offersOpenOnComputer(app) {
@@ -522,7 +523,7 @@ struct ComposerCard: View {
         // The system turns a menu that opens upward around; the models stay first (spec 4.3).
         .menuOrder(.fixed)
         .accessibilityLabel(Text("\(modeName)：\(labels.mode)"))
-        .accessibilityValue(Text(labels.plan ? "计划模式" : ""))
+        .accessibilityValue(Text(LK(labels.plan ? "计划模式" : "")))
     }
 
     /// 11-27 (design §4.1, S1): a tap sends an interjection while the source runs, unless the assistant only queues; a
@@ -545,9 +546,9 @@ struct ComposerCard: View {
         .buttonStyle(PressScaleStyle(scale: 0.88))
         .disabled(!enabled)
         .keyboardShortcut(.return, modifiers: .command)
-        .accessibilityLabel(Text(steers ? "发送（插话）" : tapQueues ? "发送并排队" : "发送"))
-        .accessibilityHint(Text(steers && queues ? "按住可排队" : ""))
-        .accessibilityValue(Text(model.conversation.submitting ? "提交中" : ""))
+        .accessibilityLabel(Text(LK(steers ? "发送（插话）" : tapQueues ? "发送并排队" : "发送")))
+        .accessibilityHint(Text(LK(steers && queues ? "按住可排队" : "")))
+        .accessibilityValue(Text(LK(model.conversation.submitting ? "提交中" : "")))
         if steers && queues {
             button.contextMenu {
                 Button("排队到这一轮结束后再发") { model.conversation.send(queue: true) }
@@ -558,7 +559,7 @@ struct ComposerCard: View {
     }
 
     private var confirmTitle: String {
-        "确认改成「\(confirming?["name"].string() ?? "")」？"
+        LF("确认改成「%@」？", confirming?["name"].string() ?? "")
     }
 
     private var confirmShown: Binding<Bool> {
@@ -667,14 +668,14 @@ private struct StatusLine: View {
         if let voice, let pill = voice.pill {
             // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
             HStack(spacing: 4) {
-                Text(pill.text)
+                Text(LK(pill.text))
                     .noteFont()
                     .foregroundStyle(pill.error ? Palette.danger : Palette.muted)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 4)
                 if let action = pill.action {
-                    Button(action) { voice.runPill() }
+                    Button(LK(action)) { voice.runPill() }
                         .buttonStyle(PillStyle(kind: .text, minHeight: 32))
                 }
             }
@@ -682,7 +683,7 @@ private struct StatusLine: View {
             .padding(.trailing, 2)
             .padding(.top, 2)
             .task(id: pill.serial) {
-                AccessibilityNotification.Announcement(pill.text).post()
+                AccessibilityNotification.Announcement(L(pill.text)).post()
                 guard pill.hideAfter > .zero else { return }
                 try? await Task.sleep(for: pill.hideAfter)
                 if !Task.isCancelled, voice.pill?.serial == pill.serial { voice.pill = nil }
@@ -709,7 +710,7 @@ private struct StatusLine: View {
         let opens = blocked == nil && away != nil && text == away
         if let text {
             HStack(spacing: 4) {
-                Text(text)
+                Text(LK(text))
                     .noteFont()
                     .foregroundStyle(isError ? Palette.danger : Palette.muted)
                     // The computer's reason whole: it says what to do.

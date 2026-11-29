@@ -122,7 +122,7 @@ struct DrawerView: View {
             NoteBar(text: error, tone: .error, action: "重试", onAction: model.retrySources)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         case .loading(let text):
-            Text(text)
+            Text(LK(text))
                 .noteFont()
                 .foregroundStyle(Palette.muted)
                 .padding(12)
@@ -140,7 +140,7 @@ struct DrawerView: View {
                 .transition(.opacity)
         case .project(let key, let app, let name, let folder, let projectless, let open):
             TreeProject(name: name, projectless: projectless, open: open,
-                        addLabel: projectless ? "新建不在项目里的\(Labels.sourceName(app, catalog: model.catalog))对话" : "在「\(name)」新建对话",
+                        addLabel: projectless ? LF("新建不在项目里的%@对话", Labels.sourceName(app, catalog: model.catalog)) : LF("在「%@」新建对话", name),
                         add: folder.isEmpty && !projectless ? nil : chrome.tap {
                             close()
                             model.startNew(app: app, folder: projectless ? "" : folder, projectless: projectless)
@@ -181,12 +181,12 @@ struct DrawerView: View {
             if model.fixture { return (Palette.warning, "本地示例，未连接真实服务") }
             if model.expired { return (Palette.danger, "登录已失效") }
             guard let device = model.device else { return (Palette.muted, "没有选择电脑") }
-            if model.error != nil { return (Palette.warning, "\(device.label) · 连接有问题") }
-            return (Palette.success, "\(device.label) · 已连接")
+            if model.error != nil { return (Palette.warning, LF("%@ · 连接有问题", device.label)) }
+            return (Palette.success, LF("%@ · 已连接", device.label))
         }()
         return HStack(spacing: 10) {
             Circle().fill(dot).frame(width: 10, height: 10)
-            Text(text)
+            Text(LK(text))
                 .noteFont()
                 .foregroundStyle(Palette.muted)
                 .lineLimit(2)
@@ -279,7 +279,7 @@ private struct TreeApp: View {
         }
         .buttonStyle(RowPressStyle(radius: 12))
         .padding(.top, 12)
-        .accessibilityValue(Text(open ? "已展开" : "已收起"))
+        .accessibilityValue(Text(LK(open ? "已展开" : "已收起")))
     }
 }
 
@@ -314,7 +314,7 @@ private struct TreeProject: View {
                 .frame(minHeight: 44)
             }
             .buttonStyle(RowPressStyle(radius: 12))
-            .accessibilityValue(Text(open ? "已展开" : "已收起"))
+            .accessibilityValue(Text(LK(open ? "已展开" : "已收起")))
             if let add {
                 Button(action: add) {
                     Image(systemName: "plus")
@@ -403,6 +403,6 @@ struct StatusDot: View {
         }
         .frame(width: 7, height: 7)
         .accessibilityElement()
-        .accessibilityLabel(Text(running ? "运行中" : "等待你处理"))
+        .accessibilityLabel(Text(LK(running ? "运行中" : "等待你处理")))
     }
 }

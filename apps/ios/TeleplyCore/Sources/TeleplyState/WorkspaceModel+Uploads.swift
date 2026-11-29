@@ -38,14 +38,15 @@ extension WorkspaceModel {
         if image && uploads.filter({ $0["image"].bool() }).count >= mostImages {
             try? FileManager.default.removeItem(at: file)
             dropPreview(preview)
-            error = "最多\(mostImages)张图片"
+            error = String(format: NSLocalizedString("最多%lld张图片", bundle: .main, comment: ""), mostImages)
             return
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
         if generic, size > Int64(params.maxImageBytes) {
             try? FileManager.default.removeItem(at: file)
             dropPreview(preview)
-            error = "图片超过 \(params.maxImageBytes / (1024 * 1024))MB，传不上去"
+            error = String(format: NSLocalizedString("图片超过 %lldMB，传不上去", bundle: .main, comment: ""),
+                           params.maxImageBytes / (1024 * 1024))
             return
         }
         let local = newID()

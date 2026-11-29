@@ -205,7 +205,7 @@ struct ChatListView: View {
     private var items: [ListItem] {
         let name: (Chat) -> String
         switch model.listGroup {
-        case "project": name = { $0.folder.isEmpty ? "未分组" : $0.folder }
+        case "project": name = { $0.folder.isEmpty ? L("未分组") : $0.folder }
         case "app": name = { Labels.sourceName($0.app, catalog: model.catalog) }
         default: name = { _ in "" }
         }
@@ -280,7 +280,7 @@ private struct ListTitle: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
             let devices = model.account?.devices ?? []
-            let label = model.device?.label ?? "电脑上的工作，随时继续"
+            let label = model.device?.label ?? L("电脑上的工作，随时继续")
             if devices.count > 1 {
                 Menu {
                     Picker("切换电脑", selection: selection) {
@@ -288,7 +288,7 @@ private struct ListTitle: View {
                             if device.connectable {
                                 Text(device.label).tag(device.id)
                             } else {
-                                Text(device.label + "（电脑离线）").tag(device.id)
+                                Text(LF("%@（电脑离线）", device.label)).tag(device.id)
                             }
                         }
                     }
@@ -304,7 +304,7 @@ private struct ListTitle: View {
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text("切换电脑，当前是\(model.device?.label ?? "未选择")"))
+                .accessibilityLabel(Text(LF("切换电脑，当前是%@", model.device?.label ?? L("未选择"))))
             } else {
                 Text(label)
                     .captionFont(.medium)
@@ -471,7 +471,7 @@ private struct ListDisplayMenu: View {
             }
             .pickerStyle(.menu)
             if known == nil {
-                Text(model.sources.failed != nil && !model.sources.loading ? "读不到这台电脑上有哪些应用，可在列表上方重试" : "正在读取这台电脑上的应用…")
+                Text(LK(model.sources.failed != nil && !model.sources.loading ? "读不到这台电脑上有哪些应用，可在列表上方重试" : "正在读取这台电脑上的应用…"))
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -537,7 +537,7 @@ private struct UndoBar: View {
         if let undo = model.undo {
             HStack(spacing: 4) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(undo.waiting ? "正在归档…" : "对话已归档")
+                    Text(LK(undo.waiting ? "正在归档…" : "对话已归档"))
                         .smallBodyFont()
                         .foregroundStyle(.white)
                     Text(undo.chat.title)
@@ -563,7 +563,7 @@ private struct UndoBar: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .contain)
             .task(id: "\(undo.serial)|\(undo.waiting)") {
-                AccessibilityNotification.Announcement(undo.waiting ? "正在归档" : "对话已归档").post()
+                AccessibilityNotification.Announcement(L(undo.waiting ? "正在归档" : "对话已归档")).post()
                 guard !undo.waiting else { return }
                 try? await Task.sleep(for: .seconds(6))
                 if !Task.isCancelled { model.dropUndo(undo.serial) }
@@ -594,11 +594,11 @@ private struct EmptyList: View {
                 Button("重试", action: model.retrySources)
                     .buttonStyle(PillStyle())
             } else {
-                Text(failure == nil ? "没有找到对话" : "暂时无法读取对话")
+                Text(LK(failure == nil ? "没有找到对话" : "暂时无法读取对话"))
                     .headingFont()
                     .foregroundStyle(Palette.ink)
                 if !conditions.isEmpty {
-                    Text("当前条件：" + conditions.joined(separator: "，"))
+                    Text(LF("当前条件：%@", conditions.joined(separator: L("，"))))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                         .multilineTextAlignment(.center)
@@ -621,10 +621,10 @@ private struct EmptyList: View {
 
     private var conditions: [String] {
         var parts: [String] = []
-        if model.listSource != "all" { parts.append("来源：" + Labels.sourceName(model.listSource, catalog: model.catalog)) }
+        if model.listSource != "all" { parts.append(LF("来源：%@", Labels.sourceName(model.listSource, catalog: model.catalog))) }
         let states = ["running": "运行中", "waiting": "等待处理", "idle": "已结束"]
-        if model.listStatus != "all" { parts.append("状态：" + (states[model.listStatus] ?? "")) }
-        if searching { parts.append("搜索：" + model.query) }
+        if model.listStatus != "all" { parts.append(LF("状态：%@", L(states[model.listStatus] ?? ""))) }
+        if searching { parts.append(LF("搜索：%@", model.query)) }
         return parts
     }
 }

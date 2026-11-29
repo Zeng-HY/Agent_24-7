@@ -30,8 +30,9 @@ struct ZipViewer: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 if parsed.more {
-                    let suffix = parsed.truncated ? "" : "，共 \(parsed.total) 项"
-                    Text("只列了前 \(parsed.entries.count) 项" + suffix)
+                    Text(parsed.truncated
+                         ? LF("只列了前 %lld 项", parsed.entries.count)
+                         : LF("只列了前 %lld 项，共 %lld 项", parsed.entries.count, parsed.total))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, 16)

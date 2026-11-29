@@ -28,14 +28,14 @@ struct NotifySection: View {
             Text("手机通知")
         } footer: {
             if let note = push.note {
-                Text(note)
-                    .task(id: note) { AccessibilityNotification.Announcement(note).post() }
+                Text(LK(note))
+                    .task(id: note) { AccessibilityNotification.Announcement(L(note)).post() }
             } else if push.phase == .unavailable {
                 Text("服务器还没开通遥应通知")
             } else if model.island.enabled == false {
-                Text(UIDevice.current.userInterfaceIdiom == .pad
-                     ? "这台 iPad 没有可用的实时活动。"
-                     : "系统里关了遥应的实时活动：到系统设置 → 遥应 里打开。")
+                Text(LK(UIDevice.current.userInterfaceIdiom == .pad
+                        ? "这台 iPad 没有可用的实时活动。"
+                        : "系统里关了遥应的实时活动：到系统设置 → 遥应 里打开。"))
             }
         }
         .listRowBackground(Palette.controlFill)
@@ -84,8 +84,8 @@ struct VoiceSection: View {
         } header: {
             Text("语音输入")
         } footer: {
-            Text(available == false ? "这台电脑没开语音：麦克风会改用 iPhone 自带的识别，结果同样只放进输入框。"
-                : "录音交给电脑上的语音服务识别，不保存在手机上；识别出的文字只放进输入框，不会自动发送。")
+            Text(LK(available == false ? "这台电脑没开语音：麦克风会改用 iPhone 自带的识别，结果同样只放进输入框。"
+                : "录音交给电脑上的语音服务识别，不保存在手机上；识别出的文字只放进输入框，不会自动发送。"))
         }
         .listRowBackground(Palette.controlFill)
         // Green, as 遥应通知's switch above and as iOS draws one.
@@ -116,10 +116,10 @@ struct VoiceTermsView: View {
                 .noteFont()
                 .foregroundStyle(Palette.muted)
             if let note {
-                Text(note)
+                Text(LK(note))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
-                    .task(id: note) { AccessibilityNotification.Announcement(note).post() }
+                    .task(id: note) { AccessibilityNotification.Announcement(L(note)).post() }
             }
             Button("保存") { save() }
                 .buttonStyle(PillStyle(kind: .primary, wide: true))
@@ -134,7 +134,7 @@ struct VoiceTermsView: View {
             do {
                 text = try await model.deviceCall("voice/terms")["text"].string()
             } catch {
-                note = "没读到词典：" + describe(error)
+                note = LF("没读到词典：%@", describe(error))
                 text = ""
             }
         }
@@ -145,7 +145,7 @@ struct VoiceTermsView: View {
         Task {
             do {
                 let reply = try await model.deviceCall("voice/terms", body: ["text": .string(text ?? "")])
-                note = "已保存，\(reply["count"].int64()) 个词"
+                note = LF("已保存，%lld 个词", reply["count"].int64())
                 try? await Task.sleep(for: .milliseconds(600))
                 dismiss()
             } catch {
@@ -190,8 +190,12 @@ struct PermissionSection: View {
         Button {
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         } label: {
-            LabeledContent(name, value: value)
-                .foregroundStyle(Palette.ink)
+            LabeledContent {
+                Text(LK(value))
+            } label: {
+                Text(LK(name))
+            }
+            .foregroundStyle(Palette.ink)
         }
         .accessibilityHint(Text("打开系统设置"))
     }

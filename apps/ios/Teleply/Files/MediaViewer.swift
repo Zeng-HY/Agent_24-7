@@ -23,7 +23,7 @@ struct MediaViewer: View {
                     Image(systemName: video ? "video.slash" : "speaker.slash")
                         .font(.system(size: 44))
                         .foregroundStyle(Palette.muted)
-                    Text(video ? "这个视频放不了，可以保存后用其他应用打开。" : "这个音频放不了，可以保存后用其他应用打开。")
+                    Text(LK(video ? "这个视频放不了，可以保存后用其他应用打开。" : "这个音频放不了，可以保存后用其他应用打开。"))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                         .multilineTextAlignment(.center)

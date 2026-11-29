@@ -107,7 +107,8 @@ extension WorkspaceModel {
                 guard let self else { return }
                 self.newReads["options"] = nil
                 guard self.key == key, !(error is CancellationError) else { return }
-                self.newNote = "电脑上的项目这次没读到：\(describe(error))，先用手机上记着的"
+                self.newNote = String(format: NSLocalizedString("电脑上的项目这次没读到：%@，先用手机上记着的", bundle: .main, comment: ""),
+                                      describe(error))
             }
         }
     }
@@ -133,8 +134,11 @@ extension WorkspaceModel {
                 guard let self else { return }
                 self.newReads[name] = nil
                 guard self.key == key, !(error is CancellationError) else { return }
-                let what = name == "folders" ? "项目文件夹" : name == "models" ? "模型列表" : "权限选项"
-                self.newNote = "电脑上的\(what)这次没读到：\(describe(error))，先用手机上记着的"
+                let what = name == "folders" ? NSLocalizedString("项目文件夹", bundle: .main, comment: "")
+                    : name == "models" ? NSLocalizedString("模型列表", bundle: .main, comment: "")
+                    : NSLocalizedString("权限选项", bundle: .main, comment: "")
+                self.newNote = String(format: NSLocalizedString("电脑上的%@这次没读到：%@，先用手机上记着的", bundle: .main, comment: ""),
+                                      what, describe(error))
             }
         }
     }
@@ -189,7 +193,9 @@ extension WorkspaceModel {
                 let folder = saved["folder"].string()
                 let projectless = caps.newProjectless && (saved["projectless"].bool() || folder.isEmpty)
                 guard !folder.isEmpty || projectless else {
-                    throw ReadFailure(generic ? catalog.name(key.app) + " 的新对话要选一个项目" : "DeepSeek 要选一个工作区")
+                    throw ReadFailure(generic
+                        ? String(format: NSLocalizedString("%@ 的新对话要选一个项目", bundle: .main, comment: ""), catalog.name(key.app))
+                        : "DeepSeek 要选一个工作区")
                 }
                 var body: [String: JSONValue] = ["request_id": .string(rid), "app": .string(key.app), "folder": .string(projectless ? "" : folder),
                                                  "text": .string(text), "attachments": extras["attachments"],

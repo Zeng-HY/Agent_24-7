@@ -20,7 +20,7 @@ struct SettingsView: View {
     /// has its section, so the row just says 用量.
     private var usageTitle: String {
         let others = model.catalog.agents.contains { !$0.legacy && $0.caps.usage }
-        return others ? "用量" : "Codex 和 Claude 的用量"
+        return others ? L("用量") : L("Codex 和 Claude 的用量")
     }
 
     var body: some View {
@@ -282,7 +282,7 @@ struct DeveloperView: View {
                 NavigationLink {
                     ServiceAddressView(model: model)
                 } label: {
-                    LabeledContent("服务地址", value: model.fixture ? "本地示例" : String(model.origin.header.dropFirst("https://".count)))
+                    LabeledContent("服务地址", value: model.fixture ? L("本地示例") : String(model.origin.header.dropFirst("https://".count)))
                 }
                 if !model.serverVersion.isEmpty {
                     LabeledContent("服务版本", value: model.serverVersion)
@@ -325,12 +325,12 @@ struct DeveloperView: View {
                         .disabled(model.island.working)
                 }
                 if model.island.enabled == false {
-                    Text(islandUnavailable)
+                    Text(LK(islandUnavailable))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                 }
                 if let note = model.island.note {
-                    Text(note).noteFont().foregroundStyle(Palette.muted)
+                    Text(LK(note)).noteFont().foregroundStyle(Palette.muted)
                 }
                 // The sketch is of an iPhone's island; on an iPad it says nothing useful.
                 if UIDevice.current.userInterfaceIdiom != .pad {
@@ -348,7 +348,7 @@ struct DeveloperView: View {
                 Button("清空记录") { speed.clear() }
                     .disabled(speed.records.isEmpty)
                 if !speed.records.isEmpty || speed.enabled {
-                    Text(speed.records.isEmpty ? "暂无记录" : speed.records.joined(separator: "\n\n"))
+                    Text(LK(speed.records.isEmpty ? "暂无记录" : speed.records.joined(separator: "\n\n")))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                 }
@@ -433,7 +433,7 @@ private struct RecordsView: View {
     var body: some View {
         let lines = DiagnosticsLog.shared.recent
         ScrollView {
-            Text(lines.isEmpty ? "暂无记录" : lines.joined(separator: "\n"))
+            Text(lines.isEmpty ? L("暂无记录") : lines.joined(separator: "\n"))
                 .scaledFont(12, design: .monospaced, relativeTo: .caption)
                 .foregroundStyle(Palette.ink)
                 .textSelection(.enabled)
@@ -487,7 +487,7 @@ private struct ServiceAddressView: View {
                         .disabled(model.busy)
                 }
                 if let error = model.error {
-                    Text(error)
+                    Text(LK(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }

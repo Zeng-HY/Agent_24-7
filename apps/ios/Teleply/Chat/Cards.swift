@@ -34,6 +34,7 @@ struct ChecklistCard: View {
         let items = message.details["items"].array
         if !items.isEmpty {
             let done = items.filter { $0["status"].string() == "completed" }.count
+            let spoken = items.map { $0["text"].string() + L("，") + stepState($0["status"].string()) }.joined(separator: L("；"))
             TimelineCard {
                 Text("进度 \(done) / \(items.count)")
                     .captionFont()
@@ -53,15 +54,15 @@ struct ChecklistCard: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text("计划进度 \(done) / \(items.count)：" + items.map { $0["text"].string() + "，" + stepState($0["status"].string()) }.joined(separator: "；")))
+            .accessibilityLabel(Text(LF("计划进度 %lld / %lld：%@", done, items.count, spoken)))
         }
     }
 
     private func stepState(_ status: String) -> String {
         switch status {
-        case "completed": return "已完成"
-        case "in_progress": return "进行中"
-        default: return "待做"
+        case "completed": return L("已完成")
+        case "in_progress": return L("进行中")
+        default: return L("待做")
         }
     }
 }
@@ -165,7 +166,7 @@ struct TaskCard: View {
         let settled = raw["on_screen"].bool() && !tasks.isNull && !tasks.array.contains { $0.string() == title }
         let status = model.workspace.cards["task:" + title] ?? ""
         TimelineCard {
-            Text(offer ? "Claude 问要不要新开一个对话" : "Claude 提议新开一个任务")
+            Text(LK(offer ? "Claude 问要不要新开一个对话" : "Claude 提议新开一个任务"))
                 .captionFont()
                 .foregroundStyle(Palette.muted)
                 .padding(.bottom, 6)
@@ -186,7 +187,7 @@ struct TaskCard: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 6)
-                .accessibilityValue(Text(full ? "已展开" : "已收起"))
+                .accessibilityValue(Text(LK(full ? "已展开" : "已收起")))
             }
             if offer {
                 CardNote(text: "要在电脑上选「New session」或「Do it here」。", color: Palette.muted)
@@ -236,9 +237,9 @@ private struct CardButtons: View {
 
     private var buttons: some View {
         ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
-            Button(status == "pressing:" + label ? label + "…" : label) { press(index, label) }
+            Button(status == "pressing:" + label ? LF("%@…", L(label)) : L(label)) { press(index, label) }
                 .buttonStyle(PillStyle(kind: index == 0 ? .primary : .secondary, minHeight: 40))
-                .accessibilityLabel(Text("在电脑上点「\(label)」"))
+                .accessibilityLabel(Text(LF("在电脑上点「%@」", L(label))))
         }
     }
 }
@@ -248,11 +249,11 @@ private struct CardNote: View {
     let color: Color
 
     var body: some View {
-        Text(text)
+        Text(LK(text))
             .noteFont()
             .foregroundStyle(color)
             .padding(.top, 10)
-            .task(id: text) { AccessibilityNotification.Announcement(text).post() }
+            .task(id: text) { AccessibilityNotification.Announcement(L(text)).post() }
     }
 }
 
@@ -268,12 +269,12 @@ struct SubagentCard: View {
         let label = details["label"].string().isEmpty ? details["child"].string() : details["label"].string()
         HStack(spacing: 8) {
             Circle().fill(running ? Palette.accent : Palette.muted).frame(width: 8, height: 8)
-            Text("子智能体 · " + label)
+            Text(LF("子智能体 · %@", label))
                 .scaledFont(14, relativeTo: .subheadline)
                 .foregroundStyle(Palette.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if running || done {
-                Text(running ? "运行中" : "已完成")
+                Text(LK(running ? "运行中" : "已完成"))
                     .captionFont()
                     .foregroundStyle(Palette.muted)
             }
@@ -344,7 +345,7 @@ struct CodexPlanCard: View {
                     .padding(.trailing, 8)
                 }
                 .buttonStyle(.plain)
-                .accessibilityValue(Text(open ? "已展开" : "已收起"))
+                .accessibilityValue(Text(LK(open ? "已展开" : "已收起")))
                 if open {
                     MarkdownView(source: plan["text"].string())
                         .padding(.top, 8)
@@ -369,7 +370,7 @@ struct CodexPlanCard: View {
                 MarkdownView(source: plan["text"].string())
                     .frame(maxHeight: full ? nil : 260, alignment: .top)
                     .clipped()
-                Button(full ? "收起计划" : "展开完整计划") { full.toggle() }
+                Button(LK(full ? "收起计划" : "展开完整计划")) { full.toggle() }
                     .buttonStyle(PillStyle(kind: .text, minHeight: 36))
                 HStack(spacing: 8) {
                     Button("执行计划") { chat.executePlan(plan["id"].string()) }
