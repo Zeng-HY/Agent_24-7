@@ -42,7 +42,8 @@ def verify(token, issuers):
         if (claims['v'] != 1 or not re.fullmatch('[0-9a-f]{16}', claims['acct']) or
                 not re.fullmatch('[A-Za-z0-9_-]{1,128}', claims['pid']) or
                 not all(type(claims[k]) is int for k in ('iat','exp','left_s','max_rec_s')) or
-                not claims['iat'] <= time.time() < claims['exp'] <= claims['iat'] + 900):
+                claims['exp'] <= claims['iat'] or
+                not claims['iat'] - 120 <= time.time() < claims['exp'] <= claims['iat'] + 900):
             raise ValueError
         return claims
     except (ValueError, KeyError, TypeError, InvalidSignature, RecursionError):
@@ -223,7 +224,7 @@ class VoiceService:
         expecting = False
         error = None
 
-        async def transcribe(seq, audio, length):
+        async def transcribe(seq, audio, length, mime):
             nonlocal completed
             before = join_text(results[i] for i in sorted(results) if i < seq)[-150:]
             started = time.monotonic()
@@ -260,7 +261,13 @@ class VoiceService:
                     return
                 if msg.type == WSMsgType.BINARY and expecting:
                     expecting = False
-                    length = duration(msg.data,fmt)
+                    if msg.data.startswith(b'RIFF') and msg.data[8:12] == b'WAVE':
+                        fmt, mime = 'wav', 'audio/wav'
+                    elif msg.data[4:8] == b'ftyp':
+                        fmt, mime = 'm4a', 'audio/mp4'
+                    else:
+                        raise Failure('bad_audio')
+                    length = duration(msg.data, fmt)
                     reserve = math.ceil(accepted + length) - math.ceil(accepted)
                     if reserve > remaining():
                         error = 'quota'
@@ -271,7 +278,7 @@ class VoiceService:
                     with self.db:
                         self.db.execute('UPDATE passes SET used=used+? WHERE issuer=? AND pid=?',(reserve,*key))
                     accepted += length
-                    tasks.add(asyncio.create_task(transcribe(count,msg.data,length)))
+                    tasks.add(asyncio.create_task(transcribe(count,msg.data,length,mime)))
                     count += 1
                     continue
                 if msg.type != WSMsgType.TEXT or len(msg.data)>32768:
@@ -293,7 +300,6 @@ class VoiceService:
                     context = {k:data.get(k,'') for k in ('app','title','folder','existing')}
                     if not all(isinstance(v,str) for v in context.values()):
                         raise Failure('bad_audio')
-                    mime = 'audio/mp4' if fmt == 'm4a' else 'audio/wav'
                     tidy = data.get('tidy') is True
                     conf = dict(self.engine.settings(), terms=terms[:60])
                 elif context is not None and kind == 'segment' and type(data.get('seq')) is int and data['seq']==count:
@@ -304,10 +310,14 @@ class VoiceService:
                     raise Failure('bad_audio')
             await asyncio.gather(*tasks)
             text = join_text(results[i] for i in range(count))
+            if not text.strip():
+                text = ''
             await ws.send_json(dict(type='final',text=text,seconds=round(elapsed.get(count-1,0),2),left_s=int(remaining())))
             if error:
                 raise Failure(error)
-            if tidy:
+            if tidy and not text:
+                await ws.send_json(dict(type='tidy', text='', seconds=0))
+            elif tidy:
                 started = time.monotonic()
                 try:
                     cleaned = await asyncio.to_thread(self.engine.tidy,text,conf,context)

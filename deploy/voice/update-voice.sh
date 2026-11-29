@@ -8,4 +8,10 @@ install -m 644 voice_service.py voice.py voice_terms.py app_paths.py voice_tidy_
 install -m 755 issuer.sh "$target/"
 install -m 644 teleply-voice.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl restart teleply-voice
+if ! systemctl restart teleply-voice || ! timeout 10 bash -c '
+    until curl -fsS http://127.0.0.1:8790/healthz 2>/dev/null; do sleep 0.25; done'; then
+    echo 'journalctl -u teleply-voice -n 20 --no-pager' >&2
+    journalctl -u teleply-voice -n 20 --no-pager
+    exit 1
+fi
+echo

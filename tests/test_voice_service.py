@@ -114,6 +114,50 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await ws.receive_json())['code'],code)
             await ws.close()
 
+    async def test_clock_skew(self):
+        now = int(time.time())
+        with patch('voice_service.time.time', return_value=now):
+            ws = await self.connect(self.token(iat=now+120))
+            self.assertEqual((await ws.receive_json())['type'], 'ready')
+            await ws.close()
+            for claims in [dict(iat=now+121), dict(exp=now), dict(exp=now+901)]:
+                with self.assertRaises(WSServerHandshakeError):
+                    await self.connect(self.token(**claims))
+
+    async def test_empty_tidy(self):
+        with patch.object(self.service.engine, 'tidy') as tidy, patch.object(
+                self.service.engine, 'transcribe', return_value=''):
+            for count in (0, 2):
+                ws = await self.start()
+                for seq in range(count):
+                    await self.send(ws, seq, wav())
+                    await ws.receive_json()
+                await ws.send_json({'type':'end'})
+                final = await ws.receive_json()
+                self.assertEqual((final['type'], final['text']), ('final', ''))
+                self.assertEqual(await ws.receive_json(), dict(type='tidy', text='', seconds=0))
+                await ws.close()
+            tidy.assert_not_called()
+
+    async def test_mixed_segments(self):
+        def box(kind, body):
+            return struct.pack('>I', len(body)+8) + kind + body
+        m4a = box(b'ftyp', b'M4A '+bytes(4)) + box(b'moov', box(b'mvhd', bytes(12)+struct.pack('>II', 1000, 1500)))
+        with patch.object(self.service.engine, 'transcribe', return_value='ok') as transcribe:
+            ws = await self.connect(self.token())
+            await ws.receive_json()
+            await ws.send_json(dict(type='start', format='m4a'))
+            for seq, audio in enumerate([m4a, wav(), m4a]):
+                await self.send(ws, seq, audio)
+                self.assertEqual((await ws.receive_json())['text'], 'ok')
+            await ws.send_json({'type':'end'})
+            self.assertEqual((await ws.receive_json())['text'], 'ok ok ok')
+            await ws.close()
+            self.assertEqual([call.args[1] for call in transcribe.call_args_list],
+                             ['audio/mp4', 'audio/wav', 'audio/mp4'])
+            await self.wait_reports(1)
+            self.assertEqual(self.reports[0]['seconds'], 4)
+
     async def test_three_segments(self):
         ws = await self.start()
         for i in range(3):

@@ -25,7 +25,7 @@ python3 -m venv /opt/teleply-voice/venv
 envfile=/etc/teleply-voice/env
 replace=y
 if [[ -e "$envfile" ]]; then
-    read -r -p '更换 OpenRouter 密钥？[y/N] ' replace
+    read -r -p '已经有密钥了，直接回车保留；输入 y 更换 ' replace
 fi
 if [[ ! -e "$envfile" || "$replace" == [Yy] ]]; then
     read -rs -p 'OpenRouter 密钥：' credential
@@ -35,7 +35,6 @@ if [[ ! -e "$envfile" || "$replace" == [Yy] ]]; then
     trap 'rm -f -- "$tmp"' EXIT
     printf 'OPENROUTER_API_KEY=%s\n' "$credential" > "$tmp"
     unset credential
-    chown teleply-voice:teleply-voice "$tmp"
     mv -f -- "$tmp" "$envfile"
     trap - EXIT
 fi
@@ -48,6 +47,12 @@ caddy validate --config /etc/caddy/Caddyfile
 install -m 644 teleply-voice.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable teleply-voice
-systemctl restart teleply-voice
+if ! systemctl restart teleply-voice || ! timeout 10 bash -c '
+    until curl -fsS http://127.0.0.1:8790/healthz 2>/dev/null; do sleep 0.25; done'; then
+    echo 'journalctl -u teleply-voice -n 20 --no-pager' >&2
+    journalctl -u teleply-voice -n 20 --no-pager
+    exit 1
+fi
+echo
 systemctl reload caddy
 echo '下一步：用浏览器打开 https://voice.pocketagentdesk.com/healthz'

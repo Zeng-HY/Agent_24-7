@@ -3,20 +3,43 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from aiohttp import web
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
-def config_paths():
-    return (Path(os.getenv('AR_VOICE_PASS_KEY', '/etc/agent-relay/voice-pass.key')),
-            Path(os.getenv('AR_VOICE_SERVERS', '/etc/agent-relay/voice-servers.json')))
+def voice_env_path():
+    return Path(os.getenv('AR_VOICE_ENV_FILE', '/etc/agent-relay/voice.env'))
+
+
+def read_voice_env():
+    try:
+        lines = voice_env_path().read_text(encoding='utf-8').splitlines()
+    except FileNotFoundError:
+        return {}
+    values = {}
+    for line in lines:
+        if line.strip() and not line.lstrip().startswith('#'):
+            name, value = line.split('=', 1)
+            values[name] = json.loads(value) if value.startswith('"') else value
+    return values
+
+
+def valid_server(row):
+    if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k]
+            for k in ('name', 'url', 'token_sha256')):
+        return False
+    url = urlsplit(row['url'])
+    return (url.scheme in ('ws', 'wss') and bool(url.hostname) and type(row.get('on')) is bool
+            and re.fullmatch('[0-9a-f]{64}', row['token_sha256']))
 
 
 def encoded(data):
@@ -28,12 +51,26 @@ class RelayVoice:
         self.store = store
         self.key = None
         self.servers = []
-        self.cap = int(os.getenv('AR_VOICE_CAP_S', '36000'))
-        key, servers = config_paths()
-        if key.is_file() and servers.is_file():
-            self.key = key.read_bytes()
-            self.signer = Ed25519PrivateKey.from_private_bytes(self.key)
-            self.servers = json.loads(servers.read_text(encoding='utf-8'))
+        self.cap = 36000
+        try:
+            if any(name in os.environ for name in ('AR_VOICE_PASS_KEY', 'AR_VOICE_SERVERS',
+                                                   'AR_VOICE_ISSUER', 'AR_VOICE_CAP_S')):
+                key = base64.b64decode(os.environ['AR_VOICE_PASS_KEY'], validate=True)
+                signer = Ed25519PrivateKey.from_private_bytes(key)
+                servers = json.loads(os.environ['AR_VOICE_SERVERS'])
+                issuer = os.getenv('AR_VOICE_ISSUER', 'cn')
+                cap = int(os.getenv('AR_VOICE_CAP_S', '36000'))
+                if (not isinstance(servers, list) or not all(map(valid_server, servers))
+                        or not re.fullmatch('[A-Za-z0-9_-]{1,64}', issuer) or cap < 0):
+                    raise ValueError
+                self.key, self.signer, self.servers = key, signer, servers
+                self.cap, self.issuer = cap, issuer
+        except Exception:
+            logging.getLogger(__name__).warning('语音配置无效，语音已关闭')
+        self.ensure_tables(store)
+
+    @staticmethod
+    def ensure_tables(store):
         with store.connect() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS voice_plans(account TEXT PRIMARY KEY, plan TEXT, pro_until TEXT, source TEXT);
@@ -45,20 +82,27 @@ class RelayVoice:
     def config(self):
         return {'voice': {'enabled': True}} if any(s['on'] for s in self.servers) else {}
 
-    def acct(self, owner):
-        return hmac.digest(self.key, owner.encode(), 'sha256')[:8].hex()
+    @staticmethod
+    def acct(key, owner):
+        return hmac.digest(key, owner.encode(), 'sha256')[:8].hex()
 
     def state(self, owner):
+        return self.account_state(self.store, owner, self.key, self.cap)
+
+    @staticmethod
+    def account_state(store, owner, key, cap):
         today = datetime.now(timezone.utc).date()
         reset = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
-        with self.store.connect() as db:
+        with store.connect() as db:
             plan = db.execute('SELECT plan,pro_until FROM voice_plans WHERE account=?', (owner,)).fetchone()
             usage = db.execute('SELECT seconds FROM voice_usage WHERE acct=? AND month=?',
-                               (self.acct(owner) if self.key else '', today.strftime('%Y-%m'))).fetchone()
+                               (RelayVoice.acct(key, owner) if key else '', today.strftime('%Y-%m'))).fetchone()
         until = plan[1] if plan else None
         active = plan and plan[0] == 'pro' and until and until >= today.isoformat()
-        return dict(plan='pro' if active else 'free', pro_until=until,
-                    voice=dict(used_s=usage[0] if usage else 0, cap_s=self.cap, resets=reset.isoformat()))
+        expiry = (int(datetime.fromisoformat(until).replace(tzinfo=timezone.utc).timestamp()) + 86400
+                  if active else 0)
+        return dict(plan='pro' if active else 'free', pro_until=expiry, pro_until_date=until,
+                    voice=dict(used_s=usage[0] if usage else 0, cap_s=cap, resets=reset.isoformat()))
 
     def issue(self, token):
         server = next((s for s in self.servers if s['on']), None)
@@ -75,7 +119,7 @@ class RelayVoice:
         if left <= 0:
             return web.json_response(dict(error='quota', resets=state['voice']['resets']), status=403)
         now = int(time.time())
-        claims = dict(v=1, iss='cn', acct=self.acct(owner), plan='pro', left_s=left, max_rec_s=300,
+        claims = dict(v=1, iss=self.issuer, acct=self.acct(self.key, owner), plan='pro', left_s=left, max_rec_s=300,
                       iat=now, exp=now+900, pid=secrets.token_hex(8))
         payload = encoded(json.dumps(claims, separators=(',', ':')).encode())
         prefix = 'v1.' + payload
