@@ -32,7 +32,7 @@ struct TableViewer: View {
                     .padding(.vertical, 4)
             }
             if data.header.isEmpty {
-                Text(LK(text.isEmpty ? "文件是空的" : "这张表格读不出来"))
+                Text(L(text.isEmpty ? "文件是空的" : "这张表格读不出来"))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity)

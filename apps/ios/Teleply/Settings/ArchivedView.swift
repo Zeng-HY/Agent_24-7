@@ -25,14 +25,14 @@ struct ArchivedView: View {
                     apps.contains("codex") ? L("Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。") : "",
                     apps.contains("deepseek") ? L("DeepSeek 没有删除对话的功能，只能恢复。") : "",
                     apps.contains("claude") ? L("Claude 可以归档和恢复，需电脑解锁；有工作副本的会话请在电脑上归档。暂不支持删除。") : "",
-                ].joined(separator: " ")
+                ].filter { !$0.isEmpty }.joined(separator: " ")
                 if !explain.isEmpty {
                     Text(explain)
                         .captionFont()
                         .foregroundStyle(Palette.muted)
                 }
                 if let note {
-                    Text(LK(note))
+                    Text(L(note))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                         .task(id: note) { AccessibilityNotification.Announcement(L(note)).post() }

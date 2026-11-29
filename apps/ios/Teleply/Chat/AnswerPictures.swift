@@ -95,7 +95,7 @@ struct AnswerPicture: View {
                         .foregroundStyle(Palette.accent)
                 }
             } else {
-                Text(LK(label))
+                Text(L(label))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .lineLimit(2)
@@ -150,7 +150,7 @@ struct ResourcePicture: View {
                     .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: 360)
             } else {
-                Text(failed ? LK("这张图没能加载") : LK(name))
+                Text(failed ? L("这张图没能加载") : name)
                     .noteFont()
                     .foregroundStyle(failed ? Palette.danger : Palette.muted)
                     .lineLimit(2)
@@ -253,7 +253,7 @@ private struct FileStripCard: View {
                 }
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                Text(LK(label))
+                Text(L(label))
                     .captionFont()
                     .foregroundStyle(Palette.ink)
                     .lineLimit(2)

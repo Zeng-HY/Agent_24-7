@@ -28,12 +28,12 @@ struct NotifySection: View {
             Text("手机通知")
         } footer: {
             if let note = push.note {
-                Text(LK(note))
+                Text(L(note))
                     .task(id: note) { AccessibilityNotification.Announcement(L(note)).post() }
             } else if push.phase == .unavailable {
                 Text("服务器还没开通遥应通知")
             } else if model.island.enabled == false {
-                Text(LK(UIDevice.current.userInterfaceIdiom == .pad
+                Text(L(UIDevice.current.userInterfaceIdiom == .pad
                         ? "这台 iPad 没有可用的实时活动。"
                         : "系统里关了遥应的实时活动：到系统设置 → 遥应 里打开。"))
             }
@@ -84,7 +84,7 @@ struct VoiceSection: View {
         } header: {
             Text("语音输入")
         } footer: {
-            Text(LK(available == false ? "这台电脑没开语音：麦克风会改用 iPhone 自带的识别，结果同样只放进输入框。"
+            Text(L(available == false ? "这台电脑没开语音：麦克风会改用 iPhone 自带的识别，结果同样只放进输入框。"
                 : "录音交给电脑上的语音服务识别，不保存在手机上；识别出的文字只放进输入框，不会自动发送。"))
         }
         .listRowBackground(Palette.controlFill)
@@ -116,7 +116,7 @@ struct VoiceTermsView: View {
                 .noteFont()
                 .foregroundStyle(Palette.muted)
             if let note {
-                Text(LK(note))
+                Text(L(note))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .task(id: note) { AccessibilityNotification.Announcement(L(note)).post() }
@@ -191,9 +191,9 @@ struct PermissionSection: View {
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         } label: {
             LabeledContent {
-                Text(LK(value))
+                Text(L(value))
             } label: {
-                Text(LK(name))
+                Text(L(name))
             }
             .foregroundStyle(Palette.ink)
         }

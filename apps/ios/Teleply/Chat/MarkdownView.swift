@@ -267,7 +267,7 @@ struct CodePanel: View {
                 .foregroundStyle(Palette.muted)
                 .padding(.horizontal, 8)
                 .frame(minHeight: 44)
-                .accessibilityLabel(Text(LK(copyLabel)))
+                .accessibilityLabel(Text(copyLabel))
                 .task(id: copied) {
                     guard copied else { return }
                     try? await Task.sleep(for: .seconds(1.5))

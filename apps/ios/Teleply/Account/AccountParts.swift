@@ -47,7 +47,7 @@ struct AccountField: View {
                         .padding(.horizontal, 12)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
-                        .accessibilityLabel(Text(LK(shown ? "隐藏密码" : "显示密码")))
+                        .accessibilityLabel(Text(L(shown ? "隐藏密码" : "显示密码")))
                         .padding(.trailing, 8)
                 }
             }

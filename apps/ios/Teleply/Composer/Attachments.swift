@@ -304,7 +304,7 @@ private struct Tile: View {
                         .lineLimit(1)
                 }
                 if let status {
-                    Text(LK(status))
+                    Text(L(status))
                         .scaledFont(11, relativeTo: .caption2)
                         .foregroundStyle(failed ? Palette.danger : Palette.muted)
                         .lineLimit(1)
@@ -372,7 +372,7 @@ struct PickerSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if workspace.paneBusy && workspace.picker != "file" { ProgressView().frame(maxWidth: .infinity) }
                     if let error = workspace.paneError, workspace.picker != "file" {
-                        Text(LK(error))
+                        Text(L(error))
                             .noteFont()
                             .foregroundStyle(Palette.danger)
                     }
@@ -411,11 +411,11 @@ struct PickerSheet: View {
         let workspace = model.workspace
         let items = data["items"].array
         HStack(spacing: 8) {
-            TextField("", text: $query, prompt: Text(LK(name == "skill" ? "搜索技能" : "搜索对话")).foregroundStyle(Palette.muted))
+            TextField("", text: $query, prompt: Text(L(name == "skill" ? "搜索技能" : "搜索对话")).foregroundStyle(Palette.muted))
                 .submitLabel(.search)
                 .onSubmit { workspace.refresh(name, query: query) }
                 .fieldBox()
-                .accessibilityLabel(Text(LK(name == "skill" ? "搜索技能" : "搜索对话")))
+                .accessibilityLabel(Text(L(name == "skill" ? "搜索技能" : "搜索对话")))
             Button("搜索") { workspace.refresh(name, query: query) }
                 .buttonStyle(PillStyle())
                 .disabled(workspace.paneBusy)

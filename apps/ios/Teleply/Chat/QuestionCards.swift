@@ -112,7 +112,7 @@ struct CardStatus: View {
     let text: String
 
     var body: some View {
-        Text(LK(text))
+        Text(L(text))
             .noteFont()
             .foregroundStyle(Palette.accent)
             .task(id: text) { AccessibilityNotification.Announcement(L(text)).post() }
@@ -241,7 +241,7 @@ private struct CodexQuestionCard: View {
                     CardStatus(text: "答案已提交，等 Codex 接着做")
                 }
                 if let error = workspace.error {
-                    Text(LK(error))
+                    Text(L(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -348,7 +348,7 @@ private struct CodexApprovalCard: View {
                     CardStatus(text: "已交给 Codex")
                 }
                 if let error = workspace.error {
-                    Text(LK(error))
+                    Text(L(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }

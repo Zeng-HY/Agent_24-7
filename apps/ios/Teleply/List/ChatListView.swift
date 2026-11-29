@@ -471,7 +471,7 @@ private struct ListDisplayMenu: View {
             }
             .pickerStyle(.menu)
             if known == nil {
-                Text(LK(model.sources.failed != nil && !model.sources.loading ? "读不到这台电脑上有哪些应用，可在列表上方重试" : "正在读取这台电脑上的应用…"))
+                Text(L(model.sources.failed != nil && !model.sources.loading ? "读不到这台电脑上有哪些应用，可在列表上方重试" : "正在读取这台电脑上的应用…"))
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -537,7 +537,7 @@ private struct UndoBar: View {
         if let undo = model.undo {
             HStack(spacing: 4) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(LK(undo.waiting ? "正在归档…" : "对话已归档"))
+                    Text(L(undo.waiting ? "正在归档…" : "对话已归档"))
                         .smallBodyFont()
                         .foregroundStyle(.white)
                     Text(undo.chat.title)
@@ -594,7 +594,7 @@ private struct EmptyList: View {
                 Button("重试", action: model.retrySources)
                     .buttonStyle(PillStyle())
             } else {
-                Text(LK(failure == nil ? "没有找到对话" : "暂时无法读取对话"))
+                Text(L(failure == nil ? "没有找到对话" : "暂时无法读取对话"))
                     .headingFont()
                     .foregroundStyle(Palette.ink)
                 if !conditions.isEmpty {

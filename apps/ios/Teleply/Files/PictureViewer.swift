@@ -36,7 +36,7 @@ struct PictureViewerPage: View {
                     topBar(files)
                     Spacer(minLength: 0)
                     if let note {
-                        Text(LK(note))
+                        Text(L(note))
                             .noteFont()
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, alignment: .leading)

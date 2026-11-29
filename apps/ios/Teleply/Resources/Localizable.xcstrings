@@ -9124,7 +9124,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The command %@ is running will be ended and its result discarded; your words will go to %@ right away."
+            "value": "The command that %@ is running will be ended and its result discarded; your words go to %@ right away."
           }
         }
       }

@@ -42,7 +42,7 @@ struct FilesSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity) }
                     if let error = workspace.paneError {
-                        Text(LK(error))
+                        Text(L(error))
                             .noteFont()
                             .foregroundStyle(Palette.danger)
                     }
@@ -304,7 +304,7 @@ struct FilePage: View {
             ? { await workspace.previewResource(for: workspace.data, path: $0) } : nil
         if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
         if let error = workspace.paneError {
-            Text(LK(error))
+            Text(L(error))
                 .noteFont()
                 .foregroundStyle(Palette.danger)
         }
@@ -318,7 +318,7 @@ struct FilePage: View {
             unshown(name, size: workspace.data["meta"]["size"].int64())
         }
         if !workspace.fileNote.isEmpty {
-            Text(LK(workspace.fileNote))
+            Text(L(workspace.fileNote))
                 .noteFont()
                 .foregroundStyle(Palette.muted)
                 .frame(maxWidth: .infinity)
@@ -359,14 +359,14 @@ struct FilePage: View {
             HStack(spacing: 12) {
                 if workspace.transferring {
                     ProgressView()
-                    Text(LK(workspace.transfer.isEmpty ? "正在准备…" : workspace.transfer))
+                    Text(L(workspace.transfer.isEmpty ? "正在准备…" : workspace.transfer))
                         .noteFont()
                         .monospacedDigit()
                         .foregroundStyle(Palette.ink)
                     Button("取消") { workspace.cancelCopy() }
                         .buttonStyle(PillStyle(kind: .text))
                 } else if let note {
-                    Text(LK(note))
+                    Text(L(note))
                         .noteFont()
                         .foregroundStyle(Palette.ink)
                         .lineLimit(2)
@@ -455,7 +455,7 @@ struct DiffPage: View {
                 }
                 if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity) }
                 if let error = workspace.paneError {
-                    Text(LK(error))
+                    Text(L(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }

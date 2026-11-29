@@ -96,7 +96,7 @@ struct RuntimePanel: View {
                             .foregroundStyle(ink)
                             .padding(.leading, 1)
                     } else {
-                        Text(LK(contextText(state)))
+                        Text(L(contextText(state)))
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(Palette.muted)
                     }
@@ -146,7 +146,7 @@ struct RuntimePanel: View {
 
     private func tile(_ label: String, _ value: String, _ original: String?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(LK(label))
+            Text(L(label))
                 .captionFont()
                 .foregroundStyle(Palette.muted)
             HStack(alignment: .lastTextBaseline, spacing: 4) {

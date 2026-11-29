@@ -295,7 +295,7 @@ private struct ProcessHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(Text(LK(open ? "已展开" : "已收起")))
+        .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
     }
 }
 

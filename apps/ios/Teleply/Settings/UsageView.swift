@@ -92,7 +92,7 @@ struct UsageView: View {
     @ViewBuilder private func codexSection(_ codex: CodexUsage, now: Int64) -> some View {
         Section("Codex") {
             if !codex.available {
-                Text(LK(codex.reason.isEmpty ? "读不到 Codex 的用量" : codex.reason))
+                Text(L(codex.reason.isEmpty ? "读不到 Codex 的用量" : codex.reason))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
             } else {
@@ -138,7 +138,7 @@ struct UsageView: View {
                 ForEach(Array(credits.enumerated()), id: \.offset) { _, credit in
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(LK(credit.title.isEmpty ? "用量重置" : credit.title))
+                            Text(L(credit.title.isEmpty ? "用量重置" : credit.title))
                             Text(resetExpiryLine(credit, zone: zone))
                                 .captionFont()
                                 .foregroundStyle(Palette.muted)
@@ -162,7 +162,7 @@ struct UsageView: View {
     @ViewBuilder private func claudeSection(_ claude: ClaudeUsage) -> some View {
         Section("Claude") {
             if !claude.available {
-                Text(LK(claude.reason.isEmpty ? "读不到 Claude 的用量" : claude.reason))
+                Text(L(claude.reason.isEmpty ? "读不到 Claude 的用量" : claude.reason))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
             } else {

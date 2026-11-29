@@ -47,12 +47,12 @@ struct GenericQuestionCard: View {
                 }
             }
             if !blocked.isEmpty {
-                Text(LK(blocked))
+                Text(L(blocked))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
             }
             if let error = model.workspace.error {
-                Text(LK(error))
+                Text(L(error))
                     .noteFont()
                     .foregroundStyle(Palette.danger)
             }

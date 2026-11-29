@@ -122,7 +122,7 @@ struct DrawerView: View {
             NoteBar(text: error, tone: .error, action: "重试", onAction: model.retrySources)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         case .loading(let text):
-            Text(LK(text))
+            Text(L(text))
                 .noteFont()
                 .foregroundStyle(Palette.muted)
                 .padding(12)
@@ -186,7 +186,7 @@ struct DrawerView: View {
         }()
         return HStack(spacing: 10) {
             Circle().fill(dot).frame(width: 10, height: 10)
-            Text(LK(text))
+            Text(L(text))
                 .noteFont()
                 .foregroundStyle(Palette.muted)
                 .lineLimit(2)
@@ -279,7 +279,7 @@ private struct TreeApp: View {
         }
         .buttonStyle(RowPressStyle(radius: 12))
         .padding(.top, 12)
-        .accessibilityValue(Text(LK(open ? "已展开" : "已收起")))
+        .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
     }
 }
 
@@ -314,7 +314,7 @@ private struct TreeProject: View {
                 .frame(minHeight: 44)
             }
             .buttonStyle(RowPressStyle(radius: 12))
-            .accessibilityValue(Text(LK(open ? "已展开" : "已收起")))
+            .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
             if let add {
                 Button(action: add) {
                     Image(systemName: "plus")
@@ -403,6 +403,6 @@ struct StatusDot: View {
         }
         .frame(width: 7, height: 7)
         .accessibilityElement()
-        .accessibilityLabel(Text(LK(running ? "运行中" : "等待你处理")))
+        .accessibilityLabel(Text(L(running ? "运行中" : "等待你处理")))
     }
 }

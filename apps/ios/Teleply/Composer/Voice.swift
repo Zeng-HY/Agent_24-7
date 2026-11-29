@@ -484,7 +484,7 @@ struct VoiceLive: View {
         ScrollView {
             Group {
                 if voice.heard.isEmpty && voice.partial.isEmpty {
-                    Text(LK(voice.mode == .finishing ? "正在出字…" : "正在听…"))
+                    Text(L(voice.mode == .finishing ? "正在出字…" : "正在听…"))
                         .foregroundStyle(Palette.muted)
                 } else {
                     Text("\(Text(voice.heard).foregroundStyle(Palette.ink))\(Text(voice.partial).foregroundStyle(Palette.muted))")
@@ -547,7 +547,7 @@ struct VoiceBar: View {
                 .foregroundStyle(Palette.muted)
                 .padding(.horizontal, 6)
             if voice.mode == .hold {
-                Text(LK(voice.cancelArmed ? "松开取消" : "松开放入 · 上滑取消"))
+                Text(L(voice.cancelArmed ? "松开取消" : "松开放入 · 上滑取消"))
                     .captionFont()
                     .foregroundStyle(voice.cancelArmed ? Palette.danger : Palette.muted)
                     .lineLimit(1)

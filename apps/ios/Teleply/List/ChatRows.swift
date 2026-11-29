@@ -91,7 +91,7 @@ struct ChatRow: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityValue(Text(LK(open.map { $0 ? "已展开" : "已收起" } ?? "")))
+        .accessibilityValue(Text(L(open.map { $0 ? "已展开" : "已收起" } ?? "")))
     }
 
     private var title: some View {
@@ -188,7 +188,7 @@ struct FoldRow: View {
                 .padding(.bottom, 12)
         }
         .buttonStyle(RowPressStyle())
-        .accessibilityValue(Text(LK(open ? "已展开" : "已收起")))
+        .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
     }
 }
 

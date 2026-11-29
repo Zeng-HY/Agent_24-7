@@ -260,7 +260,7 @@ struct ConversationView: View {
                         .labelStyle(.iconOnly)
                 }
                 .keyboardShortcut("s", modifiers: [.command, .control])
-                .accessibilityLabel(Text(LK(column.collapsed ? "展开对话列表" : "收起对话列表")))
+                .accessibilityLabel(Text(L(column.collapsed ? "展开对话列表" : "收起对话列表")))
             }
         }
         // The middle of the bar takes what the back button and the right side leave; the title sits left in it, so it
@@ -580,7 +580,7 @@ private struct StopPill: View {
         }
         .buttonStyle(PressScaleStyle())
         .disabled(!enabled)
-        .accessibilityHint(Text(LK(enabled ? "" : "暂时不能控制这个来源")))
+        .accessibilityHint(Text(L(enabled ? "" : "暂时不能控制这个来源")))
     }
 }
 
@@ -592,7 +592,7 @@ private struct ConversationTitle: View {
         let folder = model.chat?.folder.isEmpty == false ? model.chat?.folder ?? "" : model.pageMeta["folder"].string()
         let meta = [folder, Labels.sourceName(model.app, catalog: model.catalog)].filter { !$0.isEmpty }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 2) {
-            Text(LK(model.chat?.title ?? "对话"))
+            Text(model.chat?.title ?? L("对话"))
                 .chatTitleFont()
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)

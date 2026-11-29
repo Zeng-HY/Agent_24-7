@@ -205,7 +205,7 @@ private struct ExpandedPreview: View {
                         if peer.status == .working, let name = IslandWords.stepName(peer.step) {
                             Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.8))
                         }
-                        Text(LK(peer.status == .waiting ? "等你" : "4:31"))
+                        Text(L(peer.status == .waiting ? "等你" : "4:31"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(peer.status == .waiting ? Palette.askGo : .white)
                     }
@@ -276,7 +276,7 @@ private struct LockCardPreview: View {
                         if peer.status == .working, let name = IslandWords.stepName(peer.step) {
                             Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.ink.opacity(0.8))
                         }
-                        Text(LK(peer.status == .waiting ? "等你" : "4:31"))
+                        Text(L(peer.status == .waiting ? "等你" : "4:31"))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(peer.status == .waiting ? Palette.askGo : Palette.ink)
                     }

@@ -61,13 +61,13 @@ struct NewChatSheet: View {
                     }
                     if known == nil { sourceNote(app) }
                     if ready, let error = workspace.error {
-                        Text(LK(error))
+                        Text(L(error))
                             .noteFont()
                             .foregroundStyle(Palette.danger)
                     }
                     NewComposer(model: model, app: app, saved: saved, ready: ready)
                     if let note = workspace.newNote {
-                        Text(LK(note))
+                        Text(L(note))
                             .noteFont()
                             .foregroundStyle(Palette.muted)
                     }
@@ -186,7 +186,7 @@ struct NewChatSheet: View {
                 if !data.has("folders") {
                     Text("首次读取电脑上的项目…")
                 } else if folders.isEmpty {
-                    Text(LK(app == "deepseek" ? "电脑上的 DeepSeek 还没有工作区" : "电脑上还没有项目文件夹"))
+                    Text(L(app == "deepseek" ? "电脑上的 DeepSeek 还没有工作区" : "电脑上还没有项目文件夹"))
                 }
             }
             .onAppear { workspace.loadNewFolders() }
@@ -244,7 +244,7 @@ struct NewChatSheet: View {
                             ForEach(Array(efforts.enumerated()), id: \.offset) { _, effort in
                                 let id = effort["id"].string()
                                 let label = effort["label"].string()
-                                Text(LK(app == "codex" ? effortName(id) : label.isEmpty ? id : label)).tag(id)
+                                Text(L(app == "codex" ? effortName(id) : label.isEmpty ? id : label)).tag(id)
                             }
                         }
                         .pickerStyle(.palette)
@@ -326,11 +326,11 @@ private struct ChoiceRowLabel: View {
                 .foregroundStyle(Palette.muted)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(LK(title))
+                Text(L(title))
                     .scaledFont(15, .medium, relativeTo: .callout)
                     .foregroundStyle(Palette.ink.opacity(enabled ? 1 : 0.6))
                     .lineLimit(1)
-                Text(LK(detail))
+                Text(L(detail))
                     .captionFont()
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
@@ -399,7 +399,7 @@ private struct NewComposer: View {
                 .disabled(!canCreate)
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel(Text("创建并发送"))
-                .accessibilityValue(Text(LK(workspace.busy ? "提交中" : "")))
+                .accessibilityValue(Text(L(workspace.busy ? "提交中" : "")))
             }
         }
         .padding(.horizontal, 6)

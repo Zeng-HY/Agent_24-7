@@ -243,7 +243,7 @@ private struct SteerWaitBar: View {
                     }
                 }
                 if let note = chat.killNote {
-                    Text(LK(note))
+                    Text(L(note))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                         .lineLimit(3)
@@ -523,7 +523,7 @@ struct ComposerCard: View {
         // The system turns a menu that opens upward around; the models stay first (spec 4.3).
         .menuOrder(.fixed)
         .accessibilityLabel(Text("\(modeName)：\(labels.mode)"))
-        .accessibilityValue(Text(LK(labels.plan ? "计划模式" : "")))
+        .accessibilityValue(Text(L(labels.plan ? "计划模式" : "")))
     }
 
     /// 11-27 (design §4.1, S1): a tap sends an interjection while the source runs, unless the assistant only queues; a
@@ -546,9 +546,9 @@ struct ComposerCard: View {
         .buttonStyle(PressScaleStyle(scale: 0.88))
         .disabled(!enabled)
         .keyboardShortcut(.return, modifiers: .command)
-        .accessibilityLabel(Text(LK(steers ? "发送（插话）" : tapQueues ? "发送并排队" : "发送")))
-        .accessibilityHint(Text(LK(steers && queues ? "按住可排队" : "")))
-        .accessibilityValue(Text(LK(model.conversation.submitting ? "提交中" : "")))
+        .accessibilityLabel(Text(L(steers ? "发送（插话）" : tapQueues ? "发送并排队" : "发送")))
+        .accessibilityHint(Text(L(steers && queues ? "按住可排队" : "")))
+        .accessibilityValue(Text(L(model.conversation.submitting ? "提交中" : "")))
         if steers && queues {
             button.contextMenu {
                 Button("排队到这一轮结束后再发") { model.conversation.send(queue: true) }
@@ -668,14 +668,14 @@ private struct StatusLine: View {
         if let voice, let pill = voice.pill {
             // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
             HStack(spacing: 4) {
-                Text(LK(pill.text))
+                Text(L(pill.text))
                     .noteFont()
                     .foregroundStyle(pill.error ? Palette.danger : Palette.muted)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 4)
                 if let action = pill.action {
-                    Button(LK(action)) { voice.runPill() }
+                    Button(L(action)) { voice.runPill() }
                         .buttonStyle(PillStyle(kind: .text, minHeight: 32))
                 }
             }
@@ -710,7 +710,7 @@ private struct StatusLine: View {
         let opens = blocked == nil && away != nil && text == away
         if let text {
             HStack(spacing: 4) {
-                Text(LK(text))
+                Text(L(text))
                     .noteFont()
                     .foregroundStyle(isError ? Palette.danger : Palette.muted)
                     // The computer's reason whole: it says what to do.

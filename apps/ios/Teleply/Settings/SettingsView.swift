@@ -325,12 +325,12 @@ struct DeveloperView: View {
                         .disabled(model.island.working)
                 }
                 if model.island.enabled == false {
-                    Text(LK(islandUnavailable))
+                    Text(L(islandUnavailable))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                 }
                 if let note = model.island.note {
-                    Text(LK(note)).noteFont().foregroundStyle(Palette.muted)
+                    Text(L(note)).noteFont().foregroundStyle(Palette.muted)
                 }
                 // The sketch is of an iPhone's island; on an iPad it says nothing useful.
                 if UIDevice.current.userInterfaceIdiom != .pad {
@@ -348,7 +348,7 @@ struct DeveloperView: View {
                 Button("清空记录") { speed.clear() }
                     .disabled(speed.records.isEmpty)
                 if !speed.records.isEmpty || speed.enabled {
-                    Text(LK(speed.records.isEmpty ? "暂无记录" : speed.records.joined(separator: "\n\n")))
+                    Text(L(speed.records.isEmpty ? "暂无记录" : speed.records.joined(separator: "\n\n")))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                 }
@@ -487,7 +487,7 @@ private struct ServiceAddressView: View {
                         .disabled(model.busy)
                 }
                 if let error = model.error {
-                    Text(LK(error))
+                    Text(L(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }

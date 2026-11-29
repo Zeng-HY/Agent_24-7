@@ -166,7 +166,7 @@ struct TaskCard: View {
         let settled = raw["on_screen"].bool() && !tasks.isNull && !tasks.array.contains { $0.string() == title }
         let status = model.workspace.cards["task:" + title] ?? ""
         TimelineCard {
-            Text(LK(offer ? "Claude 问要不要新开一个对话" : "Claude 提议新开一个任务"))
+            Text(L(offer ? "Claude 问要不要新开一个对话" : "Claude 提议新开一个任务"))
                 .captionFont()
                 .foregroundStyle(Palette.muted)
                 .padding(.bottom, 6)
@@ -187,7 +187,7 @@ struct TaskCard: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 6)
-                .accessibilityValue(Text(LK(full ? "已展开" : "已收起")))
+                .accessibilityValue(Text(L(full ? "已展开" : "已收起")))
             }
             if offer {
                 CardNote(text: "要在电脑上选「New session」或「Do it here」。", color: Palette.muted)
@@ -249,7 +249,7 @@ private struct CardNote: View {
     let color: Color
 
     var body: some View {
-        Text(LK(text))
+        Text(L(text))
             .noteFont()
             .foregroundStyle(color)
             .padding(.top, 10)
@@ -274,7 +274,7 @@ struct SubagentCard: View {
                 .foregroundStyle(Palette.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if running || done {
-                Text(LK(running ? "运行中" : "已完成"))
+                Text(L(running ? "运行中" : "已完成"))
                     .captionFont()
                     .foregroundStyle(Palette.muted)
             }
@@ -345,7 +345,7 @@ struct CodexPlanCard: View {
                     .padding(.trailing, 8)
                 }
                 .buttonStyle(.plain)
-                .accessibilityValue(Text(LK(open ? "已展开" : "已收起")))
+                .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
                 if open {
                     MarkdownView(source: plan["text"].string())
                         .padding(.top, 8)
