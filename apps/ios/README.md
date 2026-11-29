@@ -1,4 +1,19 @@
-# 遥应 Teleply iOS 版（原生 SwiftUI；0.9.4 构建 38 已传 TestFlight；0.9.3 构建 37 已传 TestFlight；0.9.2 构建 36 已传 TestFlight；0.9.1 构建 35 已传 TestFlight；0.9.0 构建 34 已传 TestFlight；0.8.0 构建 33 已传 TestFlight；0.7.6 构建 32 已传 TestFlight；0.7.5 构建 31 已传 TestFlight；0.7.4 构建 30 滚动诊断测试版已传 TestFlight；0.7.4 构建 29 已传 TestFlight；0.7.3 构建 28 已传 TestFlight；0.7.2 构建 27 已传 TestFlight；0.7.1 构建 26 已传 TestFlight；0.7.0 构建 25 已传 TestFlight；0.6.6 构建 24 已传 TestFlight；0.6.5 构建 23 已传 TestFlight；0.6.0 灵动岛）
+# 遥应 Teleply iOS 版（原生 SwiftUI；1.0 构建 39 已传 TestFlight；0.9.4 构建 38 已传 TestFlight；0.9.3 构建 37 已传 TestFlight；0.9.2 构建 36 已传 TestFlight；0.9.1 构建 35 已传 TestFlight；0.9.0 构建 34 已传 TestFlight；0.8.0 构建 33 已传 TestFlight；0.7.6 构建 32 已传 TestFlight；0.7.5 构建 31 已传 TestFlight；0.7.4 构建 30 滚动诊断测试版已传 TestFlight；0.7.4 构建 29 已传 TestFlight；0.7.3 构建 28 已传 TestFlight；0.7.2 构建 27 已传 TestFlight；0.7.1 构建 26 已传 TestFlight；0.7.0 构建 25 已传 TestFlight；0.6.6 构建 24 已传 TestFlight；0.6.5 构建 23 已传 TestFlight；0.6.0 灵动岛）
+
+## 1.0：上架 App Store 海外区的第一版（11-29，构建 39 已传 TestFlight）
+
+- 构建 39（Codemagic `6b0b986da92569fd3542f627`，约 5 分钟，`UPLOAD SUCCEEDED`），从 `ios-1.0`（`648076d`）打；版本 1.0。打包前 `TeleplyCore` 423 项测试（52 个套件）全过，包检查通过。只进内部测试；提交审核由你在 App Store Connect 里做，步骤见 `docs/app-store-listing.md`。
+- **这一版是什么**：0.9.4 的全部内容（登录页注册开关，`ios-094`），再加三样：
+  - **英文界面补全**（设计 `docs/handoff-ios-1.0-english.md`）：系统语言是英文时，原来有 100 多处显示中文，比如文件打不开时的提示、待确认消息的重发和移除、Codex 的批准卡、通用卡片、用量页、图片和表格查看、iPad 收起/展开对话列表的按钮。现在都有英文。对话标题、文件名、电脑的报错这些原文照原样显示。
+  - **以后不再漏**：`scripts/check-strings.py` 在 `ci-check.sh` 编译前检查 App 和灵动岛里的每个中文字面量都有英文；不翻的写在 `scripts/strings-allowlist.txt`，注明原因。
+  - **上架截图**（设计 `docs/handoff-ios-1.0.md` 第 2 节）：`testStoreShotsChinese` / `testStoreShotsEnglish`，调试参数 `-TeleplyStoreShots` 藏掉「本地示例」提示。iPhone 6.9 英寸 1320×2868 五张、iPad 13 英寸 2064×2752 六张，中英文各一套。
+- **没做到的**：`TeleplyModel` 里拼好的几句带数字的话还是中文：用量页的日期和重置那几行、新建对话的进度、会话状态底部那一行。都要连着电脑才看得到。
+
+### 留给你在真机上验（1.0）
+
+1. iPhone 系统语言改成英文：登录、我的电脑、对话列表、对话页、设置都是英文；对话标题和文件名照原样。
+2. 改回中文：界面和 0.9.4 一样。
+3. 退出登录：最下面有「忘记密码？」「创建账号」。
 
 ## 0.9.4：登录页不再因为启动时没问到就一直显示「暂未开放注册」（11-29，构建 38 已传 TestFlight）
 
