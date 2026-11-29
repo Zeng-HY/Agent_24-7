@@ -8496,6 +8496,36 @@
           }
         }
       }
+    },
+    "正在确认是否开放注册…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking Sign-Up Availability…"
+          }
+        }
+      }
+    },
+    "重新检查是否开放注册": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Sign-Up Availability Again"
+          }
+        }
+      }
+    },
+    "从左边选一个对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a conversation on the left"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
