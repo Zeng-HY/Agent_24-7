@@ -11,7 +11,10 @@ enum SendDemoSeed {
     /// The request id of the demo's 电脑没收到 send; its body's request_id matches it, as a real send's does.
     static let request = "fixture-send-missing"
     /// What the user wrote; the copy's words and the body's text are the same.
-    static let text = "把发布说明整理成三条，发我看看。"
+    static var text: String {
+        let english = Labels.language.hasPrefix("en")
+        return english ? "Turn the release notes into three points and send them to me." : "把发布说明整理成三条，发我看看。"
+    }
 
     static let on: Bool = {
         #if DEBUG

@@ -52,7 +52,7 @@ public func pendingCards(app: String, raw: JSONValue, catalog: AgentCatalogSnaps
             if card["kind"].string() == "approval" {
                 let file = card["approval_type"].string() == "file"
                 let summary: String
-                if !card["answerable"].bool() { summary = "Codex 在电脑上等你处理" }
+                if !card["answerable"].bool() { summary = Labels.english ? "Codex Is Waiting for You on the Computer" : "Codex 在电脑上等你处理" }
                 else if file { summary = "Codex 想改文件" }
                 else { summary = "Codex 想运行命令" }
                 return PendingCard(kind: "approval", summary: summary)
@@ -80,7 +80,10 @@ public func genericCardTitle(_ card: JSONValue, app: String, assistant: String =
     let header = card["questions"].array.first?["header"].string() ?? ""
     if !header.isEmpty { return header }
     let named = assistant.isEmpty ? catalog.name(app) : assistant
-    return card["kind"].string() == "approval" ? named + " 等你批准" : named + " 有问题要问你"
+    if card["kind"].string() == "approval" {
+        return named + (Labels.english ? " Is Waiting for Your Approval" : " 等你批准")
+    }
+    return named + (Labels.english ? " Has a Question for You" : " 有问题要问你")
 }
 
 /// Whether Claude's desktop shows a question laid out for the phone (web askParts): a prompt with choices or

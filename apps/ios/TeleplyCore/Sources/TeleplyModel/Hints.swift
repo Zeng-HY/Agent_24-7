@@ -13,6 +13,7 @@ public enum Hints {
         "未接收": "Not Received",
         "已取消排队": "Removed from Queue",
         "送达状态待确认": "Delivery Unconfirmed",
+        "电脑没收到": "Not Received",
         "停止请求已接收，等待轮次确认": "Stop request received. Waiting for the turn to confirm.",
         "连接中断，正在重连": "Connection lost. Reconnecting…",
         "登录失效，请返回账号页重新登录": "Your session has expired. Go back to Account and sign in again.",
@@ -72,7 +73,8 @@ public enum Hints {
 
     /// The seconds in the relay's "请在 N 秒后重试" (a request it limits, 429).
     static func wait(_ raw: String) -> Int? {
-        guard raw.hasPrefix("请在 "), raw.hasSuffix(" 秒后重试") else { return nil }
-        return Int(raw.dropFirst("请在 ".count).dropLast(" 秒后重试".count))
+        let prefix = "请在 ", suffix = " 秒后重试"  // english: parsed from the relay, never shown as is
+        guard raw.hasPrefix(prefix), raw.hasSuffix(suffix) else { return nil }
+        return Int(raw.dropFirst(prefix.count).dropLast(suffix.count))
     }
 }

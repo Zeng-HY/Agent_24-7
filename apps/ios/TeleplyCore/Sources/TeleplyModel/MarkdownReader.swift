@@ -319,9 +319,9 @@ public enum MarkdownReader {
             var words = runs(link.children, look)
             words.append(InlineRun(" "))
             if let note {
-                words.append(InlineRun("（\(note.short)）", link: answerNoteLink(note), muted: true))
+                words.append(InlineRun(Labels.english ? "(\(note.short))" : "（\(note.short)）", link: answerNoteLink(note), muted: true))
             } else {
-                words.append(InlineRun("（找不到文件）", muted: true))
+                words.append(InlineRun(Labels.english ? "(File not found)" : "（找不到文件）", muted: true))
             }
             return words
         }
@@ -330,13 +330,13 @@ public enum MarkdownReader {
             var inner = look; inner.link = answerNoteLink(note)
             var words = runs(link.children, inner)
             words.append(InlineRun(" "))
-            words.append(InlineRun("（\(note.short)）", link: answerNoteLink(note), muted: true))
+            words.append(InlineRun(Labels.english ? "(\(note.short))" : "（\(note.short)）", link: answerNoteLink(note), muted: true))
             return words
         }
         if localWebLink(destination) {
             var words = runs(link.children, look)
             words.append(InlineRun(" "))
-            words.append(InlineRun("（电脑本机网址，手机打不开）", muted: true))
+            words.append(InlineRun(Labels.english ? "(This is the computer’s own address; the phone can’t open it)" : "（电脑本机网址，手机打不开）", muted: true))
             return words
         }
         if let safe = safeWebLink(destination) {
@@ -347,7 +347,7 @@ public enum MarkdownReader {
         // words only (§6.1).
         var words = runs(link.children, look)
         if look.files == nil && fileLikeLink(destination) {
-            words.append(InlineRun("（链接未开放）"))
+            words.append(InlineRun(Labels.english ? "(link not available)" : "（链接未开放）"))
         }
         return words
     }
@@ -355,12 +355,12 @@ public enum MarkdownReader {
     private static func imageRuns(_ image: Image, _ look: Look) -> [InlineRun] {
         let label = image.plainText.isEmpty ? (image.source ?? "") : image.plainText
         if let files = look.files, let file = fileForLink(files, image.source ?? "") {
-            return [InlineRun("[图片：\(label)]", link: answerItemLink(file))]
+            return [InlineRun(Labels.english ? "[Image: \(label)]" : "[图片：\(label)]", link: answerItemLink(file))]
         }
         if let path = localPath(image.source) {
-            return [InlineRun("[图片：\(label)]", link: fileLink(path))]
+            return [InlineRun(Labels.english ? "[Image: \(label)]" : "[图片：\(label)]", link: fileLink(path))]
         }
-        return [InlineRun("[图片：\(label) · 可在当前文件中查看已授权资源]")]
+        return [InlineRun(Labels.english ? "[Image: \(label) · Authorized resources can be viewed in this file]" : "[图片：\(label) · 可在当前文件中查看已授权资源]")]
     }
 
     /// Opens only http and https addresses without a user part (Android Markdown.kt safeWebLink).

@@ -333,7 +333,9 @@ public final class ChatModel {
             do { try await pacer.wait(.milliseconds(500)) } catch { return }
             guard t == token else { return }
             seq += 1
-            let text = "## 实时示例 \(seq)\n" + String(repeating: "正在输出的一句话。", count: Int(seq))
+            let english = Labels.language.hasPrefix("en")
+            let sentence = english ? "A sentence being written." : "正在输出的一句话。"
+            let text = (english ? "## Live Demo " : "## 实时示例 ") + "\(seq)\n" + String(repeating: sentence, count: Int(seq))
             onFrame(LiveFrame(seq: seq, snapshot: false, messages: [Message(id: "demo-live", role: "assistant", text: text)],
                               control: nil), key)
             revision += 1

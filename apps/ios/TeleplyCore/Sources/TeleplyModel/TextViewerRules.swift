@@ -75,9 +75,10 @@ public func codeLanguage(_ lang: String, name: String) -> String {
 }
 
 /// What the page says when the computer sent only the start of a large text (§5.4, §6.2).
-public func truncationNotice(shownBytes: Int64, totalBytes: Int64) -> String? {
+public func truncationNotice(shownBytes: Int64, totalBytes: Int64, language: String = Labels.language) -> String? {
     guard totalBytes > shownBytes, shownBytes > 0 else { return nil }
-    return "只显示了开头 \(megabytes(shownBytes)) MB，共 \(megabytes(totalBytes)) MB，可以保存后看全文"
+    let english = language.hasPrefix("en")
+    return english ? "Only the first \(megabytes(shownBytes)) MB of \(megabytes(totalBytes)) MB is shown; save the file to see all of it" : "只显示了开头 \(megabytes(shownBytes)) MB，共 \(megabytes(totalBytes)) MB，可以保存后看全文"
 }
 
 /// One decimal place, as Android's TextViewerRules.

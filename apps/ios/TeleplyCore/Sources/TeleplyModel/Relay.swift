@@ -344,7 +344,7 @@ public struct RelayClient: Sendable {
         guard size > 0 else { throw ReadFailure("文件是空的，没有上传") }
         let params = catalog.info(agent).params
         guard size <= Int64(params.maxImageBytes) else {
-            throw ReadFailure("图片超过 \(params.maxImageBytes / (1024 * 1024))MB，传不上去")
+            throw ReadFailure(Labels.english ? "The image is over \(params.maxImageBytes / (1024 * 1024)) MB and can’t be uploaded." : "图片超过 \(params.maxImageBytes / (1024 * 1024))MB，传不上去")
         }
         let request = RelayRequest(method: .post,
                                    url: origin.url(try Self.devicePath(device, try Self.agentPath(agent, "upload")),
@@ -582,7 +582,7 @@ public struct RelayClient: Sendable {
         let response = try await transport.send(request)
         if response.status == 401 { try? vault?.write(origin.key, nil) }
         guard (200..<300).contains(response.status) else { throw ServiceFailure(status: response.status, body: response.body) }
-        guard response.body.count <= Self.thumbLimit else { throw ReadFailure("缩略图太大") }
+        guard response.body.count <= Self.thumbLimit else { throw ReadFailure(Labels.english ? "Thumbnail too large" : "缩略图太大") }
         return response.body
     }
 
@@ -598,7 +598,7 @@ public struct RelayClient: Sendable {
         let response = try await transport.send(request)
         if response.status == 401 { try? vault?.write(origin.key, nil) }
         guard (200..<300).contains(response.status) else { throw ServiceFailure(status: response.status, body: response.body) }
-        guard response.body.count <= limit else { throw ReadFailure("这个文件太大") }
+        guard response.body.count <= limit else { throw ReadFailure(Labels.english ? "This file is too large" : "这个文件太大") }
         return response.body
     }
 
@@ -719,12 +719,13 @@ public struct ServiceFailure: Error, Sendable, Equatable {
     }
 
     public var message: String {
-        if status == 401 { return "登录已失效，请重新登录；当前阅读位置已保留。" }
-        if (status == 409 && code == "device_offline") || status == 503 { return "电脑已离线，请稍后刷新电脑列表。" }
-        if status == 403 { return "服务拒绝访问，请核对服务地址或账号权限。" }
-        if status == 404 { return "记录或电脑已不可用，请刷新列表。" }
-        if (300...399).contains(status) { return "服务返回了跳转，请在设置中填写正确的 HTTPS 服务地址。" }
+        let english = Labels.english
+        if status == 401 { return english ? "Your session has expired. Sign in again; your reading position is saved." : "登录已失效，请重新登录；当前阅读位置已保留。" }
+        if (status == 409 && code == "device_offline") || status == 503 { return english ? "The computer is offline. Refresh the computer list later." : "电脑已离线，请稍后刷新电脑列表。" }
+        if status == 403 { return english ? "The service refused access. Check the service address or the account’s permissions." : "服务拒绝访问，请核对服务地址或账号权限。" }
+        if status == 404 { return english ? "That record or computer is no longer available. Refresh the list." : "记录或电脑已不可用，请刷新列表。" }
+        if (300...399).contains(status) { return english ? "The service redirected. Enter the correct HTTPS service address in Settings." : "服务返回了跳转，请在设置中填写正确的 HTTPS 服务地址。" }
         let shown = String(detail.prefix(500))
-        return shown.isEmpty ? "请求失败（HTTP \(status)），请核对后重试。" : shown
+        return shown.isEmpty ? (english ? "Request failed (HTTP \(status)). Check and try again." : "请求失败（HTTP \(status)），请核对后重试。") : shown
     }
 }

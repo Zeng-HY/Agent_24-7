@@ -25,7 +25,7 @@ public func claudeEffortLabel(_ name: String) -> String {
 public func claudeStepLabel(_ range: JSONValue, value: Double, index: Int) -> String {
     var learnt = range["labels"][String(Int(value))].string()
     if learnt.isEmpty, case .number(let current) = range["value"], current == value { learnt = range["label"].string() }
-    return learnt.isEmpty ? "第 \(index + 1) 档" : claudeEffortLabel(learnt)
+    return learnt.isEmpty ? (Labels.english ? "Level \(index + 1)" : "第 \(index + 1) 档") : claudeEffortLabel(learnt)
 }
 
 /// What the chips say, per source (spec 4.3; Android chipLabels): Codex model · effort and 普通执行 / 计划;

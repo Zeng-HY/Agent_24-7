@@ -107,40 +107,42 @@ public func parseFileNote(_ json: JSONValue) -> FileNote {
 }
 
 /// The short grey note after a link, §6.1: the design's reason in a few words.
-public func fileNoteShort(_ reason: String) -> String {
+public func fileNoteShort(_ reason: String, language: String = Labels.language) -> String {
+    let english = language.hasPrefix("en")
     switch reason {
-    case "missing": return "文件已删除"
-    case "changed": return "文件刚改过"
-    case "not_found": return "找不到文件"
-    case "not_local": return "网络位置"
-    case "denied": return "不开放"
-    case "folder": return "这是文件夹"
-    case "too_large": return "文件太大"
-    case "unsupported": return "不能直接显示"
-    case "decode": return "读不出编码"
-    case "offline": return "电脑离线"
-    case "old_pc": return "电脑端版本较旧"
-    case "local_web": return "电脑本机网址"
-    default: return "给不了"
+    case "missing": return english ? "File deleted" : "文件已删除"
+    case "changed": return english ? "File just changed" : "文件刚改过"
+    case "not_found": return english ? "File not found" : "找不到文件"
+    case "not_local": return english ? "Network location" : "网络位置"
+    case "denied": return english ? "Not allowed" : "不开放"
+    case "folder": return english ? "This is a folder" : "这是文件夹"
+    case "too_large": return english ? "File too large" : "文件太大"
+    case "unsupported": return english ? "Can’t show this file" : "不能直接显示"
+    case "decode": return english ? "Can’t read the encoding" : "读不出编码"
+    case "offline": return english ? "Computer offline" : "电脑离线"
+    case "old_pc": return english ? "Older computer app" : "电脑端版本较旧"
+    case "local_web": return english ? "Computer’s own address" : "电脑本机网址"
+    default: return english ? "Unavailable" : "给不了"
     }
 }
 
 /// The whole reason, in the design's own words (§6.4), for the dialog a grey note opens.
-public func fileNoteFull(_ reason: String, _ text: String = "") -> String {
+public func fileNoteFull(_ reason: String, _ text: String = "", language: String = Labels.language) -> String {
+    let english = language.hasPrefix("en")
     switch reason {
-    case "missing": return "文件已移动或删除"
-    case "changed": return "文件刚改过，重新打开就是新的"
-    case "not_found": return "电脑上没找到这个文件（回答写的是相对位置，在对话文件夹里没找到）"
-    case "not_local": return "文件在网络位置或别的电脑上，遥应只读这台电脑自己的磁盘"
-    case "denied": return "出于安全，遥应不让手机读这个文件（可能含密钥或登录信息）"
-    case "folder": return "这是文件夹，可以在「电脑上的文件」里看"
-    case "too_large": return text.isEmpty ? "文件太大，超过手机上直接看的上限；可以保存或用其他应用打开" : text
-    case "unsupported": return "这种文件手机上不能直接显示；可以保存或用其他应用打开"
-    case "decode": return "读不出这个文件的文字编码；可以保存后用其他应用打开"
-    case "offline": return "电脑离线，连上后再试"
-    case "old_pc": return "电脑端版本较旧，更新到 dev.55 或以后才能看"
-    case "local_web": return "这是电脑本机的网址，手机打不开"
-    default: return text.isEmpty ? "这个文件现在给不了" : text
+    case "missing": return english ? "The file was moved or deleted" : "文件已移动或删除"
+    case "changed": return english ? "The file just changed; reopen it to see the new version" : "文件刚改过，重新打开就是新的"
+    case "not_found": return english ? "This file wasn’t found on the computer (the answer gave a relative path, and it isn’t in the conversation folder)" : "电脑上没找到这个文件（回答写的是相对位置，在对话文件夹里没找到）"
+    case "not_local": return english ? "The file is on a network location or another computer; Teleply only reads this computer’s own disk" : "文件在网络位置或别的电脑上，遥应只读这台电脑自己的磁盘"
+    case "denied": return english ? "For safety, Teleply won’t let the phone read this file (it may hold keys or sign-in details)" : "出于安全，遥应不让手机读这个文件（可能含密钥或登录信息）"
+    case "folder": return english ? "This is a folder; open it in Files on the Computer" : "这是文件夹，可以在「电脑上的文件」里看"
+    case "too_large": return text.isEmpty ? (english ? "The file is too large to show on the phone; save it or open it in another app" : "文件太大，超过手机上直接看的上限；可以保存或用其他应用打开") : text
+    case "unsupported": return english ? "The phone can’t show this kind of file; save it or open it in another app" : "这种文件手机上不能直接显示；可以保存或用其他应用打开"
+    case "decode": return english ? "The text encoding of this file can’t be read; save it and open it in another app" : "读不出这个文件的文字编码；可以保存后用其他应用打开"
+    case "offline": return english ? "The computer is offline; try again when it’s back" : "电脑离线，连上后再试"
+    case "old_pc": return english ? "The computer app is older; update to dev.55 or later to view this" : "电脑端版本较旧，更新到 dev.55 或以后才能看"
+    case "local_web": return english ? "This is the computer’s own address; the phone can’t open it" : "这是电脑本机的网址，手机打不开"
+    default: return text.isEmpty ? (english ? "This file can’t be shown right now" : "这个文件现在给不了") : text
     }
 }
 
