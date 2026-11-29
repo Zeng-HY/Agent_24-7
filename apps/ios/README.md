@@ -1,4 +1,23 @@
-# 遥应 Teleply iOS 版（原生 SwiftUI；1.0 构建 41（语音：iPhone 先出字、电脑再转写；不送审）已传 TestFlight；1.0 构建 40 已传 TestFlight；1.0 构建 39 已传 TestFlight；0.9.4 构建 38 已传 TestFlight；0.9.3 构建 37 已传 TestFlight；0.9.2 构建 36 已传 TestFlight；0.9.1 构建 35 已传 TestFlight；0.9.0 构建 34 已传 TestFlight；0.8.0 构建 33 已传 TestFlight；0.7.6 构建 32 已传 TestFlight；0.7.5 构建 31 已传 TestFlight；0.7.4 构建 30 滚动诊断测试版已传 TestFlight；0.7.4 构建 29 已传 TestFlight；0.7.3 构建 28 已传 TestFlight；0.7.2 构建 27 已传 TestFlight；0.7.1 构建 26 已传 TestFlight；0.7.0 构建 25 已传 TestFlight；0.6.6 构建 24 已传 TestFlight；0.6.5 构建 23 已传 TestFlight；0.6.0 灵动岛）
+# 遥应 Teleply iOS 版（原生 SwiftUI；1.0 构建 42（Pro 语音：录音分段直传东京语音服务器；不送审）已传 TestFlight；1.0 构建 41（语音：iPhone 先出字、电脑再转写；不送审）已传 TestFlight；1.0 构建 40 已传 TestFlight；1.0 构建 39 已传 TestFlight；0.9.4 构建 38 已传 TestFlight；0.9.3 构建 37 已传 TestFlight；0.9.2 构建 36 已传 TestFlight；0.9.1 构建 35 已传 TestFlight；0.9.0 构建 34 已传 TestFlight；0.8.0 构建 33 已传 TestFlight；0.7.6 构建 32 已传 TestFlight；0.7.5 构建 31 已传 TestFlight；0.7.4 构建 30 滚动诊断测试版已传 TestFlight；0.7.4 构建 29 已传 TestFlight；0.7.3 构建 28 已传 TestFlight；0.7.2 构建 27 已传 TestFlight；0.7.1 构建 26 已传 TestFlight；0.7.0 构建 25 已传 TestFlight；0.6.6 构建 24 已传 TestFlight；0.6.5 构建 23 已传 TestFlight；0.6.0 灵动岛）
+
+## 1.0 构建 42：Pro 语音，录音分段直传东京语音服务器（11-29，已传 TestFlight；只是试用，送审仍选构建 40）
+
+- 构建 42（Codemagic `6b0c48de601bba929fb096d3`，约 8 分钟，`UPLOAD SUCCEEDED`），从 `pro-voice-ios`（`cb27fa9`）打；版本 1.0。打包前 `TeleplyCore` 441 项测试（56 个套件）全过，包检查通过；编译检查 `6b0c34f6fefa649fcf57f90a` 也过了。只进内部测试。
+- 分支 `pro-voice-ios` 是 `ipad-adapt`（`05bcdc0`，带总设计）加 Pro 语音改动，没有并进 `ipad-adapt`。`ios-1.0` 没动，仍是送审的构建 40 的代码。
+- **这一版是什么**（总设计 `docs/design-pro-voice.md`，交接 `docs/handoff-pro-voice-ios.md`）：账号开了 Pro、所在站打开了语音时，说话时照旧用 iPhone 自带识别即时出字；同时手机在停顿处把录音切成小段，压成 AAC 直接传给东京的语音服务器，不经过电脑。松手时只剩最后一小段要转，估计 2–3 秒后换上正式文字，再过 1–3 秒换上整理后的文字，可以撤销。没网、额度用完、服务器出错时，退回原来的走法，并提示一句。
+- **谁做的**：Codex（gpt-6.2-astra）实现（`37f7ae6`），按复审意见修改（`cb27fa9`）：连着说两段时，上一段的转写不再丢；整段没声音的录音不上传；压缩失败的那段改发 WAV；回到前台不再每次重领通行证；「3 秒连不上就退回」从按下话筒开始算。
+- **服务器那边**（`pro-voice-server` 分支，11-29 已部署）：大陆站中转签发通行证、记用量、对外打开语音；东京语音程序 0.1.0。账号 `zenghuanyu` 已开 Pro，到 2026-12-31，每月 10 小时。
+- **已知小问题**：编译时有一条无害的提示（`AppModel+Archive.swift` 第 160 行，续领通行证那段的弱引用写法），下一轮顺手改。
+
+### 留给你在真机上验（构建 42）
+
+1. 打开一个对话，按住话筒说几句，松手：说话时出字；松手后两三秒换成正式文字；开着「录音后自动整理」时再换成整理后的字；「撤销」能退回。
+2. 说完一段马上再按住说下一段：两段都换成正式文字。
+3. 说到一半停四五秒再接着说：不会多出「谢谢观看」这类没说过的话。
+4. 设置的语音一节显示「Pro 转写 · 本月还剩 X 小时」；用量页有「Pro 语音」一行。
+5. 打开「用我的电脑转写」：回到电脑转写的走法。
+6. 开飞行模式说话：有提示，iPhone 识别的字照样留着。
+7. 说完以后，在大陆站运行 `relay_admin.py show zenghuanyu`：`used_s` 大于 0。
 
 ## 1.0 构建 41：语音「iPhone 先出字，电脑再转写」（11-29，已传 TestFlight；只是试用，送审仍选构建 40）
 
