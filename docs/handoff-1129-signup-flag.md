@@ -68,6 +68,7 @@
 - 点「重新检查是否开放注册」：`checkSignup()`，不管答案新不新都读一次。
 - 同一时间最多一次在读：同一地址的读还在跑就直接返回，不另起。读不设 `busy`、不写 `error`，所以不挡登录按钮、也不改登录的错误文字；读失败安静地保持原状态。
 - 换服务地址：`begin()` 里取消还在读的那次、`signupSerial++`（晚到的回答落不下来）、`signupAt=0`，新状态自然是「还不知道」，再由 `restore()` 读新地址。读的回答本身也核对 `state.value.origin == origin`，旧地址的答案不会记到新地址上。
+- 安静那次读成功时：如果当前的错误正是启动时那句以「连不上服务器」开头的提示，并且还没登录，就把它清掉——「创建账号」出来时不再挂着自相矛盾的那句；别的错误不动，比如登录失败的「账号或密码错误」（11-29 复审）。
 
 **登录页下面那一行**（`AccountUi.kt`，只改这一行）
 - 「开着」：照旧「忘记密码？」「创建账号」。
@@ -78,7 +79,7 @@
 **改了哪些文件**
 - 代码：`ReaderViewModel.kt`（`EmailSignup`、`EmailSignupFreshMillis`、`ReaderState.emailSignup` / `emailSignupReading`、`now` 构造参数、`live()` 里的触发、`begin()` 和 `fixture()` 里的重置、`operation` 失败分支里的触发，以及 `checkSignup()` / `askSignupWhenStale()` / `askSignupAfterFailure()` / `readSignup()`；`restore()` 记下答案与时间，`signedOut()` 和换账号登录时把已有的答案带过去，不白丢）。
 - 代码：`AccountUi.kt`（只改登录页下面那一行，把它拆成三种状态）。
-- 测试：新建 `SignupFlagTest.kt`（10 条，见下）；`ReaderRobolectricTest.kt` 加 1 条 `signupLineTellsUnknownApartFromNotOpen`，在 Robolectric 上核对登录页这三行的文字与按钮。
+- 测试：新建 `SignupFlagTest.kt`（11 条，见下）；`ReaderRobolectricTest.kt` 加 1 条 `signupLineTellsUnknownApartFromNotOpen`，在 Robolectric 上核对登录页这三行的文字与按钮，并在读通之后核对「连不上服务器…」那句已经没了。
 - 文档：本节。
 - 没改：`ReadApi`、`RelayApi`、`FixtureApi`（`FixtureApi.accountConfig()` 照旧返回 `email_enabled: false`，示例页面本来就不看它）、版本号、其他页面。
 
@@ -88,14 +89,15 @@
 - 服务器明确说 false → 「暂未开放注册」（`aServiceThatSaysNoShowsNotOpenAndIsNotAskedAgainYet`、UI 那条）。
 - 换服务器地址后旧结果不算（`anAnswerAboutTheOldAddressIsNotTheNewAddresss`）。
 - 同一时间只有一次读（`oneReadAtATimeAndNothingOnThePageChangesWhileItRuns`，同时核对读的时候 `busy` 不变、`error` 不变）。
+- 安静那次读成功时收掉「连不上服务器…」、但不动登录失败的「账号或密码错误」（`theQuietReadThatWorksTakesDownTheServersWordsButNotASignInErrors`，UI 那条也核对了这句在页面上确实没了）。
 - 另外补了：十分钟的界线（不到十分钟不问、过了才问）、读失败保持原来的「开着」、示例从不读、`重新检查` 不管答案新不新都读。
 
 **测试数字**
 - 开工前基线：`gradlew.bat --offline testDebugUnitTest`，381 个测试全部通过（35 个结果文件，0 失败）。
-- 做完：`gradlew.bat --offline testDebugUnitTest` 392 个测试全部通过（36 个结果文件，0 失败，新增 11 条）；`gradlew.bat --offline assembleDebug` 通过。
+- 做完：`gradlew.bat --offline testDebugUnitTest` 393 个测试全部通过（36 个结果文件，0 失败，新增 12 条）；`gradlew.bat --offline assembleDebug` 通过。
 
 **没做什么、要看的**
 - 没有改版本号，没有推送、合并、打包、签名、上传；这次没开模拟器，没连手机、没装 APK，没碰别的工作树。
-- 启动时网络不好时，页面上会同时有「连不上服务器，请检查网络后重试。」和（再读通了之后的）「创建账号」：第 2 节第 6 条说不动登录的错误文字，所以没去清那句。要是想两句话不并存，得两路（iPhone 和安卓）一起改。
+- 「连不上服务器…」只在安静那次读成功时按上面那条收掉；启动时 `restore()` 自己的那次读成功不会碰到错误文字（那时本来也没写）。
 - 十分钟的判断用手机自己的时钟，改系统时间会跟着变；它只是个「别问太勤」的界线，不影响对错。
 - 登录页那一行的触发点放在 `live(foreground)`（`ReaderScreens` 的 `DisposableEffect` 在切页和 `ON_START` 时都会调），所以「登录页出现」和「回到前台」是同一处；如果以后改了这个页面的生命周期写法，这里要跟着看。

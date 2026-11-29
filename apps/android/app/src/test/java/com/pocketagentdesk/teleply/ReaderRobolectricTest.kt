@@ -220,16 +220,18 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
         }
         launch(api = { relay })
         compose.waitUntil(10000) { vm.state.value.screen == Screen.Login && !vm.state.value.busy }
-        // 读不成：还不知道，给一个可以再查一次的按钮，不说「暂未开放注册」。
+        // 读不成：还不知道，给一个可以再查一次的按钮，不说「暂未开放注册」；启动那句「连不上服务器」还挂着。
         compose.waitUntil(10000) { vm.state.value.emailSignup == EmailSignup.Unknown && !vm.state.value.emailSignupReading }
         compose.onNodeWithText("暂未开放注册").assertDoesNotExist()
         compose.onNodeWithText("重新检查是否开放注册").assertExists()
-        // 点一下，这次读通了：服务器说开着。
+        compose.onNodeWithText("连不上服务器，请检查网络后重试。").assertExists()
+        // 点一下，这次读通了：服务器说开着，「创建账号」出来，那句自相矛盾的「连不上服务器」跟着走（11-29 复审）。
         relay.email = true
         compose.onNodeWithText("重新检查是否开放注册").performClick()
         compose.waitUntil(10000) { vm.state.value.emailSignup == EmailSignup.Open }
         compose.onNodeWithText("创建账号").assertExists()
         compose.onNodeWithText("忘记密码？").assertExists()
+        compose.onNodeWithText("连不上服务器，请检查网络后重试。").assertDoesNotExist()
         // 服务器明确说 false：才写「暂未开放注册」。
         relay.email = false
         compose.runOnIdle { vm.checkSignup() }

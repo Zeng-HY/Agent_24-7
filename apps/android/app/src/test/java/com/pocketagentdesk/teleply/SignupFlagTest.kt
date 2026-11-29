@@ -34,9 +34,9 @@ class SignupFlagTest {
             val said=email ?: throw IOException("连不上服务器")
             return JSONObject().put("version","test").put("email_enabled",said)
         }
-        // A wrong password is turned down by the service, as relay_identity.py does: the page stays and says why.
+        // A wrong password is the relay's own 400 with its words (relay_accounts.py login, relay_service.py).
         override suspend fun login(name:String,password:String) {
-            if(password!="test") throw ServiceFailure(403,detail="账号或密码错误")
+            if(password!="test") throw ServiceFailure(400,detail="账号或密码错误")
             expired=false
         }
     }
@@ -67,6 +67,28 @@ class SignupFlagTest {
         vm.live(true);advanceUntilIdle()
         assertEquals(EmailSignup.Open,signup(vm))
         assertEquals(2,api.reads)
+    }
+
+    /**
+     * 11-29 复审：启动时那句「连不上服务器…」和后来读通的「创建账号」不能同时挂着。安静的那次读成功时，如果还没有登录、
+     * 挂着的正是以「连不上服务器」开头的那句，就把它收掉；登录自己的字（账号或密码错误）说的不是能不能连上服务器，不动。
+     */
+    @Test fun theQuietReadThatWorksTakesDownTheServersWordsButNotASignInErrors() = runTest(dispatcher) {
+        val api=SignupApi().apply { expired=true }
+        val vm=phone(api) { 0L }
+        assertEquals("连不上服务器，请检查网络后重试。",vm.state.value.error)
+        api.email=true
+        vm.live(true);advanceUntilIdle()
+        assertEquals(EmailSignup.Open,signup(vm))                 // 「创建账号」的那一边
+        assertNull(vm.state.value.error)                          // 自相矛盾那句没了
+        // 登录失败自己的话留着：它不是「连不上服务器」，读通了也不能替它消失。
+        val other=SignupApi().apply { expired=true }
+        val second=phone(other) { 0L }
+        assertEquals("连不上服务器，请检查网络后重试。",second.state.value.error)
+        other.email=true
+        second.login("someone@example.invalid","wrong");advanceUntilIdle()
+        assertEquals(EmailSignup.Open,signup(second))             // 登录失败之后那次安静读也读通了
+        assertEquals("账号或密码错误",second.state.value.error)
     }
 
     @Test fun aServiceThatSaysNoShowsNotOpenAndIsNotAskedAgainYet() = runTest(dispatcher) {

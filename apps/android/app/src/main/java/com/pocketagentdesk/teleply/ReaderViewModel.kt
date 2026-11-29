@@ -946,7 +946,13 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                 if(serial!=signupSerial || state.value.origin!=origin) return@launch
                 signupAt=now()
                 val answer=if(config.optBoolean("email_enabled")) EmailSignup.Open else EmailSignup.Closed
-                mutable.update { it.copy(emailSignup=answer) }
+                mutable.update { s ->
+                    // The relay answered, so the words 登录 kept from a launch that could not reach it («连不上服务器…»)
+                    // are no longer true: they go, and 「创建账号」 takes their place (11-29 复审). A sign-in's own words
+                    // (账号或密码错误) stay: they are about the account, not about reaching the server.
+                    val reached=s.account==null && s.error?.startsWith("连不上服务器")==true
+                    s.copy(emailSignup=answer,error=if(reached) null else s.error)
+                }
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) { /* 读失败：保持原状态，不弹任何错误 */ }
             finally { mutable.update { if(serial==signupSerial) it.copy(emailSignupReading=false) else it } }
