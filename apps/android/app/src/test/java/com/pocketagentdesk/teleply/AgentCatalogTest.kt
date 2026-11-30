@@ -8,6 +8,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AgentCatalogTest {
+    @Test fun usageTitleFollowsCatalogCapabilities() {
+        val builtin = AgentCatalogSnapshot.Builtin
+        val extra = AgentInfo.generic("testing")
+        fun withExtra(usage: Boolean) = builtin.copy(agents = builtin.agents +
+            extra.copy(caps = extra.caps.copy(usage = usage)))
+        assertEquals("Codex 和 Claude 的用量", builtin.usageTitle())
+        assertEquals("用量", withExtra(true).usageTitle())
+        assertEquals("各助手的用量", withExtra(true).usageTitle("各助手的用量"))
+        assertEquals("Codex 和 Claude 的用量", withExtra(false).usageTitle())
+    }
+
     private val testingJson = JSONObject(
         """
         {

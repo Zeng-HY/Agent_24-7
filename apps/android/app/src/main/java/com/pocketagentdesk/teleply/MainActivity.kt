@@ -337,7 +337,7 @@ const val PrivacyPolicyUrl = "https://pocketagentdesk.com/privacy"
             SectionLabel("对话")
             CardSection { CardRow("已归档对话",{ archived=true },chevron=true) }
             SectionLabel("用量")
-            CardSection { CardRow("Codex 和 Claude 的用量",{ usage=true },chevron=true) }
+            CardSection { CardRow(s.catalog.usageTitle(),{ usage=true },chevron=true) }
         }
         SectionLabel("外观")
         SegmentedChoice(listOf("system" to "跟随系统","light" to "浅色","dark" to "深色"),s.theme,{ vm.appearance(it,false) })

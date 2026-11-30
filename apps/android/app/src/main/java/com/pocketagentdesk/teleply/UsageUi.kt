@@ -101,8 +101,9 @@ fun UsageSheet(vm: ReaderViewModel, onClose: () -> Unit) {
     }
 
     TeleplySheet("用量", onClose) {
+        val catalog = LocalAgentCatalog.current
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Codex 和 Claude 的用量", style = MaterialTheme.typography.bodyMedium, color = p.muted, modifier = Modifier.weight(1f))
+            Text(catalog.usageTitle("各助手的用量"), style = MaterialTheme.typography.bodyMedium, color = p.muted, modifier = Modifier.weight(1f))
             PillButton("刷新", { load() }, style = PillStyle.Text, enabled = !loading && !sending, minHeight = 36.dp)
         }
         if (loading && report == null) Text("读取中…", style = MaterialTheme.typography.note, color = p.muted)
@@ -114,7 +115,6 @@ fun UsageSheet(vm: ReaderViewModel, onClose: () -> Unit) {
         })
         if (sending) Text("正在用…", style = MaterialTheme.typography.note, color = p.muted)
         if (unconfirmed) PillButton("再试一次（不会多用）", { use(picked) }, enabled = !sending, modifier = Modifier.fillMaxWidth())
-        val catalog = LocalAgentCatalog.current
         report?.let { data ->
             CodexBlock(data.codex, data.now, sending, zone) { credit ->
                 picked = credit

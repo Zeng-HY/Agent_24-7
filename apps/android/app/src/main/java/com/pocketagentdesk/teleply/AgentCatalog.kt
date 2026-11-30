@@ -41,6 +41,9 @@ data class AgentCatalogSnapshot(
     /** 做不到的原因（控制态的 capability_notes）；没有就空字符串。 */
     fun noteAt(id: String, control: JSONObject?, capability: String): String = capsNote(control, capability)
 
+    fun usageTitle(expandedTitle: String = "用量"): String =
+        if (agents.any { !it.legacy && it.caps.usage }) expandedTitle else "Codex 和 Claude 的用量"
+
     fun sendModes(id: String): List<String> = info(id).caps.sendModes
 
     fun params(id: String): AgentParams = info(id).params

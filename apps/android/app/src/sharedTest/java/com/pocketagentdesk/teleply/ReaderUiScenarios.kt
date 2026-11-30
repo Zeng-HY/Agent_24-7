@@ -263,7 +263,8 @@ abstract class ReaderUiScenarios {
     @Test fun usageShowsBothAppsAndOneResetGoesThroughAConfirmation() {
         launch();fixtureList();compose.runOnIdle { vm.settings() }
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Settings && !vm.state.value.busy }
-        compose.onNodeWithText("Codex 和 Claude 的用量").performScrollTo().performClick()
+        compose.onNode(hasText("用量") and hasClickAction()).performScrollTo().performClick()
+        compose.onNodeWithText("各助手的用量").assertExists()
         compose.waitUntil(10000) { compose.onAllNodesWithText("已用 84%",substring=true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("可用重置：1 次").assertExists()
         compose.onNodeWithText("已用 35%",substring=true).performScrollTo().assertExists()

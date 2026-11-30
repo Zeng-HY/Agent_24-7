@@ -7,15 +7,23 @@ import org.junit.Test
 class CrashRecordTest {
     @Test fun exitReasonsRespectVisibility() {
         val always = setOf(REASON_CRASH, REASON_CRASH_NATIVE, REASON_ANR, REASON_INITIALIZATION_FAILURE)
-        val visible = setOf(REASON_LOW_MEMORY, REASON_SIGNALED, REASON_EXCESSIVE_RESOURCE_USAGE,
+        val conditional = setOf(REASON_LOW_MEMORY, REASON_SIGNALED, REASON_EXCESSIVE_RESOURCE_USAGE,
             REASON_DEPENDENCY_DIED, REASON_OTHER, REASON_UNKNOWN)
-        for (importance in listOf(100, 200, 201, 400)) {
+        for (importance in listOf(100, 101, 125, 200, 201, 230, 300, 400)) {
             for (reason in 0..32) {
                 assertEquals("reason=$reason importance=$importance",
-                    reason in always || (reason in visible && importance <= 200),
+                    reason in always || (reason in conditional && importance <= 100),
                     CrashRules.reason(reason, importance) != null)
             }
         }
+    }
+
+    @Test fun cachedRecordsUseForegroundRule() {
+        fun record(reason: String, importance: Int) = CrashRules.report(0, reason,
+            CrashRules.processDetails("test", importance, 0, 0, 0, null), emptyList())
+        assertFalse(CrashRules.keepCached(record("其他原因", 125)))
+        assertTrue(CrashRules.keepCached(record("其他原因", 100)))
+        assertTrue(CrashRules.keepCached(record("原生崩溃", 125)))
     }
 
     @Test fun firstLaunchAndSeenBoundaries() {

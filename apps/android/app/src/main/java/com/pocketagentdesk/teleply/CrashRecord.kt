@@ -24,20 +24,32 @@ internal object CrashRules {
     fun recent(time: Long, seen: Long?, now: Long) =
         if (seen == null) time in (now - threeDays)..now else time > seen
     fun paired(javaTime: Long, exitTime: Long) = kotlin.math.abs(javaTime - exitTime) < 15_000
+    private val conditionalReasons = mapOf(
+        ApplicationExitInfo.REASON_LOW_MEMORY to "内存不足",
+        ApplicationExitInfo.REASON_SIGNALED to "收到信号",
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE to "资源占用过高",
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED to "依赖进程退出",
+        ApplicationExitInfo.REASON_OTHER to "其他原因",
+        ApplicationExitInfo.REASON_UNKNOWN to "原因未知",
+    )
+
+    private fun isForeground(importance: Int) =
+        importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+
+    // Older versions cached the process importance only in the formatted report.
+    fun keepCached(report: ExitReport): Boolean {
+        if (report.reason !in conditionalReasons.values) return true
+        val importance = report.body.lineSequence().firstOrNull { it.startsWith("importance：") }
+            ?.removePrefix("importance：")?.toIntOrNull() ?: return false
+        return isForeground(importance)
+    }
+
     fun reason(code: Int, importance: Int): String? = when (code) {
         ApplicationExitInfo.REASON_CRASH -> "Java 崩溃"
         ApplicationExitInfo.REASON_CRASH_NATIVE -> "原生崩溃"
         ApplicationExitInfo.REASON_ANR -> "应用无响应"
         ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "初始化失败"
-        else -> if (importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) null else when (code) {
-            ApplicationExitInfo.REASON_LOW_MEMORY -> "内存不足"
-            ApplicationExitInfo.REASON_SIGNALED -> "收到信号"
-            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "资源占用过高"
-            ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "依赖进程退出"
-            ApplicationExitInfo.REASON_OTHER -> "其他原因"
-            ApplicationExitInfo.REASON_UNKNOWN -> "原因未知"
-            else -> null
-        }
+        else -> conditionalReasons[code]?.takeIf { isForeground(importance) }
     }
 
     fun append(notes: List<String>, time: Long, event: String) =
@@ -155,7 +167,7 @@ internal object CrashRecord {
         enqueue {
             previousNotes = notes()
             latest.value = prefs.getString("body", null)?.let {
-                ExitReport(prefs.getLong("time", 0), prefs.getString("reason", "").orEmpty(), it)
+                ExitReport(prefs.getLong("time", 0), prefs.getString("reason", "").orEmpty(), it).takeIf(CrashRules::keepCached)
             }
         }
     }
