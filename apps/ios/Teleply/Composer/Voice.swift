@@ -413,6 +413,13 @@ final class VoiceInput {
         busy = true
         s.capture.stop()
         s.capturing = false
+        if s.route == .cloud, s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
+            // The last stretch goes at once, so the server is already transcribing it while the iPhone says its
+            // last words. Sending the whole recording instead (nothing went, yet the iPhone heard words) is
+            // decided in settlePhone, once those words are in.
+            if let tail = s.segmenter.finish() { encode(s, tail) }
+            s.wake?.yield(())
+        }
         if s.route == .cloud, s.cloudError == nil {
             showCloudProgress(s)
         }
@@ -1065,13 +1072,12 @@ final class VoiceInput {
         s.recognition?.cancel()
         end()
         if s.route == .cloud {
-            if s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
-                if let tail = s.segmenter.finish() {
-                    encode(s, tail)
-                } else if s.chunks.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !s.all.isEmpty {
-                    let start = max(0, s.all.count - 120 * voiceRate)
-                    encode(s, start..<s.all.count)
-                }
+            // finish() already sent the last stretch. Nothing went at all, yet the iPhone heard words: the whole
+            // recording (its last 120 s) goes, so a level judged too low never loses what was said.
+            if s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio",
+               s.chunks.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !s.all.isEmpty {
+                let start = max(0, s.all.count - 120 * voiceRate)
+                encode(s, start..<s.all.count)
             }
             s.placed = text.isEmpty ? nil : place(s, text, raw: text, tidied: false, cloud: false)
             s.settled = true
