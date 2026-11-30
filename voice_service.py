@@ -14,6 +14,7 @@ import secrets
 import sqlite3
 import struct
 import time
+import traceback
 import wave
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
@@ -66,28 +67,66 @@ def boxes(data):
         offset += size
 
 
+def layout(audio):
+    """A segment's size, first bytes and top-level boxes (MPEG-4) or chunks (WAV) for the log: never the sound."""
+    view = memoryview(audio)
+    parts = []
+    try:
+        if bytes(view[:4]) == b'RIFF':
+            offset = 12
+            while offset + 8 <= len(view) and len(parts) < 12:
+                size, = struct.unpack_from('<I', view, offset+4)
+                parts.append(f"{bytes(view[offset:offset+4]).decode('latin1')}:{size}")
+                offset += 8 + size + (size & 1)
+        else:
+            offset = 0
+            while offset + 8 <= len(view) and len(parts) < 12:
+                size, kind = struct.unpack_from('>I4s', view, offset)
+                header = 8
+                if size == 1 and offset + 16 <= len(view):
+                    size, = struct.unpack_from('>Q', view, offset+8)
+                    header = 16
+                parts.append(f"{kind.decode('latin1')}:{size}")
+                if kind == b'moov' and 16 <= size <= len(view) - offset:
+                    inner, end = offset + header, offset + size
+                    while inner + 8 <= end and len(parts) < 24:
+                        child, name = struct.unpack_from('>I4s', view, inner)
+                        parts.append(f"moov/{name.decode('latin1')}:{child}")
+                        if child < 8:
+                            break
+                        inner += child
+                if size < 8:
+                    break
+                offset += size
+    except struct.error:
+        pass
+    return f"{len(view)} bytes, head {bytes(view[:16]).hex()}, boxes {' '.join(parts) or '-'}"
+
+
 def duration(audio, fmt):
     try:
         if fmt == 'wav':
             with wave.open(io.BytesIO(audio)) as stream:
                 frames = stream.getnframes()
-                if len(stream.readframes(frames)) != frames * stream.getsampwidth() * stream.getnchannels():
-                    raise ValueError
+                got = len(stream.readframes(frames))
+                if got != frames * stream.getsampwidth() * stream.getnchannels():
+                    raise ValueError(f'wav frames {frames}, data {got} bytes')
                 seconds = frames / stream.getframerate()
         elif fmt == 'm4a':
             movie = next(body for kind,body in boxes(memoryview(audio)) if kind == b'moov')
             header = next(body for kind,body in boxes(movie) if kind == b'mvhd')
             version = header[0]
             if version not in (0,1):
-                raise ValueError
+                raise ValueError(f'mvhd version {version}')
             scale, ticks = struct.unpack_from('>II' if version == 0 else '>IQ', header, 12 if version == 0 else 20)
             seconds = ticks / scale
         else:
-            raise ValueError
+            raise ValueError(f'format {fmt}')
         if seconds <= 0:
-            raise ValueError
+            raise ValueError(f'duration {seconds}')
         return seconds
-    except (ValueError, IndexError, EOFError, wave.Error, ZeroDivisionError, StopIteration, struct.error):
+    except (ValueError, IndexError, EOFError, wave.Error, ZeroDivisionError, StopIteration, struct.error) as error:
+        logging.warning('voice: no duration for %s (%s: %s); %s', fmt, type(error).__name__, error, layout(audio))
         raise Failure('bad_audio') from None
 
 
@@ -196,6 +235,8 @@ class VoiceService:
                 if not self.counts[account]:
                     del self.counts[account]
         except Failure as exc:
+            where = traceback.extract_tb(exc.__traceback__)[-1]
+            logging.warning('voice: %s at line %d in %s', exc, where.lineno, where.name)
             if not ws.closed:
                 await ws.send_json(dict(type='error',code=str(exc),message=str(exc)))
         except (ConnectionError, asyncio.TimeoutError):
@@ -232,7 +273,9 @@ class VoiceService:
                 try:
                     text = await asyncio.to_thread(self.engine.transcribe,audio,mime,conf,dict(context,before=before))
                     break
-                except Exception:
+                except Exception as error:
+                    logging.warning('voice: transcription attempt %d failed (%s: %s)', attempt+1,
+                                    type(error).__name__, str(error)[:300])
                     if attempt:
                         raise Failure('provider') from None
             results[seq] = text
@@ -266,6 +309,7 @@ class VoiceService:
                     elif msg.data[4:8] == b'ftyp':
                         fmt, mime = 'm4a', 'audio/mp4'
                     else:
+                        logging.warning('voice: segment format not recognised; %s', layout(msg.data))
                         raise Failure('bad_audio')
                     length = duration(msg.data, fmt)
                     reserve = math.ceil(accepted + length) - math.ceil(accepted)
@@ -282,6 +326,8 @@ class VoiceService:
                     count += 1
                     continue
                 if msg.type != WSMsgType.TEXT or len(msg.data)>32768:
+                    logging.warning('voice: unexpected frame %s (%s bytes, expecting %s)', msg.type,
+                                    len(msg.data) if isinstance(msg.data,(bytes,str)) else '-', expecting)
                     raise Failure('bad_audio')
                 try:
                     data = json.loads(msg.data)
@@ -307,6 +353,9 @@ class VoiceService:
                 elif context is not None and kind == 'end':
                     break
                 else:
+                    logging.warning('voice: unexpected message %r (seq %s, expecting %s, started %s)', kind,
+                                    type(data.get('seq')).__name__ if isinstance(data,dict) else '-', expecting,
+                                    context is not None)
                     raise Failure('bad_audio')
             await asyncio.gather(*tasks)
             text = join_text(results[i] for i in range(count))
