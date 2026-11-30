@@ -1128,6 +1128,8 @@ def _previous(rid, digest):
     result = json.loads(row["result"])
     if row["state"] == "rejected":
         raise ControlError(result["error"], row["status"])
+    # A row still "dispatching" (being handed over, or the desktop stopped mid-send) answers with that state: phones
+    # show it as unconfirmed, never as 未接收, and it is never sent a second time.
     return result
 
 
@@ -1606,30 +1608,34 @@ class AntigravityAgent(Agent):
         digest = request_digest or _digest(payload)
         if not rid:
             return self._dispatch(conv_id, text, media, rid)
+        # Review 11-30: the row says "dispatching" until Antigravity has taken the message, so a desktop that stops
+        # between writing it and sending never reports a send that did not happen as accepted. The lock covers only
+        # the check and the write: one slow send (up to SEND_TIMEOUT) does not hold up the others.
         with _SEND_LOCK:
             previous = _previous(rid, digest)
             if previous is not None:
                 return previous
-            provisional = {"ok": True, "accepted": True, "request_id": rid,
-                           "delivery_state": "accepted", "text": "电脑已接收"}
+            provisional = {"ok": True, "accepted": False, "request_id": rid,
+                           "delivery_state": "dispatching", "text": "电脑收到了，正在交给 Antigravity"}
             with closing(_delivery_db()) as db, db:
                 inserted = db.execute("""INSERT OR IGNORE INTO requests(rid,tid,digest,text,sent,state,result)
                               VALUES(?,?,?,?,?,?,?)""",
-                           (rid, conv_id, digest, text, time.time(), "accepted", json.dumps(provisional))).rowcount
+                           (rid, conv_id, digest, text, time.time(), "dispatching", json.dumps(provisional))).rowcount
             if not inserted:
                 return _previous(rid, digest)
-            try:
-                result = self._dispatch(conv_id, text, media, rid)
-            except Exception as exc:
-                with closing(_delivery_db()) as db, db:
-                    db.execute("UPDATE requests SET state='rejected', result=?, status=? WHERE rid=?",
-                               (json.dumps({"error": str(exc)}), getattr(exc, "status", 502), rid))
-                _log_delivery("rejected")
-                raise
+        try:
+            result = self._dispatch(conv_id, text, media, rid)
+        except Exception as exc:
             with closing(_delivery_db()) as db, db:
-                db.execute("UPDATE requests SET result=? WHERE rid=?", (json.dumps(result), rid))
-            _log_delivery(result["delivery_state"])
-            return result
+                db.execute("UPDATE requests SET state='rejected', result=?, status=? WHERE rid=?",
+                           (json.dumps({"error": str(exc)}), getattr(exc, "status", 502), rid))
+            _log_delivery("rejected")
+            raise
+        with closing(_delivery_db()) as db, db:
+            db.execute("UPDATE requests SET state=?, result=? WHERE rid=?",
+                       (result["delivery_state"], json.dumps(result), rid))
+        _log_delivery(result["delivery_state"])
+        return result
 
     def _dispatch(self, conv_id, text, media, rid):
         if _hub(0) is None:
@@ -1644,11 +1650,10 @@ class AntigravityAgent(Agent):
             strategy, state, note = "when_idle", "queued", QUEUED_SEND
         before = _records(_transcript_path(item["id"]))
         if rid:
-            pending = {"ok": True, "accepted": True, "request_id": rid, "delivery_state": state,
-                       "text": note}
+            # Where to look for it in the transcript, and how it goes. The state stays "dispatching" until the call
+            # below returns; send() writes the accepted or queued result then.
             with closing(_delivery_db()) as db, db:
-                db.execute("UPDATE requests SET offset=?,strategy=?,state=?,result=? WHERE rid=?",
-                           (len(before), strategy, state, json.dumps(pending), rid))
+                db.execute("UPDATE requests SET offset=?,strategy=? WHERE rid=?", (len(before), strategy, rid))
         warning = ""
         if not _turbo_stored(str(item["id"])):
             try:

@@ -867,6 +867,38 @@ class SendTests(ControlBase):
         self.assertEqual(receipt["state"], "rejected")
         self.assertIn("error", receipt["result"])
 
+    def test_a_send_in_flight_or_cut_off_is_never_reported_as_accepted(self):
+        # Review 11-30: the row says dispatching until Antigravity has taken the message.
+        hub = self.hub()
+        real = antigravity._send_user_message
+        seen = {}
+
+        def send_and_look(*args, **kwargs):
+            seen["receipt"] = self.receipt("mid")
+            return real(*args, **kwargs)
+
+        with patch.object(antigravity, "_send_user_message", side_effect=send_and_look):
+            antigravity.AGENT().send({"id": "a", "text": "mid", "request_id": "mid"})
+        self.assertEqual(seen["receipt"]["state"], "dispatching")
+        self.assertEqual(self.receipt("mid")["state"], "accepted")
+
+        # The desktop stops after writing the row and before Antigravity took it (SystemExit is not caught).
+        with patch.object(antigravity, "_send_user_message", side_effect=SystemExit("stopped")):
+            with self.assertRaises(SystemExit):
+                antigravity.AGENT().send({"id": "a", "text": "cut", "request_id": "cut"})
+        antigravity.reset()
+        self.assertEqual(self.receipt("cut")["state"], "dispatching")
+        calls = len(hub.calls("SendUserCascadeMessage"))
+        again = antigravity.AGENT().send({"id": "a", "text": "cut", "request_id": "cut"})
+        self.assertEqual(again["delivery_state"], "dispatching")
+        self.assertFalse(again["accepted"])
+        self.assertEqual(len(hub.calls("SendUserCascadeMessage")), calls)
+        # Had it reached Antigravity after all, the transcript settles it.
+        with patch.object(antigravity, "_records", return_value=[{}, {"role": "user", "text": "cut"}]):
+            receipt = self.receipt("cut")
+        self.assertEqual(receipt["state"], "accepted")
+        self.assertEqual(receipt["result"]["evidence"]["source"], "conversation_record")
+
     def test_waiting_turn_uses_next_invocation(self):
         hub = self.hub()
         with patch.object(antigravity.AGENT, "_find", return_value={"id": "a", "status": "waiting"}):
