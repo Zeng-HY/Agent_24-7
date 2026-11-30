@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import voice
 from relay_voice import encoded
-from voice_service import VoiceService, duration
+from voice_service import VoiceService, duration, repair_m4a
 
 
 def wav(marker=1):
@@ -28,6 +28,23 @@ def wav(marker=1):
         out.setparams((1,1,8000,0,'NONE',''))
         out.writeframes(bytes([marker])*8000)
     return data.getvalue()
+
+
+def box(kind, body):
+    return struct.pack('>I4s', len(body)+8, kind)+body
+
+
+def iphone_m4a(packets, delta=0, marker=1):
+    """An m4a laid out the way the iPhone's AudioFile writer did in 1.0 builds 43-44: moov first, every duration 0."""
+    entry = struct.pack('>I4s', 36, b'mp4a')+bytes(6)+struct.pack('>H', 1)+bytes(16)+struct.pack('>I', 16000 << 16)
+    stbl = box(b'stbl', box(b'stsd', bytes(4)+struct.pack('>I', 1)+entry)
+               + box(b'stts', bytes(4)+struct.pack('>III', 1, packets, delta))
+               + box(b'stsz', bytes(4)+struct.pack('>II', 0, packets)+struct.pack('>I', 4)*packets))
+    mdia = box(b'mdia', box(b'mdhd', bytes(12)+struct.pack('>II', 16000, packets*delta)+bytes(4))
+               + box(b'minf', stbl))
+    trak = box(b'trak', box(b'tkhd', bytes([0, 0, 0, 7])+bytes(16)+struct.pack('>I', packets*delta)+bytes(56)) + mdia)
+    moov = box(b'moov', box(b'mvhd', bytes(12)+struct.pack('>II', 16000, packets*delta)+bytes(80)) + trak)
+    return box(b'ftyp', b'M4A '+bytes(16)) + moov + box(b'free', bytes(32)) + box(b'mdat', bytes(4*packets-1)+bytes([marker]))
 
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -40,10 +57,13 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.ack = True
         self.provider_ok = True
         self.calls = 0
+        self.uploads = []
         async def asr(request):
             self.calls += 1
             fields = await request.post()
-            marker = fields['file'].file.read()[-1]
+            upload = fields['file'].file.read()
+            self.uploads.append(upload)
+            marker = upload[-1]
             if marker == 1:
                 await asyncio.sleep(.04)
             return web.json_response({'text':'word'+str(marker)},status=200 if self.provider_ok else 503)
@@ -293,3 +313,28 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(duration(iphone(0,0,stored=50,rate=0),'m4a'),3.2)
         with self.assertRaises(Exception):
             duration(iphone(0,0),'m4a')
+
+    def test_repair_iphone_m4a(self):
+        broken = iphone_m4a(56)
+        fixed = repair_m4a(broken)
+        self.assertEqual(len(fixed), len(broken))
+        at = fixed.find(b'stts')
+        self.assertEqual(struct.unpack_from('>III', fixed, at+8), (1, 56, 1024))
+        for name, offset in ((b'mvhd', 16), (b'mdhd', 16), (b'tkhd', 20)):
+            self.assertEqual(struct.unpack_from('>I', fixed, fixed.find(name)+4+offset)[0], 56*1024)
+        self.assertEqual(duration(fixed,'m4a'), 56*1024/16000)
+        normal = iphone_m4a(56, delta=1024)
+        self.assertIs(repair_m4a(normal), normal)
+        for junk in (b'', bytes(16), wav(), broken[:200]):
+            self.assertEqual(repair_m4a(junk), junk)
+
+    async def test_iphone_m4a_is_repaired_before_transcription(self):
+        ws = await self.start()
+        await self.send(ws, 0, iphone_m4a(56, marker=2))
+        await ws.send_json({'type':'end'})
+        messages = [await ws.receive_json() for _ in range(2)]
+        self.assertEqual([m['type'] for m in messages], ['segment','final'])
+        self.assertEqual(messages[0]['text'], 'word2')
+        at = self.uploads[-1].find(b'stts')
+        self.assertEqual(struct.unpack_from('>III', self.uploads[-1], at+8), (1, 56, 1024))
+        await ws.close()

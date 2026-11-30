@@ -103,6 +103,81 @@ def layout(audio):
     return f"{len(view)} bytes, head {bytes(view[:16]).hex()}, boxes {' '.join(parts) or '-'}"
 
 
+def repair_m4a(audio):
+    """The iPhone's AudioFile writer (1.0 builds 43-44) leaves every AAC packet's duration at 0 in stts and the movie,
+    track and media durations at 0, and OpenRouter then calls the file corrupted. An AAC packet holds 1024 frames, so
+    the deltas and durations are written in place: no box changes size, so the chunk offsets stay right. Anything
+    unexpected leaves the file as it came."""
+    try:
+        data = bytearray(audio)
+
+        def walk(start, end):
+            offset = start
+            while offset + 8 <= end:
+                size, kind = struct.unpack_from('>I4s', data, offset)
+                header = 8
+                if size == 1:
+                    size, = struct.unpack_from('>Q', data, offset + 8)
+                    header = 16
+                elif size == 0:
+                    size = end - offset
+                if size < header or offset + size > end:
+                    raise ValueError('box size')
+                yield kind, offset + header, offset + size
+                offset += size
+
+        def find(span, name):
+            return next((start, end) for kind, start, end in walk(*span) if kind == name)
+
+        moov = find((0, len(data)), b'moov')
+        mvhd = find(moov, b'mvhd')
+        trak = find(moov, b'trak')
+        tkhd = find(trak, b'tkhd')
+        mdia = find(trak, b'mdia')
+        mdhd = find(mdia, b'mdhd')
+        stbl = find(find(mdia, b'minf'), b'stbl')
+        stts = find(stbl, b'stts')
+        stsd = find(stbl, b'stsd')
+        count, = struct.unpack_from('>I', data, stts[0] + 4)
+        entries = [stts[0] + 8 + 8 * index for index in range(count)]
+        if not count or count > 100000 or entries[-1] + 8 > stts[1]:
+            return audio
+        if any(struct.unpack_from('>I', data, at + 4)[0] for at in entries):
+            return audio  # a packet duration is set: a normal file
+        if data[stsd[0] + 12:stsd[0] + 16] != b'mp4a':
+            return audio
+
+        def scale_of(start):
+            version = data[start]
+            return struct.unpack_from('>I', data, start + (12 if version == 0 else 20))[0]
+
+        def set_duration(start, offset_v0, offset_v1, ticks):
+            if data[start] == 0:
+                struct.pack_into('>I', data, start + offset_v0, min(ticks, 0xFFFFFFFF))
+            else:
+                struct.pack_into('>Q', data, start + offset_v1, ticks)
+
+        media_scale = scale_of(mdhd[0])
+        movie_scale = scale_of(mvhd[0])
+        rate = struct.unpack_from('>I', data, stsd[0] + 40)[0] >> 16 or media_scale
+        if not media_scale or not movie_scale or not rate:
+            return audio
+        delta = round(1024 * media_scale / rate)
+        total = 0
+        for at in entries:
+            samples, = struct.unpack_from('>I', data, at)
+            struct.pack_into('>I', data, at + 4, delta)
+            total += samples * delta
+        movie_ticks = round(total * movie_scale / media_scale)
+        set_duration(mdhd[0], 16, 24, total)
+        set_duration(mvhd[0], 16, 24, movie_ticks)
+        set_duration(tkhd[0], 20, 28, movie_ticks)
+        logging.info('voice: m4a repaired (%d packets, %.2f s)', total // delta if delta else 0, total / media_scale)
+        return bytes(data)
+    except (ValueError, StopIteration, struct.error, IndexError):
+        return audio
+
+
 def box_time(body):
     """(timescale, duration) of an mvhd or mdhd box, version 0 or 1."""
     version = body[0]
@@ -354,7 +429,8 @@ class VoiceService:
                     else:
                         logging.warning('voice: segment format not recognised; %s', layout(msg.data))
                         raise Failure('bad_audio')
-                    length = duration(msg.data, fmt)
+                    audio = repair_m4a(msg.data) if fmt == 'm4a' else msg.data
+                    length = duration(audio, fmt)
                     reserve = math.ceil(accepted + length) - math.ceil(accepted)
                     if reserve > remaining():
                         error = 'quota'
@@ -365,7 +441,7 @@ class VoiceService:
                     with self.db:
                         self.db.execute('UPDATE passes SET used=used+? WHERE issuer=? AND pid=?',(reserve,*key))
                     accepted += length
-                    tasks.add(asyncio.create_task(transcribe(count,msg.data,length,mime)))
+                    tasks.add(asyncio.create_task(transcribe(count,audio,length,mime)))
                     count += 1
                     continue
                 if msg.type != WSMsgType.TEXT or len(msg.data)>32768:
