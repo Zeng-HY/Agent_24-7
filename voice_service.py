@@ -21,7 +21,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-VERSION = '0.1.0'
+VERSION = '0.2.0'
 MAX_FRAME = 4 * 1024 * 1024
 
 
