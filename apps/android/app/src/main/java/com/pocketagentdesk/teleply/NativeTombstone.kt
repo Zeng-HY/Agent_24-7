@@ -3,7 +3,8 @@ package com.pocketagentdesk.teleply
 import java.io.InputStream
 
 internal object NativeTombstone {
-    private const val inputLimit = 2 * 1024 * 1024
+    // A real record on the emulator was 334 KB; a phone with web views open has more threads and mappings.
+    internal const val inputLimit = 8 * 1024 * 1024
     private const val outputLimit = 16 * 1024
     private const val unreadable = "原生崩溃记录读不出来"
 
@@ -19,7 +20,9 @@ internal object NativeTombstone {
             }
         }
         require(size > 0)
-        render(Cursor(bytes, 0, size))
+        // A record past the limit is cut. The signal, abort message and threads come before the big mappings and
+        // log buffers, so the field the cut falls in only ends the reading; what came before it is kept.
+        render(Cursor(bytes, 0, size), cut = size == bytes.size)
     }.getOrDefault(unreadable)
 
     // Slices share the input. Skipping a length-delimited field never decodes its payload.
@@ -52,33 +55,39 @@ internal object NativeTombstone {
             String(bytes, pos, minOf(end - pos, outputLimit + 4), Charsets.UTF_8)
         }
 
-        fun fields(read: Cursor.(Long) -> Boolean) {
+        // [cut]: this message was cut off at the read limit, so a field running past its end stops the reading
+        // instead of failing it. Messages inside are always whole slices, so they are read strictly.
+        fun fields(cut: Boolean = false, read: Cursor.(Long) -> Boolean) {
             val cursor = Cursor(bytes, pos, end)
             with(cursor) {
                 while (pos < end) {
-                    val tag = number()
-                    require(tag in 8..0xffff_ffffL)
-                    if (read(tag)) continue
-                    when ((tag and 7).toInt()) {
-                        0 -> number()
-                        1 -> advance(8)
-                        2 -> advance(number())
-                        5 -> advance(4)
-                        else -> error("wire type")
+                    try {
+                        val tag = number()
+                        require(tag in 8..0xffff_ffffL)
+                        if (!read(tag)) when ((tag and 7).toInt()) {
+                            0 -> number()
+                            1 -> advance(8)
+                            2 -> advance(number())
+                            5 -> advance(4)
+                            else -> error("wire type")
+                        }
+                    } catch (failure: Exception) {
+                        if (!cut) throw failure
+                        break
                     }
                 }
             }
         }
     }
 
-    private fun render(root: Cursor): String {
+    private fun render(root: Cursor, cut: Boolean): String {
         val out = StringBuilder()
         fun line(value: String) {
             if (out.length < outputLimit) out.appendLine(value.take(outputLimit - out.length))
         }
         var tid: Long? = null
         var firstCommand = true
-        root.fields { tag ->
+        root.fields(cut) { tag ->
             when (tag) {
                 48L -> tid = number()
                 74L -> {
@@ -97,7 +106,7 @@ internal object NativeTombstone {
             }
             true
         }
-        root.fields { tag ->
+        root.fields(cut) { tag ->
             if (tag != 130L) return@fields false
             var key = 0L
             var thread: Cursor? = null

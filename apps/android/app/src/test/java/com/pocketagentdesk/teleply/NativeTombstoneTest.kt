@@ -84,11 +84,24 @@ class NativeTombstoneTest {
         val result = report(Proto().apply { string(14, long) }.toByteArray())
         assertTrue(result.encodeToByteArray().size in 16381..16384)
         assertTrue(("abort message：" + long).startsWith(result))
-        val limit = 2 * 1024 * 1024
+        val limit = NativeTombstone.inputLimit
         val input = Proto().apply { bytes(18, ByteArray(limit)) }.toByteArray().inputStream()
         val size = input.available()
         assertEquals("原生崩溃记录读不出来", NativeTombstone.report { input })
         assertEquals(limit, size - input.available())
+    }
+
+    @Test fun aRecordCutAtTheLimitKeepsWhatComesBeforeTheCut() {
+        val bytes = Proto().apply {
+            number(6, 7)
+            message(10) { number(1, 6); string(2, "SIGABRT") }
+            string(14, "abort")
+            thread(7, "main")
+            bytes(18, ByteArray(NativeTombstone.inputLimit))
+        }.toByteArray()
+        val lines = report(bytes).lines()
+        assertEquals(listOf("信号：6 SIGABRT (0 )", "abort message：abort", "崩溃线程：7 main"), lines.take(3))
+        assertEquals(43, lines.size)
     }
 
     @Test fun malformedWireDataFallsBack() {
