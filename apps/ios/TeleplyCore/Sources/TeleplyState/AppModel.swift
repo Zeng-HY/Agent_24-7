@@ -237,6 +237,9 @@ public final class AppModel {
     @ObservationIgnored var undoSerial = 0
     /// How each computer's voice goes, and when it was last asked (ms; see AppModel+Archive).
     @ObservationIgnored var voiceRoutes: [String: VoiceRouteDecision] = [:]
+    var termCache: (scope: String, device: String, dictionary: VoiceDictionary)?
+    @ObservationIgnored var termRevision = 0
+
     /// Archives under way by row; 撤销 waits for its own to finish first.
     @ObservationIgnored var archiving: [String: Task<Bool, Never>] = [:]
     /// The new conversation's sheet being filled and opened (tests wait for it).
@@ -273,6 +276,10 @@ public final class AppModel {
         self.conversation = conversation
         self.workspace = workspace
         jobs = NewChatJobs(pacer: services.pacer, store: services.store, now: services.now)
+        conversation.canLearnVoice = { [weak self] key in
+            guard let self, key.scope == self.scope, key.device == self.device?.id else { return false }
+            return self.voiceDictionary?.structured == true
+        }
         workspace.created = { [weak self] job in self?.jobCreated(job) }
         conversation.draftLeft = { [weak self] key, words in self?.noteDraft(key, words) }
         // A send the computer took: the island for that conversation starts (阶段一).
@@ -411,6 +418,8 @@ public final class AppModel {
 
     func useClient(_ next: RelayClient) {
         client = next
+        termCache = nil
+        termRevision += 1
         resetVoicePass()
         voiceEnabled = false
         clientGeneration += 1
@@ -418,6 +427,8 @@ public final class AppModel {
 
     /// Back to nothing held for another account, service or the demo; the appearance and source stay.
     func clearAll() {
+        termCache = nil
+        termRevision += 1
         account = nil
         device = nil
         expired = false

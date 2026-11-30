@@ -48,11 +48,23 @@ public struct VoicePass: Sendable {
     public func fresh(now: Double) -> Bool { expiry - now >= 180 }
 }
 
+public struct VoiceFix: Equatable, Sendable {
+    public let from: String
+    public let to: String
+
+    public static func parse(_ reply: JSONValue) -> [Self] {
+        reply["fixes"].array.compactMap {
+            guard case .string(let from) = $0["from"], case .string(let to) = $0["to"] else { return nil }
+            return Self(from: from, to: to)
+        }
+    }
+}
+
 public enum CloudVoiceMessage: Equatable, Sendable {
     case ready(left: Int, maxRecording: Int)
     case segment(Int, String)
-    case final(String, seconds: Double, left: Int)
-    case tidy(String, seconds: Double)
+    case final(String, seconds: Double, left: Int, fixes: [VoiceFix] = [])
+    case tidy(String, seconds: Double, fixes: [VoiceFix] = [])
     case tidyFailed(String)
     case error(String, message: String)
 
@@ -61,8 +73,8 @@ public enum CloudVoiceMessage: Equatable, Sendable {
         switch value["type"].string() {
         case "ready": self = .ready(left: value["left_s"].int(), maxRecording: value["max_rec_s"].int())
         case "segment": self = .segment(value["seq"].int(), text)
-        case "final": self = .final(text, seconds: value["seconds"].double(), left: value["left_s"].int())
-        case "tidy": self = .tidy(text, seconds: value["seconds"].double())
+        case "final": self = .final(text, seconds: value["seconds"].double(), left: value["left_s"].int(), fixes: VoiceFix.parse(value))
+        case "tidy": self = .tidy(text, seconds: value["seconds"].double(), fixes: VoiceFix.parse(value))
         case "tidy_failed": self = .tidyFailed(value["message"].string())
         case "error": self = .error(value["code"].string(), message: value["message"].string())
         default: return nil

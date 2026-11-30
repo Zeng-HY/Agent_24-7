@@ -219,7 +219,7 @@ public struct DemoTransport: RelayFileTransport {
         if route.hasPrefix("/api/agents/testing/"), world.testingAgent {
             return agentRoute(route, query, method, body)
         }
-        if method == .post, let answer = action(route, body) { return answer }
+        if method == .post, let answer = action(route, body, device: device) { return answer }
         let app = query["app"] ?? "codex"
         let chat = query["id"] ?? ""
         switch route {
@@ -278,7 +278,7 @@ public struct DemoTransport: RelayFileTransport {
         case "/api/voice/status":
             return Self.json(["local": ["ready": true], "cloud": ["ready": true]])
         case "/api/voice/terms":
-            return Self.json(world.voiceTerms(nil))
+            return Self.json(world.state.withLock { $0.dictionaries[device, default: DemoVoiceDictionary()].snapshot })
         case "/api/chat/files":
             // DeepSeek's presented file is listed too; asked for one message, only that message's files.
             if query["message"] == "fp-2" { return Self.json(["items": .array(DemoData.previewFiles.map { $0.pageJSON })]) }
@@ -340,7 +340,7 @@ public struct DemoTransport: RelayFileTransport {
     }
 
     /// The POST routes of a demo computer: sending, receipts' counterpart, Claude's desktop and the settings.
-    func action(_ route: String, _ body: JSONValue) -> RelayResponse? {
+    func action(_ route: String, _ body: JSONValue, device: String) -> RelayResponse? {
         let reply: (status: Int, reply: JSONValue)
         switch route {
         case "/api/codex/send", "/api/codex/stop", "/api/codex/queue-action", "/api/codex/answer":
@@ -401,10 +401,10 @@ public struct DemoTransport: RelayFileTransport {
             reply = (200, world.setBark(body["address"].string()))
         case "/api/notify/test":
             reply = (200, world.notifyTest())
-        case "/api/voice/terms":
-            reply = (200, world.voiceTerms(body))
+        case "/api/voice/terms", "/api/voice/terms/entry", "/api/voice/terms/remove", "/api/voice/terms/learn":
+            reply = world.state.withLock { $0.dictionaries[device, default: DemoVoiceDictionary()].change(route, body) }
         case "/api/voice/tidy":
-            reply = (200, ["text": .string(DemoData.tidied)])
+            reply = (200, ["text": .string(DemoData.tidied), "fixes": []])
         case "/api/voice", "/api/voice/stream/start", "/api/voice/stream/chunk", "/api/voice/stream/end", "/api/voice/stream/cancel", "/api/voice/stream/cloud":
             reply = (200, world.voice(String(route.dropFirst("/api/".count))))
         case "/api/chat/archive":

@@ -417,15 +417,16 @@ public struct RelayClient: Sendable {
         "deepseek/answer", "deepseek/approval", "claude/catalog", "claude/setting", "claude/choose", "claude/menu", "claude/close-menu",
         "chat/projects", "chat/open", "chat/resolve", "claude/next", "claude/task", "chat/check", "chat/archive", "chat/unarchive",
         "chat/delete", "chat/archived", "chats/children", "notify", "notify/ntfy", "notify/test", "voice/status", "voice/terms",
-        "voice/tidy", "status", "usage", "usage/codex-reset",
+        "voice/terms/entry", "voice/terms/remove", "voice/terms/learn", "voice/tidy", "status", "usage", "usage/codex-reset",
     ]
 
     /// A computer route outside the read set (Android detail): a GET with [query] when there is no [body], a POST
     /// otherwise. Slow routes get their own deadline.
-    public func detail(device: String, route: String, query: [(String, String?)] = [], body: JSONValue? = nil) async throws -> JSONValue {
+    public func detail(device: String, route: String, query: [(String, String?)] = [], body: JSONValue? = nil,
+                       deadline requestedDeadline: TimeInterval? = nil) async throws -> JSONValue {
         guard Self.detailRoutes.contains(route) else { throw ReadFailure("当前服务不支持此功能") }
         let path = try Self.devicePath(device, "/api/" + route)
-        let deadline = Self.slowRoutes[route] ?? Self.defaultDeadline
+        let deadline = requestedDeadline ?? Self.slowRoutes[route] ?? Self.defaultDeadline
         if let body { return try await json(post(path, json: body, query: query, deadline: deadline)) }
         return try await json(get(path, query: query, deadline: deadline))
     }

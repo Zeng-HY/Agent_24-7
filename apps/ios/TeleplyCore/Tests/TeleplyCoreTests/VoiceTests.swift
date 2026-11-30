@@ -221,4 +221,55 @@ struct VoiceAndNotifyTests {
         #expect(saved["count"].int64() == 2)
         #expect(try await model.deviceCall("voice/terms")["text"].string() == "遥应\n中转")
     }
+
+    @Test func demoFormWritesRawEditsAndSuggestionsShareOneDictionary() async throws {
+        let model = await demoConversation()
+        let initial = try await model.loadVoiceDictionary()
+        #expect(initial.structured && initial.suggestions.first?.word == "焦元")
+        let original = "# 示例\n易迈 # 公司名\n\n# 保留这行\n"
+        _ = try await model.loadVoiceDictionary(body: ["text": .string(original)])
+        let added = try await model.loadVoiceDictionary("voice/terms/entry",
+            body: ["word": "重庆", "reading": "chong qing", "category": "地名", "note": "", "wrong": [], "old": ""])
+        #expect(added.text == original + "重庆 @chong qing # 地名")
+        let renamed = try await model.loadVoiceDictionary("voice/terms/entry",
+            body: ["word": "宇岩桥", "category": "公司名", "note": "翻译公司", "wrong": ["园桥"], "reading": "", "old": "易迈"])
+        #expect(renamed.text == "# 示例\n宇岩桥 = 园桥 # 公司名，翻译公司\n\n# 保留这行\n重庆 @chong qing # 地名")
+        let removed = try await model.loadVoiceDictionary("voice/terms/remove", body: ["word": "宇岩桥"])
+        #expect(removed.entries.map(\.word) == ["重庆"])
+        let dismissed = try await model.loadVoiceDictionary("voice/terms/learn", body: ["heard": "教员", "typed": "焦元", "dismiss": true])
+        #expect(dismissed.suggestions.isEmpty)
+        for i in 1...2 {
+            let reply = try await model.deviceCall("voice/terms/learn", body: ["heard": "流南", "typed": "柳楠"])
+            #expect(reply["ok"].bool() && reply["suggest"].bool() == (i == 2))
+        }
+        let updated = try await model.loadVoiceDictionary()
+        #expect(updated.learned.first?.count == 2)
+        #expect(updated.suggestions.map(\.word) == ["柳楠"])
+        #expect(model.voiceDictionary == updated)
+    }
+
+    @Test func sendingAnEditedDictationLearnsTheUsersChangeAfterTheAutomaticSwap() async throws {
+        let model = await demoConversation()
+        _ = try await model.loadVoiceDictionary()
+        let chat = model.conversation
+        let key = try #require(chat.key)
+        chat.edit("前文")
+        let phone = try #require(chat.insertVoice(key, "明天见教员", start: chat.draft.count))
+        _ = try #require(chat.swapVoice(key, phone, with: "明天去见教员"))
+        chat.edit("前文明天去见焦元")
+        chat.send()
+        await chat.settleSends()
+
+        // Learning has its own request and never holds up the message or its receipt.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        var dictionary = try await model.loadVoiceDictionary()
+        while dictionary.learned.first?.count != 3 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            dictionary = try await model.loadVoiceDictionary()
+        }
+        #expect(dictionary.learned.count == 1)
+        #expect(dictionary.learned.first?.heard == "教员")
+        #expect(dictionary.learned.first?.typed == "焦元")
+        #expect(dictionary.learned.first?.count == 3)
+    }
 }

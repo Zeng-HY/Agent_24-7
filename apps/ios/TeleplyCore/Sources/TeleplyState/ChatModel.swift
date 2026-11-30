@@ -134,6 +134,8 @@ public final class ChatModel {
     @ObservationIgnored var onFrame: (LiveFrame, ChatKey) -> Void = { _, _ in }
     /// Drafts by conversation, as typed (Android memory); the store gets them about 0.3 s later.
     @ObservationIgnored var memory: [ChatKey: String] = [:]
+    @ObservationIgnored var voiceSpans: [ChatKey: [VoiceDraftSpan]] = [:]
+    @ObservationIgnored var canLearnVoice: (ChatKey) -> Bool = { _ in false }
     @ObservationIgnored var draftVersions: [ChatKey: Int] = [:]
     @ObservationIgnored var pendingDraft: (key: ChatKey, text: String)?
     @ObservationIgnored var draftSave: Task<Void, Never>?
@@ -198,6 +200,7 @@ public final class ChatModel {
         if next != key, let left = key, let words = memory[left] { draftLeft(left, words) }
         key = next
         self.client = client
+        if self.clientGeneration != clientGeneration { voiceSpans.removeAll() }
         self.clientGeneration = clientGeneration
         foreground = active
         self.synthetic = synthetic
@@ -393,6 +396,10 @@ public final class ChatModel {
 
     public func edit(_ text: String) {
         guard let key, ready else { return }
+        if let spans = voiceSpans[key] {
+            let updated = VoiceDraftSpan.updating(spans, from: draft, to: text)
+            voiceSpans[key] = updated.isEmpty ? nil : updated
+        }
         memory[key] = text
         draftVersions[key, default: 0] += 1
         draft = text
@@ -440,12 +447,17 @@ public final class ChatModel {
         await flushDraft()
         let synthetic = synthetic
         let stored = synthetic ? "" : await store?.draft(from) ?? ""
-        let text = (memory[from] ?? stored).trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = memory[from] ?? stored
+        let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let storedThere = synthetic ? "" : await store?.draft(to) ?? ""
         let there = memory[to] ?? storedThere
         let kept = there.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
         let next = kept.isEmpty ? text : kept + "\n" + text
+        let prior = VoiceDraftSpan.updating(voiceSpans[to] ?? [], from: there, to: kept)
+        let moved = VoiceDraftSpan.updating(voiceSpans.removeValue(forKey: from) ?? [], from: original, to: text)
+            .map { $0.shifted(by: next.count - text.count) }
+        voiceSpans[to] = prior.isEmpty && moved.isEmpty ? nil : prior + moved
         memory[to] = next
         memory[from] = nil
         guard !synthetic else { return }
@@ -458,6 +470,7 @@ public final class ChatModel {
         guard key == expected, ready, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let placed = placeDictation(draft, text, start: start, end: end)
         edit(placed.draft)
+        rememberVoice(placed, in: expected)
         draftReset += 1
         return placed
     }
@@ -466,8 +479,15 @@ public final class ChatModel {
     public func swapVoice(_ expected: ChatKey, _ placed: VoicePlacement, with text: String) -> VoicePlacement? {
         guard key == expected, ready, let next = swapDictation(draft, placed, with: text) else { return nil }
         edit(next.draft)
+        rememberVoice(next, in: expected)
         draftReset += 1
         return next
+    }
+
+    private func rememberVoice(_ placement: VoicePlacement, in key: ChatKey) {
+        let span = VoiceDraftSpan(placement)
+        voiceSpans[key, default: []].removeAll { $0.overlaps(span) }
+        voiceSpans[key, default: []].append(span)
     }
 
     /// Puts the cursor in the box with [hint] showing (继续修改 a Codex plan).
@@ -715,6 +735,12 @@ public final class ChatModel {
         let binding = token
         let version = draftVersions[key] ?? 0
         let clearDraft = action == "send" && !planned
+        let corrections: [VoiceCorrection]
+        if clearDraft, let spans = voiceSpans.removeValue(forKey: key), canLearnVoice(key) {
+            corrections = VoiceDraftSpan.corrections(spans, sent: draft)
+        } else {
+            corrections = []
+        }
         if clearDraft, pendingDraft?.key == key {
             // The copy's write clears the draft; an older draft must not land after it.
             draftSave?.cancel()
@@ -736,7 +762,7 @@ public final class ChatModel {
         let give = backgroundTime { [weak self] in self?.sends[rid]?.cancel() }
         sends[rid] = Task { [weak self] in
             await self?.dispatch(key, client, action, .object(body), record, synthetic: synthetic, binding: binding, version: version,
-                                 clearDraft: clearDraft, extra: sent)
+                                 clearDraft: clearDraft, extra: sent, corrections: corrections)
             self?.sends[rid] = nil
             give()
         }
@@ -753,7 +779,7 @@ public final class ChatModel {
     /// Keeps the copy first, then posts once; never posts again by itself (B03, B04). Cut off (no background time
     /// left), the send becomes 送达状态待确认.
     func dispatch(_ key: ChatKey, _ client: RelayClient, _ action: String, _ body: JSONValue, _ record: Submission, synthetic: Bool,
-                  binding: Int, version: Int, clearDraft: Bool, extra: JSONValue?) async {
+                  binding: Int, version: Int, clearDraft: Bool, extra: JSONValue?, corrections: [VoiceCorrection] = []) async {
         var began = false
         defer {
             inFlight.remove(key)
@@ -800,6 +826,14 @@ public final class ChatModel {
                 timed("消息提交", elapsed, extra.isEmpty ? speedOutcome(result) : speedOutcome(result) + " · " + extra)
             }
             try await applyReply(result, record, action: action, key: key, client: client, synthetic: synthetic)
+            if !corrections.isEmpty, result["ok"].bool(or: true) {
+                Task {
+                    for pair in corrections {
+                        guard canLearnVoice(key) else { return }
+                        _ = try? await client.detail(device: key.device, route: "voice/terms/learn", body: pair.body)
+                    }
+                }
+            }
             if let fresh = try? await client.control(device: key.device, app: key.app, chat: key.chat, catalog: catalog), binding == token, foreground, self.key == key {
                 take(fresh, key)
             }

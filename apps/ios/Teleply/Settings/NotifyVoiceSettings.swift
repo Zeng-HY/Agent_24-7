@@ -91,8 +91,9 @@ struct VoiceSection: View {
                 route = await model.voiceRoute()
             }
             .onChange(of: model.cloudVoiceAvailable) { Task { route = await model.voiceRoute() } }
-            NavigationLink("语音词典") { VoiceTermsView(model: model) }
-                .disabled(route == VoiceRoute.phone)
+            NavigationLink("语音词典") {
+                VoiceTermsView(model: model).id(model.scope + "/" + (model.device?.id ?? ""))
+            }
         } header: {
             Text("语音输入")
         } footer: {
@@ -113,69 +114,6 @@ struct VoiceSection: View {
             return "说话时先用 iPhone 自带的识别出字；录音同时交给电脑转写，转写好后自动换上。录音不保存在手机上，文字只放进输入框，不会自动发送。"
         }
         return "录音交给电脑上的语音服务识别，不保存在手机上；识别出的文字只放进输入框，不会自动发送。"
-    }
-}
-
-/// 语音词典 (web voiceTermsSheet): one word a line, kept on the computer, so its recogniser gets them right.
-struct VoiceTermsView: View {
-    let model: AppModel
-    @State private var text: String?
-    @State private var busy = false
-    @State private var note: String?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextEditor(text: Binding(get: { text ?? "" }, set: { text = $0 }))
-                .bodyFont()
-                .scrollContentBackground(.hidden)
-                .padding(10)
-                .frame(minHeight: 240)
-                .background(Palette.sheet, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Palette.line, lineWidth: 1))
-                .disabled(text == nil || busy)
-                .accessibilityLabel(Text("语音词典，每行一个词"))
-            Text("每行一个词，存在电脑上。")
-                .noteFont()
-                .foregroundStyle(Palette.muted)
-            if let note {
-                Text(L(note))
-                    .noteFont()
-                    .foregroundStyle(Palette.muted)
-                    .task(id: note) { AccessibilityNotification.Announcement(L(note)).post() }
-            }
-            Button("保存") { save() }
-                .buttonStyle(PillStyle(kind: .primary, wide: true))
-                .disabled(text == nil || busy)
-            Spacer(minLength: 0)
-        }
-        .padding(20)
-        .background(Palette.page)
-        .navigationTitle("语音词典")
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            do {
-                text = try await model.deviceCall("voice/terms")["text"].string()
-            } catch {
-                note = LF("没读到词典：%@", describe(error))
-                text = ""
-            }
-        }
-    }
-
-    private func save() {
-        busy = true
-        Task {
-            do {
-                let reply = try await model.deviceCall("voice/terms", body: ["text": .string(text ?? "")])
-                note = LF("已保存，%lld 个词", reply["count"].int64())
-                try? await Task.sleep(for: .milliseconds(600))
-                dismiss()
-            } catch {
-                note = describe(error)
-            }
-            busy = false
-        }
     }
 }
 

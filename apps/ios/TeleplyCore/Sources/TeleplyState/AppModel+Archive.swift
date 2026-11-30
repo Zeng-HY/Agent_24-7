@@ -108,6 +108,35 @@ extension AppModel {
         return try await client.voice(device: device.id, route: route, query: query, audio: audio, type: type)
     }
 
+    public var voiceDictionary: VoiceDictionary? {
+        guard let termCache, termCache.scope == scope, termCache.device == device?.id else { return nil }
+        return termCache.dictionary
+    }
+
+    /// GET and the three dictionary writes share one snapshot with both recognisers.
+    @discardableResult
+    public func loadVoiceDictionary(_ route: String = "voice/terms", body: JSONValue? = nil,
+                                    deadline: TimeInterval? = nil) async throws -> VoiceDictionary {
+        guard let id = device?.id else { throw ReadFailure("先选择一台电脑") }
+        let owner = scope
+        let generation = clientGeneration
+        let revision = termRevision
+        let relay = client
+        var reply = try await relay.detail(device: id, route: route, body: body, deadline: deadline)
+        // Old raw saves and dismissals only acknowledge the write.
+        if body != nil && !reply.has("text") {
+            guard generation == clientGeneration, owner == scope, id == device?.id else { throw CancellationError() }
+            reply = try await relay.detail(device: id, route: "voice/terms")
+        }
+        guard generation == clientGeneration, owner == scope, id == device?.id else { throw CancellationError() }
+        if body == nil, revision != termRevision, let voiceDictionary { return voiceDictionary }
+        guard case .string = reply["text"] else { throw URLError(.cannotParseResponse) }
+        let dictionary = VoiceDictionary(reply)
+        if body != nil { termRevision += 1 }
+        termCache = (owner, id, dictionary)
+        return dictionary
+    }
+
     /// How this computer's voice goes (handoff iOS 语音 §2.1), asked at most once a minute per computer. Only a 404
     /// means the computer has its voice turned off; a network failure falls back to the iPhone's words and then the
     /// computer's transcript, which cannot lose them, and is asked again next time.

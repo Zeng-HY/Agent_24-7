@@ -191,8 +191,6 @@ final class VoiceInput {
     /// When the computer's voice was last asked about (a recording over a minute later asks again).
     @ObservationIgnored private var lastAsked: Date?
 
-    @ObservationIgnored private var termCache: (scope: String, device: String, words: [String])?
-
     /// One recording: where its words go, and what was said.
     private final class Session {
         let model: AppModel
@@ -268,17 +266,21 @@ final class VoiceInput {
     func check(_ model: AppModel) async {
         route = nil
         let id = model.device?.id
+        let owner = model.scope
         lastAsked = Date()
+        async let terms: Void = refreshTerms(model)
         let next = await model.voiceRoute()
-        guard model.device?.id == id else { return }
+        // On first use give the dictionary a short read alongside route discovery. A disconnected
+        // computer must still leave the microphone available for the phone's own recognition.
+        if model.voiceDictionary == nil { await terms }
+        guard !Task.isCancelled, model.scope == owner, model.device?.id == id else { return }
         route = next
-        if next == .cloud, let id {
-            let scope = model.scope
-            guard let reply = try? await model.deviceCall("voice/terms"),
-                  model.scope == scope, model.device?.id == id else { return }
-            let lines = reply["text"].string().split(whereSeparator: { $0.isNewline })
-            termCache = (scope, id, lines.prefix(60).map { String($0) })
-        }
+        await terms
+    }
+
+    private func refreshTerms(_ model: AppModel) async {
+        guard model.device?.connectable == true else { return }
+        _ = try? await model.loadVoiceDictionary(deadline: 3)
     }
 
     /// Asks again without clearing what is known: the recording starting now keeps the old answer, the next one uses
@@ -290,6 +292,7 @@ final class VoiceInput {
             let next = await model.voiceRoute(force: true)
             guard model.device?.id == id else { return }
             self?.route = next
+            await self?.refreshTerms(model)
         }
     }
 
@@ -577,19 +580,19 @@ final class VoiceInput {
             guard let self else { return }
             do {
                 let pass = try await s.model.obtainVoicePass(force: renew)
-                guard s.connectionID == id, s.model.cloudVoiceAvailable else { throw CancellationError() }
+                guard s.connectionID == id, s.model.cloudVoiceAvailable, s.chat.scope == s.model.scope,
+                      s.chat.device == s.model.device?.id else { throw CancellationError() }
                 var request = URLRequest(url: pass.url)
                 request.setValue("Bearer " + pass.token, forHTTPHeaderField: "Authorization")
                 let socket = URLSession.shared.webSocketTask(with: request)
                 s.socket = socket
                 socket.resume()
-                let sameDictionary = termCache?.scope == s.chat.scope && termCache?.device == s.chat.device
-                let words = sameDictionary ? (termCache?.words ?? []) : []
-                let start: JSONValue = ["type": "start", "format": "m4a", "app": .string(s.app),
-                                        "title": .string(s.title), "folder": .string(s.folder),
-                                        "existing": .string(String(s.draft.prefix(max(0, s.start)).suffix(400))),
-                                        "tidy": .bool(s.wantsTidy), "terms": .array(words.map { .string($0) })]
-                try await socket.send(.string(String(decoding: try start.encoded(), as: UTF8.self)))
+                let dictionary = s.model.voiceDictionary ?? VoiceDictionary(.null)
+                let fields: [String: JSONValue] = ["type": "start", "format": "m4a", "app": .string(s.app),
+                    "title": .string(s.title), "folder": .string(s.folder),
+                    "existing": .string(String(s.draft.prefix(max(0, s.start)).suffix(400))), "tidy": .bool(s.wantsTidy)]
+                let start = try dictionary.startFrame(fields: fields)
+                try await socket.send(.string(String(decoding: start, as: UTF8.self)))
                 while s.connectionID == id {
                     let frame = try await socket.receive()
                     guard s.connectionID == id else { return }
@@ -605,7 +608,7 @@ final class VoiceInput {
                         s.deadline?.cancel()
                         self.upload(s, socket: socket, id: id)
                     case let .segment(seq, text): s.parts[seq] = text
-                    case let .final(text, _, _):
+                    case let .final(text, _, _, _):
                         guard s.stopping, s.finalWords == nil else { continue }
                         self.clearCloudProgress(s)
                         s.finalWords = text
@@ -613,7 +616,7 @@ final class VoiceInput {
                         s.all.removeAll()
                         self.applyCloud(s)
                         if !s.wantsTidy { self.closeCloud(s); return }
-                    case let .tidy(text, _):
+                    case let .tidy(text, _, _):
                         self.clearCloudProgress(s)
                         s.tidyWords = text
                         self.applyCloud(s)
@@ -1019,6 +1022,7 @@ final class VoiceInput {
         if SFSpeechRecognizer.authorizationStatus() == .authorized,
            let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable {
             let request = SFSpeechAudioBufferRecognitionRequest()
+            request.contextualStrings = s.model.voiceDictionary?.contextualStrings(title: s.title, folder: s.folder) ?? []
             request.shouldReportPartialResults = true
             if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
             s.request = request

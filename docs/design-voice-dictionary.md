@@ -237,3 +237,29 @@ POST /api/voice/terms/learn    {"heard", "typed"}；忽略建议时 {"heard", "t
 - 有 `dictionary` 时以它为准，忽略 `terms`。
 - 整条 `start` 不超过 24 KB（服务器拒收超过 32 KB 的文字帧）。超了就按「和这次对话有关的词、学到的对涉及的词、其余」的顺序截断。
 - 开着整理：`tidy` 消息多 `"fixes"`。关着整理：有读音候选时，服务器在发 `final` 之前做纠错请求，`final` 的 `text` 已经是纠错后的，并带 `"fixes"`。
+
+## 12 线二 结果
+
+### 实现与文件
+
+以下路径以 `apps/ios/` 为起点。
+
+- `Teleply/Settings/NotifyVoiceSettings.swift` 接入词典页，自带识别也能打开。`Teleply/Settings/VoiceTermsView.swift` 提供分类列表、建议添加和忽略、添加和编辑表单、确认删除及原文编辑。表单检查写法、类别、说明、常错写法和读音，保存后直接采用电脑回的词典。新版页面的 43 条新增英文收在 `Teleply/Resources/Localizable.xcstrings`。
+- `TeleplyCore/Sources/TeleplyModel/VoiceDictionary.swift` 解析新旧回答、选择本机识别写法、按完整 JSON 的 UTF-8 字节数生成 Pro 开场帧。`Teleply/Composer/Voice.swift` 在开始识别前设置最多 100 个 `contextualStrings`，并发送已经计量过的开场帧。`TeleplyCore/Sources/TeleplyModel/CloudVoice.swift` 接受 `tidy` 和 `final` 的可选 `fixes`；电脑转写的回答经现有 JSON 解析器读取，也能用同一函数取出 `fixes`。
+- `TeleplyCore/Sources/TeleplyModel/Relay.swift` 登记三个设备地址。`TeleplyCore/Sources/TeleplyState/AppModel.swift` 和 `AppModel+Archive.swift` 让设置页与识别共用按账号范围和设备区分的内存缓存。首次打开麦克风时并行读取路由和词典，词典预读最多等 3 秒，失败仍可录音。
+- `TeleplyCore/Sources/TeleplyModel/VoiceEdits.swift` 和 `TeleplyCore/Sources/TeleplyState/ChatModel.swift` 跟踪语音插入的范围。自动整理、更换转写和撤销后，以输入框实际放入的文字为比较起点。消息发出并收到回执后，每条消息最多报 3 对不同的短替换，各侧最多 12 个字符。学习只发 `heard` 和 `typed`，失败静默结束。
+- `TeleplyCore/Sources/TeleplyDemo/DemoTransport.swift`、`DemoWorld.swift` 和 `DemoVoiceDictionary.swift` 提供按演示电脑分开的内存词典，原文与表单可以往返，建议可以确认或忽略。
+
+### 与第 11 节的核对
+
+请求地址、字段和上限均按第 11 节实现，无接口出入。仅当 `version` 为数字 2 且 `entries` 是数组时启用新版，空数组也属于新版。旧电脑只显示「编辑原文」和更新提示，Pro 沿用最多 60 条原文行。旧版原文保存或忽略建议只回应确认时，再 GET 一次刷新列表。忽略建议时按 `suggest.word` 找到最近一条 `learned.typed` 相同的记录，用真实的 `heard` 和 `typed` 提交。
+
+Pro 的新版帧只带 `dictionary`。优先保留标题或文件夹命中的词及相关学习记录，再保留学习记录涉及的词和其余学习记录，最后放普通词。同一优先级的词保留词典原顺序，学习记录按最近时间优先。300 条、100 对和整帧 24 × 1024 字节分别检查，前文、其他字段、逗号及转义也计入大小。只有元数据本身已超限时才缩短元数据。
+
+### 核对、边界和待验证项
+
+- `TeleplyCore/Tests/TeleplyCoreTests/VoiceDictionaryTests.swift` 覆盖新旧解析、多音字、表单校验、上下文排序与去重、两项数量上限、完整帧恰好 24 KB 与多一字节、词之间争用最后空间，以及整理和纠错的 `fixes`。`VoiceEditTests.swift` 覆盖一处和两处替换、整段重写、标点和空格、删除、语音范围之外的修改和多段合计上限。`VoiceTests.swift` 增加演示接口往返和发送后学习的集成测试。
+- 本机运行 `python scripts/check-strings.py`，976 处中文字符串全部覆盖，含已有豁免 5 处。另用 Python 核对全部 43 条新增英文和既有词条未变；独立复算 300 组虚构整帧的字节预算、8 个修改例子，并用最长公共子序列算法交叉核对 1,500 组随机短串的对齐结果。`git diff --check` 通过。
+- 修改跨过语音边界、语音被删掉或长段重写时跳过。单独听写一个短名字插在手写文字里时可以学习；若整条消息就只有这个词，整词替换会跳过。语音范围只在内存中跟踪，重启后恢复的草稿没有旧录音位置。
+- 本轮止于 iPhone。选中文字随手加词属下一步，学习记录升级为直接替换或手动删除也没有第 11 节接口。本版只解析 `fixes`。没有连接真实电脑或语音服务，没有修改版本或推送发布。
+- 本机没有 Swift、Xcode，尚未执行 Swift 测试、iOS 编译或真机操作。最担心 Swift 6 在默认主执行器下检查识别预读的 `async let` 和发送回执后的异步任务，以及 SwiftUI 对表单和删除确认弹窗的类型推断。Codemagic 需要分别编译 App、运行 TeleplyCore 测试；真机还需验证麦克风提示词、中文输入法编辑和左滑确认。

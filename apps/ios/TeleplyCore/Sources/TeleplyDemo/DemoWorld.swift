@@ -80,7 +80,7 @@ public final class DemoWorld: Sendable {
         // Notifications (Bark) and voice.
         var bark = ""
         var recent: [JSONValue] = []
-        var terms = "遥应\nTeleply\nCodex"
+        var dictionaries: [String: DemoVoiceDictionary] = [:]
         var voicePieces = 0
         // The fake testing helper's own addresses (handoff 3.7): the cards it has answered, the sends it has taken,
         // where each request stands, and the conversations its new-conversation steps made.
@@ -571,20 +571,12 @@ public final class DemoWorld: Sendable {
                 let count = min(state.voicePieces * 2, words.count)
                 return ["final": .string(String(words[..<count])), "partial": .string(String(words[count..<min(count + 2, words.count)]))]
             case "voice/stream/end":
-                return ["text": .string(DemoData.heard)]
+                return ["text": .string(DemoData.heard), "fixes": []]
             case "voice", "voice/stream/cloud":
-                return ["text": .string(DemoData.heard), "raw": .string(DemoData.heard), "tidied": false]
+                return ["text": .string(DemoData.heard), "raw": .string(DemoData.heard), "tidied": false, "fixes": []]
             default:
                 return ["ok": true]
             }
-        }
-    }
-
-    func voiceTerms(_ body: JSONValue?) -> JSONValue {
-        state.withLock { state in
-            if let body { state.terms = body["text"].string() }
-            let count = state.terms.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
-            return body == nil ? ["text": .string(state.terms), "count": .number(Double(count))] : ["ok": true, "count": .number(Double(count))]
         }
     }
 

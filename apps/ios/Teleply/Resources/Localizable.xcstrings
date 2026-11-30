@@ -811,6 +811,16 @@
         }
       }
     },
+    "专业术语": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Technical Terms"
+          }
+        }
+      }
+    },
     "中": {
       "localizations": {
         "en": {
@@ -877,6 +887,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cloud recognition failed."
+          }
+        }
+      }
+    },
+    "产品名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Products"
+          }
+        }
+      }
+    },
+    "人名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "People"
           }
         }
       }
@@ -961,6 +991,16 @@
         }
       }
     },
+    "你改过 %lld 次": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrected %lld times"
+          }
+        }
+      }
+    },
     "保存": {
       "localizations": {
         "en": {
@@ -987,6 +1027,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Save Password"
+          }
+        }
+      }
+    },
+    "修改片段无效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid correction."
           }
         }
       }
@@ -1131,6 +1181,16 @@
         }
       }
     },
+    "公司名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Companies"
+          }
+        }
+      }
+    },
     "关于遥应": {
       "localizations": {
         "en": {
@@ -1167,6 +1227,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Close Navigation"
+          }
+        }
+      }
+    },
+    "其他": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other"
           }
         }
       }
@@ -1217,6 +1287,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Describe what to change…"
+          }
+        }
+      }
+    },
+    "写法": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spelling"
+          }
+        }
+      }
+    },
+    "写法最多 60 个字，不能含 =、#、@ 或换行": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use up to 60 characters. Leave out =, #, @, and line breaks."
           }
         }
       }
@@ -1421,6 +1511,16 @@
         }
       }
     },
+    "删除这个词？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this word?"
+          }
+        }
+      }
+    },
     "删除这条提示语？": {
       "localizations": {
         "en": {
@@ -1487,6 +1587,16 @@
           "stringUnit": {
             "state": "translated",
             "value": " ago"
+          }
+        }
+      }
+    },
+    "加上你常说的人名、公司名、术语，转写会更准。不用加同音错字。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add names, companies, and terms you say often to improve transcription. You can leave out sound-alike misspellings."
           }
         }
       }
@@ -1647,6 +1757,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cancel Queue"
+          }
+        }
+      }
+    },
+    "只填读音差得远、老是错的写法；同音字不用填": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add frequent mistakes that sound different from the correct word. You can leave out homophones."
           }
         }
       }
@@ -1927,6 +2047,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Do It Here"
+          }
+        }
+      }
+    },
+    "地名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Places"
           }
         }
       }
@@ -2433,6 +2563,16 @@
         }
       }
     },
+    "已保存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved"
+          }
+        }
+      }
+    },
     "已保存到所选位置": {
       "localizations": {
         "en": {
@@ -2499,6 +2639,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Switched to “%@”"
+          }
+        }
+      }
+    },
+    "已删除": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted"
           }
         }
       }
@@ -2619,6 +2769,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Archived Conversations"
+          }
+        }
+      }
+    },
+    "已忽略": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismissed"
           }
         }
       }
@@ -2799,6 +2959,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saved Prompts"
+          }
+        }
+      }
+    },
+    "常错写法": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Misheard Spellings"
+          }
+        }
+      }
+    },
+    "常错写法最多 10 个，每个最多 30 个字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add up to 10 misheard spellings, with up to 30 characters each."
+          }
+        }
+      }
+    },
+    "常错：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Often misheard as: %@"
+          }
+        }
+      }
+    },
+    "建议添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggested Words"
           }
         }
       }
@@ -3059,6 +3259,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Forgot Password?"
+          }
+        }
+      }
+    },
+    "忽略": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss"
           }
         }
       }
@@ -4423,6 +4633,16 @@
         }
       }
     },
+    "未分类": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uncategorized"
+          }
+        }
+      }
+    },
     "未分组": {
       "localizations": {
         "en": {
@@ -5185,6 +5405,16 @@
         }
       }
     },
+    "正确写法": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct spelling"
+          }
+        }
+      }
+    },
     "此来源没有独立动作回执，请核对刷新后的实际状态；不会自动重试。": {
       "localizations": {
         "en": {
@@ -5211,6 +5441,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Percentage is an estimate"
+          }
+        }
+      }
+    },
+    "比如 chong qing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For example, chong qing"
+          }
+        }
+      }
+    },
+    "比如：同事、合作方、翻译公司": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For example, a colleague, a partner, or a translation company"
           }
         }
       }
@@ -5565,6 +5815,16 @@
         }
       }
     },
+    "添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        }
+      }
+    },
     "添加到消息": {
       "localizations": {
         "en": {
@@ -5581,6 +5841,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Add Prompt"
+          }
+        }
+      }
+    },
+    "添加词": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Word"
           }
         }
       }
@@ -5945,6 +6215,16 @@
         }
       }
     },
+    "电脑未连接，连上后可以保存词典。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to your computer to save dictionary changes."
+          }
+        }
+      }
+    },
     "电脑标识无效": {
       "localizations": {
         "en": {
@@ -5971,6 +6251,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Your computer didn't provide any modes."
+          }
+        }
+      }
+    },
+    "电脑端更新后可以用表单添加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the desktop app to add words using the form."
           }
         }
       }
@@ -6175,6 +6465,16 @@
         }
       }
     },
+    "移除 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %@"
+          }
+        }
+      }
+    },
     "移除只是手机不再跟踪这一条，不会重复发送。电脑上如果已经建好对话，会照常出现在对话列表里。": {
       "localizations": {
         "en": {
@@ -6365,6 +6665,16 @@
         }
       }
     },
+    "类别": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Category"
+          }
+        }
+      }
+    },
     "系统 iOS %@\n": {
       "localizations": {
         "en": {
@@ -6485,6 +6795,26 @@
         }
       }
     },
+    "编辑原文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Raw Text"
+          }
+        }
+      }
+    },
+    "编辑词条": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Word"
+          }
+        }
+      }
+    },
     "网络失败": {
       "localizations": {
         "en": {
@@ -6571,6 +6901,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Additional Answer:"
+          }
+        }
+      }
+    },
+    "补充说明": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note"
+          }
+        }
+      }
+    },
+    "补充说明最多 40 个字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use up to 40 characters for the note."
           }
         }
       }
@@ -6705,6 +7055,26 @@
         }
       }
     },
+    "词典里已有这个写法": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This spelling is already in the dictionary."
+          }
+        }
+      }
+    },
+    "词条不存在": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word not found."
+          }
+        }
+      }
+    },
     "试一下灵动岛": {
       "localizations": {
         "en": {
@@ -6791,6 +7161,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Voice Input"
+          }
+        }
+      }
+    },
+    "请填写正确写法": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the correct spelling."
           }
         }
       }
@@ -6935,6 +7315,16 @@
         }
       }
     },
+    "请选择词典中的类别": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a category from the dictionary."
+          }
+        }
+      }
+    },
     "读不到 ": {
       "localizations": {
         "en": {
@@ -7001,6 +7391,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reading files"
+          }
+        }
+      }
+    },
+    "读音只能填字母和空格，最多 60 个字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use up to 60 letters and spaces for the pronunciation."
+          }
+        }
+      }
+    },
+    "读音（多音字）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronunciation"
           }
         }
       }
@@ -7111,6 +7521,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "System"
+          }
+        }
+      }
+    },
+    "输入常错写法后按回车": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a misheard spelling and press Return"
           }
         }
       }
@@ -8083,6 +8503,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "High"
+          }
+        }
+      }
+    },
+    "高级": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advanced"
           }
         }
       }
