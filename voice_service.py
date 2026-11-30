@@ -351,6 +351,11 @@ class VoiceService:
                 elif context is not None and kind == 'segment' and type(data.get('seq')) is int and data['seq']==count:
                     expecting = True
                 elif context is not None and kind == 'end':
+                    stats = data.get('stats')
+                    if isinstance(stats, dict):
+                        numbers = {k: v for k, v in stats.items()
+                                   if isinstance(k, str) and len(k) <= 20 and type(v) in (int, float)}
+                        logging.info('voice: end stats %s', json.dumps(numbers, sort_keys=True)[:300])
                     break
                 else:
                     logging.warning('voice: unexpected message %r (seq %s, expecting %s, started %s)', kind,
