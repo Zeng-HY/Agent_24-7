@@ -128,7 +128,8 @@ def movie_seconds(movie):
         scale, ticks = box_time(child(media, b'mdhd'))
         if scale and ticks:
             return ticks / scale
-        stts = child(child(child(media, b'minf'), b'stbl'), b'stts')
+        table = child(child(media, b'minf'), b'stbl')
+        stts = child(table, b'stts')
         count, = struct.unpack_from('>I', stts, 4)
         if count > 100000:
             raise ValueError(f'stts entries {count}')
@@ -138,6 +139,15 @@ def movie_seconds(movie):
             total += samples * delta
         if scale and total:
             return total / scale
+        # Every AAC packet holds 1024 frames, so stsz's packet count gives the length at the stream's rate (the rate
+        # of the mp4a entry in stsd is 16.16 fixed point at byte 40 of the box).
+        rate = struct.unpack_from('>I', child(table, b'stsd'), 40)[0] >> 16
+        packets, = struct.unpack_from('>I', child(table, b'stsz'), 8)
+        logging.info('voice: m4a without durations (mdhd %s/%s, stts %s/%s, rate %s, packets %s); moov %s',
+                     scale, ticks, count, total, rate, packets, bytes(movie[:2048]).hex())
+        rate = rate or scale or 16000
+        if packets:
+            return packets * 1024 / rate
     return 0.0
 
 
