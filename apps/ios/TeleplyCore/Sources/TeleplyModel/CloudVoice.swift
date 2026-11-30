@@ -77,12 +77,18 @@ public struct VoiceSegmenter: Sendable {
     private static let maximum = 25 * voiceRate
     private static let quietWindows = 7
     private static let searchWindows = 10
-    private static let threshold: Float = 0.18
-    private static let speechThreshold: Float = 0.45
+    // voiceLevel spans 40 dB per unit. iPhone .measurement has no automatic gain.
+    // Start near −51 dBFS. Follow dips immediately and rises over ~10 s (100 windows).
+    private var floor: Float = 0.1
+    private var peak: Float = 0
+    private var windows = 0
+    private var speech = 0
+    private var dropped = 0
+    private var finishedStats: [String: JSONValue] = [:]
     private static let minimumSpeechWindows = 3
     private var speechWindows = 0
     private var pending: [Int16] = []
-    private var recent: [Float] = []
+    private var recent: [(level: Float, speech: Bool)] = []
     private var quiet = 0
     private var start = 0
     private var scanned = 0
@@ -98,22 +104,32 @@ public struct VoiceSegmenter: Sendable {
             let level = voiceLevel(Array(pending[offset..<next]))
             offset = next
             scanned += Self.window
-            if level > Self.speechThreshold { speechWindows += 1 }
-            recent.append(level)
+            floor = level < floor ? level : floor + (level - floor) * 0.01
+            // 0.15 above background is 6 dB, 0.08 is 3.2 dB. Keep a 0.12 speech minimum.
+            let spoken = level >= max(floor + 0.15, 0.12)
+            windows += 1
+            peak = max(peak, level)
+            if spoken {
+                speechWindows += 1
+                speech += 1
+            }
+            recent.append((level, spoken))
             if recent.count > Self.searchWindows { recent.removeFirst() }
-            quiet = level <= Self.threshold ? quiet + 1 : 0
+            quiet = level <= floor + 0.08 ? quiet + 1 : 0
             let length = scanned - start
             let cut: Int
             if length >= Self.minimum && quiet >= Self.quietWindows {
                 cut = scanned
             } else if length >= Self.maximum {
-                let index = recent.indices.min { recent[$0] < recent[$1] } ?? 0
+                let index = recent.indices.min { recent[$0].level < recent[$1].level } ?? 0
                 cut = scanned - (recent.count - 1 - index) * Self.window
             } else { continue }
             let carried = recent.suffix((scanned - cut) / Self.window)
-            let carriedSpeech = carried.filter { $0 > Self.speechThreshold }.count
+            let carriedSpeech = carried.filter { $0.speech }.count
             if speechWindows - carriedSpeech >= Self.minimumSpeechWindows {
                 cuts.append(start..<cut)
+            } else {
+                dropped += 1
             }
             speechWindows = carriedSpeech
             start = cut
@@ -123,9 +139,24 @@ public struct VoiceSegmenter: Sendable {
         return cuts
     }
 
+    /// sent counts completed binary sends on this connection, including the recognition fallback.
+    public func endStats(sent: Int) -> JSONValue {
+        var fields = finishedStats
+        fields["sent"] = .number(Double(sent))
+        return .object(fields)
+    }
+
     public mutating func finish() -> Range<Int>? {
         let end = scanned + pending.count
-        defer { self = Self() }
-        return speechWindows >= Self.minimumSpeechWindows ? start..<end : nil
+        let tail = speechWindows >= Self.minimumSpeechWindows ? start..<end : nil
+        if tail == nil && end > start { dropped += 1 }
+        let stats: [String: JSONValue] = [
+            "windows": .number(Double(windows)), "speech": .number(Double(speech)),
+            "dropped": .number(Double(dropped)), "peak": .number((Double(peak) * 100).rounded() / 100),
+            "floor": .number((Double(floor) * 100).rounded() / 100)
+        ]
+        self = Self()
+        finishedStats = stats
+        return tail
     }
 }

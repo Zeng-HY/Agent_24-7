@@ -10228,6 +10228,16 @@
           }
         }
       }
+    },
+    "Pro 转写中…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing with Pro…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

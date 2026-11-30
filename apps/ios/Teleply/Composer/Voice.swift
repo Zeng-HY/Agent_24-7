@@ -210,6 +210,7 @@ final class VoiceInput {
         var segmenter = VoiceSegmenter()
         var cloudClosed = false
         var waitingToApply = false
+        var progressPill: UUID?
         var chunks: [Task<Data, Never>] = []
         var socket: URLSessionWebSocketTask?
         var connectionID = UUID()
@@ -412,9 +413,8 @@ final class VoiceInput {
         busy = true
         s.capture.stop()
         s.capturing = false
-        if s.route == .cloud, s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
-            if let tail = s.segmenter.finish() { encode(s, tail) }
-            s.wake?.yield(())
+        if s.route == .cloud, s.cloudError == nil {
+            showCloudProgress(s)
         }
         if s.route != .computer {
             if s.route == .phoneThenComputer, s.all.count >= voiceRate / 2 {
@@ -520,7 +520,18 @@ final class VoiceInput {
         s.wake?.yield(())
     }
 
+    private func showCloudProgress(_ s: Session) {
+        show("Pro 转写中…")
+        s.progressPill = pill?.serial
+    }
+
+    private func clearCloudProgress(_ s: Session) {
+        if let serial = s.progressPill, pill?.serial == serial { pill = nil }
+        s.progressPill = nil
+    }
+
     private func closeCloud(_ s: Session) {
+        clearCloudProgress(s)
         s.connectionID = UUID()
         s.deadline?.cancel()
         s.receiver?.cancel()
@@ -538,6 +549,7 @@ final class VoiceInput {
         let id = s.connectionID
         s.parts.removeAll()
         s.cloudError = nil
+        if s.stopping { showCloudProgress(s) }
         let readyBy = ContinuousClock.now.advanced(by: .seconds(3))
         s.deadline = Task {
             do { try await Task.sleep(until: readyBy, clock: .continuous) } catch { return }
@@ -577,17 +589,20 @@ final class VoiceInput {
                     case let .segment(seq, text): s.parts[seq] = text
                     case let .final(text, _, _):
                         guard s.stopping, s.finalWords == nil else { continue }
+                        self.clearCloudProgress(s)
                         s.finalWords = text
                         s.chunks.removeAll()
                         s.all.removeAll()
                         self.applyCloud(s)
                         if !s.wantsTidy { self.closeCloud(s); return }
                     case let .tidy(text, _):
+                        self.clearCloudProgress(s)
                         s.tidyWords = text
                         self.applyCloud(s)
                         self.closeCloud(s)
                         return
                     case .tidyFailed:
+                        self.clearCloudProgress(s)
                         s.tidyFailed = true
                         self.applyCloud(s)
                         self.closeCloud(s)
@@ -623,8 +638,9 @@ final class VoiceInput {
                         try await socket.send(.data(bytes))
                         seq += 1
                     }
-                    if s.stopping {
-                        try await socket.send(.string(#"{"type":"end"}"#))
+                    if s.settled {
+                        let end: JSONValue = ["type": "end", "stats": s.segmenter.endStats(sent: seq)]
+                        try await socket.send(.string(String(decoding: try end.encoded(), as: UTF8.self)))
                         guard s.connectionID == id else { return }
                         s.deadline = Task {
                             do { try await Task.sleep(for: .seconds(60)) } catch { return }
@@ -730,7 +746,6 @@ final class VoiceInput {
         s.cloudClosed = !s.wantsTidy || s.tidyWords != nil || s.tidyFailed
         if !s.applied {
             s.applied = true
-            pill = nil
             if final.isEmpty && s.placed == nil { show("没听清", hideAfter: .seconds(4)) }
             applyCloudWords(s, final)
         }
@@ -1050,8 +1065,17 @@ final class VoiceInput {
         s.recognition?.cancel()
         end()
         if s.route == .cloud {
+            if s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
+                if let tail = s.segmenter.finish() {
+                    encode(s, tail)
+                } else if s.chunks.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !s.all.isEmpty {
+                    let start = max(0, s.all.count - 120 * voiceRate)
+                    encode(s, start..<s.all.count)
+                }
+            }
             s.placed = text.isEmpty ? nil : place(s, text, raw: text, tidied: false, cloud: false)
             s.settled = true
+            s.wake?.yield(())
             applyCloud(s)
             return
         }

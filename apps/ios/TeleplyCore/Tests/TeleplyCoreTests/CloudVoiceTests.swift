@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import TeleplyModel
 
@@ -41,6 +42,69 @@ struct CloudVoiceTests {
         #expect(cuts == [0..<cut])
         let tail = stream.finish()
         #expect(tail == (cut..<(25 * voiceRate)))
+    }
+
+    private func noise(_ dbFS: Double, windows: Int, seed: inout UInt32) -> [Int16] {
+        let target = 32_768 * pow(10.0, dbFS / 20)
+        var samples: [Int16] = []
+        for _ in 0..<windows {
+            let window = (0..<(voiceRate / 10)).map { _ -> Double in
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                return 2 * Double(seed) / Double(UInt32.max) - 1
+            }
+            let energy = window.reduce(0.0) { $0 + $1 * $1 }
+            let scale = target / sqrt(energy / Double(window.count))
+            samples.append(contentsOf: window.map { Int16(clamping: Int(($0 * scale).rounded())) })
+        }
+        return samples
+    }
+
+    @Test func quietRoom() {
+        speechAboveBackground(background: -62, voice: -44)
+    }
+
+    @Test func noisyRoom() {
+        speechAboveBackground(background: -46, voice: -34)
+    }
+
+    private func speechAboveBackground(background: Double, voice: Double) {
+        var stream = VoiceSegmenter()
+        var seed: UInt32 = 42
+        var samples = noise(background, windows: 10, seed: &seed)
+        samples += noise(voice, windows: 35, seed: &seed)
+        samples += noise(background, windows: 10, seed: &seed)
+        let cuts = stream.feed(samples)
+        let tail = stream.finish()
+        let stats = stream.endStats(sent: cuts.count)
+        #expect(cuts == [0..<(52 * voiceRate / 10)])
+        #expect(tail == nil)
+        #expect(stats["windows"] == 55)
+        #expect(stats["speech"] == 35)
+        #expect(stats["sent"] == 1)
+        #expect(stats["dropped"] == 1)
+    }
+
+    @Test func steadyBackgroundOnly() {
+        var stream = VoiceSegmenter()
+        var seed: UInt32 = 42
+        let cuts = stream.feed(noise(-46, windows: 100, seed: &seed))
+        let tail = stream.finish()
+        #expect(cuts.isEmpty)
+        #expect(tail == nil)
+        let stats = stream.endStats(sent: cuts.count)
+        #expect(stats["windows"] == 100)
+        #expect(stats["speech"] == 0)
+        #expect(stats["sent"] == 0)
+        #expect(stats["dropped"] == 3)
+    }
+
+    @Test func immediateQuietVoice() {
+        var stream = VoiceSegmenter()
+        var seed: UInt32 = 42
+        let cuts = stream.feed(noise(-44, windows: 10, seed: &seed))
+        let tail = stream.finish()
+        #expect(cuts.isEmpty)
+        #expect(tail == (0..<voiceRate))
     }
 
     @Test func messagesAndPass() throws {

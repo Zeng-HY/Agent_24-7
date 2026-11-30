@@ -151,7 +151,8 @@ extension AppModel {
     func requestVoiceRenewal(force: Bool = false) {
         guard foreground, cloudVoiceAvailable else { return }
         let epoch = passEpoch
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             do {
                 _ = try await obtainVoicePass(force: force)
             } catch {
