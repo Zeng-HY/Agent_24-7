@@ -211,7 +211,14 @@ final class VoiceInput {
         var cloudClosed = false
         var waitingToApply = false
         var progressPill: UUID?
-        var chunks: [Task<Data, Never>] = []
+        var chunks: [Task<(Data, Double), Never>] = []
+        var maxGainDB = 0.0
+
+        func transcriptionWAV() -> Data {
+            let adjusted = voiceGain(all)
+            maxGainDB = max(maxGainDB, adjusted.gainDB)
+            return wavBytes(adjusted.samples)
+        }
         var socket: URLSessionWebSocketTask?
         var connectionID = UUID()
         var receiver: Task<Void, Never>?
@@ -450,7 +457,7 @@ final class VoiceInput {
                     text = try await s.model.voiceCall("voice/stream/end", query: [("sid", sid)])["text"].string()
                 } else {
                     source = "cloud"
-                    let reply = try await s.model.voiceCall("voice", query: self.query(s), audio: wavBytes(s.all), type: "audio/wav")
+                    let reply = try await s.model.voiceCall("voice", query: self.query(s), audio: s.transcriptionWAV(), type: "audio/wav")
                     text = reply["text"].string()
                     raw = reply["raw"].string().trimmingCharacters(in: .whitespacesAndNewlines)
                     tidied = reply["tidied"].bool()
@@ -523,7 +530,11 @@ final class VoiceInput {
 
     private func encode(_ s: Session, _ range: Range<Int>) {
         let samples = Array(s.all[range])
-        s.chunks.append(Task.detached { (try? VoiceCapture.m4a(samples)) ?? wavBytes(samples) })
+        s.chunks.append(Task.detached {
+            let adjusted = voiceGain(samples)
+            let bytes = (try? VoiceCapture.m4a(adjusted.samples)) ?? wavBytes(adjusted.samples)
+            return (bytes, adjusted.gainDB)
+        })
         s.wake?.yield(())
     }
 
@@ -638,15 +649,18 @@ final class VoiceInput {
             do {
                 for await _ in events {
                     while seq < s.chunks.count {
-                        let bytes = await s.chunks[seq].value
+                        let (bytes, gainDB) = await s.chunks[seq].value
                         guard s.connectionID == id else { return }
                         let header: JSONValue = ["type": "segment", "seq": .number(Double(seq))]
                         try await socket.send(.string(String(decoding: try header.encoded(), as: UTF8.self)))
                         try await socket.send(.data(bytes))
+                        s.maxGainDB = max(s.maxGainDB, gainDB)
                         seq += 1
                     }
                     if s.settled {
-                        let end: JSONValue = ["type": "end", "stats": s.segmenter.endStats(sent: seq)]
+                        var stats = s.segmenter.endStats(sent: seq).object
+                        stats["gain_db"] = .number(s.maxGainDB)
+                        let end: JSONValue = ["type": "end", "stats": .object(stats)]
                         try await socket.send(.string(String(decoding: try end.encoded(), as: UTF8.self)))
                         guard s.connectionID == id else { return }
                         s.deadline = Task {
@@ -855,7 +869,7 @@ final class VoiceInput {
                 let reply = try await s.model.voiceCall("voice", query: [("tidy", "0"), ("app", s.app),
                                                                          ("title", String(s.title.prefix(120))),
                                                                          ("folder", String(s.folder.prefix(120)))],
-                                                        audio: wavBytes(s.all), type: "audio/wav")
+                                                        audio: s.transcriptionWAV(), type: "audio/wav")
                 s.transcriptAnswer = (reply: reply, off: false)
             } catch let failure as ServiceFailure where failure.status == 404 {
                 s.transcriptAnswer = (reply: nil, off: true)
@@ -975,7 +989,7 @@ final class VoiceInput {
         Task { [weak self] in
             defer { self?.busy = false }
             do {
-                let reply = try await s.model.voiceCall("voice", query: self?.query(s) ?? [], audio: wavBytes(s.all), type: "audio/wav")
+                let reply = try await s.model.voiceCall("voice", query: self?.query(s) ?? [], audio: s.transcriptionWAV(), type: "audio/wav")
                 guard let self else { return }
                 let text = reply["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.isEmpty {
