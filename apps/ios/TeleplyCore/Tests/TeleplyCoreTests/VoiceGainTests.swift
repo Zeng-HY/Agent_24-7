@@ -33,15 +33,20 @@ struct VoiceGainTests {
         }
     }
 
-    @Test func clicksLimitGain() {
+    @Test func aShortClickDoesNotHoldBackTheClip() {
         var seed: UInt32 = 42
         var clip = noise(-50, windows: 10, seed: &seed)
         clip[0] = 30_000
-        let loud = voiceGain(clip)
-        #expect(loud.samples == clip)
-        #expect(loud.gainDB == 0)
+        let clicked = voiceGain(clip)
+        #expect(clicked.gainDB == 24)
+        #expect(clicked.samples.count == clip.count)
+        #expect(clicked.samples[0] == .max)
+    }
 
-        clip[0] = -20_000
+    @Test func aLongerLoudPartLimitsGain() {
+        var seed: UInt32 = 42
+        var clip = noise(-50, windows: 10, seed: &seed)
+        for index in 0..<40 { clip[index] = index % 2 == 0 ? 20_000 : -20_000 }
         let limited = voiceGain(clip)
         #expect(limited.gainDB == 3.3)
         #expect(limited.samples.map { abs(Int($0)) }.max() == 29_162)
