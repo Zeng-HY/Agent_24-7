@@ -152,6 +152,18 @@ def test_learning_and_dismiss(request_api, path):
     assert path.read_text(encoding="utf-8") == EXAMPLE
 
 
+def test_damaged_learned_file_counts_as_empty(request_api, path):
+    _, request = request_api
+    learned = path.with_name("voice_terms_learned.json")
+    for junk in ("{not json", "[]", '{"pairs": [1, {"heard": "甲"}], "dismissed": [3]}'):
+        learned.write_text(junk, encoding="utf-8")
+        status, state = request()
+        assert status == 200 and state["learned"] == [] and state["suggest"] == []
+    status, result = request("/api/voice/terms/learn", dict(heard="词甲", typed="新词"))
+    assert status == 200 and result["ok"]
+    assert request()[1]["learned"][0]["typed"] == "新词"
+
+
 def test_phonetic_candidates():
     entries = terms.parse_entries(EXAMPLE + "重庆 @chong qing # 地名\n长弓\nChatGPT\n")
     text = "🍀义卖与教员，园桥的稿子。牛楠、虫庆、掌工。种庆、易迈和Chat GPT"

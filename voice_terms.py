@@ -386,10 +386,18 @@ def _learned_path():
 
 
 def _history():
+    """The learned pairs. A missing or damaged file (a cut-off write, a hand edit) counts as empty, so the
+    dictionary page and the voice routes keep working; the next learned pair writes a fresh file."""
     try:
-        return json.loads(_learned_path().read_text(encoding="utf-8"))
-    except FileNotFoundError:
+        data = json.loads(_learned_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return {"pairs": [], "dismissed": []}
+    if not isinstance(data, dict):
+        return {"pairs": [], "dismissed": []}
+    pairs = [p for p in data.get("pairs") or [] if isinstance(p, dict) and isinstance(p.get("heard"), str)
+             and isinstance(p.get("typed"), str) and type(p.get("count")) is int]
+    dismissed = [d for d in data.get("dismissed") or [] if isinstance(d, str)]
+    return {"pairs": pairs[:200], "dismissed": dismissed[-500:]}
 
 
 def _suggest(history, entries):
