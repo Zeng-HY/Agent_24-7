@@ -103,6 +103,44 @@ def layout(audio):
     return f"{len(view)} bytes, head {bytes(view[:16]).hex()}, boxes {' '.join(parts) or '-'}"
 
 
+def box_time(body):
+    """(timescale, duration) of an mvhd or mdhd box, version 0 or 1."""
+    version = body[0]
+    if version not in (0,1):
+        raise ValueError(f'box version {version}')
+    return struct.unpack_from('>II' if version == 0 else '>IQ', body, 12 if version == 0 else 20)
+
+
+def child(body, name):
+    return next(inner for kind,inner in boxes(body) if kind == name)
+
+
+def movie_seconds(movie):
+    """A movie's length. The iPhone's AudioFile writer leaves mvhd at 0, so the track's mdhd comes next and then
+    its stts table (sample counts times sample lengths), both in the track's own timescale."""
+    scale, ticks = box_time(child(movie, b'mvhd'))
+    if scale and ticks:
+        return ticks / scale
+    for kind, trak in boxes(movie):
+        if kind != b'trak':
+            continue
+        media = child(trak, b'mdia')
+        scale, ticks = box_time(child(media, b'mdhd'))
+        if scale and ticks:
+            return ticks / scale
+        stts = child(child(child(media, b'minf'), b'stbl'), b'stts')
+        count, = struct.unpack_from('>I', stts, 4)
+        if count > 100000:
+            raise ValueError(f'stts entries {count}')
+        total = 0
+        for index in range(count):
+            samples, delta = struct.unpack_from('>II', stts, 8 + 8*index)
+            total += samples * delta
+        if scale and total:
+            return total / scale
+    return 0.0
+
+
 def duration(audio, fmt):
     try:
         if fmt == 'wav':
@@ -114,12 +152,7 @@ def duration(audio, fmt):
                 seconds = frames / stream.getframerate()
         elif fmt == 'm4a':
             movie = next(body for kind,body in boxes(memoryview(audio)) if kind == b'moov')
-            header = next(body for kind,body in boxes(movie) if kind == b'mvhd')
-            version = header[0]
-            if version not in (0,1):
-                raise ValueError(f'mvhd version {version}')
-            scale, ticks = struct.unpack_from('>II' if version == 0 else '>IQ', header, 12 if version == 0 else 20)
-            seconds = ticks / scale
+            seconds = movie_seconds(movie)
         else:
             raise ValueError(f'format {fmt}')
         if seconds <= 0:

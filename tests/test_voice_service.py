@@ -271,3 +271,19 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         m4a = box(b'ftyp',b'M4A '+bytes(4))+box(b'moov',box(b'mvhd',bytes(12)+struct.pack('>II',1000,1250)))
         self.assertEqual(duration(m4a,'m4a'),1.25)
         self.assertEqual(duration(wav(),'wav'),1)
+
+    def test_iphone_m4a_durations(self):
+        # The iPhone's AudioFile writer puts moov first and leaves mvhd at 0 (11-30, seen on Tokyo).
+        def box(kind,body):
+            return struct.pack('>I4s',len(body)+8,kind)+body
+        def iphone(mdhd_ticks, packets):
+            mvhd = box(b'mvhd',bytes(12)+struct.pack('>II',16000,0)+bytes(80))
+            mdhd = box(b'mdhd',bytes(12)+struct.pack('>II',16000,mdhd_ticks)+bytes(4))
+            stts = box(b'stts',bytes(4)+struct.pack('>III',1,packets,1024))
+            trak = box(b'trak',box(b'mdia',mdhd+box(b'minf',box(b'stbl',stts))))
+            return (box(b'ftyp',b'M4A '+bytes(16))+box(b'moov',mvhd+trak+box(b'udta',bytes(8)))
+                    +box(b'free',bytes(32))+box(b'mdat',bytes(64)))
+        self.assertEqual(duration(iphone(40000,0),'m4a'),2.5)
+        self.assertEqual(duration(iphone(0,50),'m4a'),3.2)
+        with self.assertRaises(Exception):
+            duration(iphone(0,0),'m4a')
