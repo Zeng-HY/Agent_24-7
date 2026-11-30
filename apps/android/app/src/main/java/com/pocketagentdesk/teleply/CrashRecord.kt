@@ -54,7 +54,20 @@ internal object CrashRules {
         return String(bytes, 0, end, Charsets.UTF_8)
     }
 
-    fun stateSummary(event: String) = clipped(event.lineSequence().first(), 128).toByteArray(Charsets.UTF_8)
+    private const val summaryPrefix = "teleply:"
+    fun stateSummary(event: String) = clipped(summaryPrefix + event.lineSequence().first(), 128).encodeToByteArray()
+
+    fun readStateSummary(bytes: ByteArray?): String? {
+        val text = try {
+            bytes?.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            null
+        }
+        return text?.takeIf { it.startsWith(summaryPrefix) }?.removePrefix(summaryPrefix)?.takeIf { it.isNotEmpty() }
+    }
+
+    fun systemActionLine(bytes: ByteArray?) =
+        readStateSummary(bytes)?.let { "\n退出前最后的操作（系统记下的）：\n$it" }.orEmpty()
 
     fun stack(error: Throwable): String {
         // printStackTrace includes suppressed exceptions and causes. Bound the buffer even on OOM.
@@ -211,9 +224,7 @@ internal object CrashRecord {
         val details = buildString {
             appendLine(phoneDetails())
             append(process)
-            exit.processStateSummary?.decodeToString()?.takeIf { it.isNotEmpty() }?.let {
-                append("\n退出前最后的操作（系统记下的）：\n$it")
-            }
+            append(CrashRules.systemActionLine(exit.processStateSummary))
             if (Build.VERSION.SDK_INT >= 31 && exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
                 appendLine()
                 append(NativeTombstone.report { exit.traceInputStream })

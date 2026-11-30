@@ -111,16 +111,26 @@ class NativeTombstoneTest {
         }
     }
 
+    @Test fun onlyOurValidSummaryAppearsInReport() {
+        val own = CrashRules.stateSummary("打开页面")
+        assertEquals("teleply:打开页面", own.decodeToString())
+        assertTrue(CrashRules.systemActionLine(own).endsWith("：\n打开页面"))
+        for (bytes in listOf("157.0.8103.50".encodeToByteArray(), "157.0.8103.50".encodeToByteArray() + byteArrayOf(0, -1), own + byteArrayOf(-1))) {
+            assertNull(CrashRules.readStateSummary(bytes))
+            assertEquals("", CrashRules.systemActionLine(bytes))
+        }
+    }
+
     @Test fun stateSummaryKeepsWholeUtf8Characters() {
         for (character in listOf("A", "测", "😀")) {
             val width = character.encodeToByteArray().size
             for (room in 0..width) {
-                val prefix = "x".repeat(128 - room)
+                val prefix = "x".repeat(128 - CrashRules.stateSummary("").size - room)
                 val summary = CrashRules.stateSummary(prefix + character + "后续")
                 assertTrue(summary.size <= 128)
-                assertEquals(prefix + if (room == width) character else "", summary.decodeToString())
+                assertEquals(prefix + if (room == width) character else "", CrashRules.readStateSummary(summary))
             }
         }
-        assertEquals("操作", CrashRules.stateSummary("操作\n后续").decodeToString())
+        assertEquals("操作", CrashRules.readStateSummary(CrashRules.stateSummary("操作\n后续")))
     }
 }

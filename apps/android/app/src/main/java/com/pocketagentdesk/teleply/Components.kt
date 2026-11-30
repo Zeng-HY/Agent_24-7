@@ -742,7 +742,8 @@ fun MenuHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
         return
     }
     val state = remember { MenuHostState() }
-    val glass = LocalGlassMode.current != GlassMode.Solid
+    val mode = LocalGlassMode.current
+    val glass = mode != GlassMode.Solid && previewCount.value == 0
     val record = rememberLayerBackdrop()
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = state.request != null
@@ -750,7 +751,7 @@ fun MenuHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     state.request?.let { last.value = it }
     val showing = visible.currentState || visible.targetState
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
-    CompositionLocalProvider(LocalMenuHost provides state) {
+    CompositionLocalProvider(LocalMenuHost provides state, LocalBackdropRecording provides (glass && showing)) {
         Box(modifier.onGloballyPositioned { hostOrigin = it.positionInRoot() }) {
             Box(
                 Modifier.fillMaxSize()
@@ -763,7 +764,7 @@ fun MenuHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             val request = last.value
             if (showing && request != null) {
                 BackHandler(enabled = state.request != null) { state.dismiss() }
-                CompositionLocalProvider(LocalGlassBackdrop provides if (glass) record else null) {
+                CompositionLocalProvider(LocalGlassBackdrop provides if (glass) record else null, LocalGlassMode provides if (glass) mode else GlassMode.Solid) {
                     MenuOverlay(state, request, visible, hostOrigin)
                 }
             }

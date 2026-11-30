@@ -74,6 +74,7 @@ private val ResourceTypes = mapOf(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun HtmlPreview(source: String, file: JSONObject, vm: ReaderViewModel, modifier: Modifier = Modifier) {
+    if (!webPreviewReady(modifier)) return
     val count = remember(source) { AtomicInteger(0) }
     val budget = remember(source) { AtomicLong(32L * 1024 * 1024) }
     val base = remember(file) { previewBase(file.string("path")) }
@@ -82,7 +83,7 @@ fun HtmlPreview(source: String, file: JSONObject, vm: ReaderViewModel, modifier:
     val context = LocalContext.current
     // 11-26: a heavy page can take the web view's renderer process with it. That must not end the app.
     var gone by remember(source) { mutableStateOf(false) }
-    DisposableEffect(Unit) { onDispose { webView[0]?.apply { stopLoading(); destroy() }; webView[0] = null } }
+    DisposableEffect(Unit) { onDispose { releasePreview(webView) } }
     if (gone) {
         WebViewGonePage(file.string("name"), "手机内存不足，这一页的网页视图已停止。文件本身没有问题。", modifier) {
             if (file.string("id").isNotBlank()) vm.workspace.shareFile(context, file, true)
@@ -91,6 +92,7 @@ fun HtmlPreview(source: String, file: JSONObject, vm: ReaderViewModel, modifier:
     }
     AndroidView(
         factory = { context ->
+            CrashRecord.note("网页视图开始画")
             WebView(context).apply {
                 webView[0] = this
                 settings.apply {
@@ -112,10 +114,7 @@ fun HtmlPreview(source: String, file: JSONObject, vm: ReaderViewModel, modifier:
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                         CrashRecord.note("HtmlPreview 渲染进程退出 didCrash=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}")
                         gone = true
-                        runCatching { view.stopLoading() }
-                        webView[0] = null
-                        runCatching { (view.parent as? android.view.ViewGroup)?.removeView(view) }
-                        runCatching { view.destroy() }
+                        releasePreview(webView, view)
                         return true
                     }
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -178,6 +177,7 @@ fun sheetKind(name: String): String? = name.substringAfterLast('.', "").lowercas
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun OfficePreview(file: JSONObject, bytes: ByteArray?, path: String?, failed: () -> Unit, modifier: Modifier = Modifier) {
+    if (!webPreviewReady(modifier)) return
     val page = phoneOffice(file.string("name")) ?: return
     // A CSV or TSV is drawn from the UTF-8 text the phone read (11-16); the page is told which separator to use.
     val sheet = sheetKind(file.string("name")) ?: ""
@@ -194,12 +194,12 @@ fun OfficePreview(file: JSONObject, bytes: ByteArray?, path: String?, failed: ()
     var gone by remember(bytes, path) { mutableStateOf(false) }
     key(bytes, path) {
         val webView = remember { arrayOfNulls<WebView>(1) }
-        DisposableEffect(Unit) { onDispose { webView[0]?.apply { stopLoading(); destroy() }; webView[0] = null } }
+        DisposableEffect(Unit) { onDispose { releasePreview(webView) } }
         if (gone) {
             WebViewGonePage(file.string("name"), "手机内存不足，这一页的网页视图已停止。文件本身没有问题。", modifier)
         } else AndroidView(
             factory = { context ->
-                CrashRecord.note("OfficePreview 开始绘制")
+                CrashRecord.note("网页视图开始画")
                 WebView(context).apply {
                     webView[0] = this
                     settings.apply {
@@ -222,10 +222,7 @@ fun OfficePreview(file: JSONObject, bytes: ByteArray?, path: String?, failed: ()
                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                             CrashRecord.note("OfficePreview 渲染进程退出 didCrash=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}")
                             gone = true
-                            runCatching { view.stopLoading() }
-                            webView[0] = null
-                            runCatching { (view.parent as? android.view.ViewGroup)?.removeView(view) }
-                            runCatching { view.destroy() }
+                            releasePreview(webView, view)
                             // The page becomes the failure page, with its way to the PDF and to another app.
                             onFailed()
                             return true

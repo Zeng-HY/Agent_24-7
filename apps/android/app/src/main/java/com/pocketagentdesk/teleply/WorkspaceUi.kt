@@ -484,61 +484,66 @@ private fun recentFirst(context:Context,app:String,folders:List<JSONObject>):Lis
     val codeView=data.string("view") in setOf("code","text") && s.result.isNotBlank()
     val mediaView=data.string("view") in setOf("audio","video")
     val archiveView=data.string("view")=="archive" && zipFile(name)
-    val fill=s.converting || table || shownPicture || shownPdf || codeView || mediaView || archiveView || (sheet==null && phoneReady && !asSource) || officeFailed || (html && rendered && s.result.isNotBlank())
+    val preview = filePreviewBranch(
+        table, sheet != null, asSource, html && rendered && s.result.isNotBlank(),
+        s.converting, codeView, mediaView, archiveView, officeFailed, phoneReady, shownPdf, shownPicture,
+    )
+    val fill = preview != FilePreviewBranch.Inline
     val menus=LocalMenuHost.current;val more=remember { MenuAnchor() }
-    PageFrame(name,null,fileBack(data,c),fill=fill,actions={
-        CapsuleToolbar(Modifier.menuAnchor(more)) {
-            TeleplyIconButton(TeleplyIcons.More,"文件菜单",{
-                menus?.show(MenuRequest(more.bounds,MenuPlacement.BelowEnd,"文件菜单") {
-                    if((html || markdown) && s.result.isNotBlank()) MenuRow(if(rendered) "查看源码" else if(html) "查看页面" else "阅读视图",{ rendered=!rendered },icon=TeleplyIcons.Text)
-                    if(sheet!=null && shown=="phone" && bytes!=null && s.result.isNotBlank()) MenuRow(if(asSource) "表格视图" else "查看原文",{ asSource=!asSource },icon=TeleplyIcons.Text)
-                    MenuRow("保存到手机",{ pickerKey=k;saving=JSONObject(s.data);save.launch(name) },icon=TeleplyIcons.Save,enabled=ready && !s.savingFile)
-                    MenuRow("系统分享",{ c.shareFile(context,JSONObject(s.data),false) },icon=TeleplyIcons.Share,enabled=ready && !s.savingFile)
-                    MenuRow("用其他应用打开",{ c.shareFile(context,JSONObject(s.data),true) },icon=TeleplyIcons.Open,enabled=ready && !s.savingFile)
-                    data.optJSONObject("reference")?.let { ref -> MenuRow("添加到消息",{ c.addReference(ref);if(k.chat=="@new") c.panel("new") else c.close() },icon=TeleplyIcons.Plus,enabled=!s.savingFile) }
-                    MenuDivider()
-                    MenuHint(listOf(operationLabel(meta.string("state")),if(meta.has("size")) fileSize(meta.optLong("size")) else "").filter { it.isNotBlank() }.joinToString(" · "))
-                })
-            },style=IconButtonStyle.Plain)
-        }
-    }) {
-        if(fill) {
-            ProgressLine(s.busy,p.line)
-            if(table && data.optBoolean("rowsTruncated")) Text("只显示了前 5000 行",style=MaterialTheme.typography.note,color=p.muted,modifier=Modifier.padding(horizontal=16.dp,vertical=4.dp))
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    s.converting -> Row(Modifier.align(Alignment.Center).semantics { liveRegion=LiveRegionMode.Polite },verticalAlignment=Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp),color=p.accent,strokeWidth=2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("正在用电脑上的 Office 转成 PDF…",style=MaterialTheme.typography.note,color=p.muted)
-                    }
-                    codeView -> CodeView(s.result,data,p.dark,Modifier.fillMaxSize())
-                    mediaView -> MediaPage(vm,data)
-                    archiveView -> ZipPage(data)
-                    officeFailed -> OfficeFailedPage(data,s,{ pdf -> c.file(pdf) },{ c.shareFile(context,JSONObject(s.data),true) },{ pickerKey=k;saving=JSONObject(s.data);save.launch(name) },ready && !s.savingFile)
-                    phoneReady -> OfficePreview(data,if(keptFile!=null) null else bytes,keptFile?.path,c::officeFailed,Modifier.fillMaxSize())
-                    shownPdf && keptFile!=null -> PdfPages(keptFile)
-                    shownPdf && bytes!=null -> PdfPages(bytes)
-                    shownPicture && keptFile!=null -> PicturePreview(keptFile)
-                    shownPicture && bytes!=null -> PicturePreview(bytes)
-                    else -> HtmlPreview(s.result,data,vm,Modifier.fillMaxSize())
-                }
+    CompositionLocalProvider(LocalGlassMode provides if (preview.web) GlassMode.Solid else LocalGlassMode.current) {
+        PageFrame(name,null,fileBack(data,c),fill=fill,actions={
+            CapsuleToolbar(Modifier.menuAnchor(more)) {
+                TeleplyIconButton(TeleplyIcons.More,"文件菜单",{
+                    menus?.show(MenuRequest(more.bounds,MenuPlacement.BelowEnd,"文件菜单") {
+                        if((html || markdown) && s.result.isNotBlank()) MenuRow(if(rendered) "查看源码" else if(html) "查看页面" else "阅读视图",{ rendered=!rendered },icon=TeleplyIcons.Text)
+                        if(sheet!=null && shown=="phone" && bytes!=null && s.result.isNotBlank()) MenuRow(if(asSource) "表格视图" else "查看原文",{ asSource=!asSource },icon=TeleplyIcons.Text)
+                        MenuRow("保存到手机",{ pickerKey=k;saving=JSONObject(s.data);save.launch(name) },icon=TeleplyIcons.Save,enabled=ready && !s.savingFile)
+                        MenuRow("系统分享",{ c.shareFile(context,JSONObject(s.data),false) },icon=TeleplyIcons.Share,enabled=ready && !s.savingFile)
+                        MenuRow("用其他应用打开",{ c.shareFile(context,JSONObject(s.data),true) },icon=TeleplyIcons.Open,enabled=ready && !s.savingFile)
+                        data.optJSONObject("reference")?.let { ref -> MenuRow("添加到消息",{ c.addReference(ref);if(k.chat=="@new") c.panel("new") else c.close() },icon=TeleplyIcons.Plus,enabled=!s.savingFile) }
+                        MenuDivider()
+                        MenuHint(listOf(operationLabel(meta.string("state")),if(meta.has("size")) fileSize(meta.optLong("size")) else "").filter { it.isNotBlank() }.joinToString(" · "))
+                    })
+                },style=IconButtonStyle.Plain)
             }
-            FileStatus(s,c,context,data,Modifier.padding(horizontal=16.dp,vertical=8.dp))
-        } else {
-            ProgressLine(s.busy,p.line)
-            s.error?.let { Text(it,style=MaterialTheme.typography.note,color=p.error) }
-            if(s.result.isNotBlank()) {
-                if(sheet!=null && shown=="failed") Text(s.previewNote.ifBlank { "表格显示不了，下面是原文" },style=MaterialTheme.typography.note,color=p.muted)
-                if(markdown && rendered && data.string("view")=="markdown") {
-                    // A newer computer's Markdown: relative pictures come through /api/file/resource (§5.6).
-                    CompositionLocalProvider(LocalMarkdownResource provides { path -> vm.workspace.previewResource(data,path) }) {
-                        Markdown(s.result,Modifier.fillMaxWidth(),reader=true)
+        }) {
+            if(fill) {
+                ProgressLine(s.busy,p.line)
+                if(table && data.optBoolean("rowsTruncated")) Text("只显示了前 5000 行",style=MaterialTheme.typography.note,color=p.muted,modifier=Modifier.padding(horizontal=16.dp,vertical=4.dp))
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (preview) {
+                        FilePreviewBranch.Converting -> Row(Modifier.align(Alignment.Center).semantics { liveRegion=LiveRegionMode.Polite },verticalAlignment=Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(16.dp),color=p.accent,strokeWidth=2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在用电脑上的 Office 转成 PDF…",style=MaterialTheme.typography.note,color=p.muted)
+                        }
+                        FilePreviewBranch.Code -> CodeView(s.result,data,p.dark,Modifier.fillMaxSize())
+                        FilePreviewBranch.Media -> MediaPage(vm,data)
+                        FilePreviewBranch.Archive -> ZipPage(data)
+                        FilePreviewBranch.OfficeFailed -> OfficeFailedPage(data,s,{ pdf -> c.file(pdf) },{ c.shareFile(context,JSONObject(s.data),true) },{ pickerKey=k;saving=JSONObject(s.data);save.launch(name) },ready && !s.savingFile)
+                        FilePreviewBranch.Office -> OfficePreview(data,if(keptFile!=null) null else bytes,keptFile?.path,c::officeFailed,Modifier.fillMaxSize())
+                        FilePreviewBranch.Pdf -> if (keptFile != null) PdfPages(keptFile) else PdfPages(requireNotNull(bytes))
+                        FilePreviewBranch.Picture -> if (keptFile != null) PicturePreview(keptFile) else PicturePreview(requireNotNull(bytes))
+                        FilePreviewBranch.Inline -> Unit
+                        FilePreviewBranch.Html -> HtmlPreview(s.result,data,vm,Modifier.fillMaxSize())
                     }
-                } else if(markdown && rendered) Markdown(s.result,Modifier.fillMaxWidth(),reader=true)
-                else CodePanel(name,s.result,"复制文件内容")
-            } else if(ready) UnshownFile(data,s,c,context)
-            FileStatus(s,c,context,data)
+                }
+                FileStatus(s,c,context,data,Modifier.padding(horizontal=16.dp,vertical=8.dp))
+            } else {
+                ProgressLine(s.busy,p.line)
+                s.error?.let { Text(it,style=MaterialTheme.typography.note,color=p.error) }
+                if(s.result.isNotBlank()) {
+                    if(sheet!=null && shown=="failed") Text(s.previewNote.ifBlank { "表格显示不了，下面是原文" },style=MaterialTheme.typography.note,color=p.muted)
+                    if(markdown && rendered && data.string("view")=="markdown") {
+                        // A newer computer's Markdown: relative pictures come through /api/file/resource (§5.6).
+                        CompositionLocalProvider(LocalMarkdownResource provides { path -> vm.workspace.previewResource(data,path) }) {
+                            Markdown(s.result,Modifier.fillMaxWidth(),reader=true)
+                        }
+                    } else if(markdown && rendered) Markdown(s.result,Modifier.fillMaxWidth(),reader=true)
+                    else CodePanel(name,s.result,"复制文件内容")
+                } else if(ready) UnshownFile(data,s,c,context)
+                FileStatus(s,c,context,data)
+            }
         }
     }
 }

@@ -32,6 +32,7 @@ const val ViewerHost = "viewer.teleply.invalid"
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: Modifier = Modifier) {
+    if (!webPreviewReady(modifier)) return
     val lang = codeLanguage(file.string("lang"), file.string("name"))
     val line = file.optInt("line")
     val total = file.optLong("total_size")
@@ -50,13 +51,14 @@ fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: M
     key(text) {
         val webView = remember { arrayOfNulls<WebView>(1) }
         // 11-26: leaving the page destroys the web view, so its renderer is not left behind with every code page.
-        DisposableEffect(Unit) { onDispose { webView[0]?.apply { stopLoading(); destroy() }; webView[0] = null } }
+        DisposableEffect(Unit) { onDispose { releasePreview(webView) } }
         // 11-26: a renderer the system ends must not take the app with it; the page then says so in words.
         var gone by remember(text) { mutableStateOf(false) }
         if (gone) {
             WebViewGonePage(file.string("name"), "手机内存不足，代码页已停止。文件本身没有问题，可以返回后用其他应用打开。", modifier)
         } else AndroidView(
             factory = { context ->
+                CrashRecord.note("网页视图开始画")
                 WebView(context).apply {
                     webView[0] = this
                     settings.apply {
@@ -76,10 +78,7 @@ fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: M
                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                             CrashRecord.note("CodeViewer 渲染进程退出 didCrash=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}")
                             gone = true
-                            runCatching { view.stopLoading() }
-                            webView[0] = null
-                            runCatching { (view.parent as? android.view.ViewGroup)?.removeView(view) }
-                            runCatching { view.destroy() }
+                            releasePreview(webView, view)
                             return true
                         }
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
