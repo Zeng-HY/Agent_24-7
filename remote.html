@@ -274,6 +274,19 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
   .nav-foot .icon-btn { color:var(--text); }
   /* settings (the gear in the drawer): grouped rows with a switch or an arrow on the right */
   .setting-title { font-size:13px; color:var(--muted); margin:4px 4px -4px; flex:none; }
+  #voiceTermList .setting-row { width:100%; text-align:left; gap:8px; }
+  #voiceTermList .term-description { display:block; color:var(--muted); font-size:13px; }
+  #voiceTermList .setting-row > span:first-child { flex:1; overflow-wrap:anywhere; }
+  #voiceEntryFields label { display:grid; gap:4px; margin:8px 0; }
+  #voiceEntryFields input,#voiceEntryFields select { width:100%; min-height:42px; }
+  #voiceEntryForm small,#voiceTermsStatus { color:var(--muted); }
+  #voiceWrongTags { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  #voiceWrongTags button { border-radius:999px; padding:4px 10px; }
+  .voice-term-swipe { display:flex; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; }
+  .voice-term-swipe > button { flex:none; scroll-snap-align:end; }
+  .voice-term-swipe > .setting-row { scroll-snap-align:start; }
+  .voice-term-swipe > button:last-child,#voiceTermDelete { color:var(--red); }
+  #voiceEntryForm [hidden],#voiceTermsSheet [hidden] { display:none; }
   .setting-group { background:var(--bg); border-radius:16px; overflow:hidden; flex:none; }
   .setting-row { display:flex; align-items:center; gap:12px; width:100%; min-height:52px; margin:0; padding:10px 16px; border:0; border-radius:0; background:transparent; color:var(--text); font-size:16px; font-weight:400; text-align:left; }
   .setting-row + .setting-row { border-top:1px solid var(--line); }
@@ -387,6 +400,33 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
 </div></div>
 <div id="confirmSheet" class="sheet dialog-sheet" aria-label="确认操作"><div class="box">
   <div class="sh-head"><b>确认操作</b></div><div class="sh-body"><p id="confirmText"></p><div class="grid two"><button onclick="answerConfirm(false)">取消</button><button class="big" onclick="answerConfirm(true)">确定</button></div></div>
+</div></div>
+<div id="voiceTermsSheet" class="sheet" aria-label="语音词典"><div class="box">
+  <div class="sh-head"><b>语音词典</b><button class="icon-btn" aria-label="关闭语音词典" onclick="closeSheet('voiceTermsSheet')" data-icon="close"></button></div>
+  <div class="sh-body">
+    <p id="voiceTermsStatus" role="status" hidden></p>
+    <button class="big" id="voiceTermAdd" disabled>添加词</button>
+    <div id="voiceTermList"></div>
+    <button id="voiceTermRaw" disabled>编辑原文</button>
+  </div>
+</div></div>
+<div id="voiceEntrySheet" class="sheet" aria-label="编辑语音词典"><div class="box">
+  <div class="sh-head"><b id="voiceEntryTitle"></b><button class="icon-btn" aria-label="关闭编辑" onclick="closeSheet('voiceEntrySheet')" data-icon="close"></button></div>
+  <form id="voiceEntryForm" class="sh-body" novalidate>
+    <div id="voiceEntryFields">
+      <label>写法<input type="text" name="word" required autocomplete="off"></label>
+      <label for="voiceCategory">类别</label><select id="voiceCategory" name="category"></select>
+      <label>补充说明<input type="text" name="note" placeholder="比如：同事、合作方、翻译公司"></label>
+      <label>常错写法<input type="text" name="wrong" placeholder="输入后按回车"></label>
+      <button type="button" id="voiceWrongAdd">添加常错写法</button><div id="voiceWrongTags"></div>
+      <small>只填读音差得远、老是错的写法；同音字不用填</small>
+      <details><summary>高级</summary><label>读音（多音字）<input type="text" name="reading" placeholder="比如 chong qing" autocapitalize="off"></label></details>
+    </div>
+    <textarea id="voiceTermsText" aria-label="词典原文" spellcheck="false" hidden></textarea>
+    <small id="voiceEntryError" role="status"></small>
+    <button class="big" id="voiceTermsSave" type="submit">保存</button>
+    <button type="button" id="voiceTermDelete">删除</button>
+  </form>
 </div></div>
 <div id="settingsSheet" class="sheet" aria-label="设置"><div class="box">
   <div class="sh-head"><b>设置</b><button class="icon-btn" aria-label="关闭设置" onclick="closeSheet('settingsSheet')" data-icon="close"></button></div>

@@ -237,3 +237,20 @@ POST /api/voice/terms/learn    {"heard", "typed"}；忽略建议时 {"heard", "t
 - 有 `dictionary` 时以它为准，忽略 `terms`。
 - 整条 `start` 不超过 24 KB（服务器拒收超过 32 KB 的文字帧）。超了就按「和这次对话有关的词、学到的对涉及的词、其余」的顺序截断。
 - 开着整理：`tidy` 消息多 `"fixes"`。关着整理：有读音候选时，服务器在发 `final` 之前做纠错请求，`final` 的 `text` 已经是纠错后的，并带 `"fixes"`。
+
+## 12 线一 结果
+
+电脑端和网页已实现第 2 版。前文提示及其测试（`voice.py`、`tests/test_voice_before.py`）先在提交 `776dfaf` 与 `pro-voice-server` 逐文件比对，两个 Git 对象一致。
+
+- `voice_terms.py` 解析新旧原文和额外词表，保留旧函数入口。逐条改名、编辑和删除保留其余行、换行形式和原有 BOM。词典和学习记录分别用同目录临时文件替换。学习记录最多 200 对；建议按改出的写法累计次数，忽略按写法生效。
+- `voice_sound.py` 输出字符位置（从零起，右端不含）、原文、词典写法、类别、说明和同音／常见混读／近音三档。不同音节数的匹配在拼音字母上允许两次编辑，再核对原文边界。已写对的词受保护。
+- `voice.py`、`voice_tidy_prompt.txt` 和 `voice_local.py` 接入提示排序、候选和 `fixes`。云端识别按本次标题、文件夹和最近纠正记录排词。本机 Qwen 的热词在识别器加载时固定，抄词检测使用实际装入的顺序。关闭整理时，短请求只返回候选编号，由程序替换对应位置；没有候选就直接返回。
+- `remote.py` 提供第 11 节的词典接口及三个转写结果。旧手机可继续整份读写 `text`。流式识别记住 start 时的整理开关，旧手机在 end 只传 sid 也能得到对应结果。
+- `remote.html`、`static/voice-ui.js` 实现网页设置里的分类列表、词条表单、建议添加／忽略、删除确认和原文编辑。WebKit 测试覆盖从设置进入、填写表单、保存后刷新、取消删除和断线禁用。
+- `requirements.txt` 固定 `pypinyin==0.55.0`，与 resvg_py 的固定版本写法一致。已在共用虚拟环境安装并核对 MIT 许可证。PyPI 于 2025-07-20 发布该版，wheel 的 SHA-256 实测为 `d53b1e8ad2cdb815fb2cb604ed3123372f5a28c6f447571244aca36fc62a286f`，与 PyPI 公布值一致。`deploy/windows/AgentRemote.spec` 收集子模块和 JSON 数据，单独运行收集函数找到 41 个模块及 `pinyin_dict.json`、`phrases_dict.json` 两份词库。[PyPI 版本记录](https://pypi.org/project/pypinyin/0.55.0/)
+
+**接口核对**　电脑端请求和成功返回字段与第 11 节一致。线四可把校验后的 `dictionary` 放入当次 `conf["dictionary"]`；有此字段就忽略旧 `terms`。旧原文行由 `voice_terms.parse_entries(text)` 解析。`Voice.transcribe(..., fixes=list)` 可收集直接替换，`Voice.tidy_result(text, conf, context)` 和 `Voice.correct(text, conf, context)` 均回传文字和此次修改列表。旧 `Voice.tidy()` 继续返回字符串。东京的帧大小、会话词条上限和消息发送由线四接入。
+
+**验证**　共用虚拟环境运行全部 `tests/test_voice*.py`，73 项通过。新增 `tests/test_voice_dictionary.py`、`tests/test_voice_dictionary_page.py`，使用临时数据目录、编造的录音载荷和转写、假的模型应答及拦截请求的 WebKit。500 字、300 个中文词条测 7 次，中位数 5.77 毫秒，测试给慢机器留到 40 毫秒。已覆盖第 6 节例子，包括有过纠正记录时保留“学校下周有义卖”。
+
+**范围和风险**　未调用真实语音模型，未做全量回归、安装包实测或发布。手机端、东京部署及第 5.1 节标为第二步的选中文字加词留给后续工作。主要风险是真实模型在上下文很短时仍可能误选同音人名或公司名；假模型测试验证了候选、取舍和回退的程序行为，真实误改率尚未测量。

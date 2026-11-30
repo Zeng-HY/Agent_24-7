@@ -687,7 +687,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"local": self.server.local_asr.status(), "cloud": self.server.voice.status()})
             return
         if path == "/api/voice/terms":  # the voice dictionary, to edit on the phone
-            self._json({"text": voice_terms.read_text(), "count": len(voice_terms.words())})
+            self._json(voice_terms.dictionary_state())
             return
         if path == "/api/voice/https-link":  # the microphone needs the https address; the page is already trusted
             host = (self.headers.get("Host") or "").split(":")[0]  # a ts.net address: let in by the account, no token (10-20)
@@ -916,13 +916,25 @@ class Handler(BaseHTTPRequestHandler):
             except notify.NotifyError as exc:
                 self._json({"error": str(exc)}, 400)
             return
-        if path == "/api/voice/terms":
+        if path in ("/api/voice/terms", "/api/voice/terms/entry", "/api/voice/terms/remove", "/api/voice/terms/learn"):
             try:
-                count = voice_terms.save_text(str(body.get("text", "")))
-            except (ValueError, OSError) as exc:
-                self._json({"error": f"词典没保存：{exc}"}, 400)
-                return
-            self._json({"ok": True, "count": count})
+                if path.endswith("/learn"):
+                    self._json(voice_terms.learn(body.get("heard"), body.get("typed"), body.get("dismiss", False)))
+                    return
+                if path.endswith("/entry"):
+                    if "wrong" in body and not isinstance(body["wrong"], list):
+                        raise ValueError("常错写法请使用列表")
+                    voice_terms.upsert_entry(body.get("word"), category=body.get("category", ""), note=body.get("note", ""),
+                                             wrong=body.get("wrong"), reading=body.get("reading", ""), old=body.get("old", ""))
+                elif path.endswith("/remove"):
+                    voice_terms.remove_entry(body.get("word"))
+                else:
+                    voice_terms.save_text(body.get("text"))
+                self._json(voice_terms.dictionary_state())
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+            except OSError:
+                self._json({"error": "保存词典失败，请检查电脑上的词典文件"}, 500)
             return
         if path == "/api/debug/client":  # the page tells the PC which of its files failed to load (parts-missing)
             try:  # 10-12: the keyboard trace that also came here (viewport_trace.jsonl) was taken out, the jump fixed
@@ -1152,11 +1164,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/voice/stream/start":
                 if q.get("tidy") == "1":  # connect to the tidy service while the user is still talking
                     threading.Thread(target=self.server.voice.warm, name="voice-warm", daemon=True).start()
-                self._json({"sid": asr.start(), "rate": voice_local.RATE})
+                self._json({"sid": asr.start(tidy=q.get("tidy") == "1"), "rate": voice_local.RATE})
             elif path == "/api/voice/stream/chunk":
                 self._json(asr.feed(sid, raw))
             elif path == "/api/voice/stream/end":
-                self._json(asr.end(sid))
+                result = asr.end(sid)
+                tidy_requested = result.pop("tidy_requested")
+                if q.get("tidy", "1" if tidy_requested else "0") != "1" and result["text"]:
+                    engine = self.server.voice
+                    context = {k: q.get(k, "")[:200] for k in ("app", "title", "folder")}
+                    result["text"], more = engine.correct(result["text"], engine.settings(), context)
+                    result["fixes"].extend(more)
+                self._json(result)
             elif path == "/api/voice/stream/cancel":
                 asr.cancel(sid)
                 self._json({"ok": True})

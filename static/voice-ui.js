@@ -303,7 +303,7 @@
       let text = '', source = 'local';
       if (r.local && r.sid) await new Promise(resolve => { r.done = resolve; pump(r); });  // the last pieces reach the PC
       if (r.local && r.sid) {
-        const j = await post('/api/voice/stream/end?sid=' + r.sid, null);
+        const j = await post('/api/voice/stream/end?sid=' + r.sid + '&' + chatQuery(r.chat), null);
         text = (j.text || '').trim();
       } else {
         source = 'cloud';
@@ -377,23 +377,174 @@
   }
 
   // ---------------------------------------------------------------- the voice dictionary
-  const sheet = document.createElement('div'); sheet.id = 'voiceTermsSheet'; sheet.className = 'sheet'; sheet.setAttribute('aria-label', '语音词典');
-  sheet.innerHTML = '<div class="box"><div class="sh-head"><b>语音词典</b><button class="icon-btn" aria-label="关闭">' + ICON_X + '</button></div><div class="sh-body"><textarea id="voiceTermsText" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><button class="big" id="voiceTermsSave">保存</button></div></div>';
-  document.body.append(sheet);
-  sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(sheet.id); });
-  sheet.querySelector('.icon-btn').onclick = () => closeSheet(sheet.id);
-  const termsText = sheet.querySelector('#voiceTermsText'), termsSave = sheet.querySelector('#voiceTermsSave');
-  async function openTerms() {
-    termsText.value = ''; termsText.placeholder = '读取中…'; openSheet(sheet.id);
-    try { const r = await fetch('/api/voice/terms'); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); termsText.value = j.text || ''; termsText.placeholder = '每行一个词'; }
-    catch (e) { termsText.placeholder = '没读到词典：' + e.message; }
+  const byId = id => document.getElementById(id);
+  const form = byId('voiceEntryForm'), fields = form.elements, rawText = byId('voiceTermsText');
+  const add = byId('voiceTermAdd'), raw = byId('voiceTermRaw'), save = byId('voiceTermsSave');
+  const remove = byId('voiceTermDelete'), status = byId('voiceTermsStatus'), list = byId('voiceTermList');
+  const size = value => [...value].length;
+  const base = '/api/voice/terms';
+  let dictionary = null, old = '', wrong = [], editingRaw = false, saving = false;
+
+  function termButton(label, fn) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.onclick = fn;
+    return b;
   }
-  termsSave.onclick = async () => {
-    termsSave.disabled = true;
-    try { const j = await post('/api/voice/terms', JSON.stringify({text: termsText.value}), 'application/json'); closeSheet(sheet.id); if (typeof toast === 'function') toast('已保存，' + j.count + ' 个词'); }
-    catch (e) { if (typeof toast === 'function') toast(e.message, true); }
-    finally { termsSave.disabled = false; }
+  function termStatus(message) {
+    status.hidden = !message; status.textContent = message;
+  }
+  async function readTerms() {
+    const r = await fetch(base, {cache: 'no-store'});
+    if (!r.ok) throw new Error('读取失败');
+    return r.json();
+  }
+  function section(label) {
+    const title = document.createElement('h3'), group = document.createElement('div');
+    title.className = 'setting-title'; title.textContent = label;
+    group.className = 'setting-group'; list.append(title, group);
+    return group;
+  }
+  function renderTerms() {
+    list.replaceChildren();
+    const offline = !navigator.onLine || !dictionary;
+    add.disabled = offline; raw.disabled = offline;
+    add.hidden = !!dictionary && !dictionary.entries;
+    if (offline) { termStatus('电脑未连接，请连接后再编辑。'); return; }
+    termStatus('');
+    if (!dictionary.entries) return;
+    if (dictionary.suggest.length) {
+      const group = section('建议添加');
+      for (const s of dictionary.suggest) {
+        const row = document.createElement('div'); row.className = 'setting-row';
+        row.append(words(s.word + ' · 你改过 ' + s.count + ' 次'),
+          termButton('添加', () => editTerm({word: s.word})),
+          termButton('忽略', async e => {
+            e.currentTarget.disabled = true;
+            try {
+              const pair = dictionary.learned.find(p => p.typed === s.word);
+              await writeTerms('/learn', {heard: pair.heard, typed: s.word, dismiss: true});
+              dictionary = await readTerms(); renderTerms();
+            } catch (error) { renderTerms(); termStatus('忽略失败：' + error.message); }
+          }));
+        group.append(row);
+      }
+    }
+    if (!dictionary.entries.length) list.append(words('加上你常说的人名、公司名、术语，转写会更准。不用加同音错字。'));
+    for (const category of [...dictionary.categories, '']) {
+      const entries = dictionary.entries.filter(e => e.category === category);
+      if (!entries.length) continue;
+      const group = section(category || '未分类');
+      for (const entry of entries.sort((a,b) => a.word.localeCompare(b.word, 'zh-CN'))) {
+        const row = termButton('', () => editTerm(entry, entry.word));
+        row.className = 'setting-row menu-row';
+        const label = words(entry.word);
+        const detail = [entry.note, entry.wrong.length ? '常错：' + entry.wrong.join('、') : ''].filter(Boolean);
+        if (detail.length) label.append(words(detail.join(' · '), 'term-description'));
+        row.append(label, words('›', 'go'));
+        const swipe = document.createElement('div'); swipe.className = 'voice-term-swipe';
+        swipe.append(row, termButton('删除', () => deleteTerm(entry.word)));
+        group.append(swipe);
+      }
+    }
+  }
+  async function openTerms() {
+    dictionary = null; renderTerms(); termStatus('读取中…'); openSheet('voiceTermsSheet');
+    try { dictionary = await readTerms(); } catch { dictionary = null; }
+    renderTerms();
+  }
+  function validation() {
+    if (!navigator.onLine || !dictionary) return '电脑未连接，请连接后再保存。';
+    if (editingRaw) return size(rawText.value) > 20000 ? '原文最多 20000 字' : '';
+    const word = fields.word.value.trim().replace(/\s+/g, ' '), pending = fields.wrong.value.trim();
+    if (!word) return '请填写写法';
+    if (/[=#@\r\n]/.test(word) || size(word) > 60) return '写法最多 60 字，不能含 =、#、@ 或换行';
+    if (dictionary.entries.some(e => e.word !== old && e.word.toLowerCase() === word.toLowerCase())) return '这个写法已经在词典里';
+    if (size(fields.note.value) > 40) return '补充说明最多 40 字';
+    if (!/^[a-zA-Z ]{0,60}$/.test(fields.reading.value)) return '读音只能填字母和空格，最多 60 字';
+    if (pending && (size(pending) > 30 || /[,，、]|(?:^|\s)#(?:\s|$)/.test(pending))) return '每个常错写法最多 30 字，不能含分隔符';
+    if (pending && !wrong.includes(pending) && wrong.length >= 10) return '常错写法最多填 10 个';
+    return '';
+  }
+  function validate() {
+    const reason = validation();
+    byId('voiceEntryError').textContent = reason;
+    save.disabled = saving || !!reason;
+    remove.disabled = saving || !navigator.onLine;
+    return !reason;
+  }
+  function tags() {
+    const group = byId('voiceWrongTags'); group.replaceChildren();
+    for (const w of wrong) {
+      const tag = termButton(w + ' ×', () => { wrong = wrong.filter(x => x !== w); tags(); validate(); });
+      tag.setAttribute('aria-label', '移除常错写法 ' + w); group.append(tag);
+    }
+  }
+  function addWrong() {
+    const pending = fields.wrong.value.trim();
+    if (!pending) return;
+    if (size(pending) > 30 || /[,，、]|(?:^|\s)#(?:\s|$)/.test(pending) || (!wrong.includes(pending) && wrong.length >= 10)) {
+      validate(); return;
+    }
+    if (!wrong.includes(pending)) wrong.push(pending);
+    fields.wrong.value = ''; tags(); validate();
+  }
+  function editTerm(entry = {}, original = '', rawMode = false) {
+    if (!dictionary || saving) return;
+    editingRaw = rawMode; old = original; wrong = [...(entry.wrong || [])];
+    form.reset(); byId('voiceEntryFields').hidden = rawMode; rawText.hidden = !rawMode;
+    byId('voiceEntryTitle').textContent = rawMode ? '编辑原文' : old ? '编辑词条' : '添加词';
+    remove.hidden = !old;
+    rawText.value = dictionary.text;
+    fields.category.replaceChildren(new Option('未分类', ''), ...(dictionary.categories || []).map(c => new Option(c, c)));
+    for (const key of ['word', 'note', 'category', 'reading']) fields[key].value = entry[key] || '';
+    form.querySelector('details').open = false;
+    tags(); validate(); openSheet('voiceEntrySheet');
+  }
+  function writeTerms(path, body) {
+    return post(base + path, JSON.stringify(body), 'application/json');
+  }
+  async function changeTerms(path, body) {
+    if (saving) return;
+    saving = true; validate();
+    try {
+      const result = await writeTerms(path, body);
+      dictionary = result.text !== undefined ? result : await readTerms();
+      closeSheet('voiceEntrySheet'); renderTerms(); termStatus('已保存');
+    } catch (error) {
+      const message = '保存失败：' + error.message;
+      byId('voiceEntryError').textContent = message; termStatus(message);
+      if (error instanceof TypeError) {
+        dictionary = null; renderTerms(); validate();
+      }
+    } finally {
+      saving = false; save.disabled = !!validation(); remove.disabled = !navigator.onLine || !dictionary;
+    }
+  }
+  add.onclick = () => editTerm(); raw.onclick = () => editTerm({}, '', true);
+  form.oninput = validate;
+  byId('voiceWrongAdd').onclick = addWrong;
+  fields.wrong.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addWrong(); } };
+  // The settings sheet places a haptic switch inside primary buttons on touch devices.
+  save.onclick = e => { e.preventDefault(); form.requestSubmit(); };
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!validate()) return;
+    if (editingRaw) { changeTerms('', {text: rawText.value}); return; }
+    addWrong();
+    changeTerms('/entry', {word: fields.word.value.trim().replace(/\s+/g, ' '), category: fields.category.value, note: fields.note.value,
+      wrong, reading: fields.reading.value, old});
   };
+  async function deleteTerm(word) {
+    if (word && await askConfirm('删除词条「' + word + '」？')) await changeTerms('/remove', {word});
+  }
+  remove.onclick = () => deleteTerm(old);
+  window.addEventListener('offline', () => { renderTerms(); validate(); });
+  window.addEventListener('online', async () => {
+    if (byId('voiceTermsSheet').classList.contains('is-open')) {
+      try { dictionary = await readTerms(); } catch { dictionary = null; }
+      renderTerms(); validate();
+    }
+  });
 
   // ---------------------------------------------------------------- 设置 (the gear at the bottom of the drawer)
   // 录音后自动整理 is a real switch: on the iPhone a finger on it ticks by itself (navigation-ui.js); Android gets

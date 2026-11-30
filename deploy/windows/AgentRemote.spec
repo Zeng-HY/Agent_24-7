@@ -6,7 +6,9 @@ datas=[(str(root/'remote.html'),'.'),(str(root/'voice_tidy_prompt.txt'),'.'),
        (str(root/'static'),'static'),(str(root/'desktop_status.html'),'.'),
        (str(root/'windows-version.json'),'.'),(str(root/'windows-release-notes.json'),'.'),(str(root/'build/windows-build.json'),'.'),(str(root/'build/AgentRemote.Chrome.dll'),'.')]
 datas+=collect_data_files('webview')
+datas+=collect_data_files('pypinyin', includes=['*.json'])
 hidden=collect_submodules('comtypes',filter=lambda name:'.test' not in name)+collect_submodules('win32com',filter=lambda name:'.test' not in name)
+hidden+=collect_submodules('pypinyin')
 # Agents are loaded by name from registry.py, so PyInstaller's static analysis
 # cannot see them. Collect the package, but never the test-only assistant.
 hidden+=collect_submodules('agents',filter=lambda name:name!='agents.testing')
