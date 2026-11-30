@@ -114,7 +114,7 @@ fun VoiceSettings(vm: ReaderViewModel, s: ReaderState) {
     val p = LocalTeleply.current
     val context = LocalContext.current
     var tidy by remember { mutableStateOf(voiceTidy(context)) }
-    var terms by remember { mutableStateOf(false) }
+    var terms by remember(s.scope, s.device?.id) { mutableStateOf(false) }
     var available by remember(s.device?.id) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(s.device?.id) { available = if (s.device == null) null else runCatching { vm.voiceAvailable() }.getOrDefault(true) }
     CardSection {
@@ -131,30 +131,7 @@ fun VoiceSettings(vm: ReaderViewModel, s: ReaderState) {
         else -> "录音交给电脑上的语音服务识别，不保存在手机上；识别出的文字只放进输入框，不会自动发送。"
     }
     Text(line, style = MaterialTheme.typography.note, color = p.muted)
-    if (terms) VoiceTermsSheet(vm) { terms = false }
-}
-
-/** 语音词典 (web voiceTermsSheet): one word a line, kept on the computer. */
-@Composable
-private fun VoiceTermsSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
-    val p = LocalTeleply.current
-    val scope = rememberCoroutineScope()
-    var text by remember { mutableStateOf<String?>(null) }
-    var note by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { text = try { vm.deviceCall("voice/terms").string("text") } catch (e: Exception) { note = "没读到词典：" + (e.message ?: ""); "" } }
-    TeleplySheet("语音词典", onDismiss) {
-        TeleplyTextField(text.orEmpty(), { text = it }, "每行一个词", singleLine = false, minLines = 8, maxLines = 16, enabled = text != null && !busy)
-        note?.let { Text(it, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-        PillButton("保存", {
-            busy = true
-            scope.launch {
-                try { val r = vm.deviceCall("voice/terms", body = JSONObject().put("text", text.orEmpty())); note = "已保存，${r.optInt("count")} 个词"; delay(600); onDismiss() }
-                catch (e: Exception) { note = e.message ?: "没保存" }
-                busy = false
-            }
-        }, style = PillStyle.Primary, enabled = text != null && !busy, modifier = Modifier.fillMaxWidth())
-    }
+    if (terms) VoiceTermsSheet(s.device?.connectable == true, { route, body -> vm.deviceCall(route, body = body) }) { terms = false }
 }
 
 /**

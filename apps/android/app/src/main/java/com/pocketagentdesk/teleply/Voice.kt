@@ -251,11 +251,11 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
                 var tidied = false
                 if (s.local && s.sid != null) s.sender?.join()
                 if (s.local && s.sid != null) {
-                    text = vm.voiceCall("voice/stream/end", mapOf("sid" to s.sid)).string("text").trim()
+                    text = VoiceTranscript.parse(vm.voiceCall("voice/stream/end", mapOf("sid" to s.sid))).text
                 } else {
                     source = "cloud"
                     val j = vm.voiceCall("voice", query(s), wavBytes(s.recording()), "audio/wav")
-                    text = j.string("text").trim(); raw = j.string("raw").trim(); tidied = j.optBoolean("tidied")
+                    text = VoiceTranscript.parse(j).text; raw = j.string("raw").trim(); tidied = j.optBoolean("tidied")
                 }
                 end()
                 if (text.isBlank()) {
@@ -302,7 +302,7 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
                 val draft = vm.composer.state.value.draft
                 val existing = draft.substring(max(0, placed.at - 400), placed.at.coerceAtMost(draft.length))
                 val j = vm.deviceCall("voice/tidy", body = JSONObject().put("text", placed.raw).put("app", s.app).put("title", s.title).put("folder", s.folder).put("existing", existing))
-                val text = j.string("text").trim()
+                val text = VoiceTranscript.parse(j).text
                 if (active) return@launch  // a new recording is on screen; this text stays as it is
                 if (text.isBlank() || text == placed.text) { pill = null; return@launch }
                 val swapped = vm.composer.swapVoice(s.chat, placed, text)
@@ -323,7 +323,7 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
         scope.launch {
             try {
                 val j = vm.voiceCall("voice", query(s), wavBytes(s.recording()), "audio/wav")
-                val text = j.string("text").trim()
+                val text = VoiceTranscript.parse(j).text
                 if (text.isBlank()) { pill = VoicePill("云端也没听清", hideAfter = 4000); return@launch }
                 val composer = vm.composer
                 val now = composer.state.value

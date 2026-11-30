@@ -71,8 +71,8 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "notify/automations" -> world.automations(body?.string("mode").orEmpty())
         "notify/test" -> world.notifyTest()
         "voice/status" -> JSONObject().put("local", JSONObject().put("ready", true)).put("cloud", JSONObject().put("ready", true))
-        "voice/terms" -> if (body == null) JSONObject().put("text", world.terms).put("count", world.terms.lines().count { it.isNotBlank() }) else { world.terms = body.string("text"); JSONObject().put("ok", true).put("count", world.terms.lines().count { it.isNotBlank() }) }
-        "voice/tidy" -> JSONObject().put("text", FixtureWorld.TIDIED)
+        "voice/terms", "voice/terms/entry", "voice/terms/remove", "voice/terms/learn" -> world.dictionary.reply(route, body)
+        "voice/tidy" -> JSONObject().put("text", FixtureWorld.TIDIED).put("fixes", JSONArray())
         "status" -> JSONObject().put("ok", true).put("ui_version", "fixture")
         else -> JSONObject()
     }
@@ -330,7 +330,7 @@ class FixtureWorld {
     var pushLabel = ""
     var pushLanguage = ""
     private val recent = ArrayDeque<JSONObject>()
-    var terms = "遥应\nTeleply\nCodex"
+    internal val dictionary = FixtureVoiceDictionary()
     private var voiceChunks = 0
 
     private fun all() = listOf(
@@ -767,9 +767,9 @@ class FixtureWorld {
     fun voice(route: String): JSONObject = when (route) {
         "voice/stream/start" -> { voiceChunks = 0; JSONObject().put("sid", "fixture-voice").put("rate", VoiceRate) }
         "voice/stream/chunk" -> { voiceChunks++; val n = (voiceChunks * 2).coerceAtMost(HEARD.length); JSONObject().put("final", HEARD.take(n)).put("partial", HEARD.drop(n).take(2)) }
-        "voice/stream/end" -> JSONObject().put("text", HEARD)
+        "voice/stream/end" -> JSONObject().put("text", HEARD).put("fixes", JSONArray())
         "voice/stream/cancel" -> JSONObject().put("ok", true)
-        "voice", "voice/stream/cloud" -> JSONObject().put("text", HEARD).put("raw", HEARD).put("tidied", false)
+        "voice", "voice/stream/cloud" -> JSONObject().put("text", HEARD).put("raw", HEARD).put("tidied", false).put("fixes", JSONArray())
         else -> JSONObject()
     }
 
