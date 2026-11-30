@@ -51,6 +51,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -470,6 +471,7 @@ fun TeleplyTextField(
     enabled: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    onDone: (() -> Unit)? = null,
 ) {
     val p = LocalTeleply.current
     OutlinedTextField(
@@ -483,7 +485,8 @@ fun TeleplyTextField(
         maxLines = maxLines,
         enabled = enabled,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = if (onDone == null) ImeAction.Default else ImeAction.Done),
+        keyboardActions = if (onDone == null) KeyboardActions.Default else KeyboardActions(onDone = { onDone() }),
         visualTransformation = visualTransformation,
         shape = TeleplyShape.Card,
         colors = OutlinedTextFieldDefaults.colors(

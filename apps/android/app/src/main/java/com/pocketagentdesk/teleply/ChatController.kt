@@ -69,6 +69,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     private var token=0
     private val writes=Mutex()
     private val memory=mutableMapOf<ChatKey,String>()
+    private val voiceSpans = mutableMapOf<ChatKey, List<VoiceSpan>>()
     private val demo=mutableMapOf<String,Submission>()
     private var fixture=false
     private val inFlight=mutableSetOf<ChatKey>()
@@ -94,6 +95,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                     if(synthetic) FixtureSteerStory.seed(demo,next)
                     val records=if(synthetic) demo.values.filter { it.scope==next.scope && it.device==next.device && it.chat==next.chat && it.app==next.app } else persistent.submissions(next)
                     if(t!=token) return@launch
+                    if (memory[next] != draft) voiceSpans.remove(next)
                     memory[next]=draft
                     update(next) { it.copy(draft=draft,draftReset=it.draftReset+1,ready=true,submissions=records.map { r -> if(r.label=="提交中") r.copy(label="送达状态待确认") else r }) }
                 }
@@ -185,6 +187,15 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     fun edit(text:String) {
         val k=key ?: return
         if(!state.value.ready) return
+        voiceSpans[k]?.let { spans -> keepSpans(k, updateVoiceSpans(spans, state.value.draft, text)) }
+        saveDraft(k, text)
+    }
+
+    private fun keepSpans(k: ChatKey, spans: List<VoiceSpan>) {
+        if (spans.isEmpty()) voiceSpans.remove(k) else voiceSpans[k] = spans
+    }
+
+    private fun saveDraft(k: ChatKey, text: String) {
         memory[k]=text
         draftVersions[k]=(draftVersions[k] ?: 0)+1
         update(k) { it.copy(draft=text,hint=if(text.isBlank()) it.hint else "") }
@@ -192,13 +203,14 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         scope.launch { try { writes.withLock { if(!synthetic) persistent.draft(k,text) } } catch(_:Exception) { update(k) { it.copy(error="草稿保存失败，请保留输入内容。",ready=false) } } }
     }
     /** Replaces the draft and pushes it into the text field (prompt library). */
-    fun replaceDraft(text:String) { if(state.value.ready) { edit(text);mutable.update { it.copy(draftReset=it.draftReset+1) } } }
-    fun appendVoice(expected:ChatKey,text:String) { if(key==expected && foreground && state.value.ready && text.isNotBlank()) { edit(appendDictation(state.value.draft,text));mutable.update { it.copy(draftReset=it.draftReset+1) } } }
+    fun replaceDraft(text:String) { if(state.value.ready) { voiceSpans.remove(key);edit(text);mutable.update { it.copy(draftReset=it.draftReset+1) } } }
+    fun appendVoice(expected:ChatKey,text:String) { if(key==expected && foreground && state.value.ready && text.isNotBlank()) { saveDraft(expected,appendDictation(state.value.draft,text));mutable.update { it.copy(draftReset=it.draftReset+1) } } }
     /** Voice text put in where the cursor was (web voice-ui.js insert); null when the conversation changed meanwhile. */
     fun insertVoice(expected:ChatKey,text:String,start:Int,end:Int=start):VoicePlacement? {
         if(key!=expected || !state.value.ready || text.isBlank()) return null
         val placed=placeDictation(state.value.draft,text,start,end)
-        edit(placed.draft);mutable.update { it.copy(draftReset=it.draftReset+1) }
+        val from = start.coerceIn(0, state.value.draft.length)
+        putVoice(expected, placed, from, end.coerceIn(from, state.value.draft.length))
         return placed
     }
     /** Swaps the words voice put in for others (整理, or its 撤销), only while they are still there as they were. */
@@ -206,8 +218,24 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         val draft=state.value.draft
         if(key!=expected || !state.value.ready || draft.length<placed.at+placed.text.length || draft.substring(placed.at,placed.at+placed.text.length)!=placed.text) return null
         val next=draft.substring(0,placed.at)+text+draft.substring(placed.at+placed.text.length)
-        edit(next);mutable.update { it.copy(draftReset=it.draftReset+1) }
-        return placed.copy(text=text,draft=next)
+        val swapped = placed.copy(text=text,draft=next)
+        putVoice(expected, swapped, placed.at, placed.at + placed.text.length)
+        return swapped
+    }
+
+    private fun putVoice(k: ChatKey, placed: VoicePlacement, from: Int, until: Int) {
+        val delta = placed.draft.length - state.value.draft.length
+        // Inserting, tidying and undoing start a fresh baseline. None of these are user corrections.
+        val others = voiceSpans[k].orEmpty().mapNotNull { span ->
+            when {
+                span.end <= from -> span.copy(missingRight = 0)
+                span.start >= until -> span.copy(start = span.start + delta, end = span.end + delta, missingLeft = 0)
+                else -> null
+            }
+        }
+        keepSpans(k, others + VoiceSpan(placed.at, placed.at + placed.text.length, placed.text))
+        saveDraft(k, placed.draft)
+        mutable.update { it.copy(draftReset = it.draftReset + 1) }
     }
     fun focusInput(hint:String) { mutable.update { it.copy(focus=it.focus+1,hint=hint) } }
     fun restore(record:Submission) {
@@ -262,10 +290,18 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
      */
     suspend fun moveDraft(from:ChatKey,to:ChatKey) {
         val synthetic=fixture
-        val text=(memory[from] ?: if(synthetic) "" else writes.withLock { persistent.draft(from) }).trim()
+        val original = memory[from] ?: if(synthetic) "" else writes.withLock { persistent.draft(from) }
+        val text = original.trim()
         if(text.isBlank()) return
         val there=memory[to] ?: if(synthetic) "" else writes.withLock { persistent.draft(to) }
         val next=if(there.isBlank()) text else there.trimEnd()+"\n"+text
+        val shift = next.length - text.length - original.indexOf(text)
+        val moved = voiceSpans.remove(from).orEmpty().mapNotNull { span ->
+            val start = span.start + shift
+            val end = span.end + shift
+            if (start >= next.length - text.length && end <= next.length) span.copy(start = start, end = end) else null
+        }
+        keepSpans(to, voiceSpans[to].orEmpty().filter { it.end <= there.trimEnd().length } + moved)
         memory[to]=next;memory.remove(from)
         if(!synthetic) writes.withLock { persistent.draft(to,next);persistent.draft(from,"") }
     }
@@ -356,13 +392,14 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         update(k) { it.copy(submitting=true,error=null) }
         // A plan carried out uses up the settings bound to the next message, as a send does (web: d.settings goes).
         if(planned) mutable.update { it.copy(hint="") }
+        val spans = voiceSpans[k].orEmpty()
         scope.launch {
-            if(action=="send" && !planned) dispatch(k,service,action,body,record,synthetic,binding,version,clearDraft=true,extra=extra)
+            if(action=="send" && !planned) dispatch(k,service,action,body,record,synthetic,binding,version,clearDraft=true,extra=extra,spans=spans)
             else dispatch(k,service,action,body,record,synthetic,binding,version,clearDraft=false,extra=if(planned) JSONObject().put("settings",JSONObject()) else null)
         }
     }
     /** Keeps the copy first, then posts once; never posts again by itself (B03, B04). */
-    private suspend fun dispatch(k:ChatKey,service:ReadApi,action:String,body:JSONObject,record:Submission,synthetic:Boolean,binding:Int,version:Long,clearDraft:Boolean,extra:JSONObject?=null,resend:Boolean=false) {
+    private suspend fun dispatch(k:ChatKey,service:ReadApi,action:String,body:JSONObject,record:Submission,synthetic:Boolean,binding:Int,version:Long,clearDraft:Boolean,extra:JSONObject?=null,resend:Boolean=false,spans:List<VoiceSpan> = emptyList()) {
         var began=false
         try {
             // A 重发 keeps the draft (its content is the original request); every other send writes its snapshot and
@@ -371,7 +408,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
             began=true
             if(extra!=null) sentExtras(k,extra)
             // Only clear the exact submitted draft; newer edits survive even a slow database.
-            if(clearDraft && (draftVersions[k] ?: 0)==version) { memory[k]="" }
+            if(clearDraft && (draftVersions[k] ?: 0)==version) { memory[k]=""; voiceSpans.remove(k) }
             update(k) {
                 val clear=clearDraft && (draftVersions[k] ?: 0)==version
                 it.copy(draft=if(clear) "" else it.draft,draftReset=it.draftReset+if(clear) 1 else 0,submissions=listOf(record)+it.submissions)
@@ -380,6 +417,14 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
             val result=service.command(k.device,action,body)
             val roundtrip=clock.elapsedNow().inWholeMilliseconds
             if(action!="stop" && isCodexLayout(k.app)) { require(result.string("request_id")==record.request) { "回执身份不匹配" } }
+            if (spans.isNotEmpty()) scope.launch {
+                val pairs = withContext(Dispatchers.Default) { correctionsForSend(spans, record.text) }
+                for (pair in pairs) {
+                    try {
+                        service.detail(k.device, "voice/terms/learn", body = JSONObject().put("heard", pair.heard).put("typed", pair.typed))
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Best effort, once. */ }
+                }
+            }
             // 11-27 S3: a send or 立即补充 is timed here, where the network really is. 重发 counts too, for the next one.
             if(action=="send" || action=="queue-action" && body.string("action")=="promote") rememberTiming(k,record.request,roundtrip,result)
             if(action=="send" && isClaudeLayout(k.app) && result.optBoolean("pressed")) {

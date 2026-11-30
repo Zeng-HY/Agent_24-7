@@ -237,3 +237,14 @@ POST /api/voice/terms/learn    {"heard", "typed"}；忽略建议时 {"heard", "t
 - 有 `dictionary` 时以它为准，忽略 `terms`。
 - 整条 `start` 不超过 24 KB（服务器拒收超过 32 KB 的文字帧）。超了就按「和这次对话有关的词、学到的对涉及的词、其余」的顺序截断。
 - 开着整理：`tidy` 消息多 `"fixes"`。关着整理：有读音候选时，服务器在发 `final` 之前做纠错请求，`final` 的 `text` 已经是纠错后的，并带 `"fixes"`。
+
+## 12 线三结果（安卓）
+
+- `SettingsUi.kt`、`VoiceTermsUi.kt`、`Components.kt` 接入设置弹层，支持按类别浏览、从建议预填、忽略建议、编辑和确认删除。常错写法按回车成为标签。原文编辑保留在列表底部，旧电脑端只显示升级提示和原文入口。
+- `VoiceDictionary.kt` 负责解析第 2 版响应、校验表单和读取转写结果里的 `fixes`。`RelayApi.kt` 放行三个设备接口。`FixtureApi.kt`、`FixtureVoiceDictionary.kt` 用内存中的编造数据演示读写、学习和忽略建议。
+- `Voice.kt`、`ChatController.kt`、`VoiceEdits.kt` 记录电脑转写实际插入的范围。自动整理和撤销都会更新比较起点。发送成功返回后，只向该次发送所用的电脑提交修改对，一条消息最多三对，每边最多十二个 Unicode 字符。学习失败静默结束。
+- `VoiceDictionaryTest.kt`、`VoiceEditsTest.kt`、`VoiceTermsUiTest.kt` 覆盖新旧响应、校验边界、建议与原文往返、换一处或两处、整段重写、标点、删除和发送请求内容。Robolectric 页面测试走过旧版原文保存，以及建议添加、选类别、长按后取消和编辑表单确认删除。
+- 核对使用 Git Bash 离线运行 `./gradlew.bat --offline testDebugUnitTest assembleDebug`。416 项测试全部通过，含本次新增的 12 项，生成 `apps/android/app/build/outputs/apk/debug/app-debug.apk`。
+- 与第 11 节接口约定无出入。忽略建议时按建议词匹配 `learned.typed`，取最近一对提交 `heard`、`typed`、`dismiss: true`。已核对演示响应，真实电脑端联调和装机检查留待后续。
+- 本线未涉及 Pro 转写、展示 `fixes` 或选中文字随手加词。未启动模拟器、改版本号、推送或发布。
+- 最担心的是语音与手打文字的交界处。跨过边界的大段替换会放弃该段学习，整段缺少共同文字或相差太大也会跳过，因此可能漏记一次真实纠正。语音范围只存在内存中，应用进程重启后恢复的草稿也会跳过学习。
