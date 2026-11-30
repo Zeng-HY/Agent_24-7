@@ -257,6 +257,63 @@ def join_text(parts):
     return result
 
 
+def dictionary_text(value, limit):
+    return (isinstance(value, str) and len(value) <= limit
+            and len((value + '.').splitlines()) == 1
+            and not re.search(r'[\ud800-\udfff]', value))
+
+
+def session_dictionary(start):
+    """Read just the dictionary supplied for this recording, including legacy raw lines."""
+    import voice_terms
+
+    if 'dictionary' not in start:
+        lines = start.get('terms', [])
+        if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
+            raise Failure('bad_audio')
+        entries = voice_terms.parse_entries('\n'.join(lines))
+        pairs = []
+    else:
+        supplied = start['dictionary']
+        if not isinstance(supplied, dict):
+            supplied = {}
+        entries = supplied.get('entries')
+        pairs = supplied.get('learned')
+
+    dictionary = {'entries': [], 'learned': []}
+    for entry in entries if isinstance(entries, list) else ():
+        if not isinstance(entry, dict):
+            continue
+        word = entry.get('word')
+        category = entry.get('category', '')
+        note = entry.get('note', '')
+        reading = entry.get('reading', '')
+        wrong = entry.get('wrong', [])
+        if (not dictionary_text(word, 60) or not word.strip() or re.search(r'[=@]|(?:^|\s)#', word)
+                or category not in ('', *voice_terms.CATEGORIES) or not dictionary_text(note, 40)
+                or not isinstance(reading, str) or not re.fullmatch('[a-zA-Z ]{0,60}', reading)
+                or not isinstance(wrong, list) or len(wrong) > 10
+                or not all(dictionary_text(w, 30) and w.strip() for w in wrong)):
+            continue
+        dictionary['entries'].append(dict(word=word.strip(), category=category, note=note.strip(),
+                                          reading=reading.strip(), wrong=[w.strip() for w in wrong]))
+        if len(dictionary['entries']) == 300:
+            break
+    for pair in pairs if isinstance(pairs, list) else ():
+        if not isinstance(pair, dict):
+            continue
+        heard, typed = pair.get('heard'), pair.get('typed')
+        count, last = pair.get('count'), pair.get('last')
+        if (not all(dictionary_text(s, 12) and s.strip() for s in (heard, typed))
+                or heard.strip() == typed.strip() or type(count) is not int or count <= 0
+                or type(last) is not int or last < 0):
+            continue
+        dictionary['learned'].append(dict(heard=heard.strip(), typed=typed.strip(), count=count, last=last))
+        if len(dictionary['learned']) == 100:
+            break
+    return dictionary
+
+
 class VoiceService:
     def __init__(self, state, issuers, engine=None):
         os.environ.setdefault('AR_DATA_DIR',str(state))
@@ -377,6 +434,7 @@ class VoiceService:
         context = None
         tasks = set()
         results = {}
+        segment_fixes = {}
         elapsed = {}
         accepted = completed = 0.0
         count = 0
@@ -389,7 +447,9 @@ class VoiceService:
             started = time.monotonic()
             for attempt in range(2):
                 try:
-                    text = await asyncio.to_thread(self.engine.transcribe,audio,mime,conf,dict(context,before=before))
+                    fixes = []
+                    text = await asyncio.to_thread(self.engine.transcribe, audio, mime, conf,
+                                                   dict(context, before=before), fixes)
                     break
                 except Exception as error:
                     logging.warning('voice: transcription attempt %d failed (%s: %s)', attempt+1,
@@ -397,6 +457,7 @@ class VoiceService:
                     if attempt:
                         raise Failure('provider') from None
             results[seq] = text
+            segment_fixes[seq] = fixes
             completed += length
             elapsed[seq] = time.monotonic()-started
             await ws.send_json(dict(type='segment',seq=seq,text=text))
@@ -444,9 +505,10 @@ class VoiceService:
                     tasks.add(asyncio.create_task(transcribe(count,audio,length,mime)))
                     count += 1
                     continue
-                if msg.type != WSMsgType.TEXT or len(msg.data)>32768:
-                    logging.warning('voice: unexpected frame %s (%s bytes, expecting %s)', msg.type,
-                                    len(msg.data) if isinstance(msg.data,(bytes,str)) else '-', expecting)
+                size = len(msg.data.encode('utf-8')) if msg.type == WSMsgType.TEXT else (
+                    len(msg.data) if isinstance(msg.data, bytes) else None)
+                if msg.type != WSMsgType.TEXT or size > 32768:
+                    logging.warning('voice: unexpected frame %s (%s bytes, expecting %s)', msg.type, size, expecting)
                     raise Failure('bad_audio')
                 try:
                     data = json.loads(msg.data)
@@ -459,14 +521,13 @@ class VoiceService:
                     raise Failure('bad_audio')
                 if context is None and kind == 'start':
                     fmt = data.get('format','m4a')
-                    terms = data.get('terms',[])
-                    if fmt not in ('m4a','wav') or not isinstance(terms,list) or not all(isinstance(t,str) for t in terms):
+                    if fmt not in ('m4a','wav'):
                         raise Failure('bad_audio')
                     context = {k:data.get(k,'') for k in ('app','title','folder','existing')}
                     if not all(isinstance(v,str) for v in context.values()):
                         raise Failure('bad_audio')
                     tidy = data.get('tidy') is True
-                    conf = dict(self.engine.settings(), terms=terms[:60])
+                    conf = dict(self.engine.settings(), dictionary=session_dictionary(data))
                 elif context is not None and kind == 'segment' and type(data.get('seq')) is int and data['seq']==count:
                     expecting = True
                 elif context is not None and kind == 'end':
@@ -483,21 +544,32 @@ class VoiceService:
                     raise Failure('bad_audio')
             await asyncio.gather(*tasks)
             text = join_text(results[i] for i in range(count))
+            fixes = [fix for i in range(count) for fix in segment_fixes[i]]
             if not text.strip():
                 text = ''
-            await ws.send_json(dict(type='final',text=text,seconds=round(elapsed.get(count-1,0),2),left_s=int(remaining())))
+            elif not tidy:
+                try:
+                    text, more = await asyncio.to_thread(self.engine.correct, text, conf, context)
+                    fixes.extend(more)
+                except Exception:
+                    logging.warning('voice: correction failed, keeping transcript')
+            final = dict(type='final',text=text,seconds=round(elapsed.get(count-1,0),2),left_s=int(remaining()))
+            if not tidy:
+                final['fixes'] = fixes
+            await ws.send_json(final)
             if error:
                 raise Failure(error)
             if tidy and not text:
-                await ws.send_json(dict(type='tidy', text='', seconds=0))
+                await ws.send_json(dict(type='tidy', text='', seconds=0, fixes=[]))
             elif tidy:
                 started = time.monotonic()
                 try:
-                    cleaned = await asyncio.to_thread(self.engine.tidy,text,conf,context)
+                    cleaned, more = await asyncio.to_thread(self.engine.tidy_result, text, conf, context)
                 except Exception:
                     await ws.send_json(dict(type='tidy_failed',message='整理失败'))
                 else:
-                    await ws.send_json(dict(type='tidy',text=cleaned,seconds=round(time.monotonic()-started,2)))
+                    await ws.send_json(dict(type='tidy', text=cleaned, fixes=fixes + more,
+                                            seconds=round(time.monotonic()-started, 2)))
         finally:
             if reader:
                 tasks.add(reader)

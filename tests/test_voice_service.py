@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import voice
 from relay_voice import encoded
-from voice_service import VoiceService, duration, repair_m4a
+from voice_service import VoiceService, duration, repair_m4a, session_dictionary
 
 
 def wav(marker=1):
@@ -58,18 +58,28 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.provider_ok = True
         self.calls = 0
         self.uploads = []
+        self.prompts = []
+        self.transcripts = {}
+        self.text_requests = []
+        self.text_reply = {'text': 'done', 'fixes': []}
+        self.text_status = 200
+        self.enterContext(patch.object(voice.voice_terms, 'dictionary_state',
+                                      side_effect=AssertionError('服务读取了本地词典')))
         async def asr(request):
             self.calls += 1
             fields = await request.post()
+            self.prompts.append(fields['prompt'])
             upload = fields['file'].file.read()
             self.uploads.append(upload)
             marker = upload[-1]
             if marker == 1:
                 await asyncio.sleep(.04)
-            return web.json_response({'text':'word'+str(marker)},status=200 if self.provider_ok else 503)
+            return web.json_response({'text':self.transcripts.get(marker, 'word'+str(marker))},
+                                     status=200 if self.provider_ok else 503)
         async def tidy(request):
-            await request.json()
-            return web.json_response({'choices':[{'message':{'content':'{"text":"done"}'}}]})
+            self.text_requests.append(await request.json())
+            return web.json_response({'choices':[{'message':{'content':json.dumps(self.text_reply)}}]},
+                                     status=self.text_status)
         async def report(request):
             self.reports.append(await request.json())
             return web.json_response({'ok':self.ack})
@@ -112,10 +122,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def connect(self, token):
         return await self.client.ws_connect('/v1/dictate',headers={'Authorization':'Bearer '+token})
 
-    async def start(self, **claims):
+    async def start(self, *, tidy=True, fields=None, **claims):
         ws = await self.connect(self.token(**claims))
         self.assertEqual((await ws.receive_json())['type'],'ready')
-        await ws.send_json(dict(type='start',format='wav',tidy=True))
+        await ws.send_json(dict(type='start',format='wav',tidy=tidy, **(fields or {})))
         return ws
 
     async def send(self,ws,seq,audio):
@@ -145,19 +155,124 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                     await self.connect(self.token(**claims))
 
     async def test_empty_tidy(self):
-        with patch.object(self.service.engine, 'tidy') as tidy, patch.object(
-                self.service.engine, 'transcribe', return_value=''):
-            for count in (0, 2):
-                ws = await self.start()
+        with patch.object(self.service.engine, 'transcribe', return_value=''):
+            for count, tidy in ((0, True), (2, True), (0, False), (2, False)):
+                ws = await self.start(tidy=tidy)
                 for seq in range(count):
                     await self.send(ws, seq, wav())
                     await ws.receive_json()
                 await ws.send_json({'type':'end'})
                 final = await ws.receive_json()
                 self.assertEqual((final['type'], final['text']), ('final', ''))
-                self.assertEqual(await ws.receive_json(), dict(type='tidy', text='', seconds=0))
+                if tidy:
+                    self.assertEqual(await ws.receive_json(), dict(type='tidy', text='', seconds=0, fixes=[]))
+                else:
+                    self.assertEqual(final['fixes'], [])
                 await ws.close()
-            tidy.assert_not_called()
+            self.assertEqual(self.text_requests, [])
+
+    async def test_dictionary_in_transcription_and_tidy(self):
+        entries = [dict(word='宇岩桥', wrong=['园桥'], category='公司名'),
+                   dict(word='柳楠', wrong=['小角']),
+                   dict(word='焦元', reading='jiao yuan', category='人名', note='同事'),
+                   dict(word='坏词', note=3)]
+        pair = dict(heard='教员', typed='焦元', count=2, last=100)
+        ws = await self.start(fields=dict(dictionary=dict(entries=entries, learned=[None, pair]),
+                                          terms=['# 忽略注释', '旧词 = 旧错']))
+        self.transcripts = {1: '去园桥', 2: '请小角找教员'}
+        fix = {'from': '教员', 'to': '焦元'}
+        self.text_reply = {'text': '去宇岩桥请柳楠找焦元', 'fixes': [fix]}
+        for seq in range(2):
+            await self.send(ws, seq, wav(seq + 1))
+        await ws.send_json({'type':'end'})
+        segments = sorted([await ws.receive_json(), await ws.receive_json()], key=lambda m: m['seq'])
+        self.assertEqual([s['text'] for s in segments], ['去宇岩桥', '请柳楠找教员'])
+        self.assertEqual((await ws.receive_json())['text'], '去宇岩桥请柳楠找教员')
+        tidy = await ws.receive_json()
+        self.assertEqual((tidy['type'], tidy['text'], tidy['fixes']),
+                         ('tidy', self.text_reply['text'], [{'from': '园桥', 'to': '宇岩桥'},
+                                                         {'from': '小角', 'to': '柳楠'}, fix]))
+        await ws.close()
+        self.assertEqual(len(self.text_requests), 1)
+        evidence = json.loads(self.text_requests[0]['messages'][1]['content'])
+        self.assertEqual(evidence['以往修改'], [pair])
+        candidate, = evidence['可能听错的地方']
+        self.assertEqual((candidate['word'], candidate['note']), ('焦元', '同事'))
+        for hint in [*self.prompts, '、'.join(evidence['terms'])]:
+            self.assertIn('焦元', hint)
+            self.assertIn('宇岩桥', hint)
+            for excluded in ('#', '=', '@', '园桥', 'jiao yuan', '旧词', '忽略注释', '坏词', '同事'):
+                self.assertNotIn(excluded, hint)
+
+    async def test_legacy_terms_and_correction_after_join(self):
+        self.transcripts = {1: '园桥的教', 2: '员'}
+        self.text_reply = {'selected': [0]}
+        ws = await self.start(tidy=False, fields=dict(terms=['# 忽略注释', '宇岩桥 = 园桥 # 公司名',
+                                                             '焦元 @jiao yuan # 人名，同事']))
+        for seq in range(2):
+            await self.send(ws, seq, wav(seq + 1))
+        await ws.send_json({'type':'end'})
+        for _ in range(2):
+            await ws.receive_json()
+        final = await ws.receive_json()
+        self.assertEqual((final['type'], final['text'], final['fixes']),
+                         ('final', '宇岩桥的焦元', [{'from': '园桥', 'to': '宇岩桥'}, {'from': '教员', 'to': '焦元'}]))
+        await ws.close()
+        for hint in self.prompts:
+            self.assertTrue(hint.startswith('可能出现的词：宇岩桥、焦元'))
+            for excluded in ('忽略注释', '#', '@', '=', '园桥', '同事'):
+                self.assertNotIn(excluded, hint)
+        request, = self.text_requests
+        self.assertEqual(request['response_format']['json_schema']['name'], 'voice_correction')
+        evidence = json.loads(request['messages'][1]['content'])
+        self.assertEqual(evidence['transcript'], '宇岩桥的教员')
+        self.assertEqual(evidence['可能听错的地方'][0]['note'], '同事')
+
+    async def test_failed_correction_and_next_session_without_candidates(self):
+        self.transcripts = {1: '园桥和教员'}
+        self.text_status = 503
+        for fields, text, fixes in [
+                ({'terms': ['宇岩桥 = 园桥', '焦元']}, '宇岩桥和教员', [{'from': '园桥', 'to': '宇岩桥'}]),
+                ({'dictionary': {}, 'terms': ['焦元']}, '园桥和教员', [])]:
+            ws = await self.start(tidy=False, fields=fields)
+            await self.send(ws, 0, wav())
+            await ws.send_json({'type':'end'})
+            await ws.receive_json()
+            final = await ws.receive_json()
+            self.assertEqual((final['text'], final['fixes']), (text, fixes))
+            await ws.close()
+        self.assertEqual(len(self.text_requests), 1)
+
+    def test_dictionary_validation_and_limits(self):
+        entries = [None, {}, {'word': 3}, {'word': '长'*61}, {'word': '# 注释'}]
+        entries += [dict(word='坏词', **bad) for bad in (
+            {'category': []}, {'category': '机构'}, {'note': '长'*41}, {'note': '断\n行'},
+            {'wrong': '错'}, {'wrong': ['错']*11}, {'wrong': [None]}, {'wrong': ['长'*31]},
+            {'reading': 'chóng'}, {'reading': 'a'*61})]
+        entries.extend(dict(word=f'例词{i}') for i in range(301))
+        pair = dict(heard='听到', typed='写法', count=1, last=0)
+        pairs = [False, {}, *[dict(pair, **bad) for bad in (
+            {'heard': '长'*13}, {'typed': []}, {'typed': '听到'}, {'count': True}, {'count': 0}, {'last': '日期'})]]
+        pairs.extend(dict(pair, typed=f'写法{i}') for i in range(101))
+        result = session_dictionary(dict(dictionary=dict(entries=entries, learned=pairs), terms=False))
+        self.assertEqual([e['word'] for e in result['entries']], [f'例词{i}' for i in range(300)])
+        self.assertEqual([p['typed'] for p in result['learned']], [f'写法{i}' for i in range(100)])
+        for malformed in (None, [], {'entries': '词', 'learned': False}):
+            self.assertEqual(session_dictionary(dict(dictionary=malformed, terms=['旧词'])),
+                             dict(entries=[], learned=[]))
+
+    async def test_start_frame_byte_limit(self):
+        for size in (32768, 32769):
+            ws = await self.connect(self.token())
+            await ws.receive_json()
+            frame = json.dumps(dict(type='start', title='例'*1000), ensure_ascii=False)
+            await ws.send_str(frame + ' '*(size - len(frame.encode())))
+            if size == 32768:
+                await ws.send_json({'type':'end'})
+                self.assertEqual((await ws.receive_json())['type'], 'final')
+            else:
+                self.assertEqual((await ws.receive_json())['code'], 'bad_audio')
+            await ws.close()
 
     async def test_mixed_segments(self):
         def box(kind, body):
@@ -186,7 +301,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         messages = [await ws.receive_json() for _ in range(5)]
         self.assertEqual(sorted(m['seq'] for m in messages[:3]),[0,1,2])
         self.assertEqual(messages[3]['text'],'word1 word2 word3')
-        self.assertEqual(messages[4],dict(type='tidy',text='done',seconds=messages[4]['seconds']))
+        self.assertEqual(messages[4],dict(type='tidy',text='done',fixes=[],seconds=messages[4]['seconds']))
         await ws.close()
         await self.wait_reports(1)
         self.assertEqual(self.reports[0]['seconds'],3)
@@ -277,7 +392,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         await second.close()
 
     async def test_tidy_failure_keeps_final(self):
-        with patch.object(self.service.engine,'tidy',side_effect=ValueError):
+        with patch.object(self.service.engine,'tidy_result',side_effect=ValueError):
             ws = await self.start()
             await self.send(ws,0,wav())
             await ws.send_json({'type':'end'})

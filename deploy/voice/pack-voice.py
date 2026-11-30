@@ -25,7 +25,7 @@ def main():
     version = literal('voice_service.py','VERSION')
     archive = ROOT/'dist'/f'teleply-voice-{version}.zip'
     archive.parent.mkdir(exist_ok=True)
-    files = ['voice_service.py','voice.py','voice_terms.py','app_paths.py',
+    files = ['voice_service.py','voice.py','voice_terms.py','voice_sound.py','app_paths.py',
              'voice_tidy_prompt.txt']
     files.extend(subprocess.check_output(['git','ls-files','deploy/voice'],cwd=ROOT,text=True).splitlines())
     members = {Path(filename).name:source(filename) for filename in files}

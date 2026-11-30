@@ -15,7 +15,7 @@ apt-get install -y python3-venv caddy
 install -d -m 755 /opt/teleply-voice /etc/caddy/sites
 install -d -o teleply-voice -g teleply-voice -m 700 /var/lib/teleply-voice
 install -d -o root -g teleply-voice -m 750 /etc/teleply-voice
-install -m 644 voice_service.py voice.py voice_terms.py app_paths.py voice_tidy_prompt.txt requirements-voice.txt /opt/teleply-voice/
+install -m 644 voice_service.py voice.py voice_terms.py voice_sound.py app_paths.py voice_tidy_prompt.txt requirements-voice.txt /opt/teleply-voice/
 install -m 755 issuer.sh /opt/teleply-voice/
 if [[ ! -e /var/lib/teleply-voice/voice_terms.txt ]]; then
     install -o teleply-voice -g teleply-voice -m 600 voice_terms.txt /var/lib/teleply-voice/
