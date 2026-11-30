@@ -56,6 +56,7 @@ class WebAntigravityTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name) / "home"
         self.home.mkdir()
+        self.enterContext(patch.object(antigravity.app_paths, "DATA", Path(self.temp.name)))
         start = patch.object(machines, "HOME", self.home)
         start.start()
         self.addCleanup(start.stop)
@@ -212,11 +213,14 @@ class WebAntigravityTests(unittest.TestCase):
                 browser = self.webkit if engine == "webkit" else self.pw.chromium.launch(channel="chrome", headless=True)
                 try:
                     self.build_scene()
+                    self.last_create.clear()
                     self.sent.clear()
                     self.answered.clear()
                     self.runner.calls.clear()
                     yield engine, browser
                 finally:
+                    for context in browser.contexts:
+                        context.close()
                     if engine != "webkit":
                         browser.close()
 
@@ -272,7 +276,7 @@ class WebAntigravityTests(unittest.TestCase):
             self.assertEqual(self.runner.calls[0]["args"][-1], antigravity.WARM_UP)
             self.assertEqual(errors, [])
 
-    def test_a_running_conversation_takes_a_queued_message(self):
+    def test_a_running_conversation_takes_a_message_on_the_next_invocation(self):
         for _engine, browser in self.engines():
             self.build_scene(status="CASCADE_RUN_STATUS_RUNNING")
             page, errors = self.page_for(browser)
@@ -286,7 +290,7 @@ class WebAntigravityTests(unittest.TestCase):
             self.assertEqual(self.sent[-1]["text"], "现在能发吗")
             self.assertEqual(self.runner.calls, [])
             body = self.hub.calls("SendUserCascadeMessage")[-1]["body"]
-            self.assertEqual(body["deliveryStrategy"], "MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE")
+            self.assertEqual(body["deliveryStrategy"], "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION")
             self.assertEqual(errors, [])
 
     def test_an_approval_card_is_answered_with_the_fake_service(self):

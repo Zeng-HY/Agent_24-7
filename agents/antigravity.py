@@ -13,6 +13,7 @@ changed time or one bad row is read as an empty value instead of an error: the l
 from __future__ import annotations
 
 import base64
+from contextlib import closing
 import ctypes
 import hashlib
 import io
@@ -29,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
 
+import app_paths
 import pc_clock
 from .base import Agent, AgentError, NotFound, make_manifest
 
@@ -69,7 +71,8 @@ ANSWER_TIMEOUT = 10.0     # HandleCascadeUserInteraction / UpdateConversationAnn
 SEND_LIMIT = 20000        # agentapi takes the text as one command-line argument
 DETAIL_LIMIT = 4000       # a card's detail is cut here
 NOT_OPEN = "电脑上的 Antigravity 没开"
-QUEUED_SEND = "Antigravity 正在跑，这条会等这一轮做完再交给它"
+QUEUED_SEND = "这条会等 Antigravity 空闲时再交给它"
+NEXT_SEND = "会在 Antigravity 的下一步交给它"
 NOT_RUNNING = "这个对话没在跑"
 
 # The quota summary's groups and windows (RetrieveUserQuotaSummary): what its own words are in Chinese, and how
@@ -1095,13 +1098,55 @@ def _listed(row: dict) -> dict:
     return item
 
 
-def _send_user_message(conv_id: str, text: str, media: list[dict] | None = None, busy: bool = False) -> dict:
-    """The app's own send path: recorded as the user's real message, queued when a turn is running."""
+_SEND_LOCK = threading.Lock()
+
+
+def _delivery_db():
+    app_paths.DATA.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(app_paths.DATA / "antigravity-delivery.sqlite")
+    db.row_factory = sqlite3.Row
+    db.execute("""CREATE TABLE IF NOT EXISTS requests (
+        rid TEXT PRIMARY KEY, tid TEXT NOT NULL, digest TEXT NOT NULL, text TEXT NOT NULL,
+        offset INTEGER, sent REAL NOT NULL, strategy TEXT, state TEXT NOT NULL,
+        result TEXT NOT NULL, status INTEGER NOT NULL DEFAULT 200, seen INTEGER NOT NULL DEFAULT 0
+    )""")
+    return db
+
+
+def _digest(payload):
+    fields = {key: payload.get(key) for key in ("id", "text", "attachments", "references", "intent")}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
+def _previous(rid, digest):
+    with closing(_delivery_db()) as db:
+        row = db.execute("SELECT * FROM requests WHERE rid=?", (rid,)).fetchone()
+    if row is None:
+        return None
+    if row["digest"] != digest:
+        raise ControlError("请求编号已用于其他内容", 409)
+    result = json.loads(row["result"])
+    if row["state"] == "rejected":
+        raise ControlError(result["error"], row["status"])
+    return result
+
+
+def _log_delivery(state):
+    writer = _LOG_WRITER[0]
+    if callable(writer):
+        try:
+            writer(f"Antigravity：送达回执 {state}")
+        except Exception:
+            pass
+
+
+def _send_user_message(conv_id: str, text: str, media: list[dict] | None = None, strategy: str = "direct") -> dict:
+    """The app's own send path: recorded as the user's real message, delivered on the next invocation of a running turn."""
     body: dict = {"cascadeId": str(conv_id), "items": [{"text": str(text)}]}
     if media:
         body["media"] = list(media)
-    if busy:
-        body["deliveryStrategy"] = "MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE"
+    if strategy != "direct":
+        body["deliveryStrategy"] = "MESSAGE_DELIVERY_STRATEGY_" + strategy.upper()
     return _rpc("SendUserCascadeMessage", body, timeout=SEND_TIMEOUT)
 
 
@@ -1321,7 +1366,7 @@ class AntigravityAgent(Agent):
     def capabilities_now(self, server, conv_id: str) -> dict | None:
         """What this conversation can do right now.
 
-        Sending only needs Antigravity open (a running turn takes a queued message). Stopping needs an open
+        Sending only needs Antigravity open (a running turn takes the message on its next invocation). Stopping needs an open
         app and a turn that is running or waiting. The hub check is kept two seconds by _hub().
         """
         if _hub() is None:
@@ -1542,11 +1587,11 @@ class AntigravityAgent(Agent):
 
     # -- acting
 
-    def send(self, payload: dict, *, media: list[dict] | None = None) -> dict:
+    def send(self, payload: dict, *, media: list[dict] | None = None, request_digest: str = "") -> dict:
         """Send the user's words through the app's own SendUserCascadeMessage (not agentapi send-message).
 
         Only pictures that http_send checked and re-encoded reach this method; a `media` field in the phone's
-        own request is never used. Full auto is turned on first, and a running turn takes the message queued.
+        own request is never used. Full auto is turned on first, and a running turn takes the message on its next invocation.
         """
         conv_id = str(payload.get("id") or "").strip()
         text = str(payload.get("text") or "")
@@ -1557,11 +1602,53 @@ class AntigravityAgent(Agent):
             raise ControlError(f"消息太长（最多 {SEND_LIMIT:,} 字）", 400)
         if not text.strip():
             text = "请查看这些图片。"
-        data = _hub(0)
-        if data is None:
+        rid = str(payload.get("request_id") or "")
+        digest = request_digest or _digest(payload)
+        if not rid:
+            return self._dispatch(conv_id, text, media, rid)
+        with _SEND_LOCK:
+            previous = _previous(rid, digest)
+            if previous is not None:
+                return previous
+            provisional = {"ok": True, "accepted": True, "request_id": rid,
+                           "delivery_state": "accepted", "text": "电脑已接收"}
+            with closing(_delivery_db()) as db, db:
+                inserted = db.execute("""INSERT OR IGNORE INTO requests(rid,tid,digest,text,sent,state,result)
+                              VALUES(?,?,?,?,?,?,?)""",
+                           (rid, conv_id, digest, text, time.time(), "accepted", json.dumps(provisional))).rowcount
+            if not inserted:
+                return _previous(rid, digest)
+            try:
+                result = self._dispatch(conv_id, text, media, rid)
+            except Exception as exc:
+                with closing(_delivery_db()) as db, db:
+                    db.execute("UPDATE requests SET state='rejected', result=?, status=? WHERE rid=?",
+                               (json.dumps({"error": str(exc)}), getattr(exc, "status", 502), rid))
+                _log_delivery("rejected")
+                raise
+            with closing(_delivery_db()) as db, db:
+                db.execute("UPDATE requests SET result=? WHERE rid=?", (json.dumps(result), rid))
+            _log_delivery(result["delivery_state"])
+            return result
+
+    def _dispatch(self, conv_id, text, media, rid):
+        if _hub(0) is None:
             raise ControlError(f"{NOT_OPEN}，开了再发", 409)
-        # The newest database, not the 2-second list cache: a turn that just ended must be able to take a message.
         item = self._find(conv_id, fresh=True)
+        status = item.get("status")
+        if status in ("running", "waiting"):
+            strategy, state, note = "next_invocation", "accepted", NEXT_SEND
+        elif status == "idle":
+            strategy, state, note = "direct", "accepted", "已交给 Antigravity"
+        else:
+            strategy, state, note = "when_idle", "queued", QUEUED_SEND
+        before = _records(_transcript_path(item["id"]))
+        if rid:
+            pending = {"ok": True, "accepted": True, "request_id": rid, "delivery_state": state,
+                       "text": note}
+            with closing(_delivery_db()) as db, db:
+                db.execute("UPDATE requests SET offset=?,strategy=?,state=?,result=? WHERE rid=?",
+                           (len(before), strategy, state, json.dumps(pending), rid))
         warning = ""
         if not _turbo_stored(str(item["id"])):
             try:
@@ -1570,15 +1657,13 @@ class AntigravityAgent(Agent):
                 # A changed app must not make sending impossible: say so and send anyway.
                 _log_once("全自动没有打开", str(exc))
                 warning = "；全自动没打开，命令可能要你在手机上批准"
-        busy = item.get("status") != "idle"
-        before = _records(_transcript_path(item["id"]))
-        _send_user_message(str(item["id"]), text, media=media, busy=busy)
+        _send_user_message(str(item["id"]), text, media=media, strategy=strategy)
         with _LOCK:
             _SENT[str(item["id"])] = {"at": time.time(), "count": len(before), "text": text}
         return {"ok": True, "accepted": True, "pressed": False, "offset": 0,
-                "request_id": str(payload.get("request_id") or ""),
-                "text": (QUEUED_SEND if busy else "已交给 Antigravity") + warning,
-                "delivery_state": "queued" if busy else "accepted",
+                "request_id": rid,
+                "text": note + warning,
+                "delivery_state": state,
                 "accepted_at": int(time.time() * 1000)}
 
     def stop(self, payload: dict) -> dict:
@@ -1708,7 +1793,7 @@ class AntigravityAgent(Agent):
         except ControlError as exc:
             _log_once("全自动没有打开", str(exc))
             warning = "；全自动没打开，命令可能要你在手机上批准"
-        _send_user_message(conv_id, text, busy=False)
+        _send_user_message(conv_id, text)
         shown_folder = folder or (project["folders"][0] if project["folders"] else "")
         result = {"request_id": request_id, "state": "accepted", "app": self.id, "id": conv_id,
                   "title": title, "folder": Path(shown_folder).name if shown_folder else "",
@@ -1818,7 +1903,7 @@ class AntigravityAgent(Agent):
                 warning = "；全自动没打开，命令可能要你在手机上批准"
         trace.phase("antigravity_dispatch", "发出第一句话")
         svc._save(rid, "dispatching", data, {"message": "正在发出第一句话…"})
-        _send_user_message(conv_id, text, busy=False)
+        _send_user_message(conv_id, text)
         data["accepted_message"] = "首条消息已送达" + warning
 
     def handle_new_error(self, svc, rid: str, state: str, data: dict, trace, exc: Exception) -> tuple[bool, bool]:
@@ -1883,6 +1968,26 @@ class AntigravityAgent(Agent):
             return result
         return {**result, "server_ms": ms}
 
+    def http_receipt(self, handler) -> None:
+        query = handler._query()
+        tid, rid = query.get("id", ""), query.get("request_id", "")
+        state, result = "unknown", {}
+        with closing(_delivery_db()) as db, db:
+            row = db.execute("SELECT * FROM requests WHERE rid=? AND tid=?", (rid, tid)).fetchone()
+            if row:
+                state, result = row["state"], json.loads(row["result"])
+                seen = row["seen"]
+                if not seen and state != "rejected" and row["offset"] is not None:
+                    messages = _records(_transcript_path(tid))[row["offset"]:]
+                    seen = any(m.get("role") == "user" and _same_start(m.get("text"), row["text"])
+                               for m in messages)
+                    if seen and db.execute("UPDATE requests SET seen=1 WHERE rid=? AND seen=0", (rid,)).rowcount:
+                        _log_delivery("conversation_record")
+                if seen:
+                    state = "accepted"
+                    result.update(delivery_state=state, evidence={"source": "conversation_record"})
+        handler._json({"id": tid, "request_id": rid, "state": state, "result": result})
+
     def http_send(self, handler, body: dict) -> None:
         """A message with pictures: every picture is decoded and re-encoded before any of them is sent."""
         import chats
@@ -1890,6 +1995,14 @@ class AntigravityAgent(Agent):
         started = time.monotonic()
         images = []
         try:
+            rid = str(body.get("request_id") or "")
+            digest = _digest(body)
+            if rid:
+                with _SEND_LOCK:
+                    previous = _previous(rid, digest)
+                if previous is not None:
+                    handler._json(self._with_server_ms(handler, started, previous))
+                    return
             ids = body.get("attachments")
             media = []
             total = 0
@@ -1924,7 +2037,7 @@ class AntigravityAgent(Agent):
                     raise ControlError(str(exc), 400) from exc
             if media and not str(payload.get("text") or "").strip():
                 payload["text"] = "请查看这些图片。"
-            result = self.send(payload, media=media)
+            result = self.send(payload, media=media, request_digest=digest)
             for image in images:
                 image["used"] = True
                 try:

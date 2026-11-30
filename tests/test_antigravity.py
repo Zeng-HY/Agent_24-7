@@ -102,6 +102,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name) / "home"
         self.home.mkdir()
+        self.enterContext(patch.object(antigravity.app_paths, "DATA", Path(self.temp.name)))
         start = patch.object(machines, "HOME", self.home)
         start.start()
         self.addCleanup(start.stop)
@@ -807,15 +808,71 @@ class SendTests(ControlBase):
         self.assertEqual(hub.calls("UpdateConversationAnnotations"), [])
         self.assertEqual(len(hub.calls("SendUserCascadeMessage")), 1)
 
-    def test_a_running_conversation_takes_the_message_when_idle(self):
+    def test_a_running_conversation_takes_the_message_on_the_next_invocation(self):
         self.build([fake.row("a", status="CASCADE_RUN_STATUS_RUNNING")])
         hub = self.hub()
         result = antigravity.AGENT().send({"id": "a", "text": "在吗"})
-        self.assertEqual(result["text"], antigravity.QUEUED_SEND)
-        self.assertEqual(result["delivery_state"], "queued")
+        self.assertEqual(result["text"], antigravity.NEXT_SEND)
+        self.assertEqual(result["delivery_state"], "accepted")
         body = hub.calls("SendUserCascadeMessage")[-1]["body"]
-        self.assertEqual(body["deliveryStrategy"], "MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE")
+        self.assertEqual(body["deliveryStrategy"], "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION")
         self.assertEqual(body["items"], [{"text": "在吗"}])
+
+    def receipt(self, rid):
+        handler = FakeUploadHandler(None)
+        handler.query = {"id": "a", "request_id": rid}
+        antigravity.AGENT().http_receipt(handler)
+        return handler.sent[0][1]
+
+    def test_receipts_survive_restart_and_identify_individual_requests(self):
+        hub = self.hub()
+        agent = antigravity.AGENT()
+        first = {"id": "a", "text": "first", "request_id": "one"}
+        original = agent.send(first)
+        agent.send(dict(first, text="second", request_id="two"))
+        antigravity.reset()
+        self.assertEqual(antigravity.AGENT().send(first), original)
+        with self.assertRaises(antigravity.ControlError) as conflict:
+            agent.send(dict(first, text="changed"))
+        self.assertEqual(conflict.exception.status, 409)
+        self.assertEqual(len(hub.calls("SendUserCascadeMessage")), 2)
+        with patch.object(antigravity, "_records", return_value=[
+                {"role": "user", "text": "first"}, {"role": "user", "text": "second"}]):
+            self.assertNotIn("evidence", self.receipt("one")["result"])
+            self.assertEqual(self.receipt("two")["result"]["evidence"]["source"], "conversation_record")
+        self.assertEqual(self.receipt("old"), {"id": "a", "request_id": "old", "state": "unknown", "result": {}})
+
+    def test_queued_receipt_until_recorded(self):
+        hub = self.hub()
+        with patch.object(antigravity.AGENT, "_find", return_value={"id": "a", "status": "unknown"}):
+            result = antigravity.AGENT().send({"id": "a", "text": "later", "request_id": "q"})
+        self.assertEqual(result["delivery_state"], "queued")
+        self.assertEqual(hub.calls("SendUserCascadeMessage")[0]["body"]["deliveryStrategy"],
+                         "MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE")
+        self.assertEqual(self.receipt("q")["state"], "queued")
+        with patch.object(antigravity, "_records", return_value=[{}, {"role": "user", "text": "later"}]):
+            receipt = self.receipt("q")
+        self.assertEqual(receipt["state"], "accepted")
+        self.assertEqual(receipt["result"]["evidence"]["source"], "conversation_record")
+
+    def test_rejection_is_remembered(self):
+        hub = self.hub()
+        hub.fail = "SendUserCascadeMessage"
+        body = {"id": "a", "text": "example", "request_id": "failed"}
+        for _ in range(2):
+            with self.assertRaises(antigravity.ControlError):
+                antigravity.AGENT().send(body)
+        self.assertEqual(len(hub.calls("SendUserCascadeMessage")), 1)
+        receipt = self.receipt("failed")
+        self.assertEqual(receipt["state"], "rejected")
+        self.assertIn("error", receipt["result"])
+
+    def test_waiting_turn_uses_next_invocation(self):
+        hub = self.hub()
+        with patch.object(antigravity.AGENT, "_find", return_value={"id": "a", "status": "waiting"}):
+            antigravity.AGENT().send({"id": "a", "text": "example"})
+        self.assertEqual(hub.calls("SendUserCascadeMessage")[0]["body"]["deliveryStrategy"],
+                         "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION")
 
     def test_media_rides_with_the_message(self):
         hub = self.hub()
