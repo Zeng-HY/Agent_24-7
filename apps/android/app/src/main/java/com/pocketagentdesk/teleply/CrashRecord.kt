@@ -43,7 +43,7 @@ internal object CrashRules {
     fun append(notes: List<String>, time: Long, event: String) =
         (notes + "${date(time)} ${event.lineSequence().first()}".take(100)).takeLast(20)
 
-    fun clipped(value: String): String {
+    fun clipped(value: String, limit: Int = CrashRules.limit): String {
         var length = minOf(value.length, limit)
         if (length > 0 && value[length - 1].isHighSurrogate()) length--
         val prefix = value.substring(0, length)
@@ -53,6 +53,8 @@ internal object CrashRules {
         while ((bytes[end].toInt() and 0xc0) == 0x80) end--
         return String(bytes, 0, end, Charsets.UTF_8)
     }
+
+    fun stateSummary(event: String) = clipped(event.lineSequence().first(), 128).toByteArray(Charsets.UTF_8)
 
     fun stack(error: Throwable): String {
         // printStackTrace includes suppressed exceptions and causes. Bound the buffer even on OOM.
@@ -81,6 +83,7 @@ status：$status
         if (reason == "Java 崩溃" && java != null && paired(java.time, time)) {
             // The Java snapshot already contains the operations at the instant of the crash.
             val snapshot = java.body.substringAfter('\n').substringAfter('\n')
+                .lineSequence().dropWhile { !it.startsWith("线程：") }.joinToString("\n")
             return ExitReport(time, reason, "时间：${date(time)}\n原因：$reason\n$details\n$snapshot")
         }
         val diagnostic = if (reason == "应用无响应" && trace != null) "ANR trace：\n" + clipped(trace) else ""
@@ -107,18 +110,22 @@ internal object CrashRecord {
     val latest = MutableStateFlow<ExitReport?>(null)
     private var previousNotes = emptyList<String>()
 
+    private fun phoneDetails(): String {
+        val web = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
+        return """这台手机：
+现在的应用版本：${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})
+安卓：${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})
+设备：${Build.MANUFACTURER} ${Build.MODEL}
+网页视图：${web?.packageName ?: "未知"} ${web?.versionName ?: "未知"}"""
+    }
+
     fun install(app: Context) {
         context = app.applicationContext
         val original = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
                 val time = System.currentTimeMillis()
-                val web = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
-                val details = """应用：${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})
-安卓：${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})
-设备：${Build.MANUFACTURER} ${Build.MODEL}
-网页视图：${web?.packageName} ${web?.versionName}
-线程：${thread.name}"""
+                val details = phoneDetails() + "\n线程：${thread.name}"
                 val stack = CrashRules.stack(error)
                 val report = CrashRules.report(time, "Java 崩溃", details, notes(), "堆栈：\n$stack")
                 val target = javaFile
@@ -149,6 +156,10 @@ internal object CrashRecord {
         if (!::context.isInitialized) return
         val time = System.currentTimeMillis()
         enqueue {
+            if (Build.VERSION.SDK_INT >= 30) runCatching {
+                context.getSystemService(ActivityManager::class.java)
+                    .setProcessStateSummary(CrashRules.stateSummary(event))
+            }
             val updated = CrashRules.append(notes(), time, event)
             prefs.edit().putString("notes", updated.joinToString("\n")).commit()
         }
@@ -182,7 +193,7 @@ internal object CrashRecord {
         val exit = manager.getHistoricalProcessExitReasons(context.packageName, 0, 16)
             .filter { CrashRules.recent(it.timestamp, seen, now) && CrashRules.reason(it.reason, it.importance) != null }
             .maxByOrNull { it.timestamp } ?: return null
-        val details = CrashRules.processDetails(exit.processName, exit.importance, exit.pss,
+        val process = CrashRules.processDetails(exit.processName, exit.importance, exit.pss,
             exit.rss, exit.status, exit.description)
         val java = if (exit.reason == ApplicationExitInfo.REASON_CRASH) javaReport() else null
         val trace = if (exit.reason == ApplicationExitInfo.REASON_ANR) runCatching {
@@ -197,6 +208,17 @@ internal object CrashRecord {
                 String(chars, 0, count)
             }
         }.getOrNull() else null
+        val details = buildString {
+            appendLine(phoneDetails())
+            append(process)
+            exit.processStateSummary?.decodeToString()?.takeIf { it.isNotEmpty() }?.let {
+                append("\n退出前最后的操作（系统记下的）：\n$it")
+            }
+            if (Build.VERSION.SDK_INT >= 31 && exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                appendLine()
+                append(NativeTombstone.report { exit.traceInputStream })
+            }
+        }
         val eventTime = CrashRules.date(exit.timestamp)
         return CrashRules.systemReport(exit.timestamp, CrashRules.reason(exit.reason, exit.importance)!!,
             details, previousNotes.filter { it.take(19) <= eventTime }, java, trace)
