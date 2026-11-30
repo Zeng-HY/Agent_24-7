@@ -19,7 +19,21 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import voice
 from relay_voice import encoded
-from voice_service import VoiceService, duration, repair_m4a, session_dictionary
+from voice_service import VoiceService, duration, join_for_tidy, repair_m4a, session_dictionary
+
+
+class JoinForTidyTests(unittest.TestCase):
+    def test_segment_boundaries(self):
+        for parts, expected in [
+            (['灯亮了？', '风停了。', '出发吧！'], '灯亮了，风停了，出发吧！'),
+            (['I think so.', "Let's go."], "I think so, Let's go."),
+            (['', '第2； ', '？！ 、', ' ', '到了。 ', ''], '第2, 到了。 '),
+            ([' 等一下？ '], ' 等一下？ '),
+            (['等一等……', '看到了。'], '等一等……，看到了。'),
+            ([], ''),
+        ]:
+            with self.subTest(parts=parts):
+                self.assertEqual(join_for_tidy(parts), expected)
 
 
 def wav(marker=1):
@@ -153,6 +167,27 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             for claims in [dict(iat=now+121), dict(exp=now), dict(exp=now+901)]:
                 with self.assertRaises(WSServerHandshakeError):
                     await self.connect(self.token(**claims))
+
+    async def test_joined_transcript_for_tidy_and_correct(self):
+        self.transcripts = {1: '画个圆？', 2: '画个椭圆。'}
+        original = '画个圆？画个椭圆。'
+        for tidy in (True, False):
+            method = 'tidy_result' if tidy else 'correct'
+            with self.subTest(tidy=tidy), patch.object(self.service.engine, method,
+                                                       return_value=(original, [])) as model:
+                ws = await self.start(tidy=tidy)
+                for seq in range(2):
+                    await self.send(ws, seq, wav(seq + 1))
+                await ws.send_json({'type': 'end'})
+                for _ in range(2):
+                    self.assertEqual((await ws.receive_json())['type'], 'segment')
+                final = await ws.receive_json()
+                self.assertEqual((final['type'], final['text']), ('final', original))
+                if tidy:
+                    self.assertEqual((await ws.receive_json())['type'], 'tidy')
+                model.assert_called_once()
+                self.assertEqual(model.call_args.args[0], '画个圆，画个椭圆。' if tidy else original)
+                await ws.close()
 
     async def test_empty_tidy(self):
         with patch.object(self.service.engine, 'transcribe', return_value=''):

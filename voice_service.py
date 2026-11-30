@@ -257,6 +257,22 @@ def join_text(parts):
     return result
 
 
+def join_for_tidy(parts):
+    if len(parts) == 1:
+        return parts[0]
+    parts = [part for part in parts if part.strip()]
+    if not parts:
+        return ''
+    joined = []
+    for part in parts[:-1]:
+        stem = re.sub(r'[\s。？！；.?!;，,、]+$', '', part)
+        if stem:
+            joined.append(stem)
+            joined.append(', ' if stem[-1].isascii() and stem[-1].isalnum() else '，')
+    joined.append(parts[-1])
+    return ''.join(joined)
+
+
 def dictionary_text(value, limit):
     return (isinstance(value, str) and len(value) <= limit
             and len((value + '.').splitlines()) == 1
@@ -543,7 +559,8 @@ class VoiceService:
                                     context is not None)
                     raise Failure('bad_audio')
             await asyncio.gather(*tasks)
-            text = join_text(results[i] for i in range(count))
+            parts = [results[i] for i in range(count)]
+            text = join_text(parts)
             fixes = [fix for i in range(count) for fix in segment_fixes[i]]
             if not text.strip():
                 text = ''
@@ -564,7 +581,7 @@ class VoiceService:
             elif tidy:
                 started = time.monotonic()
                 try:
-                    cleaned, more = await asyncio.to_thread(self.engine.tidy_result, text, conf, context)
+                    cleaned, more = await asyncio.to_thread(self.engine.tidy_result, join_for_tidy(parts), conf, context)
                 except Exception:
                     await ws.send_json(dict(type='tidy_failed',message='整理失败'))
                 else:
