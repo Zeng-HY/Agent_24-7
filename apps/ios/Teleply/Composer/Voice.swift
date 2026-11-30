@@ -62,7 +62,8 @@ nonisolated final class VoiceCapture: @unchecked Sendable {
                                              maximumPacketSize: max(1, encoder.maximumOutputPacketSize))
         let memory = VoiceFileBytes()
         var fileID: AudioFileID?
-        var description = aac.streamDescription.pointee
+        var description = encoder.outputFormat.streamDescription.pointee
+        if description.mFramesPerPacket == 0 { description.mFramesPerPacket = 1024 }
         let context = Unmanaged.passUnretained(memory).toOpaque()
         try memory.check(AudioFileInitializeWithCallbacks(context, { context, position, count, buffer, actual in
             let store = Unmanaged<VoiceFileBytes>.fromOpaque(context).takeUnretainedValue()
@@ -218,6 +219,11 @@ final class VoiceInput {
             return wavBytes(adjusted.samples)
         }
         var socket: URLSessionWebSocketTask?
+        let pressed = ContinuousClock.now
+        var retriedOffline = false
+        var tries = 0
+        var passMS = 0
+        var connectMS = 0
         var connectionID = UUID()
         var receiver: Task<Void, Never>?
         var deadline: Task<Void, Never>?
@@ -275,6 +281,7 @@ final class VoiceInput {
         if model.voiceDictionary == nil { await terms }
         guard !Task.isCancelled, model.scope == owner, model.device?.id == id else { return }
         route = next
+        if next == .cloud { Task { _ = try? await model.obtainVoicePass() } }
         await terms
     }
 
@@ -292,6 +299,7 @@ final class VoiceInput {
             let next = await model.voiceRoute(force: true)
             guard model.device?.id == id else { return }
             self?.route = next
+            if next == .cloud { Task { _ = try? await model.obtainVoicePass() } }
             await self?.refreshTerms(model)
         }
     }
@@ -419,6 +427,9 @@ final class VoiceInput {
     func finish() {
         guard let s = session, mode != .finishing, mode != .idle else { return }
         s.stopping = true
+        if s.route == .cloud, s.sender == nil, s.cloudError == nil {
+            waitForReady(s, until: voiceReleaseDeadline(pressed: s.pressed, released: .now))
+        }
         mode = .finishing
         busy = true
         s.capture.stop()
@@ -564,24 +575,39 @@ final class VoiceInput {
         s.wake = nil
     }
 
+    private func waitForReady(_ s: Session, until deadline: ContinuousClock.Instant) {
+        let id = s.connectionID
+        s.deadline = Task {
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            if s.connectionID == id && s.sender == nil { failCloud(s, "offline") }
+        }
+    }
+
+    private func elapsedMS(since start: ContinuousClock.Instant) -> Int {
+        let elapsed = start.duration(to: .now).components
+        return Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)
+    }
+
     private func connectCloud(_ s: Session, renew: Bool = false) {
         closeCloud(s)
         guard s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device else { return }
         let id = s.connectionID
         s.parts.removeAll()
         s.cloudError = nil
-        if s.stopping { showCloudProgress(s) }
-        let readyBy = ContinuousClock.now.advanced(by: .seconds(3))
-        s.deadline = Task {
-            do { try await Task.sleep(until: readyBy, clock: .continuous) } catch { return }
-            if s.connectionID == id { failCloud(s, "offline") }
+        let started = ContinuousClock.now
+        s.tries += 1
+        if s.stopping {
+            showCloudProgress(s)
+            waitForReady(s, until: started.advanced(by: .seconds(3)))
         }
         s.receiver = Task { [weak self] in
             guard let self else { return }
             do {
+                let passStarted = ContinuousClock.now
                 let pass = try await s.model.obtainVoicePass(force: renew)
                 guard s.connectionID == id, s.model.cloudVoiceAvailable, s.chat.scope == s.model.scope,
                       s.chat.device == s.model.device?.id else { throw CancellationError() }
+                s.passMS = self.elapsedMS(since: passStarted)
                 var request = URLRequest(url: pass.url)
                 request.setValue("Bearer " + pass.token, forHTTPHeaderField: "Authorization")
                 let socket = URLSession.shared.webSocketTask(with: request)
@@ -601,10 +627,7 @@ final class VoiceInput {
                     switch message {
                     case .ready:
                         guard s.sender == nil else { continue }
-                        guard ContinuousClock.now < readyBy else {
-                            self.failCloud(s, "offline")
-                            return
-                        }
+                        s.connectMS = self.elapsedMS(since: started)
                         s.deadline?.cancel()
                         self.upload(s, socket: socket, id: id)
                     case let .segment(seq, text): s.parts[seq] = text
@@ -662,6 +685,9 @@ final class VoiceInput {
                     }
                     if s.settled {
                         var stats = s.segmenter.endStats(sent: seq).object
+                        stats["connect_ms"] = .number(Double(s.connectMS))
+                        stats["pass_ms"] = .number(Double(s.passMS))
+                        stats["tries"] = .number(Double(s.tries))
                         stats["gain_db"] = .number(s.maxGainDB)
                         let end: JSONValue = ["type": "end", "stats": .object(stats)]
                         try await socket.send(.string(String(decoding: try end.encoded(), as: UTF8.self)))
@@ -680,7 +706,17 @@ final class VoiceInput {
     }
 
     private func failCloud(_ s: Session, _ code: String) {
+        let retryOffline = code == "offline" && !s.stopping && s.sender == nil && !s.retriedOffline
         closeCloud(s)
+        if retryOffline {
+            s.retriedOffline = true
+            let id = s.connectionID
+            s.receiver = Task {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if s.connectionID == id { connectCloud(s) }
+            }
+            return
+        }
         if s.finalWords != nil {
             s.tidyFailed = true
         } else if (code == "not_pro" || code == "pass_expired") && !s.renewed {

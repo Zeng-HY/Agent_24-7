@@ -1,8 +1,59 @@
 import Foundation
 import Testing
 import TeleplyModel
+@testable import TeleplyState
+import TeleplyDemo
+
+private struct VoicePassTransport: RelayTransport {
+    func send(_ request: RelayRequest) async throws -> RelayResponse {
+        guard request.url.path.hasSuffix("/account/voice-pass") else { throw URLError(.unsupportedURL) }
+        return .json(#"{"pass":"fixture","exp":600,"url":"wss://voice.invalid/socket"}"#)
+    }
+}
 
 struct CloudVoiceTests {
+    @Test func releaseDeadline() {
+        let press = ContinuousClock.now
+        #expect(voiceReleaseDeadline(pressed: press, released: press.advanced(by: .milliseconds(100))) == press.advanced(by: .seconds(3)))
+        #expect(voiceReleaseDeadline(pressed: press, released: press.advanced(by: .seconds(10))) == press.advanced(by: .milliseconds(12500)))
+    }
+
+    @MainActor @Test func enablingVoiceRenewsPassAndWarmsHost() async throws {
+        let model = AppModel(services: AppServices(store: LocalStore(folder: temporaryFolder()), vault: MemoryCookieVault(),
+                                                   transport: VoicePassTransport(), demo: { DemoTransport() }, now: { 0 }))
+        let previous = model.useComputerVoice
+        defer {
+            model.resetVoicePass()
+            if previous { model.useComputerVoice = previous }
+        }
+        if previous { model.useComputerVoice = false }
+        var warmed: [String] = []
+        model.warmVoiceServer = { warmed.append($0.absoluteString) }
+        model.account = Account(devices: [], state: ["plan": "pro", "pro_until": 900])
+        #expect(model.cachedVoicePass == nil)
+        model.voiceEnabled = true
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while model.cachedVoicePass == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.cachedVoicePass != nil)
+        #expect(warmed == ["https://voice.invalid/healthz"])
+    }
+
+    @MainActor @Test func warmupIsLimitedPerHost() throws {
+        let model = makeApp()
+        var warmed: [String] = []
+        model.warmVoiceServer = { warmed.append($0.absoluteString) }
+        let first = try #require(URL(string: "wss://one.invalid/voice?key=fixture"))
+        let second = try #require(URL(string: "wss://two.invalid/voice"))
+        let start = ContinuousClock.now
+        model.warmVoiceHost(first, at: start)
+        model.warmVoiceHost(first, at: start.advanced(by: .seconds(299)))
+        model.warmVoiceHost(second, at: start.advanced(by: .seconds(299)))
+        model.warmVoiceHost(first, at: start.advanced(by: .seconds(300)))
+        #expect(warmed == ["https://one.invalid/healthz", "https://two.invalid/healthz", "https://one.invalid/healthz"])
+    }
+
     @Test func pauseAndTail() {
         var stream = VoiceSegmenter()
         let loud = Array(repeating: Int16(9000), count: voiceRate * 3)

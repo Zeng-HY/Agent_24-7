@@ -31,6 +31,10 @@ public func voiceRoute(status: JSONValue, cloud: Bool) -> VoiceRoute {
     cloud ? .cloud : voiceRoute(status: status)
 }
 
+public func voiceReleaseDeadline(pressed: ContinuousClock.Instant, released: ContinuousClock.Instant) -> ContinuousClock.Instant {
+    max(pressed.advanced(by: .seconds(3)), released.advanced(by: .milliseconds(2500)))
+}
+
 public struct VoicePass: Sendable {
     public let token: String
     public let url: URL

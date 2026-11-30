@@ -27,6 +27,10 @@ struct TeleplyApp: App {
             demo: { DemoHolder.shared.fresh() },
             push: SystemPush(),
             island: SystemIsland()))
+        model.warmVoiceServer = { url in
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+            URLSession.shared.dataTask(with: request) { _, _, _ in }.resume()
+        }
         PushBridge.shared.attach(model)
         model.conversation.backgroundTime = BackgroundTime.begin
         // 诊断测速 times what carries a message or a file (web: the same requests).

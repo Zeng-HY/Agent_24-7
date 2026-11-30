@@ -98,7 +98,13 @@ public final class AppModel {
             if oldValue != account && cloudVoiceAvailable { requestVoiceRenewal() }
         }
     }
-    public internal(set) var voiceEnabled = false
+    public internal(set) var voiceEnabled = false {
+        didSet {
+            if !oldValue && voiceEnabled && cloudVoiceAvailable { requestVoiceRenewal() }
+        }
+    }
+    @ObservationIgnored public var warmVoiceServer: (URL) -> Void = { _ in }
+    @ObservationIgnored var voiceWarmTimes: [String: ContinuousClock.Instant] = [:]
     public var useComputerVoice = UserDefaults.standard.bool(forKey: "teleply.voice.useComputer") {
         didSet {
             UserDefaults.standard.set(useComputerVoice, forKey: "teleply.voice.useComputer")

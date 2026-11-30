@@ -218,8 +218,21 @@ extension AppModel {
         let pass = try await request.value
         guard epoch == passEpoch, cloudVoiceAvailable, pass.expiry > now else { throw CancellationError() }
         cachedVoicePass = pass
+        warmVoiceHost(pass.url, at: .now)
         scheduleVoiceRenewal(pass, now: now)
         return pass
+    }
+
+    func warmVoiceHost(_ endpoint: URL, at now: ContinuousClock.Instant) {
+        guard let host = endpoint.host?.lowercased() else { return }
+        if let last = voiceWarmTimes[host], last.duration(to: now) < .seconds(300) { return }
+        var health = URLComponents()
+        health.scheme = "https"
+        health.host = host
+        health.path = "/healthz"
+        guard let url = health.url else { return }
+        voiceWarmTimes[host] = now
+        warmVoiceServer(url)
     }
 
     private func scheduleVoiceRenewal(_ pass: VoicePass, now: Double) {
