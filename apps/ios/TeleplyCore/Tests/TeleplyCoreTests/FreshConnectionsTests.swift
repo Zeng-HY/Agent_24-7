@@ -163,10 +163,11 @@ struct FreshConnectionsTests {
         clock.advance(1)
         fresh.flushConnections(.requests, because: .foreground)
         fresh.flushConnections(.stream, because: .foreground)
+        fresh.flushConnections(.files, because: .foreground)
         clock.advance(30)
         await gate.open()
         _ = await pending.result
-        #expect(base.flushes == [.flush(.requests, .foreground), .flush(.stream, .foreground)])
+        #expect(base.flushes == [.flush(.requests, .foreground), .flush(.stream, .foreground), .flush(.files, .foreground)])
     }
 
     @Test func answersCancellationAndUploadsKeepThePool() async throws {
@@ -259,7 +260,7 @@ struct FreshConnectionsTests {
 }
 
 extension AppModelTests {
-    @Test func foregroundFlushesBothPoolsBeforeTheListRead() async {
+    @Test func foregroundFlushesAllPoolsBeforeTheListRead() async {
         let demo = DemoTransport()
         let base = FreshBase(answer: { try await demo.send($0) })
         let model = AppModel(services: AppServices(store: LocalStore(folder: temporaryFolder()), vault: MemoryCookieVault(),
@@ -275,10 +276,53 @@ extension AppModelTests {
             base.trace.withLock { $0.contains(where: \.isListRead) }
         }
         #expect(listed)
-        let expected: [PoolTrace] = [.flush(.requests, .foreground), .flush(.stream, .foreground)]
+        let expected: [PoolTrace] = [.flush(.requests, .foreground), .flush(.stream, .foreground), .flush(.files, .foreground)]
         #expect(base.flushes == expected)
         let beforeList = base.trace.withLock { $0.prefix { !$0.isListRead }.filter(\.isFlush) }
         #expect(beforeList == expected)
         model.setForeground(false)
+    }
+
+    @Test func foregroundRenewalRunsOncePerReturn() async {
+        let demo = DemoTransport()
+        let base = FreshBase(answer: { try await demo.send($0) })
+        let model = AppModel(services: AppServices(store: LocalStore(folder: temporaryFolder()), vault: MemoryCookieVault(),
+                                                   transport: base, demo: { DemoTransport() }, pacer: IdlePacer()))
+        await signedInOnA(model)
+        let expected: [PoolTrace] = [.flush(.requests, .foreground), .flush(.stream, .foreground), .flush(.files, .foreground)]
+        model.willComeToFront()
+        #expect(base.flushes.isEmpty)
+        model.setForeground(false)
+        #expect(base.flushes.isEmpty)
+        model.willComeToFront()
+        #expect(base.flushes == expected)
+        model.setForeground(true)
+        #expect(base.flushes == expected)
+        model.setForeground(false)
+        model.setForeground(true)
+        #expect(base.flushes == expected + expected)
+        model.setForeground(false)
+    }
+
+    @Test func foregroundRenewalPrecedesNotificationRequests() async throws {
+        let demo = DemoTransport()
+        let base = FreshBase(answer: { try await demo.send($0) })
+        let model = AppModel(services: AppServices(store: LocalStore(folder: temporaryFolder()), vault: MemoryCookieVault(),
+                                                   transport: base, demo: { DemoTransport() }, pacer: IdlePacer()))
+        await signedInOnA(model)
+        let target = try #require(PushTarget(device: DemoData.computerA, app: "codex", chat: "demo"))
+        model.setForeground(false)
+        base.trace.withLock { $0.removeAll() }
+        model.willComeToFront()
+        model.openNotification(target)
+        await model.settle()
+        let trace = base.trace.withLock { $0 }
+        let expected: [PoolTrace] = [.flush(.requests, .foreground), .flush(.stream, .foreground), .flush(.files, .foreground)]
+        let accountRead = try #require(trace.firstIndex { event in
+            guard case .path(let path) = event else { return false }
+            return path.hasSuffix("/account/state")
+        })
+        #expect(trace[..<accountRead].filter(\.isFlush) == expected)
+        #expect(model.chat?.id == target.chat)
     }
 }

@@ -30,6 +30,7 @@ nonisolated final class DiagnosticsLog: Sendable {
         }
     }
 
+    /// Logs the status or error and elapsed time, with connection details when available.
     func request(_ request: RelayRequest, status: Int?, seconds: Double, error: (any Error)?, connection: String?) {
         var outcome = status.map(String.init) ?? "?"
         if let error {
@@ -39,6 +40,7 @@ nonisolated final class DiagnosticsLog: Sendable {
         record(request, outcome: outcome, seconds: seconds, connection: connection)
     }
 
+    /// Records how an opened stream ended and how long it stayed open.
     func streamEnded(_ request: RelayRequest, outcome: String, seconds: Double, connection: String?) {
         record(request, outcome: outcome, seconds: seconds, connection: connection)
     }
@@ -78,6 +80,7 @@ nonisolated struct DiagnosticsExport: Transferable {
     }
 }
 
+/// Keeps task connection metrics available for diagnostics across delegate callbacks.
 nonisolated final class ConnectionReport: @unchecked Sendable {
     private let lock = NSLock()
     private var summary: String?
@@ -142,6 +145,7 @@ nonisolated struct LoggedTransport: RelayStreamingTransport, RelayFileTransport 
             let stream = try await base.stream(request, report: report)
             let elapsed = Self.seconds(since: start)
             log.request(request, status: stream.status, seconds: elapsed, error: nil, connection: nil)
+            guard (200..<300).contains(stream.status) else { return stream }
             let chunks = AsyncThrowingStream<[UInt8], any Error> { continuation in
                 let reader = Task {
                     do {

@@ -21,6 +21,7 @@ nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileT
         fileSession = URLSession(configuration: Self.configuration(idle: 60, total: 3_600), delegate: RedirectRefusal(), delegateQueue: nil)
     }
 
+    /// Flushes the selected session and records the reason in diagnostics.
     func flushConnections(_ pool: ConnectionPool, because cause: FlushCause) {
         let name: String
         switch pool {
@@ -30,6 +31,9 @@ nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileT
         case .stream:
             streamSession.flush {}
             name = "实时连接"
+        case .files:
+            fileSession.flush {}
+            name = "文件"
         }
         let reason: String
         switch cause {
@@ -57,6 +61,7 @@ nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileT
         try await send(request, report: nil)
     }
 
+    /// Collects connection metrics for the request when a report is supplied.
     func send(_ request: RelayRequest, report: ConnectionReport?) async throws -> RelayResponse {
         let urlRequest = Self.urlRequest(request)
         // The whole call has a deadline (Android callTimeout); the session's own timeout only covers silence.
@@ -90,6 +95,7 @@ nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileT
         try await download(request, limit: limit, progress: progress, report: nil)
     }
 
+    /// Collects connection metrics for the file download when a report is supplied.
     func download(_ request: RelayRequest, limit: Int64, progress: (@Sendable (Int64, Int64) -> Void)?, report: ConnectionReport?) async throws -> RelayDownload {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("teleply-file-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -158,6 +164,7 @@ nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileT
         try await stream(request, report: nil)
     }
 
+    /// Collects connection metrics for the live stream when a report is supplied.
     func stream(_ request: RelayRequest, report: ConnectionReport?) async throws -> RelayStream {
         let (bytes, response) = try await streamSession.bytes(for: Self.urlRequest(request), delegate: report.map { ConnectionWatch(report: $0) })
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -258,6 +265,7 @@ nonisolated final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Senda
     }
 }
 
+/// Collects task metrics for the report and returns redirects to the caller for handling.
 nonisolated final class ConnectionWatch: NSObject, URLSessionTaskDelegate, Sendable {
     private let report: ConnectionReport
 

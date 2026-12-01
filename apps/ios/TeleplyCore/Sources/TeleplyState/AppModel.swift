@@ -225,6 +225,7 @@ public final class AppModel {
     var busyLanes: Set<WorkLane> = []
     @ObservationIgnored var pendingRestore: Place?
     @ObservationIgnored var foreground = true
+    @ObservationIgnored var renewedSinceBackground = false
     @ObservationIgnored var devicePoll: Task<Void, Never>?
     @ObservationIgnored var listPoll: Task<Void, Never>?
     /// Back from a conversation the list is read by back() itself; the 10 s read then starts with a wait.
@@ -787,14 +788,21 @@ public final class AppModel {
 
     // MARK: The phone, the service and the demo
 
+    /// Renews connections once per return from the background, before foreground callbacks start requests.
+    public func willComeToFront() {
+        guard !foreground, !renewedSinceBackground else { return }
+        if let connections = client.transport as? any RelayConnectionFlushing {
+            for pool in ConnectionPool.allCases {
+                connections.flushConnections(pool, because: .foreground)
+            }
+        }
+        renewedSinceBackground = true
+    }
+
     /// The app came to the front or went to the background (not a brief pull of Control Center).
     public func setForeground(_ active: Bool) {
-        // Connections kept through sleep may no longer answer. Start both flushes before
-        // live() schedules the first foreground list read and conversation stream.
-        if active && !foreground, let connections = client.transport as? any RelayConnectionFlushing {
-            connections.flushConnections(.requests, because: .foreground)
-            connections.flushConnections(.stream, because: .foreground)
-        }
+        if active && !foreground { willComeToFront() }
+        if !active { renewedSinceBackground = false }
         foreground = active
         if active { requestVoiceRenewal() } else { voiceRenewal?.cancel() }
         if !active { Task { await conversation.flushDraft() } }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import TeleplyIsland
 import TeleplyModel
 import TeleplyState
@@ -27,6 +28,11 @@ struct TeleplyApp: App {
             demo: { DemoHolder.shared.fresh() },
             push: SystemPush(),
             island: SystemIsland()))
+        // Renew before notification taps, Live Activity links or scene-phase handlers can start requests.
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                                   object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { model.willComeToFront() }
+        }
         model.warmVoiceServer = { url in
             let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
             URLSession.shared.dataTask(with: request) { _, _, _ in }.resume()
