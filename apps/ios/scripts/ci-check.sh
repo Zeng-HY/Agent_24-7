@@ -238,9 +238,20 @@ PY
   # simctl takes the time with fractional seconds ("…09:41:00.000Z", build 6b0eb0b4) and refused "…+00:00" and
   # "…Z"; the build machines run on UTC, so a Z time still shows 9:41. The plain 9:41 stays as the last resort.
   # Set again right before filming, after the warm-up's locks and launches.
+  # Chinese gets no time at all: with any --time its lock screen keeps Saturday 1 January 2000 and that day's lunar
+  # date (己卯年冬月廿五, builds 6b0eb0b4 and 6b0ebb6a) while English shows the month and day given, so the Chinese
+  # take runs on the build machine's own clock, a real date and time.
   bar=(--operatorName '' --batteryState charged --batteryLevel 100 --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4)
   fix_status_bar() {
     local stamp dated=""
+    if [ "$lang" = zh ]; then
+      xcrun simctl status_bar "$udid" clear || true
+      xcrun simctl status_bar "$udid" override "${bar[@]}" ||
+        xcrun simctl status_bar "$udid" override --batteryState charged --batteryLevel 100 \
+          --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
+      echo "Status bar date: the machine's clock"
+      return
+    fi
     for stamp in 2026-12-08T09:41:00.000Z 2026-12-08T09:41:00Z 2026-12-08T09:41:00+0000; do
       if xcrun simctl status_bar "$udid" override --time "$stamp" "${bar[@]}"; then dated=$stamp; break; fi
     done
