@@ -313,7 +313,7 @@ struct DeveloperView: View {
                 if model.recording != nil {
                     Button("退出录屏演示") {
                         dismissAll()
-                        model.leaveDemoForLogin()
+                        model.relaunch()  // back to the account this phone was signed in to, like leaving the demo's 登录
                     }
                 } else if model.fixture {
                     LabeledContent("正在使用本地示例", value: "固定数据")

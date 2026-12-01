@@ -9,8 +9,16 @@ import TeleplyState
     func start(_ identity: IslandIdentity, _ state: IslandState) throws {
         var attributes = IslandAttributes(identity)
         attributes.recording = true
-        activity = try Activity.request(attributes: attributes, content: ActivityContent(state: state, staleDate: nil),
-                                        pushType: nil)
+        let fresh = try Activity.request(attributes: attributes, content: ActivityContent(state: state, staleDate: nil),
+                                         pushType: nil)
+        activity = fresh
+        // A card from a recording the app never closed (quit half-way) would sit next to this one on the lock screen.
+        let keep = fresh.id
+        Task {
+            for old in Activity<IslandAttributes>.activities where old.attributes.recording == true && old.id != keep {
+                await old.end(nil, dismissalPolicy: .immediate)
+            }
+        }
     }
 
     func update(_ state: IslandState, alert: Bool) async {
