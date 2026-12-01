@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import TeleplyDemo
+@testable import TeleplyDemo
 import TeleplyModel
 @testable import TeleplyState
 
