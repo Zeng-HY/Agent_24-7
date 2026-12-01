@@ -27,7 +27,15 @@ enum LaunchOptions {
         recordingDemo || usesDemo || unreachable || globalShots || siteShots || storeShots || agentsDemo || filesDemo || forceNarrow || flag("-TeleplyAppearance")
     }
 
-    static var recordingDemo: Bool { flag("-TeleplyRecordingDemo") }
+    /// -TeleplyRecordingDemo, or TELEPLY_RECORDING_DEMO=1 in the environment: PreviewRecording sets both (build
+    /// 6b0ea5f1's Chinese take came up as an ordinary first launch, introduction and all).
+    static var recordingDemo: Bool {
+        #if DEBUG
+        return flag("-TeleplyRecordingDemo") || ProcessInfo.processInfo.environment["TELEPLY_RECORDING_DEMO"] == "1"
+        #else
+        return false
+        #endif
+    }
 
     /// -TeleplyDemo: open on the local demo's 登录 instead of the service.
     static var usesDemo: Bool { flag("-TeleplyDemo") }

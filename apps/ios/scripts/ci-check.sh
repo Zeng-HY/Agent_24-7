@@ -234,13 +234,20 @@ PY
     echo "Simulator did not retain $language / $locale after reboot" >&2
     exit 1
   fi
-  # A whole date, or the lock screen reads Saturday 1 January 2000 (build 6b0e9b89); written in this Mac's own
-  # offset so the clock still says 9:41. No "Carrier" either. The plain override stays as the fallback.
-  offset=$(date +%z)
-  xcrun simctl status_bar "$udid" override --time "2026-12-08T09:41:00${offset:0:3}:${offset:3:2}" --operatorName '' \
-    --batteryState charged --batteryLevel 100 --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 ||
-  xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 \
-    --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
+  # A whole date, or the lock screen reads Saturday 1 January 2000 (build 6b0e9b89); no "Carrier" either. This
+  # simctl refused "2026-12-08T09:41:00+00:00" as non-ISO (build 6b0ea5f1), so other spellings are tried; the
+  # build machines run on UTC, so a Z time still shows 9:41. The plain 9:41 stays as the last resort.
+  bar=(--operatorName '' --batteryState charged --batteryLevel 100 --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4)
+  dated=""
+  for stamp in 2026-12-08T09:41:00Z 2026-12-08T09:41:00.000Z 2026-12-08T09:41:00+0000; do
+    if xcrun simctl status_bar "$udid" override --time "$stamp" "${bar[@]}"; then dated=$stamp; break; fi
+  done
+  echo "Status bar date: ${dated:-none, plain 9:41}"
+  if [ -z "$dated" ]; then
+    xcrun simctl status_bar "$udid" override --time 9:41 "${bar[@]}" ||
+    xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 \
+      --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
+  fi
 
   # Not filmed: answers iOS's one-time Live Activities question on the lock screen and clears the system's notice
   # there (PreviewRecording.warmUp). A failed warm-up is reported and the take is recorded all the same.
