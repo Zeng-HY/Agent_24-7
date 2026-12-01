@@ -42,11 +42,12 @@ enum LaunchOptions {
     /// The phone's language is English, for the words in those pictures.
     nonisolated static var english: Bool { Locale.preferredLanguages.first?.hasPrefix("en") == true }
 
-    /// How the app talks to the service: URLSession with every request timed into 诊断记录; for the screenshots
+    /// How the app talks to the service: URLSession with connection recovery and per-request diagnostics; for the screenshots
     /// a demo service that is down.
     static func transport() -> any RelayTransport {
         if unreachable { return DemoTransport(unreachable: true) }
-        return LoggedTransport(base: URLSessionTransport(), log: .shared)
+        let sessions = URLSessionTransport(log: .shared)
+        return FreshConnections(base: LoggedTransport(base: sessions, log: .shared), pools: sessions)
     }
 
     /// -TeleplyAppearance light|dark overrides 外观 for the screenshots.

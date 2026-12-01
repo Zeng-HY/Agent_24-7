@@ -382,7 +382,7 @@ struct DeveloperView: View {
             } header: {
                 Text("诊断记录")
             } footer: {
-                Text("包括最近的请求（方法、路径、状态、耗时，不含内容和登录凭据）、应用自己的记录和系统收集的崩溃报告。")
+                Text("包括最近的请求（方法、路径、状态、耗时、协议、是否复用连接，不含内容和登录凭据）、应用自己的记录和系统收集的崩溃报告。")
             }
             Section {
                 LabeledContent("版本", value: AppVersion.display)

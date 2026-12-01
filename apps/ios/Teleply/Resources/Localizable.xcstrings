@@ -1631,12 +1631,12 @@
         }
       }
     },
-    "包括最近的请求（方法、路径、状态、耗时，不含内容和登录凭据）、应用自己的记录和系统收集的崩溃报告。": {
+    "包括最近的请求（方法、路径、状态、耗时、协议、是否复用连接，不含内容和登录凭据）、应用自己的记录和系统收集的崩溃报告。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Includes recent requests (method, path, status, and duration, but no content or sign-in credentials), the app's own records, and crash reports collected by the system."
+            "value": "Includes recent requests (method, path, status, duration, protocol, and whether the connection was reused, but no content or sign-in credentials), the app's own records, and crash reports collected by the system."
           }
         }
       }
@@ -1857,6 +1857,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Launching Teleply %@"
+          }
+        }
+      }
+    },
+    "回到前台": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Returned to foreground"
           }
         }
       }
@@ -2173,6 +2183,16 @@
         }
       }
     },
+    "复用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reused"
+          }
+        }
+      }
+    },
     "外观": {
       "localizations": {
         "en": {
@@ -2299,6 +2319,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Live sequence numbers are out of order"
+          }
+        }
+      }
+    },
+    "实时连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live connection"
           }
         }
       }
@@ -3653,6 +3683,16 @@
         }
       }
     },
+    "换新连接 %@：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fresh connection %@: %@"
+          }
+        }
+      }
+    },
     "排序": {
       "localizations": {
         "en": {
@@ -4033,6 +4073,16 @@
         }
       }
     },
+    "断开：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnected: "
+          }
+        }
+      }
+    },
     "新增第%lld行：": {
       "localizations": {
         "en": {
@@ -4149,6 +4199,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "New versions are announced and installed through TestFlight."
+          }
+        }
+      }
+    },
+    "新连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New connection"
           }
         }
       }
@@ -6735,6 +6795,16 @@
         }
       }
     },
+    "结束": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ended"
+          }
+        }
+      }
+    },
     "结果待确认": {
       "localizations": {
         "en": {
@@ -7221,6 +7291,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Please review these images or references."
+          }
+        }
+      }
+    },
+    "请求": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requests"
           }
         }
       }

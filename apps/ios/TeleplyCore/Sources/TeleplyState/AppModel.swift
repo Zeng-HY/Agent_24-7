@@ -789,6 +789,12 @@ public final class AppModel {
 
     /// The app came to the front or went to the background (not a brief pull of Control Center).
     public func setForeground(_ active: Bool) {
+        // Connections kept through sleep may no longer answer. Start both flushes before
+        // live() schedules the first foreground list read and conversation stream.
+        if active && !foreground, let connections = client.transport as? any RelayConnectionFlushing {
+            connections.flushConnections(.requests, because: .foreground)
+            connections.flushConnections(.stream, because: .foreground)
+        }
         foreground = active
         if active { requestVoiceRenewal() } else { voiceRenewal?.cancel() }
         if !active { Task { await conversation.flushDraft() } }
