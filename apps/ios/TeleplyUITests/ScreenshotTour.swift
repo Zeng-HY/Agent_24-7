@@ -44,6 +44,109 @@ final class ScreenshotTour: XCTestCase {
     @MainActor func testStoreShotsChinese() throws { try storeShots(language: "zh-Hans") }
     @MainActor func testStoreShotsEnglish() throws { try storeShots(language: "en") }
 
+    @MainActor func testStoreGlobalChinese() { storeGlobal(language: "zh-Hans") }
+    @MainActor func testStoreGlobalEnglish() { storeGlobal(language: "en") }
+
+    @MainActor private func storeGlobal(language: String) {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let flags = ["-TeleplyDemo", "-TeleplyDemoStore", "-TeleplyStoreShots", "-TeleplyDemoStoreVoice"]
+        let app = launch(appearance: "light", language: language, extra: flags)
+        defer { app.terminate() }
+        func w(_ zh: String, _ en: String) -> String { word(zh, en, language) }
+        func shot(_ page: String) {
+            storeSnap(app, page: (pad ? "ipad-" : "") + "global-" + page, variant: w("zh", "en"))
+        }
+        func tap(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 15))
+            element.tap()
+        }
+        func connect(capture: Bool = false) {
+            tap(app.buttons[w("进入示例", "Open Sample")])
+            let computer = row(app, w("书房的电脑", "Home PC"))
+            XCTAssertTrue(computer.waitForExistence(timeout: 15))
+            XCTAssertFalse(app.staticTexts[w("本地示例 · 固定数据 · 未连接真实服务",
+                                              "Local sample · Fixed data · Not connected to a real service")].exists)
+            if capture { shot("8-devices") }
+            computer.tap()
+        }
+        func unfold() {
+            let button = app.buttons[w("展开对话列表", "Show Conversation List")].firstMatch
+            if button.exists { button.tap() }
+        }
+        func list() {
+            if pad { unfold() } else { back(app) }
+        }
+        func restartAtList() {
+            app.terminate()
+            app.launch()
+            connect()
+        }
+        connect(capture: true)
+        let conflict = row(app, w("处理笔记冲突", "Resolve note conflicts"))
+        let retry = row(app, w("验证断网重试", "Test offline retries"))
+        let index = row(app, w("加快全文搜索", "Speed up note search"))
+        XCTAssertTrue(index.waitForExistence(timeout: 10))
+        shot("1-list")
+
+        tap(conflict)
+        let choice = row(app, w("保留两份", "Keep both copies"))
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        XCTAssertTrue(choice.isSelected)
+        shot("2-question")
+        list()
+        tap(retry)
+        let command = app.staticTexts["npm test -- retry"].firstMatch
+        XCTAssertTrue(command.waitForExistence(timeout: 10))
+        shot("3-approval")
+        if pad {
+            unfold()
+            XCTAssertTrue(index.isHittable && command.isHittable)
+            shot("10-split")
+        }
+
+        tap(app.buttons[w("对话菜单", "Conversation Menu")].firstMatch)
+        tap(app.buttons[w("对话文件", "Conversation Files")].firstMatch)
+        let file = w("重试检查.md", "retry-checks.md")
+        tap(row(app, file))
+        XCTAssertTrue(app.navigationBars[file].waitForExistence(timeout: 10))
+        let body = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", w("验收条件", "Acceptance criteria"))).firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 10))
+        shot("6-file")
+
+        restartAtList()
+        tap(index)
+        let process = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", w("正在处理 · 2 步", "Working · 2 steps"))).firstMatch
+        XCTAssertTrue(process.waitForExistence(timeout: 15))
+        let timer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", w("正在跑命令 · ", "Running commands · "))).firstMatch
+        XCTAssertTrue(timer.waitForExistence(timeout: 10))
+        shot("4-running")
+        list()
+        tap(row(app, w("恢复未保存的草稿", "Recover unsaved drafts")))
+        let transcript = w("再测一下断网重连，看看笔记有没有重复。", "Test reconnecting offline, and check for duplicate notes.")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", transcript)).firstMatch.waitForExistence(timeout: 15))
+        shot("5-voice")
+
+        restartAtList()
+        tap(app.buttons[w("新建对话", "New Conversation")].firstMatch)
+        for name in ["Codex", "Claude", "Antigravity"] {
+            XCTAssertTrue(app.segmentedControls.buttons[name].waitForExistence(timeout: 10))
+        }
+        shot("7-assistants")
+
+        restartAtList()
+        tap(app.buttons[w("打开导航", "Open Navigation")].firstMatch)
+        tap(app.buttons[w("设置", "Settings")].firstMatch)
+        for name in [w("开发者选项", "Developer Options"), w("灵动岛样子", "Dynamic Island Style")] {
+            let button = app.buttons[name].firstMatch
+            for _ in 0..<4 where !button.isHittable { app.swipeUp() }
+            tap(button)
+        }
+        XCTAssertTrue(app.staticTexts[w("锁屏卡片 · 浅色", "Lock Screen Card · Light")].firstMatch.waitForExistence(timeout: 10))
+        shot("9-lock")
+    }
+
     /// 0.9.0 (handoff 第三段): the fake testing helper alone, on the demo opened with -TeleplyDemoAgents — the list
     /// with its rows, its conversation with the generic card, and 新建对话 with it picked. Run them alone:
     /// `codemagic.ps1 -Mode shots -Only "testAgentsLight testAgentsDark"`.

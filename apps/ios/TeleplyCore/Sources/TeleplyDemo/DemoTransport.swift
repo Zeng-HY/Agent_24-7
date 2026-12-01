@@ -59,6 +59,7 @@ public struct DemoTransport: RelayFileTransport {
         let bytes: Data = switch file {
         case "fixture-png": Data(base64Encoded: DemoData.png) ?? Data()
         case "fixture-docx", "fixture-report", "fixture-office-mid": DemoData.docx
+        case "store-md" where world.store != nil: Data((world.store?.fileText ?? "").utf8)
         case "fixture-download": Data(DemoData.computerFile.utf8)
         // 文件预览示例's own files: pictures are the fixed PNG, the PDF a one-page one, the spreadsheet the fixed
         // workbook, and the R script and the note read here.
@@ -223,6 +224,8 @@ public struct DemoTransport: RelayFileTransport {
         let app = query["app"] ?? "codex"
         let chat = query["id"] ?? ""
         switch route {
+        case "/api/agents/antigravity/state" where world.store != nil:
+            return Self.json(world.control(app: "antigravity", chat: chat))
         case "/api/chats":
             return chats(device: device, app: app, query: query)
         case "/api/chat":
@@ -249,6 +252,7 @@ public struct DemoTransport: RelayFileTransport {
             // The manifest list (handoff 3.2): only the assistants this demo computer has.
             return Self.json(DemoData.agents(world.apps(of: device)))
         case "/api/chat/projects":
+            if let store = world.store { return Self.json(store.tree) }
             return Self.json(DemoData.tree(device: device, apps: world.apps(of: device), more: query["more"], rows: world.firstPage(),
                                            deepseekProject: world.site?.project ?? "固定测试项目"))
         case "/api/chats/children":
@@ -258,8 +262,10 @@ public struct DemoTransport: RelayFileTransport {
         case "/api/status":
             return Self.json(["ok": true, "ui_version": "fixture"])
         case "/api/chat/folders":
+            if let store = world.store { return Self.json(["items": [["path": "notes", "name": .string(store.project)]]]) }
             return Self.json(world.folders(app: app))
         case "/api/chat/new/options":
+            if world.store != nil { return Self.json(["models": []]) }
             return Self.json(DemoData.parse(#"{"models":[{"id":"fixture-model","label":"测试模型","efforts":[{"id":"medium","label":"中"}]}]}"#))
         case "/api/chat/new/state":
             return Self.json(world.newState(query["request_id"] ?? ""))
@@ -280,12 +286,16 @@ public struct DemoTransport: RelayFileTransport {
         case "/api/voice/terms":
             return Self.json(world.state.withLock { $0.dictionaries[device, default: DemoVoiceDictionary()].snapshot })
         case "/api/chat/files":
+            if let store = world.store {
+                return Self.json(["items": .array(chat == "retry" && (query["message"] ?? "").isEmpty ? [store.file] : [])])
+            }
             // DeepSeek's presented file is listed too; asked for one message, only that message's files.
             if query["message"] == "fp-2" { return Self.json(["items": .array(DemoData.previewFiles.map { $0.pageJSON })]) }
             let all = world.site?.files ?? (DemoData.files + (app == "deepseek" ? [DemoData.deliverable] : []))
             let message = query["message"] ?? ""
             return Self.json(["items": .array(message.isEmpty ? all : all.filter { $0["message_id"].string() == message })])
         case "/api/file/meta":
+            if let store = world.store, query["file"] == "store-md" { return Self.json(store.file) }
             // 文件预览示例's files: the answer's own entry says what the page shows.
             if let file = DemoData.previewFile(query["file"] ?? "") {
                 var meta: [String: JSONValue] = ["kind": .string(file.kind),
@@ -325,6 +335,7 @@ public struct DemoTransport: RelayFileTransport {
                 return Self.notFound
             }
         case "/api/file/text":
+            if let store = world.store, query["file"] == "store-md" { return Self.json(["text": .string(store.fileText)]) }
             // A text file the computer cannot read as text (its preview fails; the file can still be saved).
             if query["file"] == "fixture-broken" { return Self.json(["error": "无法按 UTF-8 或 UTF-16 预览，请下载原文件"], status: 400) }
             return Self.json(["text": .string(DemoData.textFile(query["file"] ?? ""))])
@@ -440,7 +451,7 @@ public struct DemoTransport: RelayFileTransport {
                 && Self.statusMatches(row["status"].string(), status)
         }
         // The second page is the one finished row: a list of another state has none.
-        let more = world.site == nil && cursor == nil && words.isEmpty && Self.statusMatches(DemoData.older["status"].string(), status)
+        let more = world.store == nil && world.site == nil && cursor == nil && words.isEmpty && Self.statusMatches(DemoData.older["status"].string(), status)
         return Self.json(["items": .array(rows), "next_cursor": more ? "page2" : .null, "has_more": .bool(more)])
     }
 
@@ -457,7 +468,11 @@ public struct DemoTransport: RelayFileTransport {
         let title = world.firstPage().first { $0["id"].string() == chat }?["title"].string() ?? "固定对话"
         var page: [String: JSONValue] = ["app": .string(app), "id": .string(chat), "title": .string(title),
                                          "folder": .string(world.site?.project ?? (app == "deepseek" ? "固定测试项目" : "测试项目")), "runtime": DemoData.runtime(app)]
-        if let site = world.site, world.createdText(chat) == nil {
+        if let store = world.store {
+            page["folder"] = .string(store.project)
+            page["runtime"] = [:]
+            page["messages"] = .array(store.messages(chat: chat))
+        } else if let site = world.site, world.createdText(chat) == nil {
             page["messages"] = .array(site.messages(chat: chat))
         } else if chat == "performance" {
             page["messages"] = .array(DemoData.performance)

@@ -68,6 +68,37 @@ struct DemoServiceTests {
         #expect(world.control(app: "deepseek", chat: "running-demo")["running"].bool())
     }
 
+    @Test(arguments: [false, true]) func storeConversations(english: Bool) async throws {
+        let world = DemoWorld(store: DemoStore(english: english))
+        let demo = client(world)
+        let page = try await demo.chatList(device: a, app: "all")
+        #expect(page.items.count >= 6 && !page.hasMore)
+        #expect(page.items.prefix(3).map(\.app) == ["claude", "codex", "antigravity"])
+        #expect(page.items.first?.title == (english ? "Resolve note conflicts" : "处理笔记冲突"))
+        #expect(treeApps(try await demo.projects(device: a)) == ["codex", "claude", "antigravity"])
+        for row in page.items {
+            #expect(!row.id.isEmpty && !row.title.isEmpty && !row.folder.isEmpty && !row.preview.isEmpty)
+            let history = try await demo.history(device: a, app: row.app, chat: row.id)
+            #expect(!history.items.isEmpty && history.items.allSatisfy { !$0.text.isEmpty })
+        }
+        let prompt = world.control(app: "claude", chat: "conflict")["prompt"]
+        #expect(prompt["choices"].array.count == 2)
+        let card = world.control(app: "codex", chat: "retry")["questions"].array.first
+        #expect(card?["command"].string() == "npm test -- retry")
+        #expect(world.control(app: "antigravity", chat: "index")["turn_started"].int64() > 0)
+    }
+
+    @Test(arguments: [false, true]) func storeFileAndAssistantDirectory(english: Bool) async throws {
+        let demo = client(DemoWorld(store: DemoStore(english: english)))
+        let agents = try await demo.agents(device: a)
+        #expect(agents?.contains { $0.id == "antigravity" && !$0.legacy } == true)
+        let files = try await demo.detail(device: a, route: "chat/files", query: [("app", "codex"), ("id", "retry")])
+        let file = try #require(files["items"].array.first)
+        #expect(file["name"].string() == (english ? "retry-checks.md" : "重试检查.md"))
+        let content = try await demo.detail(device: a, route: "file/text", query: [("file", file["id"].string())])
+        #expect(content["text"].string().contains(english ? "Acceptance criteria" : "验收条件"))
+    }
+
     @Test func listPagesAndSpecialInputs() async throws {
         let demo = client()
         let first = try await demo.chatList(device: a, app: "all")

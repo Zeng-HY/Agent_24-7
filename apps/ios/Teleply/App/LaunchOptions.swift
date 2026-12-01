@@ -16,7 +16,7 @@ enum LaunchOptions {
     }
 
     static var skipsGuidance: Bool {
-        usesDemo || unreachable || siteShots || storeShots || agentsDemo || filesDemo || forceNarrow || flag("-TeleplyAppearance")
+        usesDemo || unreachable || globalShots || siteShots || storeShots || agentsDemo || filesDemo || forceNarrow || flag("-TeleplyAppearance")
     }
 
     /// -TeleplyDemo: open on the local demo's 登录 instead of the service.
@@ -27,6 +27,9 @@ enum LaunchOptions {
 
     /// -TeleplyDemoSite: the local demo as the website's pictures show it, DeepSeek alone (DemoSite).
     nonisolated static var siteShots: Bool { flag("-TeleplyDemoSite") }
+
+    nonisolated static var globalShots: Bool { flag("-TeleplyDemo") && flag("-TeleplyDemoStore") }
+    nonisolated static var storeVoice: Bool { globalShots && flag("-TeleplyDemoStoreVoice") }
 
     /// -TeleplyStoreShots: the App Store pictures (ScreenshotTour.testStoreShotsChinese/English): the demo's notice
     /// line ("本地示例 · 固定数据 · 未连接真实服务") is left out. Debug builds only, like the switches above.
@@ -78,7 +81,7 @@ nonisolated final class DemoHolder: Sendable {
     func fresh() -> any RelayTransport {
         let next = LaunchOptions.siteShots
             ? DemoWorld(site: DemoSite(english: LaunchOptions.english))
-            : DemoWorld(testingAgent: LaunchOptions.agentsDemo, filesDemo: LaunchOptions.filesDemo)
+            : DemoWorld(store: LaunchOptions.globalShots ? DemoStore(english: LaunchOptions.english) : nil, testingAgent: LaunchOptions.agentsDemo, filesDemo: LaunchOptions.filesDemo)
         next.network = chosen.withLock { $0 }
         world.withLock { $0 = next }
         return DemoTransport(world: next)

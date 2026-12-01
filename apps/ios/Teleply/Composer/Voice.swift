@@ -2,6 +2,7 @@ import AudioToolbox
 import AVFoundation
 import Speech
 import SwiftUI
+import TeleplyDemo
 import TeleplyModel
 import TeleplyState
 
@@ -495,7 +496,32 @@ final class VoiceInput {
     }
 
     /// ✕ or sliding up: the recording goes; the computer is told to drop it.
+    #if DEBUG
+    func showStoreVoice() async {
+        let sample = DemoStore(english: LaunchOptions.english)
+        mode = .hold
+        seconds = 4
+        levels = (0..<80).map { Float(1 + ($0 * 13 % 19)) / 24 }
+        heard = sample.dictated
+        for letter in sample.partial {
+            guard !Task.isCancelled, mode == .hold else { return }
+            partial.append(letter)
+            try? await Task.sleep(for: .milliseconds(45))
+        }
+    }
+    #endif
+
     func cancel() {
+        #if DEBUG
+        if LaunchOptions.storeVoice, session == nil {
+            mode = .idle
+            heard = ""
+            partial = ""
+            levels = []
+            seconds = 0
+            return
+        }
+        #endif
         guard let s = session else { return }
         drop(s)
         cancelOnComputer(s)
@@ -1283,6 +1309,16 @@ struct MicButton: View {
             default: break
             }
         }
+        #if DEBUG
+        .task(id: model.conversation.key) {
+            if LaunchOptions.storeVoice, model.fixture, model.conversation.key?.chat == "draft" {
+                // Let the normal key-change handler clear the previous conversation's recording first.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                await voice.showStoreVoice()
+            }
+        }
+        #endif
         .task(id: model.device?.id) { await voice.check(model) }
         .onChange(of: model.cloudVoiceAvailable) { Task { await voice.check(model) } }
         .onChange(of: scenePhase) {

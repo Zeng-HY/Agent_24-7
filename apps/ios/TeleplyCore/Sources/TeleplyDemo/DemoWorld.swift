@@ -62,6 +62,7 @@ public final class DemoWorld: Sendable {
         var deepseekPermission = "workspace"
         // What answering changes (Android FixtureWorld): the cards each source shows until they are dealt with.
         var codexAnswered = false
+        var storeChoice = "t-choice-1"
         var claudeStep = 0
         var deepseekDecided = false
         var nextPressed = ""
@@ -97,6 +98,7 @@ public final class DemoWorld: Sendable {
 
     /// Set for the website's pictures: this computer has DeepSeek alone, in the phone's language (DemoSite).
     public let site: DemoSite?
+    public let store: DemoStore?
     /// The fake `testing` helper is offered too (handoff 3.7): off by default, so the demo answers exactly as it did
     /// before the 0.9.0 work (the screenshot tour's rows and tree must match 0.8.0). `-TeleplyDemoAgents` turns it on.
     public let testingAgent: Bool
@@ -107,12 +109,13 @@ public final class DemoWorld: Sendable {
     /// were. `-TeleplyDemoSteer` turns it on; a test may say so itself.
     public let steerDemo: Bool
 
-    public init(site: DemoSite? = nil, testingAgent: Bool = false, filesDemo: Bool = false, steerDemo: Bool = SteerDemo.on) {
+    public init(site: DemoSite? = nil, store: DemoStore? = nil, testingAgent: Bool = false, filesDemo: Bool = false, steerDemo: Bool = SteerDemo.on) {
         self.site = site
+        self.store = store
         self.testingAgent = testingAgent
         self.filesDemo = filesDemo
         self.steerDemo = steerDemo
-        if let site { state.withLock { $0.devices = site.computers } }
+        if let devices = store?.computers ?? site?.computers { state.withLock { $0.devices = devices } }
     }
 
     public var network: DemoNetwork {
@@ -127,6 +130,7 @@ public final class DemoWorld: Sendable {
     /// The desktop apps each demo computer has; 测试电脑 B has no Claude, like a tester's (Android 0.9.1). 测试电脑 A
     /// also has the fake testing helper when this demo was opened with it (handoff 3.7); otherwise exactly as before.
     func apps(of device: String) -> [String] {
+        if let store { return store.apps }
         if site != nil { return ["deepseek"] }
         var apps = device == DemoData.computerB ? ["codex", "deepseek"] : DemoData.builtinApps
         if testingAgent, device == DemoData.computerA { apps.append("testing") }
@@ -142,7 +146,8 @@ public final class DemoWorld: Sendable {
 
     /// A source's state as /api/{app}/state reports it, with the turn, queue and settings that sending changed.
     func control(app: String, chat: String) -> JSONValue {
-        state.withLock { state in Self.control(state, app: app, chat: chat, site: site, steer: steerDemo) }
+        if let store { return state.withLock { store.state(chat: chat, selected: $0.storeChoice) } }
+        return state.withLock { state in Self.control(state, app: app, chat: chat, site: site, steer: steerDemo) }
     }
 
     private static func control(_ state: State, app: String, chat: String, site: DemoSite? = nil,
@@ -433,7 +438,9 @@ public final class DemoWorld: Sendable {
     /// its question (t-choice-…, t-nav-…), which moves the question on.
     func claudeChoose(token: String) -> JSONValue {
         state.withLock { state in
-            if token == "t-stop" {
+            if store != nil, token.hasPrefix("t-choice-") {
+                state.storeChoice = token
+            } else if token == "t-stop" {
                 state.running["claude"] = false
             } else if token.hasPrefix("t-steer-") {
                 let id = String(token.dropFirst("t-steer-".count))
@@ -478,7 +485,8 @@ public final class DemoWorld: Sendable {
     /// The first list page as things stand: the conversations made here first, then the fixed rows, those whose
     /// state answering changed saying so (Android FixtureWorld.firstPage).
     func firstPage() -> [JSONValue] {
-        state.withLock { state in
+        if let store { return store.rows }
+        return state.withLock { state in
             let listed: [JSONValue] = (site?.rows ?? DemoData.firstPage).map { row in
                 var fields = row.object
                 switch row["id"].string() {
@@ -1189,6 +1197,7 @@ enum DemoData {
 
     /// One manifest per assistant, word for word as docs §三 describes them. `testing` matches agents/testing.py.
     static let agentManifests: [JSONValue] = [
+        parse(##"{"id":"antigravity","name":{"zh":"Antigravity","en":"Antigravity"},"order":40,"color":"#4285F4","color_dark":"#8AB4F8","icon":{"kind":"builtin","key":"generic"},"legacy":false,"min_protocol":2,"schema":1,"capabilities":{"list":true,"read":true,"search":true,"open":false,"stop":true,"queue":false,"steer":false,"approve":true,"answer":false,"new":true,"new_projectless":false,"new_permission":false,"archive":false,"restore":false,"delete":false,"usage":false,"waiting":true,"attachments":true,"slash_commands":false,"settings":[],"send_modes":["send"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":140,"refresh_ms":2500,"max_images":5,"max_image_bytes":20971520,"max_text":20000},"ui":{"card_layout":"generic.v1","waiting_text":"等待你处理"}}"##),
         parse(##"{"schema":1,"id":"codex","name":{"zh":"Codex","en":"Codex"},"order":10,"color":"#1E222A","color_dark":"#EEEEEE","icon":{"kind":"builtin","key":"codex"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":false,"archive":true,"restore":true,"delete":true,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":2500,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"codex.v1","waiting_text":"等你处理"}}"##),
         parse(##"{"schema":1,"id":"claude","name":{"zh":"Claude","en":"Claude"},"order":20,"color":"#D97757","color_dark":"#D97757","icon":{"kind":"builtin","key":"claude"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":false,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":false,"archive":true,"restore":true,"delete":false,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort","permission","mode"],"send_modes":["send","steer"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":20,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":70,"refresh_ms":5000,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"claude.v1","waiting_text":"等待你处理"}}"##),
         parse(##"{"schema":1,"id":"deepseek","name":{"zh":"DeepSeek","en":"DeepSeek"},"order":30,"color":"#4D6BFE","color_dark":"#4D6BFE","icon":{"kind":"builtin","key":"deepseek"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":false,"new_permission":true,"archive":true,"restore":true,"delete":false,"usage":false,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","permission"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":2500,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"deepseek.v1","waiting_text":"等待你处理"}}"##),

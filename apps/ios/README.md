@@ -68,6 +68,7 @@
   - **英文界面补全**（设计 `docs/handoff-ios-1.0-english.md`）：系统语言是英文时，原来有 100 多处显示中文，比如文件打不开时的提示、待确认消息的重发和移除、Codex 的批准卡、通用卡片、用量页、图片和表格查看、iPad 收起/展开对话列表的按钮。现在都有英文。对话标题、文件名、电脑的报错这些原文照原样显示。
   - **以后不再漏**：`scripts/check-strings.py` 在 `ci-check.sh` 编译前检查 App 和灵动岛里的每个中文字面量都有英文；不翻的写在 `scripts/strings-allowlist.txt`，注明原因。
   - **上架截图**（设计 `docs/handoff-ios-1.0.md` 第 2 节）：`testStoreShotsChinese` / `testStoreShotsEnglish`，调试参数 `-TeleplyStoreShots` 藏掉「本地示例」提示。iPhone 6.9 英寸 1320×2868 五张、iPad 13 英寸 2064×2752 六张，中英文各一套。
+  - **海外商店截图**使用独立的本地示例。分支推送后，从仓库根目录运行 `./apps/ios/scripts/codemagic.ps1 -Branch store-shots -Mode shots -Devices "iPhone 17 Pro Max,iPad Pro 13-inch (M5)" -Only "testStoreGlobalChinese testStoreGlobalEnglish"`。每种语言各有 9 张 iPhone 竖屏图和 10 张 iPad 竖屏图。文件名前缀分别为 `global-` 和 `ipad-global-`。
 - **没做到的**：诊断测速那条整句提示、本地示例（不是官网那套）里的演示消息还是中文。`check-strings.py --packages` 能列出包里还没有英文的中文。
 
 ### 留给你在真机上验（1.0）
