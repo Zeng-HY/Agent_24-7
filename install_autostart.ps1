@@ -4,13 +4,15 @@ $remoteRoot = $PSScriptRoot
 $remotePython = Join-Path $remoteRoot '.venv\Scripts\pythonw.exe'
 $remoteLauncher = Join-Path $remoteRoot 'autostart.py'
 $remoteStartup = [Environment]::GetFolderPath('Startup')
-$remoteLink = Join-Path $remoteStartup 'Agent Remote.lnk'
+$remoteLegacyLink = Join-Path $remoteStartup 'Agent Remote.lnk'
+$remoteLink = Join-Path $remoteStartup 'Teleply.lnk'
 $remoteShell = New-Object -ComObject WScript.Shell
 function Test-RemoteOurs($remotePath) {
     $remoteExisting = $remoteShell.CreateShortcut($remotePath)
     return $remoteExisting.Arguments -eq ('"' + $remoteLauncher + '"')
 }
 if ($Disable) {
+    if ((Test-Path -LiteralPath $remoteLegacyLink) -and (Test-RemoteOurs $remoteLegacyLink)) { Remove-Item -LiteralPath $remoteLegacyLink }
     if (Test-Path -LiteralPath $remoteLink) {
         if (-not (Test-RemoteOurs $remoteLink)) { throw 'Startup shortcut belongs to another launcher; not removed.' }
         Remove-Item -LiteralPath $remoteLink
@@ -27,4 +29,5 @@ $remoteShortcut.WorkingDirectory = $remoteRoot
 $remoteShortcut.Description = 'Start the phone remote website after Windows login; reuse an existing service.'
 $remoteShortcut.WindowStyle = 7
 $remoteShortcut.Save()
+if ((Test-Path -LiteralPath $remoteLegacyLink) -and (Test-RemoteOurs $remoteLegacyLink)) { Remove-Item -LiteralPath $remoteLegacyLink }
 Write-Output 'Current-user login auto-start installed. No administrator password is required.'

@@ -45,8 +45,8 @@ class DesktopController:
         save(self.binding)
         if rebind:self.binding={'origin':desktop.ORIGIN,'key':secrets.token_urlsafe(32)};save(self.binding)
         prefs=desktop.preferences()
-        shortcut=Path(os.environ['APPDATA'])/'Microsoft/Windows/Start Menu/Programs/Startup/Agent Remote 027.lnk'
-        self.startup=prefs.get('startup',shortcut.exists() if self.binding.get('device') else True)
+        folder=Path(os.environ['APPDATA'])/'Microsoft/Windows/Start Menu/Programs/Startup'
+        self.startup=prefs.get('startup',desktop.startup_enabled(folder) if self.binding.get('device') else True)
         self.startup_busy=False
         self.auth_active=False
         self.state='未绑定';self.detail='';self.online=False;self.worker=None;self.icon=None;self.window=None
@@ -98,7 +98,7 @@ class DesktopController:
         self.window.hide()
         prefs=desktop.preferences()
         if not prefs.get('close_hint'):
-            if self.icon:self.icon.notify('程序仍在后台运行。右键托盘图标可打开窗口或退出。','Agent Remote')
+            if self.icon:self.icon.notify('程序仍在后台运行。右键托盘图标可打开窗口或退出。','遥应')
             prefs['close_hint']=True;desktop.save_preferences(prefs)
         return False
 
@@ -387,7 +387,7 @@ class DesktopController:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('AgentRemote.Desktop')
         from PIL import Image
         webview.settings['ALLOW_FILE_URLS']=False;webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=False
-        self.window=webview.create_window('Agent Remote',html=(ASSETS/'desktop_status.html').read_text(encoding='utf-8'),width=440,height=640,min_size=(380,520),hidden=self.hidden,js_api=None,background_color='#ffffff')
+        self.window=webview.create_window('遥应',html=(ASSETS/'desktop_status.html').read_text(encoding='utf-8'),width=440,height=640,min_size=(380,520),hidden=self.hidden,js_api=None,background_color='#ffffff')
         def configure():
             self.harden_local()
             from relay_shell import Shell
@@ -400,7 +400,7 @@ class DesktopController:
         # The tray shows the mark; its dot is the connection light, dimmed while this computer is not connected
         lit,dim=picture('tray-online.png'),picture('tray-offline.png')
         def action(name):return lambda icon,item:threading.Thread(target=self.dispatch,args=(name,),daemon=True).start()
-        self.icon=pystray.Icon('AgentRemote',dim,'Agent Remote',menu=pystray.Menu(
+        self.icon=pystray.Icon('AgentRemote',dim,'遥应',menu=pystray.Menu(
             pystray.MenuItem('打开主窗口',lambda icon,item:self.show(),default=True),
             pystray.MenuItem('账号与电脑',action('account')),
             pystray.MenuItem('检查更新',action('check-update')),
@@ -422,7 +422,7 @@ class DesktopController:
                     except Exception:pass
                 if (view['online'],view['state'])!=tray:
                     tray=(view['online'],view['state'])
-                    try:self.icon.icon=lit if view['online'] else dim;self.icon.title='Agent Remote · '+view['state']
+                    try:self.icon.icon=lit if view['online'] else dim;self.icon.title='遥应 · '+view['state']
                     except Exception:pass
         try:webview.start(loop,gui='edgechromium',private_mode=True,debug=False,icon=str(ASSETS/'static/app.ico'))
         finally:self.stop.set();self.agent_stop.set();self.auth_stop.set();self.cancel_download.set();self.icon.stop()

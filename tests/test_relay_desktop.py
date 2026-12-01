@@ -52,15 +52,21 @@ class DesktopTests(unittest.TestCase):
             startup=folder/'startup';startup.mkdir()
             legacy=real.CreateShortcut(str(startup/'Agent Remote.lnk'))
             legacy.TargetPath=sys.executable;legacy.Arguments='"C:\\test\\autostart.py"';legacy.Save()
+            old_link=startup/'Agent Remote 027.lnk'
+            old_link.touch()
+            self.assertTrue(relay_desktop.startup_enabled(startup))
             facade=SimpleNamespace(SpecialFolders=lambda name:str(startup),CreateShortcut=real.CreateShortcut)
             with patch.object(relay_desktop,'DATA',data),patch.object(relay_desktop,'command',return_value=[sys.executable,'--tray']):
                 relay_desktop.startup(True,shell=facade);relay_desktop.startup(True,shell=facade)
                 self.assertEqual(len(list(startup.glob('*.lnk'))),1)
-                shortcut=real.CreateShortcut(str(startup/'Agent Remote 027.lnk'))
+                shortcut=real.CreateShortcut(str(startup/'遥应.lnk'))
                 self.assertEqual(shortcut.Arguments,'--tray')
                 self.assertTrue((data/'migration-backup/Agent Remote.lnk').exists())
+                self.assertFalse(old_link.exists())
+                self.assertTrue(relay_desktop.startup_enabled(startup))
+                old_link.touch()
                 relay_desktop.startup(False,shell=facade)
-                self.assertFalse((startup/'Agent Remote 027.lnk').exists())
+                self.assertFalse(relay_desktop.startup_enabled(startup))
 
     def test_legacy_data_migration_preserves_original_and_copies_consistent_database(self):
         with tempfile.TemporaryDirectory() as temp:

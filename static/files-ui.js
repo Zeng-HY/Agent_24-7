@@ -6,7 +6,8 @@
    The sheet of the computer's folders shows names, sizes and times, never what a file holds. */
 (() => {
   const PICTURE=/\.(png|jpe?g|webp|hei[cf])$/i,PHOTO=/^image\/(png|jpe?g|webp|hei[cf])$/i;
-  const MAX_UPLOAD=100*1024*1024,MAX_FILES=20,MAX_PHONE=10,MAX_PHOTO=20*1024*1024;
+  const uploadLimitMB=/^\/d\/[^/]+\//.test(location.pathname)?64:100;
+  const MAX_UPLOAD=uploadLimitMB*1024*1024,MAX_FILES=20,MAX_PHONE=10,MAX_PHOTO=20*1024*1024;
   ICONS.file='M6 3h8l4 4v14H6zM14 3v4h4';
   const uid=()=>[...crypto.getRandomValues(new Uint8Array(16))].map(v=>v.toString(16).padStart(2,'0')).join('');
   const localGet=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback;}catch(e){return fallback;}};
@@ -152,7 +153,7 @@
     if(files.length>room){toast(room>0?'这条消息最多再附 '+room+' 个文件':'这条消息已经附满 '+MAX_FILES+' 个文件或文件夹',true);files=files.slice(0,Math.max(0,room));}
     if(phone+files.length>MAX_PHONE){toast('一条消息最多从手机传 '+MAX_PHONE+' 个文件',true);files=files.slice(0,Math.max(0,MAX_PHONE-phone));}
     for(const f of files){
-      if(f.size>MAX_UPLOAD){toast('「'+f.name+'」超过 100 MB，传不了',true);continue;}
+      if(f.size>MAX_UPLOAD){toast('「'+f.name+'」超过 '+uploadLimitMB+' MB，传不了',true);continue;}
       if(!f.size){toast('「'+f.name+'」是空文件',true);continue;}
       const v={kind:'file',app:'pc',id:'up-'+uid(),name:f.name||'文件',size:f.size,from_phone:true,status:'uploading',progress:0};v.localId=v.id;
       list().push(v);changed();blob('put',v.localId,f).catch(()=>{});start(v,f,{list,changed,params});

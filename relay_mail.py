@@ -23,10 +23,10 @@ class Mailer:
     def send(self, address, kind, code, pin=''):
         if not self.ready: raise ValueError('邮箱服务暂未启用')
         message=EmailMessage()
-        message['From']=formataddr(('Agent Remote',self.sender));message['To']=address
+        message['From']=formataddr(('遥应',self.sender));message['To']=address
         reset=kind=='reset'
         # the code first (typed on the page that asked for it), the link for another device; 30 minutes, once
-        message['Subject']=(f'验证码 {pin} · ' if pin else '')+('重置密码' if reset else '验证邮箱')+' · Agent Remote'
+        message['Subject']=(f'验证码 {pin} · ' if pin else '')+('重置密码' if reset else '验证邮箱')+' · 遥应'
         url=self.origin+'/account#'+('reset=' if reset else 'verify=')+code
         message.set_content((f'验证码：{pin}\n\n' if pin else '')+('或打开链接：' if pin else '打开链接：')+url+'\n\n30 分钟内有效。不是你本人操作，忽略即可。')
         try:

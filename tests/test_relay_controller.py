@@ -109,5 +109,5 @@ class Controller(unittest.TestCase):
         c.view=view
         with patch.dict(sys.modules,{'webview':webview,'pystray':pystray}):c.run()
         lit,dim=(22,136,75),(196,131,0)
-        self.assertEqual(seen,[('start',dim,'Agent Remote'),('dot',dim),('title','Agent Remote · 连接中'),('dot',lit),
-            ('title','Agent Remote · 已连接'),('dot',dim),('title','Agent Remote · 断线重连')])
+        self.assertEqual(seen,[('start',dim,'遥应'),('dot',dim),('title','遥应 · 连接中'),('dot',lit),
+            ('title','遥应 · 已连接'),('dot',dim),('title','遥应 · 断线重连')])

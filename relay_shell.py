@@ -22,7 +22,7 @@ class Shell:
         root.RowStyles.Add(RowStyle(SizeType.Absolute,D(56)));root.RowStyles.Add(RowStyle(SizeType.Percent,100));root.RowStyles.Add(RowStyle(SizeType.Absolute,D(44)))
         top=Panel();top.Dock=DockStyle.Fill;top.BackColor=Color.White
         self.gear=Button();self.gear.Text='';self.gear.AccessibleName='设置';self.gear.Size=Size(D(40),D(40));self.gear.Location=Point(D(16),D(8));self.gear.BackColor=Color.White;self.gear.FlatStyle=FlatStyle.Flat;self.gear.FlatAppearance.BorderSize=0;self.gear.Font=Font('Segoe UI Symbol',15)
-        title=Label();title.Text='Agent Remote';title.Font=Font('Segoe UI',13.5,FontStyle.Bold);title.TextAlign=ContentAlignment.MiddleCenter;title.UseCompatibleTextRendering=True;self.title=title
+        title=Label();title.Text='遥应';title.Font=Font('Segoe UI',13.5,FontStyle.Bold);title.TextAlign=ContentAlignment.MiddleCenter;title.UseCompatibleTextRendering=True;self.title=title
         top.Controls.Add(title);top.Controls.Add(self.gear);self.gear.BringToFront()
         self.back_button=Button();self.back_button.Text='';self.back_button.AccessibleName='返回';self.back_button.Size=Size(D(40),D(40));self.back_button.FlatStyle=FlatStyle.Flat;self.back_button.FlatAppearance.BorderSize=0;self.back_button.BackColor=Color.White;self.back_button.Font=Font('Segoe UI',16);self.back_button.Visible=False
         top.Controls.Add(self.back_button);self.back_button.BringToFront()

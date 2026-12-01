@@ -62,7 +62,7 @@ def build_window(account=''):
     import tkinter as tk
     from tkinter import ttk
     root = tk.Tk()
-    root.title('Agent Remote · 绑定这台电脑')
+    root.title('遥应 · 绑定这台电脑')
     root.geometry('570x470')
     root.resizable(False, False)
     frame = ttk.Frame(root, padding=24)

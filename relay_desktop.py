@@ -70,11 +70,20 @@ def api(origin,path,data,key):
         raise ApiError('连不上服务器，正在重试','network_error') from None
 
 
+STARTUP_LINK='遥应.lnk'
+PREVIOUS_STARTUP_LINK='Agent Remote 027.lnk'
+SCRIPT_LINKS=('Teleply.lnk','Teleply Relay.lnk','Agent Remote.lnk','Agent Remote Relay.lnk')
+
+
+def startup_enabled(folder):
+    return any((folder/name).is_file() for name in (STARTUP_LINK,PREVIOUS_STARTUP_LINK))
+
+
 def startup(enabled, *, shell=None):
     import win32com.client
     shell=shell or win32com.client.Dispatch('WScript.Shell')
     folder=Path(shell.SpecialFolders('Startup'))
-    target=folder/'Agent Remote 027.lnk'
+    target=folder/STARTUP_LINK
     if enabled:
         shortcut=shell.CreateShortcut(str(target))
         args=command('--tray')
@@ -84,7 +93,7 @@ def startup(enabled, *, shell=None):
         shortcut.WindowStyle=7
         shortcut.Save()
         # Only retire our known, same-user legacy launchers, never arbitrary links.
-        for name in ('Agent Remote.lnk','Agent Remote Relay.lnk'):
+        for name in SCRIPT_LINKS:
             old=folder/name
             if old.exists():
                 prior=shell.CreateShortcut(str(old))
@@ -92,7 +101,9 @@ def startup(enabled, *, shell=None):
                     backup=DATA/'migration-backup'/name;backup.parent.mkdir(parents=True,exist_ok=True)
                     if not backup.exists():shutil.copy2(old,backup)
                     old.unlink()
-    elif target.exists(): target.unlink()
+    else:
+        target.unlink(missing_ok=True)
+    (folder/PREVIOUS_STARTUP_LINK).unlink(missing_ok=True)
 
 
 def preferences():
@@ -128,7 +139,7 @@ def detect_legacy():
     import win32com.client
     shell=win32com.client.Dispatch('WScript.Shell')
     folder=Path(shell.SpecialFolders('Startup'))
-    for name in ('Agent Remote.lnk','Agent Remote Relay.lnk'):
+    for name in SCRIPT_LINKS:
         link=folder/name
         if link.exists():
             shortcut=shell.CreateShortcut(str(link))
@@ -368,14 +379,14 @@ def main():
     from relay_instance import Instance
     instance=Instance()
     if not instance.primary:
-        if instance.legacy:ctypes.windll.user32.MessageBoxW(None,'旧版 Agent Remote 仍在运行。请从旧版托盘退出后再打开新版。','Agent Remote',0x40)
+        if instance.legacy:ctypes.windll.user32.MessageBoxW(None,'旧版遥应还在运行。从托盘退出旧版，再打开新版。','遥应',0x40)
         instance.close();return 0
     try:
         from relay_controller import DesktopController
         DesktopController(instance,start_hidden=args.tray,rebind=args.rebind).run()
     except Exception as exc:
         message=str(exc) if isinstance(exc,ValueError) else '启动未完成，请检查运行环境。'
-        ctypes.windll.user32.MessageBoxW(None,message,'Agent Remote',0x10)
+        ctypes.windll.user32.MessageBoxW(None,message,'遥应',0x10)
         return 1
     finally:instance.close()
     return 0

@@ -1,11 +1,14 @@
 ﻿#include "..\..\build\windows-version.iss"
 [Setup]
 AppId={{A8AB7016-CAD6-4E34-88A6-41C1E465F737}
-AppName=Agent Remote
+AppName=遥应
+AppVerName=遥应 {#AppVersion}
+UninstallDisplayName=遥应 {#AppVersion}
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppNumericVersion}
 DefaultDirName={localappdata}\Programs\AgentRemote
-DefaultGroupName=Agent Remote
+DefaultGroupName=遥应
+UsePreviousGroup=no
 PrivilegesRequired=lowest
 OutputDir=..\..\dist
 OutputBaseFilename=AgentRemote-{#AppVersion}-Setup
@@ -29,9 +32,13 @@ UninstallDisplayIcon={app}\AgentRemote.exe
 Source: "..\..\dist\AgentRemote\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 #include "..\..\build\agent-helpers.iss"
 Source: "..\..\.toolchain\MicrosoftEdgeWebview2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsWebView
+[InstallDelete]
+Type: files; Name: "{userprograms}\Agent Remote\Agent Remote.lnk"
+Type: dirifempty; Name: "{userprograms}\Agent Remote"
+Type: files; Name: "{autodesktop}\Agent Remote.lnk"
 [Icons]
-Name: "{group}\Agent Remote"; Filename: "{app}\AgentRemote.exe"; IconFilename: "{app}\AgentRemote.exe"; AppUserModelID: "AgentRemote.Desktop"
-Name: "{autodesktop}\Agent Remote"; Filename: "{app}\AgentRemote.exe"; IconFilename: "{app}\AgentRemote.exe"; AppUserModelID: "AgentRemote.Desktop"
+Name: "{group}\遥应"; Filename: "{app}\AgentRemote.exe"; IconFilename: "{app}\AgentRemote.exe"; AppUserModelID: "AgentRemote.Desktop"
+Name: "{autodesktop}\遥应"; Filename: "{app}\AgentRemote.exe"; IconFilename: "{app}\AgentRemote.exe"; AppUserModelID: "AgentRemote.Desktop"
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; Flags: waituntilterminated; Check: NeedsWebView
 Filename: "{app}\AgentRemote.exe"; Flags: nowait skipifsilent
@@ -74,8 +81,22 @@ UninstalledAll=%1 已卸载。
 ; Take out what every assistant put outside this folder (its hooks in another program's settings)
 Filename: "{app}\AgentRemote.exe"; Parameters: "--remove-agent-hooks"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAgentHooks"
 [UninstallDelete]
+Type: files; Name: "{userstartup}\遥应.lnk"
 Type: files; Name: "{userstartup}\Agent Remote 027.lnk"
 [Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var OldLink, NewLink: String;
+begin
+  if CurStep = ssPostInstall then begin
+    OldLink := ExpandConstant('{userstartup}\Agent Remote 027.lnk');
+    NewLink := ExpandConstant('{userstartup}\遥应.lnk');
+    if FileExists(OldLink) then begin
+      if FileExists(NewLink) then DeleteFile(OldLink)
+      else RenameFile(OldLink, NewLink);
+    end;
+  end;
+end;
+
 function NeedsWebView: Boolean;
 var Version: String;
 begin

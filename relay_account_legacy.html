@@ -1,7 +1,32 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Remote 账号</title>
-<style>body{font:16px/1.6 system-ui;max-width:620px;margin:36px auto;padding:20px;color:#182333}input,button{font:inherit;padding:10px;margin:5px;max-width:90%}fieldset{margin:18px 0;border:1px solid #ccc;border-radius:8px}button{cursor:pointer}#message{white-space:pre-wrap}li{margin:12px 0}</style>
-<h1>Agent Remote</h1><p>仅限受邀用户。每个账号只能连接自己绑定的电脑。</p>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>遥应 账号</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #fff; --panel: #f5f5f7; --control: #f4f4f6; --line: #d5d5da;
+  --text: #171719; --muted: #595963; --accent: #365da6; --online: #167c48;
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: var(--page); color: var(--text);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #000; --panel: #141414; --control: #1e1e1e; --line: #333;
+    --text: #eee; --muted: #a8a8a8; --accent: #8ab4ff; --online: #6bd39b;
+  }
+}
+* { box-sizing: border-box }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+h1, h2 { font-size: 18px; font-weight: 600 }
+body { max-width: 620px; margin: 32px auto; padding: 16px; font-size: 14px; line-height: 1.6 }
+fieldset { margin: 16px 0; padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px }
+input, button { min-height: 44px; max-width: 100%; padding: 8px 16px; margin: 4px 0; font: inherit; color: var(--text); background: var(--control) }
+input { border: 1px solid var(--muted); border-radius: 16px }
+button { cursor: pointer; border: 0; border-radius: 999px; font-weight: 500 }
+#login { background: var(--text); color: var(--page) }
+#message { white-space: pre-wrap }
+li { margin: 12px 0 }
+</style>
+<h1>遥应</h1><p>仅限受邀用户。每个账号只能连接自己绑定的电脑。</p>
 <fieldset><legend>登录 / 邀请注册</legend><input id="name" autocomplete="username" placeholder="账号">
 <input id="password" type="password" autocomplete="current-password" placeholder="密码（至少 12 个字符）">
 <input id="code" type="password" autocomplete="off" placeholder="邀请或重置码">
