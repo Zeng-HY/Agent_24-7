@@ -18,6 +18,7 @@ struct RootView: View {
     /// a wide window with a conversation open applies it (ListColumnLayout).
     @AppStorage("TeleplyListCollapsed") private var listCollapsed = false
 
+    @State private var startedRecordingDemo = false
     @State private var presentingIntro = false
     @AppStorage("guide.intro") private var introSeen = false
     @AppStorage("guide.signedIn") private var signedInBefore = false
@@ -120,6 +121,12 @@ struct RootView: View {
             case .background: model.setForeground(false)
             default: break
             }
+        }
+        .onChange(of: scenePhase, initial: true) {
+            guard LaunchOptions.recordingDemo, scenePhase == .active, !startedRecordingDemo else { return }
+            startedRecordingDemo = true
+            model.openRecording(english: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true,
+                                card: LocalRecordingCard(), grant: BackgroundTime.begin)
         }
         .task { await launchIsland() }
         // A tap on the island opens teleply://open?d=…&a=…&c=… (handoff 5.3): only 遥应's own three ids are taken,

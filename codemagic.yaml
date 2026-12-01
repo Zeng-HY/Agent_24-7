@@ -39,6 +39,7 @@ workflows:
         script: bash apps/ios/scripts/ci-check.sh "$CHECK_MODE"
     artifacts:
       - apps/ios/build/shots.zip
+      - apps/ios/build/video.zip
       - apps/ios/build/*.xcresult.zip
   ios-native-testflight:
     name: Teleply iOS native TestFlight (internal testing)

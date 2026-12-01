@@ -9,6 +9,7 @@
 .EXAMPLE
   ./codemagic.ps1 -ListApps
   ./codemagic.ps1 -AppId <id> -Workflow ios-native-check -Mode shots
+  ./codemagic.ps1 -AppId <id> -Workflow ios-native-check -Branch preview-demo -Mode video
   ./codemagic.ps1 -AppId <id> -Workflow ios-native-check -Mode shots -Only "testLight testLargestText"
   ./codemagic.ps1 -AppId <id> -Workflow ios-native-check -Mode shots -Device "iPad mini"
   ./codemagic.ps1 -AppId <id> -Workflow ios-native-check -Mode shots -Devices "iPhone 17 Pro Max,iPad mini" -Only "testLight testIPadTour"
@@ -18,7 +19,7 @@
 param(
     [ValidateSet('ios-native-check', 'ios-native-testflight')]
     [string]$Workflow = 'ios-native-check',
-    [ValidateSet('compile', 'shots')]
+    [ValidateSet('compile', 'shots', 'video')]
     [string]$Mode = 'compile',
     [string]$Runtimes = '',
     # Some of the tour's variants only (testLight, testDark, testLargestText), space-separated.

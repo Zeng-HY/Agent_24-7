@@ -159,6 +159,135 @@ xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configu
   COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 | xcbeautify
 XCTESTRUN=$(ls build/dd/Build/Products/*.xctestrun | head -n 1)
 
+# Each language owns its recorder and finishes it before shutting down the device.
+record_preview() (
+  set -e
+  udid=$1
+  lang=$2
+  movie="$3/preview-$lang.mp4"
+  result=$4
+  log="$result-recorder.log"
+  recorder=""
+  finish_capture() {
+    local status=$? n=0
+    trap - EXIT
+    set +e
+    if [ -n "$recorder" ]; then
+      kill -INT "$recorder" 2>/dev/null || status=1
+      while kill -0 "$recorder" 2>/dev/null && [ "$n" -lt 30 ]; do
+        sleep 1
+        n=$((n + 1))
+      done
+      if kill -0 "$recorder" 2>/dev/null; then
+        echo "Recorder did not finish after SIGINT: $movie" >&2
+        kill -KILL "$recorder" 2>/dev/null
+        status=1
+      fi
+      wait "$recorder" || status=1
+      # A finalized movie has both media data and a movie header. Keep partial files on failure.
+      python3 - "$movie" <<'PY' || status=1
+from pathlib import Path
+import struct, sys
+path = Path(sys.argv[1])
+size = path.stat().st_size
+atoms = set()
+quicktime = False
+with path.open("rb") as movie:
+    while movie.tell() < size:
+        start = movie.tell()
+        length, kind = struct.unpack(">I4s", movie.read(8))
+        if length == 1:
+            length, = struct.unpack(">Q", movie.read(8))
+        end = start + length if length else size
+        if end < movie.tell() or end > size:
+            sys.exit("Incomplete movie atom: " + str(path))
+        if kind == b"ftyp":
+            quicktime = movie.read(4) == b"qt  "
+        if end > movie.tell():
+            atoms.add(kind)
+        movie.seek(end)
+if quicktime:
+    path.rename(path.with_suffix(".mov"))
+if not {b"moov", b"mdat"} <= atoms:
+    sys.exit("Movie did not finalize: " + str(path))
+PY
+      cat "$log"
+    fi
+    xcrun simctl shutdown "$udid" || status=1
+    exit "$status"
+  }
+  trap finish_capture EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  case "$lang" in
+    zh) language=zh-Hans; locale=zh_CN; method=testPreviewChinese ;;
+    en) language=en; locale=en_US; method=testPreviewEnglish ;;
+  esac
+  xcrun simctl bootstatus "$udid" -b
+  xcrun simctl spawn "$udid" defaults write -g AppleLanguages -array "$language"
+  xcrun simctl spawn "$udid" defaults write -g AppleLocale -string "$locale"
+  xcrun simctl shutdown "$udid"
+  xcrun simctl bootstatus "$udid" -b
+  saved_languages=$(xcrun simctl spawn "$udid" defaults read -g AppleLanguages)
+  saved_locale=$(xcrun simctl spawn "$udid" defaults read -g AppleLocale)
+  if ! [[ "$saved_languages" == *"$language"* && "$saved_locale" == "$locale" ]]; then
+    echo "Simulator did not retain $language / $locale after reboot" >&2
+    exit 1
+  fi
+  xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 \
+    --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
+
+  # Bash starts background commands with SIGINT ignored. Restore it before exec.
+  python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("xcrun", sys.argv[1:])' \
+    xcrun simctl io "$udid" recordVideo --codec=h264 --force "$movie" >"$log" 2>&1 &
+  recorder=$!
+  for ((n=0; n<30; n++)); do
+    kill -0 "$recorder" 2>/dev/null || break
+    if grep -iq 'recording started' "$log"; then break; fi
+    sleep 1
+  done
+  if ! kill -0 "$recorder" 2>/dev/null || ! grep -iq 'recording started' "$log"; then
+    echo "Recorder did not confirm startup: $movie" >&2
+    exit 1
+  fi
+  xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "id=$udid" \
+    -parallel-testing-enabled NO "-only-testing:TeleplyUITests/PreviewRecording/$method" \
+    -collect-test-diagnostics never -resultBundlePath "$result.xcresult" | xcbeautify
+)
+
+if [ "$MODE" = video ]; then
+  status=0
+  mkdir -p build/video
+  pack_video() {
+    local result
+    (cd build && zip -qr video.zip video)
+    for result in build/video-*.xcresult; do
+      if [ -d "$result" ]; then ditto -c -k --keepParent "$result" "$result.zip"; fi
+    done
+  }
+  trap pack_video EXIT
+  for runtime in $RUNTIMES; do
+    for device in "${DEVICE_LIST[@]}"; do
+      udid=$(pick_device "$runtime" "$device")
+      slug=$(echo "$device" | tr ' ' '-')
+      folder=build/video
+      if [[ "$RUNTIMES" == *" "* || "${#DEVICE_LIST[@]}" -gt 1 ]]; then
+        folder="$folder/$runtime-$slug"
+      fi
+      mkdir -p "$folder"
+      for lang in zh en; do
+        set +e
+        record_preview "$udid" "$lang" "$folder" "build/video-$runtime-$slug-$lang"
+        capture_status=$?
+        set -e
+        if [ "$capture_status" -ne 0 ]; then status=1; fi
+      done
+    done
+  done
+  exit "$status"
+fi
+
+
 rm -rf build/shots && mkdir -p build/shots
 for runtime in $RUNTIMES; do
   for device in "${DEVICE_LIST[@]}"; do

@@ -1076,3 +1076,11 @@ Codemagic 构建记录（分钟数按构建开始到结束）：
 2. 点锁屏卡并解锁。在对话里点「允许一次」，看命令开始运行和读秒。
 3. 约 3 秒后再次锁屏。允许后满 8 秒，锁屏卡会提醒你测试已完成。停止录屏。
 4. 再点「录屏演示」可以重录。点同组的「退出录屏演示」会收起这张卡，回到原来登录的账号。录英文版前先把 iPhone 的语言换成英文，锁屏上的日期也会跟着变。
+
+在 Codemagic 上自动录制时，先把提交推到 GitHub，再从仓库根目录运行：
+
+```powershell
+./apps/ios/scripts/codemagic.ps1 -AppId <id> -Workflow ios-native-check -Branch preview-demo -Mode video
+```
+
+默认用 iPhone 17 Pro Max 模拟器，分别按简体中文（中国）和英文（美国）录一遍。从构建产物下载 `apps/ios/build/video.zip`，解压后在 `video/` 里取 `preview-zh` 和 `preview-en` 两条原片。选了多个运行时或机型时，每种组合放在单独的子目录。测试失败也会保留已录部分，分镜截图在对应语言的 `.xcresult.zip` 里。

@@ -48,7 +48,7 @@ struct TeleplyApp: App {
         model.jobs.timed = timed
         if LaunchOptions.usesDemo {
             model.openDemo()
-        } else {
+        } else if !LaunchOptions.recordingDemo {
             model.start()
         }
         _model = State(initialValue: model)
