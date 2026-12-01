@@ -220,8 +220,8 @@ PY
   trap 'exit 130' INT
   trap 'exit 143' TERM
   case "$lang" in
-    zh) language=zh-Hans; locale=zh_CN; method=testPreviewChinese ;;
-    en) language=en; locale=en_US; method=testPreviewEnglish ;;
+    zh) language=zh-Hans; locale=zh_CN; method=testPreviewChinese; warm=testWarmUpChinese ;;
+    en) language=en; locale=en_US; method=testPreviewEnglish; warm=testWarmUpEnglish ;;
   esac
   xcrun simctl bootstatus "$udid" -b
   xcrun simctl spawn "$udid" defaults write -g AppleLanguages -array "$language"
@@ -234,8 +234,21 @@ PY
     echo "Simulator did not retain $language / $locale after reboot" >&2
     exit 1
   fi
+  # A whole date, or the lock screen reads Saturday 1 January 2000 (build 6b0e9b89); written in this Mac's own
+  # offset so the clock still says 9:41. No "Carrier" either. The plain override stays as the fallback.
+  offset=$(date +%z)
+  xcrun simctl status_bar "$udid" override --time "2026-12-08T09:41:00${offset:0:3}:${offset:3:2}" --operatorName '' \
+    --batteryState charged --batteryLevel 100 --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 ||
   xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 \
     --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
+
+  # Not filmed: answers iOS's one-time Live Activities question on the lock screen and clears the system's notice
+  # there (PreviewRecording.warmUp). A failed warm-up is reported and the take is recorded all the same.
+  if ! xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "id=$udid" \
+      -parallel-testing-enabled NO "-only-testing:TeleplyUITests/PreviewRecording/$warm" \
+      -collect-test-diagnostics never -resultBundlePath "$result-warmup.xcresult" | xcbeautify; then
+    echo "Warm-up failed for $lang; recording anyway" >&2
+  fi
 
   # Bash starts background commands with SIGINT ignored. Restore it before exec.
   python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("xcrun", sys.argv[1:])' \

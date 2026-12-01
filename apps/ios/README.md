@@ -1084,3 +1084,5 @@ Codemagic 构建记录（分钟数按构建开始到结束）：
 ```
 
 默认用 iPhone 17 Pro Max 模拟器，分别按简体中文（中国）和英文（美国）录一遍。从构建产物下载 `apps/ios/build/video.zip`，解压后在 `video/` 里取 `preview-zh` 和 `preview-en` 两条原片。选了多个运行时或机型时，每种组合放在单独的子目录。测试失败也会保留已录部分，分镜截图在对应语言的 `.xcresult.zip` 里。
+
+每条开录前先跑一次不录像的预热（`testWarmUpChinese` / `testWarmUpEnglish`）：系统第一次在锁屏卡片上问「允许遥应的实时活动？」，预热点「允许」；新模拟器锁屏上的 Apple Intelligence 通知也在这时清掉。状态栏固定成 2026-12-08 09:41，不显示运营商；只写 9:41 的话，锁屏日期会是 2000 年 1 月 1 日。
