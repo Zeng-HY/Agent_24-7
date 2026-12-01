@@ -1,6 +1,26 @@
 import SwiftUI
+import UIKit
+import CryptoKit
 import TeleplyModel
 import TeleplyState
+
+enum DeviceSelectionHistory {
+    private static func key(_ model: AppModel) -> String? {
+        guard !model.fixture, !LaunchOptions.skipsGuidance, let account = model.account else { return nil }
+        let owner = account.email.isEmpty ? model.scope : account.email
+        let identity = model.origin.header + "/" + owner
+        return "guide.selected." + Data(SHA256.hash(data: Data(identity.utf8))).base64EncodedString()
+    }
+
+    static func contains(_ model: AppModel) -> Bool {
+        guard let key = key(model) else { return false }
+        return UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func record(_ model: AppModel) {
+        if let key = key(model) { UserDefaults.standard.set(true, forKey: key) }
+    }
+}
 
 /// 我的电脑 (spec 4.8; web #signed; Android DevicesPage): the mark and name on the left, then the computers, each
 /// with 在线 or 离线, 连接 and ⋯ (重命名, 移除). The heading's ⋯ has 刷新, 设置 and 退出登录. Read again every 15 s
@@ -11,6 +31,9 @@ struct DevicesView: View {
     @State private var renaming: Computer?
     @State private var removing: Computer?
     @State private var connecting: String?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var waiting = false
+    @State private var attempted = false
 
     var body: some View {
         ScrollView {
@@ -63,12 +86,8 @@ struct DevicesView: View {
                     }
                 }
                 .padding(.top, 20)
-                if devices.isEmpty && !model.busy {
-                    Text("暂无电脑")
-                        .scaledFont(15, relativeTo: .callout)
-                        .foregroundStyle(AccountPalette.muted)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 28)
+                if !model.fixture && (waiting || devices.isEmpty) && model.account != nil {
+                    BindingChecklist(complete: Onboarding.bound(devices))
                 }
                 AccountMessage(text: model.error ?? model.forms.said, error: model.error != nil)
             }
@@ -79,6 +98,20 @@ struct DevicesView: View {
             .frame(maxWidth: .infinity)
         }
         .background(AccountPalette.page.ignoresSafeArea())
+        .onChange(of: devices, initial: true) {
+            if devices.isEmpty && model.account != nil { waiting = true }
+            // Once multiple computers have been listed, a remaining one cannot be a first binding.
+            if devices.count > 1 { DeviceSelectionHistory.record(model) }
+        }
+        .task(id: AutoEntry(devices: devices, available: canAutoEnter)) {
+            guard !attempted, canAutoEnter,
+                  let first = Onboarding.firstComputer(devices, selectedBefore: DeviceSelectionHistory.contains(model))
+            else { return }
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled, canAutoEnter, devices == [first] else { return }
+            attempted = true
+            connect(first)
+        }
         .refreshable {
             model.showComputers()
             await model.settle()
@@ -95,6 +128,11 @@ struct DevicesView: View {
         }
     }
 
+    private var canAutoEnter: Bool {
+        scenePhase == .active && model.screen == .devices && model.device == nil && !model.busy &&
+            !model.fixture && !LaunchOptions.skipsGuidance && !chrome.settings && renaming == nil && removing == nil
+    }
+
     private var devices: [Computer] { model.account?.devices ?? [] }
 
     private var removingShown: Binding<Bool> {
@@ -102,8 +140,34 @@ struct DevicesView: View {
     }
 
     private func connect(_ device: Computer) {
+        DeviceSelectionHistory.record(model)
         connecting = device.id
         model.select(device)
+    }
+}
+
+private struct AutoEntry: Equatable {
+    let devices: [Computer]
+    let available: Bool
+}
+
+private struct BindingChecklist: View {
+    static let website = URL(string: "https://pocketagentdesk.com")!
+    let complete: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("在电脑上装遥应", systemImage: "1.circle")
+            Text(verbatim: Self.website.host() ?? "").font(.title2.bold())
+            HStack(spacing: 24) {
+                Button("复制") { UIPasteboard.general.url = Self.website }
+                ShareLink(item: Self.website) { Label("分享", systemImage: "square.and.arrow.up") }
+            }
+            Label("在电脑端用同一个账号登录，点「绑定这台电脑」", systemImage: "2.circle")
+            Label("等电脑出现", systemImage: complete ? "checkmark.circle.fill" : "3.circle")
+        }
+        .padding().frame(maxWidth: .infinity, alignment: .leading)
+        .background(AccountPalette.soft, in: RoundedRectangle(cornerRadius: 22))
     }
 }
 

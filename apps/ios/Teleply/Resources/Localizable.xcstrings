@@ -1436,7 +1436,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Create Account"
+            "value": "Create account"
           }
         }
       }
@@ -10745,6 +10745,306 @@
           "stringUnit": {
             "state": "translated",
             "value": "Transcribing with Pro…"
+          }
+        }
+      }
+    },
+    "也打开灵动岛吗？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Dynamic Island too?"
+          }
+        }
+      }
+    },
+    "以后再说": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maybe later"
+          }
+        }
+      }
+    },
+    "先看看示例": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try the demo"
+          }
+        }
+      }
+    },
+    "助手等你批准、做完的时候，用通知叫你。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get notified when an agent needs approval or finishes a task."
+          }
+        }
+      }
+    },
+    "助手要你批准、做完的时候，锁屏上就能看到，点一下就回。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See approvals and finished tasks on your Lock Screen. Tap to reply."
+          }
+        }
+      }
+    },
+    "去登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to sign in"
+          }
+        }
+      }
+    },
+    "只连你自己的电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only your own computer"
+          }
+        }
+      }
+    },
+    "在卡片上选一下，助手就会收到你的决定。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an option to send your decision to the agent."
+          }
+        }
+      }
+    },
+    "在电脑上装遥应": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Teleply on your computer"
+          }
+        }
+      }
+    },
+    "在电脑上装遥应电脑端，用同一个账号登录，点「绑定这台电脑」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Teleply on your computer. Sign in with the same account and click “Bind this computer”."
+          }
+        }
+      }
+    },
+    "在电脑端用同一个账号登录，点「绑定这台电脑」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in on your computer with the same account and click “Bind this computer”."
+          }
+        }
+      }
+    },
+    "对话在你的手机和你的电脑之间转发，服务器不保存对话内容。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats pass between your phone and computer. The server doesn’t store their contents."
+          }
+        }
+      }
+    },
+    "小提示已重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tips reset"
+          }
+        }
+      }
+    },
+    "已批准": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved"
+          }
+        }
+      }
+    },
+    "我有账号，登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I have an account"
+          }
+        }
+      }
+    },
+    "打开灵动岛": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Dynamic Island"
+          }
+        }
+      }
+    },
+    "打开通知": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on notifications"
+          }
+        }
+      }
+    },
+    "按住麦克风说话，松手后可以改文字。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold the mic to talk, then release to edit."
+          }
+        }
+      }
+    },
+    "新手指引": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting started"
+          }
+        }
+      }
+    },
+    "点加号就能加图片。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the plus button to add a picture."
+          }
+        }
+      }
+    },
+    "电脑上的 AI 编程助手，装进口袋": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your coding agents, in your pocket"
+          }
+        }
+      }
+    },
+    "等电脑出现": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for your computer to appear"
+          }
+        }
+      }
+    },
+    "要和电脑一起用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use it with your computer"
+          }
+        }
+      }
+    },
+    "要在锁屏上看到助手的提醒吗？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See agent alerts on your Lock Screen?"
+          }
+        }
+      }
+    },
+    "读秒表示助手这一轮已经运行了多久。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The timer shows how long this turn has been running."
+          }
+        }
+      }
+    },
+    "跳过": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip"
+          }
+        }
+      }
+    },
+    "这是示例，装好电脑端就能连你自己的电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is a demo. Install Teleply on your computer to connect to it."
+          }
+        }
+      }
+    },
+    "重看三页介绍": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watch the introduction again"
+          }
+        }
+      }
+    },
+    "重置小提示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset tips"
+          }
+        }
+      }
+    },
+    "完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
           }
         }
       }

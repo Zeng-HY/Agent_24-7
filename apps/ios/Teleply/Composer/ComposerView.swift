@@ -386,6 +386,7 @@ struct ComposerCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 MicButton(model: model, voice: voice, cursor: cursor)
+                    .guideTip(.microphone)
                 if !voice.active {
                     sendButton(tapQueues: key.tapQueues && !newPage, steers: key.steers && !newPage,
                                queues: key.queues && !newPage, enabled: canSend && !newPage)
@@ -429,11 +430,11 @@ struct ComposerCard: View {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
                     row
-                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready) }
+                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready).guideTip(.picture) }
                 }
             } else {
                 HStack(spacing: 4) {
-                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready) }
+                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready).guideTip(.picture) }
                     row
                 }
             }

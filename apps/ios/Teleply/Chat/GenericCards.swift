@@ -29,6 +29,7 @@ struct GenericQuestionCard: View {
             detail
             if approval {
                 approvalChoices(questions.first ?? [:], answers: answers, identity: identity, blocked: blocked, busy: busy)
+                    .guideTip(.approval)
             } else {
                 ForEach(Array(questions.enumerated()), id: \.offset) { _, question in
                     GenericQuestion(question: question, answers: answers, enabled: !busy && blocked.isEmpty,

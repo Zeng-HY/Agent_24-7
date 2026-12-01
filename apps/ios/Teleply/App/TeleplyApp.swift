@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 import UIKit
 import TeleplyIsland
 import TeleplyModel
@@ -11,6 +12,7 @@ struct TeleplyApp: App {
     @State private var model: AppModel
 
     init() {
+        if !LaunchOptions.skipsGuidance { try? Tips.configure([.displayFrequency(.immediate)]) }
         Labels.language = Locale.current.language.languageCode?.identifier == "en" ? "en" : "zh-Hans"
         Hints.language = Labels.language
         IslandWords.language = Labels.language

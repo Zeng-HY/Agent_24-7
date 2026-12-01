@@ -33,6 +33,13 @@ final class SystemIsland: IslandPlatform {
         #endif
     }
 
+    /// During onboarding the phone asks separately about the island.
+    static func holdUntilGuideChoice() {
+        if UserDefaults.standard.object(forKey: wantedKey) == nil {
+            UserDefaults.standard.set(false, forKey: wantedKey)
+        }
+    }
+
     func wanted() -> Bool {
         // 0.6.0: islands follow 遥应通知 until the user touches this switch (then the choice is kept).
         if let stored = UserDefaults.standard.object(forKey: Self.wantedKey) as? Bool { return stored }

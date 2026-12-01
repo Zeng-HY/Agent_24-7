@@ -18,6 +18,10 @@ struct RootView: View {
     /// a wide window with a conversation open applies it (ListColumnLayout).
     @AppStorage("TeleplyListCollapsed") private var listCollapsed = false
 
+    @State private var presentingIntro = false
+    @AppStorage("guide.intro") private var introSeen = false
+    @AppStorage("guide.signedIn") private var signedInBefore = false
+
     private var forceNarrow: Bool {
         #if DEBUG
         // A debug build's switch stays behind: a TestFlight or App Store build must never open as a narrow column.
@@ -67,11 +71,35 @@ struct RootView: View {
         ZStack {
             switch page {
             case .launch: LaunchView()
-            case .login: LoginView(model: model)
+            case .login:
+                if presentingIntro || Onboarding.introduction(seen: introSeen, signedInBefore: signedInBefore || !model.scope.isEmpty,
+                                           preview: LaunchOptions.skipsGuidance || model.fixture) {
+                    if model.busy { LaunchView() }
+                    else {
+                        Introduction(model: model) { presentingIntro = false }
+                            .onAppear { presentingIntro = true; introSeen = true }
+                    }
+                } else { LoginView(model: model) }
             case .devices: DevicesView(model: model)
             case .workspace: WorkspaceView(model: model, wide: wide, windowWidth: windowWidth, windowControlsInset: windowControlsInset,
                                            listCollapsed: $listCollapsed)
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.fixture && !LaunchOptions.skipsGuidance {
+                HStack {
+                    Text("这是示例，装好电脑端就能连你自己的电脑").font(.footnote)
+                    Spacer()
+                    Button("去登录") { model.leaveDemoForLogin() }
+                }
+                .padding().background(.thinMaterial)
+            }
+        }
+        .onChange(of: model.device?.id, initial: true) {
+            if model.device != nil { DeviceSelectionHistory.record(model) }
+        }
+        .onChange(of: model.account != nil, initial: true) {
+            if model.account != nil && !model.fixture { signedInBefore = true }
         }
         .animation(.easeOut(duration: 0.2), value: page)
         .overlay(alignment: .top) { SpeedToast() }
@@ -143,6 +171,7 @@ private struct WorkspaceView: View {
         Group {
             if wide { columns } else { single }
         }
+        .modifier(NotificationGuide(model: model))
         .sheet(isPresented: newShown) { NewChatSheet(model: model) }
         .sheet(item: jobSheet) { route in NewJobSheet(model: model, request: route.id) }
     }

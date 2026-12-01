@@ -15,6 +15,10 @@ enum LaunchOptions {
         #endif
     }
 
+    static var skipsGuidance: Bool {
+        usesDemo || unreachable || siteShots || storeShots || agentsDemo || filesDemo || forceNarrow || flag("-TeleplyAppearance")
+    }
+
     /// -TeleplyDemo: open on the local demo's 登录 instead of the service.
     static var usesDemo: Bool { flag("-TeleplyDemo") }
 

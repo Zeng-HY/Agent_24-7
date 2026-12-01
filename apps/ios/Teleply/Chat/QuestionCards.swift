@@ -58,10 +58,10 @@ struct InlineCardView: View {
     var body: some View {
         switch card {
         case .codex(let question): CodexQuestionCard(model: model, card: question)
-        case .codexApproval(let approval): CodexApprovalCard(model: model, card: approval)
+        case .codexApproval(let approval): CodexApprovalCard(model: model, card: approval).guideTip(.approval)
         case .claudePrompt(let prompt): ClaudePromptCard(model: model, prompt: prompt)
         case .claudeActions(let actions): ClaudeActionsCard(model: model, actions: actions)
-        case .deepseekApproval(let event): DeepSeekApprovalCard(model: model, event: event)
+        case .deepseekApproval(let event): DeepSeekApprovalCard(model: model, event: event).guideTip(.approval)
         case .deepseekQuestion(let question): DeepSeekQuestionCard(model: model, card: question)
         case .generic(let card): GenericQuestionCard(model: model, card: card)
         }

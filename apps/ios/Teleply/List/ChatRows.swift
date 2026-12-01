@@ -103,7 +103,7 @@ struct ChatRow: View {
     /// 0.6.4: a running row ticks by itself, from the computer's turn start: "运行中 · 3 分 12 秒".
     @ViewBuilder private var stateView: some View {
         if chat.status == "running" && chat.turnStarted > 0 {
-            RunningStatus(started: Int(chat.turnStarted))
+            RunningStatus(started: Int(chat.turnStarted)).guideTip(.timer)
         } else {
             Text(Labels.status(chat.status))
                 .noteFont(chat.status == "running" || chat.status == "waiting" ? .semibold : .regular)

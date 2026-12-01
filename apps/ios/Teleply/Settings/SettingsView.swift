@@ -64,6 +64,9 @@ struct SettingsView: View {
                     }
                     .listRowBackground(Palette.controlFill)
                 }
+                if !LaunchOptions.skipsGuidance {
+                    NavigationLink("新手指引") { GuideSettings(model: model) }
+                }
                 Section("关于遥应") {
                     LabeledContent("遥应", value: AppVersion.short)
                     // Inside the app, not in Safari (App Review).

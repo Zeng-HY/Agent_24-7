@@ -501,7 +501,7 @@ public final class AppModel {
         start()
     }
 
-    func begin(_ g: Int) async throws {
+    func begin(_ g: Int, resumeSession: Bool = true) async throws {
         await moveToDomain()
         let place = await services.store.place()
         guard current(g) else { return }
@@ -516,7 +516,7 @@ public final class AppModel {
         useClient(RelayClient(origin: origin, transport: services.transport, vault: services.vault))
         // Another address starts from "not known yet": what the old one said no longer counts (design 11-29 §2.4).
         forgetSignup()
-        try await restore(g)
+        try await restore(g, resumeSession: resumeSession)
     }
 
     /// Teleply's own service moved from its IP to its domain (docs/handoff-domain.md), and the relay answers on both
@@ -547,7 +547,7 @@ public final class AppModel {
     /// Where the app stands at launch (web account page): not signed in → 登录; signed in → the computer used last
     /// when it is online, the only computer when there is one, otherwise 我的电脑. A service out of reach stays on
     /// 登录 with why.
-    func restore(_ g: Int) async throws {
+    func restore(_ g: Int, resumeSession: Bool = true) async throws {
         let config: AccountConfig
         do {
             config = try await client.accountConfig()
@@ -564,6 +564,7 @@ public final class AppModel {
         serverVersion = config.version
         noteSignup(config)
         screen = .login
+        guard resumeSession else { pendingRestore = nil; return }
         let place = pendingRestore
         if let saved = place?.device, !saved.isEmpty { device = Computer(id: saved, label: "待核对电脑", connectable: false) }
         if let saved = place?.chat, !saved.isEmpty { chat = Chat(id: saved, title: place?.title ?? "") }
@@ -892,6 +893,11 @@ public final class AppModel {
         useClient(RelayClient(origin: services.defaultOrigin, transport: services.demo(), vault: MemoryCookieVault()))
         screen = .login
         live()
+    }
+
+    public func leaveDemoForLogin() {
+        guard fixture else { return }
+        operation { [weak self] g in try await self?.begin(g, resumeSession: false) }
     }
 
     /// The system back (or the page's own 返回).
