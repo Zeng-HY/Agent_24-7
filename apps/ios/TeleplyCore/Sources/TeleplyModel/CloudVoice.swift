@@ -176,3 +176,72 @@ public struct VoiceSegmenter: Sendable {
         return tail
     }
 }
+
+public struct PauseWatch: Sendable {
+    public enum Event: Equatable, Sendable { case quiet, speaking }
+
+    private static let window = voiceRate / 10
+    private var pending: [Int16] = []
+    private var floor: Float = 0.1
+    private var spoken = 0
+    private var quiet = 0
+    private var paused = false
+
+    public init() {}
+
+    public mutating func feed(_ samples: [Int16]) -> [Event] {
+        pending.append(contentsOf: samples)
+        var events: [Event] = []
+        var offset = 0
+        while offset + Self.window <= pending.count {
+            let end = offset + Self.window
+            let level = voiceLevel(Array(pending[offset..<end]))
+            offset = end
+            floor = level < floor ? level : floor + (level - floor) * 0.01
+            quiet = level <= floor + 0.08 ? quiet + 1 : 0
+            if level >= max(floor + 0.15, 0.12) {
+                spoken += 1
+                if paused {
+                    events.append(.speaking)
+                    paused = false
+                }
+            } else if spoken >= 3 && quiet >= 8 {
+                events.append(.quiet)
+                paused = true
+                spoken = 0
+            }
+        }
+        pending.removeFirst(offset)
+        return events
+    }
+}
+
+public func recognitionRestartDelay(heardWords: Bool, emptyInARow: Int, tasks: Int) -> Duration? {
+    guard tasks < 30 else { return nil }
+    if heardWords { return .zero }
+    return emptyInARow < 3 ? .seconds(1) : nil
+}
+
+public struct PhoneRecognitionStats: Sendable {
+    public var tasks = 0
+    public var ends = 0
+    public var lastError = 0
+    public var onDevice = false
+    public var parts = 0
+    public var characters = 0
+    public var pauses = 0
+    public var channels = 0
+
+    public init() {}
+
+    public func endStats(segmenter: VoiceSegmenter, sent: Int, connectMS: Int, passMS: Int,
+                         tries: Int, gainDB: Double) -> JSONValue {
+        var fields = segmenter.endStats(sent: sent).object
+        let integers = ["connect_ms": connectMS, "pass_ms": passMS, "tries": tries,
+                        "ph_tasks": tasks, "ph_ends": ends, "ph_err": lastError, "ph_dev": onDevice ? 1 : 0,
+                        "ph_parts": parts, "ph_chars": characters, "ph_quiet": pauses, "in_ch": channels]
+        for (key, value) in integers { fields[key] = .number(Double(value)) }
+        fields["gain_db"] = .number((gainDB * 10).rounded() / 10)
+        return .object(fields)
+    }
+}

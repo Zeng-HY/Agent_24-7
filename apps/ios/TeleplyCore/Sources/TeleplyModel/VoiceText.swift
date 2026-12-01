@@ -110,10 +110,9 @@ public func joinStretches(_ parts: [String]) -> String {
 /// developer forums threads 731761, 762952, 765609; reported from iOS 17 to 26). Taking each answer as the whole text
 /// lost everything said before a pause (11-24, on an iPad). Here an answer replaces only the stretch it belongs to.
 ///
-/// New words begin a new stretch when they no longer hold most of the current one and either the recogniser closed
-/// that one (an answer with metadata, or one with no words), or they start after it ended (segment times), or they
-/// are at most half as many (a log on the forum: 105 segments, then 1). An answer that holds earlier stretches again (all
-/// of it once more at the end, or a revision first taken for new words) takes them back, so nothing is written twice.
+/// Microphone pauses followed by speech complement the recogniser's closing marks, segment times and short
+/// restarts. Metadata and timestamps are unreliable before the final result (Apple Developer Forums 785389).
+/// A task restart always begins a separate stretch. Only the same task can reclaim earlier words in a revision.
 public struct HeardStretches: Equatable, Sendable {
     /// The stretches the recogniser has let go of.
     public private(set) var earlier: [String] = []
@@ -125,6 +124,23 @@ public struct HeardStretches: Equatable, Sendable {
     private var closed = false
     /// The current stretch had an answer without the closing mark (a mark on every answer would mean nothing).
     private var plain = false
+
+    private var pauseLength: Int?
+    private var resumed = false
+    private var newTask = false
+    private var protectedCount = 0
+
+    public var count: Int { earlier.count + (current.isEmpty ? 0 : 1) }
+
+    public mutating func quiet() {
+        guard !current.isEmpty else { return }
+        pauseLength = comparable(current).count
+        resumed = false
+    }
+
+    public mutating func speaking() { resumed = pauseLength != nil }
+
+    public mutating func taskEnded() { newTask = true }
 
     public init() {}
 
@@ -143,12 +159,31 @@ public struct HeardStretches: Equatable, Sendable {
             if !current.isEmpty { closed = true }
             return
         }
-        let unchanged = next == comparable(current)
-        if let back = stride(from: earlier.count, through: 1, by: -1).first(where: { holdsAgain(earlier.suffix($0), by: next) }) {
-            earlier.removeLast(back)  // the same words heard again: they belong to this answer now
-        } else if !current.isEmpty && startsAfresh(next, start: start) {
-            earlier.append(current)
+        let now = comparable(current)
+        let unchanged = next == now && !newTask
+        if newTask {
+            if !current.isEmpty { earlier.append(current) }
+            protectedCount = earlier.count
+            newTask = false
             plain = false
+            resumed = false
+            pauseLength = nil
+        } else {
+            let carriesCurrent = heldAgain(now, by: next)
+            if let back = stride(from: earlier.count - protectedCount, through: 1, by: -1).first(where: {
+                holdsAgain(earlier.suffix($0), by: next, minimumCurrent: now.count / 2)
+            }) {
+                earlier.removeLast(back)
+            } else if !current.isEmpty && !carriesCurrent && startsAfresh(next, currentLength: now.count, start: start) {
+                earlier.append(current)
+                plain = false
+                resumed = false
+                pauseLength = nil
+            }
+            if carriesCurrent, resumed, let length = pauseLength, next.count > length {
+                resumed = false
+                pauseLength = nil
+            }
         }
         current = words
         currentEnd = end
@@ -157,10 +192,8 @@ public struct HeardStretches: Equatable, Sendable {
         if !closes { plain = true }
     }
 
-    private func startsAfresh(_ next: [Character], start: Double) -> Bool {
-        let now = comparable(current)
-        if heldAgain(now, by: next) { return false }
-        return closed || (start > 0 && currentEnd > 0 && start > currentEnd) || next.count * 2 <= now.count
+    private func startsAfresh(_ next: [Character], currentLength: Int, start: Double) -> Bool {
+        resumed || closed || (start > 0 && currentEnd > 0 && start > currentEnd) || next.count * 2 <= currentLength
     }
 }
 
@@ -179,7 +212,7 @@ private func heldAgain(_ earlier: [Character], by next: [Character]) -> Bool {
 
 /// Whether [next] holds the [stretches] again, one after another from its start, each of them mostly (heldAgain).
 /// Fewer than two characters in all are never taken for words heard again.
-private func holdsAgain(_ stretches: ArraySlice<String>, by next: [Character]) -> Bool {
+private func holdsAgain(_ stretches: ArraySlice<String>, by next: [Character], minimumCurrent: Int) -> Bool {
     var at = 0
     for stretch in stretches {
         let words = comparable(stretch)
@@ -187,7 +220,7 @@ private func holdsAgain(_ stretches: ArraySlice<String>, by next: [Character]) -
         guard from < next.count, heldAgain(words, by: Array(next[from...])) else { return false }
         at += words.count
     }
-    return at >= 2
+    return at >= 2 && next.count >= at + minimumCurrent
 }
 
 /// How many characters [a] and [b] have in common in the same order (the longest common subsequence).

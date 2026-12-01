@@ -19,7 +19,7 @@ enum VoiceSettings {
 nonisolated final class VoiceCapture: @unchecked Sendable {
     private let engine = AVAudioEngine()
 
-    func start(samples: @escaping @Sendable ([Int16]) -> Void, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)? = nil) throws {
+    func start(samples: @escaping @Sendable ([Int16]) -> Void, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)? = nil) throws -> Int {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
         try session.setActive(true)
@@ -47,6 +47,7 @@ nonisolated final class VoiceCapture: @unchecked Sendable {
         }
         engine.prepare()
         try engine.start()
+        return Int(format.channelCount)
     }
 
     /// The encoder asks for PCM packets synchronously. All its buffers stay on this worker.
@@ -143,6 +144,24 @@ nonisolated final class VoiceCapture: @unchecked Sendable {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+/// Serializes tap appends with replacement or detachment of the active Speech request.
+nonisolated private final class PhoneFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+
+    func replace(with next: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.lock()
+        defer { lock.unlock() }
+        request = next
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        request?.append(buffer)
     }
 }
 
@@ -252,6 +271,12 @@ final class VoiceInput {
         /// That request's answer: its reply, or no reply with [off] (404, its voice is off). nil: not answered.
         var transcriptAnswer: (reply: JSONValue?, off: Bool)?
         var request: SFSpeechAudioBufferRecognitionRequest?
+        let phoneFeed = PhoneFeed()
+        var recognizer: SFSpeechRecognizer?
+        var phoneStats = PhoneRecognitionStats()
+        var pauseWatch = PauseWatch()
+        var taskHeardWords = false
+        var emptyInARow = 0
         var recognition: SFSpeechRecognitionTask?
         /// What the phone's recogniser heard, every stretch of it: after a pause it starts afresh.
         var stretches = HeardStretches()
@@ -371,7 +396,7 @@ final class VoiceInput {
 
     private func startCapture(_ s: Session, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
         do {
-            try s.capture.start(samples: { [weak self] samples in
+            s.phoneStats.channels = try s.capture.start(samples: { [weak self] samples in
                 Task { @MainActor in self?.feed(s, samples) }
             }, buffers: buffers)
             s.capturing = true
@@ -383,6 +408,17 @@ final class VoiceInput {
 
     private func feed(_ s: Session, _ samples: [Int16]) {
         guard session === s, !s.stopping else { return }
+        if s.request != nil {
+            for event in s.pauseWatch.feed(samples) {
+                switch event {
+                case .quiet:
+                    s.stretches.quiet()
+                    s.phoneStats.pauses += 1
+                case .speaking:
+                    s.stretches.speaking()
+                }
+            }
+        }
         s.all += samples
         if s.route == .cloud, s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
             let cuts = s.segmenter.feed(samples)
@@ -543,6 +579,7 @@ final class VoiceInput {
         s.capturing = false
         s.sender?.cancel()
         s.transcript?.cancel()
+        s.phoneFeed.replace(with: nil)
         s.recognition?.cancel()
         if s.route != .computer { busy = false }
         end()
@@ -710,12 +747,9 @@ final class VoiceInput {
                         seq += 1
                     }
                     if s.settled {
-                        var stats = s.segmenter.endStats(sent: seq).object
-                        stats["connect_ms"] = .number(Double(s.connectMS))
-                        stats["pass_ms"] = .number(Double(s.passMS))
-                        stats["tries"] = .number(Double(s.tries))
-                        stats["gain_db"] = .number(s.maxGainDB)
-                        let end: JSONValue = ["type": "end", "stats": .object(stats)]
+                        let stats = s.phoneStats.endStats(segmenter: s.segmenter, sent: seq, connectMS: s.connectMS,
+                                                         passMS: s.passMS, tries: s.tries, gainDB: s.maxGainDB)
+                        let end: JSONValue = ["type": "end", "stats": stats]
                         try await socket.send(.string(String(decoding: try end.encoded(), as: UTF8.self)))
                         guard s.connectionID == id else { return }
                         s.deadline = Task {
@@ -1083,28 +1117,12 @@ final class VoiceInput {
     private func startPhone(_ s: Session, notice: Bool) {
         if SFSpeechRecognizer.authorizationStatus() == .authorized,
            let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable {
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.contextualStrings = s.model.voiceDictionary?.contextualStrings(title: s.title, folder: s.folder) ?? []
-            request.shouldReportPartialResults = true
-            if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
-            s.request = request
-            // The recogniser answers on a queue of its own: only plain values cross to the main actor. With the words go
-            // whether the answer closes a stretch (it carries metadata) and when its words start and end, so that a
-            // fresh start after a pause is told from a revision (HeardStretches).
-            s.recognition = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
-                let text = result?.bestTranscription.formattedString
-                let closes = result?.speechRecognitionMetadata != nil
-                let segments = result?.bestTranscription.segments ?? []
-                let startsAt = segments.first?.timestamp ?? 0
-                let endsAt = segments.last.map { $0.timestamp + $0.duration } ?? 0
-                let done = result?.isFinal == true || error != nil
-                Task { @MainActor in self?.heardOnPhone(s, text: text, closes: closes, start: startsAt, end: endsAt, done: done) }
-            }
+            s.recognizer = recognizer
+            startRecognition(s, recognizer: recognizer)
             if notice {
                 show(L(recognizer.supportsOnDeviceRecognition ? "这台电脑没开语音，用 iPhone 自带的识别" : "这台电脑没开语音，用 iPhone 自带的识别（可能联网）"))
             }
-            // The request takes audio from any thread (Speech framework).
-            nonisolated(unsafe) let feed = request
+            let feed = s.phoneFeed
             startCapture(s) { buffer in feed.append(buffer) }
             return
         }
@@ -1117,17 +1135,76 @@ final class VoiceInput {
         startCapture(s, buffers: nil)
     }
 
+    private func startRecognition(_ s: Session, recognizer: SFSpeechRecognizer) {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.contextualStrings = s.model.voiceDictionary?.contextualStrings(title: s.title, folder: s.folder) ?? []
+        request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        s.phoneStats.tasks += 1
+        let generation = s.phoneStats.tasks
+        s.phoneStats.onDevice = request.requiresOnDeviceRecognition
+        s.taskHeardWords = false
+        s.request = request
+        s.phoneFeed.replace(with: request)
+        // The recogniser answers on a queue of its own: only plain values cross to the main actor. With the words go
+        // whether the answer closes a stretch (it carries metadata) and when its words start and end, so that a
+        // fresh start after a pause is told from a revision (HeardStretches).
+        s.recognition = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
+            let text = result?.bestTranscription.formattedString
+            let closes = result?.speechRecognitionMetadata != nil
+            let segments = result?.bestTranscription.segments ?? []
+            let startsAt = segments.first?.timestamp ?? 0
+            let endsAt = segments.last.map { $0.timestamp + $0.duration } ?? 0
+            let done = result?.isFinal == true || error != nil
+            let errorCode = (error as NSError?)?.code ?? 0
+            Task { @MainActor in
+                self?.heardOnPhone(s, generation: generation, text: text, closes: closes,
+                                   start: startsAt, end: endsAt, done: done, errorCode: errorCode)
+            }
+        }
+    }
+
     /// Each answer replaces only its own stretch; the stretches before a pause stay, shown as settled words.
-    private func heardOnPhone(_ s: Session, text: String?, closes: Bool, start: Double, end: Double, done: Bool) {
-        guard session === s else { return }
+    private func heardOnPhone(_ s: Session, generation: Int, text: String?, closes: Bool,
+                              start: Double, end: Double, done: Bool, errorCode: Int) {
+        guard session === s, generation == s.phoneStats.tasks, s.request != nil else { return }
+        if errorCode != 0 { s.phoneStats.lastError = errorCode }
         if let text {
+            if text.contains(where: { $0.isLetter || $0.isNumber }) { s.taskHeardWords = true }
             s.stretches.take(text, closes: closes, start: start, end: end)
             if mode != .finishing {
                 heard = s.stretches.settled
                 partial = String(s.stretches.text.dropFirst(heard.count))
             }
         }
-        if done && mode == .finishing { settlePhone(s) }
+        guard done else { return }
+        if mode == .finishing {
+            settlePhone(s)
+            return
+        }
+        guard recordingOnPhone(s) else { return }
+        s.phoneFeed.replace(with: nil)
+        s.request = nil
+        s.recognition = nil
+        s.stretches.taskEnded()
+        s.phoneStats.ends += 1
+        s.emptyInARow = s.taskHeardWords ? 0 : s.emptyInARow + 1
+        guard let delay = recognitionRestartDelay(heardWords: s.taskHeardWords, emptyInARow: s.emptyInARow,
+                                                  tasks: generation) else { return }
+        if delay == .zero {
+            if let recognizer = s.recognizer, recognizer.isAvailable { startRecognition(s, recognizer: recognizer) }
+        } else {
+            Task { [weak self] in
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, self.recordingOnPhone(s), generation == s.phoneStats.tasks,
+                      let recognizer = s.recognizer, recognizer.isAvailable else { return }
+                self.startRecognition(s, recognizer: recognizer)
+            }
+        }
+    }
+
+    private func recordingOnPhone(_ s: Session) -> Bool {
+        session === s && mode != .finishing && s.capturing && !s.stopping && !s.dropped
     }
 
     private func finishPhone(_ s: Session) {
@@ -1136,6 +1213,7 @@ final class VoiceInput {
             settlePhone(s)
             return
         }
+        s.phoneFeed.replace(with: nil)
         request.endAudio()
         // The recogniser says its last word shortly after the audio ends; it gets two seconds.
         Task { [weak self] in
@@ -1149,6 +1227,7 @@ final class VoiceInput {
         session = nil
         busy = false
         let text = s.stretches.text
+        s.phoneFeed.replace(with: nil)
         s.recognition?.cancel()
         end()
         if s.route == .cloud {
@@ -1160,6 +1239,8 @@ final class VoiceInput {
                 encode(s, start..<s.all.count)
             }
             s.placed = text.isEmpty ? nil : place(s, text, raw: text, tidied: false, cloud: false)
+            s.phoneStats.parts = s.stretches.count
+            s.phoneStats.characters = text.count
             s.settled = true
             s.wake?.yield(())
             applyCloud(s)
