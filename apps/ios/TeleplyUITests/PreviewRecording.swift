@@ -91,8 +91,10 @@ final class PreviewRecording: XCTestCase {
         for round in 1...3 {
             let app = openDemo(english: english)
             lock("Warm-up lock \(round)")
+            // The card can take until the demo's first alert (6 s after the lock) to show (build 6b0eb0b4's Chinese
+            // warm-up saw nothing in 15 s); the question rides on it.
             let question = springboard().buttons.matching(NSPredicate(format: "label IN %@", answers)).firstMatch
-            let asked = question.waitForExistence(timeout: 15)
+            let asked = question.waitForExistence(timeout: 25)
             if asked {
                 question.tap()
                 sleep(1)
@@ -125,19 +127,15 @@ final class PreviewRecording: XCTestCase {
             swipeUp()
             require(app.wait(for: .runningForeground, timeout: 30), "Card tap and unlock did not open the app")
         }
-        // The card opens the app on its list, which then slides to the conversation; the conversation's buttons are
-        // in the page before it is on screen (builds 6b0e9b89 and 6b0ea5f1 showed the card for half a second), so
-        // wait for the list to leave, then for the card, then let it be seen.
-        let search = app.textFields[english ? "Search conversation titles or folders" : "搜索对话标题或文件夹"]
-        let pushed = Date().addingTimeInterval(10)
-        while search.exists && search.isHittable && Date() < pushed { usleep(200_000) }
+        // The card opens the app on its list, which then slides to the conversation (about 2.5 s); the conversation's
+        // buttons are in the page before it is on screen (builds 6b0e9b89 and 6b0ea5f1 showed the card for half a
+        // second), and asking whether the list's search field is hittable once it has slid away fails the test
+        // (build 6b0eb0b4). So: a fixed wait for the slide, then the card, then let it be seen.
+        sleep(4)
         let allow = app.buttons.matching(NSPredicate(format: "label IN %@", english ? ["Allow Once"] : ["允许一次", "仅允许本次"])).firstMatch
         require(allow.waitForExistence(timeout: 30), "Approval button missing after opening card")
         let heading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", english ? "Codex Wants to Run" : "Codex 想运行")).firstMatch
         require(heading.waitForExistence(timeout: 10), "Approval card title missing")
-        let settle = Date().addingTimeInterval(10)
-        while !allow.isHittable && Date() < settle { usleep(200_000) }
-        sleep(1)
         snapshot("Approval card")
         sleep(3)
         allow.tap()
