@@ -224,6 +224,7 @@ internal fun RemovePendingDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 private fun AskBar(app: String, catalog: AgentCatalogSnapshot, cards: List<PendingCard>, saved: JSONObject, chat: ComposerState, vm: ReaderViewModel, onAsk: () -> Unit) {
     val p = LocalTeleply.current
     val first = cards.firstOrNull() ?: return
+    if (first.kind == "approval") GuideTip("approval", "看清助手要做的事，再点批准。")
     val layout = catalog.cardLayout(app)
     val codexSent = layout == "codex.v1" && saved.optJSONObject("pending_action")?.let { it.string("route") == "codex/answer" && it.string("status") == "done" } == true
     val (summary, go, action) = when {
@@ -478,6 +479,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     }
     val maxField = (LocalConfiguration.current.screenHeightDp * 0.3f).dp
     Column(Modifier.fillMaxWidth().then(surface).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp)) {
+        GuideTip("voice", "按住麦克风说话，松手后文字会放进输入框。")
         StatusLine(chat, ws, saved, note, vm, awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote)
         if (!voice.active) Attachments(saved, vm)
         // While recording, the card shows what is heard in place of the text box (web: the box becomes the recorder).
@@ -916,6 +918,7 @@ fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm
     val raw = runCatching { JSONObject(vm.composer.state.value.control.raw) }.getOrDefault(JSONObject())
     val live = catalog.capsAt(app, raw)
     if (caps.attachments) {
+        GuideTip("image", "点手机照片就能加图片。")
         MenuRow("拍照", pickers::camera, icon = TeleplyIcons.Camera, enabled = ready)
         MenuRow("手机照片", pickers::photo, icon = TeleplyIcons.Image, enabled = ready)
         MenuRow("手机文件", pickers::file, icon = TeleplyIcons.File, enabled = ready)

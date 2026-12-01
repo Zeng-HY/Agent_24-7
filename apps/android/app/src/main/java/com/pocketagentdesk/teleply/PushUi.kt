@@ -58,7 +58,6 @@ private fun FixturePushSettings(s: ReaderState, vm: ReaderViewModel) {
 @Composable
 private fun RealPushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeApplication) {
     val p = LocalTeleply.current
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val enabled by graph.push.channel.enabled.collectAsStateWithLifecycle()
     val status by PushRuntime.status.collectAsStateWithLifecycle()
@@ -72,23 +71,7 @@ private fun RealPushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeA
         status.enabled -> pushStatusText(status)
         else -> "正在连接中转…"
     }
-    fun start() {
-        if (busy) return
-        busy = true
-        failure = null
-        scope.launch {
-            try {
-                graph.push.enable(s.origin)
-                requestIgnoreBattery(context)
-            } catch (e: Exception) {
-                failure = pushFailureText(e)
-                runCatching { graph.push.channel.disable() }
-            } finally { busy = false }
-        }
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) start() else failure = "通知权限未开启，打开系统通知权限后再试。"
-    }
+    val enablePush = rememberEnablePush(s.origin, graph, { busy = it }, { failure = it })
     SectionLabel("遥应通知")
     CardSection {
         SwitchRow("遥应通知", enabled, enabled = !busy, detail = line) { want ->
@@ -98,9 +81,7 @@ private fun RealPushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeA
                 scope.launch { try { graph.push.disable() } catch (e: Exception) { failure = pushFailureText(e) } finally { busy = false } }
                 return@SwitchRow
             }
-            if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else start()
+            enablePush()
         }
         if (enabled) {
             CardDivider()
@@ -124,6 +105,73 @@ private fun RealPushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeA
     failure?.let { Text(it, style = MaterialTheme.typography.note, color = p.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     CodexAutomationSettings(s, vm)
     if (background) PushBackgroundSheet { background = false }
+}
+
+@Composable
+private fun rememberEnablePush(origin: String, graph: NativeApplication, setBusy: (Boolean) -> Unit, failed: (String?) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var background by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    fun start() {
+        setBusy(true)
+        failed(null)
+        scope.launch {
+            try {
+                graph.push.enable(origin)
+                background = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed(pushFailureText(e))
+                runCatching { graph.push.channel.disable() }
+            } finally { setBusy(false) }
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) start() else failed("通知权限未开启，可以稍后在设置里打开。")
+    }
+    val notificationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (PushChannels.allowed(context)) start() else failed("通知权限未开启，可以稍后在设置里打开。")
+    }
+    if (background) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { background = false },
+        text = { Text("电池优化可能让锁屏提醒晚到，可以允许遥应在后台运行。") },
+        confirmButton = { androidx.compose.material3.TextButton({ background = false; requestIgnoreBattery(context) }) { Text("去设置") } },
+        dismissButton = { androidx.compose.material3.TextButton({ background = false }) { Text("以后再说") } },
+    )
+    return {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else if (!PushChannels.allowed(context)) notificationSettings.launch(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        )
+        else start()
+    }
+}
+
+@Composable
+fun NoticeIntro(s: ReaderState, graph: NativeApplication) {
+    val context = LocalContext.current
+    val prefs = guidePrefs(context)
+    var show by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(needsNotice(prefs.getBoolean("notice", false), PushChannels.allowed(context), s.fixture))
+    }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val enable = rememberEnablePush(s.origin, graph, {}, { failure = it })
+    if (show) {
+        LaunchedEffect(Unit) { prefs.edit().putBoolean("notice", true).apply() }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { show = false },
+            title = { Text("要在锁屏上看到助手的提醒吗？") },
+            text = { Text("助手等你批准、做完的时候，用通知叫你。") },
+            confirmButton = { androidx.compose.material3.TextButton({ show = false; enable() }) { Text("打开通知") } },
+            dismissButton = { androidx.compose.material3.TextButton({ show = false }) { Text("以后再说") } },
+        )
+    }
+    failure?.let {
+        androidx.compose.material3.AlertDialog(onDismissRequest = { failure = null }, text = { Text(it) },
+            confirmButton = { androidx.compose.material3.TextButton({ failure = null }) { Text("知道了") } })
+    }
 }
 
 /** 「Codex 定时任务」 (design-2 §3.5): the computer's own setting, shown only when this version of it has `automations`. */

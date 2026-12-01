@@ -369,9 +369,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 persist(k,before.put("uploads",JSONArray(uploads+JSONObject().put("local",local).put("name",name).put("image",image).put("status","uploading"))),synthetic)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { input ->
-                        val limit=if(image) params.maxImageBytes else 100L*1024*1024
                         temp.outputStream().use { out -> val buffer=ByteArray(65536);var count=0L
-                            while(true) { currentCoroutineContext().ensureActive();val n=input.read(buffer);if(n<0) break;count+=n;require(count<=limit) { "文件超过上传上限" };out.write(buffer,0,n) }
+                            while(true) { currentCoroutineContext().ensureActive();val n=input.read(buffer);if(n<0) break;count+=n;checkUploadSize(count, image, params.maxImageBytes.toLong());out.write(buffer,0,n) }
                         }
                     } ?: error("无法读取所选文件，请重新选择")
                 }
