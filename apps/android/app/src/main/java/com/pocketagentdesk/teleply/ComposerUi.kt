@@ -386,7 +386,7 @@ internal fun killCommandConfirmText(assistant:String) = "$assistant 正在跑的
 @Composable
 private fun SteerWaitBar(s:ReaderState,chat:ComposerState,raw:JSONObject,vm:ReaderViewModel) {
     val p=LocalTeleply.current
-    val record=waitingSteer(chat.submissions) ?: return
+    val record=waitingSteer(chat.submissions,chat.control.running) ?: return
     val assistant=s.catalog.name(s.app)
     val since=chat.steerSince[record.request] ?: record.created
     var now by remember(record.request) { mutableLongStateOf(System.currentTimeMillis()) }

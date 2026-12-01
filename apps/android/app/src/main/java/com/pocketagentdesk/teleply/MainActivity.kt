@@ -76,7 +76,9 @@ class MainActivity : ComponentActivity() {
             val vm:ReaderViewModel=viewModel(factory=object:ViewModelProvider.Factory {
                 // 10-31: off the old default service (its IP) once, before the saved one is read (moveService); a deleted
                 // account takes its background check with it.
-                @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = (ReaderViewModel(store,prepare={ withContext(Dispatchers.IO) { moveService(store,vault) { from,to -> graph.watch.moved(from,to);graph.push.moved(from,to) } } },accountDeleted={ graph.watch.disable() }) { origin -> RelayApi(origin,vault) }).also { it.pushSignedOut={ graph.push.signedOut() } } as T
+                @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = (ReaderViewModel(store,prepare={ withContext(Dispatchers.IO) { moveService(store,vault) { from,to -> graph.watch.moved(from,to);graph.push.moved(from,to) }
+                    clearOldSends(SettingsStore(graph),graph.database.positions())
+                } },accountDeleted={ graph.watch.disable() }) { origin -> RelayApi(origin,vault) }).also { it.pushSignedOut={ graph.push.signedOut() } } as T
             })
             val state by vm.state.collectAsStateWithLifecycle()
             // The app keeps answer thumbs and originals under its cache (§7); clearing on sign-out uses the same place.

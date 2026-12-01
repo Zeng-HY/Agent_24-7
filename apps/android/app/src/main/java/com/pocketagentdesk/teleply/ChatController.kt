@@ -14,8 +14,8 @@ data class SendTiming(val requestId:String, val roundtripMs:Long, val serverMs:L
 internal fun isSteerSend(record:Submission):Boolean = record.action=="send" &&
     runCatching { JSONObject(record.body).string("intent") }.getOrDefault("")=="steer"
 /** The newest steer the computer has taken and not yet delivered; its waiting line shows above the input card. */
-internal fun waitingSteer(submissions:List<Submission>):Submission? =
-    submissions.filter { it.label=="已接收" && isSteerSend(it) }.maxByOrNull { it.created }
+internal fun waitingSteer(submissions:List<Submission>, running:Boolean):Submission? =
+    if (!running) null else submissions.filter { it.label=="已接收" && isSteerSend(it) }.maxByOrNull { it.created }
 /** 11-27 S2: the kill button needs a running command it may end, and a computer whose table says kill_command. */
 internal fun canKillCommand(raw:JSONObject):Boolean {
     val command=raw.optJSONObject("command") ?: return false
@@ -66,6 +66,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     private var api:ReadApi?=null
     private var foreground=false
     private var job:Job?=null
+    private var queuedWithoutEvidence=mutableSetOf<String>()
     private var token=0
     private val writes=Mutex()
     private val memory=mutableMapOf<ChatKey,String>()
@@ -82,6 +83,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         if(key==next && api===service && foreground==active && fixture==synthetic) return
         job?.cancel(); val t=++token
         val changed=key!=next || api!==service
+        if(changed) queuedWithoutEvidence=mutableSetOf()
         key=next;api=service;foreground=active;fixture=synthetic
         if(changed) mutable.value=ComposerState(key=next,draft=memory[next].orEmpty(),submitting=next in inFlight)
         if(next==null || service==null) return
@@ -138,7 +140,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                                 onFrame(frame)
                                 update(next) { it.copy(connection="实时连接正常",control=frame.control?.let { c -> mergeControl(it.control,c) } ?: it.control,revision=it.revision+if(frame.messages.isNotEmpty()) 1 else 0) }
                                 if(frame.control!=null) state.value.submissions.filter { r ->
-                                    r.action=="stop" && r.label.contains("等待") || r.label=="已排队" && frame.control.queued.none { it.id==r.request }
+                                    r.action=="stop" && r.label.contains("等待") || r.label=="已排队" && r.request !in queuedWithoutEvidence && frame.control.queued.none { it.id==r.request }
                                 }.forEach { reconcile(it,service,synthetic) }
                                 retry=1000L
                             }
@@ -166,8 +168,8 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
      */
     private suspend fun pollWaitingSteer(k:ChatKey,service:ReadApi,synthetic:Boolean) {
         if(!foreground || key!=k) return
-        val record=waitingSteer(state.value.submissions) ?: return
-        if(isClaudeLayout(record.app) || !state.value.control.running) return
+        val record=waitingSteer(state.value.submissions,state.value.control.running) ?: return
+        if(isClaudeLayout(record.app)) return
         val since=state.value.steerSince[record.request] ?: record.created
         if(System.currentTimeMillis()-since>=15*60_000) return
         val receipt=try { service.receipt(k.device,k.chat,record.request) }
@@ -557,19 +559,27 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
             if(label!=record.label) save(record.copy(label=label),synthetic)
             return if(report) claudeCheckResultText(r.optBoolean("delivered"),r.optBoolean("queued")) else null
         }
+        val visit=queuedWithoutEvidence
         val response=receipt ?: service.receipt(record.device,record.chat,record.request)
         require(response.string("request_id").let { it==record.request || it.isBlank() && response.string("state")=="unknown" })
         val state=response.string("state")
         var label=receiptLabel(state,response.optJSONObject("result") ?: JSONObject(),record.action,response.optBoolean("missing"))
+        val noEvidence=state=="unknown" && !response.optBoolean("missing")
+        if(noEvidence) label=record.label
+        if(noEvidence && label=="已排队") visit.add(record.request) else visit.remove(record.request)
         if(record.action=="stop") {
             val control=service.control(record.device,record.chat)
             label=when(control.turns[record.turn]) { "interrupted" -> "已停止"; "completed" -> "该轮已完成"; "failed" -> "该轮失败"; else -> label }
         }
-        // unknown without missing: an older computer, or one that cannot read its record. The bar then says so in words;
-        // the note is kept in the copy only, never sent.
         val body=JSONObject(record.body)
-        if(state=="unknown" && !response.optBoolean("missing")) body.put(ReceiptUnknownKey,true) else body.remove(ReceiptUnknownKey)
-        save(record.copy(label=label,body=body.toString()),synthetic)
+        val unsure=noEvidence && record.action=="send" && label=="送达状态待确认"
+        val bodyChanged=if(unsure) body.opt(ReceiptUnknownKey)!=true else body.has(ReceiptUnknownKey)
+        if(bodyChanged) {
+            if(unsure) body.put(ReceiptUnknownKey,true) else body.remove(ReceiptUnknownKey)
+        }
+        if(label!=record.label || bodyChanged) {
+            save(record.copy(label=label,body=if(bodyChanged) body.toString() else record.body),synthetic)
+        }
         return if(report) checkResultText(state,response.optBoolean("missing"),label) else null
     }
 }

@@ -25,16 +25,21 @@ private class SendApi : TestApi() {
     val receipts = mutableMapOf<String, JSONObject>()
     val sent = mutableListOf<JSONObject>()
     var fail: Exception? = null
+    val receiptRequests = mutableListOf<String>()
+    var frames = kotlinx.coroutines.flow.emptyFlow<LiveFrame>()
+    var turns = emptyMap<String, String>()
+    override fun events(device: String, chat: String) = frames
     var receiptFails = false
     var claudeDelivered = false
     var receiptGate: CompletableDeferred<Unit>? = null
-    override suspend fun control(device: String, chat: String, fresh: Boolean) = Control(available = true, queueAvailable = true)
+    override suspend fun control(device: String, chat: String, fresh: Boolean) = Control(available = true, queueAvailable = true, turns = turns)
     override suspend fun command(device: String, route: String, body: JSONObject): JSONObject {
         sent += JSONObject(body.toString())
         fail?.let { throw it }
         return JSONObject().put("request_id", body.string("request_id")).put("delivery_state", "accepted")
     }
     override suspend fun receipt(device: String, chat: String, request: String): JSONObject {
+        receiptRequests += request
         receiptGate?.await()
         if (receiptFails) throw java.io.IOException("timeout")
         return receipts[request] ?: JSONObject().put("state", "unknown")
@@ -104,6 +109,49 @@ class SendFixesTest {
         accepted.bind(key, acceptedApi, true, false) {}
         runCurrent()
         assertEquals("已接收", accepted.state.value.submissions.single().label)
+    }
+
+    @Test fun unknownPreservesLabelsAndQueuedFrameChecksResumeOnReentry() = runTest {
+        val chat = key.copy(app = "antigravity")
+        val store = SendStore()
+        val labels = listOf("已接收", "已排队", MissingLabel)
+        for (label in labels) {
+            store.records[label] = record(label, label, body = body(label).put(ReceiptUnknownKey, true), key = chat)
+        }
+        store.records["stop"] = record(key = chat).copy(request = "stop", action = "stop", turn = "turn")
+        store.records["delivered"] = record(key = chat).copy(request = "delivered")
+        val api = SendApi().apply {
+            turns = mapOf("turn" to "completed")
+            receipts["delivered"] = JSONObject().put("request_id", "delivered").put("state", "accepted")
+                .put("result", JSONObject().put("evidence", JSONObject().put("source", "conversation_record")))
+            frames = kotlinx.coroutines.flow.flow {
+                repeat(3) { emit(LiveFrame(it.toLong(), false, emptyList(), Control())) }
+            }
+        }
+        val controller = ChatController(backgroundScope, store)
+        controller.bind(chat, api, true, false) {}
+        runCurrent()
+        for (label in labels) {
+            val saved = store.records.getValue(label)
+            assertEquals(label, saved.label)
+            assertFalse(JSONObject(saved.body).has(ReceiptUnknownKey))
+        }
+        assertEquals("该轮已完成", store.records.getValue("stop").label)
+        assertFalse(JSONObject(store.records.getValue("stop").body).has(ReceiptUnknownKey))
+        assertEquals("已送达", store.records.getValue("delivered").label)
+        assertEquals(1, api.receiptRequests.count { it == "已排队" })
+        controller.bind(null, null, false, false) {}
+        controller.bind(chat, api, true, false) {}
+        runCurrent()
+        assertEquals(2, api.receiptRequests.count { it == "已排队" })
+    }
+
+    @Test fun waitingLineRequiresRunningChatAndSelectsNewestAcceptedSteer() {
+        val older = record("已接收", body = body().put("intent", "steer")).copy(created = 1)
+        val newer = older.copy(request = "new", created = 2)
+        val records = listOf(older, newer, newer.copy(label = "已送达", created = 3))
+        assertNull(waitingSteer(records, false))
+        assertEquals(newer, waitingSteer(records, true))
     }
 
     /** Design 3.1 item 2: 重发 uses the original request id and content, the label is 提交中 until the answer comes. */

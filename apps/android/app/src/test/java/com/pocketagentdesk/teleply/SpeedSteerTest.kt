@@ -55,10 +55,10 @@ class SpeedSteerTest {
             "r1", key.scope, key.device, app = "codex", chat = key.chat, text = "插话", action = "send", turn = "t",
             body = JSONObject().put("intent", intent ?: "").toString(), label = label,
         )
-        assertEquals(record("已接收", "steer"), waitingSteer(listOf(record("已接收", "steer"))))
-        assertNull(waitingSteer(listOf(record("已接收", "queue"))))
-        assertNull(waitingSteer(listOf(record("已送达", "steer"))))
-        assertNull(waitingSteer(listOf(record("已接收", "steer").copy(action = "stop"))))
+        assertEquals(record("已接收", "steer"), waitingSteer(listOf(record("已接收", "steer")), true))
+        assertNull(waitingSteer(listOf(record("已接收", "queue")), true))
+        assertNull(waitingSteer(listOf(record("已送达", "steer")), true))
+        assertNull(waitingSteer(listOf(record("已接收", "steer").copy(action = "stop")), true))
         assertEquals("等 Codex 做完这一步再插进去 · 已等 12 秒", steerWaitingText("Codex", 12))
     }
 
@@ -163,7 +163,7 @@ class SpeedSteerTest {
         advanceTimeBy(3_100)
         runCurrent()
         assertEquals("已送达", c.state.value.submissions.single().label)
-        assertNull(waitingSteer(c.state.value.submissions))
+        assertNull(waitingSteer(c.state.value.submissions, true))
         assertEquals(2, api.receipts)
         advanceTimeBy(10_000)
         runCurrent()
