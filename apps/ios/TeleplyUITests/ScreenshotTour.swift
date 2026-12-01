@@ -48,7 +48,7 @@ final class ScreenshotTour: XCTestCase {
     @MainActor func testStoreGlobalEnglish() { storeGlobal(language: "en") }
 
     @MainActor private func storeGlobal(language: String) {
-        continueAfterFailure = false
+        continueAfterFailure = true
         XCUIDevice.shared.orientation = .portrait
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         let flags = ["-TeleplyDemo", "-TeleplyDemoStore", "-TeleplyStoreShots", "-TeleplyDemoStoreVoice"]
