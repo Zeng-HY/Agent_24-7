@@ -86,7 +86,7 @@ struct RootView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if model.fixture && !LaunchOptions.skipsGuidance {
+            if model.fixture && model.recording == nil && !LaunchOptions.skipsGuidance {
                 HStack {
                     Text("这是示例，装好电脑端就能连你自己的电脑").font(.footnote)
                     Spacer()
@@ -116,17 +116,18 @@ struct RootView: View {
             switch scenePhase {
             case .active:
                 model.setForeground(true)
-                Task { await model.islandLaunch() }
+                Task { await launchIsland() }
             case .background: model.setForeground(false)
             default: break
             }
         }
-        .task { await model.islandLaunch() }
+        .task { await launchIsland() }
         // A tap on the island opens teleply://open?d=…&a=…&c=… (handoff 5.3): only 遥应's own three ids are taken,
         // and the computer and source are checked once signed in.
         .onOpenURL { url in
-            if let target = PushTarget(url: url) { model.openNotification(target) }
-            else if let target = IslandListTarget(url: url) { model.openIslandList(target) }
+            if let target = PushTarget(url: url) {
+                if !model.openRecordingLink(target) { model.openNotification(target) }
+            } else if let target = IslandListTarget(url: url) { model.openIslandList(target) }
         }
         // A tapped notification waits for the launch or a sign-in (AppModel+Push); signed in, the account gets
         // this phone's 遥应通知 again when it is wanted.
@@ -134,8 +135,13 @@ struct RootView: View {
         .onChange(of: model.screen) { before, _ in
             model.resumeNotification()
             if before == .launch || before == .login { model.pushSync() }
-            Task { await model.islandLaunch() }
+            Task { await launchIsland() }
         }
+    }
+
+    private func launchIsland() async {
+        guard model.recording == nil else { return }
+        await model.islandLaunch()
     }
 
     private var colorScheme: ColorScheme? {

@@ -98,7 +98,12 @@ public final class DemoWorld: Sendable {
 
     /// Set for the website's pictures: this computer has DeepSeek alone, in the phone's language (DemoSite).
     public let site: DemoSite?
-    public let store: DemoStore?
+    private let storeSnapshot: Mutex<DemoStore?>
+    public var store: DemoStore? { storeSnapshot.withLock { $0 } }
+
+    public func setRecordingPhase(_ phase: RecordingPhase) {
+        storeSnapshot.withLock { $0?.recording = phase }
+    }
     /// The fake `testing` helper is offered too (handoff 3.7): off by default, so the demo answers exactly as it did
     /// before the 0.9.0 work (the screenshot tour's rows and tree must match 0.8.0). `-TeleplyDemoAgents` turns it on.
     public let testingAgent: Bool
@@ -111,10 +116,11 @@ public final class DemoWorld: Sendable {
 
     public init(site: DemoSite? = nil, store: DemoStore? = nil, testingAgent: Bool = false, filesDemo: Bool = false, steerDemo: Bool = SteerDemo.on) {
         self.site = site
-        self.store = store
+        self.storeSnapshot = Mutex(store)
         self.testingAgent = testingAgent
         self.filesDemo = filesDemo
         self.steerDemo = steerDemo
+        if store?.recording != nil { state.withLock { $0.signedIn = true } }
         if let devices = store?.computers ?? site?.computers { state.withLock { $0.devices = devices } }
     }
 

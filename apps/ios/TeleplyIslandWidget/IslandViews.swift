@@ -331,7 +331,7 @@ struct LockScreenCard: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(detailColor)
                 }
-                Text(IslandWords.detail(state, now: now))
+                Text((attributes.recording == true ? state.askText : nil) ?? IslandWords.detail(state, now: now))
                     .font(.system(size: 15))
                     .foregroundStyle(detailColor)
                     .lineLimit(1)

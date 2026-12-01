@@ -131,6 +131,7 @@ public final class AppModel {
     /// A short line that comes and goes (归档、恢复…).
     public var notice: String?
     /// The local demo: nothing is saved and no real service is asked.
+    public internal(set) var recording: RecordingDemo?
     public internal(set) var fixture = false
 
     // The list (AppModel+List)
@@ -434,6 +435,8 @@ public final class AppModel {
 
     /// Back to nothing held for another account, service or the demo; the appearance and source stay.
     func clearAll() {
+        recording?.close()
+        recording = nil
         termCache = nil
         termRevision += 1
         account = nil
@@ -802,6 +805,7 @@ public final class AppModel {
 
     /// The app came to the front or went to the background (not a brief pull of Control Center).
     public func setForeground(_ active: Bool) {
+        if active { recording?.resume() } else { recording?.background() }
         if active && !foreground { willComeToFront() }
         if !active { renewedSinceBackground = false }
         foreground = active
@@ -883,14 +887,16 @@ public final class AppModel {
     }
 
     /// 打开本地示例 (开发者选项): fixed data, no real service, nothing saved; 登录 accepts anything.
-    public func openDemo() {
+    public func openDemo() { openDemo(transport: services.demo()) }
+
+    func openDemo(transport: any RelayTransport) {
         cancelWork()
         clearAll()
         fixture = true
         scope = "fixture"
         serverVersion = "fixture"
         forgetSignup()
-        useClient(RelayClient(origin: services.defaultOrigin, transport: services.demo(), vault: MemoryCookieVault()))
+        useClient(RelayClient(origin: services.defaultOrigin, transport: transport, vault: MemoryCookieVault()))
         screen = .login
         live()
     }

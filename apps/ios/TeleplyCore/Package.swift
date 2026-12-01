@@ -22,7 +22,7 @@ let package = Package(
     targets: [
         .target(name: "TeleplyIsland"),
         .target(name: "TeleplyModel", dependencies: ["TeleplyIsland", .product(name: "Markdown", package: "swift-markdown")]),
-        .target(name: "TeleplyState", dependencies: ["TeleplyModel"], swiftSettings: [.defaultIsolation(MainActor.self)]),
+        .target(name: "TeleplyState", dependencies: ["TeleplyModel", "TeleplyDemo"], swiftSettings: [.defaultIsolation(MainActor.self)]),
         .target(name: "TeleplyDemo", dependencies: ["TeleplyModel"]),
         .testTarget(name: "TeleplyCoreTests", dependencies: ["TeleplyModel", "TeleplyState", "TeleplyDemo", "TeleplyIsland"]),
     ]

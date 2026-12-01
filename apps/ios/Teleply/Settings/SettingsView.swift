@@ -1,3 +1,4 @@
+import StoreKit
 import SwiftUI
 import TeleplyDemo
 import TeleplyModel
@@ -272,6 +273,7 @@ struct DeveloperView: View {
     let model: AppModel
     @Environment(Chrome.self) private var chrome
     @State private var speed = SpeedLog.shared
+    @State private var verifiedSandbox = false
     @State private var network = DemoHolder.shared.network
     @State private var probing = false
     /// 11-17: the conversation page's probe line (ConversationView), for "reading above is pulled back to the bottom".
@@ -296,7 +298,24 @@ struct DeveloperView: View {
                 Text("给开发和排查问题用，平常用不到。")
             }
             Section("本地示例") {
-                if model.fixture {
+                if RecordingEntry.visible(debug: LaunchOptions.debugBuild, verifiedSandbox: verifiedSandbox) {
+                    Button {
+                        dismissAll()
+                        model.openRecording(english: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true,
+                                            card: LocalRecordingCard(), grant: BackgroundTime.begin)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("录屏演示").foregroundStyle(Palette.ink)
+                            Text("打开后锁屏，几秒后会来一个批准请求。").captionFont().foregroundStyle(Palette.muted)
+                        }
+                    }
+                }
+                if model.recording != nil {
+                    Button("退出录屏演示") {
+                        dismissAll()
+                        model.leaveDemoForLogin()
+                    }
+                } else if model.fixture {
                     LabeledContent("正在使用本地示例", value: "固定数据")
                     Picker("示例网络", selection: $network) {
                         ForEach(DemoNetwork.allCases, id: \.self) { value in
@@ -401,6 +420,13 @@ struct DeveloperView: View {
         .navigationTitle("开发者选项")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.islandReadEnabled() }
+        .task {
+            #if !DEBUG
+            if let result = try? await AppTransaction.shared, case .verified(let transaction) = result {
+                verifiedSandbox = transaction.environment == .sandbox
+            }
+            #endif
+        }
     }
 
     /// 打开本地示例 starts over on the demo: the sheet goes first (this page's own dismiss would only go back).

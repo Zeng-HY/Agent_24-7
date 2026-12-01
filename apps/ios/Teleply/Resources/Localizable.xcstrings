@@ -1,6 +1,36 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "退出录屏演示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit recording demo"
+          }
+        }
+      }
+    },
+    "打开后锁屏，几秒后会来一个批准请求。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock your phone after opening. An approval request arrives in a few seconds."
+          }
+        }
+      }
+    },
+    "录屏演示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record a demo"
+          }
+        }
+      }
+    },
     "\n系统收集的崩溃报告（%lld 份）\n": {
       "localizations": {
         "en": {

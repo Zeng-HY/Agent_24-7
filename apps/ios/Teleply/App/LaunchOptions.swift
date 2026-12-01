@@ -15,6 +15,14 @@ enum LaunchOptions {
         #endif
     }
 
+    static var debugBuild: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+
     static var skipsGuidance: Bool {
         usesDemo || unreachable || globalShots || siteShots || storeShots || agentsDemo || filesDemo || forceNarrow || flag("-TeleplyAppearance")
     }

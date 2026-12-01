@@ -20,7 +20,7 @@ struct NotificationGuide: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.environment(\.guideTipsAllowed, !checking && !shown)
+        content.environment(\.guideTipsAllowed, model.recording == nil && !checking && !shown)
         .task(id: eligible) {
             guard eligible, !seen else { checking = false; return }
             checking = true

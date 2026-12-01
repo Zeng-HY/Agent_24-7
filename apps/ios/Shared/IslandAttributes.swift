@@ -24,6 +24,7 @@ nonisolated struct IslandAttributes: ActivityAttributes {
     var sourceName: String?
     var tint: String?
     var markKey: String?
+    var recording: Bool?
     typealias ContentState = IslandState
 
     init(device: String, app: String, chat: String, computer: String, title: String,

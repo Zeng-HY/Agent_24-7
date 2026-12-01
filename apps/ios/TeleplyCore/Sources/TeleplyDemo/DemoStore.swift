@@ -1,27 +1,64 @@
 import Foundation
 import TeleplyModel
 
+public enum RecordingPhase: Equatable, Sendable {
+    case preparing, waiting, testing, done, stopped
+}
+
 /// Local computer and conversation fixtures for the overseas storefront.
 public struct DemoStore: Sendable {
     private let language: DemoSite
     public init(english: Bool) { language = DemoSite(english: english) }
 
+    public private(set) var turn = 0
+    var recording: RecordingPhase?
+    public init(english: Bool, recordingTurn: Int) {
+        self.init(english: english)
+        turn = recordingTurn
+        recording = .preparing
+    }
+
+    public var recordingComputer: Computer { computers[0] }
+    public static let retryID = "retry"
+    private var retryStatus: String {
+        switch recording {
+        case .preparing, .testing: "running"
+        case .stopped: "stopped"
+        case .done: "idle"
+        default: "waiting"
+        }
+    }
+    private var retryPreview: String {
+        switch recording {
+        case .preparing: word("正在检查重试逻辑", "Checking the retry logic")
+        case .testing: word("正在跑命令 npm test -- retry", "Running npm test -- retry")
+        case .done: word("测试都过了：断网后重试只写入一条笔记。", "All tests passed. Retrying after reconnecting wrote just one note.")
+        case .stopped: word("已停止测试。", "Tests stopped.")
+        default: word("等你批准运行测试", "Ready to run the tests")
+        }
+    }
+
     private func word(_ zh: String, _ en: String) -> String { language.word(zh, en) }
     var computers: [Computer] { language.computers }
     var project: String { word("离线笔记", "Offline Notes") }
     public var approvalTitle: String { word("验证断网重试", "Test offline retries") }
+    public var recordingWorkingNotice: String { word("Codex 在跑", "Codex is working") }
+    public var recordingDoneNotice: String { word("做完了", "All done") }
     public var approvalNotice: String { word("Codex 正在等你批准测试", "Codex is waiting to run the tests") }
     public var dictated: String { word("再测一下断网重连，", "Test reconnecting offline, ") }
     public var partial: String { word("看看笔记有没有重复。", "and check for duplicate notes.") }
     let apps = ["codex", "claude", "antigravity"]
+    public var retryRow: JSONValue { rows.first { $0["id"].string() == Self.retryID } ?? .null }
+    public var retryMessages: [JSONValue] { messages(chat: Self.retryID) }
+    public var retryControl: JSONValue { state(chat: Self.retryID, selected: "") }
     var rows: [JSONValue] {
         func row(_ id: String, _ app: String, _ title: String, _ preview: String, _ status: String, _ minutes: Int64) -> JSONValue {
             DemoData.row(id, title, project, preview, status, app, language.now - minutes * 60_000,
-                         status == "running" ? ["turn_started": .number(Double(DemoData.startedSeconds)), "step": "run"] : [:])
+                         status == "running" ? ["turn_started": .number(Double(id == Self.retryID && recording != nil ? turn : DemoData.startedSeconds)), "step": "run"] : [:])
         }
         return [
             row("conflict", "claude", word("处理笔记冲突", "Resolve note conflicts"), question, "waiting", 1),
-            row("retry", "codex", approvalTitle, word("等你批准运行测试", "Ready to run the tests"), "waiting", 2),
+            row(Self.retryID, "codex", approvalTitle, retryPreview, retryStatus, 2),
             row("index", "antigravity", word("加快全文搜索", "Speed up note search"), word("正在比较索引耗时", "Comparing index timings"), "running", 3),
             row("draft", "codex", word("恢复未保存的草稿", "Recover unsaved drafts"), word("草稿会在重启后恢复", "Drafts now survive a restart"), "idle", 15),
             row("export", "claude", word("导出笔记目录", "Export the note index"), word("目录已按日期分组", "Entries are grouped by date"), "idle", 28),
@@ -45,7 +82,11 @@ public struct DemoStore: Sendable {
         default: request = row["title"].string()
         }
         var result = [DemoData.message("request", "user", request)]
-        if chat == "index" {
+        if chat == Self.retryID, recording == .testing || recording == .done {
+            result.append(DemoData.message("retry-command", "tool", "npm test -- retry",
+                ["title": "npm test -- retry", "tool": "shell", "tool_status": .string(recording == .done ? "completed" : "in_progress")]))
+            if recording == .done { result.append(DemoData.message("retry-result", "assistant", retryPreview)) }
+        } else if chat == "index" {
             for (id, title, status) in [("read", word("读取索引结构", "Read the index schema"), "completed"),
                                         ("shell", word("比较搜索耗时", "Benchmark search latency"), "in_progress")] {
                 result.append(DemoData.message(id, "tool", title, ["tool": .string(id), "title": .string(title), "tool_status": .string(status)]))
@@ -57,6 +98,11 @@ public struct DemoStore: Sendable {
     }
 
     func state(chat: String, selected: String) -> JSONValue {
+        if chat == Self.retryID, recording != nil, recording != .waiting {
+            let running = retryStatus == "running"
+            return ["available": true, "running": .bool(running), "status": .string(retryStatus),
+                    "turn_started": .number(Double(running ? turn : 0)), "step": .string(running ? "run" : ""), "questions": []]
+        }
         let running = chat == "index"
         var result: [String: JSONValue] = ["available": true, "running": .bool(running),
             "status": .string(running ? "running" : ["retry", "conflict"].contains(chat) ? "waiting" : "idle"),

@@ -368,6 +368,7 @@ private struct CodexApprovalCard: View {
 
     /// The card's own two answers; accepted, Codex goes on, declined it takes another way.
     private func submit(_ decision: String) {
+        if model.answerRecording(card["id"].string(), allow: decision == "accept") { return }
         model.workspace.action("codex/answer",
                                ["question_id": card["id"], "answer_revision": card["answer_revision"],
                                 "answers": ["decision": [.string(decision)]]])

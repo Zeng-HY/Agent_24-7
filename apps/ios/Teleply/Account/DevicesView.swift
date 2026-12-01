@@ -45,7 +45,7 @@ struct DevicesView: View {
                     BrandHeader(home: true)
                         .rise(0)
                 }
-                if model.fixture && !LaunchOptions.storeShots {
+                if model.fixture && model.recording == nil && !LaunchOptions.storeShots {
                     Text(LK("本地示例 · 固定数据 · 未连接真实服务"))
                         .scaledFont(13, relativeTo: .footnote)
                         .foregroundStyle(AccountPalette.muted)
