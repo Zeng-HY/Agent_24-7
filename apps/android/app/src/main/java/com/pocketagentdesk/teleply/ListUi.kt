@@ -130,10 +130,10 @@ fun agoLabel(ms: Long, now: Long = System.currentTimeMillis()): String {
 fun badgeColor(app: String, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin): Color = catalog.badgeColor(app)
 
 @Composable
-fun SourceBadge(app: String) {
+fun SourceBadge(app: String, compact: Boolean = false) {
     val catalog = LocalAgentCatalog.current
-    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(badgeColor(app, catalog)).padding(horizontal = 6.dp, vertical = 2.dp)) {
-        Text(sourceName(app, catalog), style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = Color.White)
+    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(badgeColor(app, catalog)).padding(horizontal = if(compact) 3.dp else 6.dp, vertical = if(compact) 1.dp else 2.dp)) {
+        Text(sourceName(app, catalog), style = MaterialTheme.typography.labelSmall.copy(fontSize = if(compact) 9.sp else 11.sp, fontWeight = FontWeight.SemiBold), color = Color.White)
     }
 }
 
@@ -432,6 +432,24 @@ private fun SearchLine(value: String, onValue: (String) -> Unit, onSearch: () ->
     }
 }
 
+internal data class TreeRow(val parent: Chat, val depth: Int, val child: Chat? = null, val remaining: Int = 0)
+
+internal fun childRows(root: Chat, folds: Set<String>, extra: Map<String,List<Chat>>): List<TreeRow> = buildList {
+    fun visit(node: Chat, depth: Int) {
+        if (depth > 3 || node.childCount == 0) return
+        val key = chatKey(node)
+        if (depth > 1 || !node.group) add(TreeRow(node, depth))
+        if (key !in folds) return
+        val children = (node.children + extra[key].orEmpty()).distinctBy(::chatKey)
+        for (child in children) {
+            add(TreeRow(node, depth, child))
+            visit(child, depth + 1)
+        }
+        if (node.childCount > children.size) add(TreeRow(node, depth, remaining = node.childCount - children.size))
+    }
+    visit(root, 1)
+}
+
 private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: String, clearQuery: () -> Unit, folds: Set<String>, toggleFold: (String) -> Unit, swipe: SwipeState) {
     if (s.chats.isEmpty()) {
         if (!s.busy) item(key = "empty") { EmptyList(s, vm, query.isNotBlank(), clearQuery) }
@@ -457,7 +475,7 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
             when {
                 // 未分组的会话: a row that only folds its sessions.
                 chat.group -> ChatRow(chat, first = index == 0, enabled = !s.busy, open = open, modifier = Modifier.animateItem()) { toggleFold(key) }
-                // A search hit that is a child: it says whose it is, and a subagent opens the conversation that shows its card.
+                // A search hit can be a child displayed at the top level.
                 chat.kind.isNotBlank() -> ChatRow(chat, first = index == 0, enabled = !s.busy, modifier = Modifier.animateItem()) { vm.openChild(chat, null) }
                 else -> Box(Modifier.animateItem()) {
                     SwipeArchive(key, swipe, chat.status == "running", !s.busy && s.catalog.can(chat.app) { it.archive }, { vm.archive(chat) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
@@ -466,19 +484,22 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
                 }
             }
         }
-        if (chat.childCount > 0 && !chat.group) item(key = "fold:$key") {
-            FoldRow(open, chat.childCount, chat.childRunning, Modifier.animateItem()) { toggleFold(key) }
-        }
-        if (open && chat.childCount > 0) {
-            val kids = (chat.children + s.moreKids[key].orEmpty()).distinctBy { it.id }
-            kids.forEach { child -> item(key = "child:$key:${child.id}") { ChildRow(child, enabled = !s.busy, modifier = Modifier.animateItem()) { vm.openChild(child, chat) } } }
-            if (chat.childCount > kids.size) item(key = "more:$key") {
-                Text(
-                    "再显示 ${minOf(50, chat.childCount - kids.size)} 个（共 ${chat.childCount} 个）",
-                    style = MaterialTheme.typography.note,
-                    color = LocalTeleply.current.accent,
-                    modifier = Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { vm.moreChildren(chat) }.padding(start = 24.dp, top = 6.dp, bottom = 14.dp),
-                )
+        for (row in childRows(chat, folds, s.moreKids)) {
+            val parentKey = chatKey(row.parent)
+            val child = row.child
+            val indent = (12 * (row.depth - 1)).dp
+            when {
+                child != null -> item(key = "child:$parentKey:${chatKey(child)}") {
+                    ChildRow(child, row.parent, row.depth, !s.busy, Modifier.animateItem(), { vm.unlinkDelegated(child) }) { vm.openChild(child, row.parent) }
+                }
+                row.remaining > 0 -> item(key = "more:$parentKey") {
+                    Text("再显示 ${minOf(50,row.remaining)} 个（共 ${row.parent.childCount} 个）", style = MaterialTheme.typography.note,
+                        color = LocalTeleply.current.accent, modifier = Modifier.animateItem().clickable(role = Role.Button) { vm.moreChildren(row.parent) }
+                            .padding(start = 24.dp + indent, top = 6.dp, bottom = 14.dp))
+                }
+                else -> item(key = "fold:$parentKey") {
+                    FoldRow(parentKey in folds, row.parent.childCount, row.parent.childRunning, Modifier.animateItem().padding(start = indent)) { toggleFold(parentKey) }
+                }
             }
         }
     }
@@ -526,7 +547,7 @@ fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selecte
                     chat.kind == "subagent" -> " · 子智能体"
                     chat.folder.isNotBlank() -> " · ${chat.folder}"
                     else -> ""
-                } + if (chat.kind.isNotBlank()) (if (chat.parentTitle.isNotBlank()) " · 属于「${chat.parentTitle}」" else " · 未分组") else ""
+                } + if (chat.delegatedFromTitle.isNotBlank()) " · 由「${chat.delegatedFromTitle}」指挥" else if (chat.kind.isNotBlank()) (if (chat.parentTitle.isNotBlank()) " · 属于「${chat.parentTitle}」" else " · 未分组") else ""
                 if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.note, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (chat.preview.isNotBlank()) Text(chat.preview, style = MaterialTheme.typography.bodyMedium, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
@@ -550,7 +571,7 @@ private fun FoldRow(open: Boolean, count: Int, running: Int, modifier: Modifier 
 
 /** A child under its conversation (web .conv-child): a line on the left, its title, state and time. */
 @Composable
-private fun ChildRow(chat: Chat, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun ChildRow(chat: Chat, parent: Chat, depth: Int, enabled: Boolean, modifier: Modifier, unlink: () -> Unit, onClick: () -> Unit) {
     val p = LocalTeleply.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -559,16 +580,21 @@ private fun ChildRow(chat: Chat, enabled: Boolean, modifier: Modifier = Modifier
             .background(if (pressed) p.pressed else Color.Transparent)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
     ) {
-        Box(Modifier.padding(start = 11.dp, top = 8.dp, bottom = 8.dp).width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(p.line))
+        Box(Modifier.padding(start = (11 + 12 * (depth - 1)).dp, top = 8.dp, bottom = 8.dp).width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(p.line.copy(alpha = p.line.alpha / depth)))
         Column(Modifier.weight(1f).padding(start = 11.dp, end = 4.dp, top = 9.dp, bottom = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (chat.app != parent.app) { SourceBadge(chat.app, compact = true); Spacer(Modifier.width(4.dp)) }
                 Text(chat.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 val ago = agoLabel(chat.updated)
                 if (ago.isNotEmpty()) Text(ago, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                if (chat.kind == "delegated") {
+                    Text("移出", style = MaterialTheme.typography.note, color = p.accent,
+                        modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = unlink).padding(horizontal = 8.dp, vertical = 4.dp))
+                }
             }
             Row(Modifier.padding(top = 2.dp)) {
                 Text(statusLabel(chat.status), style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = when (chat.status) { "running" -> p.success; "waiting" -> p.askGo; "failed" -> p.error; else -> p.muted })
-                if (chat.kind == "subagent") Text(" · 子智能体", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
+                if (chat.kind in listOf("subagent","delegated")) Text(if(chat.kind == "subagent") " · 子智能体" else " · 跨助手任务", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
             }
         }
     }

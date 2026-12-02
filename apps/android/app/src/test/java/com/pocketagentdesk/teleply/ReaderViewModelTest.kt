@@ -8,6 +8,7 @@ import org.junit.Assert.*
 class TestStore(var prefs:Preferences=Preferences()):ReaderStore {
     /** Whether the move off the old default (10-31, moveService) ran. */
     var moved=false
+    override suspend fun groupDelegated(enabled:Boolean) { prefs=prefs.copy(groupDelegated=enabled) }
     override suspend fun preferences()=prefs
     override suspend fun setOrigin(origin:String) { prefs=Preferences(origin=origin) }
     override suspend fun appearance(theme:String,dynamic:Boolean) { prefs=prefs.copy(theme=theme,dynamic=dynamic) }

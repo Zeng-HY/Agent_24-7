@@ -48,7 +48,9 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "chat/open" -> world.open(body?.string("id").orEmpty())
         "chat/resolve" -> JSONObject().put("items", JSONArray())
         "chat/check" -> world.claudeCheck(body?.optLong("offset") ?: 0)
-        "chats/children" -> world.children(query["id"].orEmpty(), query["offset"]?.toIntOrNull() ?: 0)
+        "settings/delegation" -> world.delegationSettings(device,body)
+        "chats/unlink" -> world.unlink(device,requireNotNull(body))
+        "chats/children" -> world.children(device,query["id"].orEmpty(), query["offset"]?.toIntOrNull() ?: 0, query["group_delegated"] == "1")
         "chat/archive" -> world.archive(body?.string("app").orEmpty(), body?.string("id").orEmpty())
         "chat/unarchive" -> world.unarchive(body?.string("app").orEmpty(), body?.string("id").orEmpty())
         "chat/archived" -> world.archived()
@@ -189,7 +191,7 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
 
     override suspend fun chats(device: String, query: String, cursor: String?): Page<Chat> = chatList(device, source, query, cursor)
 
-    override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String): Page<Chat> {
+    override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
         net()
         if (query == "performance") return Page(listOf(Chat("performance", "长会话性能示例", "固定数据", "200条消息", "idle", "codex")))
         if (query == "error") throw ServiceFailure(503)
@@ -202,7 +204,8 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
             else -> world.firstPage()
         }
         val has = world.appsOf(device)
-        val shown = rows.filter { it.app in has && (app == "all" || it.app == app) && (query.isBlank() || it.title.contains(query) || it.folder.contains(query)) && statusMatches(it.status, status) }
+        val visible = if(groupDelegated) world.grouped(device,rows.filter { it.app in has },app) else rows
+        val shown = visible.filter { it.app in has && (app == "all" || it.app == app) && (query.isBlank() || it.title.contains(query) || it.folder.contains(query)) && statusMatches(it.status, status) }
         // The second page is the one finished row above: a list of another state has none.
         val more = cursor == null && query.isBlank() && statusMatches("idle", status)
         return Page(shown.map { it.copy(created = it.updated) }, if (more) "page2" else null, more)
@@ -674,11 +677,63 @@ class FixtureWorld {
         return JSONObject().put("ok", true)
     }
 
-    fun children(id: String, offset: Int): JSONObject {
-        val kids = if (id == "deepseek-demo") DEEPSEEK_CHILDREN else emptyList()
+    private val unlinked = mutableMapOf<String,MutableSet<String>>()
+    private val delegationParents = mapOf("claude-demo" to "demo", "deepseek-demo" to "claude-demo")
+    private val inferDevices = mutableSetOf<String>()
+
+    fun delegationSettings(device:String, body: JSONObject?): JSONObject {
+        if(body != null) {
+            if(body.getBoolean("delegation_infer")) inferDevices.add(device) else inferDevices.remove(device)
+        }
+        return JSONObject().put("delegation_infer",device in inferDevices)
+    }
+
+    fun unlink(device:String, body: JSONObject): JSONObject {
+        val chat = firstPage().first { it.id == body.getString("id") && it.app == body.getString("app") }
+        unlinked.getOrPut(device) { mutableSetOf() }.add(chat.id)
+        return JSONObject().put("ok",true).put("text","已移出到顶层列表")
+    }
+
+    fun grouped(device:String, rows: List<Chat>, app: String): List<Chat> {
+        val parents = delegationParents - unlinked[device].orEmpty()
+        val byId = rows.associateBy { it.id }
+        fun nested(node: Chat): Chat {
+            val delegated = rows.filter { parents[it.id] == node.id }.map {
+                nested(it).copy(kind="delegated",parent=node.id,parentApp=node.app,parentTitle=node.title)
+            }
+            val native = if(node.id=="demo") listOfNotNull(byId["question"]?.copy(kind="subagent",parent=node.id,readable=true)) else emptyList()
+            val added = delegated + native
+            return node.copy(children=node.children + added, childCount=node.childCount + added.size,
+                childRunning=node.childRunning + added.count { it.status == "running" })
+        }
+        return rows.mapNotNull { node ->
+            val parent = byId[parents[node.id]]
+            when {
+                node.id=="question" && "demo" in byId -> null
+                parent == null -> nested(node)
+                app == "all" || parent.app == app -> null
+                else -> nested(node).copy(delegatedFromTitle=parent.title)
+            }
+        }
+    }
+
+    fun children(device:String, id: String, offset: Int, grouped: Boolean = false): JSONObject {
+        val kids = when {
+            id == "deepseek-demo" -> DEEPSEEK_CHILDREN
+            grouped -> {
+                fun find(nodes:List<Chat>):Chat? {
+                    for(node in nodes) { if(node.id==id) return node; find(node.children)?.let { return it } }
+                    return null
+                }
+                find(grouped(device,firstPage().filter { it.app in appsOf(device) },"all"))?.children.orEmpty()
+            }
+            else -> emptyList()
+        }
         return JSONObject().put("items", JSONArray(kids.drop(offset).take(50).map { child(it) })).put("total", kids.size).put("offset", offset)
     }
-    private fun child(c: Chat) = JSONObject().put("app", c.app).put("id", c.id).put("title", c.title).put("updated", c.updated).put("status", c.status).put("kind", c.kind).put("parent", c.parent)
+    private fun child(c: Chat): JSONObject = JSONObject().put("app", c.app).put("id", c.id).put("title", c.title).put("updated", c.updated).put("status", c.status).put("kind", c.kind).put("parent", c.parent)
+        .put("parent_title",c.parentTitle).put("parent_app",c.parentApp).put("readable",c.readable).put("child_count",c.childCount)
+        .put("children",JSONArray(c.children.map { child(it) }))
 
     fun archive(app: String, id: String): JSONObject {
         val row = all().find { it.app == app && it.id == id } ?: throw ServiceFailure(404)

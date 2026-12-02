@@ -1,5 +1,6 @@
 package com.pocketagentdesk.teleply
 
+import org.json.JSONObject
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
@@ -19,6 +20,7 @@ interface ReaderStore {
     suspend fun submissions(key:ChatKey):List<Submission> = emptyList()
     suspend fun submission(value:Submission) {}
     suspend fun begin(value:Submission) { submission(value); if(value.action=="send") draft(ChatKey(value.scope,value.device,value.chat,value.app),"") }
+    suspend fun groupDelegated(enabled:Boolean) {}
     suspend fun preferences(): Preferences
     suspend fun setOrigin(origin: String)
     suspend fun appearance(theme: String, dynamic: Boolean)
@@ -40,6 +42,7 @@ class NativeReaderStore(private val settings: SettingsStore, private val dao: Re
     override suspend fun submissions(key:ChatKey)=dao.submissions(key.scope,key.device,key.chat,key.app)
     override suspend fun submission(value:Submission)=dao.submission(value)
     override suspend fun begin(value:Submission)=dao.begin(value)
+    override suspend fun groupDelegated(enabled:Boolean) = settings.groupDelegated(enabled)
     override suspend fun preferences() = settings.flow.first()
     override suspend fun setOrigin(origin: String) = settings.origin(origin)
     override suspend fun appearance(theme: String, dynamic: Boolean) = settings.appearance(theme, dynamic)
@@ -93,6 +96,7 @@ data class ReaderState(
     /** One line shown at the bottom for a moment: why an archive or a restore did not happen. */
     val notice: String? = null,
     /** Children fetched past the first ones a row carries (再显示), by row key. */
+    val groupDelegated:Boolean = false, val delegationInfer:Boolean? = null, val delegationInferBusy:Boolean = false,
     val moreKids: Map<String, List<Chat>> = emptyMap(),
     /** A new conversation just opened from its job: its first message shows until the record has it (web handoff). */
     val handoff: NewHandoff? = null,
@@ -146,6 +150,12 @@ data class ReadingPlace(val key: ChatKey, val revision: Int, val item: Int, val 
 /** A new conversation's page before it exists (web preview id new:…). */
 fun isNewPage(chat: Chat?) = chat?.id?.startsWith("new:") == true
 data class ArchiveUndo(val chat: Chat, val index: Int, val waiting: Boolean, val serial: Long)
+internal fun childTarget(child:Chat,parent:Chat?):Chat = when {
+    child.readable == true || child.kind != "subagent" -> child
+    parent != null && (child.parent.isBlank() || (parent.app == child.app && parent.id == child.parent)) -> parent
+    else -> Chat(child.parent,child.parentTitle.ifBlank { "对话" },app=child.app)
+}
+
 /** A row's key in the list: its source and id. */
 fun chatKey(chat: Chat) = chat.app + ":" + chat.id
 /** [text] is the first message carried over when the source is switched inside the sheet ([switching]: keep it open). */
@@ -209,7 +219,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         currentCoroutineContext().ensureActive()
         store.source(key.app)
         val known=if(s.sources.device==device.id) s.sources.apps else cachedSources(s.scope,device.id)
-        commit(g) { ReaderState(origin=s.origin,scope=s.scope,app=key.app,account=account,device=device,screen=Screen.Chats,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,busy=true,
+        commit(g) { ReaderState(groupDelegated=s.groupDelegated, origin=s.origin,scope=s.scope,app=key.app,account=account,device=device,screen=Screen.Chats,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,busy=true,
             sources=SourceInfo(device.id,known,loading=true,cached=known!=null),catalog=agentCatalog.forDevice(device.id)) }
         service.select(device.id)
         loadCatalog(device.id)
@@ -280,7 +290,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         signupJob?.cancel(); signupSerial++; signupAt = 0L
         val p = store.preferences(); pendingRestore = p
         val origin = p.origin.ifBlank { defaultOrigin }
-        commit(g) { ReaderState(app=p.app, origin=origin, scope=p.scope, theme=p.theme, dynamic=p.dynamic, screen=if(origin.isBlank()) Screen.Service else Screen.Launch, busy=true) }
+        commit(g) { ReaderState(groupDelegated=p.groupDelegated, app=p.app, origin=origin, scope=p.scope, theme=p.theme, dynamic=p.dynamic, screen=if(origin.isBlank()) Screen.Service else Screen.Launch, busy=true) }
         if (origin.isNotBlank()) { api?.close(); api = apiFactory(origin).forSource(p.app); restore(g) }
     }
     private fun commit(g: Int, update: (ReaderState) -> ReaderState) { if (g == generation) mutable.update(update) }
@@ -391,7 +401,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     private suspend fun signedOut(g:Int,s:ReaderState,note:String?=null) {
         mediaDir?.let { AnswerCaches.clearAll(it) }
         persistSelection(s.scope,"","","")
-        commit(g) { ReaderState(app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailSignup=s.emailSignup,fixture=s.fixture,accountNote=note) }
+        commit(g) { ReaderState(groupDelegated=s.groupDelegated, app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailSignup=s.emailSignup,fixture=s.fixture,accountNote=note) }
     }
     /** 重命名 a computer (web device menu); the list is read again. */
     fun renameDevice(device: Computer, label: String) = operation { g ->
@@ -448,7 +458,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                 if(previous.chat!=null) readChat(g,previous.chat) else loadChats(g)
             }
         } else {
-            commit(g) { ReaderState(app=previous.app,origin=previous.origin,scope=scope,account=account,screen=Screen.Devices,theme=previous.theme,dynamic=previous.dynamic,serverVersion=previous.serverVersion,emailSignup=previous.emailSignup,busy=true,fixture=previous.fixture) }
+            commit(g) { ReaderState(groupDelegated=previous.groupDelegated, app=previous.app,origin=previous.origin,scope=scope,account=account,screen=Screen.Devices,theme=previous.theme,dynamic=previous.dynamic,serverVersion=previous.serverVersion,emailSignup=previous.emailSignup,busy=true,fixture=previous.fixture) }
         }
         persistSelection(scope,if(sameOwner) previous.device!!.id else "",if(sameOwner) previous.chat?.id.orEmpty() else "",if(sameOwner) previous.chat?.title.orEmpty() else "")
         val destination=pendingNotification
@@ -473,7 +483,10 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val filter=if(s.listSource=="all" || known?.contains(s.listSource)==true) s.listSource else "all"
         // Drop old displayed content before selecting, even if the new selection fails.
         commit(g) { it.copy(device=null,chat=null,messages=emptyList(),chats=emptyList(),hits=emptyList(),anchor=null,query="",cursor=null,listCursor=null,older=false,listMore=false,tree="{}",treeError=null,runtime="{}",
+            delegationInfer=null,delegationInferBusy=false,moreKids=emptyMap(),
             listSource=filter,sources=SourceInfo(device.id,known,loading=true,cached=known!=null && !same),catalog=agentCatalog.forDevice(device.id)) }
+        settingsRequest++
+        treeRevision++
         treeJob?.cancel();catalogJob?.cancel();treeMore.clear();treeAt=0L
         requireNotNull(api).select(device.id)
         currentCoroutineContext().ensureActive()
@@ -485,7 +498,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     }
     private suspend fun loadChats(g: Int, more: Boolean = false) {
         val s = state.value; val device = s.device ?: return
-        val page = requireNotNull(api).chatList(device.id,s.listSource,s.query,if(more) s.listCursor else null,s.listSort,s.listStatus)
+        val page = requireNotNull(api).chatList(device.id,s.listSource,s.query,if(more) s.listCursor else null,s.listSort,s.listStatus,s.groupDelegated)
         // Rows of another filter (it changed while they came, e.g. the computer turned out not to have that app) stay out.
         commit(g) { if(it.device?.id!=device.id || it.listSource!=s.listSource) it else it.copy(chats=(if(more) (it.chats+page.items).distinctBy { c -> chatKey(c) } else page.items).filter { c -> chatKey(c) !in it.hidden },listCursor=page.cursor,listMore=page.hasMore,moreKids=if(more) it.moreKids else emptyMap()) }
     }
@@ -672,9 +685,10 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     /** The list's first page again, merged into what shows (web loadList): its rows first, the others kept below. */
     private suspend fun mergeFirstPage(g:Int?=null) {
         val s=state.value;val device=s.device ?: return;val service=api ?: return
-        val page=service.chatList(device.id,s.listSource,s.query,null,s.listSort,s.listStatus)
+        val revision=treeRevision
+        val page=service.chatList(device.id,s.listSource,s.query,null,s.listSort,s.listStatus,s.groupDelegated)
         val merge:(ReaderState)->ReaderState={ now ->
-            if(now.device?.id!=device.id || listOf(now.listSource,now.query,now.listSort,now.listStatus)!=listOf(s.listSource,s.query,s.listSort,s.listStatus)) now
+            if(revision!=treeRevision || now.device?.id!=device.id || listOf(now.listSource,now.query,now.listSort,now.listStatus)!=listOf(s.listSource,s.query,s.listSort,s.listStatus)) now
             else {
                 // Pages read past the first stay as they were, with where the next one starts. 11-02: in a list of one state the
                 // first page speaks for every row up to its last. One of those it leaves out has left that state (运行中: it
@@ -740,18 +754,53 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     /** 再显示 N 个: the next children of a row, past the ones it carries. */
     fun moreChildren(chat:Chat) {
         val s=state.value;val device=s.device ?: return;val service=api ?: return
-        val key=chatKey(chat);val have=chat.children.size+(s.moreKids[key]?.size ?: 0)
+        val revision=treeRevision
+        val key=chatKey(chat);val have=(chat.children + s.moreKids[key].orEmpty()).distinctBy(::chatKey).size
         viewModelScope.launch {
             try {
-                val items=service.detail(device.id,"chats/children",mapOf("app" to chat.app,"id" to chat.id,"offset" to "$have","limit" to "50")).rows("items",::parseChat)
-                mutable.update { it.copy(moreKids=it.moreKids+(key to ((it.moreKids[key] ?: emptyList())+items).distinctBy { c -> c.id })) }
+                val items=service.detail(device.id,"chats/children",mapOf("app" to chat.app,"id" to chat.id,"offset" to "$have","limit" to "50","group_delegated" to if(s.groupDelegated) "1" else null)).rows("items",::parseChat)
+                mutable.update { if(revision!=treeRevision || it.device?.id!=device.id || it.listSource!=s.listSource) it else it.copy(moreKids=it.moreKids+(key to ((it.moreKids[key] ?: emptyList())+items).distinctBy(::chatKey))) }
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { notice(e.message ?: "读不到更多子对话") }
         }
     }
-    /** A subagent's own record is not readable here: its row opens the conversation that shows its card (web openChild). */
-    fun openChild(child:Chat,parent:Chat?) {
-        if(child.kind!="subagent") open(child) else open(parent ?: Chat(child.parent,child.parentTitle.ifBlank { "对话" },app=child.app))
+    fun openChild(child:Chat,parent:Chat?) = open(childTarget(child,parent))
+
+    private var treeRevision = 0
+    fun setGroupDelegated(enabled:Boolean) = operation { g ->
+        store.groupDelegated(enabled)
+        treeRevision++
+        commit(g) { it.copy(groupDelegated=enabled, moreKids=emptyMap(), chats=emptyList(), listCursor=null, listMore=false) }
+        loadChats(g)
+    }
+
+    fun unlinkDelegated(child:Chat) = operation { g ->
+        val result=deviceCall("chats/unlink", body=JSONObject().put("app",child.app).put("id",child.id))
+        check(result.optBoolean("ok")) { result.string("text").ifBlank { "移出失败" } }
+        treeRevision++
+        commit(g) { it.copy(notice="已移出到顶层列表", moreKids=emptyMap()) }
+        loadChats(g)
+    }
+
+    private var settingsRequest=0
+    fun loadDelegationSettings() = delegationSettings(null)
+    fun setDelegationInfer(enabled:Boolean) = delegationSettings(enabled)
+    private fun delegationSettings(enabled:Boolean?) {
+        val before=state.value
+        val device=before.device ?: return
+        if (before.delegationInferBusy) return
+        val request=++settingsRequest
+        mutable.update { it.copy(delegationInfer=enabled ?: before.delegationInfer, delegationInferBusy=true) }
+        viewModelScope.launch {
+            try {
+                val result=deviceCall("settings/delegation", body=enabled?.let { JSONObject().put("delegation_infer",it) })
+                val value=result.getBoolean("delegation_infer")
+                mutable.update { if(request==settingsRequest && it.device?.id==device.id) it.copy(delegationInfer=value,delegationInferBusy=false) else it }
+            } catch(e:CancellationException) { throw e }
+            catch(e:Exception) {
+                mutable.update { if(request==settingsRequest && it.device?.id==device.id) it.copy(delegationInfer=before.delegationInfer,delegationInferBusy=false,notice=e.message ?: "读取或保存归类设置失败") else it }
+            }
+        }
     }
 
     /** A request to the selected computer from a settings page or a menu: notifications, voice, archived conversations. */
@@ -962,7 +1011,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         api?.close(); work?.cancel(); catalogJob?.cancel(); signupJob?.cancel(); signupSerial++; agentCatalog.clear(); generation++
         // 11-16: a test may hand in a demo that also streams frames; the app's own is the fixed one.
         api=fixtureApi()
-        mutable.value=ReaderState(screen=Screen.Login,origin="fixture://local",scope="fixture",theme=state.value.theme,dynamic=state.value.dynamic,fixture=true)
+        mutable.value=ReaderState(groupDelegated=state.value.groupDelegated,screen=Screen.Login,origin="fixture://local",scope="fixture",theme=state.value.theme,dynamic=state.value.dynamic,fixture=true)
     }
     override fun onCleared() { api?.close() }
 }

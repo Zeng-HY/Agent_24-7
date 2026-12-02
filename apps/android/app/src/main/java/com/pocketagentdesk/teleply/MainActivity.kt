@@ -341,6 +341,7 @@ const val PrivacyPolicyUrl = "https://pocketagentdesk.com/privacy"
             SectionLabel("用量")
             CardSection { CardRow(s.catalog.usageTitle(),{ usage=true },chevron=true) }
         }
+        DelegationSettings(vm,s)
         SectionLabel("外观")
         SegmentedChoice(listOf("system" to "跟随系统","light" to "浅色","dark" to "深色"),s.theme,{ vm.appearance(it,false) })
         if(s.device!=null) PlatformSettings(s,vm)

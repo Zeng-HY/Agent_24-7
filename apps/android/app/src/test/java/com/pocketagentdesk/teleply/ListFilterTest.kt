@@ -12,7 +12,7 @@ import org.junit.Assert.*
 private class ListApi(private val size: Int = 2) : TestApi() {
     var rows = listOf<Chat>()
     val asked = mutableListOf<Pair<String, String?>>()
-    override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String): Page<Chat> {
+    override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
         asked += status to cursor
         if (status !in setOf("all", "running", "waiting", "idle")) throw ServiceFailure(400, detail = "状态筛选无效")
         val order = compareBy<Chat>({ -(if (sort == "created") it.created else it.updated) }, { it.app }, { it.id })

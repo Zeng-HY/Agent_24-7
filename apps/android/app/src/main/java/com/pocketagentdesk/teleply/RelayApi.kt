@@ -92,7 +92,7 @@ interface ReadApi {
     suspend fun select(device: String)
     suspend fun chats(device: String, query: String, cursor: String?): Page<Chat>
     /** The web list (spec 4.1): [app] is "all" or one source; [sort] updated / created; [status] all / running / waiting / done. */
-    suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String = "updated", status: String = "all"): Page<Chat> =
+    suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String = "updated", status: String = "all", groupDelegated: Boolean = false): Page<Chat> =
         chats(device, query, cursor).let { page -> page.copy(items=page.items.map { if(it.app.isBlank()) it.copy(app=if(app=="all") "codex" else app) else it }) }
     /** [count]: the latest messages to read (web: 60 for the page, 5 to see a conversation is there before opening it). */
     suspend fun history(device: String, chat: String, before: String? = null, around: String? = null, count: Int = 60): Page<Message>
@@ -300,7 +300,7 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         /** Fields of DeepSeek's state that change on every read while it works and that the phone does not show. */
         val DeepSeekUnshown=listOf("seq","subagents","inbox")
         val DetailRoutes=setOf("chat/new/options","chat/folders","chat/new/draft","chat/new","chat/new/state","chat/new/retry","chat/new/references","composer/references","files/places","files/list","files/image","files/remove","codex/remove-attachment","codex/attachments","chat/files","chat/diff","file/text","file/meta","file/zip","deepseek/models","deepseek/permissions","deepseek/model","deepseek/permission","deepseek/answer","deepseek/approval","claude/catalog","claude/setting","claude/choose","claude/menu","claude/close-menu","chat/projects","chat/open","chat/resolve",
-            "claude/next","claude/task","chat/check","chat/archive","chat/unarchive","chat/delete","chat/archived","chats/children","notify","notify/ntfy","notify/automations","notify/test","voice/status","voice/terms","voice/terms/entry","voice/terms/remove","voice/terms/learn","voice/tidy","status","usage","usage/codex-reset")
+            "claude/next","claude/task","chat/check","chat/archive","chat/unarchive","chat/delete","chat/archived","chats/unlink","settings/delegation","chats/children","notify","notify/ntfy","notify/automations","notify/test","voice/status","voice/terms","voice/terms/entry","voice/terms/remove","voice/terms/learn","voice/tidy","status","usage","usage/codex-reset")
         /** Seconds the computer may take: Claude's buttons wait for its window (web 65 s), archiving for its records. */
         val SlowRoutes=mapOf("claude/next" to 65L,"claude/task" to 65L,"chat/archive" to 65L,"chat/unarchive" to 95L,"chat/delete" to 125L,"chat/archived" to 25L,"notify" to 35L,"notify/ntfy" to 35L,"notify/automations" to 35L,"notify/test" to 35L,"voice/tidy" to 65L,"status" to 10L,"usage" to 45L,"usage/codex-reset" to 75L)
     }
@@ -442,9 +442,9 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
     override suspend fun chats(device: String, query: String, cursor: String?) = request(devicePath(device,"/api/chats"), mapOf("app" to app, "limit" to "40", "query" to query, "cursor" to cursor)).let { j ->
         Page(j.rows("items") { require(it.string("app") == app) { "来源应用不匹配" }; parseChat(it) }, j.string("next_cursor").ifBlank { null }, j.optBoolean("has_more"))
     }
-    override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String): Page<Chat> {
+    override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
         require(app == "all" || isValidAgentId(app)) { "来源应用无效" }
-        return request(devicePath(device,"/api/chats"), mapOf("app" to app, "limit" to "40", "query" to query, "cursor" to cursor, "sort" to sort, "status" to status)).let { j ->
+        return request(devicePath(device,"/api/chats"), mapOf("app" to app, "limit" to "40", "query" to query, "cursor" to cursor, "sort" to sort, "status" to status, "group_delegated" to if (groupDelegated) "1" else null)).let { j ->
             Page(j.rows("items") { val c=parseChat(it); require(isValidAgentId(c.app) && (app=="all" || c.app==app)) { "来源应用不匹配" }; c }, j.string("next_cursor").ifBlank { null }, j.optBoolean("has_more"))
         }
     }

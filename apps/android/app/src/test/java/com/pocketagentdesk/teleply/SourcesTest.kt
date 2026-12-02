@@ -41,7 +41,7 @@ private class SourceApi : TestApi() {
         // An app with no conversations is still a group (chat_projects.tree); an app not installed is not (remote.py).
         return JSONObject().put("apps", JSONArray(apps[device].orEmpty().map { JSONObject().put("app", it).put("name", manifests[device]?.find { m -> m.id == it }?.displayName() ?: sourceName(it)).put("projects", JSONArray()) }))
     }
-    override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String): Page<Chat> {
+    override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
         listed += device to app
         val rows = apps[device].orEmpty().filter { app == "all" || it == app }.map { Chat("$it-1", "$it 对话", app = it) }
         return Page(rows)

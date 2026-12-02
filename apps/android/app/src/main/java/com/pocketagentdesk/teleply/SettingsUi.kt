@@ -43,6 +43,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+@Composable
+fun DelegationSettings(vm:ReaderViewModel,s:ReaderState) {
+    LaunchedEffect(s.device?.id) { vm.loadDelegationSettings() }
+    SectionLabel("跨助手归类")
+    CardSection {
+        SwitchRow("将跨助手指挥的对话折叠到主对话下",s.groupDelegated,!s.busy,onChange=vm::setGroupDelegated)
+        SwitchRow("自动从记录识别第三方调度器",s.delegationInfer == true,
+            s.device!=null && !s.delegationInferBusy && s.delegationInfer!=null,
+            "开启后会尝试从近期工具输出里识别外部脚本拉起的对话；如有误归类可随时移出到顶层",vm::setDelegationInfer)
+    }
+}
+
 /** A settings row with a switch; the whole row toggles it. */
 @Composable
 fun SwitchRow(title: String, checked: Boolean, enabled: Boolean = true, detail: String? = null, onChange: (Boolean) -> Unit) {

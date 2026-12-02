@@ -15,6 +15,27 @@ import org.junit.Assert.*
 import java.util.concurrent.TimeUnit
 
 class RelayApiTest {
+    @Test fun delegationRequestsUseDeviceRoutesAndOptInGrouping()=runTest {
+        for (grouped in listOf(false,true)) {
+            response("""{"items":[]}""")
+            api.chatList(device,"all","",null,groupDelegated=grouped)
+            val url=server.takeRequest().requestUrl!!
+            assertEquals(if(grouped) "1" else null,url.queryParameter("group_delegated"))
+        }
+        for ((route,body) in listOf(
+            "chats/unlink" to JSONObject().put("id","child").put("app","claude"),
+            "settings/delegation" to null,
+            "settings/delegation" to JSONObject().put("delegation_infer",true)
+        )) {
+            response("{}")
+            api.detail(device,route,body=body)
+            val call=server.takeRequest()
+            assertEquals("/d/$device/api/$route",call.requestUrl!!.encodedPath)
+            assertEquals(if(body==null) "GET" else "POST",call.method)
+            if(body!=null) assertEquals(body.toString(),call.body.readUtf8())
+        }
+    }
+
     @Test fun sourceIdentityUploadAndDownloadStayDeviceBound()=runTest {
         val ds=api.forSource("deepseek")
         response("""{"app":"deepseek","id":"chat","messages":[]}""");ds.history(device,"chat")
