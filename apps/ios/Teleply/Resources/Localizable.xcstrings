@@ -361,6 +361,16 @@
         }
       }
     },
+    "%lld 项未允许": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld denied"
+          }
+        }
+      }
+    },
     "%lld个工作中": {
       "localizations": {
         "en": {
@@ -1293,6 +1303,16 @@
         }
       }
     },
+    "使用中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active"
+          }
+        }
+      }
+    },
     "侧边": {
       "localizations": {
         "zh-Hans": {
@@ -1641,6 +1661,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Show %lld more (of %lld)"
+          }
+        }
+      }
+    },
+    "再点 %lld 次开启开发者选项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap %lld more times to enable Developer Options"
+          }
+        }
+      }
+    },
+    "再点 %lld 次隐藏开发者选项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap %lld more times to hide Developer Options"
           }
         }
       }
@@ -2305,6 +2345,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cancel Queue"
+          }
+        }
+      }
+    },
+    "口语自动整理为书面语，可撤销": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Polish spoken text into written form (undoable)"
           }
         }
       }
@@ -3297,6 +3347,16 @@
         }
       }
     },
+    "对话显示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation Display"
+          }
+        }
+      }
+    },
     "对话菜单": {
       "localizations": {
         "en": {
@@ -3343,6 +3403,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Export Diagnostics"
+          }
+        }
+      }
+    },
+    "将跨助手子对话折叠到主对话下": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group cross-assistant sub-chats under main chat"
           }
         }
       }
@@ -3717,6 +3787,26 @@
         }
       }
     },
+    "已开启": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        }
+      }
+    },
+    "已开启开发者选项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Developer options enabled"
+          }
+        }
+      }
+    },
     "已归档对话": {
       "localizations": {
         "en": {
@@ -4087,6 +4177,16 @@
         }
       }
     },
+    "已隐藏开发者选项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Developer options hidden"
+          }
+        }
+      }
+    },
     "常用提示语": {
       "localizations": {
         "en": {
@@ -4333,12 +4433,32 @@
         }
       }
     },
+    "当前电脑未开启语音服务，将使用 iPhone 系统识别。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice service is off on this computer; using iPhone speech recognition."
+          }
+        }
+      }
+    },
     "录屏演示": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Record a demo"
+          }
+        }
+      }
+    },
+    "录音交由电脑识别，不保存在手机上，结果仅填入输入框。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio is transcribed on your computer, never saved on this phone, and only placed in the input box."
           }
         }
       }
@@ -4823,6 +4943,16 @@
         }
       }
     },
+    "把同一次任务里其他助手或外部脚本发起的对话归到主对话下，可随时移回顶层。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Groups chats started by other assistants or scripts in the same task under the main chat. You can move them back anytime."
+          }
+        }
+      }
+    },
     "把较早的对话压成摘要，腾出上下文": {
       "localizations": {
         "en": {
@@ -4989,6 +5119,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reasoning effort"
+          }
+        }
+      }
+    },
+    "推送通知": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push Notifications"
           }
         }
       }
@@ -6189,6 +6329,16 @@
         }
       }
     },
+    "未开启": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        }
+      }
+    },
     "未找到匹配技能。": {
       "localizations": {
         "en": {
@@ -6495,6 +6645,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Very High"
+          }
+        }
+      }
+    },
+    "构建信息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build Info"
           }
         }
       }
@@ -8377,6 +8537,16 @@
         }
       }
     },
+    "示例": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo"
+          }
+        }
+      }
+    },
     "示例无需真实账号或密码，数据都是固定的，不连接真实服务。": {
       "localizations": {
         "en": {
@@ -8767,6 +8937,16 @@
         }
       }
     },
+    "系统通知设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Notification Settings"
+          }
+        }
+      }
+    },
     "系统里关了遥应的实时活动：到系统设置 → 遥应 里打开。": {
       "localizations": {
         "en": {
@@ -8983,6 +9163,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Wrap Lines"
+          }
+        }
+      }
+    },
+    "自动识别外部工具发起的子对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-detect sub-chats started by external tools"
           }
         }
       }
@@ -9287,6 +9477,16 @@
         }
       }
     },
+    "诊断": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostics"
+          }
+        }
+      }
+    },
     "诊断测速": {
       "localizations": {
         "en": {
@@ -9303,6 +9503,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Diagnostics"
+          }
+        }
+      }
+    },
+    "诊断记录包括最近的请求耗时和崩溃报告，不含对话内容和登录凭据。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes recent request timings and crash reports. No conversation content or credentials."
           }
         }
       }
@@ -9423,6 +9633,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "While you talk, iPhone’s own recognition shows the words; the recording also goes to the computer, and its transcript replaces them when ready. Recordings aren’t kept on the phone, and text only goes into the text box, never sent by itself."
+          }
+        }
+      }
+    },
+    "说话时先由 iPhone 即时出字，松手后自动替换为电脑转写结果。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone transcribes live while speaking, then replaces it with your computer's transcript."
           }
         }
       }
@@ -9853,6 +10073,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Account deleted."
+          }
+        }
+      }
+    },
+    "账号管理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account"
           }
         }
       }
@@ -11065,6 +11295,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hide Password"
+          }
+        }
+      }
+    },
+    "隐藏开发者选项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Developer Options"
           }
         }
       }

@@ -5,45 +5,52 @@ import TeleplyModel
 import TeleplyState
 import UIKit
 
-/// 设置 → 手机通知 (spec 4.6, 7; plan "Teleply - iOS 原生推送方案"): one green switch for 遥应通知, this phone's own
-/// notifications through Apple's push service, kept by the service for the whole account (AppModel+Push). Nothing else
-/// (user 10-28: "苹果端这里不要保留什么bark了，手机通知也就是简单的绿色开关即可，也不用说明文字"): a line under it only
-/// when something went wrong. Turned off in the system's settings, the switch opens 遥应's page there.
-struct NotifySection: View {
+/// 设置 → 通知: native Teleply push switch, Live Activity (Dynamic Island) switch, and system notification settings.
+struct NotifySettingsView: View {
     let model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let push = model.push
-        Section {
-            Toggle("遥应通知", isOn: Binding(get: { push.phase == .on }, set: { switchTo($0) }))
+        List {
+            Section {
+                Toggle("推送通知", isOn: Binding(get: { push.phase == .on }, set: { switchTo($0) }))
+                    .tint(.green)
+                    .disabled(push.working || push.phase == .checking || push.phase == .unavailable)
+                Toggle("灵动岛", isOn: Binding(get: { model.island.wanted }, set: { on in
+                    Task { await model.islandSetWanted(on) }
+                }))
                 .tint(.green)
-                .disabled(push.working || push.phase == .checking || push.phase == .unavailable)
-            Toggle("灵动岛", isOn: Binding(get: { model.island.wanted }, set: { on in
-                Task { await model.islandSetWanted(on) }
-            }))
-            .tint(.green)
-            .disabled(push.phase != .on || model.island.working || model.island.enabled == false)
-        } header: {
-            Text("手机通知")
-        } footer: {
-            if let note = push.note {
-                Text(L(note))
-                    .task(id: note) { AccessibilityNotification.Announcement(L(note)).post() }
-            } else if push.phase == .unavailable {
-                Text("服务器还没开通遥应通知")
-            } else if model.island.enabled == false {
-                Text(L(UIDevice.current.userInterfaceIdiom == .pad
-                        ? "这台 iPad 没有可用的实时活动。"
-                        : "系统里关了遥应的实时活动：到系统设置 → 遥应 里打开。"))
+                .disabled(push.phase != .on || model.island.working || model.island.enabled == false)
+            } footer: {
+                if let note = push.note {
+                    Text(L(note))
+                        .task(id: note) { AccessibilityNotification.Announcement(L(note)).post() }
+                } else if push.phase == .unavailable {
+                    Text("服务器还没开通遥应通知")
+                } else if model.island.enabled == false {
+                    Text(L(UIDevice.current.userInterfaceIdiom == .pad
+                            ? "这台 iPad 没有可用的实时活动。"
+                            : "系统里关了遥应的实时活动：到系统设置 → 遥应 里打开。"))
+                }
             }
+            .listRowBackground(Palette.controlFill)
+            Section {
+                Button("系统通知设置") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                }
+                .foregroundStyle(Palette.ink)
+            }
+            .listRowBackground(Palette.controlFill)
         }
-        .listRowBackground(Palette.controlFill)
+        .scrollContentBackground(.hidden)
+        .background(Palette.page)
+        .navigationTitle("通知")
+        .navigationBarTitleDisplayMode(.inline)
         .task {
             await model.pushRefresh()
             await model.islandReadEnabled()
         }
-        // back from the system's settings, where the switch may have changed
         .onChange(of: scenePhase) { if scenePhase == .active { Task { await model.pushRefresh() } } }
     }
 
@@ -54,88 +61,105 @@ struct NotifySection: View {
         }
         Task {
             if on { await model.pushTurnOn() } else { await model.pushTurnOff() }
-            await model.islandLaunch()  // 0.6.0: a fresh install follows 遥应通知
+            await model.islandLaunch()
         }
     }
 }
 
-/// 设置 → 语音输入 (spec 4.6; web voice-ui.js): 录音后自动整理 and 语音词典, both of the computer's voice service.
-/// A computer with voice turned off leaves the microphone to the phone's own recogniser; one that can only
-/// transcribe shows the phone's words first and replaces them with the computer's transcript, and this says so.
-struct VoiceSection: View {
+/// 设置 → 语音输入: Pro transcription quota (when available), 录音后自动整理, and 语音词典.
+struct VoiceSettingsView: View {
     let model: AppModel
     @State private var tidy = VoiceSettings.tidy
     @State private var route: VoiceRoute?
 
     var body: some View {
-        Section {
-            if model.proVoiceAvailable, let voice = model.account?.voice {
-                let left = max(0, voice.cap - voice.used)
-                Text(left >= 3600 ? LF("Pro 转写 · 本月还剩 %lld 小时", left / 3600)
-                                  : LF("Pro 转写 · 本月还剩 %lld 分钟", left / 60))
-                Toggle("用我的电脑转写", isOn: Binding(get: { model.useComputerVoice },
-                                                   set: { model.useComputerVoice = $0 }))
-            }
-            Toggle(isOn: $tidy) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("录音后自动整理")
-                    Text("电脑识别出文字后，再把口语整理成书面语；可以撤销。")
-                        .captionFont()
-                        .foregroundStyle(Palette.muted)
+        List {
+            Section {
+                if model.proVoiceAvailable, let voice = model.account?.voice {
+                    let left = max(0, voice.cap - voice.used)
+                    Text(left >= 3600 ? LF("Pro 转写 · 本月还剩 %lld 小时", left / 3600)
+                                      : LF("Pro 转写 · 本月还剩 %lld 分钟", left / 60))
+                    Toggle("用我的电脑转写", isOn: Binding(get: { model.useComputerVoice },
+                                                       set: { model.useComputerVoice = $0 }))
                 }
+                Toggle(isOn: $tidy) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("录音后自动整理")
+                        Text("口语自动整理为书面语，可撤销")
+                            .captionFont()
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+                .disabled(route == VoiceRoute.phone)
+                .onChange(of: tidy) { VoiceSettings.tidy = tidy }
+                NavigationLink("语音词典") {
+                    VoiceTermsView(model: model).id(model.scope + "/" + (model.device?.id ?? ""))
+                }
+            } footer: {
+                Text(L(footer))
             }
-            .disabled(route == VoiceRoute.phone)
-            .onChange(of: tidy) { VoiceSettings.tidy = tidy }
-            .task(id: model.device?.id) {
-                await model.refreshVoiceUsage()
-                route = await model.voiceRoute()
-            }
-            .onChange(of: model.cloudVoiceAvailable) { Task { route = await model.voiceRoute() } }
-            NavigationLink("语音词典") {
-                VoiceTermsView(model: model).id(model.scope + "/" + (model.device?.id ?? ""))
-            }
-        } header: {
-            Text("语音输入")
-        } footer: {
-            Text(L(footer))
+            .listRowBackground(Palette.controlFill)
+            .tint(.green)
         }
-        .listRowBackground(Palette.controlFill)
-        // Green, as 遥应通知's switch above and as iOS draws one.
-        .tint(.green)
+        .scrollContentBackground(.hidden)
+        .background(Palette.page)
+        .navigationTitle("语音输入")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: model.device?.id) {
+            await model.refreshVoiceUsage()
+            route = await model.voiceRoute()
+        }
+        .onChange(of: model.cloudVoiceAvailable) { Task { route = await model.voiceRoute() } }
     }
 
-    /// What voice does on this computer (handoff iOS 语音 §2.5): the two ways the computer hears it, or the phone alone.
     private var footer: String {
         if route == .cloud { return "说话时由 iPhone 即时出字，松手后换成 Pro 转写。" }
         if route == VoiceRoute.phone {
-            return "这台电脑没开语音：麦克风会改用 iPhone 自带的识别，结果同样只放进输入框。"
+            return "当前电脑未开启语音服务，将使用 iPhone 系统识别。"
         }
         if route == VoiceRoute.phoneThenComputer {
-            return "说话时先用 iPhone 自带的识别出字；录音同时交给电脑转写，转写好后自动换上。录音不保存在手机上，文字只放进输入框，不会自动发送。"
+            return "说话时先由 iPhone 即时出字，松手后自动替换为电脑转写结果。"
         }
-        return "录音交给电脑上的语音服务识别，不保存在手机上；识别出的文字只放进输入框，不会自动发送。"
+        return "录音交由电脑识别，不保存在手机上，结果仅填入输入框。"
     }
 }
 
-/// The system permissions the app asks for (spec 4.6): where each stands; a tap opens 遥应's page in Settings.
-struct PermissionSection: View {
+/// Counts how many permissions among notifications, microphone, speech, and camera are explicitly denied.
+@MainActor
+func deniedPermissionCount() async -> Int {
+    var count = 0
+    if await SystemPush().permission() == .denied { count += 1 }
+    if AVAudioApplication.shared.recordPermission == .denied { count += 1 }
+    let speech = SFSpeechRecognizer.authorizationStatus()
+    if speech == .denied || speech == .restricted { count += 1 }
+    let camera = AVCaptureDevice.authorizationStatus(for: .video)
+    if camera == .denied || camera == .restricted { count += 1 }
+    return count
+}
+
+/// 设置 → 系统权限: status of each permission; tapping opens 遥应 in system Settings.
+struct PermissionSettingsView: View {
     @State private var tick = 0
     @State private var notifications = "…"
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let _ = tick
-        Section {
-            row("通知", notifications)
-                .task(id: tick) { notifications = await notificationStatus() }
-            row("麦克风", microphone)
-                .onChange(of: scenePhase) { if scenePhase == .active { tick += 1 } }
-            row("语音识别", speech)
-            row("相机", camera)
-        } header: {
-            Text("系统权限")
+        List {
+            Section {
+                row("通知", notifications)
+                    .task(id: tick) { notifications = await notificationStatus() }
+                row("麦克风", microphone)
+                row("语音识别", speech)
+                row("相机", camera)
+            }
+            .listRowBackground(Palette.controlFill)
         }
-        .listRowBackground(Palette.controlFill)
+        .scrollContentBackground(.hidden)
+        .background(Palette.page)
+        .navigationTitle("系统权限")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: scenePhase) { if scenePhase == .active { tick += 1 } }
     }
 
     /// Read from the system each time (it can only be changed there); the others are read as the rows draw.
