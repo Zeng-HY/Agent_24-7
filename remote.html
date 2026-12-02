@@ -574,8 +574,8 @@ function toggleFold(c) {
   try { localStorage.setItem('lbr_conv_folds', JSON.stringify([...convFolds].slice(-200))); } catch (e) {}
   renderConvs();
 }
-function openChild(ch, parent) {  // a subagent's own record is not readable: open the conversation that shows its card
-  if (ch.kind !== 'subagent') return openConv(ch);
+function openChild(ch, parent) {
+  if (ch.readable === true || ch.kind !== 'subagent') return openConv(ch);
   openConv(parent || {app: ch.app, id: ch.parent, title: ch.parent_title || '', folder: '', status: 'idle', updated: 0});
 }
 async function moreChildren(c) {
