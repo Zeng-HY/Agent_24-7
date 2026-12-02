@@ -149,6 +149,7 @@ STATIC_FILES = {
     "/activity-ui.js": ("activity-ui.js", "application/javascript; charset=utf-8"),
     "/generic-ui.js": ("generic-ui.js", "application/javascript; charset=utf-8"),
     "/sidebar-ui.js": ("sidebar-ui.js", "application/javascript; charset=utf-8"),
+    "/delegation-ui.js": ("delegation-ui.js", "application/javascript; charset=utf-8"),
     "/reading-ui.js": ("reading-ui.js", "application/javascript; charset=utf-8"),
     "/voice-ui.js": ("voice-ui.js", "application/javascript; charset=utf-8"),
     "/notify-ui.js": ("notify-ui.js", "application/javascript; charset=utf-8"),
@@ -565,11 +566,13 @@ class Handler(BaseHTTPRequestHandler):
         if urlsplit(self.path).path != '/api/chats/link':
             self._json({'error':'没有这个接口'},404)
             return
-        body=self._body()
+        self._unlink(self._body())
+
+    def _unlink(self,body):
         try:
             child=delegations.endpoint(body) if 'app' in body else delegations.relation_endpoint(body,'child')
             self.server.delegations.unlink(*child)
-            self._json({'ok':True})
+            self._json({'ok':True,'text':'已移出到顶层列表'})
         except ValueError as exc:self._json({'error':str(exc)},400)
 
     def do_POST(self) -> None:
@@ -897,6 +900,9 @@ class Handler(BaseHTTPRequestHandler):
             agent, sub = self._agent_for_unified(path)
             if agent is not None:
                 agent.http_post(self, sub, body)
+            return
+        if path == '/api/chats/unlink':
+            self._unlink(body)
             return
         if path == '/api/chats/link':
             try:

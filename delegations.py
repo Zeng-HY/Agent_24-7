@@ -12,7 +12,7 @@ import app_paths
 
 PRIORITY = {'explicit': 3, 'teleply_new': 3, 'hook_env': 2, 'inferred': 1}
 ENV_APPS = {'ANTIGRAVITY_CONVERSATION_ID': 'antigravity', 'DSH_SESSION_ID': 'deepseek',
-            'CLAUDE_SESSION_ID': 'claude'}
+            'CLAUDE_SESSION_ID': 'claude', 'CODEX_THREAD_ID': 'codex'}
 TAIL = 128 * 1024
 
 
@@ -110,7 +110,7 @@ class Delegations:
         for app, tid in pairs:
             if app != child_app and isinstance(tid, str) and tid.strip():
                 try:
-                    return self.record_link(child_app, child_id, app, tid, 'hook_env')
+                    return self.record_link(child_app, child_id, app, tid.strip(), 'hook_env')
                 except ValueError:
                     continue
         return False
@@ -261,6 +261,8 @@ class Delegations:
                             pass
                     items.append(item)
                 self.infer_once(items, {row['app']: read for row in items}, enabled=True)
+            except Exception:
+                pass
             finally:
                 self.scan_lock.release()
         threading.Thread(target=scan, name='delegation-infer', daemon=True).start()
@@ -310,6 +312,7 @@ def timestamp(item):
         return value * 1000 if value < 100000000000 else value
     if isinstance(value, str):
         try:
+            value = re.sub(r'(\.\d{6})\d+', r'\1', value)
             return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp() * 1000
         except (ValueError, OSError, OverflowError):
             pass
@@ -326,7 +329,7 @@ def record_times(raw):
 
 
 def tool_records(raw):
-    types = {'tool_call', 'tool_result', 'tool_use', 'function_call', 'function_call_output',
+    types = {'GENERIC', 'tool_call', 'tool_result', 'tool_use', 'function_call', 'function_call_output',
              'custom_tool_call', 'custom_tool_call_output'}
     for line in raw.splitlines():
         try:

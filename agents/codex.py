@@ -567,6 +567,7 @@ class CodexAgent(Agent):
             has_queued=apptools.queues.has_any,
             on_change=lambda tid: apptools._status_cache.pop(tid, None),
             on_waiting=on_waiting,
+            on_env=getattr(getattr(server, 'delegations', None), 'record_env_link', None),
             log=log,
         )
         bridge._codex_hooks = hooks

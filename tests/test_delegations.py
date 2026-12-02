@@ -54,6 +54,24 @@ def test_env(ledger,name,value,expected):
     assert ledger.all_links()['codex','c']['parent_app'] == expected
 
 
+def test_env_strips_parent_id(ledger):
+    assert ledger.record_env_link('claude','child',{'CODEX_THREAD_ID':' parent  '})
+    assert ledger.all_links()['claude','child']['parent_id']=='parent'
+
+
+def test_generic_output_timestamp(ledger,monkeypatch):
+    from datetime import datetime, timezone
+    stamp='2026-01-02T03:04:05.1234567Z'
+    now=datetime(2026,1,2,3,4,5,123456,tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(time,'time',lambda:now)
+    assert delegations.timestamp({'created_at':stamp})==now*1000
+    tid='synthetic-child-00003'
+    child=row('codex',tid,now*1000,created=now*1000)
+    parent=row('antigravity','parent',now*1000+400000,created=now*1000-1000)
+    raw=json.dumps({'type':'GENERIC','created_at':stamp,'content':tid})
+    assert ledger.infer_once([parent,child],{'antigravity':lambda *_:raw},True)==1
+
+
 def test_tree(ledger):
     rows=[row('a','1'),row('b','2',status='waiting'),row('c','3',children=[
         row('c','n',12,status='running',kind='subagent',parent='3')]),row('d','4',10)]
@@ -190,6 +208,23 @@ def test_scan_throttle(ledger,monkeypatch):
     threads[0].target()
     ledger.schedule(catalog)
     assert len(threads)==1
+
+
+@pytest.mark.parametrize('body',[{'app':'codex','id':'b'},{'child_app':'codex','child_id':'b'}])
+def test_unlink_over_post(server,ledger,body):
+    ledger.record_link('codex','b','claude','a')
+    assert api(server,'POST','/api/chats/unlink',body)==(200,{'ok':True,'text':'已移出到顶层列表'})
+    assert ledger.stats()=={'links':0,'unlinked':1}
+
+
+def test_scan_error_releases_lock(ledger,monkeypatch):
+    class Thread:
+        def __init__(self,target,**kwargs):
+            self.start=target
+    monkeypatch.setattr(delegations.threading,'Thread',Thread)
+    ledger.schedule(Mock(side_effect=OSError('fixture unavailable')))
+    assert ledger.scan_lock.acquire(blocking=False)
+    ledger.scan_lock.release()
 
 
 def test_settings(server,monkeypatch):

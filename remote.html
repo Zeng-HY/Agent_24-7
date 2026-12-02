@@ -170,6 +170,12 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
   .conv.conv-fold::before { content:'▸ '; } .conv.conv-fold.open::before { content:'▾ '; }
   .conv.conv-child { position:relative; padding:9px 4px 9px 24px; border-top:0; }
   .conv.conv-child::before { content:''; position:absolute; left:11px; top:8px; bottom:8px; width:2px; border-radius:1px; background:var(--line); }
+  .conv.conv-child { padding-left:calc(12px + 12px * var(--depth,1)); }
+  .conv.conv-child::before { left:calc(12px * var(--depth,1) - 1px); opacity:var(--branch-opacity,1); }
+  .conv[data-depth="2"] { --depth:2; --branch-opacity:.75; }
+  .conv[data-depth="3"] { --depth:3; --branch-opacity:.55; }
+  .badge.badge-sm { font-size:10px; padding:1px 4px; }
+  .conv-unlink { position:relative; z-index:3; margin-inline-start:8px; color:var(--blue); font-size:12px; }
   .conv.conv-child .ct { font-weight:500; font-size:15px; }
   .conv.conv-child .c2 { margin-top:2px; font-size:12px; }
   .conv.conv-more { padding:6px 4px 14px 24px; border-top:0; color:var(--blue); font-size:13px; }
@@ -550,15 +556,27 @@ function takeInitialConvPage(app) {
   const first = initialConvPage; initialConvPage = null;
   return first?.app === app ? first.promise : null;
 }
+function delegationQuery() {
+  try { return localStorage.getItem('lbr_group_delegated') === '1' ? '&group_delegated=1' : ''; }
+  catch (_) { return ''; }
+}
+let delegationRevision = 0;
+function refreshDelegations() {
+  delegationRevision++;
+  convMoreKids.clear();
+  initialConvPage = null;
+  if (window.readingUI) return readingUI.loadList(false,true);
+  return loadConvs();
+}
 async function loadConvs() {
   if(window.readingUI)return readingUI.loadList();
   if (convLoading) return; convLoading = true;
-  const app = convApp;
-  const request = api('/api/chats?app=' + app + '&limit=' + CONV_PAGE_SIZE);
+  const app = convApp, revision = delegationRevision;
+  const request = api('/api/chats?app=' + app + '&limit=' + CONV_PAGE_SIZE + delegationQuery());
   initialConvPage = {app, promise: request};
-  try { const j = await request; if (!window.readingUI && app === convApp) { convItems = j.items; renderConvs(); } }
+  try { const j = await request; if (!window.readingUI && app === convApp && revision === delegationRevision) { convItems = j.items; renderConvs(); } }
   catch (e) { $('convHint').textContent = '读不到对话：' + e.message; }
-  finally { convLoading = false; }
+  finally { convLoading = false; if (!window.readingUI && revision !== delegationRevision) loadConvs(); }
 }
 // A conversation's children fold under it (10-20): DeepSeek subagents and the one-shot sessions a script started from
 // it; DeepSeek's sessions in no workspace are one row, 未分组的会话 (group). Open folds are kept on the phone.
@@ -567,7 +585,7 @@ const convMoreKids = new Map();  // row key → children fetched past the first 
 function convKey(c) { return c.app + ':' + c.id; }
 function pressable(node, act) {
   node.tabIndex = 0; node.setAttribute('role', 'button'); node.onclick = act;
-  node.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } };
+  node.onkeydown = e => { if (e.target === node && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); act(); } };
 }
 function toggleFold(c) {
   const k = convKey(c); if (convFolds.has(k)) convFolds.delete(k); else convFolds.add(k);
@@ -576,20 +594,24 @@ function toggleFold(c) {
 }
 function openChild(ch, parent) {
   if (ch.readable === true || ch.kind !== 'subagent') return openConv(ch);
-  openConv(parent || {app: ch.app, id: ch.parent, title: ch.parent_title || '', folder: '', status: 'idle', updated: 0});
+  if (parent && (!ch.parent || (parent.app === ch.app && parent.id === ch.parent))) return openConv(parent);
+  openConv({app: ch.app, id: ch.parent, title: ch.parent_title || '', folder: '', status: 'idle', updated: 0});
 }
 async function moreChildren(c) {
   const k = convKey(c), have = (c.children || []).length + (convMoreKids.get(k) || []).length;
   try {
-    const j = await api('/api/chats/children?app=' + c.app + '&id=' + encodeURIComponent(c.id) + '&offset=' + have + '&limit=50');
+    const revision = delegationRevision;
+    const j = await api('/api/chats/children?app=' + c.app + '&id=' + encodeURIComponent(c.id) + '&offset=' + have + '&limit=50' + delegationQuery());
+    if (revision !== delegationRevision) return;
     convMoreKids.set(k, [...(convMoreKids.get(k) || []), ...j.items]); renderConvs();
   } catch (e) { toast(e.message, true); }
 }
-function convRow(c, child = false) {
+function convRow(c, parent = null) {
+  const child = !!parent;
   const row = el('div', 'conv' + (child ? ' conv-child' : c.group ? ' conv-group' : ''));
   const l1 = el('div', 'c1');
-  if (!child) {
-    const badge = el('span', 'badge ' + c.app, Agents.name(c.app));
+  if (!child || c.app !== parent.app) {
+    const badge = el('span', 'badge ' + (child ? 'badge-sm ' : '') + c.app, Agents.name(c.app));
     const bg = Agents.badgeColor(c.app);
     if (bg) badge.style.background = bg;
     l1.appendChild(badge);
@@ -600,12 +622,60 @@ function convRow(c, child = false) {
   l2.appendChild(el('span', 'st ' + c.status, STATUS[c.status] || c.status));
   if (c.group) l2.appendChild(document.createTextNode(' · ' + (c.child_count || 0) + ' 个' + (c.child_running ? '，' + c.child_running + ' 个运行中' : '')));
   else if (c.kind === 'subagent') l2.appendChild(document.createTextNode(' · 子智能体'));
+  else if (c.kind === 'delegated') l2.appendChild(document.createTextNode(' · 跨助手任务'));
   else if (c.folder) l2.appendChild(document.createTextNode(' · ' + c.folder));
+  if (!child && c.delegated_from) l2.appendChild(document.createTextNode(' · 由「' + (c.delegated_from.title || c.parent_title) + '」指挥'));
   if (!child && c.kind) l2.appendChild(document.createTextNode(c.parent_title ? ' · 属于「' + c.parent_title + '」' : ' · 未分组'));
   row.appendChild(l1); row.appendChild(l2);
   if (c.preview && !child) row.appendChild(el('div', 'c3', c.preview));
   row.dataset.key = convKey(c);
   return row;
+}
+function renderChildren(box, parent, depth) {
+  const count = parent.child_count || 0;
+  if (!count || depth > 3) return;
+  const k = convKey(parent), open = convFolds.has(k);
+  if (!parent.group) {
+    const fold = el('div', 'conv conv-fold' + (open ? ' open' : ''), (open ? '收起子对话' : '子对话 ' + count + ' 个') + (parent.child_running ? ' · ' + parent.child_running + ' 个运行中' : ''));
+    fold.style.paddingLeft = (16 + (depth - 1) * 12) + 'px';
+    fold.dataset.key = 'fold:' + k;
+    fold.setAttribute('aria-expanded', String(open));
+    pressable(fold, () => toggleFold(parent));
+    box.appendChild(fold);
+  }
+  if (!open) return;
+  const seen = new Set();
+  for (const ch of [...(parent.children || []), ...(convMoreKids.get(k) || [])]) {
+    if (seen.has(convKey(ch))) continue;
+    seen.add(convKey(ch));
+    const row = convRow(ch, parent);
+    row.dataset.depth = depth;
+    pressable(row, () => openChild(ch, parent));
+    if (ch.kind === 'delegated') {
+      const button = el('button','conv-unlink','移出');
+      button.type = 'button';
+      button.setAttribute('aria-label','移出到顶层');
+      button.onclick = async e => {
+        e.stopPropagation();
+        button.disabled = true;
+        try {
+          await api('/api/chats/unlink',{app:ch.app,id:ch.id});
+          toast('已移出到顶层列表');
+          await refreshDelegations();
+        } catch (err) { toast(err.message,true); button.disabled = false; }
+      };
+      row.querySelector('.c2').appendChild(button);
+    }
+    box.appendChild(row);
+    renderChildren(box, ch, depth + 1);
+  }
+  if (count > seen.size) {
+    const more = el('div', 'conv conv-more', '再显示 ' + Math.min(50,count - seen.size) + ' 个（共 ' + count + ' 个）');
+    more.style.paddingLeft = (12 + depth * 12) + 'px';
+    more.dataset.key = 'more:' + k;
+    pressable(more, () => moreChildren(parent));
+    box.appendChild(more);
+  }
 }
 function renderConvs() {
   const box = $('convList'); box.innerHTML = '';
@@ -613,23 +683,11 @@ function renderConvs() {
   let previousGroup=null;
   for (const c of (window.interactionUI?.list(convItems)||convItems)) {
     const heading=window.interactionUI?.groupName(c);if(heading&&heading!==previousGroup){box.append(el('h3','display-group',heading));previousGroup=heading;}
-    const row = convRow(c), k = convKey(c), open = convFolds.has(k), count = c.child_count || 0;
+    const row = convRow(c);
     pressable(row, c.group ? () => toggleFold(c) : c.kind ? () => openChild(c, null) : () => openConv(c));
     box.appendChild(row);
-    if (!count) continue;
-    if (c.group) row.setAttribute('aria-expanded', String(open));
-    else {
-      const fold = el('div', 'conv conv-fold' + (open ? ' open' : ''), (open ? '收起子对话' : '子对话 ' + count + ' 个') + (c.child_running ? ' · ' + c.child_running + ' 个运行中' : ''));
-      fold.dataset.key = 'fold:' + k; fold.setAttribute('aria-expanded', String(open)); pressable(fold, () => toggleFold(c));
-      box.appendChild(fold);
-    }
-    if (!open) continue;
-    const seen = new Set(), kids = [...(c.children || []), ...(convMoreKids.get(k) || [])].filter(ch => !seen.has(ch.id) && seen.add(ch.id));
-    for (const ch of kids) { const r = convRow(ch, true); pressable(r, () => openChild(ch, c)); box.appendChild(r); }
-    if (count > kids.length) {
-      const more = el('div', 'conv conv-more', '再显示 ' + Math.min(50, count - kids.length) + ' 个（共 ' + count + ' 个）');
-      more.dataset.key = 'more:' + k; pressable(more, () => moreChildren(c)); box.appendChild(more);
-    }
+    if (c.group) row.setAttribute('aria-expanded', String(convFolds.has(convKey(c))));
+    renderChildren(box, c, 1);
   }
   $('convHint').textContent = '';
 }
@@ -1272,6 +1330,7 @@ function openSheet(id, anchor = null, fromHistory = false) {
   node.style.display = node.classList.contains('dialog-sheet') ? 'flex' : 'block';
   node.style.zIndex = 60 + overlays.length * 2;
   node.setAttribute('role','dialog'); node.setAttribute('aria-modal','true'); node.tabIndex = -1;
+  if (id === 'settingsSheet') window.delegationUI?.loadSettings();
   overlays.push({id,trigger,anchor});
   window.interactionUI?.opened(node);
   syncInert(); fitOverlays(); node.getBoundingClientRect(); requestAnimationFrame(()=> { node.classList.add('is-open'); node.focus({preventScroll:true}); });
@@ -1470,6 +1529,7 @@ setMode('chat'); replaceUIState();
 <script src="/workspace-ui.js"></script>
 <script src="/activity-ui.js"></script>
 <script src="/artifact-preview.js"></script>
+<script src="/delegation-ui.js" defer></script>
 <script src="/reading-ui.js"></script>
 <script src="/claude-ui.js"></script>
 <script src="/references-ui.js"></script>

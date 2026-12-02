@@ -46,12 +46,13 @@
   function preserveList(render){const top=document.querySelector('header').getBoundingClientRect().bottom,row=[...document.querySelectorAll('.conv')].find(n=>n.getBoundingClientRect().bottom>top),key=row?.dataset.key,y=row?.getBoundingClientRect().top;render();if(scrollY>40&&key){const n=[...document.querySelectorAll('.conv')].find(n=>n.dataset.key===key);if(n)window.scrollBy(0,n.getBoundingClientRect().top-y);}}
   // Whether row a comes after row b in the computer's order (chat_history.py sort_key): newest first, then app, then id.
   function sortsAfter(a,b,field){const newer=(Number(b[field])||0)-(Number(a[field])||0);return newer?newer>0:a.app+'\0'+a.id>b.app+'\0'+b.id;}
+  function listIdentity(){return convApp+'|'+query+(window.interactionUI?.query()||'')+delegationQuery()+'|'+delegationRevision;}
   async function loadList(more=false,reset=false){
-    if(listBusy||!window.workspaceUI?.canPoll())return;const display=window.interactionUI?.query()||'';const key=convApp+'|'+query+display;if(key!==listKey){reset=true;listKey=key;}listBusy=true;listMore.disabled=true;
+    if(listBusy||!window.workspaceUI?.canPoll())return;const display=window.interactionUI?.query()||'';const key=listIdentity();if(key!==listKey){reset=true;listKey=key;}listBusy=true;listMore.disabled=true;
     // Reuse the request started by the inline shell, even if it finished before this module downloaded.
     const first=takeInitialConvPage(convApp);
-    try{const j=await ((!more&&!query&&!display&&first)||api('/api/chats?app='+convApp+'&limit='+CONV_PAGE_SIZE+'&query='+encodeURIComponent(query)+display+(more&&listCursor?'&cursor='+encodeURIComponent(listCursor):'')));if(key!==convApp+'|'+query+(window.interactionUI?.query()||''))return;
-      const incoming=j.items||[],oneState=display.includes('&status=');let kept=[];
+    try{const j=await ((!more&&!query&&!display&&first)||api('/api/chats?app='+convApp+'&limit='+CONV_PAGE_SIZE+'&query='+encodeURIComponent(query)+display+delegationQuery()+(more&&listCursor?'&cursor='+encodeURIComponent(listCursor):'')));if(key!==listIdentity())return;
+      const incoming=j.items||[],oneState=display.includes('&status=')||!!delegationQuery();let kept=[];
       if(reset)convItems=incoming;else if(more){const ids=new Set(convItems.map(v=>v.app+':'+v.id));convItems.push(...incoming.filter(v=>!ids.has(v.app+':'+v.id)));}else{const fresh=new Map(incoming.map(v=>[v.app+':'+v.id,v]));
         // 11-02: in a list of one state the first page speaks for every row up to its last. One of those it leaves out has left
         // that state (运行中: it ended). Kept, nothing would read it again: it said 运行中 hours after the turn ended.
@@ -61,7 +62,7 @@
       // the list is read every 10 s; rebuilt only when it changed, or once a minute for its "x 分钟前" (10-14: a rebuild under
       // a finger made scrolling and tapping catch)
       const sig=JSON.stringify([convItems,Math.floor(Date.now()/60000)]);if(more||reset||sig!==listSig){listSig=sig;preserveList(renderConvs);}$('convHint').textContent=(query?'搜索结果':window.interactionUI?.sortLabel()||'按最近活动排序')+(j.total!=null?' · '+j.total+' 个对话':'');listMore.hidden=!listHasMore;
-    }catch(e){$('convHint').textContent='读取失败：'+e.message;}finally{listBusy=false;listMore.disabled=false;if(key!==convApp+'|'+query+(window.interactionUI?.query()||''))loadList(false,true);}
+    }catch(e){$('convHint').textContent='读取失败：'+e.message;}finally{listBusy=false;listMore.disabled=false;if(key!==listIdentity())loadList(false,true);}
   }
   function merge(items,prepend=false){loaded=messageProjection.merge(loaded,items.map(m=>{const full=expanded.get(m.id);return full&&full.length>=(m.length||m.text.length)&&!m.streaming?{...m,text:full.text,truncated:false}:m;}),prepend);}
   function reconcileLive(ids){loaded=messageProjection.reconcileLive(loaded,ids);}

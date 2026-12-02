@@ -276,7 +276,15 @@ namespace TeleplyCodexHook {
                     EmitFallback(eventName);
                     return;
                 }
-                string reqJson = "{\"event\":" + JsonMini.Quote(eventName) + ",\"payload\":" + payloadJson + "}";
+                var env = new StringBuilder();
+                foreach (string name in new string[] { "ANTIGRAVITY_CONVERSATION_ID", "DSH_SESSION_ID",
+                                                       "CLAUDE_SESSION_ID", "TELEPLY_PARENT_CONVERSATION" }) {
+                    string value = Environment.GetEnvironmentVariable(name);
+                    if (String.IsNullOrWhiteSpace(value)) continue;
+                    if (env.Length > 0) env.Append(',');
+                    env.Append(JsonMini.Quote(name)).Append(':').Append(JsonMini.Quote(value.Trim()));
+                }
+                string reqJson = "{\"event\":" + JsonMini.Quote(eventName) + ",\"payload\":" + payloadJson + ",\"env\":{" + env + "}}";
                 byte[] reqBytes = Encoding.UTF8.GetBytes(reqJson);
                 if (reqBytes.Length > MAX_BYTES) {
                     EmitFallback(eventName);
