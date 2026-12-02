@@ -29,6 +29,8 @@ from app_paths import DATA
 from datetime import datetime
 from contextlib import contextmanager
 
+import pc_clock
+
 import pywintypes
 import win32con
 import win32event
@@ -88,6 +90,49 @@ def untaken(exc, codes=UNTAKEN):
 
 
 STUCK_AFTER = 600  # seconds: no send is still on its way to Codex this long after it began (relay and pipe give up first)
+
+# A send's request number, as the delivery record takes it and as a receipt can be asked for it later. The phone's own
+# numbers are 12-80 letters, digits, '-' or '_' (11-26: every Claude send keeps a record now, not only picture sends).
+REQUEST_ID = re.compile(r"[a-zA-Z0-9_-]{12,80}")
+
+
+def recordable(request_id) -> bool:
+    """Whether this request number can go into the delivery record (and be looked up by it afterwards)."""
+    return isinstance(request_id, str) and REQUEST_ID.fullmatch(request_id) is not None
+
+
+def reject_delivery(bridge, request_id, exc) -> None:
+    """11-26 P6: a send the desktop turned away before submitting anything is 未接收 (rejected) with the reason, instead
+    of staying 'dispatching' for good. The same request number sent again then gets that answer back, never "这次请求
+    已提交过，结果尚未确认". Never raises: the refusal itself is what the phone has to see."""
+    if not recordable(request_id):
+        return
+    try:
+        bridge._finish(str(request_id), {"ok": False, "delivery_state": "rejected",
+                                         "request_id": str(request_id), "text": str(exc)[:350]})
+    except Exception:
+        pass
+
+
+def record_missing(path, request_id, table="deliveries"):
+    """11-26 P1/8.1: whether this assistant's delivery record file proves the phone's message was never received.
+
+    True only when the file is there, can be read, and holds no row for this request id in any conversation. None when
+    the file is not there or cannot be read - a wiped file that has no such table counts as unreadable - because then
+    the receipt says plain "unknown" as it always did, and the phone keeps 送达状态待确认."""
+    try:
+        path = Path(path)
+        if not path.is_file():
+            return None
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+    except (OSError, sqlite3.Error, ValueError):
+        return None
+    try:
+        return con.execute(f"SELECT 1 FROM {table} WHERE id=? LIMIT 1", (request_id,)).fetchone() is None
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
 
 
 def file_has(path, needle):
@@ -1096,6 +1141,11 @@ class Bridge:
         else:
             self._forget_open_failure(tid)
         self._note_sendable(tid, result)
+        # 11-27: the phone counts a running turn (and a compaction) down from these two against its own now; on this
+        # computer every comparison above used the record's own values.
+        for key in ("turn_started", "turn_ended", "compact_started"):
+            if key in result:
+                result[key] = pc_clock.to_true_seconds(result[key])
         return result
 
     def delivery_locations(self,tid,request_ids):
@@ -1133,7 +1183,7 @@ class Bridge:
             con.close()
 
     def _begin(self, rid, tid, body):
-        if not re.fullmatch(r"[a-zA-Z0-9_-]{12,80}", rid):
+        if not recordable(rid):
             raise ControlError("无效的发送请求编号", 400)
         fingerprint = hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         with self._db() as con:
@@ -1227,12 +1277,17 @@ class Bridge:
             return None
 
     def receipt(self, tid, rid):
-        if not (self.data_root / "delivery.sqlite").exists():
+        path = self.data_root / "delivery.sqlite"
+        if not path.exists():
             return {"state": "unknown"}
+        # 11-26 P1: read before _db() makes the table, so a file with no deliveries table stays plain "unknown" (no
+        # missing) instead of reading as an empty record that holds nothing.
+        missing = record_missing(path, rid)
         with self._db() as con:
             row = con.execute("SELECT state,result,data,created FROM deliveries WHERE id=? AND thread=?", (rid,tid)).fetchone()
         if not row:
-            return {"state": "unknown"}
+            # 8.1: the file reads and holds no row for this request id in ANY conversation: the message never arrived.
+            return {"state": "unknown", "missing": True} if missing else {"state": "unknown"}
         body = json.loads(row[2])
         result = json.loads(row[1])
         status = row[0]
@@ -1611,7 +1666,8 @@ class Bridge:
             pillow_heif.register_heif_opener()
         except ImportError:
             pass
-        if app not in ('codex','claude','deepseek'):raise ControlError('未知客户端',400)
+        from agents import registry
+        if app not in registry.ids():raise ControlError('未知客户端',400)
         if new_draft:
             if not re.fullmatch(r'new:[a-f0-9]{32}',tid):raise ControlError('新对话草稿无效',400)
         else:chats.find(app,tid)

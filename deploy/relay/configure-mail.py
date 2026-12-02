@@ -82,9 +82,9 @@ def main():
         raise SystemExit('输入里有换行')
     challenge = f'{secrets.randbelow(10**6):06d}'
     message = EmailMessage()
-    message['From'] = formataddr(('Agent Remote', sender))
+    message['From'] = formataddr(('遥应', sender))
     message['To'] = recipient
-    message['Subject'] = f'测试 {challenge} · Agent Remote'
+    message['Subject'] = f'测试 {challenge} · 遥应'
     message.set_content('测试代码：' + challenge)
     try:
         with connect(host, port) as smtp:

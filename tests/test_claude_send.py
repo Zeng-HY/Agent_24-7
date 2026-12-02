@@ -496,6 +496,30 @@ class SendTests(unittest.TestCase):
             path=Path(folder)/'log.jsonl';path.write_text(json.dumps(record,ensure_ascii=False)+'\n',encoding='utf-8')
             self.assertEqual(chats.claude_delivery_stage(path,0,'请查看这些图片。'),'received')
             self.assertEqual(chats.claude_delivery_stage(path,0,'别的话'),'unknown')
+    def test_a_window_message_with_pictures_is_delivered(self):
+        # 11-24: pictures sent from the phone as an ordinary message (the window path); when the message was pictures
+        # only the computer puts its own sentence in, so that is what has to be looked for
+        words='图上这条提示在哪里改？'
+        pictures=[{'type':'image','source':{}},{'type':'image','source':{}}]
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'log.jsonl'
+            path.write_text(json.dumps({'type':'user','message':{'role':'user','content':pictures+[{'type':'text','text':words}]}},
+                                       ensure_ascii=False)+'\n',encoding='utf-8')
+            self.assertEqual(chats.claude_delivery_stage(path,0,words),'received')
+            self.assertEqual(chats.claude_delivery_stage(path,0,'请查看这些图片。'),'unknown')  # other pictures' words
+            path.write_text(json.dumps({'type':'user','message':{'role':'user','content':pictures+[{'type':'text','text':'请查看这些图片。'}]}},
+                                       ensure_ascii=False)+'\n',encoding='utf-8')
+            self.assertEqual(chats.claude_delivery_stage(path,0,'请查看这些图片。'),'received')
+    def test_a_message_that_never_arrived_stays_unconfirmed(self):
+        # 没送到: the record holds other words, and a record written before this send's offset is not this message
+        first=json.dumps({'type':'user','message':{'role':'user','content':[{'type':'image','source':{}},{'type':'text','text':'别的话'}]}},
+                         ensure_ascii=False)+'\n'
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'log.jsonl'
+            path.write_text(first+json.dumps({'type':'assistant','message':{'content':[]}})+'\n',encoding='utf-8')
+            self.assertEqual(chats.claude_delivery_stage(path,0,'别的话'),'received')
+            self.assertEqual(chats.claude_delivery_stage(path,0,'没送到的话'),'unknown')
+            self.assertEqual(chats.claude_delivery_stage(path,len(first.encode('utf-8')),'别的话'),'unknown')
     # 10-20: a /compact from the phone stayed 排队中 after the compaction had long finished. The record had the enqueue line
     # with the words sent, then the command only in tags; the summary showed as the user's own 10,973-character message,
     # and the conversation counted as running (停止这一轮)
@@ -700,6 +724,309 @@ class LineStateTests(unittest.TestCase):
                                     'stop_reason':'tool_use'}}).encode()
         running=self.read([tool])
         self.assertEqual((running['step'],running['running']),('run',True))
+
+
+class FakeControl:
+    """One piece of Claude's page for the attachment tests: names, parents and rectangles, never a real window."""
+    def __init__(self,name='',kind='GroupControl',parent=None,rect=None,runtime=None,offscreen=False):
+        self.Name=name;self.ControlTypeName=kind;self.IsOffscreen=offscreen;self.IsEnabled=True
+        self.children=[];self.invoked=0;self.written=[];self.HasKeyboardFocus=False
+        self._parent=parent;self._rect=rect;self._runtime=runtime
+        if parent is not None:parent.children.append(self)
+    def GetParentControl(self):return self._parent
+    def GetRuntimeId(self):
+        if self._runtime is None:raise RuntimeError('no runtime id')
+        return self._runtime
+    @property
+    def BoundingRectangle(self):
+        if self._rect is None:raise RuntimeError('no rectangle')
+        left,top,right,bottom=self._rect
+        return SimpleNamespace(left=left,top=top,right=right,bottom=bottom)
+    def SetFocus(self):self.HasKeyboardFocus=True
+    def GetInvokePattern(self):return SimpleNamespace(Invoke=self._invoke)
+    def _invoke(self):self.invoked+=1;return True
+    def GetValuePattern(self):return SimpleNamespace(IsReadOnly=False,SetValue=self._write)
+    def _write(self,text):self.written.append(text);return True
+
+
+def find_in(scope,kind,name=None):
+    """The subtree search `_find` does through Windows, over FakeControl children."""
+    out=[];stack=list(scope.children)
+    while stack:
+        node=stack.pop()
+        if node.ControlTypeName==kind and (name is None or node.Name==name):out.append(node)
+        stack.extend(node.children)
+    return out
+
+
+class FakeImage:
+    """Stands in for PIL's Image in the paste tests: a bitmap needs no real file."""
+    def __enter__(self):return self
+    def __exit__(self,*args):return False
+    def convert(self,mode):return self
+    def save(self,buffer,format):buffer.write(b'\0'*30)
+
+
+class AttachmentCardTests(unittest.TestCase):
+    """11-26 P6: pictures are counted by card, not by "Remove" button."""
+    def tree(self):
+        document=FakeControl('s - Claude Code','DocumentControl')
+        composer=FakeControl('',parent=document)
+        inner=FakeControl('',parent=composer)  # holds Add; the tray of current Claude sits one level above it
+        edit=FakeControl('Prompt','EditControl',parent=inner)
+        FakeControl('Add','ButtonControl',parent=inner)
+        return composer,edit
+
+    def card(self,composer,runtime,removes=1):
+        card=FakeControl('',parent=composer,runtime=runtime)
+        FakeControl('image.png','ButtonControl',parent=card)  # every clipboard image gets the same preview name
+        for _ in range(removes):FakeControl('Remove image.png','ButtonControl',parent=card)
+        return card
+
+    def test_one_card_with_two_remove_buttons_counts_once(self):
+        composer,edit=self.tree();self.card(composer,(1,2),removes=2)
+        d=object.__new__(chats.Desktop);d._find=find_in
+        self.assertEqual(d._claude_image_count(edit),1)
+        self.card(composer,(3,4))
+        self.assertEqual(d._claude_image_count(edit),2)  # two cards, told apart by their RuntimeId
+
+    def test_a_hover_only_remove_still_counts_the_card_its_preview_pairs_with(self):
+        composer,edit=self.tree()
+        card=FakeControl('',parent=composer,runtime=(5,6))
+        FakeControl('image.png','ButtonControl',parent=card,offscreen=True)
+        FakeControl('Remove image.png','ButtonControl',parent=card,offscreen=True)
+        d=object.__new__(chats.Desktop);d._find=find_in
+        self.assertEqual(d._claude_image_count(edit),1)
+
+    def test_buttons_without_a_readable_card_are_grouped_by_where_they_sit(self):
+        composer,edit=self.tree()
+        flat=[FakeControl('Add','ButtonControl'),FakeControl('Remove image.png','ButtonControl',rect=(100,100,164,164)),
+              FakeControl('Remove image.png','ButtonControl',rect=(104,100,168,164))]
+        d=object.__new__(chats.Desktop);d._claude_attachment_scope=Mock(return_value='scope');d._find=Mock(return_value=flat)
+        self.assertEqual(d._claude_image_count(edit),1)  # the two sit on one card, their middles 4 px apart
+        flat.append(FakeControl('Remove image.png','ButtonControl',rect=(300,100,364,164)))
+        self.assertEqual(d._claude_image_count(edit),2)  # another card 200 px away
+
+
+class AttachmentPasteTests(unittest.TestCase):
+    """11-26 P6: the wait is longer, the count has to hold still, and more cards than wanted stops at once."""
+    def desktop(self,count):
+        d=object.__new__(chats.Desktop);edit=FakeControl('Prompt','EditControl')
+        d._claude_verified_prompt=Mock(return_value=('doc',edit));d._claude_image_count=count;d.log=Mock()
+        return d,edit
+
+    def paste(self):
+        clipboard=SimpleNamespace(EnumClipboardFormats=lambda fmt:0,EmptyClipboard=lambda:None,SetClipboardData=lambda fmt,data:None,
+                                  GetClipboardSequenceNumber=lambda:1,CloseClipboard=lambda:None,GetClipboardData=lambda fmt:b'')
+        return patch.dict(sys.modules,{'win32clipboard':clipboard,
+                                       'PIL':SimpleNamespace(Image=SimpleNamespace(open=lambda path:FakeImage()))})
+
+    def test_a_card_that_shows_up_after_eight_seconds_is_accepted_and_the_paste_is_pressed_once(self):
+        clock={'now':0.0}
+        d,edit=self.desktop(lambda box:0 if clock['now']<8 else 1)
+        with self.paste(),patch('chats._clip_open'),patch('chats.winctl.focus'),patch('chats.winctl.press') as press,\
+             patch('chats.time.monotonic',side_effect=lambda:clock['now']),\
+             patch('chats.time.sleep',side_effect=lambda seconds:clock.__setitem__('now',clock['now']+seconds)):
+            d._paste_claude_image(7,'root',{'id':'s'},edit,'one.png',1)
+        self.assertEqual(press.call_args_list,[call(7,'Control+v')])  # waiting never pastes again
+        self.assertTrue(8.5<=clock['now']<=9.0,clock['now'])  # the card's 0.6 s of holding still, no more
+
+    def test_more_cards_than_wanted_stop_at_once_and_say_so(self):
+        d,edit=self.desktop(Mock(return_value=2))
+        with self.paste(),patch('chats._clip_open'),patch('chats.winctl.focus'),patch('chats.winctl.press') as press:
+            with self.assertRaises(chats.InputNotSubmitted) as refused:
+                d._paste_claude_image(7,'root',{'id':'s'},edit,'one.png',1)
+        self.assertEqual(str(refused.exception),'电脑上 Claude 输入框里出现了 2 张图，比要发的多，尚未发送')
+        self.assertEqual(press.call_count,1)
+
+    def test_a_card_that_never_shows_up_reports_numbers_only(self):
+        clock={'now':0.0}
+        d,edit=self.desktop(Mock(return_value=0))
+        with self.paste(),patch('chats._clip_open'),patch('chats.winctl.focus'),patch('chats.winctl.press'),\
+             patch('chats.time.monotonic',side_effect=lambda:clock['now']),\
+             patch('chats.time.sleep',side_effect=lambda seconds:clock.__setitem__('now',clock['now']+seconds)):
+            with self.assertRaises(chats.InputNotSubmitted) as refused:
+                d._paste_claude_image(7,'root',{'id':'s'},edit,'secret-name.png',1)
+        self.assertIn('第 1 张图片核验未通过（输入区识别到 0 张）',str(refused.exception))
+        self.assertGreaterEqual(clock['now'],chats.CLAUDE_ATTACH_WAIT)
+        line=d.log.call_args[0][0]
+        self.assertIn('Claude attachment probe expected=1 observed=0',line)
+        self.assertIn('removes(kind,parent,at)',line)
+        self.assertNotIn('secret-name.png',line)  # a file name never reaches the log
+
+    def test_five_slow_pictures_stop_at_the_picture_time_limit_and_are_taken_back(self):
+        # 11-26: one send's pictures together may take CLAUDE_IMAGES_WAIT, not 20 s each: the phone gives the send 60 s
+        clock={'now':0.0}
+        d=object.__new__(chats.Desktop);d.input_lock=threading.Lock();d.log=Mock();d.sent_last={}
+        edit=FakeControl('Prompt','EditControl')
+        d._claude_open=Mock(return_value=(1,'root'));d._claude_show=Mock();d._keyboard_owner=Mock(return_value=None)
+        d._claude_wait_prompt=Mock();d._fill_claude_prompt=Mock(return_value=('doc',edit))
+        d._claude_verified_prompt=Mock(return_value=('doc',edit))
+        d._claude_image_count=lambda box:min(5,int(clock['now']//7))  # every card takes seven seconds to show
+        d._claude_take_back=Mock()
+        submit=Mock();d._claude_send_button=Mock(return_value=SimpleNamespace(GetInvokePattern=lambda:SimpleNamespace(Invoke=submit)))
+        with self.paste(),patch('chats.require_send_desktop'),patch('chats.conversation_title',return_value='test'),\
+             patch('chats.winctl.focus'),patch('chats.winctl.press'),patch('chats._clip_open'),\
+             patch('chats.time.monotonic',side_effect=lambda:clock['now']),\
+             patch('chats.time.sleep',side_effect=lambda seconds:clock.__setitem__('now',clock['now']+seconds)):
+            with self.assertRaises(chats.InputNotSubmitted) as refused:
+                d._send_claude({'id':'s','title':'test'},'test',[{'path':f'{i}.png'} for i in range(1,6)])
+        self.assertEqual(str(refused.exception),'电脑上 Claude 显示图片太慢，尚未发送')
+        self.assertLessEqual(clock['now'],chats.CLAUDE_IMAGES_WAIT+0.5,clock['now'])
+        d._claude_take_back.assert_called_once()
+        submit.assert_not_called()
+
+    def test_taking_back_presses_one_remove_per_card_and_clears_the_words(self):
+        d,edit=self.desktop(Mock(return_value=0))
+        first,second,late=(FakeControl('Remove image.png','ButtonControl') for _ in range(3))
+        d._claude_attachment_cards=Mock(side_effect=[[{'removes':[{'button':first}]},{'removes':[{'button':second}]}],[{'removes':[{'button':late}]}]])
+        with patch('chats.time.sleep') as sleep:d._claude_take_back('root',{'id':'s'})
+        self.assertEqual((first.invoked,second.invoked,late.invoked),(1,1,1))
+        self.assertEqual(edit.written,[''])  # the words this send wrote go too
+        self.assertEqual(sleep.call_args_list,[call(chats.CLAUDE_ATTACH_RECALL_WAIT)])
+        self.assertIn('removed=3 late=1 cleared=1',d.log.call_args[0][0])
+
+    def test_an_over_counted_send_takes_the_pictures_back_and_presses_nothing(self):
+        edit=Edit();d=object.__new__(chats.Desktop);d.input_lock=threading.Lock();d.log=Mock();d.sent_last={}
+        d._claude_open=Mock(return_value=(1,'root'));d._claude_verified_prompt=Mock(return_value=('doc',edit))
+        d._claude_show=Mock();d._keyboard_owner=Mock(return_value=None);d._claude_wait_prompt=Mock()
+        d._find=Mock(return_value=[SimpleNamespace(ControlTypeName='ButtonControl',Name='Send',IsOffscreen=False,IsEnabled=True,
+                                                  GetParentControl=lambda:None,
+                                                  GetInvokePattern=lambda:SimpleNamespace(Invoke=Mock(return_value=True)))])
+        submit=Mock();d._claude_send_button=Mock(return_value=SimpleNamespace(GetInvokePattern=lambda:SimpleNamespace(Invoke=submit)))
+        d._claude_image_count=Mock(return_value=0)
+        d._paste_claude_image=Mock(side_effect=chats.InputNotSubmitted('电脑上 Claude 输入框里出现了 2 张图，比要发的多，尚未发送'))
+        d._claude_take_back=Mock()
+        with patch('chats.require_send_desktop'),patch('chats.conversation_title',return_value='test'):
+            with self.assertRaises(chats.InputNotSubmitted) as refused:
+                d._send_claude({'id':'s','title':'test'},'test',[{'path':'one.png'}])
+        self.assertIn('比要发的多',str(refused.exception))
+        submit.assert_not_called()
+        d._claude_take_back.assert_called_once_with('root',{'id':'s','title':'test'})
+
+    def test_a_refused_image_send_is_not_submitted_and_still_clears_nothing_else(self):
+        # the pre-paste check that the box is empty refuses before anything of this send is pasted: nothing is taken back
+        edit=Edit();d=object.__new__(chats.Desktop);d.input_lock=threading.Lock();d.log=Mock();d.sent_last={}
+        d._claude_open=Mock(return_value=(1,'root'));d._claude_verified_prompt=Mock(return_value=('doc',edit))
+        d._claude_show=Mock();d._keyboard_owner=Mock(return_value=None);d._claude_wait_prompt=Mock()
+        d._claude_image_count=Mock(return_value=1);d._paste_claude_image=Mock();d._claude_take_back=Mock()
+        with patch('chats.require_send_desktop'),patch('chats.conversation_title',return_value='test'):
+            with self.assertRaises(chats.InputNotSubmitted):
+                d._send_claude({'id':'s','title':'test'},'test',[{'path':'one.png'}])
+        d._paste_claude_image.assert_not_called();d._claude_take_back.assert_not_called()
+
+
+class DeliveryRecordFixture(unittest.TestCase):
+    """A real delivery record in a temporary folder, and a handler whose computer it is; no desktop is ever touched."""
+    def setUp(self):
+        import codex_control
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.bridge=codex_control.Bridge();self.bridge.data_root=Path(self.tmp.name)
+        self.bridge.attachment=Mock(return_value={'id':'c'*32,'path':str(Path(self.tmp.name)/'one.png'),'app':'claude',
+                                                  'original_size':10,'width':1,'height':1})
+        self.bridge._write_meta=Mock()
+        self.item={'id':'local_s','app':'claude','title':'t'}
+    def handler(self,send):
+        return SimpleNamespace(server=SimpleNamespace(codex=self.bridge,claude=SimpleNamespace(hooks=None)),
+                               desktop=SimpleNamespace(send=send))
+    def hook_handler(self):
+        return SimpleNamespace(server=SimpleNamespace(codex=self.bridge,claude=SimpleNamespace(hooks=None)),desktop=SimpleNamespace())
+
+
+class AttachmentDeliveryTests(DeliveryRecordFixture):
+    """11-26 P6: an image send the desktop turned away before submitting is 未接收 in the record, not 待确认 for good."""
+    def test_a_refused_image_send_reads_back_as_rejected_and_never_as_still_pending(self):
+        from agents.claude import ClaudeAgent
+        send=Mock(side_effect=chats.InputNotSubmitted('Claude 桌面已有附件，尚未发送；请先处理桌面草稿'))
+        body={'id':'local_s','text':'看图','attachments':['c'*32],'request_id':'img-refusal-0001'}
+        with self.assertRaises(chats.InputNotSubmitted):
+            ClaudeAgent().chat_send_with_references(self.handler(send),body)
+        rec=self.bridge.receipt('local_s','img-refusal-0001')
+        self.assertEqual(rec['state'],'rejected')
+        self.assertIn('尚未发送',rec['result']['text'])
+        again=ClaudeAgent().chat_send_with_references(self.handler(send),body)  # the same request number again
+        self.assertEqual(again['delivery_state'],'rejected')  # the record's answer, not “这次请求已提交过”
+        self.assertEqual(send.call_count,1)
+
+
+class TextSendDeliveryTests(DeliveryRecordFixture):
+    """11-26: every Claude send keeps a record, words as well as pictures, so 核对 answers for a plain message too and a
+    resend of the same number never reaches Claude twice."""
+    def text_body(self,request_id):
+        return {'id':'local_s','text':'你好','request_id':request_id}
+    def test_a_text_send_keeps_a_record_and_the_same_number_returns_it(self):
+        from agents.claude import ClaudeAgent
+        send=Mock(return_value={'ok':True,'pressed':True,'offset':0,'running':False,'text':'已提交'})
+        first=ClaudeAgent().chat_send_with_references(self.handler(send),self.text_body('text-request-0001'))
+        rec=self.bridge.receipt('local_s','text-request-0001')
+        self.assertEqual(rec['state'],'accepted')  # the phone never reports 电脑没收到 for a message that arrived
+        self.assertNotIn('missing',rec)
+        self.assertEqual(rec['result']['text'],'已提交')
+        again=ClaudeAgent().chat_send_with_references(self.handler(send),self.text_body('text-request-0001'))
+        self.assertEqual(again,first)  # the record's answer, not a second message
+        self.assertEqual(send.call_count,1)
+    def test_a_refused_text_send_is_rejected_and_replays_as_rejected(self):
+        from agents.claude import ClaudeAgent
+        send=Mock(side_effect=chats.DesktopDraft('电脑上 Claude 的输入框里有别的字','e'))
+        with self.assertRaises(chats.InputNotSubmitted):
+            ClaudeAgent().chat_send_with_references(self.handler(send),self.text_body('text-refusal-0001'))
+        rec=self.bridge.receipt('local_s','text-refusal-0001')
+        self.assertEqual(rec['state'],'rejected')
+        again=ClaudeAgent().chat_send_with_references(self.handler(send),self.text_body('text-refusal-0001'))
+        self.assertEqual(again['delivery_state'],'rejected')
+        self.assertEqual(send.call_count,1)
+
+
+class HookQueueDeliveryTests(DeliveryRecordFixture):
+    """11-26: a message handed to 遥应 while Claude runs keeps a record too, words as well as pictures."""
+    def agent(self,hook):
+        from agents.claude import ClaudeAgent
+        agent=ClaudeAgent();agent._hook_bridge=Mock(return_value=hook);agent._hook_running=Mock(return_value=True)
+        return agent
+    def test_a_queued_text_send_keeps_a_record_and_the_same_number_replays_it(self):
+        hook=Mock();hook.enqueue_message.return_value=('queued-1',False)
+        agent=self.agent(hook);body={'id':'local_s','text':'排队的话','request_id':'queue-request-0001'}
+        with patch('chats.find',return_value=self.item),patch('chats.conv_path',return_value=None),patch('chats.file_size',return_value=0):
+            first=agent._hook_queue_send(self.hook_handler(),self.item,'local_s','排队的话',[],body)
+        self.assertTrue(first['queued'])
+        rec=self.bridge.receipt('local_s','queue-request-0001')
+        self.assertEqual(rec['state'],'accepted')
+        self.assertNotIn('missing',rec)
+        with patch('chats.find',return_value=self.item),patch('chats.conv_path',return_value=None),patch('chats.file_size',return_value=0):
+            again=agent._hook_queue_send(self.hook_handler(),self.item,'local_s','排队的话',[],body)
+        self.assertEqual(again,first)  # the record's answer, not a second queue entry
+        self.assertEqual(hook.enqueue_message.call_count,1)
+
+
+class SteerDeliveryTests(DeliveryRecordFixture):
+    """11-26: 插话 keeps its in-memory guard and writes a delivery record as well."""
+    def controller(self):
+        import claude_control
+        desktop=Mock();desktop.run=lambda fn,*a,**kw:fn(*a)
+        desktop.send=Mock(return_value={'ok':True,'pressed':True,'offset':7,'running':True,'text':'已提交'})
+        ctrl=claude_control.Controller(desktop);ctrl.hooks=None;ctrl.deliveries=self.bridge
+        ctrl._read=Mock(return_value={'on_screen':True,'running':True,'turn_anchor':'anchor-1'})
+        ctrl._document=Mock(return_value=(0,None,'doc'));ctrl._queued=Mock(return_value=[])
+        return ctrl,desktop
+    def test_a_steer_keeps_a_record_and_the_same_number_replays_it(self):
+        ctrl,desktop=self.controller()
+        with patch('chats.find',return_value=self.item),patch('chats.Desktop.check',return_value={'delivered':True}):
+            first=ctrl.send_steer('local_s','补充一句','anchor-1','steer-request-0001')
+        rec=self.bridge.receipt('local_s','steer-request-0001')
+        self.assertEqual(rec['state'],'accepted')
+        self.assertNotIn('missing',rec)
+        ctrl.steer_submissions.clear()  # as after a restart: only the record is left
+        with patch('chats.find',return_value=self.item),patch('chats.Desktop.check',return_value={'delivered':True}):
+            again=ctrl.send_steer('local_s','补充一句','anchor-1','steer-request-0001')
+        self.assertEqual(again,first)
+        self.assertEqual(desktop.send.call_count,1)
+    def test_a_steer_that_never_got_submitted_is_rejected(self):
+        ctrl,desktop=self.controller()
+        desktop.run=Mock(side_effect=chats.InputNotSubmitted('Claude 当前轮次已变化，尚未发送补充指令'))
+        with patch('chats.find',return_value=self.item):
+            with self.assertRaises(chats.InputNotSubmitted):
+                ctrl.send_steer('local_s','补充一句','anchor-1','steer-refusal-0001')
+        self.assertEqual(self.bridge.receipt('local_s','steer-refusal-0001')['state'],'rejected')
 
 
 if __name__=='__main__':unittest.main()

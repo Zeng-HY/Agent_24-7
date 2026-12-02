@@ -25,20 +25,24 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import hashlib
 import json
 import re
 import sqlite3
 import threading
 import time
+import tomllib
 import traceback
 import urllib.error
 import urllib.request
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import chats
 import machines
 import ntfy_feed
+import pc_clock
 from codex_control import native_approvals
 
 POLL_SECONDS = 5   # between looks while nothing runs (user 10-28: pushes felt slow at 10 s)
@@ -49,11 +53,26 @@ SNAPSHOT_AGAIN = 60       # an empty snapshot, sent again once this later, for a
 STEP_GAP = 15             # seconds between two progress events of one conversation (0.6.4)
 APPROVAL_EVERY = 12       # seconds between desktop reads of a running Codex conversation's approvals (11-16)
 LIMIT = 30              # conversations of each app looked at, newest first (and any still under way: _followed)
+LATEST_TIME = 4102444800  # 2100-01-01 00:00:00 UTC: a turn's time later than this is a placeholder, not a time (11-27)
 DEFAULT_SERVER = "https://api.day.app"
 # The Codex threads a person talks in: the desktop's and the command line's, started by the user, by this service's
 # new-conversation button (no thread_source) or by another conversation. Not: codex exec runs (the translation
 # workflows start thousands), sub-agents, reviews, automations.
 CODEX_WHERE = "source in ('vscode', 'cli') and coalesce(thread_source, '') in ('', 'user', 'agent_created_thread')"
+# 定时任务 (11-24): the assistant that has such runs declares the setting's modes and its own rules; this module only
+# carries the value around. The marker rules and the words below are the shared part.
+POLICY_SECONDS = 60  # a task's automation.toml is read at most this often per id
+_HEARTBEAT = re.compile(r"<heartbeat>([\s\S]*?)</heartbeat>", re.I)
+_DECISION = re.compile(r"<decision>\s*(DONT_NOTIFY|NOTIFY)\s*</decision>", re.I)
+_MESSAGE = re.compile(r"<message>([\s\S]*?)</message>", re.I)
+_INBOX = re.compile(r"::inbox-item\{([^{}]*)\}")
+_INBOX_PARAM = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)="([^"]*)"')
+_FENCE = re.compile(r"```[A-Za-z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*```")
+_TILDE = re.compile(r"~~~[A-Za-z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*~~~")
+_ESCAPE = re.compile(r"<escape>([\s\S]*?)</escape>", re.I)
+_TICKS = re.compile(r"`{1,2}([\s\S]*?)`{1,2}")
+_AUTOMATION_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
+_AUTOMATION_POLICY: dict[str, tuple] = {}  # id -> (when read, failed runs only)
 
 
 class NotifyError(Exception):
@@ -106,79 +125,11 @@ def send(address: dict, title: str, body: str, subtitle: str = "", group: str = 
 def turn_end(app: str, lines: list[bytes]) -> dict | None:
     """The newest turn in these lines of a conversation file: {"state": running / done / failed / stopped,
     "key": the same for one turn's end, "time": ISO time, "text": its last answer}; None when no turn shows."""
-    return _codex_end(lines) if app == "codex" else _claude_end(lines)
-
-
-def _codex_end(lines: list[bytes]) -> dict | None:
-    states = {"task_started": "running", "task_complete": "done", "turn_aborted": "stopped"}
-    end = None
-    for raw in lines:
-        if b"event_msg" not in raw[:160]:
-            continue
-        try:
-            rec = json.loads(raw)
-        except ValueError:
-            continue
-        payload = rec.get("payload") or {}
-        state = states.get(payload.get("type"))
-        if state:
-            ts = rec.get("timestamp") or ""
-            end = {"state": state, "key": payload.get("turn_id") or ts, "time": ts,
-                   "text": chats.codex_answer(payload.get("last_agent_message") or "")}
-    return end
-
-
-def _claude_text(content) -> str:
-    if isinstance(content, str):
-        return content
-    return "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
-
-
-def _claude_end(lines: list[bytes]) -> dict | None:
-    # Read as chats.parse_claude reads it. One answer comes as several records (thinking, then text) with one message
-    # id; an answer that stops to use a tool, or a tool's result, means the turn goes on.
-    end = None
-    asks = {}  # next-step boxes with a question, by their call: the turn ends at their result (10-16)
-    seen = set()  # 11-01: a record Claude wrote twice (same uuid) is read once
-    for raw in lines:
-        try:
-            rec = json.loads(raw)
-        except ValueError:
-            continue
-        uuid = rec.get("uuid")
-        if isinstance(uuid, str) and uuid:
-            if uuid in seen:
-                continue
-            seen.add(uuid)
-        kind = rec.get("type")
-        if kind not in ("user", "assistant") or rec.get("isSidechain") or rec.get("isMeta"):
-            continue
-        ts = rec.get("timestamp") or ""
-        message = rec.get("message") or {}
-        content = message.get("content") if isinstance(message.get("content"), list) else []
-        if kind == "user":
-            box = next((asks[b["tool_use_id"]] for b in content if isinstance(b, dict) and b.get("type") == "tool_result"
-                        and b.get("tool_use_id") in asks), None)
-            if box:  # Claude waits on the user; read as still running before 10-16, so such a turn was never told
-                end = {"state": "done", "key": box["tool_id"], "time": ts, "text": box["ask"], "asks": True}
-                continue
-            stopped = _claude_text(message.get("content")).lstrip().startswith("[Request interrupted")
-            end = {"state": "stopped" if stopped else "running", "key": rec.get("uuid") or ts, "time": ts, "text": ""}
-            continue
-        for block in content:
-            box = chats._claude_next(block) if isinstance(block, dict) and block.get("type") == "tool_use" else None
-            if box and box["ask"]:
-                asks[block.get("id")] = box
-        key = message.get("id") or rec.get("uuid") or ts
-        if message.get("stop_reason") in (None, "tool_use"):
-            end = {"state": "running", "key": key, "time": ts, "text": ""}
-            continue
-        text = _claude_text(message.get("content")).strip()
-        if end and end["key"] == key and end["state"] in ("done", "failed"):
-            end["text"] = (end["text"] + "\n" + text).strip()
-        else:  # an API error comes as an answer of its own, marked so
-            end = {"state": "failed" if rec.get("isApiErrorMessage") else "done", "key": key, "time": ts, "text": text}
-    return end
+    from agents import registry
+    try:
+        return registry.get(app).notify_turn_end(lines)
+    except Exception:
+        return None
 
 
 _CJK = "　-〿一-鿿＀-￯"
@@ -188,6 +139,205 @@ def _preview(text: str) -> str:
     """The start of an answer on one line, without Markdown marks or the spaces they leave inside Chinese."""
     line = chats.one_line(chats.plain(text or ""), 150)
     return re.sub(f"(?<=[{_CJK}]) (?=[{_CJK}])", "", line)
+
+
+def used_text(started: int, ended: int) -> str:
+    """'用了 6 分钟' for a turn of a minute or more; '' when shorter or unknown. The same words relay_push uses."""
+    try:
+        started, ended = int(started), int(ended)
+    except (TypeError, ValueError):
+        return ""
+    if started <= 0 or ended - started < 60:
+        return ""
+    minutes = (ended - started) // 60
+    if minutes < 60:
+        return f"用了 {minutes} 分钟"
+    hours, rest = divmod(minutes, 60)
+    return f"用了 {hours} 小时" + (f" {rest} 分钟" if rest else "")
+
+
+def time_text(seconds) -> str:
+    """A turn's time as the ISO text a running record is told with; '' when there is none.
+
+    0 is no time, and so is one no clock has: a 0001-01-01 placeholder reads as a huge negative number on 11-27,
+    and datetime.fromtimestamp refuses those on Windows. Such a turn is told as one 遥应 noticed itself."""
+    try:
+        value = int(seconds)
+    except (TypeError, ValueError):
+        return ""
+    if value <= 0 or value > LATEST_TIME:
+        return ""
+    try:
+        return datetime.fromtimestamp(value).isoformat()
+    except (OSError, OverflowError, ValueError):
+        return ""
+
+
+def notice_state(end: dict) -> str:
+    """What happened to a turn in the words the iPhone's notice uses (relay_push.notice_body)."""
+    if end.get("asks"):
+        return "在等你选"
+    if end.get("state") == "failed":
+        return "出错停了"
+    used = used_text(end.get("started") or 0, end.get("ended") or 0)
+    return "好了" + (f" · {used}" if used else "")
+
+
+def notice_title(title: str, app: str, computer: str) -> str:
+    """A notice's first line: the conversation's title, or 'Codex · 家里电脑' when it has none (11-24)."""
+    line = chats.one_line((title or "").strip(), 40)
+    return f"{app} · {computer}" if line in ("", "（无标题）") else line
+
+
+def sequence_id(app: str, conv_id: str) -> str:
+    """ntfy's key for one conversation: a new notice replaces the old one in the app; 64 characters at most."""
+    cleaned = re.sub(r"[^-_A-Za-z0-9]", "_", f"{app}-{conv_id}")
+    if len(cleaned) <= 64:
+        return cleaned
+    return cleaned[:40] + "-" + hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
+
+
+def agent_push_fields(app: str) -> dict:
+    """The name, colour, icon and protocol of an assistant newer than the three legacy ones.
+
+    The three legacy assistants' events keep every byte they had, so an older relay reads them as before.
+    A newer assistant's name is extra: a relay without these fields falls back to the id itself.
+    """
+    try:
+        from agents import registry
+        manifest = registry.get(app).manifest()
+    except Exception:
+        return {}
+    if manifest.get("legacy"):
+        return {}
+    names = manifest.get("name") if isinstance(manifest.get("name"), dict) else {}
+    icon = manifest.get("icon") if isinstance(manifest.get("icon"), dict) else {}
+    return {
+        "app_name": str(names.get("zh") or names.get("en") or ""),
+        "app_color": str(manifest.get("color") or ""),
+        "app_icon": str(icon.get("key") or ""),
+        "min_protocol": int(manifest.get("min_protocol") or 1),
+    }
+
+
+def _cdata(text: str) -> str:
+    """[text] without the CDATA shell."""
+    return re.sub(r"<!\[CDATA\[|\]\]>", "", text or "")
+
+
+def _peeled(text: str) -> str:
+    """[text] with up to four shells off: a code block, <escape>, one or two backticks, a JSON string's quotes."""
+    text = (text or "").strip()
+    for _ in range(4):
+        match = _FENCE.fullmatch(text) or _TILDE.fullmatch(text)
+        if match:
+            text = match.group(1).strip()
+            continue
+        match = _ESCAPE.fullmatch(text)
+        if match:
+            text = match.group(1).strip()
+            continue
+        match = _TICKS.fullmatch(text)
+        if match:
+            text = match.group(1).strip()
+            continue
+        if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+            try:
+                value = json.loads(text)
+            except ValueError:
+                break
+            if isinstance(value, str):
+                text = value.strip()
+                continue
+        break
+    return text
+
+
+def inbox_summary(raw: str) -> str:
+    """What an automation wrote for its inbox (::inbox-item{title="…" summary="…"}); the last one wins."""
+    found = _INBOX.findall(raw or "")
+    if not found:
+        return ""
+    params = dict(_INBOX_PARAM.findall(found[-1]))
+    return params.get("summary") or params.get("title") or ""
+
+
+def _without_markers(text: str) -> str:
+    """An answer without the heartbeat block and the inbox-item line, which a phone should not show."""
+    text = _HEARTBEAT.sub("", text or "")
+    return re.sub(r"(?m)^[ \t]*::inbox-item\{[^{}]*\}[ \t]*$", "", text)
+
+
+def notice_decision(raw: str, heartbeat: bool = False, task: bool = False, failed: bool = False,
+                    failed_only: bool = False, off: bool = False) -> dict:
+    """Whether a turn's end goes to the phone, why not, and the words written for it (11-24, rechecked 11-24 night).
+
+    Codex 26.1117's order: a heartbeat turn's bare DONT_NOTIFY; a heartbeat block's decision (the last block, bare or
+    fenced, no other text needed); on a successful turn, the skip marks; on a successful empty answer, a heartbeat or
+    a task run says nothing; then only-failed overrides all of it; anything left is sent. [task] is a cron thread or a
+    heartbeat turn, [failed] this turn's own error (see agents/codex.py). Returns {"send", "why", "text"}."""
+    text = raw or ""
+    task = task or heartbeat  # a heartbeat turn is an automation run (change 2)
+    if off and task:
+        return {"send": False, "why": "定时任务的通知已关掉", "text": ""}
+    bare = _cdata(text).strip()
+    send, why, words = None, "", ""
+    if heartbeat and bare == "DONT_NOTIFY":  # a heartbeat answer that is only this (Codex writes spaces in CDATA too)
+        send, why = False, "Codex 说这次不用提醒"
+    if send is None:
+        blocks = list(_HEARTBEAT.finditer(text))
+        found = blocks[-1] if blocks else None  # the last block decides; a block alone is a complete answer
+        if found is not None:
+            decision = _DECISION.search(found.group(1))
+            if decision:
+                if decision.group(1).upper() == "DONT_NOTIFY":
+                    send, why = False, "Codex 说这次不用提醒"
+                else:
+                    message = _MESSAGE.search(found.group(1))
+                    send, why, words = True, "", _cdata(message.group(1)).strip() if message else ""
+    if send is None and not failed and _skip_marker(_peeled(bare)):
+        send, why = False, "Codex 说这次不用提醒"
+    if send is None and not failed and not bare and task:
+        send, why = False, "定时任务这次没有回答"
+    if failed_only:  # Codex's last override: a task that only wants failed runs
+        send = bool(failed)
+        why = "" if failed else "这个定时任务只在失败时提醒"
+    if send is None:
+        send, why = True, ""
+    return {"send": send, "why": "" if send else why, "text": words}
+
+
+def _skip_marker(text: str) -> bool:
+    """Whether a whole answer is one of Codex's marks for "do not tell the user" (::SKIP_COMPLETION:: and friends)."""
+    if re.fullmatch(r"::\s*SKIP_COMPLETION\s*::", text or "") or text == "skip_notification":
+        return True
+    if (text or "").startswith("{"):
+        try:
+            value = json.loads(text)
+        except ValueError:
+            return False
+        return isinstance(value, dict) and value.get("type") in ("skip_notification", "skip_completion")
+    return False
+
+
+def automation_failed_runs_only(automation_id: str, home, clock=time.time) -> bool:
+    """Whether the task's automation.toml under [home] says failed_runs_only; an id that could walk the path is never
+    read, and the answer is kept POLICY_SECONDS (11-24)."""
+    ident = (automation_id or "").strip()
+    if not _AUTOMATION_ID.fullmatch(ident):
+        return False
+    now = clock()
+    cached = _AUTOMATION_POLICY.get(ident)
+    if cached is not None and now - cached[0] < POLICY_SECONDS:
+        return cached[1]
+    result = False
+    try:
+        with (Path(home) / "automations" / ident / "automation.toml").open("rb") as f:
+            result = tomllib.load(f).get("notification_policy") == "failed_runs_only"
+    except (OSError, ValueError):
+        result = False  # unreadable or not TOML: the rule is not known, so the assistant's markers decide
+    _AUTOMATION_POLICY[ident] = (now, result)
+    return result
 
 
 def _seconds(ts: str, fallback: float) -> float:
@@ -221,22 +371,11 @@ DEEPSEEK_STEPS = {"pwsh": "run", "shell": "run", "bash": "run", "terminal": "run
 
 def record_step(app: str, name: str, argument: str = "") -> str | None:
     """edit | run | search | read for one tool call, or None when it is not one of the four (0.6.4)."""
-    name = (name or "").strip()
-    if app == "claude":
-        return CLAUDE_STEPS.get(name)
-    if app == "deepseek":
-        return DEEPSEEK_STEPS.get(name.rsplit(".", 1)[-1])
-    if app != "codex":
+    from agents import registry
+    try:
+        return registry.get(app).notify_step(name, argument)
+    except Exception:
         return None
-    action = CODEX_STEPS.get(name)
-    if name == "exec":  # Codex's one command tool; a patch or a web search runs through it
-        text = (argument or "").lower()
-        if "apply_patch" in text or "*** begin patch" in text:
-            return "edit"
-        if "web_search" in text or "search_query" in text or "web.run" in text:
-            return "search"
-        return "run"
-    return action
 
 
 def turn_start(previous, starts, now):
@@ -247,11 +386,18 @@ def turn_start(previous, starts, now):
 def new_scan(app: str) -> dict:
     """What one conversation's turn looks like while its record is read a piece at a time (0.6.4)."""
     return {"app": app, "state": None, "started": "", "ended": "", "latest": "", "key": "", "text": "", "action": "",
+            "raw_text": "", "automation_id": "", "automation_name": "", "abort_reason": "",
+            "heartbeat": False, "error": False,
             "asks": set(), "answer_id": "", "last_kind": None, "last_stop": None, "uuids": set()}
 
 
 def scan_lines(scan: dict, lines: list[bytes]) -> dict:
     """Read record lines into [scan]; the state after them is the newest turn's, with the record's own times."""
+    from agents import registry
+    try:
+        agent = registry.get(scan["app"])
+    except Exception:
+        return scan
     for raw in lines:
         if not raw.strip():
             continue
@@ -259,102 +405,8 @@ def scan_lines(scan: dict, lines: list[bytes]) -> dict:
             rec = json.loads(raw)
         except (ValueError, UnicodeError):
             continue
-        if scan["app"] == "codex":
-            _scan_codex(scan, rec)
-        else:
-            _scan_claude(scan, rec)
+        agent.notify_scan_record(scan, rec)
     return scan
-
-
-def _scan_codex(scan: dict, rec: dict) -> None:
-    kind = rec.get("type")
-    payload = rec.get("payload") or {}
-    ts = rec.get("timestamp") or ""
-    if ts:
-        scan["latest"] = ts
-    event = payload.get("type") if kind == "event_msg" else None
-    if event == "task_started":
-        scan.update(state="running", started=ts, ended="", key=payload.get("turn_id") or ts, text="", action="")
-    elif event in ("task_complete", "turn_aborted"):
-        scan.update(state="stopped" if event == "turn_aborted" else "done", ended=ts,
-                    key=payload.get("turn_id") or scan["key"] or ts,
-                    text=chats.codex_answer(payload.get("last_agent_message") or "") if event == "task_complete"
-                    else scan["text"], action="")
-    elif kind == "response_item":
-        ptype = payload.get("type")
-        if ptype in ("function_call", "custom_tool_call"):
-            step = record_step("codex", str(payload.get("name") or ""), str(payload.get("input") or ""))
-            if step:
-                scan["action"] = step
-        elif ptype == "item_completed" and (payload.get("item") or {}).get("type") == "CommandExecution":
-            scan["action"] = "run"
-
-
-def _scan_claude(scan: dict, rec: dict) -> None:
-    # 11-01: after a /compact Claude wrote 1226 old records again, every uuid twice. Read as new lines they began a
-    # turn that had ended days before and ended it again, so the island and the banners started over.
-    uuid = rec.get("uuid")
-    if isinstance(uuid, str) and uuid:
-        seen = scan.setdefault("uuids", set())
-        if uuid in seen:
-            return
-        seen.add(uuid)
-    kind = rec.get("type")
-    if kind not in ("user", "assistant") or rec.get("isSidechain") or rec.get("isMeta"):
-        return
-    ts = rec.get("timestamp") or ""
-    if ts:
-        scan["latest"] = ts
-    message = rec.get("message") or {}
-    content = message.get("content")
-    blocks = content if isinstance(content, list) else []
-    if kind == "user":
-        tool_results = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_result"]
-        if tool_results:
-            asked = any(b.get("tool_use_id") in scan["asks"] for b in tool_results)
-            if asked and scan["state"] == "running":
-                scan.update(state="done", ended=ts, action="")
-            return
-        text = _claude_text(content).strip()
-        if not text or rec.get("isCompactSummary"):
-            return  # 0.6.6: the summary a /compact writes is not a turn of its own
-        if chats._COMMAND_OUTPUT.search(text) and not chats.clean_claude_user(text):
-            # 0.6.6: a local command's output (/compact's "Compacted") ends what the command began; no answer follows.
-            # Read as a new turn, it kept the island at 在干活 for twenty minutes after a /compact.
-            if scan["state"] == "running":
-                scan.update(state="stopped", ended=ts, action="")
-            return
-        if text.startswith("[Request interrupted"):
-            scan.update(state="stopped", ended=ts, action="")
-            return
-        scan.update(state="running", started=ts, ended="", key=rec.get("uuid") or ts, text="", action="")
-        return
-    # assistant: an answer may be written as several records under one message id (thinking, then text)
-    key = message.get("id") or rec.get("uuid") or ts
-    if key != scan.get("answer_id"):
-        scan["answer_id"], scan["text"] = key, ""
-    for block in blocks:
-        if not isinstance(block, dict):
-            continue
-        if block.get("type") == "tool_use":
-            box = chats._claude_next(block)
-            if box and box.get("ask"):
-                scan["asks"].add(block.get("id"))
-            step = record_step("claude", str(block.get("name") or ""))
-            if step and scan["state"] == "running":
-                scan["action"] = step
-        elif block.get("type") == "text" and (block.get("text") or "").strip():
-            scan["text"] = (scan.get("text", "") + "\n" + block["text"].strip()).strip()
-    if rec.get("isApiErrorMessage"):
-        scan.update(state="failed", ended=ts, key=key, action="")
-        return
-    stop = message.get("stop_reason")
-    if stop in (None, "tool_use"):
-        if scan["state"] is None:
-            scan["state"] = "running"
-        return
-    scan.update(state="done", ended=ts, key=key, action="")
-    scan["last_kind"] = "assistant"
 
 
 # ---------------------------------------------------------------- the watcher
@@ -392,6 +444,7 @@ class Notifier:
         self.open: collections.Counter = collections.Counter()  # (app, id) -> live streams the phone has on it
         self.recent: collections.deque = collections.deque(maxlen=8)  # the last outcomes, for the page
         self.url = ""                                # this computer's https address on Tailscale
+        self._automation = False                     # the assistant with 定时任务 runs, found once (11-24)
         self.stopped = threading.Event()
 
     # -- what the page asks
@@ -414,7 +467,35 @@ class Notifier:
         ntfy = {"on": self.ntfy_on(), "topic": self.feed.topic, "server": self.url.rstrip("/"),
                 "listening": self.feed.listening, "last_seen": time.strftime("%m-%d %H:%M", time.localtime(seen)) if seen else ""}
         return {"configured": bool(found), "server": urlsplit(found["server"]).netloc if found else "", "ntfy": ntfy,
-                "relay": {"listening": self.relay.listening > 0}, "recent": list(self.recent)[::-1]}
+                "relay": {"listening": self.relay.listening > 0}, "automations": self.automations(),
+                "recent": list(self.recent)[::-1]}
+
+    def _automation_agent(self):
+        """The assistant whose conversations may be automation runs (it declares automation_modes), or None."""
+        if self._automation is False:
+            from agents import registry
+            self._automation = next((a for a in registry.load() if getattr(a, "automation_modes", None)), None)
+        return self._automation
+
+    def automation_modes(self) -> dict:
+        return dict(getattr(self._automation_agent(), "automation_modes", {}) or {})
+
+    def automations(self) -> str:
+        """The 定时任务 setting the assistant declared: its modes; anything else reads as its default."""
+        modes = self.automation_modes()
+        mode = self.cfg.get("automations")
+        return mode if mode in modes else str(getattr(self._automation_agent(), "automation_default", "") or "")
+
+    def set_automations(self, mode: str) -> dict:
+        modes = self.automation_modes()
+        mode = str(mode or "").strip()
+        if mode not in modes:
+            raise NotifyError("定时任务的通知只有三个选项：跟 Codex 一样、只推失败的、不推")
+        with self.lock:
+            self.cfg["automations"] = mode
+            self.save()
+        self.log(f"通知：定时任务的通知已改成「{modes[mode]}」")
+        return {"ok": True, "automations": mode, "text": f"已改成：{modes[mode]}"}
 
     def set_address(self, text: str) -> dict:
         """Keep the pasted address once a first notification went through; an empty one turns them off."""
@@ -448,7 +529,8 @@ class Notifier:
         self.log("通知：ntfy " + ("已打开" if on else "已关掉"))
         if not on:
             return {"ok": True, "ntfy": False, "text": "ntfy 已关掉，不再推送"}
-        self.feed.publish(f"{self.name}的通知设好了", "对话做完时会推到这里，点通知能打开那个对话。", click=self.page_url())
+        self.feed.publish(f"{self.name}的通知设好了", "对话做完时会推到这里，点通知能打开那个对话。", click=self.page_url(),
+                          icon=self.icon_url())
         return {"ok": True, "ntfy": True, "text": "已打开，刚推了一条，看看 ntfy" if self.feed.listening else
                 "已打开。ntfy 现在没连着这台电脑：在 ntfy App 里订阅后就能收到"}
 
@@ -460,7 +542,7 @@ class Notifier:
             raise NotifyError("ntfy 还没打开" if channel == "ntfy" else "还没设推送地址")
         texts = []
         if ntfy:
-            self.feed.publish(f"{self.name}的通知是好的", "这是一条试推。", click=self.page_url())
+            self.feed.publish(f"{self.name}的通知是好的", "这是一条试推。", click=self.page_url(), icon=self.icon_url())
             texts.append("推了一条，看看 ntfy" if self.feed.listening else "推了一条，但 ntfy 现在没连着这台电脑")
         if found:
             self.sender(found, f"{self.name}的通知是好的", "这是一条试推。", group=self.name, url=self.page_url())
@@ -489,6 +571,11 @@ class Notifier:
         if not self.url:
             return ""
         return self.url + (f"?open={item['app']}:{quote(item['id'], safe='')}" if item else "")
+
+    def icon_url(self) -> str:
+        """The icon a notice carries: this computer's page, which serves it without a token (11-24)."""
+        root = self.page_url()
+        return root.rstrip("/") + "/icon-192.png" if root else ""
 
     # -- the loop
 
@@ -530,9 +617,13 @@ class Notifier:
             return
         if self.since is None:
             self._count_from_now()
+        from agents import registry
         for item in self._conversations():
-            if item['app'] == 'deepseek':
-                self._deepseek(found, item)
+            try:
+                agent = registry.get(item["app"])
+            except Exception:
+                continue
+            if agent.notify_poll(self, found, item):
                 continue
             scan = self._scan_file(item)
             if scan is None or scan.get("state") is None:
@@ -541,7 +632,7 @@ class Notifier:
             title = chats.one_line(item.get("title") or "", 60)
             # A turn waiting on an approval writes nothing more to the record, so its start record still reads
             # running; only such a turn is worth the desktop read (11-16).
-            if item["app"] == "codex" and scan["state"] == "running" and self._codex_approvals(item, conv, title, found):
+            if scan["state"] == "running" and agent.notify_check_approvals(self, item, conv, title, found):
                 continue
             latest = _unix(scan.get("latest"))
             if scan["state"] == "running" and latest and self.clock() - latest > chats.STALE_SECONDS:
@@ -563,13 +654,27 @@ class Notifier:
                 continue
             self.ended[conv] = key
             ended = _unix(scan.get("ended"))
-            if scan["state"] == "stopped" or (ended is not None and ended < self.since):
+            aborted = scan.get("abort_reason") or ""
+            # 11-24 night: a cron thread or a heartbeat turn is an automation run. Codex marks one failed when an
+            # error event appeared in it (it still ends with task_complete), or when it was aborted for any reason
+            # other than the user's own stop. Other conversations keep the old behaviour.
+            automation_turn = bool(item.get("automation")) or bool(scan.get("heartbeat"))
+            failed_run = (automation_turn and aborted != "interrupted"
+                          and (bool(scan.get("error")) or bool(aborted)))
+            if scan["state"] == "stopped" and not failed_run:
+                continue
+            if ended is not None and ended < self.since:
                 continue
             answer = scan.get("text") or ""
             started = _unix(scan.get("started")) or previous.get("since") or 0
             source = "记录" if _unix(scan.get("started")) else ("不知道" if not started else "电脑注意到")
-            self._tell(found, item, {"state": scan["state"], "key": key, "time": scan.get("ended") or "",
-                                     "text": answer, "started": int(started or self.clock()),
+            self._tell(found, item, {"state": "failed" if failed_run else scan["state"], "key": key,
+                                     "time": scan.get("ended") or "", "text": answer,
+                                     "raw_text": scan.get("raw_text") or "", "abort_reason": aborted,
+                                     "automation": automation_turn, "heartbeat": bool(scan.get("heartbeat")),
+                                     "automation_id": scan.get("automation_id") or "",
+                                     "automation_name": scan.get("automation_name") or "",
+                                     "started": int(started or self.clock()),
                                      "ended": int(ended or self.clock()), "started_source": source})
         self.running_quiet = False
         self._snapshot()
@@ -682,8 +787,12 @@ class Notifier:
             return
         try:
             self.relay.publish("", "", extra={"kind": "running", "app": item["app"], "chat": item["id"],
-                                              "since": int(since), "started": int(since), "started_source": source,
-                                              "title": chats.one_line(item.get("title") or "", 60)},
+                                              # 11-27: the island counts up from these against its own now.
+                                              "since": pc_clock.to_true_seconds(int(since)),
+                                              "started": pc_clock.to_true_seconds(int(since)),
+                                              "started_source": source,
+                                              "title": chats.one_line(item.get("title") or "", 60),
+                                              **agent_push_fields(item["app"])},
                                keep=True)
             self.reported_running.add(conv)
         except Exception:
@@ -703,8 +812,10 @@ class Notifier:
             return
         try:
             self.relay.publish("", "", extra={"kind": "step", "app": item["app"], "chat": item["id"], "step": action,
-                                              "since": int(self.running.get(conv, {}).get("since") or self.clock()),
-                                              "title": chats.one_line(item.get("title") or "", 60)}, keep=False)
+                                              "since": pc_clock.to_true_seconds(
+                                                  int(self.running.get(conv, {}).get("since") or self.clock())),
+                                              "title": chats.one_line(item.get("title") or "", 60),
+                                              **agent_push_fields(item["app"])}, keep=False)
         except Exception:
             self.log("通知：进度没报给中转\n" + traceback.format_exc())
 
@@ -720,13 +831,18 @@ class Notifier:
             return
         items = []
         for conv, info in self.running.items():
-            items.append({"app": conv[0], "chat": conv[1], "state": "working", "started": int(info["since"]),
-                          "since": int(info["since"]), "title": info.get("title", ""),
-                          "step": (self.steps.get(conv) or ("", ""))[0]})
+            items.append({"app": conv[0], "chat": conv[1], "state": "working",
+                          # 11-27: the island counts up from these against its own now.
+                          "started": pc_clock.to_true_seconds(int(info["since"])),
+                          "since": pc_clock.to_true_seconds(int(info["since"])), "title": info.get("title", ""),
+                          "step": (self.steps.get(conv) or ("", ""))[0],
+                          **agent_push_fields(conv[0])})
         for conv, info in self.waiting.items():
-            items.append({"app": conv[0], "chat": conv[1], "state": "waiting", "started": int(info["since"]),
-                          "since": int(info["since"]), "title": info.get("title", ""),
-                          "step": (self.steps.get(conv) or ("", ""))[0]})
+            items.append({"app": conv[0], "chat": conv[1], "state": "waiting",
+                          "started": pc_clock.to_true_seconds(int(info["since"])),
+                          "since": pc_clock.to_true_seconds(int(info["since"])), "title": info.get("title", ""),
+                          "step": (self.steps.get(conv) or ("", ""))[0],
+                          **agent_push_fields(conv[0])})
         if not items and self.last_snapshot_empty and not force:
             # 11-01: an older relay may have been reading nothing at the moment the first empty snapshot went; send it
             # once more a minute later, never again until something ran.
@@ -768,31 +884,46 @@ class Notifier:
         self.steps.clear()
 
     def _conversations(self) -> list[dict]:
-        try:
-            codex = chats._codex_rows(CODEX_WHERE, (), LIMIT)
-        except sqlite3.Error:  # a Codex whose database lacks these columns
-            try:
-                codex = chats.codex_threads(LIMIT)
-            except sqlite3.Error:
-                codex = []
-        import deepseek_control
-        deepseek = deepseek_control.catalog()
-        rows = codex + chats.claude_sessions(LIMIT) + deepseek[:LIMIT]
-        return rows + self._followed(rows, deepseek)
+        from agents import registry
+        rows: list[dict] = []
+        full_by_app: dict[str, list[dict]] = {}
+        for agent in registry.load():
+            # Only the assistant that declares automations is told the setting; the others' interface stays as it was.
+            recent, full = (agent.notify_conversations(LIMIT, self.automations()) if getattr(agent, "automations", False)
+                            else agent.notify_conversations(LIMIT))
+            rows += recent
+            if full:
+                full_by_app[agent.id] = full
+        return rows + self._followed(rows, full_by_app)
 
-    def _followed(self, rows: list[dict], deepseek: list[dict]) -> list[dict]:
-        """What the newest LIMIT leave out but is still under way. 11-04: a DeepSeek row keeps the time its turn began, and
-        the translation workflows touched sixty others during one turn. Left unread, its end went untold and every
-        snapshot still said it worked: the lock screen's timer ran on for hours. One the app no longer has counts no
-        more, since nothing would ever say it ended."""
+    def _followed(self, rows: list[dict], full_by_app: dict[str, list[dict]]) -> list[dict]:
+        """What the newest LIMIT leave out but is still under way."""
+        from agents import registry
         shown = {(row["app"], row["id"]) for row in rows}
         active = {*self.running, *self.waiting}
-        more = [row for row in deepseek if ("deepseek", row["id"]) not in shown
-                and (row.get("_running") or row.get("status") == "waiting" or ("deepseek", row["id"]) in active)]
-        known = shown | {("deepseek", row["id"]) for row in more}
+        off = str(getattr(self._automation_agent(), "automation_off", "") or "")
+        if off and self.automations() == off:
+            # 11-24: with 定时任务 off an automation is not even followed, and nothing of it reaches the relay.
+            for conv in list(active):
+                if ((self.running.get(conv) or self.waiting.get(conv) or {}).get("item") or {}).get("automation"):
+                    self.running.pop(conv, None)
+                    self.waiting.pop(conv, None)
+                    self.reported_running.discard(conv)
+            active = {*self.running, *self.waiting}
+        more: list[dict] = []
+        for app_id, catalog in full_by_app.items():
+            for row in catalog:
+                conv = (app_id, row["id"])
+                if conv not in shown and (row.get("_running") or row.get("status") == "waiting" or conv in active):
+                    more.append(row)
+        known = shown | {(row["app"], row["id"]) for row in more}
         for conv in active - known:
             item = (self.running.get(conv) or self.waiting.get(conv) or {}).get("item")
-            if item and conv[0] != "deepseek" and chats.conv_path(item) is not None:
+            try:
+                uses_file = registry.get(conv[0]).notify_uses_file
+            except Exception:
+                uses_file = False
+            if item and uses_file and chats.conv_path(item) is not None:
                 more.append(item)
             else:
                 self.running.pop(conv, None)
@@ -800,87 +931,10 @@ class Notifier:
                 self.reported_running.discard(conv)
         return more
 
-    def _deepseek(self,found,item):
-        """DeepSeek's Harness keeps turn/start and turn/end events with their own times; read them, not the clock."""
-        import deepseek_control
-        if item.get('status') == 'unknown':
-            return
-        bridge = deepseek_control.bridge()
-        conv = ('deepseek', item['id'])
-        initial = conv not in self.ended
-        if initial:
-            self.ended[conv] = 'observed'
-        now = int(getattr(self, "clock", time.time)())
-        previous = (getattr(self, "running", {}) or {}).get(conv, {})
-        events = []
-        try:
-            page, _ = bridge.records(item['id'], limit=100)
-            events = [v.get('event') for v in page.get('records', []) if v.get('event')]
-        except deepseek_control.DeepSeekError:
-            pass
-        starts = [e.get('time', 0) / 1000 for e in events if e.get('type') == 'turn/start' and e.get('time')]
-        starts = [int(v) for v in starts if v > 0]
-        ends = [e for e in events if e.get('type') == 'turn/end']
-        action = ""
-        last_start = next((e for e in reversed(events) if e.get('type') == 'turn/start'), None)
-        turn_id = (last_start.get('data') or {}).get('turn') if last_start else None
-        for event in reversed(events):
-            if event.get('type') == 'tool/call':
-                data = event.get('data') or {}
-                if turn_id is not None and data.get('turn') != turn_id:
-                    continue
-                name = data.get('name') or ""
-                action = record_step("deepseek", str(name)) or action
-                if action:
-                    break
-        interactions = bridge.events.for_session(item['id'])
-        questions = (item.get('_values', {}).get('userQuestions') or {}).get('active', [])
-        waiting = getattr(self, "waiting", None)
-        if interactions or questions:
-            self.running.pop(conv, None)
-            ids = [v['eventId'] for v in interactions] + [q['callId'] for q in questions]
-            key = 'pending:' + ','.join(sorted(ids))
-            text = 'DeepSeek 有待处理的提问或批准，请打开对话查看。'
-            asks = True
-            started = turn_start(previous.get('since'), starts, now)
-            if waiting is not None:
-                waiting[conv] = {"since": started, "title": chats.one_line(item.get('title') or "", 60)}
-            end = dict(key=key, state='done', text=text, asks=asks, started=started, ended=now,
-                       started_source='记录' if starts else '不知道')
-        elif item.get('_running'):
-            if waiting is not None:
-                waiting.pop(conv, None)
-            started = turn_start(previous.get('since'), starts, now) or None
-            self._running(item, {"started": datetime.fromtimestamp(started).isoformat() if started else "",
-                                 "key": str(starts[-1]) if starts else "", "action": action})
-            if action and hasattr(self, "_step"):
-                self._step(item, {"action": action}, self.relay_on())
-            return
-        else:
-            self.running.pop(conv, None)
-            if waiting is not None:
-                waiting.pop(conv, None)
-            if not ends:
-                return
-            end_event = ends[-1]
-            ended = int(end_event.get('time', 0) / 1000) if end_event.get('time') else now
-            if ended < self.since or (end_event.get('data', {}).get('reason', {}).get('kind') != 'completed'):
-                return
-            key = str(end_event.get('seq'))
-            text = item.get('preview', '')
-            asks = False
-            started = turn_start(previous.get('since'), starts, now)
-            end = dict(key=key, state='done', text=text, asks=asks, started=started or ended, ended=ended,
-                       started_source='记录' if starts else ('电脑注意到' if started else '不知道'))
-        old = self.ended.get(conv)
-        self.ended[conv] = end['key']
-        if old == end['key']:
-            return
-        if asks and initial:
-            return  # establish pending baseline; no replay of pre-start questions
-        if asks and waiting is not None:
-            waiting[conv] = {"since": end['started'], "title": chats.one_line(item.get('title') or "", 60)}
-        self._tell(found, item, end)
+    def _deepseek(self, found, item):
+        """Backwards-compatible entry point used by tests; delegates to DeepSeekAgent.notify_poll."""
+        import agents.deepseek
+        agents.deepseek.AGENT().notify_poll(self, found, item)
 
     def _quiet(self, item: dict) -> str:
         """Why this turn's end is not sent, or ''."""
@@ -890,33 +944,61 @@ class Notifier:
         return ""
 
     def _tell(self, found: dict | None, item: dict, end: dict) -> None:
-        app = {'codex':'Codex','claude':'Claude','deepseek':'DeepSeek'}[item['app']]
+        from agents import registry
+        agent = None
+        try:
+            agent = registry.get(item["app"])
+            app = agent.manifest()["name"]["zh"]
+        except Exception:
+            app = item["app"]
+        automation = bool(item.get("automation")) or bool(end.get("automation"))
+        heartbeat = bool(end.get("heartbeat"))
+        label = str(getattr(self._automation_agent(), "automation_label", "") or "") if automation else app
+        label = label or app
         done = "出错停了" if end["state"] == "failed" else "在等你选" if end.get("asks") else "好了"
         title = chats.one_line(item.get("title") or "（无标题）", 40)
-        what = f"{app}「{title}」{done}"
+        what = f"{label}「{title}」{done}"
         why = self._quiet(item)
-        body, subtitle, outcomes = _preview(end["text"]), f"{self.name} · {app} {done}", []
+        preview = _preview(end.get("text") or "")
+        subtitle, outcomes = f"{self.name} · {label} {done}", []
+        decision = {"send": True, "why": "", "text": ""}
+        hook = getattr(agent, "notify_decision", None)  # 11-24: the assistant's own rule for a phone notice
+        if hook is not None:
+            decision = hook(end.get("raw_text") or end.get("text") or "", heartbeat, automation,
+                            end["state"] == "failed", self.automations(), end.get("automation_id") or "")
+            if not decision["send"] and not why:
+                why = decision["why"]
         conv = (item["app"], item["id"])
         if end.get("asks"):
             self.waiting[conv] = {"since": int(end.get("started") or self.clock()), "title": title, "item": item}
         if self.relay_on():  # what happened, not what was said: the relay writes the words (relay_push.py)
             kind = "failed" if end["state"] == "failed" else "waiting" if end.get("asks") else "done"
-            # quiet: the phone has this conversation open, so no banner — but its island still needs the state.
-            self.relay.publish("", "", extra={"kind": kind, "app": item["app"], "chat": item["id"],
-                                              "quiet": bool(why), "title": title,
-                                              "started": int(end.get("started") or 0),
-                                              "ended": int(end.get("ended") or self.clock()),
-                                              "started_source": end.get("started_source") or "不知道"},
-                               keep=True)
+            event = {"kind": kind, "app": item["app"], "chat": item["id"],
+                     "quiet": bool(why), "title": title,
+                     # 11-27: the phone and its island count this turn up from these against their own now.
+                     "started": pc_clock.to_true_seconds(int(end.get("started") or 0)),
+                     "ended": pc_clock.to_true_seconds(int(end.get("ended") or self.clock())),
+                     "started_source": end.get("started_source") or "不知道"}
+            event.update(agent_push_fields(item["app"]))
+            if automation:
+                event["automation"] = True  # today's relay ignores it; the iPhone's words stay as they were
+            # quiet: the phone has this conversation open (or Codex asked for none) — but its island still needs the state.
+            self.relay.publish("", "", extra=event, keep=True)
             outcomes.append("遥应通知已交给中转" if self.relay.listening else "中转现在没连着，连上后会补报")
         if why:
             self._note(what, "没推：" + why + ("；只更新岛" if self.relay_on() else ""))
             return
         if self.ntfy_on():  # kept for a phone that is away, which gets it when it connects again (ntfy_feed.py)
-            self.feed.publish(title, f"{subtitle}\n{body}", click=self.page_url(item))
+            chosen = decision["text"] or (inbox_summary(end.get("raw_text") or "") if automation else "")
+            shown = _preview(chosen) if chosen else _preview(_without_markers(end.get("text") or ""))
+            message = f"{label} · {self.name} · {notice_state(end)}" + (f"\n{shown}" if shown else "")
+            self.feed.publish(notice_title(item.get("title") or "", label, self.name), message,
+                              click=self.page_url(item),
+                              priority=4 if (end.get("asks") or end["state"] == "failed") else 3,
+                              icon=self.icon_url(), sequence_id=sequence_id(item["app"], item["id"]))
             outcomes.append("ntfy 已推到" if self.feed.listening else "ntfy 现在没连着，连上后会收到")
-        if found:
-            outcomes.append(self._bark(found, title, body, subtitle, item))
+        if found:  # Bark keeps its own words; only an automation's name in the subtitle is new
+            outcomes.append(self._bark(found, title, preview, subtitle, item))
         if outcomes:  # none when both were turned off a moment ago
             self._note(what, "；".join(outcomes))
 

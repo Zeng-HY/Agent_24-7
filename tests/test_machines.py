@@ -1,4 +1,4 @@
-import json,sys,tempfile,unittest
+import json,sys,tempfile,threading,unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -114,7 +114,7 @@ class PageTests(unittest.TestCase):
     def test_the_list_holds_only_the_apps_this_computer_has(self):
         handler,sent=self.handler('/api/chats?t=secret')
         rows=[{'app':a,'id':a+'1','title':a} for a in ('codex','claude','deepseek')]
-        handler.server.history=SimpleNamespace(conversations=lambda app,limit,cursor,query,sort,status,status_resolver:{'items':list(rows),'has_more':False})
+        handler.server.history=SimpleNamespace(conversations=lambda app,limit,cursor,query,sort,status,status_resolver,apps=None:{'items':[v for v in rows if apps is None or v['app'] in apps],'has_more':False})
         handler.server.tasks=SimpleNamespace(apply_status=lambda items:items)
         handler.do_GET();self.assertEqual([v['app'] for v in json.loads(sent[0][1])['items']],['codex'])
     def test_hello_tells_only_the_name_and_wants_what_the_page_wants(self):
@@ -125,8 +125,15 @@ class PageTests(unittest.TestCase):
     def test_the_page_knows_which_computer_it_is_on(self):
         handler,sent=self.handler('/?t=secret');handler.do_GET()
         page=sent[0][1].decode('utf-8')
-        self.assertIn('<script>window.MACHINE={"name": "公司电脑", "apps": ["codex"], "voice": false, "version": "'+remote.VERSION+'"};</script>',page)
         self.assertNotIn('<!--machine-->',page)
+        import re
+        match=re.search(r'<script>window\.MACHINE=(.*?);</script>',page)
+        self.assertIsNotNone(match)
+        facts=json.loads(match.group(1))
+        self.assertEqual((facts['name'],facts['apps'],facts['voice'],facts['version']),
+                         ('公司电脑',['codex'],False,remote.VERSION))
+        self.assertEqual([a['id'] for a in facts['agents']],['codex'])
+        self.assertEqual(facts['agents'][0]['name']['zh'],'Codex')
     def test_without_the_token_the_page_says_how_to_get_it(self):
         handler,sent=self.handler('/');handler.do_GET()
         self.assertEqual(sent[0][0],403);self.assertIn('手机链接.cmd',sent[0][1].decode('utf-8'))
@@ -146,6 +153,206 @@ class PageTests(unittest.TestCase):
         self.assertEqual(sent[0][0],404)
         handler,sent=self.handler('/api/voice?t=secret');handler.do_POST()
         self.assertEqual(sent[0][0],404);self.assertTrue(handler.close_connection)
+
+class FakeDetect:
+    """What the assistants' detect() would answer, without touching this machine; counts how often it was asked."""
+
+    ORDER=('codex','claude','deepseek','antigravity')
+
+    def __init__(self,*apps):
+        self.apps=list(apps);self.looks=[];self.entered=threading.Event();self.gate=None
+
+    def installed(self,include_testing=False):
+        self.looks.append(include_testing)
+        self.entered.set()
+        if self.gate is not None:self.gate.wait(2)
+        return [SimpleNamespace(id=app) for app in self.ORDER if app in self.apps]
+
+    @property
+    def count(self):
+        return len(self.looks)
+
+
+class AppsRecheckTests(unittest.TestCase):
+    """11-29: the phone's own requests look at the app list again, at most once every 30 s, with a fake clock and
+    a fake detect() (nothing here waits 30 s or reads this computer's folders)."""
+
+    def setUp(self):
+        self.clock=[100.0];self.detect=FakeDetect('codex');self.lines=[]
+        for patcher in (patch('remote.time.monotonic',new=lambda:self.clock[0]),
+                        patch('agents.registry.installed',new=self.detect.installed)):
+            patcher.start();self.addCleanup(patcher.stop)
+
+    def server(self,apps=('codex',),cfg=None):
+        rows=[{'app':app,'id':app+'-1','title':app} for app in ('codex','claude','deepseek','antigravity')]
+        return SimpleNamespace(
+            machine={'name':'公司电脑','apps':list(apps),'voice':False},
+            cfg=cfg or {'token':'secret'},
+            log=SimpleNamespace(write=self.lines.append),
+            apps_lock=threading.Lock(),
+            apps_checked_at=self.clock[0],
+            history=SimpleNamespace(
+                conversations=lambda *a,**k:{'items':[dict(v) for v in rows],'has_more':False,
+                                             'next_cursor':'','total':len(rows),'now':0},
+                catalog=lambda:[],ungrouped=lambda:[]),
+            tasks=SimpleNamespace(apply_status=lambda items:items))
+
+    def handler(self,server,path,protocol=2):
+        handler=object.__new__(remote.Handler);sent=[]
+        handler.path=path;handler.close_connection=False;handler.server=server
+        handler.headers={'X-Teleply-Protocol':str(protocol)} if protocol else {}
+        handler._send=lambda code,body,ctype,extra=None:sent.append((code,body))
+        return handler,sent
+
+    def ask(self,server,path,protocol=2):
+        handler,sent=self.handler(server,path,protocol);handler.do_GET()
+        self.assertEqual(len(sent),1,(path,sent))
+        code,body=sent[0]
+        try:
+            return code,json.loads(body)
+        except (TypeError,ValueError):
+            return code,body
+
+    def test_an_assistant_installed_while_running_shows_on_the_phone_after_30_seconds(self):
+        server=self.server(['codex'])
+        self.detect.apps=['codex','antigravity']
+        self.clock[0]=129.9
+        code,body=self.ask(server,'/api/agents?t=secret')
+        self.assertEqual([a['id'] for a in body['agents']],['codex'])  # under 30 s: the list from the start
+        code,body=self.ask(server,'/api/chats?app=all&t=secret')
+        self.assertEqual([v['app'] for v in body['items']],['codex'])
+        self.assertEqual(self.detect.count,0)
+
+        self.clock[0]=130.0
+        code,body=self.ask(server,'/api/agents?t=secret')
+        self.assertEqual([a['id'] for a in body['agents']],['codex','antigravity'])
+        self.assertEqual(self.detect.count,1)
+        code,body=self.ask(server,'/api/chats?app=all&t=secret')
+        self.assertIn('antigravity',[v['app'] for v in body['items']])
+        tree={'apps':[{'app':app,'name':app,'projects':[]} for app in ('codex','antigravity')],'now':0}
+        with patch.object(remote.chat_projects,'tree',return_value=tree):
+            code,body=self.ask(server,'/api/chat/projects?t=secret')
+        self.assertEqual([a['app'] for a in body['apps']],['codex','antigravity'])
+        self.assertEqual(self.detect.count,1)  # one look serves all three requests in those 30 s
+
+    def test_an_assistant_that_went_away_leaves_the_list_after_30_seconds(self):
+        server=self.server(['codex','claude'])
+        self.detect.apps=['codex']
+        self.clock[0]=130.0
+        code,body=self.ask(server,'/api/agents?t=secret')
+        self.assertEqual([a['id'] for a in body['agents']],['codex'])
+        self.assertEqual(server.machine['apps'],['codex'])
+
+    def test_apps_in_the_config_are_the_list_whatever_detect_says(self):
+        server=self.server(['codex'],cfg={'token':'secret','apps':['codex']})
+        self.detect.apps=['codex','antigravity']
+        self.clock[0]=500.0
+        code,body=self.ask(server,'/api/agents?t=secret')
+        self.assertEqual([a['id'] for a in body['agents']],['codex'])
+        self.assertEqual(self.detect.count,0)
+
+    def test_a_changed_list_is_one_log_line_with_ids_only(self):
+        server=self.server(['codex'])
+        self.detect.apps=['codex','claude','antigravity']
+        self.clock[0]=131.0
+        self.ask(server,'/api/agents?t=secret')
+        self.assertEqual(self.lines,['助手：这台电脑现在有 codex、claude、antigravity（新出现 claude、antigravity）'])
+        self.clock[0]=162.0
+        self.ask(server,'/api/agents?t=secret')
+        self.assertEqual(len(self.lines),1)  # unchanged: nothing written
+        self.detect.apps=['codex']
+        code,body=self.ask(server,'/?t=secret')  # the page still looks at once, and says so the same way
+        self.assertEqual(code,200)
+        self.assertEqual(self.lines[-1],'助手：这台电脑现在有 codex（不见了 claude、antigravity）')
+        for line in self.lines:
+            self.assertNotIn('Codex',line)  # ids only: no display name, no path
+            self.assertNotIn('\\',line);self.assertNotIn('/',line)
+
+    def test_two_requests_at_once_look_once(self):
+        server=self.server(['codex'])
+        self.detect.apps=['codex','antigravity'];self.detect.gate=threading.Event()
+        self.clock[0]=200.0
+        results={}
+        def slow():
+            handler,_=self.handler(server,'/api/agents?t=secret')
+            results['slow']=handler._visible_apps()
+        thread=threading.Thread(target=slow);thread.start()
+        self.assertTrue(self.detect.entered.wait(2),'the first request never started looking')
+        quick,_=self.handler(server,'/api/agents?t=secret')
+        results['quick']=quick._visible_apps()  # the lock is held: this one answers with the old list
+        self.detect.gate.set();thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(results['quick'],['codex'])
+        self.assertEqual(results['slow'],['codex','antigravity'])
+        self.assertEqual(self.detect.count,1)
+
+    def test_an_old_phone_still_reads_only_the_older_assistants(self):
+        server=self.server(['codex'])
+        self.detect.apps=['codex','antigravity']
+        self.clock[0]=131.0
+        code,_=self.ask(server,'/api/agents?t=secret',protocol=None)
+        self.assertEqual(code,404)
+        code,body=self.ask(server,'/api/chats?app=all&t=secret',protocol=None)
+        self.assertEqual([v['app'] for v in body['items']],['codex'])
+        tree={'apps':[{'app':app,'name':app,'projects':[]} for app in ('codex','antigravity')],'now':0}
+        with patch.object(remote.chat_projects,'tree',return_value=tree):
+            code,body=self.ask(server,'/api/chat/projects?t=secret',protocol=None)
+        self.assertEqual([a['app'] for a in body['apps']],['codex'])
+        self.assertIn('antigravity',server.machine['apps'])  # looked at; the old phone may just not read it
+
+    def test_opening_the_page_looks_at_once_and_marks_the_time(self):
+        server=self.server(['codex'])
+        self.detect.apps=['codex','claude']
+        self.clock[0]=101.0
+        code,page=self.ask(server,'/?t=secret',protocol=None)
+        self.assertEqual(code,200)
+        self.assertIn('"apps": ["codex", "claude"]',page.decode('utf-8'))
+        self.assertEqual(server.apps_checked_at,101.0)
+        self.assertEqual(self.detect.count,1)
+        self.clock[0]=130.9  # under 30 s after the page's look: the phone does not look again
+        self.ask(server,'/api/agents?t=secret')
+        self.assertEqual(self.detect.count,1)
+
+    def test_the_service_marks_its_startup_look(self):
+        server=SimpleNamespace()
+        remote.start_app_rechecks(server,{'name':'公司电脑','apps':['codex','claude']})
+        self.assertEqual(server.machine['apps'],['codex','claude'])
+        self.assertEqual(server.apps_checked_at,100.0)
+        self.assertIsInstance(server.apps_lock,type(threading.Lock()))
+        self.assertTrue(server.apps_lock.acquire(blocking=False));server.apps_lock.release()
+
+    def test_a_server_not_started_through_main_keeps_the_list_it_was_given(self):
+        server=SimpleNamespace(machine={'name':'公司电脑','apps':['codex']},cfg={'token':'secret'},
+                               log=SimpleNamespace(write=self.lines.append))
+        self.detect.apps=['codex','antigravity']
+        self.clock[0]=500.0
+        handler,_=self.handler(server,'/api/agents?t=secret')
+        self.assertEqual(handler._visible_apps(),['codex'])
+        self.assertEqual(self.detect.count,0)
+
+    def test_a_look_that_fails_keeps_the_list_and_waits_30_seconds(self):
+        """Review 11-29: a folder check that raises must not fail the phone's lists, nor be retried on every request."""
+        server=self.server(['codex'])
+        calls=[]
+        def broken(include_testing=False):
+            calls.append(include_testing);raise PermissionError(13,'denied')
+        self.clock[0]=130.0
+        with patch('agents.registry.installed',new=broken):
+            code,body=self.ask(server,'/api/agents?t=secret')
+            self.assertEqual(code,200)
+            self.assertEqual([a['id'] for a in body['agents']],['codex'])  # the list it already had
+            code,body=self.ask(server,'/api/chats?app=all&t=secret')
+            self.assertEqual(code,200)
+            self.assertEqual([v['app'] for v in body['items']],['codex'])
+            self.clock[0]=159.9
+            self.ask(server,'/api/agents?t=secret')
+            self.assertEqual(len(calls),1)  # not again until 30 s have passed
+        self.assertEqual(self.lines,['助手：重看名单时出错（PermissionError），30 秒后再看'])  # the type, no message or path
+        self.detect.apps=['codex','antigravity']
+        self.clock[0]=160.0
+        code,body=self.ask(server,'/api/agents?t=secret')
+        self.assertEqual([a['id'] for a in body['agents']],['codex','antigravity'])  # the next look works again
+
 
 class AccessTests(unittest.TestCase):
     """Who gets in (10-20): through tailscale serve the account in Tailscale-User-Login decides; without it, the token."""

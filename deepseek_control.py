@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from contextlib import contextmanager
 from deepseek_stream import public_messages,merge_row
 import composer_commands
+import pc_clock
 
 HOME = Path.home() / '.dsh'
 
@@ -173,19 +174,30 @@ def organize(rows,members,links=None,pinned=()):
 
     rows: {id, cwd, updated, running, status, title, values, parent (the host's parentSessionId), subagent}, blank
     and archived ones already left out. members: workspace_members(). top: the conversations, each with its
-    children newest first and 'updated' moved up to its newest child's (a pipeline running under it keeps it near
-    the top). ungrouped: sessions in no workspace that no conversation claims; a subagent whose conversation is not
-    listed is left out, as the desktop leaves it out. index: every listed row by id, for opening one."""
+    children newest first (forks before subagents/scripts) and 'updated' moved up to its newest child's (a pipeline
+    running under it keeps it near the top). ungrouped: sessions in no workspace that no conversation claims; a
+    subagent whose conversation is not listed is left out, as the desktop leaves it out. index: every listed row by
+    id, for opening one."""
+    from agents.base import child_sort_key
     by_id={r['id']:r for r in rows}
     labels={}
     for r in rows:
         for c in subagent_catalog(r['values']):labels.setdefault(c['childId'],str(c.get('label') or ''))
-    tops={r['id'] for r in rows if not r['subagent'] and (members is None or r['id'] in members)}
+    workspace_candidates={r['id'] for r in rows if not r['subagent'] and (members is None or r['id'] in members)}
+    def fork_root(rid):
+        seen={rid};cur=(by_id.get(rid) or {}).get('parent') or '';last=''
+        while cur and cur in workspace_candidates and cur not in seen:
+            seen.add(cur);last=cur;cur=(by_id.get(cur) or {}).get('parent') or ''
+        if cur and cur in seen:return ''
+        return last
+    fork_parents={rid:root for rid in workspace_candidates if (root:=fork_root(rid))}
+    tops=workspace_candidates-set(fork_parents)
     def parent_of(r):
         if r['parent']:return r['parent']
         if r['subagent'] or links is None:return ''
         return links.parent(r['cwd'],r['updated'])
     def mother(r):
+        if r['id'] in fork_parents:return fork_parents[r['id']]
         seen={r['id']};current=r
         for _ in range(12):  # a subagent's subagent, a script started by a subagent: up to the conversation
             p=parent_of(current)
@@ -197,11 +209,17 @@ def organize(rows,members,links=None,pinned=()):
     def folder(r):return Path(r['cwd']).name if r['cwd'] else ''
     def child(r,parent):
         label=labels.get(r['id'],'') if r['subagent'] else ''
+        is_fork=r['id'] in fork_parents and bool(parent)
         title=label or r['title'] or folder(r) or ('子智能体' if r['subagent'] else '新对话')
-        return {'app':'deepseek','id':r['id'],'title':title[:120],'kind':'subagent' if r['subagent'] else 'script',
-                'parent':parent,'cwd':r['cwd'],'folder':folder(r),'updated':r['updated'],'status':r['status'],
-                'turn_started':r.get('turn_started') or 0,'step':r.get('step') or '',
-                '_running':r['running'],'_values':r['values']}
+        outline=r['values'].get('turnOutline') or [];last=outline[-1] if isinstance(outline,list) and outline else {}
+        item={'app':'deepseek','id':r['id'],'title':title[:120],
+              'kind':'subagent' if r['subagent'] else ('fork' if is_fork else 'script'),
+              'parent':parent,'cwd':r['cwd'],'folder':folder(r),'updated':r['updated'],'status':r['status'],
+              'preview':str(last.get('response') or last.get('prompt') or '')[:150],
+              'turn_started':r.get('turn_started') or 0,'step':r.get('step') or '',
+              '_running':r['running'],'_values':r['values']}
+        if is_fork:item['readable']=True
+        return item
     kids={};ungrouped=[];index={}
     for r in rows:
         if r['id'] in tops:continue
@@ -213,7 +231,7 @@ def organize(rows,members,links=None,pinned=()):
     top=[]
     for r in rows:
         if r['id'] not in tops:continue
-        own=sorted(kids.get(r['id'],[]),key=lambda c:(-c['updated'],c['id']))
+        own=sorted(kids.get(r['id'],[]),key=child_sort_key)
         outline=r['values'].get('turnOutline') or [];last=outline[-1] if isinstance(outline,list) and outline else {}
         item={'app':'deepseek','id':r['id'],'title':r['title'] or '新对话','cwd':r['cwd'],'folder':folder(r),
               'updated':max([r['updated']]+[c['updated'] for c in own]),'pinned':r['id'] in pinned,'status':r['status'],
@@ -403,10 +421,13 @@ class Bridge:
         v=p['values'];cwd=v.get('workingDirectory') or ''
         return dict(app='deepseek',id=sid,title=v.get('title') or '新对话',cwd=cwd,folder=Path(cwd).name,updated=0,status='idle')
     def subagents(self,sid):
-        """Child sessions this conversation opened, with the host's current running flag (10-19)."""
-        try:rows=self.listing()['rows']
+        """Child subagent sessions this conversation opened, with the host's current running flag (10-19)."""
+        try:listed=self.listing()
         except DeepSeekError:return []
-        return [{'id':r['id'],'title':r['title'],'running':r['running'],'updated':r['updated']} for r in rows if r['parent']==sid]
+        idx=listed['index']
+        return [{'id':r['id'],'title':r['title'],'running':r['running'],'updated':r['updated']}
+                for r in listed['rows']
+                if r['parent']==sid and (idx.get(r['id']) or {}).get('kind')!='fork']
     def _subagents(self,sid,values):
         """The projection's ordered list (labels the desktop shows) joined with the live child sessions."""
         catalog={str(c['childId']):c for c in subagent_catalog(values)}
@@ -465,8 +486,10 @@ class Bridge:
         compacting,compact_started=compaction(events)
         return {'available':True,'id':sid,'running':item.get('_running',False),'status':item['status'],
             'turn_id':str(outline[-1]['turn']) if outline else None,
-            'turn_started':started,'turn_ended':ended,'step':'compact' if compacting else step if item.get('_running') else '',
-            'compacting':compacting,'compact_started':compact_started,'runtime':runtime_of(v),
+            # 11-27: the phone counts a running turn (and a compaction) up from these against its own now.
+            'turn_started':pc_clock.to_true_seconds(started),'turn_ended':pc_clock.to_true_seconds(ended),
+            'step':'compact' if compacting else step if item.get('_running') else '',
+            'compacting':compacting,'compact_started':pc_clock.to_true_seconds(compact_started),'runtime':runtime_of(v),
             'settings':selection,'questions':(v.get('userQuestions') or {}).get('active',[]),
             'inbox':v.get('inbox',{}),'queued':queued_messages(v.get('inbox')),
             'permission':preset or '','permission_name':permission_name(preset),'permission_available':preset is not None,
@@ -536,7 +559,9 @@ class Bridge:
         started,ended,step=self._turn_times(sid,(outline[-1] or {}).get('seq') if outline else 0,
                                            records=page.get('records',[]))
         return {k:val for k,val in item.items() if not k.startswith('_')}|{'messages':rows,'subagents':subs,
-            'turn_started':started,'turn_ended':ended,'step':step if item.get('_running') else '',
+            # 11-27: the page's own timer is counted from these against the phone's own now.
+            'turn_started':pc_clock.to_true_seconds(started),'turn_ended':pc_clock.to_true_seconds(ended),
+            'step':step if item.get('_running') else '',
             'size':p['asOfSeq'],'modified':item.get('updated',0),'runtime':runtime_of(v),
             'has_more':bool(page['hasMore'] and seqs),'next_cursor':str(min(seqs)) if seqs and page['hasMore'] else None,
             'has_newer':bool(before),'reset':False,'total':len(rows)}
@@ -556,7 +581,10 @@ class Bridge:
         return raw,mime
     def receipt(self,rid):
         with self._db() as db:row=db.execute('SELECT session,state,result FROM requests WHERE id=?',(rid,)).fetchone()
-        if not row:return {'state':'unknown'}
+        if not row:
+            # 11-26 P1/8.1: the request record reads and holds no row for this id, so the message never arrived. The file
+            # itself is made when the service starts (_db), so "no file" cannot be told from "no record" here.
+            return {'state':'unknown','missing':True}
         if row[1]=='unconfirmed':
             # Confirm the exact host-stamped request identity, never matching text.
             try:
@@ -676,6 +704,42 @@ class Bridge:
             if member and member['id']==workspace['id']:return result
             if time.monotonic()>=deadline:raise DeepSeekError('对话已创建，但尚未确认归入所选工作区；首条消息未发送，请核对',409)
             time.sleep(.2)
+    def fork(self,body):
+        sid=str(body.get('id') or '').strip()
+        source=self.find(sid)
+        rid=str(body.get('request_id') or '').strip()
+        if not rid or not re.fullmatch(r'[A-Za-z0-9._:-]{8,128}',rid):raise DeepSeekError('分叉请求编号无效',400,not_submitted=True)
+        prompt=body.get('prompt')
+        if prompt is None:prompt=''
+        if not isinstance(prompt,str) or len(prompt)>20000:raise DeepSeekError('分叉附带的消息无效或过长',400,not_submitted=True)
+        once_rid=str(uuid.uuid5(uuid.NAMESPACE_URL,'teleply-fork:'+rid))
+        def operation():
+            try:
+                res=self.client.call('session/fork',{'request':{'sessionId':sid}})
+            except DeepSeekError as exc:
+                msg=str(exc)
+                if 'fork-unavailable' in msg or 'no completed turn' in msg.lower():
+                    raise DeepSeekError('这个对话还没有已完成的回复，暂时不能分叉',409,not_submitted=True) from None
+                if 'not-found' in msg or 'not found' in msg.lower():
+                    raise DeepSeekError('找不到要分叉的 DeepSeek 对话',404,not_submitted=True) from None
+                raise
+            child_id=str((res or {}).get('sessionId') or '').strip()
+            if not child_id:raise DeepSeekError('DeepSeek 没有返回新分叉的对话编号',502)
+            return {'ok':True,'app':'deepseek','id':child_id,'parent':sid,'kind':'fork',
+                    'title':source.get('title') or '分叉对话','prompt_sent':False,'prompt_error':''}
+        result=dict(self.once(once_rid,sid,{'op':'fork','id':sid},operation))
+        self.cache=(0,None)
+        if prompt.strip() and not result.get('prompt_sent'):
+            first_rid=str(uuid.uuid5(uuid.NAMESPACE_URL,'teleply-fork-first:'+rid))
+            try:
+                self.send({'id':result['id'],'text':prompt,'request_id':first_rid,'intent':'steer'})
+                result['prompt_sent']=True;result['prompt_error']=''
+            except DeepSeekError as exc:
+                result['prompt_sent']=False;result['prompt_error']=str(exc)
+            with self._db() as db:
+                db.execute('UPDATE requests SET result=? WHERE id=?',(json.dumps(result,ensure_ascii=False),once_rid))
+            self.cache=(0,None)
+        return result
     def _note_answer(self,sid,call,outcome):
         """One line in the day's log (remote.Log): the app, the conversation, the call's tail and what happened.
         The answers themselves are never written."""

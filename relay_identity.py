@@ -254,10 +254,14 @@ class Identity(Accounts):
             return device
 
     def channel_device(self, key):
+        info = self.channel_owner(key)
+        return info['id'] if info else None
+
+    def channel_owner(self, key):
         with self.connect() as db:
-            row=db.execute('SELECT d.id FROM devices d JOIN device_channels c ON d.id=c.id '
+            row=db.execute('SELECT d.id,d.owner,d.label FROM devices d JOIN device_channels c ON d.id=c.id '
                            'WHERE c.key_hash=? AND c.enabled=1 AND d.revoked=0',(digest(key),)).fetchone()
-            return row['id'] if row else None
+            return dict(row) if row else None
 
     def rename(self, token, ident, label):
         if not 1<=len(label.strip())<=80: raise ValueError('请输入电脑名称')

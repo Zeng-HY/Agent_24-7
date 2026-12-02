@@ -15,7 +15,7 @@ class Navigation(unittest.TestCase):
         c=DesktopController.__new__(DesktopController)
         c.stop=threading.Event();c.action_lock=threading.Lock();c.nav_history=[]
         c.binding={'device':'fixture','origin':'https://relay.test'}
-        c.settings_open=False;c.update_title='';c.update_notes='';c.shell=Mock(remote_showing=False)
+        c.page='status';c.step=0;c.auth_active=False;c.settings_open=False;c.update_title='';c.update_notes='';c.shell=Mock(remote_showing=False)
         c.shell.load_account.side_effect=lambda url:setattr(c.shell,'remote_showing',True)
         c.shell.local_view.side_effect=lambda **kw:setattr(c.shell,'remote_showing',False)
         c.shell.show_account.side_effect=lambda:setattr(c.shell,'remote_showing',True)

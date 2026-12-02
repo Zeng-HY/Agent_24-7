@@ -6,6 +6,7 @@ from pathlib import Path
 from app_paths import DATA
 from urllib.parse import urlsplit
 import chats
+import pc_clock
 import winctl
 try:
     from _ctypes import COMError  # what UI Automation raises through comtypes
@@ -40,6 +41,11 @@ MODE_CHOICES=re.compile(r'^(Plan|Manual|Auto|Ask(?: permissions)?)(?:\b|\s)',re.
 MODES_VERSION=2  # remembered mode lists from before Auto could be picked are read again from the desktop
 MODE_NOTICE='Plan 先出计划，确认后再改；Manual 每次改动前都先问你；Auto 自己做，遇到看起来不安全的操作才停下来问。'
 EFFORT_LABELS=('Low','Medium','High','Extra','Max','Ultracode')
+# 11-24: the phones poll a conversation's state every 5 s; each found the last read of Claude's window over 4 s old and
+# read it again through UI Automation (60-340 ms, longer behind other desktop work). A read up to STATE_STALE old is
+# answered at once, with what the hooks and the record say now, while the window is read again in the background.
+STATE_FRESH=4
+STATE_STALE=60
 
 
 def model_label(name):
@@ -141,9 +147,85 @@ def pending_questions(path):
     return asked[1] if asked and isinstance(asked[1],list) else None
 
 
+PENDING_PROMPT_TOOLS=('AskUserQuestion','ExitPlanMode')
+
+
+def has_pending_prompt(path):
+    """Whether the conversation's record holds an unanswered AskUserQuestion or ExitPlanMode call: the newest such
+    call in the record with no matching tool_result yet."""
+    if not path:return False
+    try:lines=chats.read_tail(path,2<<20)[0]
+    except OSError:return False
+    asked=None
+    for raw in lines:
+        if b'AskUserQuestion' not in raw and b'ExitPlanMode' not in raw and b'tool_result' not in raw:continue
+        try:data=json.loads(raw)
+        except ValueError:continue
+        content=(data.get('message') or {}).get('content') if isinstance(data,dict) else None
+        for block in content if isinstance(content,list) else []:
+            if not isinstance(block,dict):continue
+            if block.get('type')=='tool_use' and block.get('name') in PENDING_PROMPT_TOOLS:
+                asked=(block.get('id'),block.get('name'))
+            elif block.get('type')=='tool_result' and asked and block.get('tool_use_id')==asked[0]:
+                asked=None
+    return asked is not None
+
+
+# Claude's own permission prompt, as its buttons read in the installed desktop app (6.28899; the approval card's strings
+# in ion-dist.asar, 11-24): 'Allow once' / 'Allow for this task' / 'Always allow' or 'Allow for all tasks' (whichever the
+# settings give) allow, 'Deny' or 'Decline' refuse. 'Reject' is no label of that card today (an inline-edit toolbar has
+# it) and stands here only as a guard. The Chinese names are plain translations of those labels: the installed build
+# carries no Chinese strings, and no Chinese permission card has been recorded.
+PERMISSION_ALLOW=('Allow','Always allow','Allow for this task','Allow for all tasks','允许','允许一次','总是允许','始终允许',
+                  '允许全部','以后都允许')
+PERMISSION_DENY=('Deny','Decline','Reject','拒绝','不允许')
+
+
+def permission_prompt(options):
+    """Whether these dock buttons are Claude's permission prompt rather than the loose buttons of a session that is not
+    asking anything (the Stop of a nested session, the buttons of a next-step box): one of them allows and one refuses.
+    options: what _dock_read read as clickable, each with its 'name'; plain names are read too."""
+    names=[]
+    for option in options or []:
+        name=option.get('name') if isinstance(option,dict) else option
+        names.append((name or '').strip() if isinstance(name,str) else '')
+    allowed=any(name.startswith(PERMISSION_ALLOW) for name in names)
+    refused=any(name.startswith(PERMISSION_DENY) for name in names)
+    return allowed and refused
+
+
+def has_open_tool_call(path):
+    """Whether the conversation's newest tool call has no result yet: the tool_use blocks of its newest assistant record,
+    and whether a record after it carries each one's tool_result. Claude's permission prompt stands while that result is
+    missing — a request the hook did not take shows as such a call and the desktop's own buttons (11-24). Only the tail
+    of the record is read, and nothing is written."""
+    if not path:return False
+    try:lines=chats.read_tail(path,2<<20)[0]
+    except OSError:return False
+    newest={}
+    for raw in lines:
+        if b'tool_use' not in raw and b'tool_result' not in raw:continue
+        try:data=json.loads(raw)
+        except ValueError:continue
+        content=(data.get('message') or {}).get('content') if isinstance(data,dict) else None
+        blocks=[b for b in content if isinstance(b,dict)] if isinstance(content,list) else []
+        used=[b for b in blocks if b.get('type')=='tool_use' and b.get('id')]
+        if used:  # a newer call: from here only its own results count
+            newest={b['id']:False for b in used}
+            continue
+        for block in blocks:
+            if block.get('type')=='tool_result' and block.get('tool_use_id') in newest:
+                newest[block['tool_use_id']]=True
+    return any(not given for given in newest.values())
+
+
 class Controller:
+    ticket_lock=threading.Lock()  # 11-24: tickets are also handed out by a read in the background, outside self.lock
+    window_sink=threading.local()  # 11-24: per thread, the dict a window read fills for _read_keeping
     def __init__(self,desktop):
         self.desktop=desktop;self.cache={};self.choices={};self.lock=threading.RLock();self.menu_context=None;self.steer_submissions={}
+        self.deliveries=None  # the delivery record, set by ClaudeAgent.on_server_init (11-26: 插话 writes one too)
+        self.revalidating={}  # conversation -> the thread reading its window again for the next poll (11-24)
         from claude_archive import SessionActions
         self.session_actions = SessionActions(self)
         self.catalog_path=DATA/'attachments'/'claude-catalog.json'
@@ -361,12 +443,13 @@ class Controller:
         card=chats.question_card(dock)
         options,buttons,texts,stack,box_top=[],[],[],[],None
         rows=list(self.desktop.auto.WalkControl(dock,maxDepth=30))
+        composer=set() if card else chats.claude_prompt_block_indices(rows)
         attachment_names=set()
         for ctrl,_ in rows:
             try:
                 if ctrl.ControlTypeName=='ButtonControl' and (ctrl.Name or '').startswith('Remove '):attachment_names.add(ctrl.Name[7:])
             except COMError:continue
-        for ctrl,depth in rows:
+        for idx,(ctrl,depth) in enumerate(rows):
             try:kind=ctrl.ControlTypeName;name=(ctrl.Name or '').strip();off=ctrl.IsOffscreen
             except Exception:continue
             del stack[max(depth-1,0):];stack.append((kind,name))
@@ -375,12 +458,13 @@ class Controller:
                 try:box_top=ctrl.BoundingRectangle.top
                 except Exception:pass
                 continue
+            if idx in composer:continue
             try:top=ctrl.BoundingRectangle.top
             except Exception:top=None
             if chats.in_notice([k for k,_ in stack[:-1]]):continue  # a notice bar (the usage limit, 10-16), not a question
             if kind in self.OPTION_TYPES:
                 if not name or not self._enabled(ctrl):continue
-                if name in attachment_names or name in chats.CLAUDE_FIXED_BUTTONS or name.startswith(chats.CLAUDE_FIXED_PREFIXES) or name in ('Plan','Manual','Ask','Ask permissions','Accept edits'):continue
+                if name in attachment_names or name in chats.CLAUDE_FIXED_BUTTONS or name.startswith(chats.CLAUDE_FIXED_PREFIXES) or chats.claude_session_control(name) or name in ('Plan','Manual','Ask','Ask permissions','Accept edits'):continue
                 option={'type':kind,'name':name};options.append(option);buttons.append({'option':option,'top':top,'texts':[],'pressed':self._pressed(ctrl)})
             elif kind=='TextControl' and name:
                 if name.startswith('Claude thinks longer with Max effort'):continue
@@ -443,16 +527,85 @@ class Controller:
         except COMError:
             time.sleep(.5)
             return read(*args)
+    def _read_keeping(self,item,window):
+        """self._read(item), on the desktop's thread, with what the window alone showed (before anything the hooks add)
+        put in window: state() answers from it while it reads the window again (11-24). window stays empty when the read
+        fails. _read keeps its one argument: tests stand in for it."""
+        Controller.window_sink.window=window
+        try:return self._read(item)
+        finally:Controller.window_sink.window=None
     def _read(self,item):
         try:return self._again(self._read_once,item)
         except COMError as exc:  # twice in a row: say so, the phone reads again in 5 s
             return {'settings':settings(item),'available':False,'on_screen':False,'actions':[],'reason':plain_error(exc),
                     'observed_at':int(time.time()*1000),'mode_options':self.modes}
+    def _hook_status(self,item,path=None):
+        """Live running/step/timer snapshot when Claude Code's new hooks are active on this conversation, cross-checked
+        against the conversation record (a manual PC Stop emits no Stop hook). None when hooks are inactive."""
+        hooks=self.hooks
+        if hooks is None or not hooks.is_active(item['id']):return None
+        hstate=hooks.conv_state(item['id']) or {}
+        try:info=chats.summary(item)
+        except (OSError,chats.ChatError):info={}
+        hook_running=bool(hstate.get('running'))
+        h_started=int(hstate.get('turn_started') or 0)
+        r_ended=int(info.get('turn_ended') or 0)
+        continued_at=int(hstate.get('continued_at') or 0)
+        # A Stop block before this one may have left an older "end" in the record; only an end written after the block
+        # (a manual PC stop, or the turn really finishing with the hook missing) means the turn is over.
+        if (hook_running and info.get('status')=='idle' and h_started>0 and r_ended>=h_started
+                and (not hstate.get('continued') or (continued_at and r_ended>=continued_at))):
+            hook_running=False
+        path=path if path is not None else chats.conv_path(item)
+        anchor=turn_anchor(path) or (f"hook:{h_started}" if h_started else f"hook:{item['id']}")
+        return {
+            'running':hook_running,
+            'step':str(hstate.get('step') or '') if hook_running else '',
+            'turn_started':max(int(info.get('turn_started') or 0),h_started),
+            'turn_ended':0 if hook_running else max(r_ended,int(hstate.get('turn_ended') or 0)),
+            'anchor':anchor,
+            'state':hstate,
+        }
+    def _hook_queued(self,item,result):
+        """The phone messages Teleply holds for this conversation, after the desktop's own queue (design 3.5/3.8).
+        Their ticket means 'make this a steer', not 'send it now'."""
+        hooks=self.hooks
+        if hooks is None:return
+        try:stored=hooks.list_queued(item['id'])
+        except Exception:return
+        if not stored:return
+        queued=result.setdefault('queued',[])
+        have={str(q.get('id')) for q in queued if isinstance(q,dict)}
+        for entry in stored:
+            ident=str(entry.get('id') or '')
+            if not ident or ident in have:continue
+            have.add(ident)
+            queued.append({'id':ident,'text':str(entry.get('display') or entry.get('text') or ''),
+                           'token':self._ticket(item['id'],'hook_steer',{'id':ident},signature([item['id'],ident]))})
+    def _apply_hook_status(self,item,result,hs):
+        result['available']=True
+        result['running']=hs['running']
+        result['step']=hs['step']
+        result['turn_started']=hs['turn_started']
+        result['turn_ended']=hs['turn_ended']
+        result.setdefault('queued',[])
+        self._hook_queued(item,result)
+        anchor=result.get('turn_anchor') or hs['anchor']
+        result['turn_anchor']=anchor
+        if hs['running'] and anchor:
+            result['stop_revision']=signature([item['id'],anchor])
+            result['stop_token']=self._ticket(item['id'],'stop',{'name':'Stop'},result['stop_revision'])
+        else:
+            result.pop('stop_revision',None)
+            result.pop('stop_token',None)
+        return result
     def _read_once(self,item):
+        hook_active=self.hooks is not None and self.hooks.is_active(item['id'])
         # The phone open on a Claude conversation reads this every 5 s. Minimised, the window does not update what is read
-        # here (questions, Stop); it is restored first, without being made active or put over other windows (10-12).
-        try:self.desktop._claude_unminimize()
-        except Exception:pass
+        # here (questions, Stop); only restore it when hooks are not yet active on this conversation (design 3.8).
+        if not hook_active:
+            try:self.desktop._claude_unminimize()
+            except Exception:pass
         recorded=settings(item);path=chats.conv_path(item);runtime=chats.runtime_info('claude',path) if path else {}
         # The model and effort the session's record names go with every read, the desktop's context only when it is read
         # (10-26: the context was not read, and the effort the phone shows went missing with it).
@@ -481,6 +634,7 @@ class Controller:
             for _,queued in self._queued(doc,buttons):
                 revision=signature([item['id'],anchor,queued['id']])
                 result['queued'].append({'id':queued['id'],'text':queued['text'],'token':self._ticket(item['id'],'steer_queued',{'id':queued['id']},revision)})
+            # the phone messages Teleply holds follow the desktop's own queue: added below, after the window's part
             if result['running'] and anchor:
                 result['stop_revision']=signature([item['id'],anchor]);result['stop_token']=self._ticket(item['id'],'stop',{'name':'Stop'},result['stop_revision'])
             if usage:
@@ -497,18 +651,41 @@ class Controller:
             # Bind execution/answer buttons to both the visible set and the latest transcript version.
             stamp=(path.stat().st_size,path.stat().st_mtime_ns) if path else None
             result['action_revision']=signature([item['id'],options,stamp])
-            for option in options[:30]:
-                result['actions'].append({**option,'token':self._ticket(item['id'],'action',option,result['action_revision'])})
-            if prompt:  # the same buttons, laid out for the phone; each part carries its action's token
-                tokens={a['name']:a['token'] for a in result['actions']}
-                for part in prompt['choices']+prompt['nav']+([prompt['other']] if prompt['other'] else []):part['token']=tokens.get(part['name'])
-                result['prompt']=prompt
-                # and only so: both phone apps drew the actions too, as a second card of raw button names under the
-                # question (iPhone 10-26 23:09: 计划与执行选项, Show previous question, 选项丙 随便选…); the web shows
-                # actions only when there is no prompt
-                result['actions']=[]
+            if dock is not None and not chats.question_card(dock) and self.hooks is not None and not self._claude_waiting(item['id'],path,options):
+                prompt=None
+                result['prompt']=None
+            else:
+                for option in options[:30]:
+                    result['actions'].append({**option,'token':self._ticket(item['id'],'action',option,result['action_revision'])})
+                if prompt:  # the same buttons, laid out for the phone; each part carries its action's token
+                    tokens={a['name']:a['token'] for a in result['actions']}
+                    for part in prompt['choices']+prompt['nav']+([prompt['other']] if prompt['other'] else []):part['token']=tokens.get(part['name'])
+                    result['prompt']=prompt
+                    # and only so: both phone apps drew the actions too, as a second card of raw button names under the
+                    # question (iPhone 10-26 23:09: 计划与执行选项, Show previous question, 选项丙 随便选…); the web shows
+                    # actions only when there is no prompt
+                    result['actions']=[]
+                else:
+                    result['prompt']=None
         except chats.ChatError as exc:result['reason']=str(exc)
+        window=getattr(Controller.window_sink,'window',None)
+        if window is not None:  # what the window showed, apart from what the hooks add next (11-24)
+            window.clear();window.update(result)
+            if 'queued' in result:window['queued']=list(result['queued'])
+        if 'queued' in result:self._hook_queued(item,result)
+        if hook_active:
+            hs=self._hook_status(item,path)
+            if hs is not None:self._apply_hook_status(item,result,hs)
         return result
+    def _claude_waiting(self,tid,path,options=None):
+        """Whether Claude Code is known to be waiting on the user for this conversation: either the hook holds an open
+        request now, the record has an unanswered AskUserQuestion / ExitPlanMode call, or the dock draws Claude's own
+        permission prompt (an allow and a deny button) while the record's newest tool call still has no result — a
+        permission request the hook did not take, answered by clicking the desktop's button (11-24)."""
+        hooks=self.hooks
+        if hooks is not None and hooks.layout(tid) is not None:return True
+        if has_pending_prompt(path):return True
+        return permission_prompt(options) and has_open_tool_call(path)
     def _model_name(self,model_id):
         """The menu's name for a recorded model id ('Opus 5.5' for claude-opus-5-5), from a catalogue read on the PC
         before: the phone shows the model and its effort without the PC showing the conversation (10-12)."""
@@ -519,23 +696,80 @@ class Controller:
         return None
     def state(self,tid,fresh=False):
         with self.lock:
+            # self.cache[tid]: (when, what was answered, the window's own part or None)
             old=self.cache.get(tid)
-            if not fresh and old and time.monotonic()-old[0]<4:return self._held(tid,old[1])
+            age=time.monotonic()-old[0] if old else None
+            if not fresh and old and age<STATE_FRESH:return self._held(tid,old[1])
             item=chats.find('claude',tid)
-            try:data=self.desktop.run(self._read,item,timeout=12)
-            except Exception as exc:data={'available':False,'reason':plain_error(exc),'settings':settings(item),'actions':[]}
-            try:
-                info=chats.summary(item)
-                data={**data,'turn_started':info.get('turn_started',0),'turn_ended':info.get('turn_ended',0),
-                      'step':info.get('step','') if data.get('running') else ''}
-            except (OSError,chats.ChatError):pass
-            self.cache[tid]=(time.monotonic(),data)
-            if len(self.cache)>20:self.cache.pop(next(iter(self.cache)))
+            if not fresh and old and age<STATE_STALE:
+                data=self._stale(tid,item,old)
+                if data is not None:return self._held(tid,data)
+            data,window=self._read_state(item)
+            self._keep(tid,(time.monotonic(),data,window))
             return self._held(tid,data)
+    def _read_state(self,item):
+        """(what state() answers, the window's own part or None) from a read of Claude's window now."""
+        window={}
+        try:data=self.desktop.run(self._read_keeping,item,window,timeout=12)
+        except Exception as exc:
+            data={'available':False,'reason':plain_error(exc),'settings':settings(item),'actions':[]}
+            window={}  # a read that timed out may still fill the other one
+        return self._settle(item,data),window or None
+    def _settle(self,item,data,path=None):
+        """data with what the hooks, or else the record, say of the turn now: running, step, its times, the queue Teleply
+        holds and Stop."""
+        hs=self._hook_status(item,path)
+        if hs is not None:return self._apply_hook_status(item,dict(data),hs)
+        try:
+            info=chats.summary(item)
+            return {**data,'turn_started':info.get('turn_started',0),'turn_ended':info.get('turn_ended',0),
+                    'step':info.get('step','') if data.get('running') else ''}
+        except (OSError,chats.ChatError):return data
+    def _keep(self,tid,entry):
+        self.cache[tid]=entry
+        if len(self.cache)>20:self.cache.pop(next(iter(self.cache)))
+    def _stale(self,tid,item,old):
+        """What state() answers at once from a window read STATE_FRESH to STATE_STALE seconds old, starting a new read
+        for the next poll: the window's part as read then, what the hooks or the record say now. None when the window
+        must be read now: it showed a question or buttons (a stale one is never offered, and leaving it out would hide
+        it from the phone), a turn began since (Stop and the queue are bound to the turn), or the record shows Claude
+        asking something the window has not been seen to show."""
+        window=old[2] if len(old)>2 else None
+        if not window or window.get('prompt') or window.get('actions'):return None
+        path=chats.conv_path(item)
+        if 'turn_anchor' in window and turn_anchor(path)!=window['turn_anchor']:return None
+        if has_pending_prompt(path):return None
+        data={**window,'actions':[]}
+        if 'prompt' in data:data['prompt']=None
+        if 'queued' in data:  # the desktop's queue as read, then the phone messages Teleply holds now
+            data['queued']=list(data['queued'])
+            self._hook_queued(item,data)
+        self._revalidate(tid,item,old)
+        return self._settle(item,data,path)
+    def _revalidate(self,tid,item,old):
+        """Read the window again in the background for the next poll, through the same desktop worker; one read per
+        conversation at a time. What it reads is kept only if the entry it renews is still there (an action drops the
+        entry: a read from before an action is not kept after it), and only if the read worked: while the desktop worker
+        is busy the older read keeps answering, until it is STATE_STALE old and a poll reads in the foreground."""
+        running=self.revalidating.get(tid)
+        if running is not None and running.is_alive():return
+        def run():
+            try:
+                data,window=self._read_state(item)
+                with self.lock:
+                    if window is not None and self.cache.get(tid) is old:self._keep(tid,(time.monotonic(),data,window))
+            except Exception:pass  # the next poll reads it in the foreground, as before
+            finally:
+                with self.lock:
+                    if self.revalidating.get(tid) is thread:del self.revalidating[tid]
+        thread=threading.Thread(target=run,name='claude-state',daemon=True)
+        self.revalidating[tid]=thread;thread.start()
     def _held(self,tid,data):
         """data with the question or permission Claude Code holds open for this conversation (claude_hooks.py) as its
         prompt, in place of what was read off the desktop's card: answered from here, nothing on the desktop is clicked,
-        and shown whichever conversation the PC shows (10-27)."""
+        and shown whichever conversation the PC shows (10-27). Its turn's times go out against the phone's own now
+        (11-27): the values this module keeps, and compares, are always the record's and the hook's own."""
+        data=self._true_times(data)
         hooks=self.hooks
         if hooks is None:return data
         held=hooks.layout(tid)
@@ -547,13 +781,23 @@ class Controller:
             do=part.pop('do');ready=part.pop('ready',True)
             part['token']=self._ticket(tid,'hook',{'ask':ask_id,'do':do},stamp) if ready else None
         return {**data,'prompt':prompt,'actions':[]}
+    @staticmethod
+    def _true_times(data):
+        """[data] with the turn's times as the phone's clock reads them; any other field stays as it is (11-27)."""
+        if not isinstance(data,dict):return data
+        out=dict(data)
+        for key in ('turn_started','turn_ended'):
+            if key in out:out[key]=pc_clock.to_true_seconds(out[key])
+        return out
+
     def _ticket(self,tid,kind,option,revision):
-        now=time.monotonic()
-        self.choices={k:v for k,v in self.choices.items() if now-v['created']<120}
-        for token,value in self.choices.items():
-            if value['id']==tid and value['kind']==kind and value['option']==option and value['revision']==revision and now-value['created']<60:return token
-        token=secrets.token_hex(16);self.choices[token]={'id':tid,'kind':kind,'option':option,'revision':revision,'created':now}
-        return token
+        with Controller.ticket_lock:  # a ticket taken by choose() must not come back with the trimmed copy (11-24)
+            now=time.monotonic()
+            self.choices={k:v for k,v in self.choices.items() if now-v['created']<120}
+            for token,value in self.choices.items():
+                if value['id']==tid and value['kind']==kind and value['option']==option and value['revision']==revision and now-value['created']<60:return token
+            token=secrets.token_hex(16);self.choices[token]={'id':tid,'kind':kind,'option':option,'revision':revision,'created':now}
+            return token
     def _menu(self,item,kind,page=None):
         # page: the new-session page as _new_page gives it, instead of the conversation item names (10-14)
         if kind not in ('model','effort','mode','fast'):raise chats.ChatError('未知设置项')
@@ -883,7 +1127,7 @@ class Controller:
             return result
     def choose(self,tid,token,value=None):
         with self.lock:
-            ticket=self.choices.pop(token,None)
+            with Controller.ticket_lock:ticket=self.choices.pop(token,None)
             if not ticket or ticket['id']!=tid or time.monotonic()-ticket['created']>=120:raise chats.ChatError('选项已过期，请重新打开面板')
             if ticket['kind']=='hook':  # answered through the request Claude Code holds open; the desktop is not touched
                 if self.hooks is None:raise chats.ChatError('选项已过期，请重新打开面板')
@@ -892,6 +1136,41 @@ class Controller:
                 try:return {'ok':True,'text':text,'state':self.state(tid,True)}
                 except Exception:return {'ok':True,'text':text}  # the answer went; the phone reads the state again itself
             item=chats.find('claude',tid)
+            if ticket['kind']=='hook_steer':
+                if self.hooks is None:raise chats.ChatError('选项已过期，请重新打开面板')
+                try:self.hooks.promote_to_steer(tid,ticket['option']['id'])
+                except KeyError:raise chats.ChatError('这条消息已经不在队列里了，刷新看看') from None
+                self.cache.pop(tid,None)
+                text=('已改为插话，这一步做完后交给 Claude' if self.hooks.is_running(tid)
+                      else '已改为插话，等下一次交给 Claude')
+                try:return {'ok':True,'text':text,'state':self.state(tid,True)}
+                except Exception:return {'ok':True,'text':text}
+            if ticket['kind']=='stop' and self.hooks is not None and self.hooks.is_active(tid):
+                hs=self._hook_status(item)
+                cur_rev=signature([tid,hs['anchor']]) if hs and hs['running'] and hs['anchor'] else None
+                if not hs or not hs['running'] or cur_rev!=ticket['revision']:
+                    raise chats.ChatError('该轮已经结束或进入下一轮，未执行停止')
+                stop_info=self.hooks.request_stop(tid)
+                clicked_window=False
+                if winctl.input_desktop_ready():
+                    def try_window_stop():
+                        try:
+                            _,_,doc=self._document(item,False)
+                            targets=[c for c in self._buttons(doc) if c.Name=='Stop' and self._enabled(c) and self._own(c)]
+                            if len(targets)==1:
+                                self._invoke(targets[0])
+                                return True
+                        except Exception:
+                            return False
+                        return False
+                    try:clicked_window=bool(self.desktop.run(try_window_stop,timeout=5))
+                    except Exception:clicked_window=False
+                self.cache.pop(tid,None)
+                text=('已结束当前命令并请求停止' if stop_info.get('killed')
+                      else '已在电脑上停止' if clicked_window
+                      else '已请求停止，等待当前步骤结束后停下')
+                try:return {'ok':True,'text':text,'killed':bool(stop_info.get('killed')),'state':self.state(tid,True)}
+                except Exception:return {'ok':True,'text':text,'killed':bool(stop_info.get('killed'))}
             def run():
                 dock=None;went=None;started=time.monotonic()
                 if ticket['kind'] in ('steer_queued','stop','action'):  # what is clicked must be what Claude shows now
@@ -1032,8 +1311,12 @@ class Controller:
             item=chats.find('claude',tid)
             self.desktop.run(self._dismiss_popup,item,timeout=12);self.menu_context=None;return {'ok':True}
 
-    def send_steer(self,tid,text,expected_anchor,request_id):
-        """Submit once, then promote only the newly observed exact-text queued item."""
+    def send_steer(self,tid,text,expected_anchor,request_id,display=None):
+        """Submit once, then promote only the newly observed exact-text queued item.
+
+        steer_submissions keeps a repeat of the same number from being submitted twice while this service runs; the
+        delivery record (11-26) says what became of it, so the phone's 核对 can answer for a 插话 as for any other send,
+        and the same number sent again after a restart gets that answer instead of reaching Claude twice."""
         with self.lock:
             if not re.fullmatch(r'[a-zA-Z0-9_-]{12,80}',request_id):raise chats.InputNotSubmitted('无效补充请求编号，尚未发送')
             fingerprint=signature([tid,text,expected_anchor]);previous=self.steer_submissions.get(request_id)
@@ -1042,6 +1325,34 @@ class Controller:
                 if previous.get('result'):return previous['result']
                 raise chats.ChatError('这条补充指令已有提交记录，尚未确认，不会重复发送')
             item=chats.find('claude',tid);text=chats.clean_text(text)
+            import codex_control
+            deliveries=getattr(self,'deliveries',None);recorded=False
+            if deliveries is not None:
+                prior=deliveries._begin(request_id,tid,{'id':tid,'request_id':request_id,'intent':'steer',
+                                                       'expected_turn':expected_anchor,'text':text})
+                if prior:return prior
+                recorded=True
+            def refused(exc):
+                """A 插话 that definitely did not get submitted is 未接收 in the record; one that may have is left alone."""
+                if recorded:codex_control.reject_delivery(deliveries,request_id,exc)
+            hooks=self.hooks
+            if hooks is not None and text and not text.lstrip().startswith('/'):
+                hs=self._hook_status(item)
+                if hs is not None and hs.get('running'):
+                    if expected_anchor and hs.get('anchor') and expected_anchor!=hs['anchor']:
+                        exc=chats.InputNotSubmitted('Claude 当前轮次已变化，尚未发送补充指令');refused(exc);raise exc
+                    try:_,duplicate=hooks.enqueue_steer(tid,text,display if display is not None else text,request_id)
+                    except ValueError:
+                        exc=chats.ChatError('请求编号已用于其他消息');refused(exc);raise exc from None
+                    offset=chats.file_size(chats.conv_path(item))
+                    if duplicate:offset=max(0,offset-(1<<20))
+                    result={'ok':True,'steer_requested':True,'offset':offset,
+                            'check_text':display if display is not None else text,
+                            'text':'已交给遥应，会在当前这一步做完后交给 Claude',
+                            'accepted_at':int(time.time()*1000)}
+                    self.steer_submissions[request_id]={'fingerprint':fingerprint,'result':result}
+                    if recorded:deliveries._finish(request_id,result)
+                    return result
             def run():
                 state=self._read(item)
                 if not state.get('on_screen') or not state.get('running') or not expected_anchor or state.get('turn_anchor')!=expected_anchor:
@@ -1064,7 +1375,8 @@ class Controller:
             try:
                 result=self.desktop.run(run,timeout=60)
                 self.steer_submissions[request_id]={'fingerprint':fingerprint,'result':result}
+                if recorded:deliveries._finish(request_id,result)
                 return result
-            except chats.SendNotSubmitted:
-                self.steer_submissions.pop(request_id,None);raise
+            except chats.SendNotSubmitted as exc:
+                self.steer_submissions.pop(request_id,None);refused(exc);raise
             finally:self.cache.pop(tid,None)

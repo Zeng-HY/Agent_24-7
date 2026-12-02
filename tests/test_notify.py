@@ -112,6 +112,19 @@ class TurnEnd(unittest.TestCase):
         self.assertEqual(notify.turn_end("claude", [failed.encode(), side.encode()])["state"], "failed")
 
 
+class TurnTime(unittest.TestCase):
+    """11-27: the running record is told a turn's time as ISO text. A value no clock has (a 0001-01-01 placeholder
+    read as a huge negative number on this computer) is no time, and Windows' datetime.fromtimestamp never sees it."""
+
+    def test_a_placeholder_time_is_no_time(self):
+        for value in (0, None, "", "not a number", -62135596800, 4102444801):
+            self.assertEqual(notify.time_text(value), "", value)
+
+    def test_a_real_time_is_the_iso_text_it_was(self):
+        self.assertEqual(notify.time_text(1767323000), datetime.fromtimestamp(1767323000).isoformat())
+        self.assertEqual(notify.time_text(4102444800), datetime.fromtimestamp(4102444800).isoformat())
+
+
 class Watcher(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -203,7 +216,8 @@ class Watcher(unittest.TestCase):
         self.assertEqual(self.sent[0][1]["url"], "https://pc.example.ts.net/")
         self.assertEqual(self.notifier.public(), {"configured": True, "server": "api.day.app", "recent": [],
                                                   "ntfy": {"on": False, "topic": "agent-remote", "server": "https://pc.example.ts.net",
-                                                           "listening": 0, "last_seen": ""}, "relay": {"listening": False}})
+                                                           "listening": 0, "last_seen": ""}, "relay": {"listening": False},
+                                                  "automations": "codex"})
 
         def refused(*a, **k):
             raise notify.NotifyError("Bark 没收下（400）：failed to get device token")
@@ -226,7 +240,7 @@ class Watcher(unittest.TestCase):
         self.assertEqual(self.sent, [])  # no Bark
         msg = self.notifier.feed.since("all")[0]
         self.assertEqual((msg["title"], msg["message"], msg["click"]),
-                         ("改通知", "家里电脑 · Codex 好了\n改好了，测试都过了。", "https://pc.example.ts.net/?open=codex:x1"))
+                         ("改通知", "Codex · 家里电脑 · 好了\n改好了，测试都过了。", "https://pc.example.ts.net/?open=codex:x1"))
         self.assertEqual(self.notifier.public()["recent"][0]["text"], "Codex「改通知」好了 · ntfy 现在没连着，连上后会收到")
         with self.notifier.feed.listener():  # a phone connected
             self.turn("task_complete", "t2", "又好了")

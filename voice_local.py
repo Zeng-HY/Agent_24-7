@@ -74,7 +74,8 @@ def _plausible(accurate: str, fast: str) -> bool:
 
 
 class Session:
-    def __init__(self, sid: str, vad, np):
+    def __init__(self, sid: str, vad, np, tidy=False):
+        self.tidy_requested = tidy
         self.sid = sid
         self.np = np
         self.vad = vad
@@ -184,7 +185,8 @@ class LocalASR:
             build = lambda hotwords: self.sherpa.OfflineRecognizer.from_qwen3_asr(
                 **{k: str(v) for k, v in files.items()}, tokenizer=str(folder / "tokenizer"),
                 num_threads=self.threads, max_new_tokens=256, hotwords=hotwords)
-            recognizer = build(voice_terms.hotwords())
+            hotwords = voice_terms.hotwords()
+            recognizer = build(hotwords)
             # A second copy without the dictionary (about 1 GB more): a stretch where the first one wrote out the
             # dictionary instead of what was said is recognised again with it (voice_terms.copied_run, 10-12).
             plain = self.plain or build("")
@@ -193,6 +195,7 @@ class LocalASR:
                 stream.accept_waveform(RATE, self.np.zeros(RATE // 2, dtype=self.np.float32))
                 model.decode_stream(stream)
             with self.accurate_lock:
+                self.hotword_order = hotwords.split(",") if hotwords else []
                 self.accurate, self.accurate_sig, self.accurate_error, self.plain = recognizer, sig, "", plain
             self.log(f"准确识别已就绪（Qwen3-ASR，词典 {len(voice_terms.words())} 个词，加载 {time.time() - started:.1f} 秒）")
         except Exception as exc:
@@ -221,7 +224,7 @@ class LocalASR:
             stream = self.recognizer.create_stream()
             stream.accept_waveform(RATE, samples)
             self.recognizer.decode_stream(stream)
-            return voice_terms.normalize(stream.result.text.strip()), time.time() - started
+            return stream.result.text.strip(), time.time() - started
 
     def _recognize_accurate(self, samples, plain: bool = False) -> str:
         with self.accurate_lock:
@@ -231,14 +234,15 @@ class LocalASR:
             stream = model.create_stream()
             stream.accept_waveform(RATE, samples)
             model.decode_stream(stream)
-            return voice_terms.normalize(stream.result.text.strip())
+            return stream.result.text.strip()
 
     def _accurate_text(self, samples, fast: str) -> tuple[str, bool]:
         """The accurate model's text for a stretch, and whether it had to be taken again without the dictionary: when
         the text holds dictionary words in the dictionary's own order that the fast model did not hear, the model wrote
         out its hotwords instead of what was said (10-12: "Claude ChatGPT Codex 提问…" for "Codex 提问…")."""
         text = self._recognize_accurate(samples)
-        if text and self.plain is not None and voice_terms.copied_run(text, fast):
+        if text and self.plain is not None and voice_terms.copied_run(
+                voice_terms.normalize(text), voice_terms.normalize(fast), getattr(self, "hotword_order", None)):
             return self._recognize_accurate(samples, plain=True), True
         return text, False
 
@@ -278,7 +282,7 @@ class LocalASR:
             raise LocalError("这段录音已经过期，重新录一次")
         return s
 
-    def start(self) -> str:
+    def start(self, tidy=False) -> str:
         if not self.ready.wait(20):
             raise LocalError("本地识别还在加载，稍等再试")
         if self.recognizer is None and time.time() - getattr(self, "_retried", 0) > 30:
@@ -292,7 +296,7 @@ class LocalASR:
         sid = secrets.token_urlsafe(9)
         vad = self.sherpa.VoiceActivityDetector(self.vad_config, buffer_size_in_seconds=MAX_SECONDS + 10)
         with self.sessions_lock:
-            self.sessions[sid] = Session(sid, vad, self.np)
+            self.sessions[sid] = Session(sid, vad, self.np, tidy)
         return sid
 
     def _drain(self, s: Session) -> None:
@@ -344,8 +348,8 @@ class LocalASR:
                     s.partial_at = s.samples
             elif not speaking:
                 s.partial = ""
-            final = _join(s.parts)
-            text = _join([final, s.partial])
+            final = voice_terms.normalize(_join(s.parts))
+            text = _join([final, voice_terms.normalize(s.partial)])
             # the phone shows "partial" straight after "final", so it carries the space _join put between them
             return {"text": text, "final": final, "partial": text[len(final):], "speaking": speaking,
                     "seconds": round(s.samples / RATE, 1), "checking": s.waiting}
@@ -379,7 +383,8 @@ class LocalASR:
                     s.parts.append(text)
                     s.exact.append(exact)
         with s.lock:
-            text = _join(s.parts)
+            fixes = []
+            text = voice_terms.normalize(_join(s.parts), fixes=fixes)
             exact = bool(s.exact) and all(s.exact)
         spent = time.time() - started
         if first_end:
@@ -389,7 +394,7 @@ class LocalASR:
             if self.keep > 0:
                 threading.Thread(target=self._keep_sample, args=(s, text), name="voice-sample", daemon=True).start()
         return {"text": text, "seconds": round(s.samples / RATE, 1), "finish_ms": round(spent * 1000),
-                "accurate": exact}
+                "accurate": exact, "fixes": fixes, "tidy_requested": s.tidy_requested}
 
     def cancel(self, sid: str) -> None:
         with self.sessions_lock:

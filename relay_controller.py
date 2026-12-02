@@ -1,6 +1,5 @@
 """User-session UI/controller. Only the bundled local page can request fixed actions."""
 import asyncio
-import base64
 import contextlib
 import json
 import os
@@ -21,7 +20,8 @@ import relay_updates as updates
 from relay_vault import load,save
 from app_paths import DATA,ASSETS
 
-ACTIONS={'bind','retry','account','check-update','startup','download','install','cancel-download','back','rebind','quit'}
+DOWNLOAD_URL='https://pocketagentdesk.com/download'
+ACTIONS={'toggle-settings','onboarding','hooks','skip','next','copy-link','test-push','bind','retry','account','check-update','startup','download','install','cancel-download','back','rebind','quit'}
 
 HEALTH_INTERVAL=1          # seconds between local-service checks while the relay link is up
 HEALTH_FAILURES=3          # consecutive misses before the local service is restarted
@@ -45,8 +45,20 @@ class DesktopController:
         save(self.binding)
         if rebind:self.binding={'origin':desktop.ORIGIN,'key':secrets.token_urlsafe(32)};save(self.binding)
         prefs=desktop.preferences()
-        shortcut=Path(os.environ['APPDATA'])/'Microsoft/Windows/Start Menu/Programs/Startup/Agent Remote 027.lnk'
-        self.startup=prefs.get('startup',shortcut.exists() if self.binding.get('device') else True)
+        self.step = 0 if self.binding.get('device') or prefs.get('onboarding_completed') is True else 1
+        if self.binding.get('device') and prefs.get('onboarding_completed') is not True:
+            desktop.update_preferences(onboarding_completed=True)
+        self.page = 'status'
+        self.agents = []
+        self.phones = False
+        self.feedback = ''
+        self.copied_until = 0
+        self.polling = False
+        self.sending = False
+        self.guide_session = 0
+        self.next_scan = self.next_poll = 0
+        folder=Path(os.environ['APPDATA'])/'Microsoft/Windows/Start Menu/Programs/Startup'
+        self.startup=prefs.get('startup',desktop.startup_enabled(folder) if self.binding.get('device') else True)
         self.startup_busy=False
         self.auth_active=False
         self.state='未绑定';self.detail='';self.online=False;self.worker=None;self.icon=None;self.window=None
@@ -55,14 +67,70 @@ class DesktopController:
         self._backend_reports={}
         self.update=None;self.update_title='';self.update_notes='';self.downloading=False;self.checking=False;self.percent=0;self.installer=None
         self.version=updates.metadata()['version'];self.shell=None;self.settings_open=False;self.nav_history=[]
-        self.migration='';self.migration_flash_until=0;self.ui_ready=threading.Event();self.ui_actions=threading.Event();self.exiting=False
+        self.migration='';self.migration_flash_until=0;self.ui_ready=threading.Event();self.exiting=False
         if (DATA/'migration-result.json').exists():self.migration='配置和附件已迁移；旧目录仍保留。实机验证后再处理旧版。'
+
+    def refresh_guide(self):
+        now = time.monotonic()
+        if now >= self.next_scan:
+            from agents import registry
+            import codex_hooks
+            rows = []
+            for agent in registry.load():
+                try:
+                    found = agent.detect()
+                except Exception:
+                    found = False
+                trust = codex_hooks.read_trust_status(force=self.step == 3) if found and agent.id == 'codex' else ''
+                pending = (trust == 'pending_trust')
+                rows.append(dict(id=agent.id, found=found, pending=pending,
+                                 ready=bool(found and not pending)))
+            self.agents = sorted(rows, key=lambda row: not row['found'])
+            self.next_scan = now + (2 if self.step == 3 else 30)
+        if self.step == 4 and self.binding.get('device') and not self.polling and now >= self.next_poll:
+            self.polling = True
+            self.next_poll = now + 3
+            binding = self.binding
+            session = self.guide_session
+            def poll():
+                try:
+                    result = desktop.api(binding['origin'], '/device-auth/onboarding-status', None, binding['key'])
+                    if self.guide_session != session or self.binding is not binding:return
+                    self.phones = result.get('phones', 0) > 0
+                except desktop.ApiError:
+                    pass
+                finally:
+                    self.polling = False
+            threading.Thread(target=poll, daemon=True).start()
+
+    def guide(self, step):
+        if self.auth_active and step != 2:
+            self.auth_stop.set()
+            self.auth_active = False
+            self.state = '未绑定'
+            self.detail = ''
+        self.guide_session += 1
+        self.step = step
+        self.page = 'status'
+        self.settings_open = False
+        self.nav_history.clear()
+        if step==4:self.phones=False;self.next_poll=0
+        self.shell.local_view()
+        self.next_scan = 0
+        if step == 2 and not self.binding.get('device'):
+            self.begin_auth()
+        if step == 0:
+            desktop.update_preferences(onboarding_completed=True)
 
     def view(self):
         bound=bool(self.binding.get('device'))
-        return dict(name=self.cfg.get('name') or socket.gethostname(),state=self.state,detail=self.detail or ('迁移完成，旧目录已保留。' if time.monotonic()<self.migration_flash_until else ''),online=self.online,
-            migration='',version='版本 '+self.version,startup=self.startup,settingsVisible=self.settings_open,
-            bindVisible=(not bound and not self.auth_active) or self.state=='需要重新绑定',rebind=self.state=='需要重新绑定',retryVisible=bound and not self.online and self.state!='需要重新绑定',
+        state={'等待确认':'未绑定','连接失败':'断线重连'}.get(self.state,self.state)
+        detail=self.detail if self.state in ('断线重连','连接失败','需要重新绑定','未绑定') or self.step==2 else ''
+        if not detail and time.monotonic()<self.migration_flash_until:detail='迁移完成，旧目录已保留。'
+        return dict(name=self.cfg.get('name') or socket.gethostname(),state=state,detail=detail,online=self.online,
+            page=self.page,step=self.step,agents=self.agents,bound=bound,phones=self.phones,feedback=self.feedback,copied=time.monotonic()<self.copied_until,
+            version=self.version,startup=self.startup,settingsVisible=self.settings_open,
+            bindVisible=(not bound and not self.auth_active) or self.state=='需要重新绑定',rebind=self.state=='需要重新绑定',retryVisible=bound and self.state in ('断线重连','连接失败'),
             accountVisible=True,legacyVisible=not bound and not self.auth_active,updateVisible=bool(self.update_title),
             updateTitle=self.update_title,updateNotes=self.update_notes,
             updateSummary='\n'.join(self.update.get('summary',[])) if self.update and self.update_notes==self.update.get('notes') else self.update_notes,
@@ -80,8 +148,8 @@ class DesktopController:
         self.window.hide()
         prefs=desktop.preferences()
         if not prefs.get('close_hint'):
-            if self.icon:self.icon.notify('程序仍在后台运行。右键托盘图标可打开窗口或退出。','Agent Remote')
-            prefs['close_hint']=True;desktop.save_preferences(prefs)
+            if self.icon:self.icon.notify('程序仍在后台运行。右键托盘图标可打开窗口或退出。','遥应')
+            desktop.update_preferences(close_hint=True)
         return False
 
     def dispatch(self,action):
@@ -91,14 +159,58 @@ class DesktopController:
         import pythoncom
         pythoncom.CoInitialize()
         try:
-            if action in ('account','check-update'):
-                if not hasattr(self,'nav_history'):self.nav_history=[]
-                self.nav_history.append((bool(self.shell.remote_showing),self.settings_open,self.update_title,self.update_notes))
+            if action in ('onboarding','hooks'):
+                self.feedback=''
+                self.guide(1 if action=='onboarding' else 3)
+                return
+            if action in ('next','skip','back') and getattr(self,'step',0):
+                if action=='next' and self.step==2 and not self.binding.get('device'):return
+                if action=='skip':
+                    target=0
+                elif action=='back':
+                    target=self.step-1 if self.step>1 else 0
+                else:
+                    target=0 if self.step==5 else self.step+1
+                self.guide(target)
+                return
+            if action=='copy-link' and self.step==4:
+                from System.Windows.Forms import Clipboard
+                self.shell.invoke(lambda: Clipboard.SetText(DOWNLOAD_URL))
+                self.copied_until=time.monotonic()+2
+                return
+            if action=='test-push' and self.step==5:
+                if self.sending:return
+                self.sending=True
+                session=self.guide_session
+                binding=self.binding
+                def send():
+                    try:
+                        desktop.api(binding['origin'],'/device-auth/test-push',{},binding['key'])
+                        message='已发送，看看手机收到了吗？'
+                    except desktop.ApiError:
+                        message='在手机「我的电脑」里打开这台电脑试试'
+                    finally:
+                        self.sending=False
+                    if self.guide_session==session:self.feedback=message
+                threading.Thread(target=send,daemon=True).start()
+                return
+            if action=='toggle-settings' and self.page=='settings':
+                action='back'
+            if action in ('account','check-update') and self.step:
+                self.guide(0)
+            if action in ('toggle-settings','account','check-update'):
+                self.nav_history.append((self.page,self.shell.remote_showing,self.update_title,self.update_notes))
+            if action=='toggle-settings':
+                self.page='settings'
+                self.settings_open=True
+                self.shell.local_view()
+                return
             if action=='bind':
                 if self.state=='需要重新绑定':self.rebind()
                 else:self.begin_auth()
             elif action=='account':
                 self.settings_open=False
+                self.page='account'
                 if not self.binding.get('device'):self.begin_auth()
                 else:self.shell.load_account(self.binding['origin']+'/account?choose=1')
             elif action=='startup':
@@ -109,41 +221,30 @@ class DesktopController:
             elif action=='rebind':self.rebind()
             elif action=='quit':self.quit()
             elif action=='back':
-                if getattr(self,'nav_history',None):
-                    remote,self.settings_open,self.update_title,self.update_notes=self.nav_history.pop()
-                    if remote:self.shell.show_account()
-                    else:self.shell.local_view()
+                if self.nav_history:
+                    self.page,remote,self.update_title,self.update_notes=self.nav_history.pop()
                 else:
-                    if self.settings_open:self.shell.back()
-                    elif self.binding.get('device'):self.shell.local_view()
-                    self.settings_open=False
-                if not self.binding.get('device') and not self.auth_active:self.begin_auth()
+                    self.page,remote='status',False
+                self.settings_open=self.page in ('settings','update')
+                if remote:self.shell.show_account()
+                else:
+                    if self.auth_active:
+                        self.auth_stop.set()
+                        self.auth_active=False
+                        self.state='未绑定'
+                        self.detail=''
+                    self.shell.local_view()
             elif action=='retry':self.start_agent()
-            elif action=='check-update':self.check_update()
+            elif action=='check-update':self.page='update';self.check_update()
             elif action=='download':self.download_update()
             elif action=='install':self.install_update()
         except Exception as exc:
             self.detail=str(exc) if isinstance(exc,ValueError) else '操作未完成，请重试。'
             if self.shell:
-                self.shell.sync();self.settings_open=True;self.update_title='操作未完成';self.update_notes=self.detail;self.shell.local_view(returnable=True)
+                self.page='update';self.settings_open=True;self.update_title='操作未完成';self.update_notes=self.detail;self.shell.local_view()
         finally:
             if self.shell:self.shell.sync()
             pythoncom.CoUninitialize();self.action_lock.release()
-
-    def harden_local(self):
-        self.local_uri='data:text/html;charset=utf-8;base64,'+base64.b64encode((ASSETS/'desktop_status.html').read_text(encoding='utf-8').encode('utf-8')).decode()
-        self.local_trusted=False
-        desktop.harden_window(self.window,None,self.local_uri)
-        native=self.window.native.webview
-        def navigation(sender,args):
-            uri=str(args.Uri);action=local_action(uri)
-            if action:
-                args.Cancel=True
-                if self.ui_actions.is_set() and self.local_trusted and str(native.CoreWebView2.Source) in ('about:blank',self.local_uri):
-                    threading.Thread(target=self.dispatch,args=(action,),daemon=True).start()
-            elif uri==self.local_uri:self.local_trusted=True
-            elif uri!='about:blank' or self.local_trusted:args.Cancel=True
-        native.NavigationStarting+=navigation
 
     def begin_auth(self):
         if self.auth_active:
@@ -172,7 +273,8 @@ class DesktopController:
                                 if not re.fullmatch('[0-9a-f]{32}',device):raise ValueError('服务器返回的电脑信息无效')
                                 if cancel.is_set() or self.stop.is_set():return
                                 self.binding['device']=device;save(self.binding)
-                                self.auth_active=False;self.settings_open=False;self.detail='';self.shell.clear_account();self.shell.local_view();self.start_agent();self.show();return
+                                if getattr(self,'step',0)==2:self.step=3;self.next_scan=0
+                                self.auth_active=False;self.settings_open=False;self.page='status';self.detail='';self.shell.clear_account();self.shell.local_view();self.shell.sync();self.start_agent();self.show();return
                         except desktop.ApiError as exc:
                             if exc.code in ('binding_expired','binding_not_found'):
                                 self.detail='请求已更新，请在登录窗口重新确认。';break
@@ -180,12 +282,14 @@ class DesktopController:
                             self.detail=str(exc)
                             delay=exc.retry_after if exc.code=='rate_limited' else min(delay*2,30)+random.random()
                 except desktop.ApiError as exc:
+                    if cancel.is_set() or self.stop.is_set():return
                     if exc.code in ('invalid_device_credential','binding_unavailable'):
                         self.auth_active=False;self.state='需要重新绑定';self.detail=str(exc);return
                     self.detail=str(exc)
                     if cancel.wait(exc.retry_after if exc.code=='rate_limited' else min(delay,30)):return
                     delay=min(delay*2,30)
                 except Exception:
+                    if cancel.is_set() or self.stop.is_set():return
                     self.auth_active=False;self.state='未绑定';self.detail='申请绑定未完成，请重新尝试登录。';return
         threading.Thread(target=flow,daemon=True).start()
 
@@ -320,7 +424,7 @@ class DesktopController:
             self.online=False
 
     def check_update(self):
-        self.show();self.settings_open=True;self.shell.local_view(returnable=True)
+        self.show();self.page='update';self.settings_open=True;self.shell.local_view()
         if self.checking or self.downloading:return
         self.checking=True;self.update_title='正在检查更新…';self.update_notes=''
         def work():
@@ -362,50 +466,71 @@ class DesktopController:
         if self.shell:self.shell.close()
         if self.window:self.window.destroy()
 
+    def render_now(self):
+        if not self.shell or not self.shell.local_ready.is_set():return
+        self.refresh_guide()
+        view=self.view()
+        try:
+            self.shell.invoke(lambda:self.shell.local.CoreWebView2.ExecuteScriptAsync('window.render('+json.dumps(view)+')'))
+        except Exception:pass
+
     def run(self):
         import webview,pystray
+        init_bg='#f6f7f9'
         if os.name=='nt':
-            import ctypes
+            import ctypes,winreg
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('AgentRemote.Desktop')
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as key:
+                    if winreg.QueryValueEx(key,'AppsUseLightTheme')[0]==0:init_bg='#09090b'
+            except OSError:pass
         from PIL import Image
         webview.settings['ALLOW_FILE_URLS']=False;webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=False
-        self.window=webview.create_window('Agent Remote',html=(ASSETS/'desktop_status.html').read_text(encoding='utf-8'),width=440,height=640,min_size=(380,520),hidden=self.hidden,js_api=None,background_color='#ffffff')
+        self.window=webview.create_window('遥应',html='<html></html>',width=440,height=640,min_size=(380,520),hidden=self.hidden,js_api=None,background_color=init_bg)
         def configure():
-            self.harden_local()
             from relay_shell import Shell
             self.shell=Shell(self)
+            self.ui_ready.set()
         self.window.events.before_show+=configure
-        self.window.events.loaded+=lambda:(self.ui_ready.set(),self.ui_actions.set())
+        self.window.events.loaded+=lambda:self.ui_ready.set()
         self.window.events.closing+=self.close_window
         def picture(name):
             with Image.open(ASSETS/'static'/name) as image:return image.convert('RGBA')
         # The tray shows the mark; its dot is the connection light, dimmed while this computer is not connected
         lit,dim=picture('tray-online.png'),picture('tray-offline.png')
         def action(name):return lambda icon,item:threading.Thread(target=self.dispatch,args=(name,),daemon=True).start()
-        self.icon=pystray.Icon('AgentRemote',dim,'Agent Remote',menu=pystray.Menu(
+        self.icon=pystray.Icon('AgentRemote',dim,'遥应',menu=pystray.Menu(
             pystray.MenuItem('打开主窗口',lambda icon,item:self.show(),default=True),
             pystray.MenuItem('账号与电脑',action('account')),
             pystray.MenuItem('检查更新',action('check-update')),
-            pystray.MenuItem('登录时启动',action('startup'),checked=lambda item:self.startup),
+            pystray.MenuItem('开机时启动',action('startup'),checked=lambda item:self.startup),
             pystray.MenuItem('重新绑定',lambda icon,item:threading.Thread(target=self.rebind,daemon=True).start()),
             pystray.MenuItem('退出',lambda icon,item:threading.Thread(target=self.quit,daemon=True).start())))
         threading.Thread(target=self.icon.run,daemon=True).start()
         def loop():
             self.ui_ready.wait(20)
             if self.binding.get('device'):self.start_agent()
-            else:self.begin_auth()
             threading.Thread(target=self.instance.listen,args=(self.stop,self.show),daemon=True).start()
             previous=None;tray=None
-            while not self.stop.wait(.4):
-                if self.shell:self.shell.sync()
+            def tick():
+                nonlocal previous,tray
+                if self.shell:
+                    self.refresh_guide()
+                    self.shell.sync()
                 view=self.view()
                 if view!=previous:
-                    try:self.window.evaluate_js('window.render('+json.dumps(view,ensure_ascii=True)+')');previous=view
+                    try:
+                        if self.shell and self.shell.local_ready.is_set():
+                            self.shell.invoke(lambda:self.shell.local.CoreWebView2.ExecuteScriptAsync('window.render('+json.dumps(view)+')'))
+                            previous=view
                     except Exception:pass
                 if (view['online'],view['state'])!=tray:
                     tray=(view['online'],view['state'])
-                    try:self.icon.icon=lit if view['online'] else dim;self.icon.title='Agent Remote · '+view['state']
+                    try:self.icon.icon=lit if view['online'] else dim;self.icon.title='遥应 · '+view['state']
                     except Exception:pass
+            tick()
+            while not self.stop.wait(.4):
+                tick()
         try:webview.start(loop,gui='edgechromium',private_mode=True,debug=False,icon=str(ASSETS/'static/app.ico'))
         finally:self.stop.set();self.agent_stop.set();self.auth_stop.set();self.cancel_download.set();self.icon.stop()
 
@@ -426,117 +551,91 @@ def smoke():
         def log_message(self,*args):pass
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    c=DesktopController.__new__(DesktopController)
-    c.ui_actions=threading.Event();c.startup=True;c.version='test';c.migration=''
-    c.binding={'origin':'http://127.0.0.1:'+str(server.server_address[1])}
-    actions=[];acted=threading.Event();errors=[]
-    def dispatch(action):actions.append(action);acted.set()
-    c.dispatch=dispatch
-    c.window=webview.create_window('Single-window smoke',html=(ASSETS/'desktop_status.html').read_text(encoding='utf-8'),width=440,height=640,hidden=True,js_api=None)
-    def configure():
-        trace('configure');c.harden_local()
-        from relay_shell import Shell
-        c.shell=Shell(c);trace('configured')
-    c.window.events.before_show+=configure
-    c.window.events.loaded+=lambda:c.ui_actions.set()
+    import tempfile
+    import relay_shell
+    from types import SimpleNamespace
+    profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    origin = 'http://127.0.0.1:'+str(server.server_address[1])
+    actions = []
+    c = SimpleNamespace(binding={'origin':origin}, page='status', step=0, dispatch=actions.append)
+    errors = []
+    done = threading.Event()
+    webview.settings['ALLOW_FILE_URLS'] = False
+    webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = False
+    c.window = webview.create_window('Desktop smoke', html='<html></html>', hidden=True, js_api=None)
+    def setup():
+        c.shell = relay_shell.Shell(c, profile_dir=Path(profile.name))
+    c.window.events.before_show += setup
     def test():
+        from System import Func, Object
         try:
-            from System import Func,Boolean,Object
-            from System.Windows.Forms import Application
-            assert c.ui_actions.wait(15);trace('local loaded')
-            for _ in range(100):
-                if c.window.evaluate_js('typeof window.render')=='function':break
-                time.sleep(.1)
-            else:raise AssertionError('Local view did not load')
-            c.window.evaluate_js('window.render('+json.dumps({'name':'Test PC','state':'已连接'})+')')
-            assert c.window.evaluate_js('document.getElementById("name").textContent')=='Test PC'
-            notes={'settingsVisible':True,'updateTitle':'发现新版本 test','updateSummary':'修复菜单关闭。','updateDetails':'完整说明\n'+('内容'*400)+'<img src=x>'}
-            c.window.evaluate_js('window.render('+json.dumps(notes)+')')
-            assert c.window.evaluate_js('document.getElementById("updateDetails").open') is False
-            assert c.window.evaluate_js('document.getElementById("highlightList").textContent')=='修复菜单关闭。'
-            c.window.evaluate_js('document.getElementById("updateDetails").open=true')
-            c.window.evaluate_js('window.render('+json.dumps(notes)+')')
-            assert c.window.evaluate_js('document.getElementById("updateDetails").open') is True
-            full=c.window.evaluate_js('document.getElementById("updateFullNotes").innerText')
-            assert full.startswith('完整说明') and ('内容'*400)+'<img src=x>' in full
-            assert c.window.evaluate_js('document.querySelector("#updateFullNotes img")===null') is True
-            notes['updateTitle']='另一个版本';c.window.evaluate_js('window.render('+json.dumps(notes)+')')
-            assert c.window.evaluate_js('document.getElementById("updateDetails").open') is False
-            trace('release notes summary and full details')
-            c.window.evaluate_js('location.href="agentremote-action://check-update"')
-            assert acted.wait(5) and actions==['check-update'];trace('local action')
-            assert c.shell.remote_ready.wait(15);trace('remote ready')
-            assert c.window.native.Invoke(Func[Boolean](lambda:Application.OpenForms.Count==1))
-            assert c.window.native.Invoke(Func[Boolean](lambda:abs((c.shell.gear.Top+c.shell.gear.Height/2)-(c.shell.title.Top+c.shell.title.Height/2))<=1))
-            assert c.window.native.Invoke(Func[Boolean](lambda:c.shell.back_button.Left<c.shell.title.Left<c.shell.gear.Left))
-            assert c.window.native.Invoke(Func[Boolean](lambda:not c.shell.remote.CreationProperties.IsInPrivateModeEnabled))
-            def menu_check():
-                from System.Drawing import Point
-                assert 'legacy' not in c.shell.items and 'migration-info' not in c.shell.items
-                c.shell.open_menu();menu=c.shell.menu;guard=c.shell.menu_dismissal
-                inside=Point(menu.Left+20,menu.Top+20);outside=Point(menu.Right+20,menu.Bottom+20)
-                guard.ObservePointer(False,inside);guard.ObservePointer(True,inside)
-                assert menu.Visible,'Inside click dismissed the menu'
-                guard.ObservePointer(False,outside);guard.ObservePointer(True,outside)
-                assert not menu.Visible,'Outside click did not dismiss the menu'
-                assert c.shell.form.Icon is c.shell.app_icon or c.shell.form.Icon.Equals(c.shell.app_icon)
-                assert c.shell.form.ShowIcon
-            c.shell.invoke(menu_check);trace('native outside dismissal and window icon')
-            render_dir=os.environ.get('AR_SMOKE_RENDER_DIR')
-            if render_dir:
-                def capture():
-                    from System.Drawing import Bitmap,Rectangle
-                    from System.Drawing.Imaging import ImageFormat
-                    folder=Path(render_dir);folder.mkdir(parents=True,exist_ok=True)
-                    top=c.shell.root.GetControlFromPosition(0,0)
-                    c.shell.back_button.Visible=True
-                    graphics=top.CreateGraphics();print('Chrome render:',c.shell.title.Font.Name,c.shell.menu.Font.Name,graphics.DpiX,top.DeviceDpi);graphics.Dispose()
-                    bitmap=Bitmap(top.Width,top.Height);top.DrawToBitmap(bitmap,Rectangle(0,0,top.Width,top.Height));bitmap.Save(str(folder/'header.png'),ImageFormat.Png);bitmap.Dispose()
-                    menu=c.shell.menu;menu.CreateControl();menu.PerformLayout();menu.Size=menu.PreferredSize
-                    bitmap=Bitmap(menu.Width,menu.Height);menu.DrawToBitmap(bitmap,Rectangle(0,0,menu.Width,menu.Height));bitmap.Save(str(folder/'menu.png'),ImageFormat.Png);bitmap.Dispose()
-                c.shell.invoke(capture)
-            assert c.window.native.Invoke(Func[Boolean](lambda:not c.shell.remote.CoreWebView2.Settings.IsWebMessageEnabled and not c.shell.remote.CoreWebView2.Settings.AreHostObjectsAllowed))
-            loaded=threading.Event()
-            def watch_navigation():
-                def completed(sender,args):
-                    if args.IsSuccess and str(c.shell.remote.CoreWebView2.Source).startswith(c.binding['origin']+'/'):loaded.set()
-                c.shell.remote.CoreWebView2.NavigationCompleted+=completed
-            c.shell.invoke(watch_navigation)
-            c.shell.load_account(c.binding['origin']+'/account');assert loaded.wait(10);trace('remote loaded')
-            def remote_js(script):
-                task=c.window.native.Invoke(Func[Object](lambda:c.shell.remote.CoreWebView2.ExecuteScriptAsync(script)))
-                # Reading Task.Result before completion can hold Python's GIL while
-                # the UI callback needs it. Yield with a bound, then read the result.
-                deadline=time.monotonic()+15
+            deadline = time.monotonic()+10
+            while not hasattr(c,'shell') and time.monotonic()<deadline:
+                time.sleep(.04)
+            shell = c.shell
+            assert all(event.wait(12) for event in (shell.topbar_ready,shell.local_ready,shell.remote_ready))
+            def evaluate(control, script):
+                task = shell.form.Invoke(Func[Object](lambda: control.CoreWebView2.ExecuteScriptAsync(script)))
+                deadline = time.monotonic()+5
                 while not task.IsCompleted:
-                    if time.monotonic()>deadline:raise TimeoutError('WebView script did not complete')
+                    if time.monotonic()>deadline: raise TimeoutError(script)
                     time.sleep(.02)
                 return json.loads(str(task.Result))
-            assert remote_js('getComputedStyle(document.body).paddingTop')=='24px'
-            if os.environ.get('AR_SMOKE_COOKIE')=='read':
-                assert remote_js('document.cookie.includes("ar_fixture=persisted")'), 'Account profile did not survive restart'
-            remote_js('document.cookie="ar_fixture=persisted; Max-Age=3600; SameSite=Strict; Path=/"')
-            remote_js('document.getElementById("email").value="fixture@example.test"')
-            trace('form filled');c.shell.local_view(returnable=True);c.shell.back()
-            assert remote_js('document.getElementById("email").value')=='fixture@example.test'
-            remote_js('location.href="agentremote-action://install"');time.sleep(.2)
-            assert actions==['check-update'];trace('remote blocked')
-            c.shell.invoke(lambda:setattr(c.shell.startup,'Checked',False))
-            for _ in range(50):
-                if actions[-1]=='startup':break
-                time.sleep(.02)
-            assert actions[-1]=='startup'
-            c.shell.sync()
-            assert c.window.native.Invoke(Func[Boolean](lambda:c.shell.startup.Checked))
-            assert c.window.native.Invoke(Func[Boolean](lambda:Application.OpenForms.Count==1))
-        except Exception as exc:errors.append(repr(exc));trace('error '+repr(exc))
+            for page,step,selector in [('settings',0,'#settingsView'), *[('status',n,f'[data-step="{n}"]') for n in range(1,6)], ('update',0,'#updateView')]:
+                c.page,c.step=page,step
+                shell.sync()
+                agents=[dict(id='codex',found=True,pending=True,ready=False)] if step==3 else []
+                state=dict(page=page,step=step,name='Fixture',agents=agents,updateTitle='更新',updateSummary='亮点',updateDetails='完整说明')
+                evaluate(shell.local,'window.render('+json.dumps(state)+')')
+                assert evaluate(shell.local,'!document.querySelector('+json.dumps(selector)+').hidden')
+                if step in (1,3):
+                    vdead = time.monotonic() + 5
+                    while time.monotonic() < vdead:
+                        loaded_clip = evaluate(shell.local, f'document.querySelector(\'[data-step="{step}"] video\').dataset.loaded')
+                        if loaded_clip == '1':
+                            break
+                        time.sleep(.05)
+                    assert evaluate(shell.local, f'document.querySelector(\'[data-step="{step}"] video\').dataset.loaded') == '1'
+                    assert evaluate(shell.local, f'document.querySelector(\'[data-step="{step}"] video\').currentSrc.startsWith("blob:")')
+                    assert evaluate(shell.local, f'document.querySelector(\'[data-step="{step}"] video\').error === null')
+            assert evaluate(shell.local,"document.getElementById('highlightList').textContent")=='亮点'
+            assert evaluate(shell.local,"document.getElementById('updateFullNotes').textContent")=='完整说明'
+            assert evaluate(shell.local,"document.getElementById('updateDetails').open") is False
+            evaluate(shell.local,"document.getElementById('updateDetails').open=true")
+            evaluate(shell.local,'window.render('+json.dumps(state)+')')
+            assert evaluate(shell.local,"document.getElementById('updateDetails').open")
+            evaluate(shell.topbar,"document.getElementById('backBtn').click()")
+            loaded = threading.Event()
+            def watch():
+                shell.remote.CoreWebView2.NavigationCompleted += lambda sender,args:loaded.set()
+            shell.invoke(watch)
+            shell.load_account(origin+'/account')
+            assert loaded.wait(10) and evaluate(shell.remote,"!!document.querySelector('#email')")
+            evaluate(shell.remote,"location.href='agentremote-action://install'")
+            evaluate(shell.local,"location.href='agentremote-action://close'")
+            time.sleep(.3)
+            assert actions==['back'], actions
+            for control in (shell.topbar,shell.local,shell.remote):
+                def check():
+                    settings=control.CoreWebView2.Settings
+                    assert not any((settings.IsWebMessageEnabled,settings.AreHostObjectsAllowed,
+                                    settings.AreDevToolsEnabled,settings.IsPasswordAutosaveEnabled))
+                shell.invoke(check)
+            done.set()
+        except Exception as exc:
+            import traceback
+            errors.append(traceback.format_exc())
         finally:
-            trace('closing')
-            if getattr(c,'shell',None):c.shell.close()
-            c.window.destroy();trace('closed')
-    timer=threading.Timer(45,c.window.destroy);timer.daemon=True;timer.start()
-    try:webview.start(test,gui='edgechromium',private_mode=True,debug=False)
+            c.window.destroy()
+    timer=threading.Timer(50,c.window.destroy)
+    timer.daemon=True
+    timer.start()
+    try:
+        webview.start(test,gui='edgechromium',private_mode=True,debug=False,storage_path=str(Path(profile.name)/'local'))
     finally:
-        trace('webview returned');timer.cancel();server.shutdown();server.server_close()
+        timer.cancel()
+        server.shutdown()
+        server.server_close()
+        profile.cleanup()
     if errors:print('Native smoke:',errors)
-    return 1 if errors else 0
+    return 0 if done.is_set() and not errors else 1

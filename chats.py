@@ -43,6 +43,7 @@ import win32gui
 import win32process
 
 import winctl
+import pc_clock
 
 HOME = Path.home()
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
@@ -101,6 +102,49 @@ CLAUDE_ANSWER_OPTION = "epitaxy-answer-option"
 # A side chat (Claude 5.11492.5.0, 11-17) opens as a column right of the session, in the same page: its region and its
 # composer's group are both named "Side chat", and it has a "Prompt" box and a "Send" of its own (uia-side-chat-open.txt).
 CLAUDE_SIDE_CHAT = "Side chat"
+# 11-26 P6: a picture pasted into Claude's box can take a while to show as a card on a loaded PC (the box read 0 cards for
+# 8 s), and one card can carry two "Remove" buttons, so the check counts cards and wants the count to hold still.
+CLAUDE_ATTACH_WAIT = 20          # seconds after one paste until its card has to be there
+CLAUDE_IMAGES_WAIT = 35          # seconds all the pictures of one send may take together: the phone gives the whole send 60
+CLAUDE_ATTACH_SETTLE = 0.6       # the count has to stay this long at the number wanted, then it is taken
+CLAUDE_ATTACH_RECALL_WAIT = 3    # after taking the pictures back, wait this long and count again for cards that came late
+CLAUDE_CARD_NEAR = 24            # pixels: the Remove buttons of one card sit within this of each other
+
+
+def claude_remove_kind(name: str) -> str:
+    """What a Claude "Remove …" button takes away as a category: image / attachment / file / other. Only the category is
+    ever logged, never the file name (11-26 P6)."""
+    match = re.match(r"^Remove\s+(image|attachment|file)\b", name or "", re.I)
+    return match.group(1).casefold() if match else "other"
+
+
+def claude_control_key(control):
+    """The identity of one element of Claude's page: its RuntimeId (Windows gives the same one to the same element even
+    when it hands out a new wrapper object), or else this object. Used to tell one attachment card from another."""
+    try:
+        runtime = control.GetRuntimeId()
+        if runtime:
+            return ("runtime", tuple(int(v) for v in runtime))
+    except Exception:
+        pass
+    return ("element", id(control))
+
+
+def claude_control_point(control):
+    """Where a control sits, rounded to whole pixels: (x, y) of its middle, or None when that cannot be read."""
+    try:
+        rect = control.BoundingRectangle
+        return (round((rect.left + rect.right) / 2), round((rect.top + rect.bottom) / 2))
+    except Exception:
+        return None
+
+
+def claude_parent_type(control) -> str:
+    """The control type of a control's parent, for the attachment probe; "?" when it cannot be read."""
+    try:
+        return str(getattr(control.GetParentControl(), "ControlTypeName", "") or "")[:40] or "?"
+    except Exception:
+        return "?"
 
 
 def in_notice(kinds: list[str]) -> bool:
@@ -134,6 +178,75 @@ def approval_dock(ctrl) -> bool:
         return "group/approval-dock" in (ctrl.ClassName or "").split()
     except Exception:
         return False
+
+
+def claude_session_control(name: str) -> bool:
+    """Whether a control name is Claude's own session-stopping button (Stop, Stop N nested sessions, ...), never a question."""
+    text = (name or "").strip()
+    if not text:
+        return False
+    return "nested session" in text.casefold() or text == "Stop" or text.startswith("Stop ")
+
+
+def claude_prompt_block_indices(rows) -> set[int]:
+    """Row indices belonging to the first-level block(s) under the approval dock that hold EditControl 'Prompt'.
+    Controls inside Claude's composer block (Add, Stop, Stop N nested sessions, dictation, ...) are never question options."""
+    blocks: list[list[int]] = []
+    prompt_blocks: set[int] = set()
+    current = -1
+    for idx, (ctrl, depth) in enumerate(rows):
+        if depth == 1:
+            current = len(blocks)
+            blocks.append([idx])
+        elif depth > 1 and current >= 0:
+            blocks[current].append(idx)
+        else:
+            current = -1
+            continue
+        try:
+            if ctrl.ControlTypeName == "EditControl" and (ctrl.Name or "").strip() == "Prompt":
+                prompt_blocks.add(current)
+        except Exception:
+            continue
+    out: set[int] = set()
+    for b in prompt_blocks:
+        out.update(blocks[b])
+    return out
+
+
+def _folder_path_key(raw, require_absolute=True):
+    """A folder path in the one form two paths are compared in (resolved; without case on Windows), or None. A bare
+    name ('project') is no path when require_absolute: resolved against the current folder it would name another."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        path = Path(text)
+        if require_absolute and not path.is_absolute():
+            return None
+        resolved = str(path.resolve())
+    except (OSError, ValueError):
+        return None
+    return resolved.casefold() if os.name == "nt" else resolved
+
+
+def _folder_button_path(button_or_name):
+    """The folder a new-session page's 'Folder: …' button names (Claude 6.28899, 11-24): the full path after 'Folder: ',
+    or else the one in its HelpText; None for any other button or a name without a full path."""
+    if isinstance(button_or_name, str):
+        name, help_text = button_or_name, ""
+    else:
+        try:
+            name = button_or_name.Name or ""
+        except Exception:
+            name = ""
+        try:
+            help_text = getattr(button_or_name, "HelpText", "") or ""
+        except Exception:
+            help_text = ""
+    if not name.startswith("Folder: "):
+        return None
+    return _folder_path_key(name[len("Folder: "):]) or _folder_path_key(help_text)
 
 
 class ChatError(Exception):
@@ -356,21 +469,26 @@ def _codex_rows(where: str, args: tuple, limit: int) -> list[dict]:
 
         sql = ("select id, " + col("name", "''") + ", title, cwd, rollout_path, "
                + col("updated_at_ms", "updated_at * 1000") + ", " + col("is_pinned", "0") + ", " + col("created_at_ms", col("created_at", "0") + " * 1000")
+               + ", " + col("attached_thread_parent_id", "''")
                + " from threads where archived = 0 and " + where
                + " order by 6 desc limit ?")
         rows = con.execute(sql, args + (limit,)).fetchall()
     finally:
         con.close()
     out = []
-    for tid, name, title, cwd, rollout, updated, pinned, created in rows:
+    for tid, name, title, cwd, rollout, updated, pinned, created, attached_parent in rows:
         cwd = _strip_unc(cwd or "")
         label = (name or "").strip()
         if not label:
             first = clean_codex_user(title or "").strip().splitlines()
             label = one_line(first[0], 60) if first else ""
-        out.append({"app": "codex", "id": tid, "title": label or "（无标题）", "cwd": cwd,
-                    "folder": Path(cwd).name if cwd else "", "updated": int(updated or 0),
-                    "path": _strip_unc(rollout or ""), "pinned": bool(pinned), "created": int(created or 0)})
+        row = {"app": "codex", "id": tid, "title": label or "（无标题）", "cwd": cwd,
+               "folder": Path(cwd).name if cwd else "", "updated": int(updated or 0),
+               "path": _strip_unc(rollout or ""), "pinned": bool(pinned), "created": int(created or 0)}
+        ap = str(attached_parent or "").strip()
+        if ap:
+            row["attached_parent"] = ap
+        out.append(row)
     return out
 
 
@@ -466,15 +584,23 @@ def claude_sessions(limit: int = 60, pending: bool = False) -> list[dict]:
                 except (OSError, ValueError):
                     continue
                 d = {k: raw.get(k) for k in ("sessionId", "cliSessionId", "cwd", "originCwd", "title",
-                                             "lastActivityAt", "isArchived")}
+                                             "lastActivityAt", "isArchived", "spawnedFrom",
+                                             "forkedFromSessionId", "lineageDetached")}
                 _index_cache[str(f)] = (mtime, d)
             if d.get("isArchived") or not d.get("sessionId") or not (d.get("cliSessionId") or pending) or d["sessionId"] in seen:
                 continue
             seen.add(d["sessionId"])
             cwd = d.get("cwd") or d.get("originCwd") or ""
-            out.append({"app": "claude", "id": d["sessionId"], "title": (d.get("title") or "").strip() or "（无标题）",
-                        "cwd": cwd, "folder": Path(cwd).name if cwd else "", "updated": int(d.get("lastActivityAt") or 0),
-                        "cli": d.get("cliSessionId"), "origin": d.get("originCwd") or cwd, "pinned": False})
+            entry = {"app": "claude", "id": d["sessionId"], "title": (d.get("title") or "").strip() or "（无标题）",
+                     "cwd": cwd, "folder": Path(cwd).name if cwd else "", "updated": int(d.get("lastActivityAt") or 0),
+                     "cli": d.get("cliSessionId"), "origin": d.get("originCwd") or cwd, "pinned": False}
+            if isinstance(d.get("spawnedFrom"), dict):
+                entry["spawned_from"] = d["spawnedFrom"]
+            if isinstance(d.get("forkedFromSessionId"), str) and d["forkedFromSessionId"].strip():
+                entry["forked_from"] = d["forkedFromSessionId"].strip()
+            if d.get("lineageDetached"):
+                entry["lineage_detached"] = True
+            out.append(entry)
     out.sort(key=lambda x: -x["updated"])
     return out[:limit]
 
@@ -502,27 +628,19 @@ def claude_transcript(item: dict) -> Path | None:
 
 
 def find(app: str, conv_id: str) -> dict:
-    if app == 'deepseek':
-        import deepseek_control
-        try:return deepseek_control.bridge().find(conv_id)
-        except deepseek_control.DeepSeekError as exc:raise ChatError(str(exc)) from None
-    if app == "codex":
-        item = codex_thread(conv_id)
-    elif app == "claude":
-        item = next((s for s in claude_sessions(100000) if s["id"] == conv_id), None)
-    else:
-        raise ChatError(f"不认识的应用 {app}")
-    if item is None:
-        raise ChatError("找不到这个对话（可能已归档或删掉了）")
-    return item
+    from agents import registry
+    from agents.base import NotFound, UnknownAgent
+    try:
+        return registry.get(app).find(conv_id)
+    except UnknownAgent:
+        raise ChatError(f"不认识的应用 {app}") from None
+    except NotFound as exc:
+        raise ChatError(str(exc)) from None
 
 
 def conv_path(item: dict) -> Path | None:
-    if item['app']=='deepseek':return None
-    if item["app"] == "codex":
-        p = Path(item["path"]) if item.get("path") else None
-        return p if p is not None and p.is_file() else None
-    return claude_transcript(item)
+    from agents import registry
+    return registry.get(item["app"]).transcript_path(item)
 
 
 def _codex_command(item: dict) -> str:
@@ -539,7 +657,159 @@ def _codex_command(item: dict) -> str:
     return one_line(str(cmd or "命令"), 120)
 
 
-def _codex_delegation(item: dict) -> dict | None:
+_CODEX_IMAGE_LINE = re.compile(r"^\s*\[附图\]\s+(.+?)\s*(?:（[^）]*）|\([^)]*\))\s*$")
+_HOOK_PROMPT_TAG = re.compile(r"^\s*<hook_prompt\b[^>]*>([\s\S]*?)</hook_prompt>\s*$")
+_RUI_BLOCKED_ZH = re.compile(r"Tool call blocked by PreToolUse hook:\s*用户在手机上回答了：([\s\S]+?)(?:。按这个继续|\. Tool:|$)")
+_RUI_BLOCKED_EN = re.compile(r"Tool call blocked by PreToolUse hook:[\s\S]*?Their answer:\s*([\s\S]+?)(?:\s*--\s*Treat this|\. Tool:|$)")
+
+
+def _unwrap_hook_prompt(text: str) -> tuple[str, bool]:
+    m = _HOOK_PROMPT_TAG.match(text or "")
+    if not m:
+        return text, False
+    return m.group(1).strip(), True
+
+
+def _hook_prompt_item_text(item: dict) -> str:
+    if not isinstance(item, dict):
+        return ""
+    fragments = item.get("fragments")
+    if isinstance(fragments, list) and fragments:
+        parts = []
+        for frag in fragments:
+            if isinstance(frag, str) and frag.strip():
+                parts.append(frag)
+            elif isinstance(frag, dict):
+                t = frag.get("text") or frag.get("content") or ""
+                if isinstance(t, str) and t.strip():
+                    parts.append(t)
+        if parts:
+            raw = "\n".join(parts).strip()
+            unwrapped, _ = _unwrap_hook_prompt(raw)
+            return unwrapped
+    raw = _join_text(item.get("content")) if item.get("content") is not None else str(item.get("text") or "")
+    unwrapped, _ = _unwrap_hook_prompt(raw.strip())
+    return unwrapped
+
+
+def _parse_rui_questions(raw_args: object) -> list[dict]:
+    data = raw_args
+    if isinstance(raw_args, str):
+        try:
+            data = json.loads(raw_args)
+        except ValueError:
+            return []
+    if not isinstance(data, dict):
+        return []
+    qs = data.get("questions")
+    if not isinstance(qs, list):
+        return []
+    out = []
+    for idx, q in enumerate(qs):
+        if isinstance(q, dict) and str(q.get("question") or "").strip():
+            out.append({
+                "id": str(q.get("id") or f"q{idx + 1}"),
+                "header": str(q.get("header") or "").strip(),
+                "question": str(q.get("question") or "").strip(),
+            })
+    return out
+
+
+def _extract_rui_hook_answer(output: object) -> str | None:
+    if not isinstance(output, str) or "PreToolUse hook" not in output:
+        return None
+    for pat in (_RUI_BLOCKED_ZH, _RUI_BLOCKED_EN):
+        m = pat.search(output)
+        if m:
+            ans = m.group(1).strip()
+            if ans:
+                return ans
+    return None
+
+
+def _format_rui_qa(questions: list[dict], raw_answer: str) -> tuple[str, str]:
+    """Build (question_text, answer_text) for a hook-answered request_user_input pair."""
+    if not questions:
+        return "", f"你在手机上的回答：{raw_answer}"
+    if len(questions) == 1:
+        q = questions[0]
+        label = f"{q['header']}：{q['question']}" if q["header"] and q["header"] != q["question"] else q["question"]
+        q_text = f"提问：{label}"
+        ans = raw_answer
+        prefix = q["id"] + "="
+        if ans.startswith(prefix):
+            ans = ans[len(prefix):].strip()
+        return q_text, f"你在手机上的回答：{ans}"
+
+    q_lines = ["提问："]
+    for q in questions:
+        label = f"{q['header']}：{q['question']}" if q["header"] and q["header"] != q["question"] else q["question"]
+        q_lines.append(f"- {label}")
+
+    parsed_map: dict[str, str] = {}
+    for seg in raw_answer.split("；"):
+        if "=" in seg:
+            k, v = seg.split("=", 1)
+            parsed_map[k.strip()] = v.strip()
+    if parsed_map:
+        a_lines = ["你在手机上的回答："]
+        for q in questions:
+            title = q["header"] or q["question"]
+            a_lines.append(f"- {title}：{parsed_map.get(q['id'], '')}")
+        return "\n".join(q_lines), "\n".join(a_lines)
+    return "\n".join(q_lines), f"你在手机上的回答：{raw_answer}"
+
+
+def _extract_codex_images(text: str) -> tuple[str, list[dict]]:
+    """Turn '[附图] <path>（…）' lines pointing into codex-images or claude-images into image attachment dicts."""
+    if "[附图]" not in (text or ""):
+        return text, []
+    kept_lines: list[str] = []
+    images: list[dict] = []
+    for line in (text or "").splitlines():
+        m = _CODEX_IMAGE_LINE.match(line)
+        if m:
+            raw_path = m.group(1).strip().strip('"').strip("'")
+            parts = [p.lower() for p in Path(raw_path).parts]
+            if "codex-images" in parts or "claude-images" in parts:
+                p = Path(raw_path)
+                stem = p.stem
+                if re.fullmatch(r"[a-f0-9]{32}", stem):
+                    images.append({
+                        "id": stem,
+                        "name": p.name,
+                        "url": "/api/codex/image?id=" + stem,
+                        "thumbnail": "/api/codex/image?thumb=1&id=" + stem,
+                        "path": raw_path,
+                    })
+                else:
+                    ident = hashlib.sha256(raw_path.encode("utf-8")).hexdigest()[:32]
+                    images.append({"id": ident, "name": p.name, "path": raw_path})
+                continue
+        kept_lines.append(line)
+    if not images:
+        return text, []
+    return "\n".join(kept_lines).strip(), images
+
+
+def _codex_delegation_raw_text(item: dict) -> str:
+    """Raw unescaped <input> text from a codex_delegation FunctionCallOutput, or ''."""
+    if (item.get("type") != "FunctionCallOutput" or item.get("namespace") != "codex_app"
+            or item.get("name") not in ("create_thread", "send_message_to_thread")):
+        return ""
+    output = item.get("output")
+    if not isinstance(output, str):
+        return ""
+    match = re.fullmatch(
+        r"\s*<codex_delegation>\s*<source_thread_id>\s*"
+        r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"
+        r"\s*</source_thread_id>\s*<input>([\s\S]*?)</input>\s*</codex_delegation>\s*", output)
+    if not match:
+        return ""
+    return match[2].strip().replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def _codex_delegation(item: dict, thread_id: str = "") -> dict | None:
     """The desktop displays this narrow tool envelope as an incoming message."""
     if (item.get("type") != "FunctionCallOutput" or item.get("namespace") != "codex_app"
             or item.get("name") not in ("create_thread", "send_message_to_thread")):
@@ -557,45 +827,37 @@ def _codex_delegation(item: dict) -> dict | None:
     text = match[2].strip().replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
     if not text:
         return None
-    return {"role": "user", "text": text, "source_id": item.get("id"),
-            "origin": "other_chat", "source_thread_id": match[1]}
-
-
-_STEPS = {
-    'claude': {'Bash': 'run', 'PowerShell': 'run', 'Edit': 'edit', 'Write': 'edit', 'MultiEdit': 'edit',
-               'NotebookEdit': 'edit', 'Read': 'read', 'Grep': 'read', 'Glob': 'read',
-               'WebSearch': 'search', 'WebFetch': 'search'},
-    'codex': {'exec': 'run', 'shell': 'run', 'exec_command': 'run', 'apply_patch': 'edit',
-              'web_search': 'search', 'search': 'search', 'js': 'run'},
-    'deepseek': {'pwsh': 'run', 'shell': 'run', 'bash': 'run', 'terminal': 'run', 'exec': 'run',
-                 'apply_patch': 'edit', 'edit': 'edit', 'write': 'edit', 'write_file': 'edit',
-                 'read': 'read', 'read_file': 'read', 'grep': 'read', 'glob': 'read',
-                 'web_search': 'search', 'web_fetch': 'search', 'fetch': 'search'},
-}
+    cleaned, images = _extract_codex_images(text)
+    msg: dict = {"role": "user", "text": cleaned, "source_id": item.get("id"), "source_thread_id": match[1]}
+    if images:
+        msg["images"] = images
+    if not (thread_id and match[1].lower() == thread_id.lower()):
+        msg["origin"] = "other_chat"
+    return msg
 
 
 def _step_of(app: str, name: str, argument: str = '') -> str:
     """edit | run | search | read for a recorded tool call, from its name only (0.6.4). '' for anything else."""
-    action = _STEPS.get(app, {}).get((name or '').rsplit('.', 1)[-1])
-    if app == 'codex' and name == 'exec':
-        text = (argument or '').lower()
-        if 'apply_patch' in text or '*** begin patch' in text:
-            return 'edit'
-        if 'web_search' in text or 'search_query' in text or 'web.run' in text:
-            return 'search'
-    return action or ''
+    from agents import registry
+    try:
+        return registry.get(app).step_of(name, argument)
+    except Exception:
+        return ''
 
 
 def parse_codex(lines: list[bytes], context: dict | None = None,
-                parsed: dict | None = None) -> tuple[list[dict], dict]:
+                parsed: dict | None = None, *, thread_id: str = "") -> tuple[list[dict], dict]:
     """context: as parse_claude's; with one, the state returned is only what these lines set (empty values too).
     parsed: filled with the last record parsed here, so a caller need not read the same line again (11-16)."""
     msgs: list[dict] = []
     state = _LineState({"running": None, "turn_time": "", "turn_started": "", "turn_ended": "", "step": ""}) \
         if context is not None else {"running": None, "turn_time": "", "turn_started": "", "turn_ended": "", "step": ""}
+    tid = thread_id or (str(context.get("thread_id") or "") if isinstance(context, dict) else "")
+    rui_calls = context.setdefault("rui_calls", {}) if isinstance(context, dict) else {}
     saw_items = False
     for raw in lines:
-        if b"event_msg" not in raw[:160] and b"response_item" not in raw[:160] and b'"compacted"' not in raw[:160]:
+        if (b"event_msg" not in raw[:160] and b"response_item" not in raw[:160]
+                and b'"compacted"' not in raw[:160] and b"session_meta" not in raw[:160]):
             continue  # response items, token records, turn context: not shown
         try:
             rec = json.loads(raw)
@@ -606,6 +868,12 @@ def parse_codex(lines: list[bytes], context: dict | None = None,
         payload = rec.get("payload") or {}
         kind = payload.get("type")
         ts = rec.get("timestamp") or ""
+        if rec.get("type") == "session_meta":
+            if payload.get("id") and not tid:
+                tid = str(payload["id"])
+                if isinstance(context, dict):
+                    context["thread_id"] = tid
+            continue
         if rec.get("type") == "compacted":  # 0.6.6: /compact, or Codex out of room; the divider Claude's has
             msgs.append({"role": "event", "text": "对话已压缩", "time": ts})
             continue
@@ -614,8 +882,24 @@ def parse_codex(lines: list[bytes], context: dict | None = None,
                 text=codex_answer(_join_text(payload.get('content')).strip())
                 if text:msgs.append({'role':'assistant','text':text,'time':ts,'phase':payload['phase'],'source_id':payload.get('id'),'public_response':True})
             elif kind in ('function_call','custom_tool_call'):
-                step=_step_of('codex',str(payload.get('name') or ''),str(payload.get('input') or ''))
+                name = str(payload.get('name') or '')
+                if kind == 'function_call' and name.rsplit('.', 1)[-1] == 'request_user_input' and payload.get('call_id'):
+                    qs = _parse_rui_questions(payload.get('arguments'))
+                    if qs:
+                        rui_calls[str(payload['call_id'])] = {'questions': qs, 'time': ts}
+                step=_step_of('codex',name,str(payload.get('input') or ''))
                 if step:state['step']=step
+            elif kind == 'function_call_output':
+                ans = _extract_rui_hook_answer(payload.get('output'))
+                if ans is not None:
+                    cid = str(payload.get('call_id') or ts or 'rui')
+                    info = rui_calls.pop(cid, None)
+                    q_text, a_text = _format_rui_qa(info['questions'] if info else [], ans)
+                    if q_text:
+                        msgs.append({'role': 'assistant', 'phase': 'commentary', 'text': q_text,
+                                     'time': (info['time'] if info and info.get('time') else ts),
+                                     'source_id': f'{cid}:question'})
+                    msgs.append({'role': 'user', 'text': a_text, 'time': ts, 'source_id': f'{cid}:answer'})
             continue
         if ts:
             state["latest_event_time"] = ts
@@ -624,8 +908,34 @@ def parse_codex(lines: list[bytes], context: dict | None = None,
             t = item.get("type")
             if t == "UserMessage":
                 saw_items = True
-                msgs.append({"role": "user", "text": clean_codex_user(_join_text(item.get("content"))), "time": ts,
-                             "client_request_id": item.get("client_id"), "source_id": item.get("id")})
+                raw_user, is_hook = _unwrap_hook_prompt(_join_text(item.get("content")))
+                cleaned, images = _extract_codex_images(clean_codex_user(raw_user))
+                row = {"role": "user", "text": cleaned, "time": ts,
+                       "client_request_id": item.get("client_id"), "source_id": item.get("id")}
+                if images:
+                    row["images"] = images
+                if cleaned or images:
+                    if is_hook and isinstance(context, dict):
+                        context["last_hook_user"] = (ts, cleaned)
+                    msgs.append(row)
+            elif t == "HookPrompt":
+                saw_items = True
+                raw_hook = _hook_prompt_item_text(item)
+                cleaned, images = _extract_codex_images(clean_codex_user(raw_hook))
+                if cleaned or images:
+                    dup = any(
+                        m["role"] == "user" and m["text"] == cleaned and m.get("time") == ts
+                        for m in msgs[-3:]
+                    )
+                    if not dup and isinstance(context, dict) and context.get("last_hook_user") == (ts, cleaned):
+                        dup = True
+                    if not dup:
+                        if isinstance(context, dict):
+                            context["last_hook_user"] = (ts, cleaned)
+                        row = {"role": "user", "text": cleaned, "time": ts, "source_id": item.get("id")}
+                        if images:
+                            row["images"] = images
+                        msgs.append(row)
             elif t == "AgentMessage":
                 saw_items = True
                 text = codex_answer(_join_text(item.get("content")).strip())
@@ -634,7 +944,7 @@ def parse_codex(lines: list[bytes], context: dict | None = None,
             elif t == 'Plan' and isinstance(item.get('text'),str):
                 msgs.append({'role':'assistant','phase':'final_answer','text':item['text'],'time':ts,'source_id':item.get('id'),'native_plan':True})
             elif t == "FunctionCallOutput":
-                delegated = _codex_delegation(item)
+                delegated = _codex_delegation(item, thread_id=tid)
                 if delegated:
                     saw_items = True
                     msgs.append({**delegated, "time": ts})
@@ -653,8 +963,14 @@ def parse_codex(lines: list[bytes], context: dict | None = None,
             state.update(running=False, turn_time=ts, turn_ended=ts, step='')
             if payload.get('turn_id'):state['current_turn_id']=payload['turn_id']
         elif kind == "user_message":  # older Codex versions
-            msgs.append({"role": "user", "text": clean_codex_user(payload.get("message") or ""), "time": ts, "legacy": True,
-                         "source_id": payload.get("id"), "client_request_id": payload.get("client_id")})
+            raw_user, _ = _unwrap_hook_prompt(payload.get("message") or "")
+            cleaned, images = _extract_codex_images(clean_codex_user(raw_user))
+            row = {"role": "user", "text": cleaned, "time": ts, "legacy": True,
+                   "source_id": payload.get("id"), "client_request_id": payload.get("client_id")}
+            if images:
+                row["images"] = images
+            if cleaned or images:
+                msgs.append(row)
         elif kind == "agent_message":
             if payload.get("phase") in (None, "commentary", "final_answer"):
                 msgs.append({"role": "assistant", "text": codex_answer(payload.get("message") or ""), "time": ts, "legacy": True,
@@ -718,6 +1034,36 @@ def _older(ts: str, than: str) -> bool:
         return _seconds(ts) < _seconds(than)
     except (ValueError, AttributeError, TypeError):
         return False
+
+
+def _send_user_files(name: str, args: dict) -> list[str]:
+    """Paths Claude's SendUserFile names (input.files, absolute); other tools give []."""
+    if not re.sub(r"[^a-z]", "", str(name or "").casefold()).endswith("senduserfile"):
+        return []
+    if not isinstance(args, dict):
+        return []
+    rows = args.get("files")
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for row in rows:
+        if isinstance(row, str):
+            path = row
+        elif isinstance(row, dict):
+            path = row.get("path") or row.get("file_path") or row.get("file")
+        else:
+            path = None
+        if isinstance(path, str) and path.strip():
+            out.append(path.strip())
+    return out
+
+
+def _send_user_caption(name: str, args: dict) -> str:
+    """The caption SendUserFile gave its files (the desktop shows it above them), or ''."""
+    if not re.sub(r"[^a-z]", "", str(name or "").casefold()).endswith("senduserfile"):
+        return ""
+    caption = args.get("caption") if isinstance(args, dict) else None
+    return caption.strip()[:2000] if isinstance(caption, str) else ""
 
 
 def _claude_tool(block: dict) -> str:
@@ -786,6 +1132,131 @@ def _claude_task(block: dict) -> dict | None:
         return None
     return {"role": "task", "tool_id": block.get("id"), "title": title, "brief": brief, "offer": args.get("initiation") == "offer",
             "text": title + ("\n\n" + brief if brief else "")}
+
+
+_TELEPLY_HOOK_PATH = "/api/claude/hook/"
+
+
+def _is_teleply_hook_url(url) -> bool:
+    if not isinstance(url, str) or _TELEPLY_HOOK_PATH not in url:
+        return False
+    try:
+        return urlsplit(url).hostname in ("127.0.0.1", "localhost")
+    except ValueError:
+        return False
+
+
+def _teleply_hook_stop(rec: dict) -> dict | None:
+    """Teleply's own PreToolUse stop continuation attachment -> event message, treated as interrupted turn."""
+    if rec.get("type") != "attachment" or rec.get("isSidechain"):
+        return None
+    att = rec.get("attachment")
+    if not isinstance(att, dict) or att.get("type") != "hook_stopped_continuation":
+        return None
+    msg_text = str(att.get("message") or "")
+    if "（遥应）" not in msg_text:
+        return None
+    ts = rec.get("timestamp") or ""
+    out = {"role": "event", "text": "已在手机上停止", "time": ts}
+    if rec.get("uuid"):
+        out["source_id"] = rec["uuid"]
+    return out
+
+
+def _is_teleply_hook_noise(rec: dict) -> bool:
+    """Teleply's hook_non_blocking_error / hook_success / stop_hook_summary records are hidden from display."""
+    kind = rec.get("type")
+    if kind == "attachment":
+        att = rec.get("attachment")
+        if not isinstance(att, dict):
+            return False
+        atype = att.get("type")
+        if atype == "hook_success":
+            return _is_teleply_hook_url(att.get("command"))
+        if atype == "hook_non_blocking_error":
+            if _is_teleply_hook_url(att.get("command")):
+                return True
+            stderr = str(att.get("stderr") or "")
+            return "ECONNREFUSED" in stderr and ("127.0.0.1:" in stderr or "localhost:" in stderr)
+    elif kind == "system" and rec.get("subtype") == "stop_hook_summary":
+        infos = rec.get("hookInfos") or []
+        if any(isinstance(i, dict) and _is_teleply_hook_url(i.get("command")) for i in infos):
+            return True
+        errs = rec.get("hookErrors") or []
+        if any(isinstance(e, str) and "ECONNREFUSED" in e and ("127.0.0.1:" in e or "localhost:" in e) for e in errs):
+            return True
+    return False
+
+
+_TELEPLY_QUEUE_PREFIX = "用户在手机上发来下一条消息（遥应）："
+_TELEPLY_STEER_PREFIX = "用户刚在手机上补充（遥应）："
+
+
+def _teleply_hook_text(rec: dict) -> str | None:
+    """The words of a message Teleply handed to Claude through a hook, without Teleply's prefix.
+
+    Queue: an attachment hook_blocking_error whose command is Teleply's own address. Steer: an attachment
+    hook_additional_context whose content carries Teleply's mark. Someone else's hooks of these kinds are left alone."""
+    if rec.get("type") != "attachment" or rec.get("isSidechain"):
+        return None
+    att = rec.get("attachment")
+    if not isinstance(att, dict):
+        return None
+    kind = att.get("type")
+    if kind == "hook_blocking_error":
+        inner = att.get("blockingError")
+        command = att.get("command")
+        if not _is_teleply_hook_url(command) and not (isinstance(inner, dict)
+                                                      and _is_teleply_hook_url(inner.get("command"))):
+            return None
+        raw = (str((inner or {}).get("blockingError") or "") if isinstance(inner, dict)
+               else str(inner or ""))
+        prefix = _TELEPLY_QUEUE_PREFIX
+    elif kind == "hook_additional_context":
+        content = att.get("content")
+        raw = "\n".join(str(v) for v in content if isinstance(v, str)) if isinstance(content, list) else str(content or "")
+        prefix = _TELEPLY_STEER_PREFIX
+    else:
+        return None
+    if "（遥应）" not in raw:
+        return None
+    if raw.startswith(prefix):
+        return raw[len(prefix):].strip()
+    marker = "（遥应）："
+    return raw.split(marker, 1)[1].strip() if marker in raw else raw.strip()
+
+
+def _teleply_words(text: str) -> tuple[str, bool]:
+    """The user's own words of a record that is one of Teleply's own messages, and whether it was one.
+
+    11-24: a message the phone sent while Claude ran reaches the record in two ways. The hook's own record says what
+    it handed over (_teleply_hook_text); what Claude writes back after the Stop block is the user's own line, with
+    Teleply's prefix in front and, with pictures, our [附图] lines after. Neither is what the user typed, so the
+    delivery check has to look past them, or the phone says 送达状态待确认 for a message Claude already has.
+
+    Only a line that starts with the prefix counts: a summary or a tool's output that quotes one is not ours."""
+    words = clean_claude_user(text or "")
+    ours = False
+    for prefix in (_TELEPLY_QUEUE_PREFIX, _TELEPLY_STEER_PREFIX):
+        if words.startswith(prefix):
+            words, ours = words[len(prefix):], True
+            break
+    cleaned, images = _extract_codex_images(words)
+    return cleaned.strip(), ours or bool(images)
+
+
+def _teleply_hook_message(rec: dict) -> dict | None:
+    """A queued or steered phone message as the user's own bubble (with pictures), from the hook record."""
+    text = _teleply_hook_text(rec)
+    if not text:
+        return None
+    cleaned, images = _extract_codex_images(text)
+    out = {"role": "user", "text": cleaned, "time": rec.get("timestamp") or ""}
+    if images:
+        out["images"] = images
+    if rec.get("uuid"):
+        out["source_id"] = rec["uuid"]
+    return out
 
 
 def _claude_steer_message(rec):
@@ -901,7 +1372,7 @@ def _queue_resync(queue: list[dict], text: str) -> None:
 
 
 def parse_claude(lines: list[bytes], context: dict | None = None,
-                 parsed: dict | None = None) -> tuple[list[dict], dict]:
+                 parsed: dict | None = None, *, include_sidechain: bool = False) -> tuple[list[dict], dict]:
     """context: kept by a caller that reads a record a line at a time (chat_history.Transcript), for what one line needs
     to know of earlier ones. With a context, the state returned is only what this line set (empty values too).
     parsed: filled with the last record parsed here, so a caller need not read the same line again (11-16)."""
@@ -920,6 +1391,10 @@ def parse_claude(lines: list[bytes], context: dict | None = None,
             rec = json.loads(raw)
         except ValueError:
             continue
+        if not isinstance(rec, dict):
+            continue
+        if include_sidechain:
+            rec.pop("isSidechain", None)
         if parsed is not None:
             parsed.clear(); parsed.update(rec)
         uuid = rec.get("uuid")
@@ -961,6 +1436,28 @@ def parse_claude(lines: list[bytes], context: dict | None = None,
         steered=_claude_steer_message(rec)
         if steered:
             msgs.append(steered);last_kind='user';state['latest_event_time']=steered['time'];continue
+        hook_stop = _teleply_hook_stop(rec)
+        if hook_stop:
+            ts = hook_stop["time"]
+            msgs.append(hook_stop)
+            last_kind, last_stop = "interrupted", None
+            state["turn_ended"] = ts
+            state["step"] = ""
+            if ts:
+                state["latest_event_time"] = ts
+            continue
+        if _is_teleply_hook_noise(rec):
+            continue
+        teleply = _teleply_hook_message(rec)
+        if teleply:
+            ts = teleply["time"]
+            msgs.append(teleply)
+            last_kind, last_stop = "user", None
+            state["running"] = True
+            state["turn_ended"] = ""
+            if ts:
+                state["latest_event_time"] = ts
+            continue
         if t not in ("user", "assistant") or rec.get("isSidechain") or rec.get("isMeta"):
             continue
         ts = rec.get("timestamp") or ""
@@ -1035,7 +1532,16 @@ def parse_claude(lines: list[bytes], context: dict | None = None,
                         step = _step_of("claude", str(block.get("name") or ""))
                         if step:
                             state["step"] = step
-                    msgs.append({**card, "time": ts} if card else {"role": "tool", "text": _claude_tool(block), "time": ts})
+                        public = {"role": "tool", "text": _claude_tool(block), "time": ts}
+                        presented = _send_user_files(block.get("name") or "", block.get("input") or {})
+                        if presented:
+                            public["_presented_files"] = presented
+                            caption = _send_user_caption(block.get("name") or "", block.get("input") or {})
+                            if caption:
+                                public["_presented_caption"] = caption
+                        msgs.append(public)
+                    else:
+                        msgs.append({**card, "time": ts})
     mark_open_next(msgs)
     if last_kind is not None:
         state["running"] = not (last_kind in ("interrupted", "asked", "command_done") or (last_kind == "assistant" and last_stop not in (None, "tool_use")))
@@ -1085,7 +1591,8 @@ def claude_last_sent(lines: list[bytes]) -> list[str]:
 
 
 def _parse(app: str, lines: list[bytes], context: dict | None = None, parsed: dict | None = None) -> tuple[list[dict], dict]:
-    return parse_codex(lines, context, parsed) if app == "codex" else parse_claude(lines, context, parsed)
+    from agents import registry
+    return registry.get(app).parse_lines(lines, context, parsed)
 
 
 def _status(state: dict, mtime: float) -> str:
@@ -1113,8 +1620,12 @@ def summary(item: dict) -> dict:
     if not item.get('app'):
         return {'status':item.get('status','unknown'),'preview':item.get('preview',''),
                 'turn_started':0,'turn_ended':0,'step':''}
-    if item['app']=='deepseek':return {'status':item.get('status','unknown'),'preview':item.get('preview',''),
-                                      'turn_started':0,'turn_ended':0,'step':''}
+    from agents import registry
+    return registry.get(item['app']).summary(item)
+
+
+def summary_for(agent, item: dict) -> dict:
+    """The shared file summary; the agent supplies its parser and transcript path."""
     path = conv_path(item)
     if path is None:
         return {"status": "unknown", "preview": "", "path_missing": True}
@@ -1162,15 +1673,20 @@ def summary(item: dict) -> dict:
                 need_start=not at_start and nbytes < (64 << 20)
                 if not need_start:  # no start to be had: no timer rather than a wrong one, and no search on every poll
                     _started_cache[key_path] = ('', end)
-        have_status=item['app']!='codex' or state.get('running') is not None
+        have_status=(not agent.requires_running_state) or state.get('running') is not None
         if (have_message and have_status and not need_start) or at_start or nbytes >= (64 << 20):
             break
         nbytes = min(nbytes * 4, 64 << 20)
     last = next((m for m in reversed(msgs) if m["role"] in ("user", "assistant")), None)
+    if last and item.get("id") and str(last.get("source_thread_id") or "").lower() == str(item["id"]).lower():
+        last.pop("origin", None)
     prefix = "来自其他对话：" if last and last.get("origin") == "other_chat" else "你：" if last and last["role"] == "user" else ""
+    last_body = one_line(plain(last["text"]), 90) if last else ""
+    if last and not last_body and last.get("images"):
+        last_body = "[图片]"
     status = _status(state, st.st_mtime)
     out = {"status": status, "modified": int(st.st_mtime * 1000),
-           "preview": prefix + one_line(plain(last["text"]), 90) if last else "",
+           "preview": prefix + last_body if last else "",
            # 0.6.4: the turn's own start and end, Unix seconds, for the phone's timer. 0 when the record has none.
            "turn_started": unix(state.get("turn_started")), "turn_ended": unix(state.get("turn_ended")),
            "step": state.get("step", "") if status == "running" else ""}
@@ -1181,46 +1697,11 @@ def summary(item: dict) -> dict:
 def tail_step(app: str, path: Path, started: int = 0) -> str:
     """The latest tool action of the turn that began at [started] (0.6.5): a new turn starts with no action, even when
     the last 256 KB still holds the previous turn's last tool call."""
+    from agents import registry
     try:
-        lines, _ = read_tail(path, 256 << 10)
-    except OSError:
+        return registry.get(app).tail_step(path, started)
+    except Exception:
         return ''
-    action = ''
-    for raw in lines:
-        try:
-            rec = json.loads(raw)
-        except (ValueError, UnicodeError):
-            continue
-        ts = rec.get('timestamp') or ''
-        try:
-            at = int(datetime.fromisoformat(ts.replace('Z', '+00:00')).timestamp())
-        except (ValueError, AttributeError):
-            at = 0
-        if started and at and at < started:
-            continue
-        payload = rec.get('payload') or {}
-        if app == 'codex':
-            event = payload.get('type') if rec.get('type') == 'event_msg' else None
-            if event == 'task_started':
-                action = ''
-            elif rec.get('type') == 'response_item' and payload.get('type') in ('function_call', 'custom_tool_call'):
-                step = _step_of('codex', str(payload.get('name') or ''), str(payload.get('input') or ''))
-                if step:
-                    action = step
-        else:
-            content = (rec.get('message') or {}).get('content')
-            blocks = content if isinstance(content, list) else []
-            if rec.get('type') == 'user' and not rec.get('isSidechain') and not rec.get('isMeta'):
-                text = _join_text(content).strip()
-                if text and not any(isinstance(b, dict) and b.get('type') == 'tool_result' for b in blocks):
-                    action = ''
-            elif rec.get('type') == 'assistant':
-                for block in blocks:
-                    if isinstance(block, dict) and block.get('type') == 'tool_use':
-                        step = _step_of('claude', str(block.get('name') or ''))
-                        if step:
-                            action = step
-    return action
 
 
 def public(item: dict) -> dict:
@@ -1229,54 +1710,13 @@ def public(item: dict) -> dict:
 
 def parse_runtime(app: str, lines: list[bytes]) -> dict:
     """Only expose recorded settings and a single usage snapshot, never cumulative usage."""
-    out = {"model": None, "effort": None, "model_time": None, "usage_time": None,
-           "used_tokens": None, "context_window": None, "percent": None,
-           "context_state": "unavailable", "turn_time": None, "model_turn_id": None}
-    for raw in lines:
-        try:
-            rec = json.loads(raw)
-        except (ValueError, UnicodeError):
-            continue
-        ts, kind = rec.get("timestamp"), rec.get("type")
-        payload = rec.get("payload") or {}
-        if app == "claude":
-            if kind == "assistant" and not rec.get("isSidechain") and not rec.get("isMeta"):
-                model = (rec.get("message") or {}).get("model")
-                if model and model != "<synthetic>":
-                    out.update(model=model, model_time=ts)
-                    usage=(rec.get('message') or {}).get('usage') or {}
-                    parts=[usage.get(k,0) for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens')]
-                    if all(isinstance(v,(int,float)) and not isinstance(v,bool) and v>=0 for v in parts) and any(parts):
-                        out.update(used_tokens=sum(parts),usage_time=ts,context_state='partial',source='last_request')
-            elif kind=='system' and rec.get('subtype')=='compact_boundary':
-                # 0.6.6: Claude writes what the context came down to, so the ring moves before the next answer
-                after=(rec.get('compactMetadata') or {}).get('postTokens')
-                if isinstance(after,int) and not isinstance(after,bool) and after>=0:
-                    out.update(used_tokens=after,usage_time=ts,context_state='partial',source='compact')
-                else:out.update(used_tokens=None,usage_time=ts,context_state='waiting')
-            continue
-        event = payload.get("type") if kind == "event_msg" else None
-        if event == "task_started":
-            out["turn_time"] = ts
-        if kind == "turn_context":
-            settings = (payload.get("collaboration_mode") or {}).get("settings") or {}
-            model = payload.get("model") or settings.get("model")
-            if out["model"] and model != out["model"]:
-                out.update(used_tokens=None, context_window=None, percent=None, usage_time=None,
-                           context_state="waiting")
-            out.update(model=model, effort=payload.get("effort") or payload.get("reasoning_effort")
-                       or settings.get("reasoning_effort"), model_time=ts, model_turn_id=payload.get("turn_id"))
-        if kind == "compacted" or event == "context_compacted":
-            out.update(used_tokens=None, context_window=None, percent=None, usage_time=None,
-                       context_state="waiting")
-        if event == "token_count":
-            info = payload.get("info") or {}
-            used = (info.get("last_token_usage") or {}).get("total_tokens")
-            window = info.get("model_context_window")
-            if isinstance(used, int) and not isinstance(used, bool) and used >= 0 and isinstance(window, int) and window > 0:
-                out.update(used_tokens=used, context_window=window, percent=round(used / window * 100, 1),
-                           usage_time=ts, context_state="available")
-    return out
+    from agents import registry
+    try:
+        return registry.get(app).parse_runtime(lines)
+    except Exception:
+        return {"model": None, "effort": None, "model_time": None, "usage_time": None,
+                "used_tokens": None, "context_window": None, "percent": None,
+                "context_state": "unavailable", "turn_time": None, "model_turn_id": None}
 
 
 _runtime_cache: dict[tuple, dict] = {}
@@ -1284,17 +1724,21 @@ _runtime_lock = threading.Lock()
 
 
 def runtime_info(app: str, path: Path) -> dict:
+    from agents import registry
     st = path.stat()
     key = (app, str(path), st.st_size, st.st_mtime_ns)
     with _runtime_lock:
         if key in _runtime_cache:
             return dict(_runtime_cache[key])
+    try:
+        agent = registry.get(app)
+    except Exception:
+        agent = None
     nbytes = 1 << 20
     while True:
         lines, at_start = read_tail(path, nbytes)
-        out = parse_runtime(app, lines)
-        if at_start or nbytes >= (32 << 20) or (out["model"] and
-                (app == "claude" or out["context_state"] != "unavailable")):
+        out = agent.parse_runtime(lines) if agent is not None else parse_runtime(app, lines)
+        if at_start or nbytes >= (32 << 20) or (agent is not None and agent.runtime_complete(out)):
             break
         nbytes = min(nbytes * 4, 32 << 20)
     with _runtime_lock:
@@ -1308,14 +1752,17 @@ def runtime_info(app: str, path: Path) -> dict:
 
 
 def list_conversations(app: str = "all", limit: int = 40) -> list[dict]:
+    from agents import registry
     items: list[dict] = []
-    if app in ("all", "codex"):
+    for agent in registry.load():
+        if not agent.home_list:
+            continue
+        if app not in ("all", agent.id):
+            continue
         try:
-            items += codex_threads(limit)
+            items += agent.catalog_entries(limit)
         except sqlite3.Error:
-            pass
-    if app in ("all", "claude"):
-        items += claude_sessions(limit)
+            continue
     for item in items:
         s = summary(item)
         item["status"], item["preview"] = s["status"], s["preview"]
@@ -1323,13 +1770,25 @@ def list_conversations(app: str = "all", limit: int = 40) -> list[dict]:
         item["step"] = s["step"]
         item["updated"] = max(item["updated"], s.get("modified") or 0)
     items.sort(key=lambda x: -x["updated"])
-    return [public(i) | {"status": i["status"], "preview": i["preview"], "turn_started": i["turn_started"],
-                        "turn_ended": i["turn_ended"], "step": i["step"]} for i in items[:limit]]
+    # 11-27: the two times a row's running timer is counted from go out against the phone's own now (see pc_clock).
+    return [public(i) | {"status": i["status"], "preview": i["preview"],
+                        "turn_started": pc_clock.to_true_seconds(i["turn_started"]),
+                        "turn_ended": pc_clock.to_true_seconds(i["turn_ended"]), "step": i["step"]} for i in items[:limit]]
 
 
 def conversation(app: str, conv_id: str, n: int = 60) -> dict:
-    item = find(app, conv_id)
-    path = conv_path(item)
+    from agents import registry
+    agent = registry.get(app)
+    if not agent.home_list:  # an interface-based assistant has no record file; keep the old note
+        item = agent.find(conv_id)
+        return public(item) | {"messages": [], "status": "unknown", "size": 0, "runtime": None,
+                               "note": "没找到这个对话的记录文件"}
+    return agent.read(conv_id, limit=n)
+
+
+def conversation_for(agent, conv_id: str, n: int = 60) -> dict:
+    item = agent.find(conv_id)
+    path = agent.transcript_path(item)
     out = public(item) | {"messages": [], "status": "unknown", "size": 0, "runtime": None}
     if path is None:
         out["note"] = "没找到这个对话的记录文件"
@@ -1338,12 +1797,22 @@ def conversation(app: str, conv_id: str, n: int = 60) -> dict:
     nbytes, msgs, state = 1 << 20, [], {}
     while True:
         lines, at_start = read_tail(path, nbytes)
-        msgs, state = _parse(app, lines)
+        msgs, state = agent.parse_for_item(item, lines) if item.get("kind") == "subagent" else _parse(item["app"], lines)
         talk = sum(1 for m in msgs if m["role"] in ("user", "assistant"))
         if talk >= n // 2 or at_start or nbytes >= (32 << 20):
             break
         nbytes *= 4
-    if app == "claude" and state.get("title"):
+    if item.get("id"):
+        own_tid = str(item["id"]).lower()
+        req_map = agent.message_request_ids(str(item["id"])) if hasattr(agent, "message_request_ids") else {}
+        for m in msgs:
+            if str(m.get("source_thread_id") or "").lower() == own_tid:
+                m.pop("origin", None)
+            if m.get("role") == "user" and not m.get("client_request_id") and req_map:
+                rid = req_map.get(m.get("source_id") or "")
+                if rid:
+                    m["client_request_id"] = rid
+    if state.get("title"):
         out["title"] = state["title"]
     duplicates: dict[str, int] = {}
     for m in msgs:
@@ -1355,7 +1824,7 @@ def conversation(app: str, conv_id: str, n: int = 60) -> dict:
             m["text"] = m["text"][:6000] + "\n…（太长，后面略）"
         m.pop("legacy", None)
     out.update(messages=msgs[-n:], status=_status(state, st.st_mtime), size=st.st_size,
-               modified=int(st.st_mtime * 1000), runtime=runtime_info(app, path))
+               modified=int(st.st_mtime * 1000), runtime=agent.runtime(path))
     return out
 
 
@@ -1376,36 +1845,31 @@ def recent_folders(limit: int = 12) -> list[str]:
 
 
 def _is_ours(app: str, rec: dict, want: str) -> bool:
-    if app == "codex":
-        payload = rec.get("payload") or {}
-        if payload.get("type") == "item_completed":
-            item = payload.get("item") or {}
-            return item.get("type") == "UserMessage" and want in norm(_join_text(item.get("content")))
-        if payload.get("type") == "user_message":
-            return want in norm(payload.get("message") or "")
+    from agents import registry
+    try:
+        return registry.get(app).is_our_delivery(rec, want)
+    except Exception:
         return False
-    steered=_claude_steer_message(rec)
-    if steered:return want in norm(steered['text'])
-    if rec.get("type") == "queue-operation" and rec.get("operation") == "enqueue":
-        return want in norm(_join_text(rec.get("content")))
-    if rec.get("type") == "user":
-        return want in norm(_join_text((rec.get("message") or {}).get("content")))
-    return False
 
 
 def delivered(app: str, path: Path | None, offset: int, text: str) -> bool:
     if path is None or not path.exists():
         return False
+    from agents import registry
+    try:
+        agent = registry.get(app)
+    except Exception:
+        return False
     want = norm(text)[:40]
-    marker = (b"UserMessage", b"user_message") if app == "codex" else (b"enqueue", b'"user"', b'"queued_command"')
+    marker = agent.delivery_markers
     for raw in read_from(path, offset):
-        if not any(m in raw for m in marker):
+        if marker and not any(m in raw for m in marker):
             continue
         try:
             rec = json.loads(raw)
         except ValueError:
             continue
-        if _is_ours(app, rec, want):
+        if agent.is_our_delivery(rec, want):
             return True
     return False
 
@@ -1416,12 +1880,21 @@ def claude_delivery_stage(path,offset,text):
     for raw in read_from(path,offset):
         try:rec=json.loads(raw)
         except ValueError:continue
+        delivered=_teleply_hook_text(rec)
+        if delivered:
+            cleaned,_=_extract_codex_images(delivered)
+            if want and norm(cleaned)==want:return 'received'
         steered=_claude_steer_message(rec)
         if steered and want and norm(re.sub(r'^(\[图片\]\s*)+','',steered['text']))==want:return 'received'  # the mark is ours, not sent
         if rec.get('type')=='user':
             actual=_join_text((rec.get('message') or {}).get('content'))
             # 10-26: Claude writes its own notes (<system-reminder>Linked sessions now …) into the user's record
             if want and want in (norm(actual),norm(clean_claude_user(actual)),norm(claude_command(actual))):return 'received'
+            # 11-24: a queued or steered phone message comes back as the user's own line with Teleply's prefix and, with
+            # pictures, our [附图] lines. Both are ours: compare without them, looking inside the words when the hook
+            # handed over more than one at a time (that line holds little more than the words themselves).
+            own,ours=_teleply_words(actual)
+            if ours and want and (norm(own)==want or (len(own)<=2*len(want)+200 and want in norm(own))):return 'received'
         elif rec.get('type')=='queue-operation' and rec.get('operation')=='enqueue':
             if want and norm(clean_claude_user(_join_text(rec.get('content'))))==want:stage='queued'
     return stage
@@ -2138,34 +2611,31 @@ class Desktop:
         """Open the conversation, put the text in, press Enter. Returns right after Enter; the phone then
         asks check() until the message shows up in the conversation file.
         replace: text in Claude's box that the phone was shown (DesktopDraft) and agreed may be replaced."""
+        from agents import registry
         text = clean_text(text)
         require_send_desktop()
         item = find(app, conv_id)
+        agent = registry.get(app)
         path = conv_path(item)
         offset = file_size(path)
         started = time.time()
-        name = "Codex" if app == "codex" else "Claude"
+        name = agent.manifest()["name"]["zh"]
         try:
-            if app == "codex":
-                self._send_codex(item, text)
-            else:
-                self._send_claude(item, text, images, replace)
+            agent.desktop_send(self, item, text, images, replace)
         except ChatError as exc:  # the phone shows it too, but a failed send should be in the log
             self.log(f"没发给 {name}「{item['title']}」（{time.time() - started:.1f} 秒）：{exc}"
                      + (f"；{exc.detail}" if getattr(exc, 'detail', '') else ''))
             raise
         self.log(f"发给 {name}「{item['title']}」：{one_line(text, 40)}（{time.time() - started:.1f} 秒提交）")
         return {"ok": True, "pressed": True, "offset": offset, "running": summary(item).get("status") == "running",
-                "text": "已提交，等待对话记录确认" if app=='claude' else "已按回车，等对话记录确认"}
+                "text": agent.desktop_send_text}
 
     @staticmethod
     def check(app: str, conv_id: str, offset: int, text: str) -> dict:
         """Has the message from send() reached the conversation file? (no window work: runs anywhere)"""
+        from agents import registry
         item = find(app, conv_id)
-        if app=='claude':
-            stage=claude_delivery_stage(conv_path(item),int(offset),clean_text(text))
-            return {'delivered':stage=='received','queued':stage=='queued','stage':stage}
-        return {"delivered": delivered(app, conv_path(item), int(offset), clean_text(text))}
+        return registry.get(app).desktop_check(item, int(offset), clean_text(text))
 
     def _send_codex(self, item: dict, text: str) -> None:
         encoded = quote(text, safe="")
@@ -2184,39 +2654,107 @@ class Desktop:
             require_send_desktop()
             winctl.press(hwnd, "Enter")
 
-    def _claude_image_count(self,edit):
-        """Pictures waiting in the message box: its Remove image/attachment/file buttons, counted in the nearest
-        surrounding part that holds the box's Add button."""
+    def _claude_attachment_scope(self,edit):
+        """The bounded part of Claude's page that holds this message box and its attachment cards: the nearest ancestor
+        holding the box's Add button, and one level above it when that is a unique composer.
+
+        Current Claude places the attachment tray just OUTSIDE the first ancestor holding Add (live probe: depth 4 has
+        zero removers, depth 5 has the pasted card). The one step up stays: it is bounded by the same unique composer and
+        never goes as far as the page or the window, where other sessions' cards could be counted."""
         node=edit
         for _ in range(9):
             node=node.GetParentControl()
             if any(not c.IsOffscreen for c in self._find(node,'ButtonControl','Add')):
-                # Current Claude places the attachment tray just OUTSIDE the
-                # first ancestor holding Add (live probe: depth 4 has zero
-                # removers, depth 5 has the pasted card). Expand once, bounded
-                # by the same unique composer, never to the document/window.
                 parent=node.GetParentControl() if hasattr(node,'GetParentControl') else None
                 if parent is not None and parent.ControlTypeName not in ('DocumentControl','WindowControl'):
                     prompts=self._find(parent,'EditControl','Prompt')
                     adds=self._find(parent,'ButtonControl','Add')
                     if len(prompts)==1 and len(adds)==1:node=parent
-                buttons=self._find(node,'ButtonControl')
-                previews={c.Name for c in buttons if not (c.Name or '').startswith('Remove ')}
-                count=0
-                for c in buttons:
-                    name=c.Name or ''
-                    # Current attachment cards pair image.png with Remove image.png.
-                    # UIA may report the preview/remover as offscreen while the
-                    # composer is active. Their paired presence in this bounded
-                    # composer proves the card exists. Count each
-                    # card, not distinct filenames (all clipboard images share one).
-                    paired=name.startswith('Remove ') and name[7:] in previews
-                    if paired or not c.IsOffscreen and re.match(r'^Remove (?:image|attachment|file)',name,re.I):count+=1
-                return count
+                return node
         raise InputNotSubmitted('无法核对 Claude 图片附件，尚未发送')
 
-    def _paste_claude_image(self,hwnd,root,item,edit,path,expected_count):
-        """Paste bitmap data, never text shortcuts. Submit only after the attachment appears."""
+    def _claude_attachment_cards(self,edit):
+        """The pictures waiting in Claude's message box, one entry per card (11-26 P6).
+
+        Counting buttons overcounted: one card can carry two "Remove" buttons, and the log showed 2 for one picture.
+        A "Remove" button is put with the card that holds it: the nearest ancestor that also holds that card's preview,
+        told apart by RuntimeId; when no such ancestor can be read, by where the buttons sit on the screen (one card's
+        buttons are within CLAUDE_CARD_NEAR of each other). Two pictures pasted from the same clipboard image share one
+        file name, so a name alone never tells two cards apart.
+
+        The old rule for which buttons count stays: a visible Remove image/attachment/file, and an offscreen one when its
+        preview sits in the same part (Claude hides these until the card is hovered). Each entry is
+        {'key':…, 'removes':[{'button','name','kind','parent','at'}, …]}."""
+        scope=self._claude_attachment_scope(edit)
+        scope_key=claude_control_key(scope)
+        buttons=self._find(scope,'ButtonControl')
+        named=[(c,c.Name or '') for c in buttons]
+        previews=[(c,n) for c,n in named if not n.startswith('Remove ')]
+        preview_names={n for _,n in previews}
+        removes=[]
+        for c,n in named:
+            if not n.startswith('Remove '):continue
+            paired=n[7:] in preview_names
+            if not paired and (getattr(c,'IsOffscreen',False) or claude_remove_kind(n)=='other'):continue
+            removes.append((c,n))
+        if not removes:return []
+        chains={}
+        def chain(ctrl):
+            """The ancestors of a control up to (not including) the attachment scope, and no further than the page."""
+            key=id(ctrl)
+            if key not in chains:
+                nodes=[];node=ctrl
+                for _ in range(6):
+                    try:node=node.GetParentControl()
+                    except Exception:node=None
+                    if node is None:break
+                    if claude_control_key(node)==scope_key:break
+                    nodes.append(node)
+                    if getattr(node,'ControlTypeName','') in ('DocumentControl','WindowControl'):break
+                chains[key]=nodes
+            return chains[key]
+        preview_ancestors={id(c):{claude_control_key(v) for v in chain(c)} for c,_ in previews}
+        points={}
+        def point(ctrl):
+            key=id(ctrl)
+            if key not in points:points[key]=claude_control_point(ctrl)
+            return points[key]
+        groups=[];by_key={}
+        for c,n in removes:
+            suffix=n[7:]
+            card=None
+            if suffix:
+                for node in chain(c):
+                    node_key=claude_control_key(node)
+                    if any(pn==suffix and node_key in preview_ancestors[id(p)] for p,pn in previews if pn==suffix):
+                        card=node_key;break
+            if card is not None:
+                group=by_key.get(card)
+                if group is None:
+                    group={'key':card,'removes':[]};by_key[card]=group;groups.append(group)
+            else:
+                at=point(c);group=None
+                if at is not None:
+                    group=next((g for g in groups if g.get('card') is None and g.get('at') is not None
+                                and abs(g['at'][0]-at[0])<=CLAUDE_CARD_NEAR and abs(g['at'][1]-at[1])<=CLAUDE_CARD_NEAR),None)
+                if group is None:
+                    group={'key':('element',id(c)),'card':None,'at':at,'removes':[]};groups.append(group)
+            group['removes'].append({'button':c,'name':n,'kind':claude_remove_kind(n),
+                                     'parent':claude_parent_type(c),'at':point(c)})
+        return groups
+
+    def _claude_image_count(self,edit):
+        """Pictures waiting in the message box, counted one per card."""
+        return len(self._claude_attachment_cards(edit))
+
+    def _paste_claude_image(self,hwnd,root,item,edit,path,expected_count,wait=None):
+        """Paste bitmap data, never text shortcuts. Submit only after the card is there and the count holds still.
+
+        11-26 P6: the wait was 6 s and a loaded Claude took 8 s to draw the card; the count is of cards, and the paste
+        is pressed once, never again while waiting. More cards than were pasted stops at once: the phone is told, and
+        the send does not go (what was put in is taken back by _send_claude_now). `wait` is this picture's share of the
+        send's whole picture time (CLAUDE_IMAGES_WAIT); when the rest of that time is shorter than CLAUDE_ATTACH_WAIT,
+        running out of it is reported as the computer being too slow, not as this one picture failing."""
         import io,win32clipboard,win32con
         from PIL import Image
         with Image.open(path) as source:
@@ -2237,28 +2775,49 @@ class Desktop:
         try:
             winctl.focus(hwnd);_,edit=self._claude_verified_prompt(root,item['id']);edit.SetFocus()
             if not edit.HasKeyboardFocus:raise InputNotSubmitted('Claude 图片粘贴焦点未确认，尚未发送')
-            winctl.press(hwnd,'Control+v')
-            deadline=time.monotonic()+6
-            observed=0
-            while time.monotonic()<deadline:
-                _,edit=self._claude_verified_prompt(root,item['id'])
-                observed=self._claude_image_count(edit)
-                if observed==expected_count:return
+            winctl.press(hwnd,'Control+v')  # once: waiting never pastes again
+            deadline=time.monotonic()+(CLAUDE_ATTACH_WAIT if wait is None else max(0.0,wait))
+            observed=None;last=0;steady=None;trouble=''
+            while True:
+                try:
+                    _,edit=self._claude_verified_prompt(root,item['id'])
+                    observed=self._claude_image_count(edit)
+                    last=observed
+                except InputNotSubmitted as exc:  # the box or its tray is being drawn again: count again in a moment
+                    observed=None;trouble=trouble or str(exc)
+                except Exception as exc:
+                    observed=None;trouble=trouble or f'{type(exc).__name__}: {str(exc)[:120]}'
+                if observed is not None and observed>expected_count:
+                    raise InputNotSubmitted(f'电脑上 Claude 输入框里出现了 {observed} 张图，比要发的多，尚未发送')
+                if observed==expected_count:
+                    if steady is None:steady=time.monotonic()
+                    elif time.monotonic()-steady>=CLAUDE_ATTACH_SETTLE:return
+                else:steady=None
+                if time.monotonic()>=deadline:break
                 time.sleep(.15)
-            # Counts only: enough to diagnose a future layout change without
-            # putting draft text or filenames in the service log.
+            # Categories, control types and rounded positions only: enough to diagnose a future layout change without
+            # putting draft text or file names in the service log.
+            removes=[]
+            try:removes=[(v['kind'],v['parent'],v['at']) for g in self._claude_attachment_cards(edit) for v in g['removes']]
+            except Exception:pass
             try:
                 node=edit;probe=[]
                 for depth in range(1,10):
                     node=node.GetParentControl()
                     if node is None:break
                     buttons=self._find(node,'ButtonControl')
-                    removes=[c for c in buttons if (c.Name or '').startswith('Remove ')]
-                    probe.append((depth,sum(c.Name=='Add' for c in buttons),len(removes),sum(not c.IsOffscreen for c in removes)))
+                    rms=[c for c in buttons if (c.Name or '').startswith('Remove ')]
+                    probe.append((depth,sum(c.Name=='Add' for c in buttons),len(rms),sum(not c.IsOffscreen for c in rms)))
                     if node.ControlTypeName=='DocumentControl':break
-                self.log(f'Claude attachment probe expected={expected_count} observed={observed} scopes(depth,add,remove,visible_remove)={probe}')
-            except Exception:pass
-            raise InputNotSubmitted(f'第 {expected_count} 张图片核验未通过（输入区识别到 {observed} 张），尚未发送；后续图片未继续粘贴，请检查桌面草稿')
+            except Exception:probe=[]
+            self.log(f'Claude attachment probe expected={expected_count} observed={last} '
+                     f'removes(kind,parent,at)={removes} scopes(depth,add,remove,visible_remove)={probe}')
+            detail=(f'read failed: {trouble}' if trouble else '')
+            if wait is not None and wait<CLAUDE_ATTACH_WAIT:  # the send's whole picture time ran out inside this paste
+                raise InputNotSubmitted('电脑上 Claude 显示图片太慢，尚未发送',detail)
+            raise InputNotSubmitted(
+                f'第 {expected_count} 张图片核验未通过（输入区识别到 {last} 张），尚未发送；后续图片未继续粘贴，请检查桌面草稿',
+                detail)
         finally:
             _clip_open()
             try:
@@ -2268,6 +2827,40 @@ class Desktop:
                         try:win32clipboard.SetClipboardData(fmt,value)
                         except Exception:pass
             finally:win32clipboard.CloseClipboard()
+
+    def _claude_take_back(self,root,item):
+        """Take back what this send put into Claude's box (11-26 P6).
+
+        The send only pastes after it has seen that the box holds no one else's words and no attachments, so every card
+        in it now and the words in it are this send's: the Remove button of each card is pressed, the words are cleared,
+        and the tray is read once more after CLAUDE_ATTACH_RECALL_WAIT, because a card can come late. What is still there
+        then is taken out too, so the phone's 恢复草稿 → 再发 starts from a clean box. Only numbers are logged, and this
+        never raises: the send's own refusal is what the phone has to see."""
+        removed=late=cleared=0
+        try:
+            _,edit=self._claude_verified_prompt(root,item['id'])
+            for card in self._claude_attachment_cards(edit):
+                try:
+                    pattern=card['removes'][0]['button'].GetInvokePattern()
+                    if pattern is not None and pattern.Invoke() is not False:removed+=1
+                except Exception:pass
+            try:
+                _,edit=self._claude_verified_prompt(root,item['id'])
+                value=edit.GetValuePattern()
+                cleared=int(value is not None and not value.IsReadOnly and value.SetValue('') is not False)
+            except Exception:pass
+            time.sleep(CLAUDE_ATTACH_RECALL_WAIT)
+            _,edit=self._claude_verified_prompt(root,item['id'])
+            cards=self._claude_attachment_cards(edit)
+            late=len(cards)
+            for card in cards:
+                try:
+                    pattern=card['removes'][0]['button'].GetInvokePattern()
+                    if pattern is not None and pattern.Invoke() is not False:removed+=1
+                except Exception:pass
+        except Exception:pass
+        try:self.log(f'Claude attachment recall removed={removed} late={late} cleared={cleared}')
+        except Exception:pass
 
     @staticmethod
     def _keyboard_owner():
@@ -2304,20 +2897,28 @@ class Desktop:
         self._claude_wait_prompt(root, item['id'])
         with self.input_lock:
             require_send_desktop()
+            placed=0  # how many of this send's pictures have been pasted: from then on the box's cards are this send's
             try:
                 doc,edit=self._fill_claude_prompt(item,root,text,replace)
                 if images:
                     if self._claude_image_count(edit):raise InputNotSubmitted('Claude 桌面已有附件，尚未发送；请先处理桌面草稿')
+                    images_until=time.monotonic()+CLAUDE_IMAGES_WAIT  # 11-26: all pictures of one send fit in the phone's 60 s
                     for index,image in enumerate(images,1):
-                        self._paste_claude_image(hwnd,root,item,edit,image['path'],index)
+                        left=images_until-time.monotonic()
+                        if left<=0:raise InputNotSubmitted('电脑上 Claude 显示图片太慢，尚未发送')
+                        placed=index  # before the paste: one that fails half-way has to be taken back too
+                        self._paste_claude_image(hwnd,root,item,edit,image['path'],index,wait=min(CLAUDE_ATTACH_WAIT,left))
                     doc,edit=self._claude_verified_prompt(root,item['id'])
                     if self._claude_image_count(edit)!=len(images):raise InputNotSubmitted('Claude 附件数量已变化，尚未发送')
                 button=self._claude_send_button(doc,edit,item['id'])
                 require_send_desktop()
                 _,edit=self._claude_verified_prompt(root,item['id'])
                 if not self._same_input(self._value(edit),text):raise InputNotSubmitted('提交前输入内容已变化，尚未发送')
-            except ChatError:raise
+            except ChatError:
+                if placed:self._claude_take_back(root,item)  # 11-26 P6: the phone's 恢复草稿 → 再发 starts clean
+                raise
             except Exception as exc:  # the window changed under UI Automation before Send was pressed
+                if placed:self._claude_take_back(root,item)
                 raise InputNotSubmitted('Claude 界面正在变化，尚未发送；手机副本已保留') from exc
             try:
                 pattern=button.GetInvokePattern()
@@ -2329,8 +2930,12 @@ class Desktop:
 
     def press_enter(self, app: str, conv_id: str) -> dict:
         """The 'press Enter once more' button: only when that app is in front."""
-        process = CODEX_PROCESS if app == "codex" else CLAUDE_PROCESS
-        if front_process() != process:
+        from agents import registry
+        try:
+            process = registry.get(app).desktop_process
+        except Exception:
+            process = ""
+        if not process or front_process() != process:
             raise ChatError("那个应用现在不在电脑最前面，没按")
         hwnd = app_window(process)
         with self.input_lock:
@@ -2338,12 +2943,9 @@ class Desktop:
         return {"ok": True, "text": "按了回车"}
 
     def open(self, app: str, conv_id: str) -> dict:
+        from agents import registry
         item = find(app, conv_id)
-        if app == "codex":
-            os.startfile(f"codex://threads/{item['id']}")
-            self._front(CODEX_PROCESS, 6.0)
-        else:
-            self._claude_open(item, [item["title"], conversation_title(item)])
+        registry.get(app).desktop_open(self, item)
         return {"ok": True, "text": f"电脑上已打开「{item['title']}」"}
 
     def new_codex(self, folder: str, text: str) -> dict:
@@ -2383,12 +2985,28 @@ class Desktop:
         # identity-checked new-session document instead of a fixed ancestor depth.
         return doc,[c for c in self._find(doc,'ButtonControl') if not c.IsOffscreen]
 
-    @staticmethod
-    def _claude_folder_ready(names,expected):
+    @classmethod
+    def _claude_folder_ready(cls,names,expected,folder='',buttons=None):
+        items=list(buttons) if buttons is not None else list(names)
+        if buttons is not None:
+            names=[]
+            for item in items:
+                try:names.append(item.Name or '')
+                except Exception:names.append('')
+        env_names=[n for n in names if isinstance(n,str) and n.startswith('Environment: ')]
+        folder_items=[(n,item) for n,item in zip(names,items) if isinstance(n,str) and n.startswith('Folder: ')]
         if expected==CLAUDE_NO_FOLDER:
-            modern=names.count('Environment: This computer')==1 and names.count('Folder: Choose folder…')==1
-        else:modern=names.count('Environment: '+expected)==1
-        return modern or ('Local' in names and names.count(expected)==1)
+            if env_names or folder_items:
+                return env_names==['Environment: This computer'] and [n for n,_ in folder_items]==['Folder: Choose folder…']
+            return 'Local' in names and names.count(expected)==1
+        if folder_items:
+            if env_names!=['Environment: This computer'] or len(folder_items)!=1:return False
+            want=_folder_path_key(folder,require_absolute=False)
+            if want is None:return False
+            return _folder_button_path(folder_items[0][1])==want
+        if env_names:
+            return env_names==['Environment: '+expected]
+        return 'Local' in names and names.count(expected)==1
 
     def _new_claude_now(self,folder,text,images,dispatched,folder_unique=False,timing=None,prepare=None):
         """A fresh Code composer; never invoke a workspace-trust or permission button.
@@ -2416,10 +3034,14 @@ class Desktop:
                 winctl.press(hwnd,'Escape');time.sleep(.15)
         def exact_folder(root,hwnd):
             if not folder:  # the folder button reads No folder; a second folder (Add another folder) needs a first one
-                try:names=[c.Name for c in bar(root)[1]]
+                try:buttons=bar(root)[1];shown=[c.Name for c in buttons]
                 except Exception:return False
-                return self._claude_folder_ready(names,CLAUDE_NO_FOLDER) and 'Add another folder' not in names
+                return self._claude_folder_ready(shown,CLAUDE_NO_FOLDER,buttons=buttons) and 'Add another folder' not in shown
             doc,buttons=bar(root)
+            if any((c.Name or '').startswith('Folder: ') for c in buttons):
+                # Claude 6.28899 (11-24): Environment: This computer + Folder: <full path>; the path on the button is
+                # the proof, checked as ready() checks it (read again: no menu to open)
+                return ready(root)
             if any(c.Name=='Environment: '+expected for c in buttons):
                 # The selected recent environment shows its full path on the
                 # new page; other recent environments are only name buttons.
@@ -2442,27 +3064,36 @@ class Desktop:
         def names(root):
             try:return [c.Name for c in bar(root)[1]]
             except Exception:return []
-        def ready(root):return self._claude_folder_ready(names(root),expected)
+        def ready(root):
+            try:buttons=bar(root)[1]
+            except Exception:return False
+            return self._claude_folder_ready([],expected,folder,buttons=buttons)
         def pick_no_folder(root,hwnd):
             # The folder button sits right after Local; its menu starts with No folder (no path), then recent folders.
             doc,buttons=bar(root);shown=[c.Name for c in buttons]
-            if self._claude_folder_ready(shown,CLAUDE_NO_FOLDER):return
+            if self._claude_folder_ready(shown,CLAUDE_NO_FOLDER,buttons=buttons):return
+            def fail(message):
+                kept=[n for n in shown if isinstance(n,str) and n.startswith(('Environment: ','Folder: ','Model: ','Permissions: '))]
+                log=getattr(self,'log',None)
+                if callable(log):
+                    log('Claude 新建无文件夹失败，当前按钮：'+(' | '.join(kept) if kept else '（无匹配）'))
+                raise InputNotSubmitted(message)
             modern=[c for c in buttons if (c.Name or '').startswith('Environment: ')]
             if modern:
-                if len(modern)!=1:raise InputNotSubmitted('Claude 环境选择器不唯一，首条消息未发送')
+                if len(modern)!=1:fail('Claude 环境选择器不唯一，首条消息未发送')
                 trigger=modern[0];menu=doc.MenuControl(Name=trigger.Name,searchDepth=85)
                 if not menu.Exists(.1) or menu.IsOffscreen:
                     pattern=trigger.GetExpandCollapsePattern()
                     if pattern is not None:pattern.Expand()
                     else:trigger.GetInvokePattern().Invoke()
-                if not menu.Exists(1,.1):raise InputNotSubmitted('Claude 环境菜单没有打开，首条消息未发送')
+                if not menu.Exists(1,.1):fail('Claude 环境菜单没有打开，首条消息未发送')
                 # Default must be under Local, never a similarly named cloud environment.
                 groups=[c for c in self._find(menu,'GroupControl','Local') if not c.IsOffscreen]
                 rows=[]
                 for group in groups:
                     rows.extend(c for c in self._find(group,'MenuItemControl')+self._find(group,'RadioButtonControl') if c.Name=='Default' and not c.IsOffscreen and c.IsEnabled)
                 if len(rows)!=1:
-                    close_menu(menu,hwnd);raise InputNotSubmitted('Claude 没有唯一的本机 Default 环境，首条消息未发送')
+                    close_menu(menu,hwnd);fail('Claude 没有唯一的本机 Default 环境，首条消息未发送')
                 selected=rows[0].GetSelectionItemPattern()
                 if selected is not None:selected.Select()
                 else:rows[0].GetInvokePattern().Invoke()
@@ -2470,12 +3101,12 @@ class Desktop:
                 return
             at=shown.index('Local')+1 if 'Local' in shown else len(shown)
             pattern=buttons[at].GetExpandCollapsePattern() if at<len(buttons) else None
-            if pattern is None:raise InputNotSubmitted('没找到 Claude 新建页的文件夹按钮，首条消息未发送')
+            if pattern is None:fail('没找到 Claude 新建页的文件夹按钮，首条消息未发送')
             name=buttons[at].Name;pattern.Expand();menu=doc.MenuControl(Name=name,searchDepth=70)
-            if not menu.Exists(1,.1):raise InputNotSubmitted('Claude 的文件夹菜单没有打开，首条消息未发送')
+            if not menu.Exists(1,.1):fail('Claude 的文件夹菜单没有打开，首条消息未发送')
             rows=[c for c,_ in self.auto.WalkControl(menu,maxDepth=6) if c.ControlTypeName=='RadioButtonControl' and c.Name==CLAUDE_NO_FOLDER and not c.HelpText]
             if len(rows)!=1:
-                close_menu(menu,hwnd);raise InputNotSubmitted('Claude 的文件夹菜单里没有 No folder，首条消息未发送')
+                close_menu(menu,hwnd);fail('Claude 的文件夹菜单里没有 No folder，首条消息未发送')
             rows[0].GetSelectionItemPattern().Select();time.sleep(.3)  # picking closes the menu
             close_menu(menu,hwnd)
         hwnd,root=self._claude_root()
@@ -2550,7 +3181,9 @@ class Desktop:
         if card:  # Stop stays in the dock, below the card
             dock = self._claude_dock(root)
             running = dock is not None and bool(self._find(dock, "ButtonControl", "Stop"))
-        for ctrl, depth in auto.WalkControl(box, maxDepth=30):
+        rows = list(auto.WalkControl(box, maxDepth=30))
+        composer = set() if card else claude_prompt_block_indices(rows)
+        for idx, (ctrl, depth) in enumerate(rows):
             ctype = ctrl.ControlTypeName
             del kinds[max(depth - 1, 0):]
             kinds.append(ctype)
@@ -2559,10 +3192,12 @@ class Desktop:
             name = (ctrl.Name or "").strip()
             if ctype == "ButtonControl" and name == "Stop":
                 running = True
+            if idx in composer:
+                continue
             if ctype == "EditControl":
                 if name == "Prompt":
                     continue
-            elif not name or name in CLAUDE_FIXED_BUTTONS or name.startswith(CLAUDE_FIXED_PREFIXES):
+            elif not name or name in CLAUDE_FIXED_BUTTONS or name.startswith(CLAUDE_FIXED_PREFIXES) or claude_session_control(name):
                 continue
             try:
                 if ctrl.IsOffscreen and not card:  # a card scrolled out of view still asks
@@ -2590,6 +3225,9 @@ class Desktop:
         return {"on_screen": True, "shown": shown, "options": options, "running": running}
 
     def claude_press(self, conv_id: str, option: dict, text: str = "", enter: bool = False) -> dict:
+        target_name = str((option or {}).get("name", "")).strip() if isinstance(option, dict) else ""
+        if claude_session_control(target_name):
+            raise ChatError("这是 Claude 停止会话的按钮，不是提问，没有按")
         item = find("claude", conv_id)
         titles = [item["title"], conversation_title(item)]
         hwnd, root = self._claude_root()
@@ -2640,17 +3278,10 @@ class Desktop:
 
 
 def conversation_title(item: dict) -> str:
-    """The newest title written in a Claude transcript (renames land there before the index)."""
-    if item["app"] != "claude":
+    """The newest title written in a transcript when an assistant records renames there before the index."""
+    from agents import registry
+    try:
+        agent = registry.get(item.get("app", ""))
+    except Exception:
         return ""
-    path = conv_path(item)
-    if path is None:
-        return ""
-    lines, _ = read_tail(path, 256 << 10)
-    for raw in reversed(lines):
-        if b"custom-title" in raw[:80]:
-            try:
-                return json.loads(raw).get("customTitle") or ""
-            except ValueError:
-                continue
-    return ""
+    return agent.conversation_title(item)

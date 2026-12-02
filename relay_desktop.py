@@ -47,7 +47,7 @@ def current_binding(binding):
 
 
 def api(origin,path,data,key):
-    request=Request(origin+path,data=json.dumps(data).encode(),headers={
+    request=Request(origin+path,data=None if data is None else json.dumps(data).encode(),headers={
         'Content-Type':'application/json','Origin':origin,'Authorization':'Bearer '+key})
     try:
         with build_opener(ProxyHandler({}),NoRedirect()).open(request,timeout=20) as response:
@@ -70,11 +70,20 @@ def api(origin,path,data,key):
         raise ApiError('连不上服务器，正在重试','network_error') from None
 
 
+STARTUP_LINK='遥应.lnk'
+PREVIOUS_STARTUP_LINK='Agent Remote 027.lnk'
+SCRIPT_LINKS=('Teleply.lnk','Teleply Relay.lnk','Agent Remote.lnk','Agent Remote Relay.lnk')
+
+
+def startup_enabled(folder):
+    return any((folder/name).is_file() for name in (STARTUP_LINK,PREVIOUS_STARTUP_LINK))
+
+
 def startup(enabled, *, shell=None):
     import win32com.client
     shell=shell or win32com.client.Dispatch('WScript.Shell')
     folder=Path(shell.SpecialFolders('Startup'))
-    target=folder/'Agent Remote 027.lnk'
+    target=folder/STARTUP_LINK
     if enabled:
         shortcut=shell.CreateShortcut(str(target))
         args=command('--tray')
@@ -84,7 +93,7 @@ def startup(enabled, *, shell=None):
         shortcut.WindowStyle=7
         shortcut.Save()
         # Only retire our known, same-user legacy launchers, never arbitrary links.
-        for name in ('Agent Remote.lnk','Agent Remote Relay.lnk'):
+        for name in SCRIPT_LINKS:
             old=folder/name
             if old.exists():
                 prior=shell.CreateShortcut(str(old))
@@ -92,7 +101,9 @@ def startup(enabled, *, shell=None):
                     backup=DATA/'migration-backup'/name;backup.parent.mkdir(parents=True,exist_ok=True)
                     if not backup.exists():shutil.copy2(old,backup)
                     old.unlink()
-    elif target.exists(): target.unlink()
+    else:
+        target.unlink(missing_ok=True)
+    (folder/PREVIOUS_STARTUP_LINK).unlink(missing_ok=True)
 
 
 def preferences():
@@ -105,9 +116,17 @@ def save_preferences(value):
     temp=DATA/'desktop-preferences.json.tmp';temp.write_text(json.dumps(value),encoding='utf-8');temp.replace(DATA/'desktop-preferences.json')
 
 
+_preferences_lock = threading.Lock()
+
+def update_preferences(**changes):
+    with _preferences_lock:
+        value = preferences()
+        value.update(changes)
+        save_preferences(value)
+
 def set_startup(enabled):
     startup(enabled)
-    value=preferences();value['startup']=enabled;save_preferences(value)
+    update_preferences(startup=enabled)
 
 
 def select_legacy(path):
@@ -128,7 +147,7 @@ def detect_legacy():
     import win32com.client
     shell=win32com.client.Dispatch('WScript.Shell')
     folder=Path(shell.SpecialFolders('Startup'))
-    for name in ('Agent Remote.lnk','Agent Remote Relay.lnk'):
+    for name in SCRIPT_LINKS:
         link=folder/name
         if link.exists():
             shortcut=shell.CreateShortcut(str(link))
@@ -305,13 +324,18 @@ def main():
     parser.add_argument('--webview-smoke',action='store_true')
     parser.add_argument('--rebind',action='store_true')
     parser.add_argument('--status-smoke',action='store_true')
-    parser.add_argument('--remove-claude-hook',action='store_true')  # the uninstaller: Claude's settings as before (claude_hooks.py)
+    parser.add_argument('--remove-agent-hooks',action='store_true')  # the uninstaller: every assistant's own cleanup (agents/*.py)
+    parser.add_argument('--remove-claude-hook',action='store_true')  # old installers' uninstall step: same cleanup, per assistant
+    parser.add_argument('--remove-codex-hook',action='store_true')   # old installers' uninstall step: same cleanup, per assistant
     args=parser.parse_args()
-    if args.remove_claude_hook:
-        import claude_hooks
-        try:claude_hooks.remove(lambda text:None)
-        except Exception:return 1
-        return 0
+    if args.remove_agent_hooks or args.remove_claude_hook or args.remove_codex_hook:
+        from agents import registry
+        ok=True
+        for agent in registry.load():
+            try:
+                if not agent.uninstall(lambda text:None):ok=False
+            except Exception:ok=False
+        return 0 if ok else 1
     if args.status_smoke:
         from relay_controller import smoke
         return smoke()
@@ -334,13 +358,27 @@ def main():
         try:
             import aiohttp,webview,win32crypt,win32security,comtypes,remote
             assert remote.chats is not None
+            from agents import registry as agent_registry
+            loaded = agent_registry.load()
+            loaded_ids = {agent.id for agent in loaded}
+            listed_ids = {name.rsplit('.', 1)[-1] for name in agent_registry.AGENT_MODULES}
+            assert len(loaded) == len(agent_registry.AGENT_MODULES)
+            assert loaded_ids == listed_ids
+            assert {'codex', 'claude', 'deepseek'} <= loaded_ids
+            assert 'testing' not in loaded_ids
             assert (ASSETS/'remote.html').is_file()
             from message_files import references
             assert references('[file](<D:/candidate/file (1).md>)')==['D:/candidate/file (1).md']
             for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js'):
                 assert (ASSETS/'static'/asset).is_file()
-            import relay_controller,relay_updates,relay_instance
-            assert (ASSETS/'desktop_status.html').is_file()
+            import relay_controller,relay_updates,relay_instance,relay_shell
+            dll=ASSETS/('AgentRemote.Chrome.dll' if getattr(sys,'frozen',False) else 'build/AgentRemote.Chrome.dll')
+            import clr
+            clr.AddReference(str(dll))
+            from AgentRemoteChrome import FramelessHost
+            assert FramelessHost and relay_shell.TOPBAR_WIN_ACTIONS.isdisjoint(relay_controller.ACTIONS)
+            for asset in ('status.html','tokens.css','topbar.html','qr-download.svg','status.js','clips/approve-demo.webm','clips/codex-hooks.webm'):
+                assert (ASSETS/'desktop_ui'/asset).is_file()
             assert relay_updates.metadata()['build']>=1
             return 0
         except Exception:return 1
@@ -355,14 +393,14 @@ def main():
     from relay_instance import Instance
     instance=Instance()
     if not instance.primary:
-        if instance.legacy:ctypes.windll.user32.MessageBoxW(None,'旧版 Agent Remote 仍在运行。请从旧版托盘退出后再打开新版。','Agent Remote',0x40)
+        if instance.legacy:ctypes.windll.user32.MessageBoxW(None,'旧版遥应还在运行。从托盘退出旧版，再打开新版。','遥应',0x40)
         instance.close();return 0
     try:
         from relay_controller import DesktopController
         DesktopController(instance,start_hidden=args.tray,rebind=args.rebind).run()
     except Exception as exc:
         message=str(exc) if isinstance(exc,ValueError) else '启动未完成，请检查运行环境。'
-        ctypes.windll.user32.MessageBoxW(None,message,'Agent Remote',0x10)
+        ctypes.windll.user32.MessageBoxW(None,message,'遥应',0x10)
         return 1
     finally:instance.close()
     return 0
