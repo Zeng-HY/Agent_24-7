@@ -11,9 +11,15 @@ from chat_history import History
 
 
 def field(number, value):
-    tag = number * 8 + 2
-    prefix = bytes([tag]) if tag < 128 else bytes([tag % 128 + 128, tag // 128])
-    return prefix + bytes([len(value)]) + value
+    def varint(n):
+        encoded = bytearray()
+        while n >= 128:
+            encoded.append((n & 127) | 128)
+            n >>= 7
+        encoded.append(n)
+        return encoded
+
+    return bytes(varint(number * 8 + 2) + varint(len(value)) + value)
 
 
 def page(app, tid, offset=0, limit=1):
@@ -62,6 +68,17 @@ def test_workflow_children(tmp_path, monkeypatch):
     readonly(agent, "b")
 
 
+def test_workflow_parent_whitespace_and_long_titles():
+    row = dict(conversation_id="root", parent_conversation_id="  ")
+    assert not antigravity._is_child(antigravity._item_of(row))
+    text = b"first\n" + b"x" * 140
+    for summary in (field(1, text), field(17, field(8, field(2, text)))):
+        kid = antigravity._item_of(dict(row, conversation_id="kid", parent_conversation_id=" root ",
+                                        raw_summary=summary))
+        assert kid["_parent_id"] == "root"
+        assert kid["title"] == "first " + "x" * 113 + "…"
+
+
 def test_codex_children(tmp_path, monkeypatch):
     db = tmp_path / "state_1.sqlite"
     monkeypatch.setattr(chats, "CODEX_HOME", tmp_path)
@@ -81,12 +98,25 @@ def test_codex_children(tmp_path, monkeypatch):
             source = json.dumps({"subagent": {"thread_spawn": {"parent_thread_id": parent}}}) if parent else tid
             con.execute("insert into threads values(?,0,?,?,?,?,?,?,?,?,?)",
                         (tid, kind, source, side, "/role", "worker", tid, "", str(rollout), updated))
+        prefix = "\\\\?\\"
+        con.execute("update threads set cwd=?, rollout_path=?, agent_path='', agent_nickname='', title=? where id='b'",
+                    (prefix + str(tmp_path), prefix + str(rollout), "first\n" + "x" * 140))
         con.execute("update threads set archived=1 where id='archived'")
         con.commit()
     agent = registry.get("codex")
+    with_cache = codex._rollout_state.cache_info()
     tops = agent.catalog_entries(20)
+    # The plain and extended spellings of the same rollout share one status read.
+    assert codex._rollout_state.cache_info().misses - with_cache.misses == 1
     assert [r["id"] for r in tops] == ["main", "side"]
     assert tops[0]["updated"] == 4000
+    first = tops[0]["children"][0]
+    assert (first["cwd"], first["folder"]) == (str(tmp_path), tmp_path.name)
+    assert first["title"] == "first " + "x" * 113 + "…"
+    assert first["status"] == "idle"
+    now = agent.capabilities_now(None, "b")
+    assert now["capabilities"]["kill_command"] is False
+    assert now["notes"]["kill_command"] == now["notes"]["stop"]
     hits = codex._rollout_state.cache_info().hits
     result = page(agent.id, "main", 1)
     assert result["total"] == 2
@@ -124,6 +154,15 @@ def test_claude_children(tmp_path, monkeypatch):
     assert History().conversation(agent.id, tid)["messages"][0]["text"] == "test prompt"
     (directory / "agent-a.meta.json").write_text(json.dumps(dict(description="updated role")))
     assert {k["title"] for k in agent.catalog_entries(2)[0]["children"]} == {"updated role", "test prompt"}
+
+
+def test_claude_cache_retains_more_than_64_sessions(tmp_path):
+    for index in range(65):
+        claude._child_files(tmp_path / str(index), 0, ())
+    hits = claude._child_files.cache_info().hits
+    for index in range(65):
+        claude._child_files(tmp_path / str(index), 0, ())
+    assert claude._child_files.cache_info().hits - hits == 65
 
 
 def test_search_stays_in_app(monkeypatch):

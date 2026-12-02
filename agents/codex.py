@@ -110,7 +110,7 @@ def _child_status(row):
     try:
         if not row.get("rollout_path"):
             return "unknown"
-        path = Path(row["rollout_path"])
+        path = Path(chats._strip_unc(row["rollout_path"]))
         stat = path.stat()
         state = _rollout_state(path, stat.st_size, stat.st_mtime_ns)
         return chats._status(state, stat.st_mtime)
@@ -184,7 +184,10 @@ class CodexAgent(Agent):
 
     def capabilities_now(self, server, conv_id: str) -> dict | None:
         if conv_id and conv_id in _subagents():
-            return readonly_child()
+            result = readonly_child()
+            result["capabilities"]["kill_command"] = False
+            result["notes"]["kill_command"] = result["notes"]["stop"]
+            return result
         import codex_apptools
         import codex_hooks
 
@@ -466,9 +469,10 @@ class CodexAgent(Agent):
                 continue
             path = (row.get("agent_path") or "").rstrip("/").rsplit("/", 1)[-1]
             title = " · ".join(v for v in (path, row.get("agent_nickname")) if v)
-            cwd = row.get("cwd") or ""
-            kid = dict(app=self.id, id=tid, title=title or row.get("title") or row.get("name")
-                       or row.get("agent_role") or "子智能体", cwd=cwd, folder=Path(cwd).name,
+            title = title or row.get("title") or row.get("name") or row.get("agent_role") or "子智能体"
+            cwd = chats._strip_unc(row.get("cwd") or "")
+            kid = dict(app=self.id, id=tid, title=chats.one_line(title, 120),
+                       cwd=cwd, folder=Path(cwd).name,
                        updated=row.get("updated_at_ms") or (row.get("updated_at") or 0) * 1000,
                        kind="subagent", parent=root, readable=True, status=_child_status(row))
             grouped.setdefault(root, []).append(kid)

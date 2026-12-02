@@ -393,18 +393,19 @@ def _item_of(row) -> dict:
     workflow = _proto_fields(_proto_fields(meta.get(12)).get(1))
     direct = _proto_text(meta, 5)
     agent_name = str(_row_value(row, "agent_name") or "").strip()
-    candidates = (_row_value(row, "parent_conversation_id"), direct,
+    parent_id = str(_row_value(row, "parent_conversation_id") or "").strip()
+    candidates = (parent_id, direct,
                   _proto_text(workflow, 1), _proto_text(meta, 6))
     parent = next((v for v in candidates if v and v != conv_id), "")
-    child_hint = agent_name or direct or _row_value(row, "parent_conversation_id")
+    child_hint = agent_name or direct or parent_id
     try:
         depth = int(_row_value(row, "nesting_depth") or 0)
     except (TypeError, ValueError):
         depth = 0
     if parent or child_hint or depth > 0:
-        title = (_proto_text(_proto_fields(meta.get(8)), 2) or
+        title = (_one_line(_proto_text(_proto_fields(meta.get(8)), 2), 120) or
                  _one_line(_user_request_text(_row_value(row, "title")), 120) or
-                 _proto_text(summary, 1) or preview[:40] or agent_name or "子智能体")
+                 _one_line(_proto_text(summary, 1), 120) or preview[:40] or agent_name or "子智能体")
     else:
         title = _title_of(row)
     return {

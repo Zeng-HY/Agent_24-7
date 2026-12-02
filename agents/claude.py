@@ -86,7 +86,7 @@ def _child_details(path, log_stamp, meta_stamp):
     return path, log_stamp[1], title or "子智能体", state
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=1024)
 def _child_files(directory, directory_mtime, signature):
     stamps = {name: (size, mtime) for name, size, mtime in signature}
     files = []
