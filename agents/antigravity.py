@@ -32,7 +32,7 @@ from urllib.parse import unquote
 
 import app_paths
 import pc_clock
-from .base import Agent, AgentError, NotFound, make_manifest
+from .base import Agent, AgentError, NotFound, make_manifest, attach_children, child_row, paginate_children, readonly_child, root_parent
 
 # The island asks only for these four kinds of work; the tools that are not one of them say nothing.
 STEP_NAMES = {
@@ -332,6 +332,54 @@ def _title_of(row) -> str:
     return preview or TITLE_FALLBACK
 
 
+def _proto_fields(data):
+    """Collect length-delimited fields, skipping the other common wire types."""
+    if not isinstance(data, bytes):
+        return {}
+    pos = 0
+
+    def varint():
+        nonlocal pos
+        value = 0
+        for shift in range(0, 70, 7):
+            byte = data[pos]
+            pos += 1
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value
+        raise ValueError
+
+    fields = {}
+    try:
+        while pos < len(data):
+            tag = varint()
+            number, wire = divmod(tag, 8)
+            if not number:
+                return {}
+            if wire == 0:
+                varint()
+            elif wire == 2:
+                size = varint()
+                if size > len(data) - pos:
+                    return {}
+                fields[number] = data[pos:pos + size]
+                pos += size
+            elif wire in (1, 5):
+                pos += 8 if wire == 1 else 4
+            else:
+                return {}
+    except (IndexError, ValueError):
+        return {}
+    return fields if pos == len(data) else {}
+
+
+def _proto_text(fields, key):
+    try:
+        return fields.get(key, b"").decode().strip()
+    except UnicodeError:
+        return ""
+
+
 def _item_of(row) -> dict:
     conv_id = str(_row_value(row, "conversation_id") or "").strip()
     preview = _one_line(_user_request_text(_row_value(row, "preview")), PREVIEW_LIMIT)
@@ -340,7 +388,25 @@ def _item_of(row) -> dict:
     modified = _millis(_row_value(row, "last_modified_time"))
     started = _seconds(_row_value(row, "last_user_input_time"))
     ended = modified // 1000 if status != "running" else 0
-    title = _title_of(row)
+    summary = _proto_fields(_row_value(row, "raw_summary"))
+    meta = _proto_fields(summary.get(17))
+    workflow = _proto_fields(_proto_fields(meta.get(12)).get(1))
+    direct = _proto_text(meta, 5)
+    agent_name = str(_row_value(row, "agent_name") or "").strip()
+    candidates = (_row_value(row, "parent_conversation_id"), direct,
+                  _proto_text(workflow, 1), _proto_text(meta, 6))
+    parent = next((v for v in candidates if v and v != conv_id), "")
+    child_hint = agent_name or direct or _row_value(row, "parent_conversation_id")
+    try:
+        depth = int(_row_value(row, "nesting_depth") or 0)
+    except (TypeError, ValueError):
+        depth = 0
+    if parent or child_hint or depth > 0:
+        title = (_proto_text(_proto_fields(meta.get(8)), 2) or
+                 _one_line(_user_request_text(_row_value(row, "title")), 120) or
+                 _proto_text(summary, 1) or preview[:40] or agent_name or "子智能体")
+    else:
+        title = _title_of(row)
     return {
         "app": "antigravity",
         "id": conv_id,
@@ -356,8 +422,10 @@ def _item_of(row) -> dict:
         "turn_ended": ended,
         "step": "",
         # Private: which rows the list leaves out (children, losing battles).
-        "_nesting_depth": _row_value(row, "nesting_depth"),
-        "_parent_id": _row_value(row, "parent_conversation_id"),
+        "_nesting_depth": depth,
+        "_root_id": _proto_text(meta, 6),
+        "_parent_id": parent,
+        "_child_hint": child_hint,
         "_battle_id": _row_value(row, "battle_id"),
         "_winning_id": _row_value(row, "winning_conversation_id"),
     }
@@ -412,11 +480,7 @@ def _all_rows(fresh: bool = False) -> list[dict]:
 
 
 def _is_child(row: dict) -> bool:
-    try:
-        depth = int(row.get("_nesting_depth") or 0)
-    except (TypeError, ValueError):
-        depth = 0
-    return depth > 0 or bool(str(row.get("_parent_id") or "").strip())
+    return row["_nesting_depth"] > 0 or bool(row["_child_hint"] or row["_parent_id"])
 
 
 def _top_level(rows: list[dict]) -> list[dict]:
@@ -430,6 +494,22 @@ def _top_level(rows: list[dict]) -> list[dict]:
             continue
         found.append(row)
     return found
+
+
+def _grouped_rows():
+    rows = _all_rows()
+    roots = {row["id"]: row for row in _top_level(rows)}
+    parents = {row["id"]: row["_parent_id"] for row in rows if _is_child(row)}
+    grouped = {}
+    for row in rows:
+        if row["id"] in parents:
+            root = root_parent(row["id"], roots, parents)
+            if not root and row["_root_id"] in roots:
+                root = row["_root_id"]
+            if root:
+                kid = child_row(_listed(row) | dict(kind="subagent", parent=root, readable=True))
+                grouped.setdefault(root, []).append(kid)
+    return [attach_children(row, grouped.get(tid, [])) for tid, row in roots.items()]
 
 
 def _trim(row: dict) -> dict:
@@ -1371,12 +1451,16 @@ class AntigravityAgent(Agent):
         Sending only needs Antigravity open (a running turn takes the message on its next invocation). Stopping needs an open
         app and a turn that is running or waiting. The hub check is kept two seconds by _hub().
         """
-        if _hub() is None:
-            return {"capabilities": {"send_modes": [], "approve": False, "stop": False},
-                    "notes": {"send": NOT_OPEN, "approve": NOT_OPEN, "stop": NOT_OPEN}}
         try:
             item = self._find(conv_id)
         except NotFound:
+            item = None
+        if item and _is_child(item):
+            return readonly_child()
+        if _hub() is None:
+            return {"capabilities": {"send_modes": [], "approve": False, "stop": False},
+                    "notes": {"send": NOT_OPEN, "approve": NOT_OPEN, "stop": NOT_OPEN}}
+        if not item:
             return None
         if item.get("status") not in ("running", "waiting"):
             return {"capabilities": {"stop": False}, "notes": {"stop": NOT_RUNNING}}
@@ -1420,7 +1504,7 @@ class AntigravityAgent(Agent):
     # -- list
     def catalog(self, *, limit: int = 40, cursor: str = "", query: str = "",
                 sort: str = "updated", status: str = "all") -> dict:
-        rows = _top_level(_all_rows())
+        rows = _grouped_rows()
         needle = query.strip().casefold()[:200]
         if needle:
             rows = [row for row in rows
@@ -1444,13 +1528,19 @@ class AntigravityAgent(Agent):
 
     def catalog_entries(self, limit: int) -> list[dict]:
         """Every recent row the shared list and project tree read (they ask for a very large limit)."""
-        rows = _top_level(_all_rows())
+        rows = _grouped_rows()
         rows.sort(key=lambda row: (-int(row.get("updated") or 0), row.get("id") or ""))
         try:
             size = max(1, int(limit or 40))
         except (TypeError, ValueError):
             size = 40
         return [_listed(row) for row in rows[:size]]
+
+    def children(self, tid, offset=0, limit=50):
+        for row in _grouped_rows():
+            if row["id"] == tid:
+                return paginate_children(row.get("children", []), offset, limit)
+        raise NotFound("找不到这个对话，请刷新列表")
 
     def find(self, conv_id: str) -> dict:
         return self._find(conv_id)

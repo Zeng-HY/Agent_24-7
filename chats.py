@@ -1359,7 +1359,7 @@ def _queue_resync(queue: list[dict], text: str) -> None:
 
 
 def parse_claude(lines: list[bytes], context: dict | None = None,
-                 parsed: dict | None = None) -> tuple[list[dict], dict]:
+                 parsed: dict | None = None, *, include_sidechain: bool = False) -> tuple[list[dict], dict]:
     """context: kept by a caller that reads a record a line at a time (chat_history.Transcript), for what one line needs
     to know of earlier ones. With a context, the state returned is only what this line set (empty values too).
     parsed: filled with the last record parsed here, so a caller need not read the same line again (11-16)."""
@@ -1378,6 +1378,10 @@ def parse_claude(lines: list[bytes], context: dict | None = None,
             rec = json.loads(raw)
         except ValueError:
             continue
+        if not isinstance(rec, dict):
+            continue
+        if include_sidechain:
+            rec.pop("isSidechain", None)
         if parsed is not None:
             parsed.clear(); parsed.update(rec)
         uuid = rec.get("uuid")
@@ -1780,7 +1784,7 @@ def conversation_for(agent, conv_id: str, n: int = 60) -> dict:
     nbytes, msgs, state = 1 << 20, [], {}
     while True:
         lines, at_start = read_tail(path, nbytes)
-        msgs, state = _parse(item["app"], lines)
+        msgs, state = agent.parse_for_item(item, lines) if item.get("kind") == "subagent" else _parse(item["app"], lines)
         talk = sum(1 for m in msgs if m["role"] in ("user", "assistant"))
         if talk >= n // 2 or at_start or nbytes >= (32 << 20):
             break

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import chats
 
-from .base import Agent, NotFound, Unsupported, make_manifest
+from .base import Agent, NotFound, Unsupported, make_manifest, paginate_children
 
 DEEPSEEK_STEPS = {
     "pwsh": "run",
@@ -144,16 +144,7 @@ class DeepSeekAgent(Agent):
             kids = next((v.get("children", []) for v in rows if v.get("id") == tid), None)
         if kids is None:
             raise chats.ChatError("找不到这个对话，请刷新列表", 404)
-        offset = max(0, int(offset)); limit = max(1, min(100, int(limit)))
-        return {"items": [self._child(c) for c in kids[offset:offset + limit]],
-                "total": len(kids), "offset": offset}
-
-    @staticmethod
-    def _child(c: dict) -> dict:
-        out = {k: c.get(k) for k in ("app", "id", "title", "folder", "cwd", "updated", "status", "kind", "parent")}
-        if c.get("parent_title"):
-            out["parent_title"] = c["parent_title"]
-        return out
+        return paginate_children(kids, offset, limit)
 
     def ungrouped_bucket(self, stray: list[dict]) -> dict:
         running = sum(1 for c in stray if c.get("status") == "running")

@@ -436,8 +436,8 @@ class History:
         return registry.get(stray[0]['app']).ungrouped_bucket(stray)
     @staticmethod
     def child_row(c):
-        return {k:c.get(k) for k in ('app','id','title','folder','cwd','updated','status','kind','parent')}|(
-            {'parent_title':c['parent_title']} if c.get('parent_title') else {})
+        from agents.base import child_row
+        return child_row(c)
     def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None):
         """One page of conversations. `apps` (when given) is the assistants this client can read: they are left
         out before the page and its total are counted, so an old phone's page is not shortened by ones it cannot see."""
@@ -450,10 +450,8 @@ class History:
         items=[v for v in found if app=='all' or v['app']==app]
         if query:
             # a search looks through children and the Ungrouped bucket too; a hit is a row of its own
-            if app=='all' or any(v.get('children') for v in found):
-                for v in found:
-                    items+=[c|{'parent_title':v['title']} for c in v.get('children',[])]
-                items+=stray
+            items += [c | {'parent_title': v['title']} for v in items for c in v.get('children', [])]
+            items += [v for v in stray if app == 'all' or v['app'] == app]
             from agents import registry
             preview_apps={a.id for a in registry.load() if getattr(a,'search_in_preview',False)}
             items=[v for v in items if query in (v['title']+' '+(v.get('folder') or '')+' '+v['id']
@@ -496,7 +494,7 @@ class History:
         try:
             return registry.get(app).children(tid,offset,limit)
         except (UnknownAgent,Unsupported):
-            raise HistoryError('只有 DeepSeek 对话有子对话',400) from None
+            raise HistoryError('这个助手没有子对话',400) from None
         except AgentError as exc:
             raise HistoryError(str(exc),getattr(exc,'status',400)) from None
         except chats.ChatError as exc:

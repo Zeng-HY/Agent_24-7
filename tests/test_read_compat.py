@@ -91,10 +91,10 @@ class CompatTests(unittest.TestCase):
         self.assertEqual(sent[0][0], 400)
         self.assertEqual(json.loads(sent[0][1])["error"], "不认识的应用 other")
 
-    def test_children_on_codex_keeps_the_old_400(self):
+    def test_unsupported_children_keep_the_old_400(self):
         with self.assertRaises(HistoryError) as caught:
-            History().children("codex", "c")
-        self.assertEqual((caught.exception.status, str(caught.exception)), (400, "只有 DeepSeek 对话有子对话"))
+            History().children("other", "c")
+        self.assertEqual((caught.exception.status, str(caught.exception)), (400, "这个助手没有子对话"))
 
 
 if __name__ == "__main__":

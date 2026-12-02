@@ -102,6 +102,51 @@ def make_manifest(
     }
 
 
+def child_row(item: dict) -> dict:
+    keys = ("app", "id", "title", "folder", "cwd", "updated", "status", "kind", "parent")
+    row = {key: item.get(key) for key in keys}
+    if item.get("parent_title"):
+        row["parent_title"] = item["parent_title"]
+    if "readable" in item:
+        row["readable"] = bool(item["readable"])
+    return row
+
+
+def paginate_children(kids, offset, limit):
+    offset = max(0, int(offset))
+    limit = max(1, min(100, int(limit)))
+    return {"items": [child_row(k) for k in kids[offset:offset + limit]],
+            "total": len(kids), "offset": offset}
+
+
+def attach_children(parent, kids):
+    if kids:
+        kids.sort(key=lambda row: (-row["updated"], row["id"]))
+        parent["children"] = kids
+        parent["updated"] = max(parent["updated"], kids[0]["updated"])
+    return parent
+
+
+def root_parent(tid, roots, parents):
+    seen = {tid}
+    for _ in range(12):
+        tid = parents.get(tid)
+        if not tid or tid in seen:
+            break
+        if tid in roots:
+            return tid
+        seen.add(tid)
+    return None
+
+
+def readonly_child():
+    caps = dict(send_modes=[], settings=[], approve=False, stop=False, answer=False,
+                queue=False, steer=False, open=False, archive=False, restore=False, delete=False,
+                attachments=False, slash_commands=False)
+    return {"capabilities": caps, "notes": {key: "这是子智能体记录，请回到主对话操作"
+                                          for key in (*caps, "send")}}
+
+
 class Agent:
     """The questions one assistant answers. Unimplemented ones raise Unsupported."""
 

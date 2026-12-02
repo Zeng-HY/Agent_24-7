@@ -6,11 +6,14 @@ from pathlib import Path
 from datetime import datetime
 import difflib
 import json
+import sqlite3
+from contextlib import closing
+from functools import lru_cache
 import re
 
 import chats
 
-from .base import Agent, NotFound, make_manifest
+from .base import Agent, NotFound, make_manifest, attach_children, paginate_children, readonly_child, root_parent
 
 CODEX_STEPS = {
     "exec": "run",
@@ -64,6 +67,55 @@ def output_text(value) -> str:
                 if isinstance(inner.get(key), str):
                     return inner[key]
     return value
+
+
+@lru_cache(maxsize=1)
+def _subagent_rows(db, stamp):
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2)) as con:
+        con.row_factory = sqlite3.Row
+        columns = {r[1] for r in con.execute("pragma table_info(threads)")}
+        if not {"thread_source", "source"} <= columns:
+            return {}
+        fields = ("id", "source", "agent_path", "agent_nickname", "title", "name", "agent_role",
+                  "rollout_path", "cwd", "updated_at_ms", "updated_at")
+        selected = ", ".join(k for k in fields if k in columns)
+        sql = f"select {selected} from threads where archived=0 and thread_source='subagent' and source!='exec'"
+        return {row["id"]: dict(row) for row in con.execute(sql)}
+
+
+def _subagents():
+    db = chats.codex_db()
+    if db is None:
+        return {}
+    try:
+        stamp = []
+        for file in (db, Path(str(db) + "-wal")):
+            try:
+                stat = file.stat()
+                stamp.append((stat.st_size, stat.st_mtime_ns))
+            except FileNotFoundError:
+                stamp.append(None)
+        return _subagent_rows(db, tuple(stamp))
+    except (OSError, sqlite3.Error):
+        return {}
+
+
+@lru_cache(maxsize=4096)
+def _rollout_state(path, size, modified):
+    lines, _ = chats.read_tail(path, 256 << 10)
+    return chats.parse_codex(lines)[1]
+
+
+def _child_status(row):
+    try:
+        if not row.get("rollout_path"):
+            return "unknown"
+        path = Path(row["rollout_path"])
+        stat = path.stat()
+        state = _rollout_state(path, stat.st_size, stat.st_mtime_ns)
+        return chats._status(state, stat.st_mtime)
+    except OSError:
+        return "unknown"
 
 
 class CodexAgent(Agent):
@@ -131,6 +183,8 @@ class CodexAgent(Agent):
         )
 
     def capabilities_now(self, server, conv_id: str) -> dict | None:
+        if conv_id and conv_id in _subagents():
+            return readonly_child()
         import codex_apptools
         import codex_hooks
 
@@ -394,7 +448,38 @@ class CodexAgent(Agent):
         return chats.runtime_info("codex", path)
 
     def catalog_entries(self, limit: int) -> list[dict]:
-        return chats.codex_threads(limit)
+        tops = chats.codex_threads(1000000)
+        roots = {item["id"] for item in tops}
+        rows = _subagents()
+        parents = {}
+        for tid, row in rows.items():
+            try:
+                parents[tid] = json.loads(row["source"])["subagent"]["thread_spawn"]["parent_thread_id"]
+                if not isinstance(parents[tid], str):
+                    parents.pop(tid)
+            except (KeyError, ValueError, TypeError):
+                continue
+        grouped = {}
+        for tid, row in rows.items():
+            root = root_parent(tid, roots, parents)
+            if not root:
+                continue
+            path = (row.get("agent_path") or "").rstrip("/").rsplit("/", 1)[-1]
+            title = " · ".join(v for v in (path, row.get("agent_nickname")) if v)
+            cwd = row.get("cwd") or ""
+            kid = dict(app=self.id, id=tid, title=title or row.get("title") or row.get("name")
+                       or row.get("agent_role") or "子智能体", cwd=cwd, folder=Path(cwd).name,
+                       updated=row.get("updated_at_ms") or (row.get("updated_at") or 0) * 1000,
+                       kind="subagent", parent=root, readable=True, status=_child_status(row))
+            grouped.setdefault(root, []).append(kid)
+        items = [attach_children(dict(item), grouped.get(item["id"], [])) for item in tops]
+        return sorted(items, key=lambda item: (-item["updated"], item["id"]))[:limit]
+
+    def children(self, tid, offset=0, limit=50):
+        for row in self.catalog_entries(1000000):
+            if row["id"] == tid:
+                return paginate_children(row.get("children", []), offset, limit)
+        raise NotFound("找不到这个对话，请刷新列表")
 
     def summary(self, item: dict) -> dict:
         return chats.summary_for(self, item)
