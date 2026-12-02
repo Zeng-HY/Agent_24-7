@@ -225,13 +225,10 @@ public struct DemoTransport: RelayFileTransport {
         let app = query["app"] ?? "codex"
         let chat = query["id"] ?? ""
         switch route {
-<<<<<<< HEAD
         case "/api/agents/antigravity/state" where world.store != nil:
             return Self.json(world.control(app: "antigravity", chat: chat))
-=======
         case "/api/settings/delegation":
             return Self.json(["delegation_infer": .bool(world.state.withLock { $0.inferByDevice[device] ?? false })])
->>>>>>> ios-list-conn
         case "/api/chats":
             return chats(device: device, app: app, query: query)
         case "/api/chat":
