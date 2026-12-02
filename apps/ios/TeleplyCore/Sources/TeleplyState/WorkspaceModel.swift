@@ -9,8 +9,8 @@ func actionIdentity(_ route: String, _ body: JSONValue) -> String {
 }
 
 /// What 核对上次操作 says of a Claude desktop option whose reply was lost, from what Claude shows now.
-func claudeChoiceCheck(_ raw: JSONValue) -> String {
-    pendingCards(app: "claude", raw: raw).isEmpty
+func claudeChoiceCheck(_ raw: JSONValue, catalog: AgentCatalogSnapshot) -> String {
+    pendingCards(app: "claude", raw: raw, catalog: catalog).isEmpty
         ? "电脑上已经没有在等的选项，上次的选择已处理。"
         : "电脑上的 Claude 还在等你选；上次那一下可能没送到，请再选一次。"
 }
@@ -58,7 +58,16 @@ public final class WorkspaceModel {
     /// A file page's text (text files) and its copy on this phone: a picture, a PDF, or another file the page shows
     /// itself (showsInPage), up to 20 MB.
     public internal(set) var fileText = ""
+    /// What `/api/file/text` said about a cut text (§5.4): whether it is the start only, and the whole size.
+    public internal(set) var fileTextTruncated = false
+    public internal(set) var fileTextTotalSize: Int64 = 0
     public internal(set) var preview: URL?
+    /// A kept original on this phone (§7): it stays in the cache after the page goes, unlike [preview], which is a
+    /// temporary copy deleted with the page.
+    public internal(set) var previewFile: URL?
+    /// The pictures the viewer is showing, in their order, and the one it opened at (§6.2); while the pane is "picture".
+    public internal(set) var pictureFiles: [FileRef] = []
+    public internal(set) var pictureIndex = 0
     /// Why a file page shows less than it could (its preview did not load); the file can still be saved.
     public internal(set) var fileNote = ""
     /// A copy for 保存到文件, 分享 or 快速查看 being downloaded, and how far it got (正在下载 37%).
@@ -101,6 +110,9 @@ public final class WorkspaceModel {
     @ObservationIgnored let newID: @Sendable () -> String
     @ObservationIgnored var client: RelayClient?
     @ObservationIgnored var clientGeneration = -1
+    /// The assistants of the computer in use, as AppModel last read them: this model's own copy (handoff 第三段), so
+    /// its menus, actions, uploads and new-conversation fields never read the process-wide snapshot.
+    @ObservationIgnored var catalog: AgentCatalogSnapshot = .builtin
     @ObservationIgnored var synthetic = false
     @ObservationIgnored var generation = 0
     @ObservationIgnored var read: Task<Void, Never>?
@@ -152,6 +164,8 @@ public final class WorkspaceModel {
         data = [:]
         folderListing = [:]
         dropFile()
+        pictureFiles = []
+        pictureIndex = 0
         listing = nil
         newData = next.flatMap { lists[$0] } ?? [:]
         let g = generation
@@ -397,9 +411,9 @@ public final class WorkspaceModel {
 
     /// The model and mode menus' lists: shown at once as last read, then asked of the computer, which answers
     /// from the list it keeps. [fresh] (刷新电脑上的列表) has it open Claude's menus on the desktop again. Codex
-    /// needs none: its catalog comes with the conversation state.
+    /// needs none: its catalog comes with the conversation state. A new assistant has no such menus here (3.4).
     public func loadChoices(fresh: Bool = false, model: String = "") {
-        guard let key, let client, key.app != "codex" else { return }
+        guard let key, let client, key.app != "codex", catalog.isLegacy(key.app) else { return }
         choiceRead?.cancel()
         var shown = remembered(key, model: model)
         if fresh { shown["refreshing"] = true }
@@ -461,7 +475,13 @@ public final class WorkspaceModel {
                     again = kind != "mode"
                 }
                 let text = reply["text"].string()
-                if self.key == key { self.result = text.isEmpty ? (kind == "mode" ? "已切换到「\(name)」" : "已应用到这个 Claude 对话") : text }
+                if self.key == key {
+                    self.result = text.isEmpty
+                        ? (kind == "mode"
+                            ? String(format: NSLocalizedString("已切换到「%@」", bundle: .main, comment: ""), name)
+                            : "已应用到这个 Claude 对话")
+                        : text
+                }
             } catch {
                 if self?.key == key { self?.error = describe(error) }
             }
@@ -486,6 +506,7 @@ public final class WorkspaceModel {
         busy = true
         error = nil
         result = ""
+        let catalog = catalog
         work = Task { [weak self] in
             guard let self else { return }
             var posted = false
@@ -507,9 +528,17 @@ public final class WorkspaceModel {
                 next["pending_action"] = ["route": .string(route), "body": .object(payload), "status": "unknown", "at": at]
                 await self.persist(key, .object(next))
                 posted = true
-                let reply = route == "codex/answer"
-                    ? try await client.command(device: key.device, app: key.app, route: "answer", body: .object(payload))
-                    : try await client.detail(device: key.device, route: route, body: .object(payload))
+                let reply: JSONValue
+                if !catalog.isLegacy(key.app) {
+                    // A new assistant's answers go to its own address (handoff 3.4): the route names the action, the
+                    // body carries the card and this request's id.
+                    reply = try await client.agentAnswer(device: key.device, agent: key.app, body: .object(payload))
+                } else {
+                    reply = route == "codex/answer"
+                        ? try await client.command(device: key.device, app: key.app, route: "answer", body: .object(payload),
+                                                   catalog: catalog)
+                        : try await client.detail(device: key.device, route: route, body: .object(payload))
+                }
                 var done = self.current(key).object
                 done["pending_action"] = ["route": .string(route), "body": .object(payload), "status": "done", "at": at]
                 await self.persist(key, .object(done))
@@ -547,7 +576,11 @@ public final class WorkspaceModel {
                 let reply = try await client.detail(device: key.device, route: route, body: .object(payload))
                 guard let self, self.key == key else { return }
                 let text = reply["text"].string()
-                self.cards[card] = "done:" + (text.isEmpty ? "已在电脑上点了「\(label)」" : text)
+                let done = text.isEmpty
+                    ? String(format: NSLocalizedString("已在电脑上点了「%@」", bundle: .main, comment: ""),
+                             NSLocalizedString(label, bundle: .main, comment: ""))
+                    : text
+                self.cards[card] = "done:" + done
                 self.changed()
             } catch {
                 guard let self, self.key == key else { return }
@@ -564,6 +597,7 @@ public final class WorkspaceModel {
         let pending = current(key)["pending_action"]
         guard pending.isObject else { return }
         error = nil
+        let catalog = catalog
         work = Task { [weak self] in
             do {
                 let route = pending["route"].string()
@@ -571,11 +605,13 @@ public final class WorkspaceModel {
                 var confirmed = false
                 var line: String
                 if route == "codex/answer" {
-                    let receipt = try await client.receipt(device: key.device, app: key.app, chat: key.chat, request: body["request_id"].string())
+                    let receipt = try await client.receipt(device: key.device, app: key.app, chat: key.chat,
+                                                           request: body["request_id"].string(), catalog: catalog)
                     confirmed = ["accepted", "rejected"].contains(receipt["state"].string())
                     line = "回答回执：" + receipt["state"].string()
                 } else {
-                    let actual = try await client.control(device: key.device, app: key.app, chat: key.chat).raw
+                    let actual = try await client.control(device: key.device, app: key.app, chat: key.chat,
+                                                          catalog: catalog).raw
                     switch route {
                     case "deepseek/permission":
                         confirmed = actual["permission"].string() == body["preset"].string()
@@ -585,10 +621,16 @@ public final class WorkspaceModel {
                         // Shown as read, so a choice still waiting comes with tokens that work now.
                         self?.stateRead(key, actual)
                         confirmed = true
+                    case "generic/answer":
+                        // A new assistant's card: it is answered once the computer no longer waits on it.
+                        let card = body["question_id"].string()
+                        confirmed = !genericCards(actual).contains { $0["id"].string() == card }
                     default:
                         confirmed = false
                     }
-                    line = route == "claude/choose" ? claudeChoiceCheck(actual)
+                    line = route == "claude/choose" ? claudeChoiceCheck(actual, catalog: catalog)
+                        : route == "generic/answer"
+                        ? (confirmed ? "电脑上已经没有在等这张卡片，上次的回答已处理。" : "电脑上还在等这张卡片；上次那一下可能没送到，请再答一次。")
                         : confirmed ? "已读回所选设置" : "此来源没有独立动作回执，请核对刷新后的实际状态；不会自动重试。"
                 }
                 guard let self else { return }
@@ -629,15 +671,21 @@ public final class WorkspaceModel {
 
     /// 电脑上打开: the computer shows this conversation in its desktop app. Not a message; nothing is sent.
     /// 11-17: when Codex did not take the conversation it says why in the state that follows, shown instead of a red
-    /// error, so the state is read again at once.
+    /// error, so the state is read again at once. A new assistant has its own address for it (handoff 3.4).
     public func openOnComputer() {
         guard let key, let client, !busy else { return }
         busy = true
         error = nil
         result = ""
+        let catalog = catalog
         work = Task { [weak self] in
             do {
-                let reply = try await client.detail(device: key.device, route: "chat/open", body: ["app": .string(key.app), "id": .string(key.chat)])
+                let reply: JSONValue
+                if !catalog.isLegacy(key.app) {
+                    reply = try await client.agentOpen(device: key.device, agent: key.app, chat: key.chat, catalog: catalog)
+                } else {
+                    reply = try await client.detail(device: key.device, route: "chat/open", body: ["app": .string(key.app), "id": .string(key.chat)])
+                }
                 let text = reply["text"].string()
                 if self?.key == key {
                     self?.result = text.isEmpty ? "已在电脑上打开" : text

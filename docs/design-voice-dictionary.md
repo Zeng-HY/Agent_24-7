@@ -238,19 +238,28 @@ POST /api/voice/terms/learn    {"heard", "typed"}；忽略建议时 {"heard", "t
 - 整条 `start` 不超过 24 KB（服务器拒收超过 32 KB 的文字帧）。超了就按「和这次对话有关的词、学到的对涉及的词、其余」的顺序截断。
 - 开着整理：`tidy` 消息多 `"fixes"`。关着整理：有读音候选时，服务器在发 `final` 之前做纠错请求，`final` 的 `text` 已经是纠错后的，并带 `"fixes"`。
 
-## 12 线一 结果
+## 12 线二 结果
 
-电脑端和网页已实现第 2 版。前文提示及其测试（`voice.py`、`tests/test_voice_before.py`）先在提交 `776dfaf` 与 `pro-voice-server` 逐文件比对，两个 Git 对象一致。
+### 实现与文件
 
-- `voice_terms.py` 解析新旧原文和额外词表，保留旧函数入口。逐条改名、编辑和删除保留其余行、换行形式和原有 BOM。词典和学习记录分别用同目录临时文件替换。学习记录最多 200 对；建议按改出的写法累计次数，忽略按写法生效。
-- `voice_sound.py` 输出字符位置（从零起，右端不含）、原文、词典写法、类别、说明和同音／常见混读／近音三档。不同音节数的匹配在拼音字母上允许两次编辑，再核对原文边界。已写对的词受保护。
-- `voice.py`、`voice_tidy_prompt.txt` 和 `voice_local.py` 接入提示排序、候选和 `fixes`。云端识别按本次标题、文件夹和最近纠正记录排词。本机 Qwen 的热词在识别器加载时固定，抄词检测使用实际装入的顺序。关闭整理时，短请求只返回候选编号，由程序替换对应位置；没有候选就直接返回。
-- `remote.py` 提供第 11 节的词典接口及三个转写结果。旧手机可继续整份读写 `text`。流式识别记住 start 时的整理开关，旧手机在 end 只传 sid 也能得到对应结果。
-- `remote.html`、`static/voice-ui.js` 实现网页设置里的分类列表、词条表单、建议添加／忽略、删除确认和原文编辑。WebKit 测试覆盖从设置进入、填写表单、保存后刷新、取消删除和断线禁用。
-- `requirements.txt` 固定 `pypinyin==0.55.0`，与 resvg_py 的固定版本写法一致。已在共用虚拟环境安装并核对 MIT 许可证。PyPI 于 2025-07-20 发布该版，wheel 的 SHA-256 实测为 `d53b1e8ad2cdb815fb2cb604ed3123372f5a28c6f447571244aca36fc62a286f`，与 PyPI 公布值一致。`deploy/windows/AgentRemote.spec` 收集子模块和 JSON 数据，单独运行收集函数找到 41 个模块及 `pinyin_dict.json`、`phrases_dict.json` 两份词库。[PyPI 版本记录](https://pypi.org/project/pypinyin/0.55.0/)
+以下路径以 `apps/ios/` 为起点。
 
-**接口核对**　电脑端请求和成功返回字段与第 11 节一致。线四可把校验后的 `dictionary` 放入当次 `conf["dictionary"]`；有此字段就忽略旧 `terms`。旧原文行由 `voice_terms.parse_entries(text)` 解析。`Voice.transcribe(..., fixes=list)` 可收集直接替换，`Voice.tidy_result(text, conf, context)` 和 `Voice.correct(text, conf, context)` 均回传文字和此次修改列表。旧 `Voice.tidy()` 继续返回字符串。东京的帧大小、会话词条上限和消息发送由线四接入。
+- `Teleply/Settings/NotifyVoiceSettings.swift` 接入词典页，自带识别也能打开。`Teleply/Settings/VoiceTermsView.swift` 提供分类列表、建议添加和忽略、添加和编辑表单、确认删除及原文编辑。表单检查写法、类别、说明、常错写法和读音，保存后直接采用电脑回的词典。新版页面的 43 条新增英文收在 `Teleply/Resources/Localizable.xcstrings`。
+- `TeleplyCore/Sources/TeleplyModel/VoiceDictionary.swift` 解析新旧回答、选择本机识别写法、按完整 JSON 的 UTF-8 字节数生成 Pro 开场帧。`Teleply/Composer/Voice.swift` 在开始识别前设置最多 100 个 `contextualStrings`，并发送已经计量过的开场帧。`TeleplyCore/Sources/TeleplyModel/CloudVoice.swift` 接受 `tidy` 和 `final` 的可选 `fixes`；电脑转写的回答经现有 JSON 解析器读取，也能用同一函数取出 `fixes`。
+- `TeleplyCore/Sources/TeleplyModel/Relay.swift` 登记三个设备地址。`TeleplyCore/Sources/TeleplyState/AppModel.swift` 和 `AppModel+Archive.swift` 让设置页与识别共用按账号范围和设备区分的内存缓存。首次打开麦克风时并行读取路由和词典，词典预读最多等 3 秒，失败仍可录音。
+- `TeleplyCore/Sources/TeleplyModel/VoiceEdits.swift` 和 `TeleplyCore/Sources/TeleplyState/ChatModel.swift` 跟踪语音插入的范围。自动整理、更换转写和撤销后，以输入框实际放入的文字为比较起点。消息发出并收到回执后，每条消息最多报 3 对不同的短替换，各侧最多 12 个字符。学习只发 `heard` 和 `typed`，失败静默结束。
+- `TeleplyCore/Sources/TeleplyDemo/DemoTransport.swift`、`DemoWorld.swift` 和 `DemoVoiceDictionary.swift` 提供按演示电脑分开的内存词典，原文与表单可以往返，建议可以确认或忽略。
 
-**验证**　共用虚拟环境运行全部 `tests/test_voice*.py`，73 项通过。新增 `tests/test_voice_dictionary.py`、`tests/test_voice_dictionary_page.py`，使用临时数据目录、编造的录音载荷和转写、假的模型应答及拦截请求的 WebKit。500 字、300 个中文词条测 7 次，中位数 5.77 毫秒，测试给慢机器留到 40 毫秒。已覆盖第 6 节例子，包括有过纠正记录时保留“学校下周有义卖”。
+### 与第 11 节的核对
 
-**范围和风险**　未调用真实语音模型，未做全量回归、安装包实测或发布。手机端、东京部署及第 5.1 节标为第二步的选中文字加词留给后续工作。主要风险是真实模型在上下文很短时仍可能误选同音人名或公司名；假模型测试验证了候选、取舍和回退的程序行为，真实误改率尚未测量。
+请求地址、字段和上限均按第 11 节实现，无接口出入。仅当 `version` 为数字 2 且 `entries` 是数组时启用新版，空数组也属于新版。旧电脑只显示「编辑原文」和更新提示，Pro 沿用最多 60 条原文行。旧版原文保存或忽略建议只回应确认时，再 GET 一次刷新列表。忽略建议时按 `suggest.word` 找到最近一条 `learned.typed` 相同的记录，用真实的 `heard` 和 `typed` 提交。
+
+Pro 的新版帧只带 `dictionary`。优先保留标题或文件夹命中的词及相关学习记录，再保留学习记录涉及的词和其余学习记录，最后放普通词。同一优先级的词保留词典原顺序，学习记录按最近时间优先。300 条、100 对和整帧 24 × 1024 字节分别检查，前文、其他字段、逗号及转义也计入大小。只有元数据本身已超限时才缩短元数据。
+
+### 核对、边界和待验证项
+
+- `TeleplyCore/Tests/TeleplyCoreTests/VoiceDictionaryTests.swift` 覆盖新旧解析、多音字、表单校验、上下文排序与去重、两项数量上限、完整帧恰好 24 KB 与多一字节、词之间争用最后空间，以及整理和纠错的 `fixes`。`VoiceEditTests.swift` 覆盖一处和两处替换、整段重写、标点和空格、删除、语音范围之外的修改和多段合计上限。`VoiceTests.swift` 增加演示接口往返和发送后学习的集成测试。
+- 本机运行 `python scripts/check-strings.py`，976 处中文字符串全部覆盖，含已有豁免 5 处。另用 Python 核对全部 43 条新增英文和既有词条未变；独立复算 300 组虚构整帧的字节预算、8 个修改例子，并用最长公共子序列算法交叉核对 1,500 组随机短串的对齐结果。`git diff --check` 通过。
+- 修改跨过语音边界、语音被删掉或长段重写时跳过。单独听写一个短名字插在手写文字里时可以学习；若整条消息就只有这个词，整词替换会跳过。语音范围只在内存中跟踪，重启后恢复的草稿没有旧录音位置。
+- 本轮止于 iPhone。选中文字随手加词属下一步，学习记录升级为直接替换或手动删除也没有第 11 节接口。本版只解析 `fixes`。没有连接真实电脑或语音服务，没有修改版本或推送发布。
+- 本机没有 Swift、Xcode，尚未执行 Swift 测试、iOS 编译或真机操作。最担心 Swift 6 在默认主执行器下检查识别预读的 `async let` 和发送回执后的异步任务，以及 SwiftUI 对表单和删除确认弹窗的类型推断。Codemagic 需要分别编译 App、运行 TeleplyCore 测试；真机还需验证麦克风提示词、中文输入法编辑和左滑确认。

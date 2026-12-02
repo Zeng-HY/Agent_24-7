@@ -1,4 +1,6 @@
 import SwiftUI
+import TipKit
+import UIKit
 import TeleplyIsland
 import TeleplyModel
 import TeleplyState
@@ -10,9 +12,12 @@ struct TeleplyApp: App {
     @State private var model: AppModel
 
     init() {
+        if !LaunchOptions.skipsGuidance { try? Tips.configure([.displayFrequency(.immediate)]) }
         Labels.language = Locale.current.language.languageCode?.identifier == "en" ? "en" : "zh-Hans"
         Hints.language = Labels.language
         IslandWords.language = Labels.language
+        // The protocol handshake every request carries: X-Teleply-Client: ios/<version> (handoff 3.1).
+        TeleplyClient.version = AppVersion.short
         let vault = KeychainVault()
         // The keychain outlives the app; a reinstall starts signed out (plan: 登录).
         vault.forgetAfterReinstall()
@@ -25,6 +30,15 @@ struct TeleplyApp: App {
             demo: { DemoHolder.shared.fresh() },
             push: SystemPush(),
             island: SystemIsland()))
+        // Renew before notification taps, Live Activity links or scene-phase handlers can start requests.
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                                   object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { model.willComeToFront() }
+        }
+        model.warmVoiceServer = { url in
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+            URLSession.shared.dataTask(with: request) { _, _, _ in }.resume()
+        }
         PushBridge.shared.attach(model)
         model.conversation.backgroundTime = BackgroundTime.begin
         // 诊断测速 times what carries a message or a file (web: the same requests).
@@ -34,7 +48,7 @@ struct TeleplyApp: App {
         model.jobs.timed = timed
         if LaunchOptions.usesDemo {
             model.openDemo()
-        } else {
+        } else if !LaunchOptions.recordingDemo {
             model.start()
         }
         _model = State(initialValue: model)

@@ -16,26 +16,15 @@ struct ArchivedView: View {
     var body: some View {
         let items = data?["items"].array ?? []
         let deletable = Set((data?["deletable"].array ?? []).map { $0.string() })
-        let apps = (data?["apps"].array ?? []).map { $0.string() }
         let canDelete = items.filter { $0["can_delete"].bool() && deletable.contains($0["app"].string()) }
         List {
             Section {
                 if busy { ProgressView().frame(maxWidth: .infinity) }
-                let explain = [
-                    apps.contains("codex") ? "Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。" : "",
-                    apps.contains("deepseek") ? "DeepSeek 没有删除对话的功能，只能恢复。" : "",
-                    apps.contains("claude") ? "Claude 可以归档和恢复，需电脑解锁；有工作副本的会话请在电脑上归档。暂不支持删除。" : "",
-                ].joined()
-                if !explain.isEmpty {
-                    Text(explain)
-                        .captionFont()
-                        .foregroundStyle(Palette.muted)
-                }
                 if let note {
-                    Text(note)
+                    Text(L(note))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
-                        .task(id: note) { AccessibilityNotification.Announcement(note).post() }
+                        .task(id: note) { AccessibilityNotification.Announcement(L(note)).post() }
                 }
                 if data == nil {
                     Text("读取中…")
@@ -43,7 +32,7 @@ struct ArchivedView: View {
                         .foregroundStyle(Palette.muted)
                 }
                 ForEach(Array((data?["problems"].array ?? []).enumerated()), id: \.offset) { _, problem in
-                    Text("读不到 " + problem.string())
+                    Text(LF("读不到 %@", problem.string()))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -55,7 +44,7 @@ struct ArchivedView: View {
             }
             .listRowBackground(Color.clear)
             ForEach(groups(items), id: \.app) { group in
-                Section(Labels.sourceName(group.app)) {
+                Section(Labels.sourceName(group.app, catalog: model.catalog)) {
                     ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
                         let key = row["app"].string() + ":" + row["id"].string()
                         ArchivedRow(row: row, picked: picked.contains(key), canPick: row["can_delete"].bool() && deletable.contains(row["app"].string()) && !busy,
@@ -72,11 +61,11 @@ struct ArchivedView: View {
                 Section {
                     HStack(spacing: 8) {
                         let all = canDelete.allSatisfy { picked.contains($0["app"].string() + ":" + $0["id"].string()) }
-                        Button(all ? "全不选" : "全选") {
+                        Button(LK(all ? "全不选" : "全选")) {
                             picked = all ? [] : Set(canDelete.map { $0["app"].string() + ":" + $0["id"].string() })
                         }
                         .buttonStyle(PillStyle(wide: true))
-                        Button(picked.isEmpty ? "删除" : "删除（\(picked.count)）") { confirming = true }
+                        Button(picked.isEmpty ? L("删除") : LF("删除（%lld）", picked.count)) { confirming = true }
                             .buttonStyle(PillStyle(kind: .danger, wide: true))
                             .disabled(picked.isEmpty)
                     }
@@ -130,10 +119,12 @@ struct ArchivedView: View {
         Task {
             do {
                 _ = try await model.deviceCall("chat/unarchive", body: ["app": row["app"], "id": row["id"]])
-                note = "已恢复，回到对话列表里了"
+                note = L("已恢复，回到对话列表里了")
                 model.restored(app: row["app"].string(), id: row["id"].string())
             } catch {
-                note = (row["app"].string() == "claude" ? "Claude：" : "没恢复：") + describe(error)
+                note = row["app"].string() == "claude"
+                    ? LF("Claude：%@", describe(error))
+                    : LF("没恢复：%@", describe(error))
             }
             busy = false
             await load()
@@ -147,10 +138,11 @@ struct ArchivedView: View {
             do {
                 let reply = try await model.deviceCall("chat/delete", body: ["items": .array(chosen.map { ["app": $0["app"], "id": $0["id"]] }), "confirmed": true])
                 let failed = reply["results"].array.filter { !$0["ok"].bool() }
-                note = failed.isEmpty ? "已删除 \(reply["deleted"].int64()) 个对话"
-                    : "删了 \(reply["deleted"].int64()) 个，\(failed.count) 个没删：" + (failed.first?["error"].string() ?? "")
+                note = failed.isEmpty ? LF("已删除 %lld 个对话", reply["deleted"].int64())
+                    : LF("删了 %lld 个，%lld 个没删：%@", reply["deleted"].int64(), failed.count,
+                         failed.first?["error"].string() ?? "")
             } catch {
-                note = "没删除：" + describe(error)
+                note = LF("没删除：%@", describe(error))
             }
             busy = false
             picked = []
@@ -171,7 +163,7 @@ private struct ArchivedRow: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let title = row["title"].string().isEmpty ? "未命名对话" : row["title"].string()
+        let title = row["title"].string().isEmpty ? L("未命名对话") : row["title"].string()
         HStack(spacing: 8) {
             if canPick {
                 Button(action: pick) {
@@ -190,7 +182,7 @@ private struct ArchivedRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text((picked ? "不删除 " : "选中删除 ") + title))
+                .accessibilityLabel(Text(picked ? LF("不删除 %@", title) : LF("选中删除 %@", title)))
                 .accessibilityAddTraits(picked ? .isSelected : [])
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -198,9 +190,12 @@ private struct ArchivedRow: View {
                     .scaledFont(15, .medium, relativeTo: .callout)
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
+                if row["app"].string() == "claude" {
+                    Text("恢复前请解锁电脑").captionFont().foregroundStyle(Palette.muted)
+                }
                 let archived = row["archived_at"].int64()
                 let updated = row["updated"].int64()
-                let when = archived > 0 ? "归档于 " + Labels.ago(stamp(archived)) : updated > 0 ? "最后活动 " + Labels.ago(stamp(updated)) : ""
+                let when = archived > 0 ? LF("归档于 %@", Labels.ago(stamp(archived))) : updated > 0 ? LF("最后活动 %@", Labels.ago(stamp(updated))) : ""
                 let line = [row["folder"].string(), when].filter { !$0.isEmpty }.joined(separator: " · ")
                 if !line.isEmpty {
                     Text(line)
@@ -213,7 +208,7 @@ private struct ArchivedRow: View {
             Button("恢复", action: restore)
                 .buttonStyle(PillStyle(minHeight: 36))
                 .disabled(!enabled)
-                .accessibilityLabel(Text("恢复 " + title))
+                .accessibilityLabel(Text(LF("恢复 %@", title)))
         }
         .frame(minHeight: 52)
     }

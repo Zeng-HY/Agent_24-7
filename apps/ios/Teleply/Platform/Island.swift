@@ -33,6 +33,13 @@ final class SystemIsland: IslandPlatform {
         #endif
     }
 
+    /// During onboarding the phone asks separately about the island.
+    static func holdUntilGuideChoice() {
+        if UserDefaults.standard.object(forKey: wantedKey) == nil {
+            UserDefaults.standard.set(false, forKey: wantedKey)
+        }
+    }
+
     func wanted() -> Bool {
         // 0.6.0: islands follow 遥应通知 until the user touches this switch (then the choice is kept).
         if let stored = UserDefaults.standard.object(forKey: Self.wantedKey) as? Bool { return stored }
@@ -92,7 +99,7 @@ final class SystemIsland: IslandPlatform {
     }
 
     func endAll() async {
-        for activity in Activity<IslandAttributes>.activities {
+        for activity in Activity<IslandAttributes>.activities where activity.attributes.recording != true {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         islands.removeAll()
@@ -112,13 +119,14 @@ final class SystemIsland: IslandPlatform {
     }
 
     func running() async -> [IslandSnapshot] {
-        Activity<IslandAttributes>.activities.map {
+        Activity<IslandAttributes>.activities.filter { $0.attributes.recording != true }.map {
             IslandSnapshot(ref: IslandRef(raw: $0.id), identity: $0.attributes.identity, state: $0.content.state)
         }
     }
 
     /// Watches one island's token and dismissal; a remote-started one is also told to the app now.
     private func watch(_ activity: Activity<IslandAttributes>, started: Bool) {
+        guard activity.attributes.recording != true else { return }
         let ref = IslandRef(raw: activity.id)
         guard !watched.contains(ref.raw) else { return }
         watched.insert(ref.raw)

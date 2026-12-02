@@ -60,6 +60,16 @@
           }
         }
       }
+    },
+    "遥应 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teleply · %@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

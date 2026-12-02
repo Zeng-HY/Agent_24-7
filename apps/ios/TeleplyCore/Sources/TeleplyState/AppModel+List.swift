@@ -47,27 +47,33 @@ extension AppModel {
 
     func loadChats(_ g: Int, more: Bool = false) async throws {
         guard let device else { return }
+        let revision = groupingRevision
         await loadDrafts()
         let source = listSource
-        let page = try await client.chatList(device: device.id, app: source, query: query, cursor: more ? listCursor : nil, sort: listSort, status: listStatus)
-        guard current(g), self.device?.id == device.id, listSource == source else { return }
+        let page = try await client.chatList(device: device.id, app: source, query: query, cursor: more ? listCursor : nil, sort: listSort, status: listStatus, groupDelegated: groupDelegated)
+        guard revision == groupingRevision, current(g), self.device?.id == device.id, listSource == source else { return }
         var rows = more ? chats + page.items : page.items
         var seen = Set<String>()
         rows = rows.filter { seen.insert(rowKey($0)).inserted && !hidden.contains(rowKey($0)) }
         chats = rows
         listCursor = page.cursor
         listMore = page.hasMore
-        if !more { moreKids = [:] }
+        if !more {
+            groupingRevision += 1
+            moreKids = [:]
+        }
     }
 
     /// The first page again, merged into what shows (web loadList): its rows first, the rest kept below with
     /// where the next page starts.
     func mergeFirstPage(_ g: Int? = nil) async throws {
         guard let device else { return }
+        let revision = groupingRevision
+        let grouped = groupDelegated
         let asked = (listSource, query, listSort, listStatus)
-        let page = try await client.chatList(device: device.id, app: asked.0, query: asked.1, sort: asked.2, status: asked.3)
+        let page = try await client.chatList(device: device.id, app: asked.0, query: asked.1, sort: asked.2, status: asked.3, groupDelegated: grouped)
         if let g, !current(g) { return }
-        guard self.device?.id == device.id, (listSource, query, listSort, listStatus) == asked else { return }
+        guard revision == groupingRevision, grouped == groupDelegated, self.device?.id == device.id, (listSource, query, listSort, listStatus) == asked else { return }
         let fresh = Set(page.items.map(rowKey))
         // 11-02: in a list of one state the first page speaks for every row up to its last. One of those it leaves out has
         // left that state (运行中: it ended). Kept, nothing would read it again: it said 运行中, its timer ticking, hours
@@ -75,7 +81,7 @@ extension AppModel {
         let end = page.hasMore ? page.items.last : nil
         let kept = chats.filter { row in
             guard !fresh.contains(rowKey(row)) else { return false }
-            if asked.3 == "all" { return true }
+            if asked.3 == "all" && !grouped { return true }
             return end.map { sortsAfter(row, $0, sort: asked.2) } ?? false
         }
         let beyond = !kept.isEmpty
@@ -111,11 +117,11 @@ extension AppModel {
                     do { try await pacer.wait(wait) } catch { return }
                 }
                 guard let self else { return }
-                guard self.screen == .chats, !self.expired else {
+                guard self.listShown, !self.expired else {
                     wait = .seconds(10)
                     continue
                 }
-                if self.busy {
+                if self.listPollHeld {
                     wait = .seconds(1)
                     continue
                 }
@@ -126,7 +132,7 @@ extension AppModel {
     }
 
     public func searchChats(_ words: String) {
-        operation { [weak self] g in
+        operation(.list) { [weak self] g in
             guard let self else { return }
             self.query = words
             self.chats = []
@@ -138,20 +144,20 @@ extension AppModel {
 
     /// 加载更多对话.
     public func moreChats() {
-        operation { [weak self] g in try await self?.loadChats(g, more: true) }
+        operation(.list) { [weak self] g in try await self?.loadChats(g, more: true) }
     }
 
     /// The ⋯ 列表显示 menu: 分组, 排序, 状态, 来源.
     public func listDisplay(source: String? = nil, sort: String? = nil, status: String? = nil, group: String? = nil) {
         let source = source ?? listSource, sort = sort ?? listSort, status = status ?? listStatus
-        guard source == "all" || sourceOrder.contains(source) else { return }
+        guard source == "all" || isValidAgentId(source) else { return }
         let reload = source != listSource || sort != listSort || status != listStatus
         listSource = source
         listSort = sort
         listStatus = status
         if let group { listGroup = group }
         guard reload else { return }
-        operation { [weak self] g in
+        operation(.list) { [weak self] g in
             guard let self else { return }
             self.chats = []
             self.listCursor = nil
@@ -195,16 +201,17 @@ extension AppModel {
         guard !fixture, !scope.isEmpty else { return nil }
         let key = sourcesKey(scope: scope, device: device)
         guard let saved = await services.store.detail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "sources") else { return nil }
-        return saved.split(separator: ",").map(String.init).filter { sourceOrder.contains($0) }
+        return saved.split(separator: ",").map(String.init).filter { isValidAgentId($0) }
     }
 
-    /// The chips' and the sheet's 重试: ask the computer again.
+    /// The chips' and the sheet's 重试: ask the computer again, for its apps and for its assistant list.
     public func retrySources() {
         if let device, sources.device == device.id {
             sources.loading = true
             sources.failed = nil
         }
         loadTree(force: true)
+        if let id = device?.id { refreshAgents(device: id, force: true) }
     }
 
     /// The computer answered with its apps: a list filter on one it does not have goes back to 全部.
@@ -214,7 +221,180 @@ extension AppModel {
         chats = []
         listCursor = nil
         listMore = false
-        if screen == .chats { operation { [weak self] g in try await self?.loadChats(g) } }
+        if listShown { operation(.list) { [weak self] g in try await self?.loadChats(g) } }
+    }
+
+    // MARK: The assistants this computer has (handoff 3.2): its manifest list, one catalog per computer
+
+    /// The catalog of the computer in use, kept in step with [device]: another computer's catalog shows from this
+    /// phone's memory at once, then the computer is asked again. Called from live().
+    func syncCatalog() {
+        let id = device?.id ?? ""
+        guard id != agentsFor else { return }
+        agentsFor = id
+        agentsTask?.cancel()
+        agentsTask = nil
+        catalog = id.isEmpty ? .builtin : agentCatalog.snapshot(for: id)
+        AgentCatalogSnapshot.current = catalog
+        shareCatalog()
+        if !id.isEmpty { refreshAgents(device: id, force: false) }
+    }
+
+    /// The models that draw or act for the computer in use keep their own copy of its catalog (handoff 第三段): the
+    /// process-wide snapshot stays for the view helpers and the older defaults only.
+    func shareCatalog() {
+        conversation.catalog = catalog
+        workspace.catalog = catalog
+        jobs.catalog = catalog
+    }
+
+    /// Asks the computer for its assistant list (GET /api/agents): on entering it, another computer, 重试, and when its
+    /// version changed. A 404 keeps the three built-ins (an older computer); a call that failed keeps what this phone
+    /// already had and asks again next time (nothing new is recorded). Never fails a page: reading the list is all
+    /// this needs.
+    func refreshAgents(device id: String, force: Bool) {
+        agentsTask?.cancel()
+        let client = client
+        let known = agentCatalog.snapshotIfAny(for: id)
+        agentsTask = Task { [weak self] in
+            guard let self else { return }
+            // Its version tells whether the list can have changed; it is recorded only once the list arrived, so a
+            // failed call is asked again next time.
+            let version = await self.serverVersion(id)
+            guard !Task.isCancelled, self.device?.id == id else { return }
+            if !force, known != nil, !version.isEmpty, version == self.agentCatalog.version(for: id) { return }
+            do {
+                let fetched = try await client.agents(device: id)
+                guard !Task.isCancelled, self.device?.id == id else { return }
+                self.applyCatalog(self.agentCatalog.store(fetched, for: id, version: version), device: id)
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled, self.device?.id == id else { return }
+                // Nothing was read: the three built-ins, or the catalog this phone kept from before.
+                self.applyCatalog(self.agentCatalog.snapshot(for: id), device: id)
+            }
+        }
+    }
+
+    /// The computer's own version (`/api/status`'s ui_version; older computers say version); "" when it cannot say.
+    func serverVersion(_ id: String) async -> String {
+        guard let path = try? RelayClient.devicePath(id, "/api/status"),
+              let status = try? await client.json(client.get(path, deadline: 10)) else { return "" }
+        let ui = status["ui_version"].string()
+        return ui.isEmpty ? status["version"].string() : ui
+    }
+
+    /// One computer's catalog is now the one to draw. The chips and the sidebar keep the computer's own groups, put in
+    /// the order the catalog gives them (handoff 3.2: 不认识的排最后).
+    func applyCatalog(_ snapshot: AgentCatalogSnapshot, device id: String) {
+        guard device?.id == id else { return }
+        catalog = snapshot
+        AgentCatalogSnapshot.current = snapshot
+        shareCatalog()
+        if sources.device == id, !tree.object.isEmpty {
+            let apps = treeApps(tree, catalog: snapshot)
+            if sources.apps != apps { sources.apps = apps }
+        }
+    }
+
+    // MARK: What an assistant can do now (handoff 3.4)
+
+    /// One assistant's capabilities as they apply now: the manifest's, narrowed by the open conversation's
+    /// `capabilities_now` when it is this assistant's conversation (docs §八). An older computer sends no such state,
+    /// so the manifest's own values stand, exactly as before.
+    public func capabilities(_ app: String? = nil) -> AgentCapabilities {
+        let id = app ?? self.app
+        let base = catalog.caps(id)
+        guard id == self.app, conversation.key?.app == id else { return base }
+        return conversation.control.narrowed(base)
+    }
+
+    /// Whether [capability] can be used now by this assistant (or [app]).
+    public func can(_ capability: String, app: String? = nil) -> Bool {
+        capabilities(app).flag(capability) ?? false
+    }
+
+    /// Why [capability] cannot be used now, in the computer's words; "" when it gave none.
+    public func capabilityNote(_ capability: String, app: String? = nil) -> String {
+        let id = app ?? self.app
+        guard id == self.app, conversation.key?.app == id else { return "" }
+        return conversation.control.note(capability)
+    }
+
+    /// Whether this assistant (or [app]) draws the generic panel and cards: every layout but the three's own.
+    public func isGeneric(_ app: String? = nil) -> Bool {
+        !catalog.info(app ?? self.app).legacy
+    }
+
+    /// The layout its cards and panel follow (`generic.v1` for a new assistant).
+    public func cardLayout(_ app: String? = nil) -> String {
+        catalog.info(app ?? self.app).ui.cardLayout
+    }
+
+    /// What the composer says while a new assistant cannot take a message now (its app closed, say); nil when it can.
+    public func sendBlockedNote(_ app: String? = nil) -> String? {
+        let id = app ?? self.app
+        guard !offersSend(id) else { return nil }
+        let note = capabilityNote("send", app: id)
+        return note.isEmpty ? "这个对话现在不能从手机发消息，请在电脑上处理" : note
+    }
+
+    // The buttons of the three old assistants never changed (handoff 0 and 3.4): their expressions are exactly the
+    // ones they had before any capability was read. Only an assistant whose layout is not one of the three's goes by
+    // what its manifest (and its conversation's `capabilities_now`) allows.
+
+    /// 停止这一轮: the three always had it; a new assistant needs `stop` now.
+    public func offersStop(_ app: String? = nil) -> Bool {
+        let id = app ?? self.app
+        return isGeneric(id) ? can("stop", app: id) : true
+    }
+
+    /// The composer's queue tray / 发送并排队: the three always had the state say (`queue_available`); a new one
+    /// needs `queue` in its send modes now.
+    public func offersQueue(_ app: String? = nil) -> Bool {
+        let id = app ?? self.app
+        return isGeneric(id) ? can("queue", app: id) : true
+    }
+
+    /// Whether the composer may send at all: a new assistant needs a send mode now; the three never asked.
+    public func offersSend(_ app: String? = nil) -> Bool {
+        let id = app ?? self.app
+        if id == "claude", chat?.kind == "side_chat",
+           conversation.key?.chat != chat?.id || !conversation.control.capabilitiesNow.has("send_modes") { return false }
+        if conversation.key?.app == id, conversation.control.sendDisabled { return false }
+        return !isGeneric(id) || !capabilities(id).sendModes.isEmpty
+    }
+
+    /// ＋ and its menu: the three always had it; a new one needs `attachments`.
+    public func offersAttachments(_ app: String? = nil) -> Bool {
+        let id = app ?? self.app
+        return isGeneric(id) ? can("attachments", app: id) : true
+    }
+
+    /// 电脑上打开, in the ⋯ menu and the away chip: the three always had it; a new one needs `open`.
+    public func offersOpenOnComputer(_ app: String? = nil) -> Bool {
+        let id = app ?? self.app
+        return isGeneric(id) ? can("open", app: id) : true
+    }
+
+    /// The ⋯ menu's 用量: the three keep it but DeepSeek's (11-17: it has no plan limits); a new assistant has it when
+    /// its manifest offers `usage` (§3.3), the same rule as its other capabilities.
+    public func showsUsage(_ app: String? = nil) -> Bool {
+        let id = app ?? self.app
+        if isGeneric(id) { return can("usage", app: id) }
+        return id != "deepseek"
+    }
+
+    /// The composer's `/` list: the three always offered it; a new one needs `slash_commands`.
+    public func allowsCommands(_ app: String? = nil) -> Bool {
+        let id = app ?? self.app
+        return isGeneric(id) ? can("slash_commands", app: id) : true
+    }
+
+    /// The composer's `$` list and 引用技能: the three never had it only for DeepSeek; a new one needs its skills.
+    public func allowsSkills(_ app: String? = nil) -> Bool {
+        let id = app ?? self.app
+        return isGeneric(id) ? skillsAvailable(capabilities(id), layout: cardLayout(id)) : id != "deepseek"
     }
 
     // MARK: The sidebar tree (spec 4.2)
@@ -241,7 +421,7 @@ extension AppModel {
                 let request = try client.get(RelayClient.devicePath(device.id, "/api/chat/projects"), query: [("more", more.isEmpty ? nil : encoded)])
                 let tree = try await client.json(request)
                 guard let self, !Task.isCancelled, (self.origin, self.scope, self.device?.id ?? "") == owner else { return }
-                let apps = treeApps(tree)
+                let apps = treeApps(tree, catalog: self.catalog)
                 self.treeAt = Date()
                 self.tree = tree
                 self.treeError = nil
@@ -276,30 +456,92 @@ extension AppModel {
     public func moreChildren(_ parent: Chat) {
         guard let device else { return }
         let key = rowKey(parent)
+        let revision = groupingRevision
+        let grouped = groupDelegated
         let have = parent.children.count + (moreKids[key]?.count ?? 0)
         let client = client
         Task { [weak self] in
             do {
                 let page = try await client.json(client.get(RelayClient.devicePath(device.id, "/api/chats/children"),
-                                                            query: [("app", parent.app), ("id", parent.id), ("offset", String(have)), ("limit", "50")]))
+                                                            query: [("app", parent.app), ("id", parent.id), ("offset", String(have)), ("limit", "50"), ("group_delegated", grouped ? "1" : nil)]))
                 let items = try page["items"].array.map(parseChat)
-                guard let self else { return }
+                guard let self, self.groupingRevision == revision, self.device?.id == device.id else { return }
                 var seen = Set<String>()
-                self.moreKids[key] = ((self.moreKids[key] ?? []) + items).filter { seen.insert($0.id).inserted }
+                self.moreKids[key] = ((self.moreKids[key] ?? []) + items).filter { seen.insert(rowKey($0)).inserted }
             } catch {
-                self?.notice = describe(error)
+                guard let self, self.groupingRevision == revision, self.device?.id == device.id else { return }
+                self.notice = describe(error)
             }
         }
     }
 
-    /// A subagent's own record is not readable here: its row opens the conversation that shows its card.
-    public func openChild(_ child: Chat, parent: Chat?) {
-        if child.kind != "subagent" {
-            open(child)
-        } else {
-            var fallback = Chat(id: child.parent, title: child.parentTitle.isEmpty ? "对话" : child.parentTitle)
-            fallback.app = child.app
-            open(parent ?? fallback)
+    public func setGroupDelegated(_ enabled: Bool) {
+        guard enabled != groupDelegated else { return }
+        groupDelegated = enabled
+        groupingDefaults.set(enabled, forKey: "teleply.groupDelegated")
+        refreshGrouping()
+    }
+
+    private func refreshGrouping() {
+        groupingRevision += 1
+        moreKids = [:]
+        if device != nil { searchChats(query) }
+    }
+
+    public func unlinkDelegated(_ child: Chat) {
+        guard let device, child.kind == "delegated" else { return }
+        operation(.list) { [weak self] g in
+            guard let self else { return }
+            let path = try RelayClient.devicePath(device.id, "/api/chats/unlink")
+            let result = try await self.client.json(self.client.post(path, json: ["app": .string(child.app), "id": .string(child.id)]))
+            guard self.current(g), self.device?.id == device.id else { return }
+            guard result["ok"].bool() else { throw ReadFailure("移出失败") }
+            self.notice = "已移出到顶层列表"
+            self.groupingRevision += 1
+            self.moreKids = [:]
+            try await self.loadChats(g)
         }
+    }
+
+    public func loadDelegationSettings() async {
+        await delegationSettings(change: nil)
+    }
+
+    public func setDelegationInfer(_ enabled: Bool) async {
+        guard !delegationInferBusy else { return }
+        await delegationSettings(change: enabled)
+    }
+
+    private func delegationSettings(change: Bool?) async {
+        guard let device else { return }
+        delegationRevision += 1
+        let revision = delegationRevision
+        delegationError = nil
+        let previous = delegationInfer
+        delegationInfer = change
+        delegationInferBusy = true
+        defer { if revision == delegationRevision { delegationInferBusy = false } }
+        do {
+            let path = try RelayClient.devicePath(device.id, "/api/settings/delegation")
+            let request: RelayRequest
+            if let change {
+                request = try client.post(path, json: ["delegation_infer": .bool(change)])
+            } else {
+                request = try client.get(path)
+            }
+            let response = try await client.json(request)
+            guard revision == delegationRevision, self.device?.id == device.id else { return }
+            guard case .bool(let value) = response["delegation_infer"] else { throw ReadFailure("无法读取归类设置") }
+            delegationInfer = value
+            if change != nil, groupDelegated { refreshGrouping() }
+        } catch {
+            guard revision == delegationRevision, self.device?.id == device.id else { return }
+            delegationInfer = previous
+            delegationError = describe(error)
+        }
+    }
+
+    public func openChild(_ child: Chat, parent: Chat?) {
+        open(childDestination(child, parent: parent))
     }
 }

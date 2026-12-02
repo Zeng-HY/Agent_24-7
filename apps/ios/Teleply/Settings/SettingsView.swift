@@ -1,76 +1,145 @@
+import StoreKit
 import SwiftUI
 import TeleplyDemo
 import TeleplyModel
 import TeleplyState
+import UIKit
 
-/// 设置 (spec 4.6; Android SettingsScreen): a full sheet with deeper pages in it. Only what users set, top to bottom:
-/// 对话 (已归档对话), 外观, 手机通知, 语音输入, the system permissions, 账号 (with 删除账号), 关于遥应 (with 隐私政策);
-/// 开发者选项 at the bottom holds the service address, the local demo and diagnostics. Without a computer there is no 对话,
-/// 手机通知 or 语音输入.
+/// 设置 (Android SettingsScreen): standard app hierarchy (Account & Computers → Conversations & Usage →
+/// Preferences → Help & About → Sign Out). Developer options stay hidden until unlocked by tapping the
+/// version 5 times in 关于遥应 (or in debug / demo / custom-server builds).
 struct SettingsView: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var deleting = false
+    @State private var deniedCount = 0
+    @AppStorage("teleply.developer.unlocked") private var devUnlocked = false
 
     /// Teleply's privacy policy, on its website (also linked under the web account page).
     static let privacyPolicy = URL(string: "https://pocketagentdesk.com/privacy")!
 
+    private var usageTitle: String {
+        let others = model.catalog.agents.contains { !$0.legacy && $0.caps.usage }
+        return others ? L("用量") : L("Codex 和 Claude 的用量")
+    }
+
+    private var showDeveloper: Bool {
+        devUnlocked || LaunchOptions.debugBuild || model.fixture || model.origin != .default
+    }
+
+    private var notifySummary: String {
+        switch model.push.phase {
+        case .on: return L("已开启")
+        case .off, .denied: return L("未开启")
+        case .checking, .unavailable: return ""
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                if model.device != nil {
-                    Section("对话") {
-                        NavigationLink("已归档对话") { ArchivedView(model: model) }
-                    }
-                    .listRowBackground(Palette.controlFill)
-                    // 11-17: Codex's and Claude's limits and when each resets, and one Codex reset from the phone.
-                    Section("用量") {
-                        NavigationLink("Codex 和 Claude 的用量") { UsageView(model: model) }
-                    }
-                    .listRowBackground(Palette.controlFill)
-                }
-                Section("外观") {
-                    AppearanceChoice(selection: model.theme) { model.setAppearance($0) }
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
-                }
-                if model.device != nil {
-                    NotifySection(model: model)
-                    VoiceSection(model: model)
-                }
-                PermissionSection()
-                if model.account != nil {
-                    Section("账号") {
-                        Button("我的电脑") {
+                if let account = model.account {
+                    Section {
+                        NavigationLink {
+                            AccountSettingsView(model: model, deleting: $deleting)
+                        } label: {
+                            LabeledContent("账号", value: account.email)
+                        }
+                        Button {
                             dismiss()
                             model.showComputers()
-                        }
-                        .foregroundStyle(Palette.ink)
-                        if !model.fixture {
-                            Button("退出登录", role: .destructive) {
-                                dismiss()
-                                model.logout()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("我的电脑")
+                                    .foregroundStyle(Palette.ink)
+                                Spacer()
+                                if let label = model.device?.label, !label.isEmpty {
+                                    Text(label)
+                                        .foregroundStyle(Palette.muted)
+                                        .lineLimit(1)
+                                }
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
                             }
-                            Button("删除账号", role: .destructive) { deleting = true }
                         }
                     }
                     .listRowBackground(Palette.controlFill)
                 }
-                Section("关于遥应") {
-                    LabeledContent("遥应", value: AppVersion.short)
-                    // Inside the app, not in Safari (App Review).
-                    Button("隐私政策") { InAppBrowser.open(Self.privacyPolicy) }
-                        .foregroundStyle(Palette.ink)
-                    NavigationLink("开源组件") { LicencesView() }
+                if model.device != nil {
+                    Section {
+                        NavigationLink("已归档对话") { ArchivedView(model: model) }
+                        NavigationLink(usageTitle) { UsageView(model: model) }
+                        NavigationLink("对话显示") { DisplaySettingsView(model: model) }
+                    }
+                    .listRowBackground(Palette.controlFill)
+                }
+                Section {
+                    NavigationLink {
+                        AppearanceSettingsView(model: model)
+                    } label: {
+                        LabeledContent("外观", value: L(themeLabel(model.theme)))
+                    }
+                    if model.device != nil {
+                        NavigationLink {
+                            NotifySettingsView(model: model)
+                        } label: {
+                            LabeledContent("通知", value: notifySummary)
+                        }
+                        NavigationLink("语音输入") { VoiceSettingsView(model: model) }
+                    }
+                    NavigationLink {
+                        PermissionSettingsView()
+                    } label: {
+                        LabeledContent("系统权限", value: deniedCount > 0 ? LF("%lld 项未允许", deniedCount) : "")
+                    }
                 }
                 .listRowBackground(Palette.controlFill)
                 Section {
-                    NavigationLink("开发者选项") { DeveloperView(model: model) }
+                    if !LaunchOptions.skipsGuidance {
+                        NavigationLink("新手指引") { GuideSettings(model: model) }
+                    }
+                    NavigationLink {
+                        AboutSettingsView(devUnlocked: $devUnlocked)
+                    } label: {
+                        LabeledContent("关于遥应", value: AppVersion.short)
+                    }
                 }
                 .listRowBackground(Palette.controlFill)
+                if showDeveloper {
+                    Section {
+                        NavigationLink("开发者选项") {
+                            DeveloperView(model: model, devUnlocked: $devUnlocked)
+                        }
+                    }
+                    .listRowBackground(Palette.controlFill)
+                }
+                if model.account != nil && !model.fixture {
+                    Section {
+                        Button("退出登录", role: .destructive) {
+                            dismiss()
+                            model.logout()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .listRowBackground(Palette.controlFill)
+                }
             }
             .scrollContentBackground(.hidden)
             .background(Palette.page)
+            .task(id: model.device?.id) {
+                await model.pushRefresh()
+                deniedCount = await deniedPermissionCount()
+            }
+            .onChange(of: scenePhase) {
+                if scenePhase == .active {
+                    Task {
+                        await model.pushRefresh()
+                        deniedCount = await deniedPermissionCount()
+                    }
+                }
+            }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -87,6 +156,155 @@ struct SettingsView: View {
         .presentationBackground(Palette.page)
         // A new service starts over like a fresh launch (spec 4.6): the sheet makes way for it.
         .onChange(of: model.origin) { dismiss() }
+    }
+}
+
+private func themeLabel(_ value: String) -> String {
+    switch value {
+    case "light": return "浅色"
+    case "dark": return "深色"
+    default: return "跟随系统"
+    }
+}
+
+/// 设置 → 账号: email and Delete Account (kept away from Sign Out to prevent accidental taps).
+private struct AccountSettingsView: View {
+    let model: AppModel
+    @Binding var deleting: Bool
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("邮箱", value: model.account?.email ?? "")
+            }
+            .listRowBackground(Palette.controlFill)
+            if !model.fixture {
+                Section {
+                    Button("删除账号", role: .destructive) { deleting = true }
+                }
+                .listRowBackground(Palette.controlFill)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Palette.page)
+        .navigationTitle("账号管理")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 设置 → 对话显示: cross-assistant child conversation grouping switches.
+private struct DisplaySettingsView: View {
+    let model: AppModel
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("将跨助手子对话折叠到主对话下", isOn: Binding(get: { model.groupDelegated }, set: model.setGroupDelegated))
+                Toggle("自动识别外部工具发起的子对话", isOn: Binding(get: { model.delegationInfer ?? false }, set: { enabled in
+                    Task { await model.setDelegationInfer(enabled) }
+                }))
+                .disabled(model.device == nil || model.delegationInferBusy || model.delegationInfer == nil)
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("把同一次任务里其他助手或外部脚本发起的对话归到主对话下，可随时移回顶层。")
+                    if let error = model.delegationError {
+                        Text(L(error)).foregroundStyle(Palette.danger)
+                        Button("重试") { Task { await model.loadDelegationSettings() } }
+                    }
+                }
+            }
+            .listRowBackground(Palette.controlFill)
+            .tint(.green)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Palette.page)
+        .navigationTitle("对话显示")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: model.device?.id) { await model.loadDelegationSettings() }
+    }
+}
+
+/// 设置 → 外观: standard checkmark list for system / light / dark.
+private struct AppearanceSettingsView: View {
+    let model: AppModel
+    private static let choices = [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")]
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(Self.choices, id: \.0) { value, label in
+                    Button {
+                        model.setAppearance(value)
+                    } label: {
+                        HStack {
+                            Text(L(label))
+                                .foregroundStyle(Palette.ink)
+                            Spacer()
+                            if model.theme == value {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Palette.accent)
+                            }
+                        }
+                    }
+                    .accessibilityAddTraits(model.theme == value ? [.isSelected] : [])
+                }
+            }
+            .listRowBackground(Palette.controlFill)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Palette.page)
+        .navigationTitle("外观")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 设置 → 关于遥应: version (tap 5 times to toggle Developer Options), privacy policy, open-source licences.
+private struct AboutSettingsView: View {
+    @Binding var devUnlocked: Bool
+    @State private var taps = 0
+    @State private var hint: String?
+
+    var body: some View {
+        List {
+            Section {
+                Button {
+                    let next = taps + 1
+                    if next >= 5 {
+                        taps = 0
+                        devUnlocked.toggle()
+                        hint = devUnlocked ? L("已开启开发者选项") : L("已隐藏开发者选项")
+                    } else {
+                        taps = next
+                        if next >= 3 {
+                            hint = devUnlocked
+                                ? LF("再点 %lld 次隐藏开发者选项", 5 - next)
+                                : LF("再点 %lld 次开启开发者选项", 5 - next)
+                        } else {
+                            hint = nil
+                        }
+                    }
+                } label: {
+                    LabeledContent("版本", value: AppVersion.short)
+                        .foregroundStyle(Palette.ink)
+                }
+            } footer: {
+                if let hint {
+                    Text(hint)
+                }
+            }
+            .listRowBackground(Palette.controlFill)
+            Section {
+                // Inside the app, not in Safari (App Review).
+                Button("隐私政策") { InAppBrowser.open(SettingsView.privacyPolicy) }
+                    .foregroundStyle(Palette.ink)
+                NavigationLink("开源组件") { LicencesView() }
+            }
+            .listRowBackground(Palette.controlFill)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Palette.page)
+        .navigationTitle("关于遥应")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -159,71 +377,80 @@ private struct DeleteAccountSheet: View {
 }
 
 /// 开源组件: what the app is built from and where the marks come from (spec 11).
-/// 外观 (web segmented choice; Android SegmentedChoice): one capsule track with a thumb that slides to the choice, each
-/// choice as tall as a list row (user 10-28: "浅色深色的控件不够大，那个滑动按钮调大一些，跟常规切换的大小差不多即可").
-private struct AppearanceChoice: View {
-    let selection: String
-    let choose: (String) -> Void
-    @Environment(\.colorScheme) private var scheme
-    @Namespace private var thumb
-    private static let choices = [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")]
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Self.choices, id: \.0) { value, label in
-                let chosen = value == selection
-                Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { choose(value) }
-                } label: {
-                    Text(label)
-                        .font(.body.weight(chosen ? .semibold : .regular))
-                        .foregroundStyle(chosen ? Palette.ink : Palette.muted)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background {
-                            if chosen {
-                                Capsule()
-                                    .fill(scheme == .dark ? Color(red: 0x38 / 255, green: 0x38 / 255, blue: 0x3A / 255) : .white)
-                                    .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.1), radius: 3, y: 1)
-                                    .matchedGeometryEffect(id: "thumb", in: thumb)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(chosen ? [.isSelected] : [])
-            }
-        }
-        .padding(4)
-        .background(Palette.controlFill, in: Capsule())
-    }
-}
-
 private struct LicencesView: View {
     var body: some View {
         ScrollView {
-            Text("Markdown 解析用苹果维护的 swift-markdown 0.9.0（Apache-2.0）和 swift-cmark 0.9.0（BSD-2-Clause）。Claude、DeepSeek 图形来自 Simple Icons（CC0），Codex 图形来自 SVG Logos（CC0）；这些标志归各自公司所有。")
-                .bodyFont()
-                .foregroundStyle(Palette.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Markdown 解析用苹果维护的 swift-markdown 0.9.0（Apache-2.0）和 swift-cmark 0.9.0（BSD-2-Clause）。Claude、DeepSeek 图形来自 Simple Icons（CC0），Codex 图形来自 SVG Logos（CC0）；这些标志归各自公司所有。")
+                    .bodyFont()
+                    .foregroundStyle(Palette.ink)
+                Text("代码页用 highlight.js 11.12.0（BSD-3-Clause），许可证全文如下：")
+                    .bodyFont()
+                    .foregroundStyle(Palette.ink)
+                Text(Self.highlightLicense)
+                    .captionFont()
+                    .foregroundStyle(Palette.muted)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
         }
         .background(Palette.page)
         .navigationTitle("开源组件")
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private static let highlightLicense = """
+    BSD 3-Clause License
+
+    Copyright (c) 2006, Ivan Sagalaev.
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice, this
+      list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+
+    * Neither the name of the copyright holder nor the names of its
+      contributors may be used to endorse or promote products derived from
+      this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+    """
 }
 
-/// 开发者选项 (spec 4.6; Android DeveloperScreen): for building and looking into problems, out of users' way. Where
-/// the app connects, the local demo, 诊断测速, 诊断记录 and what this build is.
+/// 开发者选项: for building and looking into problems, hidden from regular users.
 struct DeveloperView: View {
     let model: AppModel
+    @Binding var devUnlocked: Bool
     @Environment(Chrome.self) private var chrome
+    @Environment(\.dismiss) private var pop
     @State private var speed = SpeedLog.shared
+    @State private var verifiedSandbox = false
     @State private var network = DemoHolder.shared.network
     @State private var probing = false
     /// 11-17: the conversation page's probe line (ConversationView), for "reading above is pulled back to the bottom".
     @AppStorage("TeleplyScrollProbe") private var scrollProbe = false
+    /// The window shown as if it were narrow (RootView), to check the one-page layout on an iPad.
+    @AppStorage("TeleplyForceNarrow") private var forceNarrow = false
+
+    private var canHide: Bool {
+        devUnlocked && !LaunchOptions.debugBuild && !model.fixture && model.origin == .default
+    }
 
     var body: some View {
         List {
@@ -231,19 +458,35 @@ struct DeveloperView: View {
                 NavigationLink {
                     ServiceAddressView(model: model)
                 } label: {
-                    LabeledContent("服务地址", value: model.fixture ? "本地示例" : String(model.origin.header.dropFirst("https://".count)))
+                    LabeledContent("服务地址", value: model.fixture ? L("本地示例") : String(model.origin.header.dropFirst("https://".count)))
                 }
                 if !model.serverVersion.isEmpty {
                     LabeledContent("服务版本", value: model.serverVersion)
                 }
             } header: {
                 Text("服务")
-            } footer: {
-                Text("给开发和排查问题用，平常用不到。")
             }
-            Section("本地示例") {
-                if model.fixture {
-                    LabeledContent("正在使用本地示例", value: "固定数据")
+            .listRowBackground(Palette.controlFill)
+            Section("示例") {
+                if RecordingEntry.visible(debug: LaunchOptions.debugBuild, verifiedSandbox: verifiedSandbox) {
+                    Button {
+                        dismissAll()
+                        model.openRecording(english: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true,
+                                            card: LocalRecordingCard(), grant: BackgroundTime.begin)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("录屏演示").foregroundStyle(Palette.ink)
+                            Text("打开后锁屏，几秒后会来一个批准请求。").captionFont().foregroundStyle(Palette.muted)
+                        }
+                    }
+                }
+                if model.recording != nil {
+                    Button("退出录屏演示") {
+                        dismissAll()
+                        model.relaunch()
+                    }
+                } else if model.fixture {
+                    LabeledContent("本地示例", value: L("使用中"))
                     Picker("示例网络", selection: $network) {
                         ForEach(DemoNetwork.allCases, id: \.self) { value in
                             Text(value.label).tag(value)
@@ -257,13 +500,13 @@ struct DeveloperView: View {
                         model.openDemo()
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("打开本地示例").foregroundStyle(Palette.ink)
+                            Text("本地示例").foregroundStyle(Palette.ink)
                             Text("固定数据，不连接真实服务").captionFont().foregroundStyle(Palette.muted)
                         }
                     }
                 }
             }
-            // 0.6.0：开关已挪到 手机通知；这里只留试岛和排查用的按钮。
+            .listRowBackground(Palette.controlFill)
             Section {
                 Button("试一下灵动岛") { Task { await model.islandDemo() } }
                     .disabled(model.island.working)
@@ -274,19 +517,22 @@ struct DeveloperView: View {
                         .disabled(model.island.working)
                 }
                 if model.island.enabled == false {
-                    Text("系统里关了遥应的实时活动：到系统设置 → 遥应 里打开。")
+                    Text(L(islandUnavailable))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                 }
                 if let note = model.island.note {
-                    Text(note).noteFont().foregroundStyle(Palette.muted)
+                    Text(L(note)).noteFont().foregroundStyle(Palette.muted)
                 }
-                NavigationLink("灵动岛样子") { IslandPreviewPage() }
+                if UIDevice.current.userInterfaceIdiom != .pad {
+                    NavigationLink("灵动岛样子") { IslandPreviewPage() }
+                }
             } header: {
                 Text("灵动岛")
             } footer: {
                 Text("岛出现在灵动岛、锁屏和待机显示里；锁屏上看卡片，灵动岛要解锁回桌面看。")
             }
+            .listRowBackground(Palette.controlFill)
             Section {
                 Toggle("显示操作耗时", isOn: Binding(get: { speed.enabled }, set: { speed.setEnabled($0) }))
                 Button("测一下连接") { probe() }
@@ -294,37 +540,51 @@ struct DeveloperView: View {
                 Button("清空记录") { speed.clear() }
                     .disabled(speed.records.isEmpty)
                 if !speed.records.isEmpty || speed.enabled {
-                    Text(speed.records.isEmpty ? "暂无记录" : speed.records.joined(separator: "\n\n"))
+                    Text(L(speed.records.isEmpty ? "暂无记录" : speed.records.joined(separator: "\n\n")))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                 }
-            } header: {
-                Text("诊断测速")
-            }
-            Section {
                 Toggle("显示滚动诊断", isOn: $scrollProbe)
-            } header: {
-                Text("滚动诊断")
-            } footer: {
-                Text("对话页上方多一行黄字：是否跟着最新内容、离底部远近、手指在不在滑，以及刚才是什么把页面拉动了。查「往上翻被拉回底部」用，查完关掉。")
-            }
-            Section {
                 NavigationLink("最近的请求") { RecordsView() }
                 ShareLink(item: DiagnosticsExport(), preview: SharePreview("遥应诊断记录")) {
                     Text("导出诊断记录")
                 }
             } header: {
-                Text("诊断记录")
+                Text("诊断")
             } footer: {
-                Text("包括最近的请求（方法、路径、状态、耗时，不含内容和登录凭据）、应用自己的记录和系统收集的崩溃报告。")
+                Text("诊断记录包括最近的请求耗时和崩溃报告，不含对话内容和登录凭据。")
             }
+            .listRowBackground(Palette.controlFill)
+            #if DEBUG
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Section {
+                    Toggle("按窄窗口显示", isOn: $forceNarrow)
+                } header: {
+                    Text("窗口")
+                } footer: {
+                    Text("把界面按手机宽度显示，检查窄窗口的列表和推出的对话。只在这个调试版里有。")
+                }
+                .listRowBackground(Palette.controlFill)
+            }
+            #endif
             Section {
                 LabeledContent("版本", value: AppVersion.display)
                 LabeledContent("包名", value: Bundle.main.bundleIdentifier ?? "com.pocketagentdesk.teleply")
             } header: {
-                Text("这个版本")
+                Text("构建信息")
             } footer: {
                 Text("新版本由 TestFlight 提醒和安装。")
+            }
+            .listRowBackground(Palette.controlFill)
+            if canHide {
+                Section {
+                    Button("隐藏开发者选项") {
+                        devUnlocked = false
+                        pop()
+                    }
+                    .foregroundStyle(Palette.ink)
+                }
+                .listRowBackground(Palette.controlFill)
             }
         }
         .scrollContentBackground(.hidden)
@@ -332,11 +592,26 @@ struct DeveloperView: View {
         .navigationTitle("开发者选项")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.islandReadEnabled() }
+        .task {
+            #if !DEBUG
+            if let result = try? await AppTransaction.shared, case .verified(let transaction) = result {
+                verifiedSandbox = transaction.environment == .sandbox
+            }
+            #endif
+        }
     }
 
     /// 打开本地示例 starts over on the demo: the sheet goes first (this page's own dismiss would only go back).
     private func dismissAll() {
         chrome.settings = false
+    }
+
+    /// Why there are no islands: the system's switch, or an iPad that has no Dynamic Island and may have no Live
+    /// Activities (the app never starts one when the system says no).
+    private var islandUnavailable: String {
+        UIDevice.current.userInterfaceIdiom == .pad
+            ? "这台 iPad 没有可用的实时活动：iPadOS 支持时到 设置 → 遥应 里打开；不支持时就用不了。"
+            : "系统里关了遥应的实时活动：到系统设置 → 遥应 里打开。"
     }
 
     /// 测一下连接: three status reads of the computer, each timed (web).
@@ -359,7 +634,7 @@ private struct RecordsView: View {
     var body: some View {
         let lines = DiagnosticsLog.shared.recent
         ScrollView {
-            Text(lines.isEmpty ? "暂无记录" : lines.joined(separator: "\n"))
+            Text(lines.isEmpty ? L("暂无记录") : lines.joined(separator: "\n"))
                 .scaledFont(12, design: .monospaced, relativeTo: .caption)
                 .foregroundStyle(Palette.ink)
                 .textSelection(.enabled)
@@ -413,7 +688,7 @@ private struct ServiceAddressView: View {
                         .disabled(model.busy)
                 }
                 if let error = model.error {
-                    Text(error)
+                    Text(L(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -462,7 +737,9 @@ final class SpeedLog {
         records = Array(([time + " " + text] + records).prefix(10))
         if notify {
             serial += 1
-            shown = (serial, text, ["成功", "请求完成"].contains(result))
+            // 11-27 (design 11-27 §4.4.3): a send's outcome may carry the phone→computer and computer times after it
+            // ("请求完成 · 手机→电脑 0.6 秒 · 电脑处理 3.2 秒"), so the first words decide what colour the toast is.
+            shown = (serial, text, ["成功", "请求完成"].contains { result.hasPrefix($0) })
         }
     }
 

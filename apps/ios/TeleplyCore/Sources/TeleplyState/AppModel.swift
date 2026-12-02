@@ -66,15 +66,25 @@ public struct AppServices: Sendable {
 }
 
 /// The app's pages and where it stands (Android ReaderViewModel), on the main actor. Each user action runs as one
-/// operation; a newer one cancels the older, and an answer that comes back for a page no longer shown is dropped.
+/// operation; a newer one cancels the older (with the list beside the conversation, the list's own actions and the
+/// conversation's are separate lanes, see [operation]), and an answer that comes back for a page no longer shown is
+/// dropped.
 @Observable
 public final class AppModel {
     public enum Screen: String, Sendable {
         case launch, login, devices, chats, reading
     }
 
+    /// What an action does. A phone runs one action at a time; with the list beside the conversation (sideBySide)
+    /// the list's own actions and the conversation's keep their own lane (see [operation]).
+    public enum WorkLane: Sendable, Hashable {
+        case page, reading, list
+    }
+
     // Where the app stands
     public internal(set) var screen = Screen.launch
+    /// The window is wide enough for the list and the conversation side by side (iPad only; the view decides).
+    public internal(set) var sideBySide = false
     public internal(set) var origin: ServiceOrigin
     /// A random id per sign-in that keeps this phone's records apart; kept across a sign-in that ran out when the
     /// same account comes back (it owns the same computer), since the relay gives no stable account id.
@@ -82,17 +92,46 @@ public final class AppModel {
     /// The source in use: where opening a conversation reads from.
     public internal(set) var app = "codex"
     public internal(set) var theme = "system"
-    public internal(set) var account: Account?
+    public internal(set) var account: Account? {
+        didSet {
+            if oldValue?.email != account?.email || account == nil { resetVoicePass() }
+            if oldValue != account && cloudVoiceAvailable { requestVoiceRenewal() }
+        }
+    }
+    public internal(set) var voiceEnabled = false {
+        didSet {
+            if !oldValue && voiceEnabled && cloudVoiceAvailable { requestVoiceRenewal() }
+        }
+    }
+    @ObservationIgnored public var warmVoiceServer: (URL) -> Void = { _ in }
+    @ObservationIgnored var voiceWarmTimes: [String: ContinuousClock.Instant] = [:]
+    public var useComputerVoice = UserDefaults.standard.bool(forKey: "teleply.voice.useComputer") {
+        didSet {
+            UserDefaults.standard.set(useComputerVoice, forKey: "teleply.voice.useComputer")
+            if useComputerVoice { resetVoicePass() } else { requestVoiceRenewal() }
+        }
+    }
+    @ObservationIgnored var cachedVoicePass: VoicePass?
+    @ObservationIgnored var voicePassRequest: Task<VoicePass, Error>?
+    @ObservationIgnored var voiceRenewal: Task<Void, Never>?
+    @ObservationIgnored var passEpoch = 0
     public internal(set) var device: Computer?
     public internal(set) var serverVersion = ""
-    public internal(set) var emailEnabled = false
+    /// 注册开没开 (GET /account/config; design 11-29): unknown until the relay answers once. A failed read changes
+    /// nothing, so 登录 shows 重新检查是否开放注册 rather than 暂未开放注册 (AppModel+Signup).
+    public internal(set) var signupFlag = SignupFlag.unknown
+    /// A quiet read of /account/config is under way (while nothing is known, 登录 shows 正在确认是否开放注册…).
+    public internal(set) var signupReading = false
     /// The sign-in ran out; the place is kept for after signing in again.
     public internal(set) var expired = false
     public internal(set) var busy = false
     public var error: String?
+    /// The list's own failure while it is beside a conversation (the page's [error] stays the conversation's).
+    public internal(set) var listError: String?
     /// A short line that comes and goes (归档、恢复…).
     public var notice: String?
     /// The local demo: nothing is saved and no real service is asked.
+    public internal(set) var recording: RecordingDemo?
     public internal(set) var fixture = false
 
     // The list (AppModel+List)
@@ -110,12 +149,23 @@ public final class AppModel {
     public internal(set) var drafts: [String: String] = [:]
     /// The bar under the list after a swipe: 对话已归档 with 撤销 (AppModel+Archive).
     public internal(set) var undo: ArchiveUndo?
+    @ObservationIgnored let groupingDefaults: UserDefaults
+    public internal(set) var groupDelegated: Bool
+    public internal(set) var delegationInfer: Bool?
+    public internal(set) var delegationInferBusy = false
+    public internal(set) var delegationError: String?
+    @ObservationIgnored var groupingRevision = 0
+    @ObservationIgnored var delegationRevision = 0
     public internal(set) var moreKids: [String: [Chat]] = [:]
     public internal(set) var sources = SourceInfo()
     public internal(set) var tree: JSONValue = [:]
     public internal(set) var treeError: String?
+    /// The assistants this computer offers (GET /api/agents, handoff 3.2): the three built-ins until it answers, and
+    /// also what an older computer (404) keeps. Names, colours, marks and capability bits all come from here.
+    public internal(set) var catalog = AgentCatalogSnapshot.builtin
 
     // Reading (AppModel+Reading)
+    public internal(set) var forkPromptNote: String?
     public internal(set) var chat: Chat?
     public internal(set) var messages: [Message] = []
     public internal(set) var cursor: String?
@@ -172,22 +222,40 @@ public final class AppModel {
     /// Goes up whenever [client] is replaced, so the live connection can tell an old client from a new one.
     @ObservationIgnored var clientGeneration = 0
     @ObservationIgnored var work: Task<Void, Never>?
-    @ObservationIgnored var generation = 0
+    @ObservationIgnored var readingWork: Task<Void, Never>?
+    @ObservationIgnored var listWork: Task<Void, Never>?
+    /// The newest action of each lane; [current] tells whether one is still wanted. Numbers are unique across lanes,
+    /// so a cancelled action of one lane can never pass for another lane's newest.
+    @ObservationIgnored var generationCounter = 0
+    @ObservationIgnored var pageGeneration = 0
+    @ObservationIgnored var readingGeneration = 0
+    @ObservationIgnored var listGeneration = 0
+    /// The lanes with work under way; [busy] while any is.
+    var busyLanes: Set<WorkLane> = []
     @ObservationIgnored var pendingRestore: Place?
     @ObservationIgnored var foreground = true
+    @ObservationIgnored var renewedSinceBackground = false
     @ObservationIgnored var devicePoll: Task<Void, Never>?
     @ObservationIgnored var listPoll: Task<Void, Never>?
     /// Back from a conversation the list is read by back() itself; the 10 s read then starts with a wait.
     @ObservationIgnored var listJustRead = false
     @ObservationIgnored var treeTask: Task<Void, Never>?
     @ObservationIgnored var treeToken = 0
+    /// The catalog kept for each computer this phone entered (AppModel+List), and the read under way for the one in use.
+    @ObservationIgnored let agentCatalog = AgentCatalog()
+    @ObservationIgnored var agentsTask: Task<Void, Never>?
+    /// The computer [catalog] belongs to; "" before one is entered.
+    @ObservationIgnored var agentsFor = ""
     @ObservationIgnored var treeMore: [String: Int] = [:]
     @ObservationIgnored var treeAt: Date?
     /// Clears the page just left once its slide-out is over.
     @ObservationIgnored var leaving: Task<Void, Never>?
     @ObservationIgnored var undoSerial = 0
-    /// Whether each computer has its voice service on, as asked once.
-    @ObservationIgnored var voiceOn: [String: Bool] = [:]
+    /// How each computer's voice goes, and when it was last asked (ms; see AppModel+Archive).
+    @ObservationIgnored var voiceRoutes: [String: VoiceRouteDecision] = [:]
+    var termCache: (scope: String, device: String, dictionary: VoiceDictionary)?
+    @ObservationIgnored var termRevision = 0
+
     /// Archives under way by row; 撤销 waits for its own to finish first.
     @ObservationIgnored var archiving: [String: Task<Bool, Never>] = [:]
     /// The new conversation's sheet being filled and opened (tests wait for it).
@@ -199,8 +267,15 @@ public final class AppModel {
     @ObservationIgnored var draftsTouched: Set<String> = []
     /// Messages of the open conversation that 展开全文 made whole, by id: a later read keeps them whole.
     @ObservationIgnored var wholeMessages: [String: Message] = [:]
+    /// When /account/config last answered for the address in use, and the quiet read under way (AppModel+Signup).
+    @ObservationIgnored var signupAnsweredAt: Date?
+    @ObservationIgnored var signupTask: Task<Void, Never>?
+    /// Goes up when a read starts and when an address is dropped, so a late answer is not taken for the new one.
+    @ObservationIgnored var signupReads = 0
 
-    public init(services: AppServices) {
+    public init(services: AppServices, groupingDefaults: UserDefaults = .standard) {
+        self.groupingDefaults = groupingDefaults
+        groupDelegated = groupingDefaults.bool(forKey: "teleply.groupDelegated")
         self.services = services
         origin = services.defaultOrigin
         client = RelayClient(origin: services.defaultOrigin, transport: services.transport, vault: services.vault)
@@ -219,6 +294,10 @@ public final class AppModel {
         self.conversation = conversation
         self.workspace = workspace
         jobs = NewChatJobs(pacer: services.pacer, store: services.store, now: services.now)
+        conversation.canLearnVoice = { [weak self] key in
+            guard let self, key.scope == self.scope, key.device == self.device?.id else { return false }
+            return self.voiceDictionary?.structured == true
+        }
         workspace.created = { [weak self] job in self?.jobCreated(job) }
         conversation.draftLeft = { [weak self] key, words in self?.noteDraft(key, words) }
         // A send the computer took: the island for that conversation starts (阶段一).
@@ -233,65 +312,143 @@ public final class AppModel {
 
     // MARK: Operations
 
-    /// Runs one user action; a newer one cancels it. Errors become the page's message; a 401 goes to 登录 with
-    /// the place kept. What the page said before goes as it starts.
-    func operation(_ block: @escaping (Int) async throws -> Void) {
+    /// Runs one user action. On a phone a newer one cancels it, as before. With the list beside the conversation,
+    /// the list's own actions and the conversation's run in their own lanes: a search on the left no longer cancels
+    /// the conversation loading on the right, and neither cancels the other; a page action (signing in, another
+    /// computer, 新建对话) still cancels everything. Errors become the page's message; a 401 goes to 登录 with the
+    /// place kept. What the page said before goes as it starts.
+    func operation(_ lane: WorkLane = .page, _ block: @escaping (Int) async throws -> Void) {
+        if sideBySide {
+            switch lane {
+            case .page:
+                cancelLanes()
+                pageGeneration = nextGeneration()
+                work = run(.page, pageGeneration, block)
+            case .reading:
+                readingWork?.cancel()
+                readingGeneration = nextGeneration()
+                readingWork = run(.reading, readingGeneration, block)
+            case .list:
+                listWork?.cancel()
+                listGeneration = nextGeneration()
+                listWork = run(.list, listGeneration, block)
+            }
+        } else {
+            // The phone's one action at a time: any new action cancels what ran before, whatever lane it names.
+            cancelLanes()
+            pageGeneration = nextGeneration()
+            work = run(.page, pageGeneration, block)
+        }
+    }
+
+    /// Cancels every lane's work and forgets its place (a page action, 退出, the demo).
+    private func cancelLanes() {
         work?.cancel()
-        generation += 1
-        let g = generation
+        readingWork?.cancel()
+        listWork?.cancel()
+        pageGeneration = 0
+        readingGeneration = 0
+        listGeneration = 0
+        busyLanes = []
+        busy = false
+    }
+
+    private func run(_ lane: WorkLane, _ g: Int, _ block: @escaping (Int) async throws -> Void) -> Task<Void, Never> {
+        busyLanes.insert(lane)
         busy = true
-        error = nil
-        forms.said = nil
-        work = Task { [weak self] in
+        if lane == .list && sideBySide { listError = nil } else { error = nil }
+        if lane == .page { forms.said = nil }
+        return Task { [weak self] in
             do {
                 try await block(g)
             } catch is CancellationError {
             } catch {
-                self?.fail(g, error)
+                self?.fail(g, lane, error)
             }
-            guard let self, g == self.generation else { return }
-            self.busy = false
+            guard let self, self.current(g) else { return }
+            self.busyLanes.remove(lane)
+            self.busy = !self.busyLanes.isEmpty
             self.live()
         }
     }
 
-    func current(_ g: Int) -> Bool {
-        g == generation && !Task.isCancelled
+    private func nextGeneration() -> Int {
+        generationCounter += 1
+        return generationCounter
     }
 
-    func fail(_ g: Int, _ failure: any Error) {
-        guard g == generation else { return }
-        error = describe(failure)
+    func current(_ g: Int) -> Bool {
+        g != 0 && (g == pageGeneration || g == readingGeneration || g == listGeneration) && !Task.isCancelled
+    }
+
+    func fail(_ g: Int, _ lane: WorkLane, _ failure: any Error) {
+        guard current(g) else { return }
+        let said = describe(failure)
+        if lane == .list && sideBySide { listError = said } else { error = said }
         if (failure as? ServiceFailure)?.status == 401 {
+            // 登录 says why, whatever lane found it.
+            error = said
             screen = .login
             expired = true
         }
     }
 
-    /// Waits until the page's work (and a sidebar read it started) is done: for tests and the launch screen.
+    /// Waits until the page's work, the conversation's and the list's (and a sidebar read it started) are done: for
+    /// tests and the launch screen.
     public func settle() async {
         while let running = work {
             await running.value
             if work == running { break }
         }
+        while let running = readingWork {
+            await running.value
+            if readingWork == running { break }
+        }
+        while let running = listWork {
+            await running.value
+            if listWork == running { break }
+        }
         await treeTask?.value
+        while let running = agentsTask {
+            await running.value
+            if agentsTask == running { break }
+        }
+        while let running = signupTask {
+            await running.value
+            if signupTask == running { break }
+        }
         await leaving?.value
     }
 
     func cancelWork() {
-        work?.cancel()
-        generation += 1
-        busy = false
+        cancelLanes()
         error = nil
+        listError = nil
+    }
+
+    /// The conversation's load is no longer wanted (back to the list); the list's own work stays.
+    func cancelReadingWork() {
+        readingWork?.cancel()
+        readingGeneration = 0
+        busyLanes.remove(.reading)
+        if busyLanes.isEmpty { busy = false }
     }
 
     func useClient(_ next: RelayClient) {
         client = next
+        termCache = nil
+        termRevision += 1
+        resetVoicePass()
+        voiceEnabled = false
         clientGeneration += 1
     }
 
     /// Back to nothing held for another account, service or the demo; the appearance and source stay.
     func clearAll() {
+        recording?.close()
+        recording = nil
+        termCache = nil
+        termRevision += 1
         account = nil
         device = nil
         expired = false
@@ -302,21 +459,34 @@ public final class AppModel {
         hidden = []
         drafts = [:]
         draftsFor = nil
+        delegationRevision += 1
+        delegationError = nil
+        delegationInfer = nil
+        delegationInferBusy = false
+        groupingRevision += 1
         moreKids = [:]
         sources = SourceInfo()
         tree = [:]
         treeError = nil
         treeTask?.cancel()
+        agentsTask?.cancel()
+        agentsTask = nil
+        agentsFor = ""
+        catalog = AgentCatalogSnapshot.builtin
+        AgentCatalogSnapshot.current = catalog
+        shareCatalog()
         treeMore = [:]
         treeAt = nil
         pendingNew = nil
         jobSheet = nil
         undo = nil
+        listError = nil
         forms.reset()
         clearReading()
     }
 
     func clearReading() {
+        forkPromptNote = nil
         chat = nil
         messages = []
         wholeMessages = [:]
@@ -350,7 +520,7 @@ public final class AppModel {
         start()
     }
 
-    func begin(_ g: Int) async throws {
+    func begin(_ g: Int, resumeSession: Bool = true) async throws {
         await moveToDomain()
         let place = await services.store.place()
         guard current(g) else { return }
@@ -363,7 +533,9 @@ public final class AppModel {
         origin = (try? ServiceOrigin(place.origin)) ?? services.defaultOrigin
         screen = .launch
         useClient(RelayClient(origin: origin, transport: services.transport, vault: services.vault))
-        try await restore(g)
+        // Another address starts from "not known yet": what the old one said no longer counts (design 11-29 §2.4).
+        forgetSignup()
+        try await restore(g, resumeSession: resumeSession)
     }
 
     /// Teleply's own service moved from its IP to its domain (docs/handoff-domain.md), and the relay answers on both
@@ -394,7 +566,7 @@ public final class AppModel {
     /// Where the app stands at launch (web account page): not signed in → 登录; signed in → the computer used last
     /// when it is online, the only computer when there is one, otherwise 我的电脑. A service out of reach stays on
     /// 登录 with why.
-    func restore(_ g: Int) async throws {
+    func restore(_ g: Int, resumeSession: Bool = true) async throws {
         let config: AccountConfig
         do {
             config = try await client.accountConfig()
@@ -407,9 +579,11 @@ public final class AppModel {
             return
         }
         guard current(g) else { return }
+        voiceEnabled = config.voiceEnabled
         serverVersion = config.version
-        emailEnabled = config.emailEnabled
+        noteSignup(config)
         screen = .login
+        guard resumeSession else { pendingRestore = nil; return }
         let place = pendingRestore
         if let saved = place?.device, !saved.isEmpty { device = Computer(id: saved, label: "待核对电脑", connectable: false) }
         if let saved = place?.chat, !saved.isEmpty { chat = Chat(id: saved, title: place?.title ?? "") }
@@ -457,10 +631,18 @@ public final class AppModel {
     }
 
     func signIn(_ g: Int, name: String, password: String) async throws {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !password.isEmpty else { throw ReadFailure("请输入账号与密码。") }
-        try await client.login(name: name, password: password)
-        try await signedIn(g)
+        do {
+            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !password.isEmpty else { throw ReadFailure("请输入账号与密码。") }
+            try await client.login(name: name, password: password)
+            try await signedIn(g)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // 登录 failed (a wrong password or a lost connection): ask /account/config again while 注册 is unknown.
+            signupAfterFailedLogin()
+            throw error
+        }
     }
 
     /// The relay gave a sign-in (登录, or 验证 and 保存密码 with the emailed code): back where the app was when the same
@@ -468,6 +650,11 @@ public final class AppModel {
     func signedIn(_ g: Int) async throws {
         let account = try await client.account()
         guard current(g) else { return }
+        if account.plan == "pro", !fixture {
+            let config = try? await client.accountConfig()
+            guard current(g) else { return }
+            voiceEnabled = config?.voiceEnabled ?? false
+        }
         forms.reset()
         // A computer id belongs to exactly one account: the same computer means the same account came back.
         let previousDevice = device, previousChat = chat
@@ -494,6 +681,7 @@ public final class AppModel {
             self.scope = scope
             screen = .devices
         }
+        requestVoiceRenewal()
         await persistSelection(scope: scope, device: sameOwner ? previousDevice?.id ?? "" : "",
                                chat: sameOwner ? previousChat?.id ?? "" : "", title: sameOwner ? previousChat?.title ?? "" : "")
     }
@@ -505,8 +693,11 @@ public final class AppModel {
             guard let self else { return }
             await self.pushSignOut()
             try? await self.client.logout()
+            // 退出登录 leaves nothing of the answer caches on this phone (§7).
+            AnswerCaches.clearAll(caches: WorkspaceModel.cachesRoot)
             await self.persistSelection(scope: self.scope, device: "")
             guard self.current(g) else { return }
+            self.agentCatalog.forget()
             self.clearAll()
             self.screen = .login
         }
@@ -541,6 +732,10 @@ public final class AppModel {
             guard self.current(g) else { return }
             let filter = self.listSource == "all" || known?.contains(self.listSource) == true ? self.listSource : "all"
             // Old content goes before selecting, even if the new selection fails.
+            self.delegationRevision += 1
+            self.delegationInfer = nil
+            self.delegationInferBusy = false
+            self.delegationError = nil
             self.device = nil
             self.chats = []
             self.clearReading()
@@ -583,6 +778,8 @@ public final class AppModel {
         operation { [weak self] g in
             guard let self else { return }
             try await self.client.revokeDevice(computer.id)
+            // 移除 leaves nothing kept of this computer's answers on the phone (§7).
+            AnswerCaches.clearComputer(caches: WorkspaceModel.cachesRoot, computer: computer.id)
             let account = try await self.client.account()
             guard self.current(g) else { return }
             self.account = account
@@ -615,10 +812,27 @@ public final class AppModel {
 
     // MARK: The phone, the service and the demo
 
+    /// Renews connections once per return from the background, before foreground callbacks start requests.
+    public func willComeToFront() {
+        guard !foreground, !renewedSinceBackground else { return }
+        if let connections = client.transport as? any RelayConnectionFlushing {
+            for pool in ConnectionPool.allCases {
+                connections.flushConnections(pool, because: .foreground)
+            }
+        }
+        renewedSinceBackground = true
+    }
+
     /// The app came to the front or went to the background (not a brief pull of Control Center).
     public func setForeground(_ active: Bool) {
+        if active { recording?.resume() } else { recording?.background() }
+        if active && !foreground { willComeToFront() }
+        if !active { renewedSinceBackground = false }
         foreground = active
+        if active { requestVoiceRenewal() } else { voiceRenewal?.cancel() }
         if !active { Task { await conversation.flushDraft() } }
+        // Back at the front on 登录: ask again if 注册 was never known or its answer is ten minutes old (design 11-29).
+        if active, screen == .login { signupPageShown() }
         live()
     }
 
@@ -627,10 +841,11 @@ public final class AppModel {
     /// the workspace holds the new conversation's draft ("@new"). A new conversation's page has no state yet:
     /// drafts only.
     public func live() {
+        syncCatalog()
         var key: ChatKey?
         if screen == .reading, !expired, let device, let chat { key = ChatKey(scope: scope, device: device.id, app: app, chat: chat.id) }
         let newPage = isNewPage(key?.chat)
-        pollList(foreground && screen == .chats && device != nil && !expired)
+        pollList(foreground && listShown && device != nil && !expired)
         pollDevices(foreground && screen == .devices && account != nil && !fixture)
         conversation.bind(key, client: client, clientGeneration: clientGeneration, active: foreground && !newPage, synthetic: fixture) { [weak self] frame, key in
             self?.apply(frame, for: key)
@@ -641,6 +856,28 @@ public final class AppModel {
         jobs.setForeground(foreground)
         jobs.onScreen = newPage ? key?.chat : nil
     }
+
+    /// The window grew into two columns (the list beside the conversation) or came back to one page. The layout is
+    /// the view's; what changes here is what runs: beside an open conversation the list's 10 s read runs too.
+    public func setSideBySide(_ on: Bool) {
+        guard sideBySide != on else { return }
+        sideBySide = on
+        live()
+    }
+
+    /// The conversation list is on screen: the page itself, or the left column beside an open conversation.
+    var listShown: Bool { screen == .chats || (sideBySide && screen == .reading) }
+
+    /// The list's own action is running (beside a conversation, the conversation's work does not hold the 10 s read).
+    var listBusy: Bool { busyLanes.contains(.list) }
+
+    /// The 10 s list read waits while the list's own action or a page action runs; beside a conversation it keeps
+    /// running while that conversation loads.
+    var listPollHeld: Bool { busyLanes.contains(.page) || busyLanes.contains(.list) }
+
+    /// What the list disables its rows and chips for: its own actions and page actions, or on a phone whatever is
+    /// under way. A conversation loading beside it leaves the list usable.
+    public var listPageBusy: Bool { sideBySide ? listPollHeld : busy }
 
     /// 外观: 跟随系统 / 浅色 / 深色.
     public func setAppearance(_ value: String) {
@@ -670,16 +907,23 @@ public final class AppModel {
     }
 
     /// 打开本地示例 (开发者选项): fixed data, no real service, nothing saved; 登录 accepts anything.
-    public func openDemo() {
+    public func openDemo() { openDemo(transport: services.demo()) }
+
+    func openDemo(transport: any RelayTransport) {
         cancelWork()
         clearAll()
         fixture = true
         scope = "fixture"
         serverVersion = "fixture"
-        emailEnabled = false
-        useClient(RelayClient(origin: services.defaultOrigin, transport: services.demo(), vault: MemoryCookieVault()))
+        forgetSignup()
+        useClient(RelayClient(origin: services.defaultOrigin, transport: transport, vault: MemoryCookieVault()))
         screen = .login
         live()
+    }
+
+    public func leaveDemoForLogin() {
+        guard fixture else { return }
+        operation { [weak self] g in try await self?.begin(g, resumeSession: false) }
     }
 
     /// The system back (or the page's own 返回).
@@ -692,6 +936,7 @@ public final class AppModel {
             // slide-out is over, unless it is opened again meanwhile.
             screen = .chats
             listJustRead = true
+            if sideBySide { cancelReadingWork() }
             live()
             leaving?.cancel()
             leaving = Task { [weak self] in
@@ -699,7 +944,7 @@ public final class AppModel {
                 guard let self, !Task.isCancelled, self.screen != .reading else { return }
                 self.clearReading()
             }
-            operation { [weak self] g in
+            operation(sideBySide ? .list : .page) { [weak self] g in
                 guard let self else { return }
                 await self.persistSelection(scope: self.scope, device: self.device?.id ?? "")
                 // Back in the list it is read again (web closeConv → loadConvs): a conversation made meanwhile shows.
@@ -714,11 +959,17 @@ public final class AppModel {
         }
     }
 
-    /// 测一下连接 (开发者选项 → 诊断测速): one status read of the computer in use, as the web words the outcome.
+    /// 测一下连接 (开发者选项 → 诊断测速): one status read of the computer in use, as the web words the outcome. Its
+    /// version also tells whether the computer was updated, which asks its assistant list again (handoff 3.2).
     public func checkStatus() async -> String {
         guard let device else { return "没有选择电脑" }
         do {
-            _ = try await client.json(client.get(RelayClient.devicePath(device.id, "/api/status"), deadline: 10))
+            let status = try await client.json(client.get(RelayClient.devicePath(device.id, "/api/status"), deadline: 10))
+            let ui = status["ui_version"].string()
+            let version = ui.isEmpty ? status["version"].string() : ui
+            if !version.isEmpty, version != agentCatalog.version(for: device.id) {
+                refreshAgents(device: device.id, force: true)
+            }
             return "成功"
         } catch let failure as ServiceFailure {
             return "HTTP \(failure.status)"
@@ -737,5 +988,10 @@ public final class AppModel {
         case .reading: if let chat { open(chat) }
         case .login, .launch: if account == nil && !fixture { relaunch() }
         }
+    }
+
+    /// The list's own 重试: beside a conversation its failures are its own, not the page's.
+    public func retryList() {
+        if listError != nil { searchChats(query) } else { retry() }
     }
 }

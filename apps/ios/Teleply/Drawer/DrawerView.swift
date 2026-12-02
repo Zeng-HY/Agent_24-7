@@ -35,8 +35,11 @@ struct DrawerView: View {
     let model: AppModel
     /// Goes up each time the drawer opens, to play the sources' arrival again (web lbrRowIn).
     let opening: Int
+    /// Room the window's own controls take at the top-left (iPadOS 26); 0 on a phone or full screen.
+    let windowControlsInset: CGFloat
     let close: () -> Void
     @Environment(Chrome.self) private var chrome
+    @State private var expandedBranches: [String: Bool] = [:]
     @State private var folds = DrawerFolds()
 
     var body: some View {
@@ -57,7 +60,7 @@ struct DrawerView: View {
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel(Text("关闭导航"))
             }
-            .padding(.leading, 20)
+            .padding(.leading, 20 + windowControlsInset)
             .padding(.trailing, 12)
             .padding(.top, 8)
             .padding(.bottom, 4)
@@ -90,7 +93,7 @@ struct DrawerView: View {
             let app = group["app"].string()
             let appKey = "app:" + app
             let appOpen = !folds.keys.contains(appKey)
-            let name = group["name"].string().isEmpty ? Labels.sourceName(app) : group["name"].string()
+            let name = group["name"].string().isEmpty ? Labels.sourceName(app, catalog: model.catalog) : group["name"].string()
             rows.append(DrawerRow(id: appKey, kind: .app(index: index, app: app, name: name, open: appOpen)))
             guard appOpen else { continue }
             let projects = group["projects"].array
@@ -120,7 +123,7 @@ struct DrawerView: View {
             NoteBar(text: error, tone: .error, action: "重试", onAction: model.retrySources)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         case .loading(let text):
-            Text(text)
+            Text(L(text))
                 .noteFont()
                 .foregroundStyle(Palette.muted)
                 .padding(12)
@@ -138,7 +141,7 @@ struct DrawerView: View {
                 .transition(.opacity)
         case .project(let key, let app, let name, let folder, let projectless, let open):
             TreeProject(name: name, projectless: projectless, open: open,
-                        addLabel: projectless ? "新建不在项目里的\(Labels.sourceName(app))对话" : "在「\(name)」新建对话",
+                        addLabel: projectless ? LF("新建不在项目里的%@对话", Labels.sourceName(app, catalog: model.catalog)) : LF("在「%@」新建对话", name),
                         add: folder.isEmpty && !projectless ? nil : chrome.tap {
                             close()
                             model.startNew(app: app, folder: projectless ? "" : folder, projectless: projectless)
@@ -147,11 +150,38 @@ struct DrawerView: View {
             })
             .transition(.opacity)
         case .chat(let chat, let place):
-            TreeChat(chat: chat, place: place, current: chat.id == model.chat?.id && chat.app == model.app, open: chrome.tap {
-                close()
-                model.open(chat)
-            })
-            .transition(.opacity)
+            let expanded = expandedBranches[row.id] ?? chat.branches.contains {
+                ($0.id == model.chat?.id && $0.app == model.app) || ["running", "waiting"].contains($0.status)
+            }
+            HStack {
+                TreeChat(chat: chat, place: place, current: chat.id == model.chat?.id && chat.app == model.app, open: chrome.tap {
+                    close()
+                    model.open(chat)
+                })
+                if chat.branchCount > 0 {
+                    Button(LF(expanded ? "▾ %lld" : "▸ %lld", chat.branchCount)) {
+                        expandedBranches[row.id] = !expanded
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                }
+            }
+            if expanded {
+                ForEach(chat.branches) { child in
+                    Button {
+                        close()
+                        model.openChild(child, parent: chat)
+                    } label: {
+                        HStack {
+                            Circle().fill(statusColor(child.status)).frame(width: 7, height: 7)
+                            Text(L(child.branchLabel ?? "子会话")).font(.caption)
+                            Text(child.title).lineLimit(1)
+                            Spacer()
+                        }
+                    }
+                    .padding(.leading, 48)
+                }
+            }
         case .more(let app, let project, let left):
             Button(action: chrome.tap { model.moreTree(app: app, project: project) }) {
                 Text("显示更多（还有 \(left) 个）")
@@ -166,7 +196,7 @@ struct DrawerView: View {
     }
 
     private func treeChat(_ row: JSONValue, app: String) -> Chat {
-        var chat = Chat(id: row["id"].string(), title: row["title"].string().isEmpty ? "未命名对话" : row["title"].string())
+        var chat = (try? parseChat(row)) ?? Chat(id: row["id"].string(), title: row["title"].string())
         chat.folder = row["folder"].string()
         chat.status = row["status"].string()
         chat.app = row["app"].string().isEmpty ? app : row["app"].string()
@@ -176,15 +206,15 @@ struct DrawerView: View {
 
     private var footer: some View {
         let (dot, text): (Color, String) = {
-            if model.fixture { return (Palette.warning, "本地示例，未连接真实服务") }
+            if model.fixture { return (Palette.warning, "示例模式，未连接电脑") }
             if model.expired { return (Palette.danger, "登录已失效") }
             guard let device = model.device else { return (Palette.muted, "没有选择电脑") }
-            if model.error != nil { return (Palette.warning, "\(device.label) · 连接有问题") }
-            return (Palette.success, "\(device.label) · 已连接")
+            if model.error != nil { return (Palette.warning, LF("%@ · 连接有问题", device.label)) }
+            return (Palette.success, LF("%@ · 已连接", device.label))
         }()
         return HStack(spacing: 10) {
             Circle().fill(dot).frame(width: 10, height: 10)
-            Text(text)
+            Text(L(text))
                 .noteFont()
                 .foregroundStyle(Palette.muted)
                 .lineLimit(2)
@@ -277,7 +307,7 @@ private struct TreeApp: View {
         }
         .buttonStyle(RowPressStyle(radius: 12))
         .padding(.top, 12)
-        .accessibilityValue(Text(open ? "已展开" : "已收起"))
+        .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
     }
 }
 
@@ -312,7 +342,7 @@ private struct TreeProject: View {
                 .frame(minHeight: 44)
             }
             .buttonStyle(RowPressStyle(radius: 12))
-            .accessibilityValue(Text(open ? "已展开" : "已收起"))
+            .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
             if let add {
                 Button(action: add) {
                     Image(systemName: "plus")
@@ -401,6 +431,6 @@ struct StatusDot: View {
         }
         .frame(width: 7, height: 7)
         .accessibilityElement()
-        .accessibilityLabel(Text(running ? "运行中" : "等待你处理"))
+        .accessibilityLabel(Text(L(running ? "运行中" : "等待你处理")))
     }
 }

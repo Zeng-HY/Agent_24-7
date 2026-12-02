@@ -39,14 +39,14 @@ struct CheckRow: View {
         Button(action: action) {
             if on {
                 Label {
-                    Text(title)
-                    if let detail { Text(detail) }
+                    Text(L(title))
+                    if let detail { Text(L(detail)) }
                 } icon: {
                     Image(systemName: "checkmark")
                 }
             } else {
-                Text(title)
-                if let detail { Text(detail) }
+                Text(L(title))
+                if let detail { Text(L(detail)) }
             }
         }
     }
@@ -81,7 +81,7 @@ struct ModelMenu: View {
         let chosen = saved["settings"].isObject ? saved["settings"] : current
         let models = raw["catalog"]["models"].array
         if models.isEmpty {
-            Text("电脑没有给出可选的模型")
+            Text("暂无可选模型")
         }
         ForEach(Array(models.enumerated()), id: \.offset) { _, row in
             let id = row["id"].string()
@@ -116,7 +116,7 @@ struct ModelMenu: View {
         let catalog = workspace.choices["source_catalog"]
         if !catalog.isObject {
             // Only a conversation never read before waits here: the computer opens Claude's menus once.
-            Text(workspace.choicesError ?? "首次读取电脑上的模型列表…")
+            Text(L(workspace.choicesError ?? "首次读取电脑上的模型列表…"))
         } else {
             let expected = catalog["model_id"].string()
             ForEach(Array(catalog["model"].array.enumerated()), id: \.offset) { _, row in
@@ -165,7 +165,7 @@ struct ModelMenu: View {
                 if workspace.choices["refreshing"].bool() && workspace.choicesBusy {
                     Text("正在电脑上重新读取…")
                 } else if let error = workspace.choicesError {
-                    Text(error)
+                    Text(L(error))
                 } else if catalog["borrowed"].bool() {
                     Text("先用同一模型的列表；这个对话现在的选项点「刷新」核对。")
                 } else if catalog["updated_at"].int64() > 0 {
@@ -187,7 +187,7 @@ struct ModelMenu: View {
         let workspace = model.workspace
         let catalog = workspace.choices["source_catalog"]
         if !catalog.isObject {
-            Text(workspace.choicesError ?? "正在读取电脑上的模型…")
+            Text(L(workspace.choicesError ?? "正在读取电脑上的模型…"))
         } else {
             let groups = catalog["groups"].array
             let picks = groups.flatMap { group in group["models"].array.map { (provider: group["id"].string(), group: group["name"].string(), model: $0) } }
@@ -265,7 +265,7 @@ struct ModeMenu: View {
                 }
             case "claude":
                 let options = raw["mode_options"].array
-                if options.isEmpty { Text("电脑没有给出可选的模式") }
+                if options.isEmpty { Text("暂无可选模式") }
                 ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                     let name = option["name"].string()
                     let on = current["mode"].string() == name
@@ -276,7 +276,7 @@ struct ModeMenu: View {
             default:
                 let permissions = model.workspace.choices["permissions"]
                 if !permissions.isObject {
-                    Text(model.workspace.choicesError ?? "正在读取电脑上的权限…")
+                    Text(L(model.workspace.choicesError ?? "正在读取电脑上的权限…"))
                 } else {
                     ForEach(Array(permissions["options"].array.enumerated()), id: \.offset) { _, option in
                         let on = raw["permission"].string() == option["value"].string()

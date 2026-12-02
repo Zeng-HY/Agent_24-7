@@ -10,11 +10,11 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.7.6"
+    MARKETING_VERSION: "1.0.1"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "6.0"
     IPHONEOS_DEPLOYMENT_TARGET: "26.0"
-    TARGETED_DEVICE_FAMILY: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     DEAD_CODE_STRIPPING: YES
@@ -27,6 +27,13 @@ targets:
     platform: iOS
     sources:
       - path: Teleply
+        excludes:
+          - Viewer
+      # The code page's own files (highlight.js 11.12.0, code.html/code.js, the two themes, its README and license),
+      # byte for byte as Android ships them. A folder reference keeps them a folder in the app bundle, which the page's
+      # scheme handler reads; the Swift under Teleply above must not add them a second time.
+      - path: Teleply/Viewer
+        type: folder
       - path: Shared
     dependencies:
       - package: TeleplyCore
@@ -48,8 +55,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketagentdesk.teleply
         PRODUCT_NAME: Teleply
-        # iPhone only; XcodeGen's iOS app preset would set "1,2" here and override the project value.
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad. XcodeGen's iOS app preset fills this in at the target level and would override the
+        # project value, so it is written here too; the extension and the UI tests follow the app.
+        TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: Teleply/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -74,7 +82,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketagentdesk.teleply.island
         PRODUCT_NAME: TeleplyIslandWidget
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: TeleplyIslandWidget/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
@@ -92,7 +100,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketagentdesk.teleply.uitests
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.0"
         TEST_TARGET_NAME: Teleply

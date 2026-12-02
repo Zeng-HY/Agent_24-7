@@ -6,9 +6,15 @@ import TeleplyState
 /// ring and ⋯ in the title bar; the messages scroll under it and under the glass input card. It always opens at the
 /// latest messages (user 10-27). Following the bottom only while the reader is there; reading above keeps its place
 /// and "有新消息 ↓" appears (B09). A redraw leaves unchanged messages alone (TimelineItem, TimelineMemo), and the ⋯
-/// menu keeps what it opens to itself (ConversationMenu): a long conversation stays quick (10-27).
+/// menu keeps what it opens to itself (ConversationMenu): a long conversation stays quick (10-27). In a wide iPad
+/// window its title bar's leading button folds the list away (11-27).
 struct ConversationView: View {
     let model: AppModel
+    /// The window is wide enough for the list beside this conversation (iPad, 11-27): only then is the list's fold
+    /// button in this page's title bar.
+    let wide: Bool
+    /// 对话列表收起 (11-27), kept by the window (RootView); the title bar's button toggles it.
+    @Binding var listCollapsed: Bool
     @State private var position = ScrollPosition(idType: String.self)
     /// 11-16: following new output, and whether it is unseen while reading above (Android ReadingFollow).
     @State private var reading = ReadingFollow()
@@ -35,17 +41,22 @@ struct ConversationView: View {
     @State private var geo = ProbeGeometry()
     /// The question bar's tap moves VoiceOver to the first card too (spec 7).
     @AccessibilityFocusState private var cardFocused: Bool
+    /// A grey note tapped in an answer: its whole reason shows over the page (§6.4).
+    @State private var answerReason: FileNote?
 
     var body: some View {
         let control = model.conversation.control
         // The roles, the pictures sent with messages as the computer kept them (state `images`; web
         // message-projection.js) and the waiting cards, worked out again only when they change.
         let timeline = memo.update(messages: model.messages, app: model.app, cardsApp: model.conversation.key?.app ?? model.app,
-                                   raw: control.raw, running: control.running, asking: control.questions)
+                                   raw: control.raw, running: control.running, asking: control.questions,
+                                   catalog: model.catalog)
         let busy = model.busy
         let actions = MessageActions(select: { message in model.whole(message) { selecting = $0 } }, expand: { model.expand($0) },
                                      diff: { model.workspace.diff($0) }, files: { model.workspace.filesOf(message: $0) },
                                      thread: { model.openCreated($0) }, picture: { await model.workspace.sentPicture($0, whole: $1) },
+                                     thumb: { await model.workspace.answerThumb($0, width: $1) },
+                                     pictures: { model.workspace.openPictures($0, index: $1) },
                                      whole: { model.whole($0, $1) }, share: { sharing = $0 }, busy: busy)
         let submissions = model.conversation.submissions
         let receipts = Dictionary(submissions.filter { !$0.request.isEmpty }.map { ($0.request, $0.label) }, uniquingKeysWith: { first, _ in first })
@@ -154,7 +165,16 @@ struct ConversationView: View {
         .overlay(alignment: .top) { if probing { probeLine } }
         .onAppear { probe("appear") }
         .onDisappear { probe("gone") }
-        .safeAreaBar(edge: .top) { notes(control: control) }
+        .safeAreaBar(edge: .top) {
+            VStack(alignment: .leading) {
+                if let chat = model.chat, chat.branchLabel != nil, !chat.parent.isEmpty {
+                    Button(chat.parentTitle.isEmpty ? L("返回主对话") : LF("返回主对话 · %@", chat.parentTitle)) {
+                        model.openParent()
+                    }
+                }
+                notes(control: control)
+            }
+        }
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 0) {
                 newMessagesPill
@@ -187,12 +207,28 @@ struct ConversationView: View {
                     .presentationDetents([.medium, .large])
             }
         }
-        // A file an answer links to opens its page, to look at or save (web: the link downloads it).
+        // A file an answer links to opens its page, to look at or save (web: the link downloads it). A newer
+        // computer's entry opens its own page with that very row; a grey note shows its whole reason (§6.1, §6.4).
         .environment(\.openURL, OpenURLAction { url in
+            if let note = answerNote(url) {
+                answerReason = note
+                return .handled
+            }
+            if let file = answerItem(url) {
+                model.workspace.openAnswerFile(file)
+                return .handled
+            }
             guard let path = MarkdownReader.fileLinkPath(url) else { return .systemAction }
             model.workspace.openLinkedFile(path)
             return .handled
         })
+        .alert("这个文件为什么打不开",
+               isPresented: Binding(get: { answerReason != nil }, set: { if !$0 { answerReason = nil } }),
+               presenting: answerReason) { _ in
+            Button("知道了", role: .cancel) { answerReason = nil }
+        } message: { note in
+            Text(note.full)
+        }
         .sheet(isPresented: Binding(get: { model.workspace.pane == "files" }, set: { if !$0 && model.workspace.pane == "files" { model.workspace.close() } }),
                onDismiss: {
                    // 从电脑选择文件 from an empty 对话文件: its sheet comes once this one has gone.
@@ -210,12 +246,32 @@ struct ConversationView: View {
                                     set: { if !$0 { model.workspace.closePicker() } })) {
             PickerSheet(model: model)
         }
+        // 看图页 (§6.2): full screen over the conversation, its own close button and downward swipe.
+        .fullScreenCover(isPresented: Binding(get: { model.workspace.pane == "picture" },
+                                             set: { if !$0 && model.workspace.pane == "picture" { model.workspace.close() } })) {
+            PictureViewerPage(model: model)
+        }
     }
 
     // MARK: Title bar
 
     @ToolbarContentBuilder
     private func toolbar(control: Control) -> some ToolbarContent {
+        // 11-27 (design §11.1.4): 对话列表收起, where an iPad app keeps its sidebar button — the title bar's very
+        // leading place, and it stays there folded or not. Only a wide window with a conversation open has it; the
+        // words follow what the button does now, the shortcut list keeps one name for the pair.
+        if column.buttonShown {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    listCollapsed.toggle()
+                } label: {
+                    Label("显示/隐藏对话列表", systemImage: "sidebar.left")
+                        .labelStyle(.iconOnly)
+                }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .accessibilityLabel(Text(L(column.collapsed ? "展开对话列表" : "收起对话列表")))
+            }
+        }
         // The middle of the bar takes what the back button and the right side leave; the title sits left in it, so it
         // starts beside the back button (spec 4.3) without a fixed width.
         ToolbarItem(placement: .principal) {
@@ -226,6 +282,12 @@ struct ConversationView: View {
         if !isNewPage(model.chat?.id) {
             conversationTools(control: control)
         }
+    }
+
+    /// Where the list and its fold button stand (design §11.1): the button is the wide window's, on an open
+    /// conversation only, and its words say which way it goes.
+    private var column: ListColumnLayout {
+        listColumnLayout(wide: wide, setting: listCollapsed, screen: model.screen)
     }
 
     @ToolbarContentBuilder
@@ -249,17 +311,23 @@ struct ConversationView: View {
         }
     }
 
-    /// 停止这一轮 shows while the source runs; Claude stops with the token its desktop gives.
+    /// 停止这一轮 shows while the source runs; Claude stops with the token its desktop gives. The three always had
+    /// it; a new assistant also needs `stop` now (handoff 3.4).
     private func canStop(_ control: Control) -> Bool {
-        control.running && (model.app != "claude" || !control.raw["stop_token"].string().isEmpty)
+        let app = model.conversation.key?.app ?? model.app
+        return control.running && model.offersStop(app)
+            && (app != "claude" || !control.raw["stop_token"].string().isEmpty)
     }
 
     @ViewBuilder
     private func notes(control: Control) -> some View {
         VStack(spacing: 0) {
             DelayedProgressLine(busy: model.busy)
-            if model.fixture {
-                NoteBar(text: "本地示例 · 固定数据 · 未连接真实服务", tone: .info)
+            if model.fixture && model.recording == nil && !LaunchOptions.storeShots {
+                NoteBar(text: "示例模式，未连接电脑", tone: .info)
+            }
+            if let note = model.forkPromptNote, !model.conversation.draft.isEmpty {
+                NoteBar(text: L(note), tone: .error)
             }
             if let error = model.error {
                 NoteBar(text: error, tone: .error, action: "重试", actionEnabled: !model.busy, onAction: model.retry)
@@ -285,7 +353,7 @@ struct ConversationView: View {
                 .disabled(model.busy)
             }
             if model.newerAvailable {
-                Text("这里是历史位置，后面还有更新的消息。")
+                Text("下方还有更新的消息。")
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .padding(.vertical, 8)
@@ -308,7 +376,7 @@ struct ConversationView: View {
             if let job = model.jobs.jobs.first(where: { $0.preview == model.chat?.id }) {
                 NewFirstMessage(text: job.text, status: newJobInline(job), problem: job.problem) { model.openJob(job) }
             } else {
-                Text("这个创建请求已经处理过了，请从对话列表打开。")
+                Text("请回到对话列表查看结果。")
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity)
@@ -430,6 +498,8 @@ private struct ProbeGeometry: Equatable {
 /// messages (the ⋯ of a long DeepSeek conversation answered slowly, 10-27).
 private struct ConversationMenu: View {
     let model: AppModel
+    @State private var forkShown = false
+    @State private var branchesShown = false
     @State private var runtimeShown = false
     @State private var searchShown = false
     @State private var pendingShown = false
@@ -444,8 +514,18 @@ private struct ConversationMenu: View {
                 ContextRing(percent: percent) { runtimeShown = true }
             }
             Menu {
-                Button("电脑上打开", systemImage: "arrow.up.forward.app") { model.workspace.openOnComputer() }
-                    .disabled(model.workspace.busy)
+                if model.canFork {
+                    Button(L("从这里另开对话")) { forkShown = true }
+                }
+                if model.chat?.branches.isEmpty == false || model.chat?.parent.isEmpty == false {
+                    Button(L("查看相关对话")) { branchesShown = true }
+                }
+                // The three keep their menu exactly; a new one usually opens no desktop window and has no 用量
+                // (handoff 3.4).
+                if model.offersOpenOnComputer() {
+                    Button("电脑上打开", systemImage: "arrow.up.forward.app") { model.workspace.openOnComputer() }
+                        .disabled(model.workspace.busy)
+                }
                 Button("会话状态", systemImage: "info.circle") {
                     // The menu closes first; the panel then opens from the ring.
                     Task {
@@ -455,7 +535,7 @@ private struct ConversationMenu: View {
                 }
                 Button("查找消息", systemImage: "magnifyingglass") { searchShown = true }
                 // 11-17: DeepSeek has no plan limits, so no 用量 for its conversations.
-                if model.app != "deepseek" {
+                if model.showsUsage() {
                     Button("用量", systemImage: "clock") { usageShown = true }
                 }
                 Button("对话文件", systemImage: "doc.on.doc") { model.workspace.panel("files") }
@@ -480,6 +560,31 @@ private struct ConversationMenu: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(Text("对话菜单"))
+        }
+        .sheet(isPresented: $forkShown) { ForkQuestionSheet(model: model) }
+        .sheet(isPresented: $branchesShown) {
+            NavigationStack {
+                List {
+                    if model.chat?.parent.isEmpty == false {
+                        Button(L("返回主对话")) {
+                            branchesShown = false
+                            model.openParent()
+                        }
+                    }
+                    ForEach(model.chat?.branches ?? []) { child in
+                        Button {
+                            branchesShown = false
+                            model.openChild(child, parent: model.chat)
+                        } label: {
+                            HStack {
+                                Text(L(child.branchLabel ?? "子会话")).font(.caption)
+                                Text(child.title)
+                            }
+                        }
+                    }
+                }
+                .navigationTitle(L("查看相关对话"))
+            }
         }
         .popover(isPresented: $runtimeShown) {
             RuntimePanel(app: model.app, control: control.raw, runtime: runtime)
@@ -520,7 +625,7 @@ private struct StopPill: View {
         }
         .buttonStyle(PressScaleStyle())
         .disabled(!enabled)
-        .accessibilityHint(Text(enabled ? "" : "暂时不能控制这个来源"))
+        .accessibilityHint(Text(L(enabled ? "" : "暂时不能控制这个来源")))
     }
 }
 
@@ -530,9 +635,9 @@ private struct ConversationTitle: View {
 
     var body: some View {
         let folder = model.chat?.folder.isEmpty == false ? model.chat?.folder ?? "" : model.pageMeta["folder"].string()
-        let meta = [folder, Labels.sourceName(model.app)].filter { !$0.isEmpty }.joined(separator: " · ")
+        let meta = [folder, Labels.sourceName(model.app, catalog: model.catalog)].filter { !$0.isEmpty }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 2) {
-            Text(model.chat?.title ?? "对话")
+            Text(model.chat?.title ?? L("对话"))
                 .chatTitleFont()
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)

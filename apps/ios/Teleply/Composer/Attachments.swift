@@ -42,32 +42,48 @@ struct AttachButton: View {
 
     var body: some View {
         let workspace = model.workspace
-        Menu {
-            Button("拍照", systemImage: "camera") { openCamera() }
-            Button("手机照片", systemImage: "photo.on.rectangle") {
-                openedFor = workspace.key
-                photosShown = true
+        // The three keep their menu exactly as it was; a new assistant takes pictures only, when its manifest allows
+        // attachments, and its new conversation takes none (handoff 3.4).
+        let generic = model.isGeneric(app)
+        let onNew = workspace.key?.chat == "@new"
+        let mostImages = model.catalog.info(app).params.maxImages
+        Group {
+            if generic && onNew {
+                // Nothing to add before the conversation exists.
+                EmptyView()
+            } else {
+                Menu {
+                    if model.offersAttachments(app) {
+                        Button("拍照", systemImage: "camera") { openCamera() }
+                        Button("手机照片", systemImage: "photo.on.rectangle") {
+                            openedFor = workspace.key
+                            photosShown = true
+                        }
+                    }
+                    if !generic {
+                        Button("手机文件", systemImage: "doc") {
+                            openedFor = workspace.key
+                            filesShown = true
+                        }
+                        Button("从电脑选择文件", systemImage: "desktopcomputer") { workspace.openPicker("remote") }
+                        Button("引用对话", systemImage: "bubble.left.and.bubble.right") { workspace.openPicker("chat") }
+                        if model.allowsSkills(app) {
+                            Button("引用技能", systemImage: "wand.and.stars") { workspace.openPicker("skill") }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                }
+                .menuOrder(.fixed)
+                .disabled(!enabled)
+                .accessibilityLabel(Text("添加附件或引用"))
             }
-            Button("手机文件", systemImage: "doc") {
-                openedFor = workspace.key
-                filesShown = true
-            }
-            Button("从电脑选择文件", systemImage: "desktopcomputer") { workspace.openPicker("remote") }
-            Button("引用对话", systemImage: "bubble.left.and.bubble.right") { workspace.openPicker("chat") }
-            if app != "deepseek" {
-                Button("引用技能", systemImage: "wand.and.stars") { workspace.openPicker("skill") }
-            }
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(Palette.muted)
-                .frame(width: 40, height: 40)
-                .contentShape(Circle())
         }
-        .menuOrder(.fixed)
-        .disabled(!enabled)
-        .accessibilityLabel(Text("添加附件或引用"))
-        .photosPicker(isPresented: $photosShown, selection: $photos, maxSelectionCount: 5, matching: .images)
+        .photosPicker(isPresented: $photosShown, selection: $photos, maxSelectionCount: generic ? mostImages : 5, matching: .images)
         .onChange(of: photos) {
             let picked = photos
             photos = []
@@ -216,17 +232,22 @@ struct AttachmentTiles: View {
                         let status = row["status"].string()
                         let failed = status != "ready" && status != "uploading" && status != "checking"
                         let preview = row["preview"].string().isEmpty ? nil : WorkspaceModel.photoFolder.appendingPathComponent(row["preview"].string())
+                        let statusText: String? = status == "ready" ? nil
+                            : failed ? (row["error"].string().isEmpty ? L("上传失败") : row["error"].string()) : L("上传中")
                         Tile(symbol: row["image"].bool() ? "photo" : "doc", name: row["name"].string(),
-                             status: status == "ready" ? nil : failed ? (row["error"].string().isEmpty ? "上传失败" : row["error"].string()) : "上传中",
-                             failed: failed, removeLabel: "移除附件 " + row["name"].string(), preview: preview, look: { looking = $0 }) {
+                             status: statusText,
+                             failed: failed, removeLabel: LF("移除附件 %@", row["name"].string()),
+                             markName: row["image"].bool() ? nil : row["name"].string(),
+                             preview: preview, look: { looking = $0 }) {
                             workspace.removeUpload(row["local"].string())
                         }
                     }
                     ForEach(Array(references.enumerated()), id: \.offset) { _, reference in
                         let kind = reference["kind"].string()
                         let name = reference["name"].string().isEmpty ? reference["title"].string() : reference["name"].string()
-                        Tile(symbol: kind == "skill" ? "wand.and.stars" : kind == "chat" ? "bubble.left" : kind == "folder" ? "folder" : "doc",
-                             name: name, status: nil, failed: false, removeLabel: "移除引用 " + name) {
+                        let symbol = kind == "skill" ? "wand.and.stars" : kind == "chat" ? "bubble.left" : kind == "folder" ? "folder" : "doc"
+                        Tile(symbol: symbol, name: name, status: nil, failed: false, removeLabel: LF("移除引用 %@", name),
+                             markName: symbol == "doc" ? name : nil) {
                             workspace.removeReference(reference["id"].string())
                         }
                     }
@@ -245,6 +266,8 @@ private struct Tile: View {
     let status: String?
     let failed: Bool
     let removeLabel: String
+    /// A file's own name, when its type's mark is drawn instead of [symbol] (§4.2).
+    var markName: String? = nil
     /// A picture's preview: shown in place of its icon and name, opened large when tapped.
     var preview: URL?
     var look: (URL) -> Void = { _ in }
@@ -263,7 +286,10 @@ private struct Tile: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.vertical, 4)
-                .accessibilityLabel(Text("放大看 " + name))
+                .accessibilityLabel(Text(LF("放大看 %@", name)))
+            } else if let markName {
+                FileTypeIcon(name: markName, size: 24)
+                    .accessibilityHidden(true)
             } else {
                 Image(systemName: symbol)
                     .font(.system(size: 14, weight: .medium))
@@ -278,7 +304,7 @@ private struct Tile: View {
                         .lineLimit(1)
                 }
                 if let status {
-                    Text(status)
+                    Text(L(status))
                         .scaledFont(11, relativeTo: .caption2)
                         .foregroundStyle(failed ? Palette.danger : Palette.muted)
                         .lineLimit(1)
@@ -298,7 +324,7 @@ private struct Tile: View {
         .frame(maxWidth: 200, alignment: .leading)
         .background(failed ? Palette.stopFill : Palette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(name + (status.map { "，" + $0 } ?? "")))
+        .accessibilityLabel(Text(status.map { LF("%@，%@", name, L($0)) } ?? name))
         // Drawn small from the preview, away from the screen.
         .task(id: preview) {
             guard let preview else { return }
@@ -346,7 +372,7 @@ struct PickerSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if workspace.paneBusy && workspace.picker != "file" { ProgressView().frame(maxWidth: .infinity) }
                     if let error = workspace.paneError, workspace.picker != "file" {
-                        Text(error)
+                        Text(L(error))
                             .noteFont()
                             .foregroundStyle(Palette.danger)
                     }
@@ -360,7 +386,7 @@ struct PickerSheet: View {
                 .padding(.vertical, 12)
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(name == "remote" ? "从电脑选择文件" : name == "skill" ? "引用技能" : "引用对话")
+            .navigationTitle(LK(name == "remote" ? "从电脑选择文件" : name == "skill" ? "引用技能" : "引用对话"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -385,11 +411,11 @@ struct PickerSheet: View {
         let workspace = model.workspace
         let items = data["items"].array
         HStack(spacing: 8) {
-            TextField("", text: $query, prompt: Text(name == "skill" ? "搜索技能" : "搜索对话").foregroundStyle(Palette.muted))
+            TextField("", text: $query, prompt: Text(L(name == "skill" ? "搜索技能" : "搜索对话")).foregroundStyle(Palette.muted))
                 .submitLabel(.search)
                 .onSubmit { workspace.refresh(name, query: query) }
                 .fieldBox()
-                .accessibilityLabel(Text(name == "skill" ? "搜索技能" : "搜索对话"))
+                .accessibilityLabel(Text(L(name == "skill" ? "搜索技能" : "搜索对话")))
             Button("搜索") { workspace.refresh(name, query: query) }
                 .buttonStyle(PillStyle())
                 .disabled(workspace.paneBusy)
@@ -414,7 +440,7 @@ struct PickerSheet: View {
             rows(items) { reference in
                 let title = reference["name"].string().isEmpty ? reference["title"].string() : reference["name"].string()
                 let detail = reference["description"].string()
-                return (title, detail.isEmpty ? nil : detail, "plus.circle")
+                return (title, detail.isEmpty ? nil : detail, "plus.circle", nil)
             } pick: { reference in
                 workspace.addReference(reference)
                 dismiss()
@@ -469,7 +495,8 @@ struct PickerSheet: View {
         if !items.isEmpty {
             rows(items) { row in
                 let file = row["kind"].string() == "file"
-                return (row["name"].string(), file && row.has("size") ? byteSize(row["size"].int64()) : nil, file ? "doc" : "folder")
+                return (row["name"].string(), file && row.has("size") ? byteSize(row["size"].int64()) : nil,
+                        file ? "doc" : "folder", file ? row["name"].string() : nil)
             } pick: { row in
                 if row["kind"].string() == "file" {
                     workspace.computerFile(row)
@@ -485,20 +512,27 @@ struct PickerSheet: View {
         }
     }
 
-    /// The rows of a list, in one grouped card (web .setting-group).
-    private func rows(_ items: [JSONValue], label: @escaping (JSONValue) -> (String, String?, String), pick: @escaping (JSONValue) -> Void) -> some View {
+    /// The rows of a list, in one grouped card (web .setting-group). A file shows its type's mark (§4.2); a folder, a
+    /// conversation or a skill keeps its own symbol.
+    private func rows(_ items: [JSONValue], label: @escaping (JSONValue) -> (String, String?, String, String?),
+                      pick: @escaping (JSONValue) -> Void) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if index > 0 { Rectangle().fill(Palette.line).frame(height: 1).padding(.leading, 52) }
-                let (title, detail, symbol) = label(item)
+                let (title, detail, symbol, mark) = label(item)
                 Button {
                     pick(item)
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: symbol)
-                            .font(.system(size: 17))
-                            .foregroundStyle(Palette.muted)
-                            .frame(width: 24)
+                        if let mark {
+                            FileTypeIcon(name: mark, size: 24)
+                                .frame(width: 24)
+                        } else {
+                            Image(systemName: symbol)
+                                .font(.system(size: 17))
+                                .foregroundStyle(Palette.muted)
+                                .frame(width: 24)
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(title)
                                 .bodyFont()

@@ -21,11 +21,18 @@ public enum SendNote {
     public static let acceptedAt = acceptedAtNote
     /// 0.6.6: the command the source ran itself (Outbox.swift).
     public static let command = commandNote
-    static let all = [claudeOffset, claudeCheckText, desktopDraft, sendError, command, acceptedAt]
+    /// 11-26: 核对 found the computer's records know nothing and it did not say whether the request is missing (an
+    /// older computer, or one that cannot read its delivery records). The copy keeps it so the bar can say so.
+    public static let receiptUnknown = receiptUnknownNote
+    static let all = [claudeOffset, claudeCheckText, desktopDraft, sendError, command, acceptedAt, receiptUnknown]
 }
 
-/// Labels of sends still to be settled, and of a send taken off the list by the user.
-let unsettledLabels: Set<String> = ["提交中", "送达状态待确认", "已接收", "已排队"]
+/// 11-26: the note in a send's body for a 核对 that found no evidence either way (see SendNote.receiptUnknown).
+let receiptUnknownNote = "_receipt_unknown"
+
+/// Labels of sends still to be settled, and of a send taken off the list by the user. 电脑没收到 is one of them: it is
+/// looked at again when the conversation opens, in case the first copy arrived after all.
+let unsettledLabels: Set<String> = ["提交中", unknownReceiptLabel, missingLabel, "已接收", "已排队"]
 public let removedLabel = "已移除"
 
 /// What a timed request came to, by the web's rules: not done on the computer, delivery unconfirmed, or done.
@@ -79,6 +86,15 @@ public final class ChatModel {
     public internal(set) var acknowledged = 0
     /// 11-16: one more send from this page, so the page follows the bottom again (Android ComposerState.sent).
     public internal(set) var sent = 0
+    /// 11-26: the sends whose receipt 核对 is reading now, so the bar and the sheet can show 正在核对….
+    public internal(set) var checking: Set<String> = []
+    /// 11-26: 核对's result for each send (已核对：…), gone again a few seconds later (handoff 11-26 §3.1 point 5).
+    public internal(set) var checkNotes: [String: String] = [:]
+    /// 11-27 (design §4.3): 结束这条命令，马上插话 is waiting on the computer now, so its button cannot be pressed twice.
+    public internal(set) var killing = false
+    /// 11-27 (design §4.3 point 3): what that tap came to — 已结束命令，正在插话… or the computer's own reason — kept a few
+    /// seconds under the waiting line.
+    public internal(set) var killNote: String?
 
     /// True while a tap waits on the computer (web claude-ui.js `choosing`): no state poll then.
     @ObservationIgnored public var pollPaused: () -> Bool = { false }
@@ -107,6 +123,9 @@ public final class ChatModel {
     @ObservationIgnored let now: @Sendable () -> Int64
     @ObservationIgnored var client: RelayClient?
     @ObservationIgnored var clientGeneration = -1
+    /// The assistants of the computer in use, as AppModel last read them (`/api/agents`): this model's own copy, so a
+    /// send never depends on whichever model synced the process-wide snapshot last (handoff 第二段 / 第三段).
+    @ObservationIgnored var catalog: AgentCatalogSnapshot = .builtin
     @ObservationIgnored var foreground = false
     @ObservationIgnored var synthetic = false
     @ObservationIgnored var task: Task<Void, Never>?
@@ -115,6 +134,8 @@ public final class ChatModel {
     @ObservationIgnored var onFrame: (LiveFrame, ChatKey) -> Void = { _, _ in }
     /// Drafts by conversation, as typed (Android memory); the store gets them about 0.3 s later.
     @ObservationIgnored var memory: [ChatKey: String] = [:]
+    @ObservationIgnored var voiceSpans: [ChatKey: [VoiceDraftSpan]] = [:]
+    @ObservationIgnored var canLearnVoice: (ChatKey) -> Bool = { _ in false }
     @ObservationIgnored var draftVersions: [ChatKey: Int] = [:]
     @ObservationIgnored var pendingDraft: (key: ChatKey, text: String)?
     @ObservationIgnored var draftSave: Task<Void, Never>?
@@ -122,9 +143,21 @@ public final class ChatModel {
     @ObservationIgnored var flushing: Task<Void, Never>?
     /// The local demo keeps its sends here, never in the store.
     @ObservationIgnored var demo: [String: Submission] = [:]
+    /// 11-27 (S3; handoff 11-27 §6.2): the last send's, 立即补充's or 结束命令's own numbers, which the next send carries on
+    /// as `client_prev` for the computer's log only.
+    @ObservationIgnored var lastTiming: PhoneTiming?
+    /// 11-27 (design §4.2): when the computer took each interjection, in the phone's own milliseconds, for the seconds a
+    /// waiting one shows; gone once it is delivered or off the list.
+    @ObservationIgnored var steerSince: [String: Int64] = [:]
     @ObservationIgnored var inFlight: Set<ChatKey> = []
     @ObservationIgnored var confirming: Set<String> = []
     @ObservationIgnored var sends: [String: Task<Void, Never>] = [:]
+    /// 11-27 (S5; design §4.2): the few-second watch of the waiting interjection's receipt, so the line goes as soon as the
+    /// computer's records have the words — Codex never says so again on its own (see watchSteerWait).
+    @ObservationIgnored var steerPoll: Task<Void, Never>?
+    /// Tells one watch's ending from the next one's: leaving the conversation (or the phone going back) cancels a watch,
+    /// and a new one may start before the cancelled task has woken up.
+    @ObservationIgnored var steerPollGeneration = 0
     /// A state read after an action (refreshControl), so tests can wait for it.
     @ObservationIgnored var refreshing: Task<Void, Never>?
 
@@ -167,10 +200,15 @@ public final class ChatModel {
         if next != key, let left = key, let words = memory[left] { draftLeft(left, words) }
         key = next
         self.client = client
+        if self.clientGeneration != clientGeneration { voiceSpans.removeAll() }
         self.clientGeneration = clientGeneration
         foreground = active
         self.synthetic = synthetic
         self.onFrame = onFrame
+        // -TeleplyDemoSend: the demo's 发送恢复示例 conversation starts with a send the computer says it never got.
+        if synthetic, let next { seedSendDemo(next) }
+        // -TeleplyDemoSteer: 插话等待示例 starts with an interjection the computer took and has not delivered.
+        if synthetic, let next { seedSteerDemo(next) }
         if changed {
             control = Control()
             connection = "实时连接未启动"
@@ -181,6 +219,14 @@ public final class ChatModel {
             submissions = []
             error = nil
             hint = ""
+            steerSince = [:]
+            killNote = nil
+        }
+        // 11-27 (S5): the receipt watch belongs to one conversation in front — leaving it, or going back, stops it.
+        if changed || !active {
+            steerPollGeneration += 1
+            steerPoll?.cancel()
+            steerPoll = nil
         }
         guard let next else { return }
         let restore = changed || !ready
@@ -215,7 +261,8 @@ public final class ChatModel {
             do {
                 connection = "正在核对实时状态"
                 control.available = false
-                let state = try await client.control(device: key.device, app: key.app, chat: key.chat)
+                // A new assistant reads its state at its own address (handoff 3.4); the three keep theirs.
+                let state = try await client.control(device: key.device, app: key.app, chat: key.chat, catalog: catalog)
                 guard t == token else { return }
                 take(state, key)
                 // Recovery reads receipts only; nothing is sent again.
@@ -223,6 +270,9 @@ public final class ChatModel {
                     try? await reconcile(record, client)
                 }
                 guard t == token else { return }
+                // 11-27 (S5): an interjection the computer took but has not delivered is watched from here on, so its line
+                // goes as soon as the computer's records have the words.
+                watchSteerWait()
                 // The local demo has no live stream (Android: an empty flow).
                 if synthetic {
                     connection = "本地固定场景"
@@ -231,7 +281,11 @@ public final class ChatModel {
                 }
                 try await withThrowingTaskGroup(of: Void.self) { group in
                     if key.app != "codex" {
-                        let every: Duration = key.app == "claude" ? .seconds(5) : .milliseconds(2_500)
+                        // The three keep their own constants (Claude 5 s, DeepSeek 2.5 s); a new assistant uses the
+                        // interval its manifest asks for (`params.refresh_ms`, handoff 3.4).
+                        let every = catalog.isLegacy(key.app)
+                            ? (key.app == "claude" ? Duration.seconds(5) : Duration.milliseconds(2_500))
+                            : Duration.milliseconds(Int64(catalog.info(key.app).params.refreshMs))
                         group.addTask { [weak self] in try await self?.poll(key, client, t, every) }
                     }
                     group.addTask { [weak self] in try await self?.listen(key, client, t) }
@@ -261,7 +315,14 @@ public final class ChatModel {
             guard t == token else { return }
             onFrame(frame, key)
             if connection != "实时连接正常" { connection = "实时连接正常" }
-            if let incoming = frame.control {
+            if var incoming = frame.control {
+                // Stream frames can omit the capability table supplied by the last state read.
+                if !incoming.raw.has("capabilities_now"), control.raw.has("capabilities_now") {
+                    var fields = incoming.raw.object
+                    fields["capabilities_now"] = control.capabilitiesNow
+                    if !incoming.raw.has("capability_notes") { fields["capability_notes"] = control.capabilityNotes }
+                    incoming.raw = .object(fields)
+                }
                 take(incoming, key)
                 // A stop waiting on its turn, or a queued send that left the queue: its receipt says what happened.
                 for record in submissions where record.action == "stop" && record.label.contains("等待")
@@ -282,7 +343,9 @@ public final class ChatModel {
             do { try await pacer.wait(.milliseconds(500)) } catch { return }
             guard t == token else { return }
             seq += 1
-            let text = "## 实时示例 \(seq)\n" + String(repeating: "正在输出的一句话。", count: Int(seq))
+            let english = Labels.language.hasPrefix("en")
+            let sentence = english ? "A sentence being written." : "正在输出的一句话。"
+            let text = (english ? "## Live Demo " : "## 实时示例 ") + "\(seq)\n" + String(repeating: sentence, count: Int(seq))
             onFrame(LiveFrame(seq: seq, snapshot: false, messages: [Message(id: "demo-live", role: "assistant", text: text)],
                               control: nil), key)
             revision += 1
@@ -293,7 +356,7 @@ public final class ChatModel {
         while !Task.isCancelled {
             try await pacer.wait(every)
             if pollPaused() { continue }
-            let state = try await client.control(device: key.device, app: key.app, chat: key.chat, fresh: false)
+            let state = try await client.control(device: key.device, app: key.app, chat: key.chat, fresh: false, catalog: catalog)
             if t == token { take(state, key) }
             // Claude keeps no receipts: its queued and unconfirmed sends are looked for in its record (web pollReceipts).
             if key.app == "claude" {
@@ -314,8 +377,9 @@ public final class ChatModel {
     public func refreshControl() {
         guard let key, let client else { return }
         let t = token
+        let catalog = catalog
         refreshing = Task { [weak self] in
-            guard let fresh = try? await client.control(device: key.device, app: key.app, chat: key.chat), let self, t == self.token else { return }
+            guard let fresh = try? await client.control(device: key.device, app: key.app, chat: key.chat, catalog: catalog), let self, t == self.token else { return }
             self.take(fresh, key)
         }
     }
@@ -339,6 +403,10 @@ public final class ChatModel {
 
     public func edit(_ text: String) {
         guard let key, ready else { return }
+        if let spans = voiceSpans[key] {
+            let updated = VoiceDraftSpan.updating(spans, from: draft, to: text)
+            voiceSpans[key] = updated.isEmpty ? nil : updated
+        }
         memory[key] = text
         draftVersions[key, default: 0] += 1
         draft = text
@@ -373,6 +441,11 @@ public final class ChatModel {
         }
     }
 
+    func keepForkDraft(_ text: String, for target: ChatKey) async {
+        memory[target] = text
+        if !synthetic { await store?.setDraft(target, text) }
+    }
+
     /// Replaces the draft and pushes it into the text field (常用提示语).
     public func replaceDraft(_ text: String) {
         guard ready else { return }
@@ -386,12 +459,17 @@ public final class ChatModel {
         await flushDraft()
         let synthetic = synthetic
         let stored = synthetic ? "" : await store?.draft(from) ?? ""
-        let text = (memory[from] ?? stored).trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = memory[from] ?? stored
+        let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let storedThere = synthetic ? "" : await store?.draft(to) ?? ""
         let there = memory[to] ?? storedThere
         let kept = there.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
         let next = kept.isEmpty ? text : kept + "\n" + text
+        let prior = VoiceDraftSpan.updating(voiceSpans[to] ?? [], from: there, to: kept)
+        let moved = VoiceDraftSpan.updating(voiceSpans.removeValue(forKey: from) ?? [], from: original, to: text)
+            .map { $0.shifted(by: next.count - text.count) }
+        voiceSpans[to] = prior.isEmpty && moved.isEmpty ? nil : prior + moved
         memory[to] = next
         memory[from] = nil
         guard !synthetic else { return }
@@ -404,6 +482,7 @@ public final class ChatModel {
         guard key == expected, ready, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let placed = placeDictation(draft, text, start: start, end: end)
         edit(placed.draft)
+        rememberVoice(placed, in: expected)
         draftReset += 1
         return placed
     }
@@ -412,8 +491,15 @@ public final class ChatModel {
     public func swapVoice(_ expected: ChatKey, _ placed: VoicePlacement, with text: String) -> VoicePlacement? {
         guard key == expected, ready, let next = swapDictation(draft, placed, with: text) else { return nil }
         edit(next.draft)
+        rememberVoice(next, in: expected)
         draftReset += 1
         return next
+    }
+
+    private func rememberVoice(_ placement: VoicePlacement, in key: ChatKey) {
+        let span = VoiceDraftSpan(placement)
+        voiceSpans[key, default: []].removeAll { $0.overlaps(span) }
+        voiceSpans[key, default: []].append(span)
     }
 
     /// Puts the cursor in the box with [hint] showing (继续修改 a Codex plan).
@@ -424,14 +510,29 @@ public final class ChatModel {
 
     /// 恢复草稿 / 恢复提交快照: a send's words (and what went with it) back in an empty box.
     public func restore(_ record: Submission) {
-        guard let key, key == record.key, draft.isEmpty else { return }
+        _ = restore(record, removing: false)
+    }
+
+    /// 恢复草稿 for a send whose result is unknown (送达状态待确认 or 电脑没收到, handoff 11-26 §3.1): the words and files
+    /// go back in an empty box, and the copy leaves the list, so sending them again is a new request. Nothing is sent
+    /// here; if the old copy actually arrived, the computer's record still shows it.
+    public func restoreAndRemove(_ record: Submission) {
+        _ = restore(record, removing: true)
+    }
+
+    @discardableResult
+    func restore(_ record: Submission, removing: Bool) -> Bool {
+        guard let key, key == record.key, draft.isEmpty else { return false }
         do {
             try restoreExtras(key, jsonValue(record.body))
             edit(record.text)
             draftReset += 1
         } catch {
             self.error = describe(error)
+            return false
         }
+        if removing { dismiss(record) }
+        return true
     }
 
     // MARK: Sending, stopping and the queue (spec B03–B06)
@@ -449,11 +550,126 @@ public final class ChatModel {
     /// 立即补充: hands a queued send to the running turn (B05). Claude does this with a desktop token instead.
     public func promote(_ message: String) { submit("queue-action", message: message, promote: true) }
 
+    /// 11-27 (design §4.1, S1): what the send key does now. While the source runs, a tap sends an interjection when the
+    /// assistant's send modes say `steer`; a hold may queue when the state takes a queue — a new assistant's `queue`
+    /// among its send modes, the three's own capability table, which is where Claude says it takes none (§4.1 point 5).
+    /// Off a running turn both are false, and the key is what it always was.
+    public var sendKey: SendKeyModes {
+        guard let key, control.running else { return SendKeyModes() }
+        let modes = Self.sendModes(of: control, app: key.app, catalog: catalog)
+        let takesQueue = catalog.isLegacy(key.app) ? catalog.caps(key.app).queue : modes.contains("queue")
+        return SendKeyModes(steers: modes.contains("steer"), queues: control.queueAvailable && takesQueue)
+    }
+
+    /// 11-27 (design §4.2, S5): the newest interjection the computer took that still waits for the step the source is on,
+    /// so the grey line can say what it waits for. Its receipt is read every few seconds until it is delivered
+    /// (`watchSteerWait`); a turn that is over has nothing left to wait for, and the line goes with it.
+    public var steerWait: Submission? {
+        guard control.running else { return nil }
+        return submissions.first { steerWaiting($0) }
+    }
+
+    /// 11-27 (design §4.2 point 1): how long that interjection has waited, in whole seconds on the phone's own clock,
+    /// from the computer's answer. A copy already waiting when the app opened (no answer seen yet) counts from when it
+    /// was sent, which is never later than the answer.
+    public func steerWaitSeconds(_ record: Submission) -> Int {
+        let since = steerSince[record.request] ?? record.created
+        return max(0, Int((now() - since) / 1_000))
+    }
+
+    /// 11-27 (S5; design §4.2): while an interjection the computer took still waits, its receipt is read every few seconds
+    /// by the usual rules (`reconcile`), so the line goes the moment the computer's delivery records have the words.
+    /// Codex says 已接收 once and never again on its own, so without this the line kept counting the whole rest of the
+    /// turn (the 11-27 morning's fifth and sixth messages were in at 7:54:47 and the turn ran past 8:01). One
+    /// interjection at a time — the newest waiting one; only while this conversation and the phone are in front; nothing
+    /// after the turn, after a quarter of an hour, or once it is delivered. A failure is no news and is tried again.
+    func watchSteerWait() {
+        guard steerPoll == nil, foreground, !synthetic, let key, let client, steerWait != nil else { return }
+        steerPollGeneration += 1
+        let generation = steerPollGeneration
+        let pacer = self.pacer
+        steerPoll = Task { [weak self] in
+            defer {
+                if let self, self.steerPollGeneration == generation { self.steerPoll = nil }
+            }
+            while !Task.isCancelled {
+                // The send's own answer has just been read, so the first look comes a few seconds later.
+                do { try await pacer.wait(Self.steerPollEvery) } catch { return }
+                guard !Task.isCancelled, let self, self.foreground, self.key == key, let next = self.steerWait else { return }
+                guard self.steerWaitSeconds(next) < Self.steerPollLimit else { return }
+                // The same rules as 核对; a receipt that cannot be read changes nothing, and the next look comes soon.
+                _ = try? await self.reconcile(next, client)
+            }
+        }
+    }
+
+    /// 11-27 (S5): how often the waiting interjection's receipt is read, and how long at most (design §4.2).
+    static let steerPollEvery: Duration = .seconds(3)
+    static let steerPollLimit = 15 * 60
+
+    /// 结束这条命令，马上插话 (design §4.3; handoff 11-27 §6.4): ends the one command the source runs now, and its turn goes
+    /// on, so the interjection waiting for that command goes in as soon as it stops. Only a tap does this; the computer
+    /// may refuse (409) with its own words, and then nothing is ended.
+    public func killCommand() {
+        guard let key, let client, !killing, control.canKillCommand else { return }
+        killing = true
+        killNote = nil
+        let turn = control.turn
+        // 11-27 (design §4.4.2): 结束命令 is measured like a send, and its numbers are what the next send carries on. It
+        // has no request id of its own, so the waiting interjection's stands for it in the computer's log.
+        let waiting = steerWait?.request ?? "kill-command"
+        let started = ContinuousClock.now
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let reply = try await client.killCommand(device: key.device, app: key.app, chat: key.chat, turn: turn)
+                self.lastTiming = phoneTiming(request: waiting, elapsed: ContinuousClock.now - started, reply: reply)
+                let said = reply["text"].string()
+                if reply["ok"].bool(or: true) {
+                    self.noteKill(killCommandStartedText)
+                } else {
+                    self.noteKill(said.isEmpty ? "电脑没有结束这条命令" : said)
+                }
+            } catch {
+                self.noteKill(describe(error))
+            }
+            self.killing = false
+            // The command as the state has it now: gone once it stopped, so the button goes with it while the turn and
+            // the line stay.
+            if let fresh = try? await client.control(device: key.device, app: key.app, chat: key.chat, catalog: self.catalog),
+               self.key == key {
+                self.take(fresh, key)
+            }
+        }
+    }
+
+    /// 11-27 (design §4.3 point 3): the one line that tap leaves for a few seconds, then gone.
+    func noteKill(_ text: String) {
+        killNote = text
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, self.killNote == text else { return }
+            self.killNote = nil
+        }
+    }
+
     func submit(_ action: String, queue: Bool = false, message: String = "", promote: Bool = false, plan: String? = nil) {
         guard let key, let client else { return }
+        if action == "send", control.sendDisabled {
+            let note = control.note("send")
+            error = note.isEmpty ? "这个对话现在不能从手机发消息，请在电脑上处理" : note
+            return
+        }
         let planned = plan != nil
+        // A new assistant's send modes come from this conversation's own state (`capabilities_now` is the whole set,
+        // docs §八); only a computer that does not send it falls back to the manifest. Reading the process-wide
+        // catalog here made a send depend on whichever model last synced one (handoff 3.4).
+        let generic = !catalog.isLegacy(key.app)
+        let modes: [String] = generic ? Self.sendModes(of: control, app: key.app, catalog: catalog) : []
         let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if action == "send", !planned, submissions.contains(where: { $0.action == "send" && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == words && ["提交中", "送达状态待确认"].contains($0.label) }) {
+        // 11-26: 电脑没收到 is deliberately not in this list: those words may go again (重发, or as a new request), and
+        // the computer de-duplicates the old request id itself (handoff 11-26 §3.1 point 7).
+        if action == "send", !planned, submissions.contains(where: { $0.action == "send" && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == words && ["提交中", unknownReceiptLabel].contains($0.label) }) {
             error = "相同内容的原提交尚待确认，请先核对状态，不能重复发送。"
             return
         }
@@ -468,7 +684,12 @@ public final class ChatModel {
         // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
         let reachable = control.available || action == "send" && !planned && !promote && sendsWhileAway(key.app)
         guard foreground, ready, reachable, !inFlight.contains(key) else { return }
-        if action == "send" && !planned && (words.isEmpty && !hasExtras || words.count > 20_000 || queue && !control.queueAvailable)
+        if generic && action == "send" && !planned && modes.isEmpty {
+            let note = control.note("send")
+            error = note.isEmpty ? "这个对话现在不能从手机发消息，请在电脑上处理" : note
+            return
+        }
+        if action == "send" && !planned && (words.isEmpty && !hasExtras || words.count > 20_000 || queue && !(generic ? modes.contains("queue") : control.queueAvailable))
             || action == "stop" && !control.running || promote && !control.running || planned && (key.app != "codex" || control.running) {
             return
         }
@@ -495,8 +716,17 @@ public final class ChatModel {
             } else {
                 body["request_id"] = .string(rid)
                 body["text"] = .string(words)
-                body["intent"] = .string(queue ? "queue" : control.running ? "steer" : "auto")
-                if control.running { body["expected_turn"] = .string(control.turn) }
+                if generic {
+                    // `intent` follows the send modes this conversation may use now (Antigravity offers "send" only):
+                    // a running turn takes a message queued, and a send while it runs is still just "send".
+                    let intent = queue && modes.contains("queue") ? "queue"
+                        : control.running && modes.contains("steer") ? "steer" : "send"
+                    body["intent"] = .string(intent)
+                    if control.running && intent == "steer" { body["expected_turn"] = .string(control.turn) }
+                } else {
+                    body["intent"] = .string(queue ? "queue" : control.running ? "steer" : "auto")
+                    if control.running { body["expected_turn"] = .string(control.turn) }
+                }
                 for (name, value) in extra.object { body[name] = value }
             }
         case "stop":
@@ -508,12 +738,26 @@ public final class ChatModel {
             body["action"] = .string(promote ? "promote" : "cancel")
             if promote { body["expected_turn"] = .string(control.turn) }
         }
+        // 11-27 (S3; design §4.4.2, handoff 11-27 §6.2): the phone's own time of sending, and the numbers of the request
+        // before it, which the computer only writes into its log. They stay in the copy's body exactly as they went out,
+        // so 重发 sends the very same request: the computer de-duplicates by the body's fingerprint, and new numbers
+        // there would make it a different one.
+        if action == "send" {
+            body["client_sent_ms"] = .number(Double(now()))
+            if let previous = clientPrev(lastTiming) { body["client_prev"] = previous }
+        }
         let text = planned ? "执行计划" : action == "send" ? draft : action == "stop" ? "停止当前轮次" : promote ? "立即补充" : "取消排队"
         let record = Submission(request: rid, key: key, text: text, action: action, turn: control.turn, body: jsonText(.object(body)), created: now())
         // The draft version and the binding are taken now: edits made while the request starts are newer than it.
         let binding = token
         let version = draftVersions[key] ?? 0
         let clearDraft = action == "send" && !planned
+        let corrections: [VoiceCorrection]
+        if clearDraft, let spans = voiceSpans.removeValue(forKey: key), canLearnVoice(key) {
+            corrections = VoiceDraftSpan.corrections(spans, sent: draft)
+        } else {
+            corrections = []
+        }
         if clearDraft, pendingDraft?.key == key {
             // The copy's write clears the draft; an older draft must not land after it.
             draftSave?.cancel()
@@ -535,16 +779,24 @@ public final class ChatModel {
         let give = backgroundTime { [weak self] in self?.sends[rid]?.cancel() }
         sends[rid] = Task { [weak self] in
             await self?.dispatch(key, client, action, .object(body), record, synthetic: synthetic, binding: binding, version: version,
-                                 clearDraft: clearDraft, extra: sent)
+                                 clearDraft: clearDraft, extra: sent, corrections: corrections)
             self?.sends[rid] = nil
             give()
         }
     }
 
+    /// The send modes a new assistant's conversation may use now: its state's `capabilities_now` (the whole set,
+    /// docs §八), or its manifest's for a computer that does not send one.
+    static func sendModes(of control: Control, app: String, catalog: AgentCatalogSnapshot) -> [String] {
+        let now = control.capabilitiesNow
+        guard now.isObject, now.has("send_modes") else { return catalog.caps(app).sendModes }
+        return now["send_modes"].array.map { $0.string() }
+    }
+
     /// Keeps the copy first, then posts once; never posts again by itself (B03, B04). Cut off (no background time
     /// left), the send becomes 送达状态待确认.
     func dispatch(_ key: ChatKey, _ client: RelayClient, _ action: String, _ body: JSONValue, _ record: Submission, synthetic: Bool,
-                  binding: Int, version: Int, clearDraft: Bool, extra: JSONValue?) async {
+                  binding: Int, version: Int, clearDraft: Bool, extra: JSONValue?, corrections: [VoiceCorrection] = []) async {
         var began = false
         defer {
             inFlight.remove(key)
@@ -574,49 +826,32 @@ public final class ChatModel {
             let started = ContinuousClock.now
             let result: JSONValue
             do {
-                result = try await client.command(device: key.device, app: key.app, route: action, body: body)
+                result = try await client.command(device: key.device, app: key.app, route: action, body: body, catalog: catalog)
             } catch {
                 if action == "send" { timed("消息提交", ContinuousClock.now - started, (error as? ServiceFailure).map { "HTTP \($0.status)" } ?? "网络失败") }
                 throw error
             }
-            if action == "send" { timed("消息提交", ContinuousClock.now - started, speedOutcome(result)) }
-            if action != "stop", key.app == "codex", result["request_id"].string() != record.request { throw ReadFailure("回执身份不匹配") }
-            if action == "send", key.app == "claude", result["pressed"].bool() {
-                // The computer pressed Enter in Claude's box; whether Claude read it is looked for in its record.
-                var notes = jsonValue(record.body).object
-                notes[SendNote.claudeOffset] = .number(Double(result["offset"].int64()))
-                let check = result["check_text"].string()
-                notes[SendNote.claudeCheckText] = .string(check.isEmpty ? body["text"].string() : check)
-                let accepted = result["accepted_at"].int64()  // 11-01: the computer's own clock, for Outbox.swift
-                if accepted > 0 { notes[SendNote.acceptedAt] = .number(Double(accepted)) }
-                var pressed = record
-                pressed.label = "已接收"
-                pressed.body = jsonText(.object(notes))
-                await save(pressed, synthetic)
-                Task { [weak self] in await self?.confirmClaude(pressed, client, synthetic) }
-            } else {
-                var done = record
-                var notes = jsonValue(record.body).object
-                var changed = false
-                if action == "stop" && result["ended"].bool() {
-                    done.label = "该轮已结束"
-                } else {
-                    let state = result["delivery_state"].string()
-                    done.label = receiptLabel(state: state.isEmpty ? (result["accepted"].bool() ? "accepted" : "unknown") : state, result: result, action: action)
-                    if action == "send", !result["command"].string().isEmpty {
-                        notes[SendNote.command] = result["command"]
-                        changed = true
+            // 11-27 (S3; design §4.4.1): the round trip this answer took, and — when the computer said how long it took
+            // itself (handoff 11-27 §6.1) — the network between them. 立即补充 is measured the same way; the numbers are
+            // what the next send carries on (`client_prev`).
+            let elapsed = ContinuousClock.now - started
+            let timing = phoneTiming(request: record.request, elapsed: elapsed, reply: result)
+            if action == "send" || action == "queue-action" && body["action"].string() == "promote" { lastTiming = timing }
+            if action == "send" {
+                // 11-27 (design §4.4.3): the toast says the extra numbers too, and shows no more often than it did.
+                let extra = timingWords(timing)
+                timed("消息提交", elapsed, extra.isEmpty ? speedOutcome(result) : speedOutcome(result) + " · " + extra)
+            }
+            try await applyReply(result, record, action: action, key: key, client: client, synthetic: synthetic)
+            if !corrections.isEmpty, result["ok"].bool(or: true) {
+                Task {
+                    for pair in corrections {
+                        guard canLearnVoice(key) else { return }
+                        _ = try? await client.detail(device: key.device, route: "voice/terms/learn", body: pair.body)
                     }
                 }
-                let accepted = result["accepted_at"].int64()  // 11-01: the computer's own clock, for Outbox.swift
-                if action == "send", accepted > 0 {
-                    notes[SendNote.acceptedAt] = .number(Double(accepted))
-                    changed = true
-                }
-                if changed { done.body = jsonText(.object(notes)) }
-                await save(done, synthetic)
             }
-            if let fresh = try? await client.control(device: key.device, app: key.app, chat: key.chat), binding == token, foreground, self.key == key {
+            if let fresh = try? await client.control(device: key.device, app: key.app, chat: key.chat, catalog: catalog), binding == token, foreground, self.key == key {
                 take(fresh, key)
             }
         } catch {
@@ -630,13 +865,61 @@ public final class ChatModel {
                     kept.body = jsonText(.object(notes))
                     kept.label = "未接收"
                 } else {
-                    kept.label = "送达状态待确认"
+                    kept.label = unknownReceiptLabel
                 }
                 await save(kept, synthetic)
             } else if self.key == key {
                 self.error = "无法保存提交快照，尚未发送。"
             }
         }
+    }
+
+    /// What the computer's answer to a send, stop or queue move means for the copy it was sent from: its label and the
+    /// notes the page and Outbox read (11-01, 11-26). Shared by a first send and 重发 so both follow one set of rules.
+    func applyReply(_ result: JSONValue, _ record: Submission, action: String, key: ChatKey, client: RelayClient,
+                    synthetic: Bool) async throws {
+        if action != "stop", key.app == "codex", result["request_id"].string() != record.request {
+            throw ReadFailure("回执身份不匹配")
+        }
+        if action == "send", key.app == "claude", result["pressed"].bool() {
+            // The computer pressed Enter in Claude's box; whether Claude read it is looked for in its record.
+            var notes = jsonValue(record.body).object
+            notes[SendNote.claudeOffset] = .number(Double(result["offset"].int64()))
+            let check = result["check_text"].string()
+            notes[SendNote.claudeCheckText] = .string(check.isEmpty ? record.text : check)
+            let accepted = result["accepted_at"].int64()  // 11-01: the computer's own clock, for Outbox.swift
+            if accepted > 0 { notes[SendNote.acceptedAt] = .number(Double(accepted)) }
+            var pressed = record
+            pressed.label = "已接收"
+            pressed.body = jsonText(.object(notes))
+            await save(pressed, synthetic)
+            Task { [weak self] in await self?.confirmClaude(pressed, client, synthetic) }
+            return
+        }
+        var done = record
+        var notes = jsonValue(record.body).object
+        var changed = false
+        if action == "stop" && result["ended"].bool() {
+            done.label = "该轮已结束"
+        } else {
+            let state = result["delivery_state"].string()
+            // A new assistant's action replies say `ok` (and `accepted` when it took it); the three keep
+            // their own reading of `accepted` (handoff 3.4).
+            let generic = !catalog.isLegacy(key.app)
+            let took = result["accepted"].bool() || (generic && result["ok"].bool(or: true))
+            done.label = receiptLabel(state: state.isEmpty ? (took ? "accepted" : "unknown") : state, result: result, action: action)
+            if action == "send", !result["command"].string().isEmpty {
+                notes[SendNote.command] = result["command"]
+                changed = true
+            }
+        }
+        let accepted = result["accepted_at"].int64()  // 11-01: the computer's own clock, for Outbox.swift
+        if action == "send", accepted > 0 {
+            notes[SendNote.acceptedAt] = .number(Double(accepted))
+            changed = true
+        }
+        if changed { done.body = jsonText(.object(notes)) }
+        await save(done, synthetic)
     }
 
     /// Looks for a Claude send in its record for about 25 s, as the web does after Enter: read, queued, or still
@@ -677,48 +960,123 @@ public final class ChatModel {
     }
 
     func save(_ record: Submission, _ synthetic: Bool) async {
-        if synthetic { demo[record.request] = record } else { await store?.saveSubmission(record) }
-        guard key == record.key else { return }
-        let before = submissions.first { $0.request == record.request }?.label
-        submissions = ([record] + submissions.filter { $0.request != record.request }).sorted { $0.created > $1.created }
-        if before == "提交中" || before == nil, ["已接收", "已送达", "已排队"].contains(record.label), record.action == "send" {
-            acknowledged += 1
-            acknowledgedSend(record)
-        }
-    }
-
-    /// 核对: reads the receipt of [record] again; never sends it again.
-    public func check(_ record: Submission) {
-        guard let client, key == record.key else { return }
-        Task { [weak self] in
-            do {
-                try await self?.reconcile(record, client)
-            } catch {
-                if self?.key == record.key { self?.error = "核对失败，原提交仍保留；不会自动重发。" }
+        // 11-26: a copy the user took off the list stays off, even when a receipt already on its way arrives after the
+        // tap (核对, or the check a conversation does when it opens). Sending the words again makes a new request id.
+        if key == record.key, record.label != removedLabel,
+           submissions.contains(where: { $0.request == record.request && $0.label == removedLabel }) { return }
+        // The list takes the new words before the write: a save that comes in while this one waits for the store then
+        // sees them (the removed copy stays removed).
+        if key == record.key {
+            let before = submissions.first { $0.request == record.request }?.label
+            // 11-27 (design §4.2): an interjection the computer has just taken starts the seconds its line shows. One
+            // that was already 已接收 (after a restart, or a 核对 that changed nothing but its notes) keeps counting from
+            // when it was taken — or, if the phone never saw that moment, from when it was sent.
+            if steerWaiting(record) {
+                if before != Hints.text("已接收") { steerSince[record.request] = now() }
+            } else {
+                steerSince[record.request] = nil
+            }
+            submissions = ([record] + submissions.filter { $0.request != record.request }).sorted { $0.created > $1.created }
+            // 11-27 (S5): the computer has just taken this interjection; from now on its receipt is read every few
+            // seconds, so the line goes the moment the words are in its records.
+            if steerWaiting(record) { watchSteerWait() }
+            if before == "提交中" || before == nil, ["已接收", "已送达", "已排队"].contains(record.label), record.action == "send" {
+                acknowledged += 1
+                acknowledgedSend(record)
             }
         }
+        if synthetic { demo[record.request] = record } else { await store?.saveSubmission(record) }
     }
 
-    func reconcile(_ record: Submission, _ client: RelayClient) async throws {
+    /// 核对: reads the receipt of [record] again; never sends it again. While it runs the bar and the sheet show
+    /// 正在核对…; the result (已核对：…) stays a few seconds (handoff 11-26 §3.1 point 5).
+    public func check(_ record: Submission) {
+        guard let client, key == record.key, !checking.contains(record.request) else { return }
+        checking.insert(record.request)
+        error = nil
+        Task { [weak self] in
+            guard let self else { return }
+            var note: String?
+            do {
+                note = try await self.reconcile(record, client)
+            } catch {
+                if self.key == record.key { self.error = "核对失败，原提交仍保留；不会自动重发。" }
+            }
+            self.checking.remove(record.request)
+            if let note { self.noteCheck(record.request, note) }
+        }
+    }
+
+    /// Keeps 核对's result under its send for a few seconds (handoff 11-26 §3.1 point 5).
+    func noteCheck(_ request: String, _ text: String) {
+        checkNotes[request] = text
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, self.checkNotes[request] == text else { return }
+            self.checkNotes[request] = nil
+        }
+    }
+
+    /// Whether 核对 found no record and the computer did not say whether the request is missing: the copy shows
+    /// 电脑查不到这条的记录，可能没收到 and offers 恢复草稿 / 移除 (handoff 11-26 §3.1 point 3).
+    public func mayBeMissing(_ record: Submission) -> Bool {
+        jsonValue(record.body)[SendNote.receiptUnknown].bool()
+    }
+
+    /// What 核对 came to, as the one line it shows (handoff 11-26 §3.1 point 5).
+    @discardableResult
+    func reconcile(_ record: Submission, _ client: RelayClient) async throws -> String {
         let synthetic = synthetic
         if record.app == "claude" && record.action == "send" {
-            // No receipts for Claude: what its record shows decides, and nothing is sent again.
-            guard let found = try await claudeCheck(record, client) else { return }
+            // 11-26: Claude's sends share the computer's delivery record with Codex. Ask the receipt first: `missing`
+            // means the computer never got it, and it can be sent again under the same request id. A receipt that
+            // cannot be read (an older computer without that address) is no reason to fail the check; its own record
+            // is asked as before.
+            let receipt = try? await client.receipt(device: record.device, app: record.app, chat: record.chat,
+                                                    request: record.request, catalog: catalog)
+            if let receipt, receipt["state"].string() == "unknown", receipt["missing"].bool() {
+                var next = record
+                var notes = jsonValue(record.body).object
+                if notes[SendNote.receiptUnknown] != nil {
+                    notes[SendNote.receiptUnknown] = nil
+                    next.body = jsonText(.object(notes))
+                }
+                next.label = missingLabel
+                await save(next, synthetic)
+                return checkResultText(state: "unknown", missing: true, label: missingLabel)
+            }
+            // No receipt state to go by: what Claude's record shows decides, and nothing is sent again.
+            guard let found = try await claudeCheck(record, client) else {
+                return claudeCheckResultText(delivered: false, queued: false)
+            }
             let label = found["delivered"].bool() ? "已送达" : found["queued"].bool() ? "已排队" : record.label
             if label != record.label {
                 var next = record
                 next.label = label
                 await save(next, synthetic)
             }
-            return
+            return claudeCheckResultText(delivered: found["delivered"].bool(), queued: found["queued"].bool())
         }
-        let response = try await client.receipt(device: record.device, app: record.app, chat: record.chat, request: record.request)
+        let response = try await client.receipt(device: record.device, app: record.app, chat: record.chat, request: record.request,
+                                                catalog: catalog)
         let echoed = response["request_id"].string()
         guard echoed == record.request || echoed.isEmpty && response["state"].string() == "unknown" else { throw ReadFailure("回执身份不匹配") }
-        var label = receiptLabel(state: response["state"].string(), result: response["result"], action: record.action)
+        // Codex and DeepSeek keep what they found under `result`; a new assistant's own receipt puts `delivered`,
+        // `queued` and `stage` at the top (handoff 3.4).
+        let detail = response["result"].isObject ? response["result"] : response
+        let state = response["state"].string()
+        // 11-26: `missing` next to `state: unknown` says the delivery records have no such request id at all (§8.1).
+        let missing = response["missing"].bool() || detail["missing"].bool()
+        var label = catalog.isLegacy(record.app)
+            ? receiptLabel(state: state, result: response["result"], action: record.action, missing: missing)
+            : agentReceiptLabel(state: state, result: detail, action: record.action, missing: missing)
+        // 11-26 (§3.1 point 3): unknown without `missing` is no evidence either way, so a copy that already had words
+        // keeps them; before, an old computer pulled 已接收 and 电脑没收到 back to 待确认 here.
+        let noEvidence = state == "unknown" && !missing && label == Hints.text(unknownReceiptLabel)
+        if noEvidence { label = record.label }
         if record.action == "stop" {
-            let state = try await client.control(device: record.device, app: record.app, chat: record.chat)
-            switch state.turns[record.turn] {
+            let fresh = try await client.control(device: record.device, app: record.app, chat: record.chat, catalog: catalog)
+            switch fresh.turns[record.turn] {
             case "interrupted": label = "已停止"
             case "completed": label = "该轮已完成"
             case "failed": label = "该轮失败"
@@ -726,8 +1084,21 @@ public final class ChatModel {
             }
         }
         var next = record
-        next.label = label
-        await save(next, synthetic)
+        var notes = jsonValue(record.body).object
+        var bodyChanged = false
+        // Only a send still waiting on its result says so: 已接收 keeps its own words without the "may not have
+        // arrived" line, and 电脑没收到 already says the same thing more strongly.
+        let unsure = noEvidence && record.action == "send" && label == unknownReceiptLabel
+        if unsure {
+            if notes[SendNote.receiptUnknown] == nil { notes[SendNote.receiptUnknown] = .bool(true); bodyChanged = true }
+        } else if notes[SendNote.receiptUnknown] != nil {
+            notes[SendNote.receiptUnknown] = nil
+            bodyChanged = true
+        }
+        if label != record.label { next.label = label }
+        if bodyChanged { next.body = jsonText(.object(notes)) }
+        if label != record.label || bodyChanged { await save(next, synthetic) }
+        return checkResultText(state: state, missing: missing, label: label)
     }
 
     /// 移除: takes a send that went nowhere off the list; the computer is not asked anything.
@@ -735,8 +1106,75 @@ public final class ChatModel {
         guard record.label != "提交中" else { return }
         var removed = record
         removed.label = removedLabel
+        checkNotes[record.request] = nil
         let synthetic = synthetic
         Task { [weak self] in await self?.save(removed, synthetic) }
+    }
+
+    /// 重发 for a send the computer says it never got (handoff 11-26 §3.1 point 2): the same request id and the same
+    /// request body go out again. The computer de-duplicates by the id and the whole request (codex_control._begin),
+    /// so a first copy that arrives late cannot make a second message. The copy goes back to 提交中, and the usual
+    /// receipt then words it. Only a tap sends; nothing is resent by itself.
+    public func resend(_ record: Submission) {
+        guard let key, let client, key == record.key, record.action == "send",
+              record.label == missingLabel else { return }
+        guard !control.sendDisabled, foreground, ready, !inFlight.contains(key), control.available || sendsWhileAway(key.app) else { return }
+        let stored = jsonValue(record.body)
+        // The copy's own request id must be the body's: that id is what the computer de-duplicates by.
+        guard stored["request_id"].string() == record.request else { return }
+        var fields = stored.object
+        for note in SendNote.all { fields[note] = nil }
+        fields["request_id"] = .string(record.request)
+        let body = JSONValue.object(fields)
+        var copy = record
+        copy.label = "提交中"
+        copy.body = jsonText(body)
+        let attempt = copy
+        inFlight.insert(key)
+        submitting = true
+        error = nil
+        checkNotes[record.request] = nil
+        let synthetic = synthetic
+        let binding = token
+        let slot = "resend:" + record.request
+        let give = backgroundTime { [weak self] in self?.sends[slot]?.cancel() }
+        sends[slot] = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.inFlight.remove(key)
+                if self.key == key { self.submitting = false }
+                self.sends[slot] = nil
+                give()
+            }
+            await self.save(attempt, synthetic)
+            do {
+                let result = try await client.command(device: key.device, app: key.app, route: "send", body: body,
+                                                      catalog: self.catalog)
+                try await self.applyReply(result, attempt, action: "send", key: key, client: client, synthetic: synthetic)
+                if let fresh = try? await client.control(device: key.device, app: key.app, chat: key.chat, catalog: self.catalog),
+                   binding == self.token, self.foreground, self.key == key {
+                    self.take(fresh, key)
+                }
+            } catch {
+                var kept = attempt
+                if let failure = error as? ServiceFailure {
+                    if failure.notSubmitted {
+                        var notes = body.object
+                        notes[SendNote.sendError] = .string(failure.message)
+                        if !failure.draft.isEmpty { notes[SendNote.desktopDraft] = .string(failure.draft) }
+                        kept.body = jsonText(.object(notes))
+                        kept.label = "未接收"
+                    } else {
+                        // 已提交过，结果尚未确认 (codex_control._begin): the computer's own sentence, and it waits again.
+                        kept.label = unknownReceiptLabel
+                        self.error = failure.message
+                    }
+                } else {
+                    kept.label = unknownReceiptLabel
+                }
+                await self.save(kept, synthetic)
+            }
+        }
     }
 
     /// 换掉电脑上的「…」再发 (web resendReplacing): Claude turned the message away because its box on the computer
@@ -746,13 +1184,17 @@ public final class ChatModel {
         let old = jsonValue(record.body)
         let box = old[SendNote.desktopDraft].string()
         guard key.app == "claude", key == record.key, !box.isEmpty, record.label == "未接收" else { return }
-        guard foreground, ready, control.available, !inFlight.contains(key) else { return }
+        guard !control.sendDisabled, foreground, ready, control.available, !inFlight.contains(key) else { return }
         inFlight.insert(key)
         let rid = newID()
         var body = old.object
         for note in SendNote.all { body[note] = nil }
         body["request_id"] = .string(rid)
         body["replace_draft"] = .string(String(box.prefix(2_000)))
+        // 11-27 (S3; handoff 11-27 §6.2): this is a new request, so it carries its own numbers, not the turned-away
+        // send's. 重发, which keeps the old request id, keeps the old ones instead.
+        body["client_sent_ms"] = .number(Double(now()))
+        body["client_prev"] = clientPrev(lastTiming)
         let next = Submission(request: rid, key: key, text: record.text, action: "send", turn: control.turn, body: jsonText(.object(body)), created: now())
         submitting = true
         error = nil

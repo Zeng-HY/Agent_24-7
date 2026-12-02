@@ -6,6 +6,56 @@ import TeleplyModel
 /// 点开对话都在最新的地方"); only a found message moves the page elsewhere, until it is opened again. Reading places
 /// are no longer kept.
 extension AppModel {
+    public func openParent() {
+        guard let chat, !chat.parent.isEmpty else { return }
+        var parent = Chat(id: chat.parent, title: chat.parentTitle)
+        parent.app = chat.parentApp.isEmpty ? app : chat.parentApp
+        open(parent)
+    }
+
+    public var canFork: Bool {
+        guard let key = conversation.key, key.chat == chat?.id, key.app == app,
+              key.device == device?.id, key.scope == scope else { return false }
+        return capabilities().fork
+    }
+
+    public func forkChat(prompt: String, requestID: UUID) async throws {
+        guard let device, let source = chat, canFork else { throw ReadFailure("当前对话无法分叉") }
+        let origin = ChatKey(scope: scope, device: device.id, app: app, chat: source.id)
+        let result: JSONValue
+        do {
+            result = try await client.agentFork(device: device.id, agent: origin.app, body: [
+                "id": .string(source.id), "request_id": .string(requestID.uuidString),
+                "prompt": .string(prompt), "environment": "same-directory"
+            ])
+        } catch let failure as ServiceFailure where failure.status == 404 {
+            throw ReadFailure("此电脑端不支持分叉，请更新电脑端")
+        }
+        guard result["ok"].bool(), result["app"].string() == origin.app,
+              result["parent"].string() == source.id else { throw ReadFailure("无法确认分叉结果") }
+        guard !result["id"].string().isEmpty else { throw ReadFailure("无法确认分叉结果") }
+        var child = Chat(id: result["id"].string(), title: result["title"].string())
+        child.app = origin.app
+        child.kind = "fork"
+        child.parent = source.id
+        child.parentTitle = source.title
+        let unfinished = !prompt.isEmpty && !result["prompt_sent"].bool()
+        if unfinished {
+            await conversation.keepForkDraft(prompt, for: ChatKey(scope: origin.scope, device: origin.device, app: origin.app, chat: child.id))
+        }
+        guard conversation.key == origin, chat?.id == source.id, screen == .reading, self.device?.id == device.id else { return }
+        loadTree(force: true)
+        operation(.reading) { [weak self] g in
+            guard let self else { return }
+            let reason = result["prompt_error"].string()
+            let note = reason.isEmpty ? "分叉已创建，请重新发送首条消息" : reason
+            try await self.readChat(g, child, forkNote: unfinished ? note : nil)
+            guard self.current(g) else { return }
+            self.live()
+            try? await self.loadChats(g)
+        }
+    }
+
     /// Opens a row: the list and the sidebar mix sources, so opening another source's row switches source.
     public func open(_ chat: Chat) {
         // Opened from the list: a job that made it is done with (web route).
@@ -14,7 +64,7 @@ extension AppModel {
         }) {
             jobs.drop(made)
         }
-        operation { [weak self] g in
+        operation(.reading) { [weak self] g in
             guard let self else { return }
             await self.useSource(chat.app)
             try await self.readChat(g, chat)
@@ -24,7 +74,7 @@ extension AppModel {
     /// 打开新建对话 under a Codex reply that made a conversation (web remote.html: the conversation is read first, and
     /// only then opened; it may not be in the list yet). Read failing, this page stays and says why.
     public func openCreated(_ id: String) {
-        operation { [weak self] g in
+        operation(.reading) { [weak self] g in
             guard let self, let device = self.device else { return }
             do {
                 _ = try await self.client.history(device: device.id, app: "codex", chat: id, around: nil)
@@ -45,20 +95,21 @@ extension AppModel {
 
     /// Points reading at [app] when it changes (the list's rows carry their own source).
     func useSource(_ source: String) async {
-        guard !source.isEmpty, source != app, sourceOrder.contains(source) else { return }
+        guard isValidAgentId(source), source != app else { return }
         app = source
         clearReading()
         if !fixture { await services.store.setSource(source) }
     }
 
     /// The conversation's latest page, shown from the bottom (no [anchor]).
-    func readChat(_ g: Int, _ chat: Chat) async throws {
+    func readChat(_ g: Int, _ chat: Chat, forkNote: String? = nil) async throws {
         guard let device else { return }
         let same = self.chat?.id == chat.id
         screen = .reading
         self.chat = chat
         if let handoff, handoff.id != chat.id || handoff.app != app { self.handoff = nil }
         if !same {
+            forkPromptNote = forkNote
             messages = []
             wholeMessages = [:]
             cursor = nil
@@ -78,6 +129,14 @@ extension AppModel {
         newerAvailable = page.hasNewer
         anchor = nil
         scrollRevision += 1
+        if page.meta.has("parent") { self.chat?.parent = page.meta["parent"].string() }
+        if page.meta.has("parent_title") { self.chat?.parentTitle = page.meta["parent_title"].string() }
+        if page.meta.has("kind") { self.chat?.kind = page.meta["kind"].string() }
+        if page.meta.has("branches") { self.chat?.branches = try page.meta["branches"].array.map(parseChat) }
+        if page.meta.has("branch_count") || page.meta.has("branches") {
+            let count = max(self.chat?.branches.count ?? 0, page.meta["branch_count"].int())
+            self.chat?.branchCount = count
+        }
         pageMeta = page.meta
         if let title = Self.pageTitle(page.meta) { self.chat?.title = title }
         await persistSelection(scope: scope, device: device.id, chat: chat.id, title: self.chat?.title ?? chat.title)
@@ -91,7 +150,7 @@ extension AppModel {
 
     /// 加载更早消息.
     public func older() {
-        operation { [weak self] g in
+        operation(.reading) { [weak self] g in
             guard let self, let cursor = self.cursor, let device = self.device, let chat = self.chat else { return }
             let page = try await self.client.history(device: device.id, app: self.app, chat: chat.id, before: cursor)
             guard self.current(g) else { return }
@@ -107,7 +166,7 @@ extension AppModel {
 
     /// 回到最新.
     public func latest() {
-        operation { [weak self] g in
+        operation(.reading) { [weak self] g in
             guard let self, let chat = self.chat else { return }
             try await self.readChat(g, chat)
         }
@@ -115,7 +174,7 @@ extension AppModel {
 
     /// 展开全文: the whole of a message the page cut short, kept whole when the page is read again.
     public func expand(_ message: Message) {
-        operation { [weak self] g in
+        operation(.reading) { [weak self] g in
             guard let self, let device = self.device, let chat = self.chat else { return }
             let full = try await self.client.message(device: device.id, app: self.app, chat: chat.id, message: message.id)
             guard self.current(g) else { return }
@@ -128,7 +187,7 @@ extension AppModel {
     /// (web reading-ui.js fullText). [use] runs only when nothing newer was asked meanwhile.
     public func whole(_ message: Message, _ use: @escaping (Message) -> Void) {
         guard message.truncated else { return use(message) }
-        operation { [weak self] g in
+        operation(.reading) { [weak self] g in
             guard let self, let device = self.device, let chat = self.chat else { return }
             let full = try await self.client.message(device: device.id, app: self.app, chat: chat.id, message: message.id)
             guard self.current(g) else { return }
@@ -138,7 +197,7 @@ extension AppModel {
 
     /// 查找消息 inside the open conversation.
     public func searchHistory(_ words: String, more: Bool = false) {
-        operation { [weak self] g in
+        operation(.reading) { [weak self] g in
             guard let self, let device = self.device, let chat = self.chat else { return }
             let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !words.isEmpty else { throw ReadFailure("请输入要查找的内容。") }
@@ -161,7 +220,7 @@ extension AppModel {
 
     /// Opens the conversation around a found message: the page goes to it, until the conversation is opened again.
     public func jump(to message: Message) {
-        operation { [weak self] g in
+        operation(.reading) { [weak self] g in
             guard let self, let device = self.device, let chat = self.chat else { return }
             let page = try await self.client.history(device: device.id, app: self.app, chat: chat.id, around: message.id)
             guard self.current(g) else { return }

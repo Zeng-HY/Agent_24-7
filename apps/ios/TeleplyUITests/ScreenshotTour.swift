@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Walks the app on the local demo and keeps one screenshot per page and variant (plan: 云端检查): 登录 when the
@@ -8,6 +9,7 @@ import XCTest
 /// with TEST_RUNNER_SHOTS_DIR on the xcodebuild line it is also written there.
 final class ScreenshotTour: XCTestCase {
     @MainActor func testLight() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPhone tour; the iPad has its own tests")
         try tour(variant: "light", appearance: "light")
     }
 
@@ -35,9 +37,180 @@ final class ScreenshotTour: XCTestCase {
     @MainActor func testSiteIslandEnglishLight() throws { try islandPreview(variant: "site-en-light", appearance: "light", language: "en", site: true) }
     @MainActor func testSiteIslandEnglishDark() throws { try islandPreview(variant: "site-en-dark", appearance: "dark", language: "en", site: true) }
 
+    /// 11-29 (iOS 1.0, design §2): the App Store pictures. The website's demo (DemoSite), the sample notice left out
+    /// (-TeleplyStoreShots), five pages named `store-1…5`; an iPad adds its two columns as `store-6-ipad-split`. Run
+    /// them alone: `codemagic.ps1 -Mode shots -Devices "iPhone 17 Pro Max,iPad Pro 13-inch (M5)" -Only
+    /// "testStoreShotsChinese testStoreShotsEnglish"`.
+    @MainActor func testStoreShotsChinese() throws { try storeShots(language: "zh-Hans") }
+    @MainActor func testStoreShotsEnglish() throws { try storeShots(language: "en") }
+
+    @MainActor func testStoreGlobalChinese() { storeGlobal(language: "zh-Hans") }
+    @MainActor func testStoreGlobalEnglish() { storeGlobal(language: "en") }
+
+    @MainActor private func storeGlobal(language: String) {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let flags = ["-TeleplyDemo", "-TeleplyDemoStore", "-TeleplyStoreShots", "-TeleplyDemoStoreVoice"]
+        let app = launch(appearance: "light", language: language, extra: flags)
+        defer { app.terminate() }
+        func w(_ zh: String, _ en: String) -> String { word(zh, en, language) }
+        func shot(_ page: String) {
+            storeSnap(app, page: (pad ? "ipad-" : "") + "global-" + page, variant: w("zh", "en"))
+        }
+        func tap(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 15))
+            element.tap()
+        }
+        func connect(capture: Bool = false) {
+            tap(app.buttons[w("进入示例", "Open Sample")])
+            let computer = row(app, w("书房的电脑", "Home PC"))
+            XCTAssertTrue(computer.waitForExistence(timeout: 15))
+            XCTAssertFalse(app.staticTexts[w("示例模式，未连接电脑",
+                                              "Demo mode · No computer connected")].exists)
+            if capture { shot("8-devices") }
+            computer.tap()
+        }
+        func unfold() {
+            let button = app.buttons[w("展开对话列表", "Show Conversation List")].firstMatch
+            if button.exists { button.tap() }
+        }
+        func list() {
+            if pad { unfold() } else { back(app) }
+        }
+        func restartAtList() {
+            app.terminate()
+            app.launch()
+            connect()
+        }
+        connect(capture: true)
+        let conflict = row(app, w("处理笔记冲突", "Resolve note conflicts"))
+        let retry = row(app, w("验证断网重试", "Test offline retries"))
+        let index = row(app, w("加快全文搜索", "Speed up note search"))
+        XCTAssertTrue(index.waitForExistence(timeout: 10))
+        shot("1-list")
+
+        tap(conflict)
+        let choice = row(app, w("保留两份", "Keep both copies"))
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        XCTAssertTrue(choice.isSelected)
+        shot("2-question")
+        list()
+        tap(retry)
+        let command = app.staticTexts["npm test -- retry"].firstMatch
+        XCTAssertTrue(command.waitForExistence(timeout: 10))
+        shot("3-approval")
+        if pad {
+            unfold()
+            XCTAssertTrue(index.isHittable && command.isHittable)
+            shot("10-split")
+        }
+
+        tap(app.buttons[w("对话菜单", "Conversation Menu")].firstMatch)
+        tap(app.buttons[w("对话文件", "Conversation Files")].firstMatch)
+        let file = w("重试检查.md", "retry-checks.md")
+        tap(row(app, file))
+        XCTAssertTrue(app.navigationBars[file].waitForExistence(timeout: 10))
+        let body = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", w("验收条件", "Acceptance criteria"))).firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 10))
+        shot("6-file")
+
+        restartAtList()
+        tap(index)
+        let process = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", w("正在处理 · 2 步", "Working · 2 steps"))).firstMatch
+        XCTAssertTrue(process.waitForExistence(timeout: 15))
+        let timer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", w("正在跑命令 · ", "Running commands · "))).firstMatch
+        XCTAssertTrue(timer.waitForExistence(timeout: 10))
+        shot("4-running")
+        list()
+        tap(row(app, w("恢复未保存的草稿", "Recover unsaved drafts")))
+        let transcript = w("再测一下断网重连，看看笔记有没有重复。", "Test reconnecting offline, and check for duplicate notes.")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", transcript)).firstMatch.waitForExistence(timeout: 15))
+        shot("5-voice")
+
+        restartAtList()
+        tap(app.buttons[w("新建对话", "New Conversation")].firstMatch)
+        for name in ["Codex", "Claude", "Antigravity"] {
+            XCTAssertTrue(app.segmentedControls.buttons[name].waitForExistence(timeout: 10))
+        }
+        shot("7-assistants")
+
+        restartAtList()
+        tap(app.buttons[w("打开导航", "Open Navigation")].firstMatch)
+        tap(app.buttons[w("设置", "Settings")].firstMatch)
+        for name in [w("开发者选项", "Developer Options"), w("灵动岛样子", "Dynamic Island Style")] {
+            let button = app.buttons[name].firstMatch
+            for _ in 0..<4 where !button.isHittable { app.swipeUp() }
+            tap(button)
+        }
+        XCTAssertTrue(app.staticTexts[w("锁屏卡片 · 浅色", "Lock Screen Card · Light")].firstMatch.waitForExistence(timeout: 10))
+        shot("9-lock")
+    }
+
+    /// 0.9.0 (handoff 第三段): the fake testing helper alone, on the demo opened with -TeleplyDemoAgents — the list
+    /// with its rows, its conversation with the generic card, and 新建对话 with it picked. Run them alone:
+    /// `codemagic.ps1 -Mode shots -Only "testAgentsLight testAgentsDark"`.
+    @MainActor func testAgentsLight() throws { try agentsShots(variant: "light", appearance: "light") }
+    @MainActor func testAgentsDark() throws { try agentsShots(variant: "dark", appearance: "dark") }
+
     /// A button by part of its label: rows, computers and option cards read their whole text as their label.
     @MainActor private func row(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// 0.9.0: the test helper on the demo with -TeleplyDemoAgents (handoff 3.7). Nothing of the other pages changes:
+    /// this group is only run with -Only.
+    @MainActor private func agentsShots(variant: String, appearance: String) throws {
+        continueAfterFailure = true
+        let app = launch(appearance: appearance, extra: ["-TeleplyDemo", "-TeleplyDemoAgents"])
+        let enter = app.buttons["进入示例"]
+        XCTAssertTrue(enter.waitForExistence(timeout: 20), "the demo's 登录 never showed")
+        enter.tap()
+        XCTAssertTrue(app.staticTexts["我的电脑"].waitForExistence(timeout: 10), "我的电脑 never showed")
+        let connect = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试电脑 A")).firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 5), "测试电脑 A had no 连接")
+        connect.tap()
+
+        // The list: the fake helper's conversations are among the demo's rows.
+        let waiting = row(app, "测试对话 B")
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10), "the list never showed 测试对话 B")
+        snap(app, page: "agents-list", variant: variant)
+
+        // Its conversation: the generic approval card from its own state.
+        waiting.tap()
+        let card = app.staticTexts["测试助手想运行命令"].firstMatch
+        if card.waitForExistence(timeout: 10) {
+            for _ in 0..<3 where !card.isHittable { app.swipeUp() }
+            snap(app, page: "agents-conversation", variant: variant)
+        }
+        // 0.9.1: a new assistant's 用量, from its own `agents.testing` section in /api/usage.
+        let menu = app.buttons["对话菜单"].firstMatch
+        if menu.waitForExistence(timeout: 5) {
+            menu.tap()
+            let usage = app.buttons["用量"].firstMatch
+            if usage.waitForExistence(timeout: 5) {
+                usage.tap()
+                sleep(1)
+                snap(app, page: "agents-usage", variant: variant)
+                app.swipeDown()
+            }
+        }
+        back(app)
+
+        // 新建对话 with the fake helper picked: its project row comes from its own /options.
+        let pencil = app.buttons["新建对话"].firstMatch
+        if pencil.waitForExistence(timeout: 5) {
+            pencil.tap()
+            let segment = app.segmentedControls.buttons["测试助手"]
+            let source = segment.exists ? segment : app.buttons["测试助手"].firstMatch
+            if source.waitForExistence(timeout: 10) {
+                source.tap()
+                let project = row(app, "测试项目")
+                _ = project.waitForExistence(timeout: 10)
+                sleep(1)
+                snap(app, page: "agents-new-chat", variant: variant)
+            }
+        }
     }
 
     /// The simulator's own notice ("Ready for Apple Intelligence", 11-04) covers the top of the page for some seconds.
@@ -46,6 +219,15 @@ final class ScreenshotTour: XCTestCase {
         let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Apple Intelligence")).firstMatch
         for _ in 0..<30 where notice.exists { sleep(1) }
         snap(app, page: page, variant: variant)
+    }
+
+    /// The App Store pictures are the whole screen at its own size (no crop, no scale): the same wait as siteSnap,
+    /// then screenSnap. An iPad's own screenshot is the one used.
+    @MainActor private func storeSnap(_ app: XCUIApplication, page: String, variant: String) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let notice = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Apple Intelligence")).firstMatch
+        for _ in 0..<30 where notice.exists { sleep(1) }
+        screenSnap(app, page: page, variant: variant)
     }
 
     @MainActor private func siteShots(variant: String, language: String) throws {
@@ -118,6 +300,95 @@ final class ScreenshotTour: XCTestCase {
             }
         }
         app.terminate()
+    }
+
+    /// 11-29 (iOS 1.0, design §2): the five App Store pages, taken from the same demo as the website's pictures with
+    /// the sample notice hidden; an iPad adds the two columns. Nothing is cropped or scaled (screenSnap): a 6.9-inch
+    /// iPhone gives 1320 x 2868, a 13-inch iPad in portrait 2064 x 2752. The iPad's pictures are named `ipad-…` so
+    /// they cannot take the iPhone set's names in build/shots.
+    @MainActor private func storeShots(language: String) throws {
+        continueAfterFailure = true
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        if pad {
+            // App Store Connect asks for the 13-inch iPad's portrait pictures; the tour's other iPad tests do the same.
+            XCUIDevice.shared.orientation = .portrait
+            addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        }
+        let variant = (pad ? "ipad-" : "") + (language == "en" ? "en" : "zh")
+        let app = launch(appearance: "light", language: language,
+                         extra: ["-TeleplyDemo", "-TeleplyDemoSite", "-TeleplyStoreShots"])
+        let enter = app.buttons[word("进入示例", "Open Sample", language)]
+        XCTAssertTrue(enter.waitForExistence(timeout: 20), "the demo's 登录 never showed")
+        enter.tap()
+        XCTAssertTrue(app.staticTexts[word("我的电脑", "My Computers", language)].waitForExistence(timeout: 10), "我的电脑 never showed")
+        // §2.1: the picture must not say it is a sample.
+        XCTAssertFalse(app.staticTexts[word("示例模式，未连接电脑",
+                                            "Demo mode · No computer connected", language)].exists,
+                       "the sample notice is still shown")
+        storeSnap(app, page: "store-1-devices", variant: variant)
+
+        let connect = row(app, word("书房的电脑", "Home PC", language))
+        XCTAssertTrue(connect.waitForExistence(timeout: 5), "the demo computer had no connect button")
+        connect.tap()
+
+        // store-2: 等待处理 and 运行中 are the first two rows (DemoSite.rows).
+        let question = row(app, word("重做登录页的样式", "Restyle the login page", language))
+        XCTAssertTrue(question.waitForExistence(timeout: 10), "the list never showed its rows")
+        let running = row(app, word("把接口文档做成 Word", "Turn the API notes into a Word file", language))
+        XCTAssertTrue(running.waitForExistence(timeout: 5), "the list showed no running row")
+        storeSnap(app, page: "store-2-list", variant: variant)
+
+        // store-3: the question card with one option chosen (the website's first picture).
+        question.tap()
+        let option = row(app, word("保留现在的布局", "Keep the layout", language))
+        XCTAssertTrue(option.waitForExistence(timeout: 10), "the question card never showed")
+        // A left-over fold from an earlier run would take the list away; the two-column pictures want it back.
+        if pad { showListIfFolded(app) }
+        option.tap()
+        app.swipeUp()
+        storeSnap(app, page: "store-3-question", variant: variant)
+        if pad { showListIfFolded(app) } else { back(app) }
+
+        // store-4: the approval card.
+        let approval = row(app, word("清理构建缓存", "Clear the build cache", language))
+        XCTAssertTrue(approval.waitForExistence(timeout: 10), "the approval row never showed")
+        approval.tap()
+        XCTAssertTrue(app.buttons[word("仅允许本次", "Allow Once", language)].waitForExistence(timeout: 10), "the approval card never showed")
+        app.swipeUp()
+        storeSnap(app, page: "store-4-approval", variant: variant)
+        if pad { showListIfFolded(app) } else { back(app) }
+
+        // store-5: the running conversation, its process under way.
+        running.tap()
+        XCTAssertTrue(app.staticTexts[word("把接口文档做成 Word", "Turn the API notes into a Word file", language)].firstMatch.waitForExistence(timeout: 10),
+                      "the running conversation never opened")
+        storeSnap(app, page: "store-5-running", variant: variant)
+
+        guard pad else {
+            app.terminate()
+            return
+        }
+        // store-6: the iPad's two columns, the list on the left and a conversation on the right. A finished turn shows
+        // more of the page than the running one just taken.
+        let done = row(app, word("修复列表排序", "Fix the list order", language))
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "the finished row never showed")
+        done.tap()
+        XCTAssertTrue(app.staticTexts[word("修复列表排序", "Fix the list order", language)].firstMatch.waitForExistence(timeout: 10),
+                      "the finished conversation never opened")
+        showListIfFolded(app)
+        sleep(1)
+        storeSnap(app, page: "store-6-ipad-split", variant: variant)
+        app.terminate()
+    }
+
+    /// 11-27: an earlier run may have left the iPad's list folded; the two-column picture needs it beside the
+    /// conversation, and the same button unfolds it.
+    @MainActor private func showListIfFolded(_ app: XCUIApplication) {
+        let unfold = app.buttons["展开对话列表"].firstMatch
+        if unfold.waitForExistence(timeout: 1) {
+            unfold.tap()
+            sleep(1)
+        }
     }
 
     /// 0.6.5: the first main pages in English: sign-in, computers, list, one conversation.
@@ -267,6 +538,273 @@ final class ScreenshotTour: XCTestCase {
         probeShot(app, "30-scroll-5-back-down")
         let atBottom = app.staticTexts["scroll-probe"].firstMatch.label
         XCTAssertTrue(atBottom.hasPrefix("follow Y near Y"), "back at the bottom the page did not follow again: \(atBottom)")
+        app.terminate()
+    }
+
+    /// 11-22: the iPad's two columns on the local demo, in portrait where the pictures come out right: the list on
+    /// the left, the conversation on the right; the sidebar over the list column; 会话状态 as a real popover; 对话文件
+    /// and a file; 本轮差异; 设置 as a form sheet.
+    @MainActor func testIPadTour() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(appearance: "light", extra: ["-TeleplyDemo"])
+        let enter = app.buttons["进入示例"]
+        XCTAssertTrue(enter.waitForExistence(timeout: 20), "the demo's 登录 never showed")
+        screenSnap(app, page: "40-ipad-login", variant: "ipad-portrait")
+
+        enter.tap()
+        XCTAssertTrue(app.staticTexts["我的电脑"].waitForExistence(timeout: 10), "我的电脑 never showed")
+        screenSnap(app, page: "41-ipad-devices", variant: "ipad-portrait")
+        let connect = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试电脑 A")).firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 5), "测试电脑 A had no 连接")
+        connect.tap()
+        let first = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "原生阅读示例")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "the list never showed its rows")
+        sleep(1)
+        screenSnap(app, page: "42-ipad-list", variant: "ipad-portrait")
+
+        // The sidebar still comes over the list column from the left.
+        let menu = app.buttons["打开导航"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "the list's ☰ never showed")
+        menu.tap()
+        XCTAssertTrue(app.staticTexts["电脑遥控"].waitForExistence(timeout: 5), "the sidebar did not open")
+        screenSnap(app, page: "43-ipad-drawer", variant: "ipad-portrait")
+        app.buttons["关闭导航"].firstMatch.tap()
+        sleep(1)
+
+        // Two columns: the conversation opens on the right, the list stays on the left.
+        first.tap()
+        XCTAssertTrue(app.staticTexts["原生阅读示例"].firstMatch.waitForExistence(timeout: 10), "the conversation never opened")
+        XCTAssertTrue(menu.exists, "the list column left when the conversation opened")
+        sleep(1)
+        screenSnap(app, page: "44-ipad-split", variant: "ipad-portrait")
+
+        // 会话状态 is a real popover on an iPad.
+        let ring = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "上下文已用约")).firstMatch
+        if ring.waitForExistence(timeout: 5), ring.isHittable {
+            ring.tap()
+            if app.staticTexts["上下文"].waitForExistence(timeout: 5) {
+                screenSnap(app, page: "45-ipad-runtime", variant: "ipad-portrait")
+            }
+            // Off the popover onto the conversation's title bar: inert, and not a list row that would open another.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.06)).tap()
+            _ = app.staticTexts["上下文"].waitForNonExistence(timeout: 3)
+            sleep(1)
+        }
+
+        // 对话文件 and a file's page in the right column.
+        let more = app.buttons["对话菜单"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 5), "the conversation menu never showed")
+        let files = app.buttons["对话文件"].firstMatch
+        more.tap()
+        if !files.waitForExistence(timeout: 3) {
+            // The first tap can be taken by the popover that was just closing; one more opens the menu.
+            more.tap()
+        }
+        XCTAssertTrue(files.waitForExistence(timeout: 5), "the conversation menu had no 对话文件")
+        files.tap()
+        let note = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "说明.md")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "对话文件 never listed 说明.md")
+        screenSnap(app, page: "46-ipad-files", variant: "ipad-portrait")
+        note.tap()
+        XCTAssertTrue(app.navigationBars["说明.md"].waitForExistence(timeout: 10), "the file's page never opened")
+        sleep(1)
+        screenSnap(app, page: "47-ipad-file", variant: "ipad-portrait")
+        back(app)
+
+        // 本轮差异, from the turn's 处理过程 (which may be well above the bottom the page opened at).
+        let process = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "处理过程")).firstMatch
+        XCTAssertTrue(process.waitForExistence(timeout: 5), "the conversation had no 处理过程")
+        for _ in 0..<8 where !process.isHittable { app.swipeDown() }
+        XCTAssertTrue(process.isHittable, "处理过程 could not be reached")
+        process.tap()
+        let diff = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "本轮差异")).firstMatch
+        XCTAssertTrue(diff.waitForExistence(timeout: 5), "处理过程 had no 本轮差异")
+        if reach(app, diff) {
+            diff.tap()
+            XCTAssertTrue(app.navigationBars["本轮差异"].waitForExistence(timeout: 10), "本轮差异 never opened")
+            sleep(1)
+            screenSnap(app, page: "48-ipad-diff", variant: "ipad-portrait")
+            back(app)
+        }
+
+        // 设置 as a form sheet.
+        menu.tap()
+        let gear = app.buttons["设置"].firstMatch
+        XCTAssertTrue(gear.waitForExistence(timeout: 5), "the sidebar had no 设置")
+        gear.tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5), "设置 never opened")
+        screenSnap(app, page: "49-ipad-settings", variant: "ipad-portrait")
+        app.terminate()
+    }
+
+    /// 11-27 (design §11.3, 线六): the iPad's conversation list folds away in the two columns and comes back — the
+    /// list beside the conversation, the conversation alone, then the list again. iPhone skips it; the pictures are
+    /// the screen's (an iPad's own screenshot comes out turned in landscape, Apple's forum 665859). It starts from
+    /// wherever an earlier run left 对话列表收起: the button itself says which way it goes, so the first picture is
+    /// the list beside the conversation either way. Run it alone: `codemagic.ps1 -Mode shots -Only
+    /// "testIPadListCollapse" -Device "iPad mini"`.
+    @MainActor func testIPadListCollapse() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(appearance: "light", extra: ["-TeleplyDemo"])
+        let enter = app.buttons["进入示例"]
+        XCTAssertTrue(enter.waitForExistence(timeout: 20), "the demo's 登录 never showed")
+        enter.tap()
+        XCTAssertTrue(app.staticTexts["我的电脑"].waitForExistence(timeout: 10), "我的电脑 never showed")
+        let connect = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试电脑 A")).firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 5), "测试电脑 A had no 连接")
+        connect.tap()
+        let first = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "原生阅读示例")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "the list never showed its rows")
+        first.tap()
+        XCTAssertTrue(app.staticTexts["原生阅读示例"].firstMatch.waitForExistence(timeout: 10), "the conversation never opened")
+
+        // An earlier run may have left the list folded: the same button unfolds it, so the pictures and the checks
+        // below always start from the list beside the conversation.
+        let maybeUnfold = app.buttons["展开对话列表"].firstMatch
+        if maybeUnfold.waitForExistence(timeout: 3) {
+            maybeUnfold.tap()
+            sleep(1)
+        }
+        let fold = app.buttons["收起对话列表"].firstMatch
+        XCTAssertTrue(fold.waitForExistence(timeout: 5), "the wide window's conversation has no 收起对话列表")
+        let nav = app.buttons["打开导航"].firstMatch
+        XCTAssertTrue(nav.waitForExistence(timeout: 5), "the list column is not beside the conversation")
+        XCTAssertTrue(nav.isHittable, "the list column is not beside the conversation")
+        screenSnap(app, page: "55-ipad-list-open", variant: "ipad-portrait")
+        let buttonBefore = fold.frame.minX
+
+        fold.tap()
+        let unfold = app.buttons["展开对话列表"].firstMatch
+        XCTAssertTrue(unfold.waitForExistence(timeout: 5), "the button did not turn into 展开对话列表")
+        // Folded, the list is accessibilityHidden: its ☰ is not in the accessibility tree at all, and reading
+        // isHittable of a missing element is a failure of its own. Look for it first.
+        XCTAssertFalse(nav.exists && nav.isHittable, "the list column stayed beside the folded conversation")
+        screenSnap(app, page: "56-ipad-list-folded", variant: "ipad-portrait")
+        // The conversation's title bar starts at the window's left edge now, where the list column used to be.
+        XCTAssertLessThan(unfold.frame.minX, buttonBefore - 100, "the conversation did not take the window")
+
+        XCTAssertTrue(unfold.exists, "the folded list has no button to come back")
+        unfold.tap()
+        XCTAssertTrue(app.buttons["收起对话列表"].firstMatch.waitForExistence(timeout: 5), "the list did not come back")
+        screenSnap(app, page: "57-ipad-list-open-again", variant: "ipad-portrait")
+        XCTAssertTrue(nav.waitForExistence(timeout: 5), "the unfolded list is not beside the conversation")
+        XCTAssertTrue(nav.isHittable, "the unfolded list is not beside the conversation")
+        app.terminate()
+    }
+
+    /// 11-22: turning the iPad while words are typed: the conversation stays open and the box keeps them (the
+    /// pictures of a turned iPad in the simulator are windows on a wallpaper, so this test takes none).
+    @MainActor func testIPadRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(appearance: "light", extra: ["-TeleplyDemo"])
+        let enter = app.buttons["进入示例"]
+        XCTAssertTrue(enter.waitForExistence(timeout: 20), "the demo's 登录 never showed")
+        enter.tap()
+        XCTAssertTrue(app.staticTexts["我的电脑"].waitForExistence(timeout: 10), "我的电脑 never showed")
+        let connect = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试电脑 A")).firstMatch
+        if connect.waitForExistence(timeout: 5) { connect.tap() }
+        let first = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "原生阅读示例")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "the list never showed its rows")
+        first.tap()
+        XCTAssertTrue(app.staticTexts["原生阅读示例"].firstMatch.waitForExistence(timeout: 10), "the conversation never opened")
+
+        let box = composer(app)
+        XCTAssertTrue(box.waitForExistence(timeout: 5), "the composer never showed")
+        if focus(box) {
+            box.typeText("转屏前写的字")
+            skipKeyboardTip(app)
+        }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        let turned = textBox(app, "输入消息")
+        XCTAssertTrue(turned.waitForExistence(timeout: 5), "the composer left after turning the iPad")
+        XCTAssertEqual(turned.value as? String, "转屏前写的字", "the draft did not survive turning the iPad")
+        XCTAssertTrue(app.staticTexts["原生阅读示例"].firstMatch.exists, "the conversation left when the iPad turned")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(3)
+        XCTAssertEqual(textBox(app, "输入消息").value as? String, "转屏前写的字", "the draft did not survive turning back")
+        app.terminate()
+    }
+
+    /// 11-22: the two columns on an iPad that starts in landscape. The app's own screenshot comes out turned in
+    /// landscape (Apple's forum 665859), so these use the screen's.
+    @MainActor func testIPadLandscape() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(appearance: "light", extra: ["-TeleplyDemo"])
+        let enter = app.buttons["进入示例"]
+        XCTAssertTrue(enter.waitForExistence(timeout: 20), "the demo's 登录 never showed")
+        sleep(1)
+        print("IPAD landscape launch frame \(app.frame)")
+        enter.tap()
+        XCTAssertTrue(app.staticTexts["我的电脑"].waitForExistence(timeout: 10), "我的电脑 never showed")
+        let connect = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试电脑 A")).firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 5), "测试电脑 A had no 连接")
+        connect.tap()
+        let first = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "原生阅读示例")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "the list never showed its rows")
+        sleep(1)
+        screenSnap(app, page: "50-ipad-landscape-list", variant: "ipad-landscape")
+        first.tap()
+        XCTAssertTrue(app.staticTexts["原生阅读示例"].firstMatch.waitForExistence(timeout: 10), "the conversation never opened")
+        sleep(1)
+        print("IPAD landscape split frame \(app.frame)")
+        screenSnap(app, page: "51-ipad-landscape-split", variant: "ipad-landscape")
+        app.terminate()
+    }
+
+    /// 11-22: an iPad window that is not wide (Split View, Slide Over, or the debug narrow switch): one page at a
+    /// time, the conversation pushed over the list exactly as on a phone, and the draft kept across a turn.
+    @MainActor func testIPadNarrow() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(appearance: "light", extra: ["-TeleplyDemo", "-TeleplyForceNarrow"])
+        let enter = app.buttons["进入示例"]
+        XCTAssertTrue(enter.waitForExistence(timeout: 20), "the demo's 登录 never showed")
+        enter.tap()
+        XCTAssertTrue(app.staticTexts["我的电脑"].waitForExistence(timeout: 10), "我的电脑 never showed")
+        let connect = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试电脑 A")).firstMatch
+        if connect.waitForExistence(timeout: 5) { connect.tap() }
+        let first = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "原生阅读示例")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "the list never showed its rows")
+        screenSnap(app, page: "52-ipad-narrow-list", variant: "ipad-narrow")
+
+        first.tap()
+        XCTAssertTrue(app.staticTexts["原生阅读示例"].firstMatch.waitForExistence(timeout: 10), "the conversation never opened")
+        sleep(1)
+        let bar = app.navigationBars.firstMatch
+        XCTAssertTrue(bar.buttons.element(boundBy: 0).exists, "the narrow window has no back button")
+        XCTAssertFalse(app.buttons["打开导航"].firstMatch.isHittable, "the narrow window kept the list beside the conversation")
+        screenSnap(app, page: "53-ipad-narrow-chat", variant: "ipad-narrow")
+
+        let box = composer(app)
+        if box.waitForExistence(timeout: 5), focus(box) {
+            box.typeText("窄窗口的字")
+            skipKeyboardTip(app)
+        }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        XCTAssertEqual(textBox(app, "输入消息").value as? String, "窄窗口的字", "the draft did not survive turning the iPad")
+        app.swipeDown()  // put the keyboard away before the picture
+        sleep(1)
+        print("IPAD narrow landscape frame \(app.frame)")
+        screenSnap(app, page: "54-ipad-narrow-landscape", variant: "ipad-narrow")
+        back(app)
+        XCTAssertTrue(app.buttons["打开导航"].firstMatch.waitForExistence(timeout: 5), "back did not return to the list")
         app.terminate()
     }
 
@@ -673,6 +1211,22 @@ final class ScreenshotTour: XCTestCase {
     @MainActor private func snap(_ app: XCUIApplication, page: String, variant: String) {
         sleep(1)  // let the page finish rising into place (0.7 s, spec 5)
         let screenshot = app.screenshot()
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        let name = "\(page)-\(variant)-iOS\(system.majorVersion).\(system.minorVersion)"
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
+            try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+        }
+    }
+
+    /// The same picture taken from the screen: an iPad's own screenshot comes out turned (and partly black) in
+    /// landscape (Apple's forum 665859), while the screen's does not.
+    @MainActor private func screenSnap(_ app: XCUIApplication, page: String, variant: String) {
+        sleep(1)
+        let screenshot = XCUIScreen.main.screenshot()
         let system = ProcessInfo.processInfo.operatingSystemVersion
         let name = "\(page)-\(variant)-iOS\(system.majorVersion).\(system.minorVersion)"
         let attachment = XCTAttachment(screenshot: screenshot)

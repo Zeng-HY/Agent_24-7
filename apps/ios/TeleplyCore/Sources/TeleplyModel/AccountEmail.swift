@@ -12,13 +12,15 @@ public enum AccountInput {
         let parts = email.split(separator: "@", omittingEmptySubsequences: false)
         guard email.unicodeScalars.count <= 254, parts.count == 2, !parts[0].isEmpty, !parts[0].contains(where: refused),
               !parts[1].contains(where: refused), parts[1].dropFirst().dropLast().contains(".")
-        else { throw ReadFailure("请输入有效的邮箱地址") }
+        else { throw ReadFailure(Labels.english ? "Enter a valid email address." : "请输入有效的邮箱地址") }
         return email
     }
 
     /// A new password (注册, 保存密码): 12 to 256 characters, counted as the relay counts them.
     public static func newPassword(_ text: String) throws {
-        guard (12...256).contains(text.unicodeScalars.count) else { throw ReadFailure("密码须为 12 至 256 个字符") }
+        guard (12...256).contains(text.unicodeScalars.count) else {
+            throw ReadFailure(Labels.english ? "Passwords must be 12 to 256 characters." : "密码须为 12 至 256 个字符")
+        }
     }
 
     /// What the code field keeps of what was typed or pasted: digits only, six at most (web #code).

@@ -41,6 +41,9 @@ struct NewChatSheet: View {
         let target = model.pendingNew
         let key = workspace.key
         let app = target?.app ?? key?.app ?? model.app
+        // The fields a new conversation shows follow the assistant's manifest (handoff 3.4): 无项目 only where it
+        // allows one, 权限 only where it has one, 模型 only where it offers models. The three are unchanged.
+        let caps = model.catalog.caps(app)
         // Only the apps this computer has, as read when it was entered: nothing is read while the sheet moves.
         let known = model.knownApps
         let apps = known ?? [app]
@@ -52,26 +55,36 @@ struct NewChatSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if apps.count > 1 {
                         Picker("来源", selection: Binding(get: { app }, set: { next in switchSource(to: next, from: app, ready: ready) })) {
-                            ForEach(apps, id: \.self) { Text(Labels.sourceName($0)).tag($0) }
+                            ForEach(apps, id: \.self) { Text(Labels.sourceName($0, catalog: model.catalog)).tag($0) }
                         }
                         .pickerStyle(.segmented)
                     }
                     if known == nil { sourceNote(app) }
                     if ready, let error = workspace.error {
-                        Text(error)
+                        Text(L(error))
                             .noteFont()
                             .foregroundStyle(Palette.danger)
                     }
                     NewComposer(model: model, app: app, saved: saved, ready: ready)
+                        .id(key)
                     if let note = workspace.newNote {
-                        Text(note)
+                        Text(L(note))
                             .noteFont()
                             .foregroundStyle(Palette.muted)
                     }
                     VStack(spacing: 0) {
-                        folderRow(app: app, saved: saved, ready: ready)
-                        modelRow(app: app, saved: saved, ready: ready)
-                        if app == "deepseek" { permissionRow(saved: saved, ready: ready) }
+                        folderRow(app: app, saved: saved, ready: ready, projectlessAllowed: caps.newProjectless)
+                        if caps.settings.contains("model") {
+                            modelRow(app: app, saved: saved, ready: ready)
+                        } else if let note = modelNote(ready: ready) {
+                            Text(LK(note))
+                                .noteFont()
+                                .foregroundStyle(Palette.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 8)
+                        }
+                        if caps.newPermission { permissionRow(saved: saved, ready: ready) }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -117,7 +130,7 @@ struct NewChatSheet: View {
 
     @ViewBuilder
     private func sourceNote(_ app: String) -> some View {
-        let name = Labels.sourceName(app)
+        let name = Labels.sourceName(app, catalog: model.catalog)
         if model.sources.failed != nil && !model.sources.loading {
             Button("读不到这台电脑上有哪些应用，先用 \(name)。点这里重试") { model.retrySources() }
                 .noteFont()
@@ -130,23 +143,34 @@ struct NewChatSheet: View {
         }
     }
 
+    /// What the model row says for an assistant that offers no models (Antigravity's model is fixed): the computer's
+    /// own line from `/options`.
+    private func modelNote(ready: Bool) -> String? {
+        let note = (ready ? model.workspace.newData : [:])["models"]["note"].string()
+        return note.isEmpty ? nil : note
+    }
+
     // MARK: 项目
 
     @ViewBuilder
-    private func folderRow(app: String, saved: JSONValue, ready: Bool) -> some View {
+    private func folderRow(app: String, saved: JSONValue, ready: Bool, projectlessAllowed: Bool) -> some View {
         let workspace = model.workspace
         let data = ready ? workspace.newData : [:]
         let folders = RecentFolders.ordered(app, data["folders"]["items"].array)
         let folder = saved["folder"].string()
         let projectless = saved["projectless"].bool()
         let current = folders.first { $0["path"].string() == folder }
-        let none = folder.isEmpty && app != "deepseek"
-        let title = none ? "无项目" : current.map { $0["name"].string().isEmpty ? folder : $0["name"].string() } ?? (folder.isEmpty ? "选择工作区" : lastPart(folder))
-        let detail = none ? "不放进任何项目" : !folder.isEmpty ? folder : data.has("folders") ? "DeepSeek 的工作区" : "读取电脑上的项目…"
+        let none = folder.isEmpty && projectlessAllowed
+        let title = none ? L("无项目") : current.map { $0["name"].string().isEmpty ? folder : $0["name"].string() } ?? (folder.isEmpty ? L("选择工作区") : lastPart(folder))
+        let detail = none ? L("不放进任何项目")
+            : !folder.isEmpty ? folder
+            : !data.has("folders") ? L("读取电脑上的项目…")
+            : app == "deepseek" ? L("DeepSeek 的工作区")
+            : data["folders"]["items"].array.isEmpty ? L("电脑上还没有项目文件夹") : L("选择一个项目")
         Menu {
             Group {
-                if app != "deepseek" {
-                    CheckRow(title: "无项目", detail: app == "claude" ? "Claude 不选文件夹，电脑上显示 No folder" : "在「文档\\Codex」下新建一个文件夹",
+                if projectlessAllowed {
+                    CheckRow(title: L("无项目"), detail: app == "claude" ? L("Claude 不选文件夹，电脑上显示 No folder") : L("在「文档\\Codex」下新建一个文件夹"),
                              on: folder.isEmpty) {
                         workspace.chooseFolder("", projectless: true)
                     }
@@ -163,7 +187,7 @@ struct NewChatSheet: View {
                 if !data.has("folders") {
                     Text("首次读取电脑上的项目…")
                 } else if folders.isEmpty {
-                    Text(app == "deepseek" ? "电脑上的 DeepSeek 还没有工作区" : "电脑上还没有项目文件夹")
+                    Text(L(app == "deepseek" ? "电脑上的 DeepSeek 还没有工作区" : "电脑上还没有项目文件夹"))
                 }
             }
             .onAppear { workspace.loadNewFolders() }
@@ -172,7 +196,7 @@ struct NewChatSheet: View {
         }
         .menuOrder(.fixed)
         .disabled(!ready)
-        .accessibilityLabel(Text("项目：\(title)，\(detail)"))
+        .accessibilityLabel(Text(LF("项目：%@，%@", title, detail)))
         // Like the web: a project not chosen yet starts as the one used last here, or the first the computer lists.
         .task(id: "\(ready)|\(folders.first?["path"].string() ?? "")") {
             if ready, folder.isEmpty, !projectless, let first = folders.first {
@@ -194,12 +218,12 @@ struct NewChatSheet: View {
         let efforts = chosen?["efforts"].array ?? []
         let effortLabel = efforts.first { $0["id"].string() == effortID }.map { app == "codex" ? effortName($0["id"].string()) : $0["label"].string() }
         let named = chosen?["label"].string() ?? ""
-        let title = modelID.isEmpty ? "默认模型" : (named.isEmpty ? (saved["new_model_label"].string().isEmpty ? modelID : saved["new_model_label"].string()) : named)
+        let title = modelID.isEmpty ? L("默认模型") : (named.isEmpty ? (saved["new_model_label"].string().isEmpty ? modelID : saved["new_model_label"].string()) : named)
             + (effortLabel.map { " · " + $0 } ?? "")
-        let detail = modelID.isEmpty ? "跟电脑当前设置走" : "新对话用这个模型"
+        let detail = modelID.isEmpty ? L("跟电脑当前设置走") : L("新对话用这个模型")
         Menu {
             Group {
-                CheckRow(title: "默认（电脑当前设置）", on: modelID.isEmpty) {
+                CheckRow(title: L("默认（电脑当前设置）"), on: modelID.isEmpty) {
                     workspace.edit("new_model", "")
                     workspace.edit("new_model_label", "")
                     workspace.edit("new_effort", "")
@@ -221,7 +245,7 @@ struct NewChatSheet: View {
                             ForEach(Array(efforts.enumerated()), id: \.offset) { _, effort in
                                 let id = effort["id"].string()
                                 let label = effort["label"].string()
-                                Text(app == "codex" ? effortName(id) : label.isEmpty ? id : label).tag(id)
+                                Text(L(app == "codex" ? effortName(id) : label.isEmpty ? id : label)).tag(id)
                             }
                         }
                         .pickerStyle(.palette)
@@ -241,7 +265,7 @@ struct NewChatSheet: View {
         }
         .menuOrder(.fixed)
         .disabled(!ready)
-        .accessibilityLabel(Text("模型与推理强度：\(title)，\(detail)"))
+        .accessibilityLabel(Text(LF("模型与推理强度：%@，%@", title, detail)))
     }
 
     // MARK: 权限 (DeepSeek)
@@ -253,10 +277,10 @@ struct NewChatSheet: View {
         let current = saved["new_permission"].string()
         let options = data["permissions"]["options"].array
         let chosen = options.first { !current.isEmpty && $0["value"].string() == current }
-        let title = chosen?["name"].string() ?? (saved["new_permission_name"].string().isEmpty ? "默认权限" : saved["new_permission_name"].string())
+        let title = chosen?["name"].string() ?? (saved["new_permission_name"].string().isEmpty ? L("默认权限") : saved["new_permission_name"].string())
         Menu {
             Group {
-                CheckRow(title: "默认权限", detail: "用 DeepSeek 当前的设置", on: current.isEmpty) { workspace.setNewPermission([:]) }
+                CheckRow(title: L("默认权限"), detail: L("用 DeepSeek 当前的设置"), on: current.isEmpty) { workspace.setNewPermission([:]) }
                 ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                     let on = current == option["value"].string()
                     let description = option["description"].string()
@@ -269,15 +293,15 @@ struct NewChatSheet: View {
             }
             .onAppear { workspace.loadNewPermissions() }
         } label: {
-            ChoiceRowLabel(symbol: "lock.shield", title: title, detail: "首条消息发送前设置并核对", enabled: ready)
+            ChoiceRowLabel(symbol: "lock.shield", title: title, detail: L("首条消息发送前设置并核对"), enabled: ready)
         }
         .menuOrder(.fixed)
         .disabled(!ready)
-        .accessibilityLabel(Text("权限：\(title)"))
+        .accessibilityLabel(Text(LF("权限：%@", title)))
     }
 
     private var confirmTitle: String {
-        "确认改成「\(confirming?["name"].string() ?? "")」？"
+        LF("确认改成「%@」？", confirming?["name"].string() ?? "")
     }
 
     private var confirmShown: Binding<Bool> {
@@ -303,11 +327,11 @@ private struct ChoiceRowLabel: View {
                 .foregroundStyle(Palette.muted)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(L(title))
                     .scaledFont(15, .medium, relativeTo: .callout)
                     .foregroundStyle(Palette.ink.opacity(enabled ? 1 : 0.6))
                     .lineLimit(1)
-                Text(detail)
+                Text(L(detail))
                     .captionFont()
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
@@ -330,6 +354,7 @@ private struct NewComposer: View {
     let app: String
     let saved: JSONValue
     let ready: Bool
+    @State private var voice = VoiceInput()
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -339,21 +364,30 @@ private struct NewComposer: View {
         let extras = uploads.count + saved["references"].array.count
         let uploading = uploads.contains { $0["status"].string() != "ready" }
         let folder = saved["folder"].string()
-        let canCreate = ready && !workspace.busy && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || extras > 0) && !uploading
-            && (app != "deepseek" || !folder.isEmpty)
+        // 创建并发送 waits for a project where the assistant needs one (handoff 3.4; the three are unchanged).
+        let canCreate = ready && !voice.active && !workspace.busy && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || extras > 0) && !uploading
+            && (!folder.isEmpty || model.catalog.caps(app).newProjectless)
         VStack(alignment: .leading, spacing: 0) {
             if ready { AttachmentTiles(workspace: workspace, saved: saved) }
-            TextField("", text: Binding(get: { text }, set: { workspace.edit("first_message", .string($0)) }),
+            let draft = Binding(get: { ready ? workspace.saved["first_message"].string() : text },
+                                set: { workspace.edit("first_message", .string($0)) })
+            TextField("", text: draft,
                       prompt: Text("想做什么？").foregroundStyle(Palette.muted), axis: .vertical)
                 .bodyFont()
                 .foregroundStyle(Palette.ink)
                 .tint(Palette.accent)
                 .lineLimit(2...6)
                 .focused($focused)
-                .disabled(!ready)
+                .disabled(!ready || voice.active)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .accessibilityLabel(Text("首条消息"))
+            if ready, let key = workspace.key {
+                DraftVoiceControls(model: model, voice: voice, text: draft, title: "", folder: folder) {
+                    guard workspace.key == key, workspace.pane == "new", workspace.ready, !workspace.busy else { return nil }
+                    return key
+                }
+            }
             HStack(spacing: 4) {
                 AttachButton(model: model, app: app, enabled: ready)
                 Spacer(minLength: 0)
@@ -375,7 +409,7 @@ private struct NewComposer: View {
                 .disabled(!canCreate)
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel(Text("创建并发送"))
-                .accessibilityValue(Text(workspace.busy ? "提交中" : ""))
+                .accessibilityValue(Text(L(workspace.busy ? "提交中" : "")))
             }
         }
         .padding(.horizontal, 6)
@@ -403,7 +437,7 @@ private struct FolderSearch: View {
         }
         let folder = workspace.saved["folder"].string()
         List {
-            if app != "deepseek" && (words.isEmpty || "无项目".contains(words)) {
+            if model.catalog.caps(app).newProjectless, words.isEmpty || "无项目".contains(words) {
                 pick(title: "无项目", detail: "不放进任何项目", on: folder.isEmpty) { workspace.chooseFolder("", projectless: true) }
             }
             ForEach(Array(hits.enumerated()), id: \.offset) { _, row in

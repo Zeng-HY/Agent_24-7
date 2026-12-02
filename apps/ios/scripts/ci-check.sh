@@ -1,8 +1,9 @@
 #!/bin/bash
 # ios-native-check. "compile" (default): TeleplyCore tests plus a simulator build, to catch compile errors fast.
 # "shots": the same, then the screenshot tour on each simulator runtime in SHOT_RUNTIMES (default iOS 26.5;
-# add iOS-27-1 at the end of a phase) on a 6.9-inch iPhone, the size App Store Connect asks for. Pictures land in
-# build/shots.zip. A failed test does not wait for the simulator's diagnostics (they took 10 minutes in build 6adede40).
+# add iOS-27-1 at the end of a phase) and on each device in SHOT_DEVICES (default a 6.9-inch iPhone, the size App
+# Store Connect asks for; an iPad mini gives the iPad pictures). Pictures land in build/shots.zip. A failed test does
+# not wait for the simulator's diagnostics (they took 10 minutes in build 6adede40).
 set -euo pipefail
 source "$(dirname "$0")/ci-common.sh"
 
@@ -11,15 +12,18 @@ MODE="${1:-compile}"
 # side column moves the navigation bar (builds 6aded501, 6adeda5d). Add iOS-27-1 at the end of a phase.
 RUNTIMES="${SHOT_RUNTIMES:-iOS-26-5}"
 # The iPhone 17 Pro Max (6.9 inch, 1320 x 2868) by default: App Store screenshots must come from a 6.9-inch phone.
-# Where a runtime has none, pick_device takes another Pro Max, then an ordinary phone with a warning.
-DEVICE="${SHOT_DEVICE:-iPhone 17 Pro Max}"
+# iPad mini draws the iPad pictures; SHOT_DEVICES takes several devices, comma separated ("iPhone 17 Pro Max,iPad mini").
+DEVICES="${SHOT_DEVICES:-${SHOT_DEVICE:-iPhone 17 Pro Max}}"
+IFS=',' read -r -a DEVICE_LIST <<< "$DEVICES"
 # SHOT_ONLY: some of the tour's variants, e.g. "testLight testLargestText", to save build minutes after a small fix.
-ONLY=()
-for test in ${SHOT_ONLY:-}; do ONLY+=("-only-testing:TeleplyUITests/ScreenshotTour/$test"); done
-[ ${#ONLY[@]} -eq 0 ] && ONLY=("-only-testing:TeleplyUITests/ScreenshotTour")
+ONLY_TESTS=()
+for test in ${SHOT_ONLY:-}; do ONLY_TESTS+=("$test"); done
 
 cd "$IOS_DIR"
 mkdir -p build
+# Every Chinese string in the app and the widget must have an English entry (or a reason in
+# scripts/strings-allowlist.txt); it fails the build here, before the slow compile.
+python3 scripts/check-strings.py
 generate_project
 # The widget extension cannot read the app's Assets.xcassets, so its copies of the marks and colours must stay
 # identical to the app's (handoff 5.4); editing one side only fails here instead of drifting silently.
@@ -52,12 +56,13 @@ pack_results() {
 }
 trap pack_results EXIT
 
-# The UDID of an available iPhone simulator on runtime $1, in this order: $DEVICE as the machine has it, or made
+# The UDID of an available simulator on runtime $1 whose name $2 asks for. iPhone: $2 as the machine has it, or made
 # new when the runtime supports it; another 6.9-inch phone (a Pro Max, newest first), had or made; else, as before,
 # an ordinary phone with a warning that the pictures are not the App Store size. Build #4 showed that a fixed
-# "iPhone 17" is refused on iOS 27.1 ("Incompatible device").
+# "iPhone 17" is refused on iOS 27.1 ("Incompatible device"). iPad: $2, any 13-inch iPad when $2 asks for one
+# (iPad Pro 13… / iPad Air 13…), else an iPad mini, else any iPad.
 pick_device() {
-  python3 - "$1" "$DEVICE" <<'PY'
+  python3 - "$1" "$2" <<'PY'
 import json, re, subprocess, sys
 key, preferred = sys.argv[1], sys.argv[2]
 runtime_id = "com.apple.CoreSimulator.SimRuntime." + key
@@ -87,6 +92,44 @@ def make(kind, why):
     sys.stderr.write("Creating simulator %s on %s: %s\n" % (kind["name"], key, why))
     print(subprocess.check_output(["xcrun", "simctl", "create", "shots-" + key, kind["identifier"], runtime_id]).decode().strip())
     sys.exit(0)
+
+if preferred.startswith("iPad"):
+    pads = sorted((d for d in simctl("devices", "available")["devices"].get(runtime_id, []) if d["name"].startswith("iPad")), key=lambda d: d["name"])
+    pad_kinds = sorted((t for t in types if t["name"].startswith("iPad")), key=lambda t: t["name"])
+    sys.stderr.write("iPad simulators on %s: %s\n" % (key, ", ".join(d["name"] for d in pads)))
+    sys.stderr.write("iPad types %s supports: %s\n" % (key, ", ".join(t["name"] for t in pad_kinds)))
+    def use_pad(device, why):
+        sys.stderr.write("Using simulator %s (%s) on %s: %s\n" % (device["name"], device["udid"], key, why))
+        print(device["udid"])
+        sys.exit(0)
+    def make_pad(kind, why):
+        sys.stderr.write("Creating simulator %s on %s: %s\n" % (kind["name"], key, why))
+        print(subprocess.check_output(["xcrun", "simctl", "create", "shots-pad-" + key, kind["identifier"], runtime_id]).decode().strip())
+        sys.exit(0)
+    # 1. The preferred iPad, had or made.
+    for device in pads:
+        if device["name"] == preferred: use_pad(device, "the preferred iPad")
+    for kind in pad_kinds:
+        if kind["name"] == preferred: make_pad(kind, "the preferred iPad")
+    # 2. A 13-inch iPad for the App Store's iPad pictures (design iOS 1.0 §2.3): the name asks for a generation this
+    #    Xcode may not have ("iPad Pro 13-inch (M5)"), so any 13-inch iPad does, had or made; iPad Air 13-inch too.
+    if preferred.startswith("iPad Pro 13") or preferred.startswith("iPad Air 13"):
+        for device in pads:
+            if "13-inch" in device["name"]: use_pad(device, "a 13-inch iPad")
+        for kind in pad_kinds:
+            if "13-inch" in kind["name"]: make_pad(kind, "a 13-inch iPad")
+        sys.stderr.write("WARNING: no 13-inch iPad on %s; the iPad pictures are not the App Store's 13-inch size\n" % key)
+    # 3. An iPad mini, had or made (its portrait window is the one to look at first).
+    for device in pads:
+        if device["name"].startswith("iPad mini"): use_pad(device, preferred + " is missing; an iPad mini")
+    for kind in pad_kinds:
+        if kind["name"].startswith("iPad mini"): make_pad(kind, preferred + " is missing; an iPad mini")
+    # 4. Any iPad.
+    if pads: use_pad(pads[0], "fallback")
+    if pad_kinds: make_pad(pad_kinds[0], "fallback")
+    sys.stderr.write("No iPad simulator for %s. Runtimes here: %s\n" % (runtime_id, ", ".join(r["identifier"] for r in runtimes)))
+    sys.exit(1)
+
 # 1. The preferred phone, had or made.
 for device in phones:
     if device["name"] == preferred: use(device, "the preferred phone")
@@ -116,16 +159,187 @@ xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configu
   COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 | xcbeautify
 XCTESTRUN=$(ls build/dd/Build/Products/*.xctestrun | head -n 1)
 
+# Each language owns its recorder and finishes it before shutting down the device.
+record_preview() (
+  set -e
+  udid=$1
+  lang=$2
+  movie="$3/preview-$lang.mp4"
+  result=$4
+  log="$result-recorder.log"
+  recorder=""
+  finish_capture() {
+    local status=$? n=0
+    trap - EXIT
+    set +e
+    if [ -n "$recorder" ]; then
+      kill -INT "$recorder" 2>/dev/null || status=1
+      while kill -0 "$recorder" 2>/dev/null && [ "$n" -lt 30 ]; do
+        sleep 1
+        n=$((n + 1))
+      done
+      if kill -0 "$recorder" 2>/dev/null; then
+        echo "Recorder did not finish after SIGINT: $movie" >&2
+        kill -KILL "$recorder" 2>/dev/null
+        status=1
+      fi
+      wait "$recorder" || status=1
+      # A finalized movie has both media data and a movie header. Keep partial files on failure.
+      python3 - "$movie" <<'PY' || status=1
+from pathlib import Path
+import struct, sys
+path = Path(sys.argv[1])
+size = path.stat().st_size
+atoms = set()
+quicktime = False
+with path.open("rb") as movie:
+    while movie.tell() < size:
+        start = movie.tell()
+        length, kind = struct.unpack(">I4s", movie.read(8))
+        if length == 1:
+            length, = struct.unpack(">Q", movie.read(8))
+        end = start + length if length else size
+        if end < movie.tell() or end > size:
+            sys.exit("Incomplete movie atom: " + str(path))
+        if kind == b"ftyp":
+            quicktime = movie.read(4) == b"qt  "
+        if end > movie.tell():
+            atoms.add(kind)
+        movie.seek(end)
+if quicktime:
+    path.rename(path.with_suffix(".mov"))
+if not {b"moov", b"mdat"} <= atoms:
+    sys.exit("Movie did not finalize: " + str(path))
+PY
+      cat "$log"
+    fi
+    xcrun simctl shutdown "$udid" || status=1
+    exit "$status"
+  }
+  trap finish_capture EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  case "$lang" in
+    zh) language=zh-Hans; locale=zh_CN; method=testPreviewChinese; warm=testWarmUpChinese ;;
+    en) language=en; locale=en_US; method=testPreviewEnglish; warm=testWarmUpEnglish ;;
+  esac
+  xcrun simctl bootstatus "$udid" -b
+  xcrun simctl spawn "$udid" defaults write -g AppleLanguages -array "$language"
+  xcrun simctl spawn "$udid" defaults write -g AppleLocale -string "$locale"
+  xcrun simctl shutdown "$udid"
+  xcrun simctl bootstatus "$udid" -b
+  saved_languages=$(xcrun simctl spawn "$udid" defaults read -g AppleLanguages)
+  saved_locale=$(xcrun simctl spawn "$udid" defaults read -g AppleLocale)
+  if ! [[ "$saved_languages" == *"$language"* && "$saved_locale" == "$locale" ]]; then
+    echo "Simulator did not retain $language / $locale after reboot" >&2
+    exit 1
+  fi
+  # A whole date, or the lock screen reads Saturday 1 January 2000 (build 6b0e9b89); no "Carrier" either. This
+  # simctl takes the time with fractional seconds ("…09:41:00.000Z", build 6b0eb0b4) and refused "…+00:00" and
+  # "…Z"; the build machines run on UTC, so a Z time still shows 9:41. The plain 9:41 stays as the last resort.
+  # Set again right before filming, after the warm-up's locks and launches.
+  bar=(--operatorName '' --batteryState charged --batteryLevel 100 --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4)
+  fix_status_bar() {
+    local stamp dated=""
+    for stamp in 2026-12-08T09:41:00.000Z 2026-12-08T09:41:00Z 2026-12-08T09:41:00+0000; do
+      if xcrun simctl status_bar "$udid" override --time "$stamp" "${bar[@]}"; then dated=$stamp; break; fi
+    done
+    echo "Status bar date: ${dated:-none, plain 9:41}"
+    if [ -z "$dated" ]; then
+      xcrun simctl status_bar "$udid" override --time 9:41 "${bar[@]}" ||
+      xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 \
+        --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
+    fi
+  }
+  fix_status_bar
+
+  # Not filmed: answers iOS's one-time Live Activities question on the lock screen and clears the system's notice
+  # there (PreviewRecording.warmUp). A failed warm-up is reported and the take is recorded all the same.
+  if ! xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "id=$udid" \
+      -parallel-testing-enabled NO "-only-testing:TeleplyUITests/PreviewRecording/$warm" \
+      -collect-test-diagnostics never -resultBundlePath "$result-warmup.xcresult" | xcbeautify; then
+    echo "Warm-up failed for $lang; recording anyway" >&2
+  fi
+  fix_status_bar
+
+  # Bash starts background commands with SIGINT ignored. Restore it before exec.
+  python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("xcrun", sys.argv[1:])' \
+    xcrun simctl io "$udid" recordVideo --codec=h264 --force "$movie" >"$log" 2>&1 &
+  recorder=$!
+  for ((n=0; n<30; n++)); do
+    kill -0 "$recorder" 2>/dev/null || break
+    if grep -iq 'recording started' "$log"; then break; fi
+    sleep 1
+  done
+  if ! kill -0 "$recorder" 2>/dev/null || ! grep -iq 'recording started' "$log"; then
+    echo "Recorder did not confirm startup: $movie" >&2
+    exit 1
+  fi
+  xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "id=$udid" \
+    -parallel-testing-enabled NO "-only-testing:TeleplyUITests/PreviewRecording/$method" \
+    -collect-test-diagnostics never -resultBundlePath "$result.xcresult" | xcbeautify
+)
+
+if [ "$MODE" = video ]; then
+  status=0
+  mkdir -p build/video
+  pack_video() {
+    local result
+    (cd build && zip -qr video.zip video)
+    for result in build/video-*.xcresult; do
+      if [ -d "$result" ]; then ditto -c -k --keepParent "$result" "$result.zip"; fi
+    done
+  }
+  trap pack_video EXIT
+  for runtime in $RUNTIMES; do
+    for device in "${DEVICE_LIST[@]}"; do
+      udid=$(pick_device "$runtime" "$device")
+      slug=$(echo "$device" | tr ' ' '-')
+      folder=build/video
+      if [[ "$RUNTIMES" == *" "* || "${#DEVICE_LIST[@]}" -gt 1 ]]; then
+        folder="$folder/$runtime-$slug"
+      fi
+      mkdir -p "$folder"
+      # English first: its warm-up answered both Live Activities questions in build 6b0eb0b4 while the Chinese one
+      # saw no card in time, and the answer is the device's, so the Chinese take after it is asked nothing.
+      for lang in en zh; do
+        set +e
+        record_preview "$udid" "$lang" "$folder" "build/video-$runtime-$slug-$lang"
+        capture_status=$?
+        set -e
+        if [ "$capture_status" -ne 0 ]; then status=1; fi
+      done
+    done
+  done
+  exit "$status"
+fi
+
+
 rm -rf build/shots && mkdir -p build/shots
 for runtime in $RUNTIMES; do
-  udid=$(pick_device "$runtime")
-  xcrun simctl boot "$udid" 2>/dev/null || true  # already booted is fine
-  xcrun simctl bootstatus "$udid" -b
-  xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 || true
-  TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \
-    -xctestrun "$XCTESTRUN" -destination "id=$udid" \
-    "${ONLY[@]}" -collect-test-diagnostics never \
-    -resultBundlePath "build/shots-$runtime.xcresult" | xcbeautify
-  xcrun simctl shutdown "$udid" || true
+  for device in "${DEVICE_LIST[@]}"; do
+    udid=$(pick_device "$runtime" "$device")
+    xcrun simctl boot "$udid" 2>/dev/null || true  # already booted is fine
+    xcrun simctl bootstatus "$udid" -b
+    xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 || true
+    # An iPad gets its own two pictures of the wide and the narrow layout; an iPhone runs the tour it always ran.
+    tests=()
+    if [ ${#ONLY_TESTS[@]} -gt 0 ]; then
+      for test in "${ONLY_TESTS[@]}"; do tests+=("-only-testing:TeleplyUITests/ScreenshotTour/$test"); done
+    elif [[ "$device" == iPad* ]]; then
+      tests=("-only-testing:TeleplyUITests/ScreenshotTour/testIPadTour"
+             "-only-testing:TeleplyUITests/ScreenshotTour/testIPadRotation"
+             "-only-testing:TeleplyUITests/ScreenshotTour/testIPadLandscape"
+             "-only-testing:TeleplyUITests/ScreenshotTour/testIPadNarrow")
+    else
+      tests=("-only-testing:TeleplyUITests/ScreenshotTour")
+    fi
+    slug=$(echo "$device" | tr ' ' '-')
+    TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \
+      -xctestrun "$XCTESTRUN" -destination "id=$udid" \
+      "${tests[@]}" -collect-test-diagnostics never \
+      -resultBundlePath "build/shots-$runtime-$slug.xcresult" | xcbeautify
+    xcrun simctl shutdown "$udid" || true
+  done
 done
 ls -1 build/shots

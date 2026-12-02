@@ -123,11 +123,13 @@ final class TimelineMemo {
 
     private var rolesFor: (messages: [Message], app: String, plan: JSONValue, running: Bool, asking: Bool)?
     private var picturesFor: (messages: [Message], records: JSONValue)?
-    private var cardsFor: (app: String, raw: JSONValue)?
+    private var cardsFor: (app: String, raw: JSONValue, catalog: AgentCatalogSnapshot)?
     private var result = Result()
 
-    /// [app] is the source in use (roles read its plan), [cardsApp] the conversation's own (its cards).
-    func update(messages: [Message], app: String, cardsApp: String, raw: JSONValue, running: Bool, asking: Bool) -> Result {
+    /// [app] is the source in use (roles read its plan), [cardsApp] the conversation's own (its cards); [catalog] is
+    /// the AppModel's copy of the computer's assistants (a card's kind depends on whether it is a new one).
+    func update(messages: [Message], app: String, cardsApp: String, raw: JSONValue, running: Bool, asking: Bool,
+                catalog: AgentCatalogSnapshot) -> Result {
         // The roles read only Codex's plan from the state.
         let plan = app == "codex" ? raw["plan"] : .null
         if !(rolesFor.map { $0.messages == messages && $0.app == app && $0.plan == plan && $0.running == running && $0.asking == asking } ?? false) {
@@ -139,9 +141,9 @@ final class TimelineMemo {
             result.pictures = sentPictures(messages: messages, records: records.array)
             picturesFor = (messages, records)
         }
-        if !(cardsFor.map { $0.app == cardsApp && $0.raw == raw } ?? false) {
-            result.cards = inlineCards(app: cardsApp, raw: raw)
-            cardsFor = (cardsApp, raw)
+        if !(cardsFor.map { $0.app == cardsApp && $0.raw == raw && $0.catalog == catalog } ?? false) {
+            result.cards = inlineCards(app: cardsApp, raw: raw, catalog: catalog)
+            cardsFor = (cardsApp, raw, catalog)
         }
         return result
     }
@@ -159,6 +161,10 @@ struct MessageActions {
     var thread: (String) -> Void = { _ in }
     /// A picture sent with a message: its small copy, or the whole one (true), as a file on this phone.
     var picture: (SentPicture, Bool) async -> URL? = { _, _ in nil }
+    /// A picture in an answer's words (§6.1): the computer's thumb at about this width, as bytes.
+    var thumb: ((FileRef, Int) async -> Data?)? = nil
+    /// The answer's pictures in their order (§6.2), and the one a tap opened: the full-screen viewer.
+    var pictures: (_ pictures: [FileRef], _ index: Int) -> Void = { _, _ in }
     /// A message's whole words, read from the computer first when the page cut it short (复制 · 选择文字 · 分享).
     var whole: (Message, @escaping (Message) -> Void) -> Void = { message, use in use(message) }
     /// 分享 of words read just now: the system share sheet.
@@ -289,7 +295,7 @@ private struct ProcessHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(Text(open ? "已展开" : "已收起"))
+        .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
     }
 }
 
@@ -321,7 +327,7 @@ private struct ProcessStep: View {
                     Button {
                         diff(ref)
                     } label: {
-                        Text("本轮差异：" + change["path"].string())
+                        Text(LF("本轮差异：%@", change["path"].string()))
                             .processFont()
                             .foregroundStyle(ref.isEmpty ? Palette.muted : Palette.accent)
                             .multilineTextAlignment(.leading)
@@ -379,8 +385,9 @@ struct UserBubble: View {
 
     private var bubble: some View {
         let dark = scheme == .dark
-        // With its pictures shown, their [图片] mark goes from the words.
-        let words = pictures.isEmpty ? message.text : picturedWords(message.text) ?? message.text
+        // With its pictures shown, their marks go from the words: Claude's [图片] prefix and DeepSeek's [N 张图片]
+        // suffix (11-26: a message may carry its own pictures too, handoff §3.2).
+        let words = pictures.isEmpty ? message.text : wordsWithoutPictureMarks(message.text)
         return TrailingFraction(fraction: 0.88) {
             VStack(alignment: .leading, spacing: 8) {
                 if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -396,7 +403,7 @@ struct UserBubble: View {
                 // A long message the page cut short: 展开全文 inside the bubble (web .bub.user .message-actions).
                 if message.truncated {
                     Button { actions.expand(message) } label: {
-                        Text(expandLabel(message))
+                        Text(message.length > 0 ? LF("展开全文（%lld 字）", message.length) : L("展开全文"))
                             .captionFont()
                             .foregroundStyle(Palette.onBubble)
                             .padding(.horizontal, 10)
@@ -482,7 +489,7 @@ private struct SentPictureTile: View {
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("查看 " + picture.name))
+        .accessibilityLabel(Text(LF("查看 %@", picture.name)))
         // Drawn small from the computer's copy, away from the screen.
         .task(id: picture.id) {
             guard image == nil, let small = await load(picture, false) else { return }
@@ -499,7 +506,15 @@ private struct AnswerBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             OriginLabel(message: message)
-            MarkdownView(source: message.text)
+            // The answer's pictures, in its order, for the viewer a tap opens (§6.2).
+            let pictures = messagePictures(message)
+            let openPicture: (FileRef) -> Bool = { file in
+                guard let index = pictures.firstIndex(where: { $0.id == file.id }) else { return false }
+                actions.pictures(pictures, index)
+                return true
+            }
+            MarkdownView(source: message.text, files: message.files, notes: message.fileNotes,
+                         thumb: actions.thumb, openPicture: openPicture)
                 .contentShape(Rectangle())
                 .contextMenu {
                     // Copied and shared as shown, without Codex's own notes.
@@ -513,6 +528,8 @@ private struct AnswerBlock: View {
                         .clipped()
                         .background(Palette.page)
                 }
+            // The files this answer names that are not drawn where it put them (§6.1): a card each, at most 8.
+            AnswerFileStrip(message: message, thumb: actions.thumb, openPicture: openPicture) { actions.files($0) }
             // A conversation the reply made (web remote.html renderAssistantText): a button each under the text.
             ForEach(Array(MarkdownReader.createdThreads(message.text).enumerated()), id: \.offset) { _, thread in
                 if thread.ready {
@@ -540,7 +557,7 @@ private struct AnswerBlock: View {
                     .buttonStyle(PillStyle(kind: .text))
             }
             if message.truncated {
-                Button(expandLabel(message)) { actions.expand(message) }
+                Button(message.length > 0 ? LF("展开全文（%lld 字）", message.length) : L("展开全文")) { actions.expand(message) }
                     .buttonStyle(PillStyle(kind: .text))
                     .disabled(actions.busy)
             }

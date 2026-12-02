@@ -51,53 +51,66 @@
 
 ### 5.1 线 1 iPhone
 
-（待填）
+**结论**：第 2 节第 1–6 条和第 3 节都做了；这台电脑没有 Swift，**没编译、没跑测试**，等 Codemagic 编译和跑测试。
+
+**做了什么**
+
+- 「注册开没开」改成三态 `SignupFlag`：`unknown`（从没读成功）、`enabled`（服务器说 true）、`disabled`（服务器明确说 false）。读失败只结束这次读，状态保持原样，不再把失败当「没开」。
+- 再读的时机（第 2.2 节）：登录页出现（`LoginView.onAppear`）、回到前台且停在登录页（`setForeground`）、一次登录失败之后（`signIn` 的 catch，密码错和网络错都走这里）都调 `signupPageShown()`，条件是「还不知道」或上次成功已满 10 分钟；`recheckSignup()` 是「重新检查」按钮，强制读一次。10 分钟按 `services.now`（app 的时钟，测试可拨），不读系统时间。
+- 同一时间最多一次：读走独立的 `signupTask`，已有一次在读时后来的请求直接忽略。读不占 `operation` 的 busy、不写 `error`，失败完全安静。
+- 登录页下面一行（第 2.3 节）：`signupNotice(flag:reading:)` 决定四种样子——`enabled` 照旧「忘记密码？」「创建账号」；`disabled` 照旧「暂未开放注册」；`unknown` 且正在读是灰字「正在确认是否开放注册…」；`unknown` 且没在读是文字按钮「重新检查是否开放注册」，点了再读。文字放在同一个纯函数里，和安卓逐字一致。
+- 换服务器地址（第 2.4 节）：`begin` 里 `forgetSignup()` 把状态清回 `unknown`，并让这次读的序号加一；旧地址晚到的回答对不上序号，被丢掉，不会算到新地址头上。新地址由 `restore` 自己的 `/account/config` 读重新填。
+- 本地示例（第 2.5 节）：`openDemo` 清掉注册状态，所有读入口都对 `fixture` 直接返回；示例登录页照旧只有「返回登录」。
+- 不影响登录（第 2.6 节）：读不挡登录按钮、不改登录的错误文字；`signIn` 只在失败后顺手触发一次安静的读，错误照原样抛给原来的显示。
+- 11-29 补一处（安卓那一路提出，两路一致）：安静的那次读成功时，如果当前错误正是启动那句「连不上服务器…」（以「连不上服务器」开头）并且还没登录（`account == nil`），就把它清掉，免得「创建账号」已经出来、上面还挂着连不上；其他错误（如登录失败的「账号或密码错误」）不动。
+- `settle()` 多等一个 `signupTask`（和现有 `work` 等写法一样），测试才能确定读已经结束。
+
+**改了哪些文件**
+
+- 新建 `apps/ios/TeleplyCore/Sources/TeleplyState/SignupFlag.swift`：`SignupFlag`、`SignupNotice`（四种显示和各自的字）、`signupNotice(flag:reading:)`。
+- 新建 `apps/ios/TeleplyCore/Sources/TeleplyState/AppModel+Signup.swift`：`signupPageShown`、`recheckSignup`、`signupAfterFailedLogin`、`signupStale`、`noteSignup`、`forgetSignup`、`readSignupFlag`。
+- `apps/ios/TeleplyCore/Sources/TeleplyState/AppModel.swift`：把 `emailEnabled: Bool` 换成 `signupFlag: SignupFlag` 和 `signupReading: Bool`，加三个 `@ObservationIgnored` 字段；`restore` 改用 `noteSignup`；`begin` 先 `forgetSignup`；`signIn` 失败后补一次读；`setForeground` 回前台时读；`openDemo` 清状态；`settle` 多等注册读。
+- `apps/ios/Teleply/Account/LoginView.swift`：`links` 按四种显示画；`onAppear` 调 `signupPageShown()`。
+- 新建 `apps/ios/TeleplyCore/Tests/TeleplyCoreTests/SignupFlagTests.swift`：9 项（见下）。
+- `apps/ios/TeleplyCore/Tests/TeleplyCoreTests/AccountFormsTests.swift`：只把一处 `model.emailEnabled` 改成 `model.signupFlag == .enabled`。
+- 没动版本号、README、`Localizable.xcstrings`，也没动别的路线的文件。
+
+**加了哪些测试**（`SignupFlagTests`，TeleplyCoreTests，10 项）
+
+- `whatLoginShowsUnderItsButton`：三种状态、在读和不在读，四种显示和各自的字；「还不知道」时不是「暂未开放注册」。
+- `aFailedFirstReadOffersRecheckInsteadOfClosed`：启动那次读失败 → 状态仍是「还不知道」，显示「重新检查是否开放注册」，错误仍是「连不上服务器…」。
+- `theLoginPageAsksAgainAndShowsTheLinks`：第一次失败后登录页再出现，这次 true → 「忘记密码？」「创建账号」，一共读了两次。
+- `theRelaysNoClosesRegistrationAndTenMinutesAskAgain`：服务器明确 false → 「暂未开放注册」；刚回前台（不到 10 分钟）不再读；过了 10 分钟回前台再读一次。
+- `aFailedSignInAsksAgainWhileNothingIsKnown`：登录被 400「账号或密码错误」拒绝后，状态还是「还不知道」时补读一次，这次 true → `enabled`。
+- `aFailedReadKeepsTheKnownAnswerAndSaysNothing`：已知 false 后再读失败 → 仍是 false，`error` 没变，`busy` 没被占。
+- `aQuietReadThatSucceedsClearsTheOfflineLineAndKeepsLoginsWords`：启动失败留下「连不上服务器…」，安静读成功后这句没了、「创建账号」出现；之后登录失败的「账号或密码错误」不被再读成功清掉。
+- `anotherAddressDropsTheOldAnswerAndItsLateOne`：旧地址读着的时候换地址 → 新地址的 false 生效；旧地址晚到的 true 被丢掉。
+- `onlyOneReadIsUnderWayAtATime`：第一次读被挂住，再连按两次「重新检查」也只发了一次 `/account/config`。
+- `theLocalDemoNeverAsks`：`openDemo` 之后不读中转（0 次 `/account/config`）。
+
+**怎么核对的**
+
+- 没有 Swift：**没编译、没跑测试、没跑 Codemagic**。
+- 用工作区子文件夹里的配平脚本（`swift-balance.py`，不进仓库）过了 6 个改动/新文件：括号、字符串（含 `#"…"#` 原始字符串）和块注释都闭合，0 处问题。
+- `emailEnabled` 在 `apps/ios` 下只剩 `AccountConfig` 自己的字段名；`model.emailEnabled` 的引用全部改完。
+- 新代码里没有 `compactMap(SomeType.init)`；没有 `#"` 开头的原始字符串（测试里的两处原始字符串内容都不含 `"#`）；没有给系统协议加实现（只有普通 Task 和 View）。
+- 测试不碰全局状态：每个测试自己的 `TestClock`、自己的中转、自己的临时目录；并用 `SignupGate` actor 卡住读，不靠 sleep 猜顺序。
+
+**没做 / 没验**
+
+- 没在真机或模拟器上看过这三种状态的样子；「正在确认是否开放注册…」和「重新检查是否开放注册」在 380pt 宽的表单里会不会换行，只能等截图。
+- 新文字没进 `Localizable.xcstrings`（不在可改文件列表里），英文界面会显示中文。
+- 没推送、没合并、没打包、没改版本号，没动别的工作树和别的路的文件。
+
+**最担心编不过的几处**
+
+1. `LoginView.links` 在 ViewBuilder 的 `else` 分支里先 `let notice = …` 再 `switch notice`；SwiftUI 的结果构建器支持局部声明和 switch，但这台机器没有 SDK 能核对。
+2. `AppModel+Signup` 里 `Task { [weak self] in … }` 在 `defaultIsolation(MainActor.self)` 下写 `@Observable` 属性、读 `signupTask`/`origin`；写法和现有的 `work`、`pollDevices` 一样，但新加的是「同一次读里先 await 再改状态」。
+3. `settle()` 里 `if signupTask == running` 依赖 `Task` 的 `==`；这是照抄现有 `if work == running` 的写法。
+4. 测试里 `byHost.withLock { $0[host] } ?? config.withLock { $0 }` 两个 `Mutex` 的组合读取，以及 `#expect(await …)` 里带 `await` 的写法；前者是首次在这个仓库里这么写。
+5. `readSignupFlag` 里 `let config: AccountConfig?` 在 `do`/`catch` 两条互斥路径各赋值一次，靠 Swift 的确定初始化；如果编译器的推断有出入，改成 `var config: AccountConfig?` 即可。
+
 
 ### 5.2 线 2 安卓
 
-已完成第 2 节第 1 到 6 条，第 3 节的测试都在。文字用设计里给的两句：「正在确认是否开放注册…」「重新检查是否开放注册」。
-
-**三种状态**
-- `ReaderState` 的 `emailEnabled: Boolean` 换成 `emailSignup: EmailSignup`（`Unknown` / `Open` / `Closed`，就是「还不知道」「开着」「没开」），另加 `emailSignupReading: Boolean` 给登录页显示「正在确认…」用。`ReaderViewModel` 另记三件东西：正在读的那一次（`signupJob`）、上次读成功的时刻（`signupAt`）、这次读是哪个地址的（`signupOrigin`）。
-- 上次读成功的时刻从构造函数的 `now: () -> Long` 来（默认 `System.currentTimeMillis()`，单测里可以拨快），十分钟的界是 `EmailSignupFreshMillis`。
-- 读失败时状态不变：启动时 `restore()` 读不到 `/account/config`，照旧写「连不上服务器，请检查网络后重试。」，但注册状态留在「还不知道」，不再当成 false。
-
-**什么时候再读**
-- 登录页出现、或 app 回到前台且停在登录页：在 `live(foreground)` 里判断（`foreground && screen==Login`），条件是「还不知道」或上次读成功已超过十分钟。登录页出现走的是同一处：`ReaderScreens` 的 `DisposableEffect` 按 `s.screen` 重跑，切到登录页就会调 `live(true)`。
-- 一次登录失败以后（密码错、网络错都算）：`operation` 的失败分支里，停在登录页且状态仍是「还不知道」时读一次；已经有答案就不再问。
-- 点「重新检查是否开放注册」：`checkSignup()`，不管答案新不新都读一次。
-- 同一时间最多一次在读：同一地址的读还在跑就直接返回，不另起。读不设 `busy`、不写 `error`，所以不挡登录按钮、也不改登录的错误文字；读失败安静地保持原状态。
-- 换服务地址：`begin()` 里取消还在读的那次、`signupSerial++`（晚到的回答落不下来）、`signupAt=0`，新状态自然是「还不知道」，再由 `restore()` 读新地址。读的回答本身也核对 `state.value.origin == origin`，旧地址的答案不会记到新地址上。
-- 安静那次读成功时：如果当前的错误正是启动时那句以「连不上服务器」开头的提示，并且还没登录，就把它清掉——「创建账号」出来时不再挂着自相矛盾的那句；别的错误不动，比如登录失败的「账号或密码错误」（11-29 复审）。
-
-**登录页下面那一行**（`AccountUi.kt`，只改这一行）
-- 「开着」：照旧「忘记密码？」「创建账号」。
-- 「没开」：照旧「暂未开放注册」。
-- 「还不知道」：正在读时灰字「正在确认是否开放注册…」；不在读时文字按钮「重新检查是否开放注册」，点了调 `vm.checkSignup()`。
-- 本地示例照旧：`s.fixture` 仍在最前面，显示「返回登录」，既不读也不显示这三种。
-
-**改了哪些文件**
-- 代码：`ReaderViewModel.kt`（`EmailSignup`、`EmailSignupFreshMillis`、`ReaderState.emailSignup` / `emailSignupReading`、`now` 构造参数、`live()` 里的触发、`begin()` 和 `fixture()` 里的重置、`operation` 失败分支里的触发，以及 `checkSignup()` / `askSignupWhenStale()` / `askSignupAfterFailure()` / `readSignup()`；`restore()` 记下答案与时间，`signedOut()` 和换账号登录时把已有的答案带过去，不白丢）。
-- 代码：`AccountUi.kt`（只改登录页下面那一行，把它拆成三种状态）。
-- 测试：新建 `SignupFlagTest.kt`（11 条，见下）；`ReaderRobolectricTest.kt` 加 1 条 `signupLineTellsUnknownApartFromNotOpen`，在 Robolectric 上核对登录页这三行的文字与按钮，并在读通之后核对「连不上服务器…」那句已经没了。
-- 文档：本节。
-- 没改：`ReadApi`、`RelayApi`、`FixtureApi`（`FixtureApi.accountConfig()` 照旧返回 `email_enabled: false`，示例页面本来就不看它）、版本号、其他页面。
-
-**测试覆盖（第 3 节，一条对一条）**
-- 第一次读失败 → `Unknown`，`emailSignupReading` 为假，登录页显示「重新检查是否开放注册」，不显示「暂未开放注册」（`aFirstReadThatFailedLeavesItUnknownNotClosed`、UI 那条）。
-- 登录页再出现、回到前台、登录失败之后再读，这次成功（true）→ 显示「创建账号」（`theLoginPageAsksAgainAndThenSaysOpen`、`comingBackToTheFrontAsksOnceTheAnswerIsTenMinutesOld`、`aSignInThatFailedAsksAgainWhileTheQuestionIsOpen`、UI 那条）。
-- 服务器明确说 false → 「暂未开放注册」（`aServiceThatSaysNoShowsNotOpenAndIsNotAskedAgainYet`、UI 那条）。
-- 换服务器地址后旧结果不算（`anAnswerAboutTheOldAddressIsNotTheNewAddresss`）。
-- 同一时间只有一次读（`oneReadAtATimeAndNothingOnThePageChangesWhileItRuns`，同时核对读的时候 `busy` 不变、`error` 不变）。
-- 安静那次读成功时收掉「连不上服务器…」、但不动登录失败的「账号或密码错误」（`theQuietReadThatWorksTakesDownTheServersWordsButNotASignInErrors`，UI 那条也核对了这句在页面上确实没了）。
-- 另外补了：十分钟的界线（不到十分钟不问、过了才问）、读失败保持原来的「开着」、示例从不读、`重新检查` 不管答案新不新都读。
-
-**测试数字**
-- 开工前基线：`gradlew.bat --offline testDebugUnitTest`，381 个测试全部通过（35 个结果文件，0 失败）。
-- 做完：`gradlew.bat --offline testDebugUnitTest` 393 个测试全部通过（36 个结果文件，0 失败，新增 12 条）；`gradlew.bat --offline assembleDebug` 通过。
-
-**没做什么、要看的**
-- 没有改版本号，没有推送、合并、打包、签名、上传；这次没开模拟器，没连手机、没装 APK，没碰别的工作树。
-- 「连不上服务器…」只在安静那次读成功时按上面那条收掉；启动时 `restore()` 自己的那次读成功不会碰到错误文字（那时本来也没写）。
-- 十分钟的判断用手机自己的时钟，改系统时间会跟着变；它只是个「别问太勤」的界线，不影响对错。
-- 登录页那一行的触发点放在 `live(foreground)`（`ReaderScreens` 的 `DisposableEffect` 在切页和 `ON_START` 时都会调），所以「登录页出现」和「回到前台」是同一处；如果以后改了这个页面的生命周期写法，这里要跟着看。
+（待填）

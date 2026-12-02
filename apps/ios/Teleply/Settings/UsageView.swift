@@ -25,8 +25,16 @@ struct UsageView: View {
         let report = data.map(UsageReport.parse) ?? UsageReport()
         List {
             statusRows
+            if let voice = model.account?.voice, voice.cap > 0, model.proVoiceAvailable || model.fixture {
+                LabeledContent("Pro 语音") {
+                    Text(LF("已用 %lld 分钟，每月 %lld 分钟，%@ 重置", voice.used / 60, voice.cap / 60, voice.resets))
+                }
+            }
             codexSection(report.codex, now: report.now)
             claudeSection(report.claude)
+            ForEach(agentUsageOrder(report, catalog: model.catalog), id: \.self) { id in
+                agentSection(id: id, agent: report.agents[id] ?? AgentUsage(id: id), now: report.now)
+            }
         }
         .scrollContentBackground(.hidden)
         .background(Palette.page)
@@ -89,12 +97,12 @@ struct UsageView: View {
     @ViewBuilder private func codexSection(_ codex: CodexUsage, now: Int64) -> some View {
         Section("Codex") {
             if !codex.available {
-                Text(codex.reason.isEmpty ? "读不到 Codex 的用量" : codex.reason)
+                Text(L(codex.reason.isEmpty ? "读不到 Codex 的用量" : codex.reason))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
             } else {
                 if codex.reached != nil {
-                    Text("Codex 的用量用完了")
+                    Text("已达用量上限")
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -108,7 +116,7 @@ struct UsageView: View {
                         .foregroundStyle(Palette.muted)
                 }
                 if !codex.liveError.isEmpty {
-                    Text("读不到实时用量：" + codex.liveError)
+                    Text(LF("读不到实时用量：%@", codex.liveError))
                         .captionFont()
                         .foregroundStyle(Palette.muted)
                 }
@@ -121,7 +129,7 @@ struct UsageView: View {
     @ViewBuilder private func resetsRows(_ codex: CodexUsage) -> some View {
         if !codex.resets {
             if codex.source == "records" {
-                Text("重置次数要实时读到才显示，下拉刷新试试")
+                Text("下拉刷新，查看剩余重置次数。")
                     .captionFont()
                     .foregroundStyle(Palette.muted)
             }
@@ -130,12 +138,12 @@ struct UsageView: View {
                 .noteFont()
                 .foregroundStyle(Palette.muted)
         } else {
-            Text("可用重置：" + "\(codex.resetsAvailable ?? codex.credits?.count ?? 0)" + " 次")
+            Text(LF("可用重置：%lld 次", codex.resetsAvailable ?? codex.credits?.count ?? 0))
             if let credits = codex.credits {
                 ForEach(Array(credits.enumerated()), id: \.offset) { _, credit in
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(credit.title.isEmpty ? "用量重置" : credit.title)
+                            Text(L(credit.title.isEmpty ? "用量重置" : credit.title))
                             Text(resetExpiryLine(credit, zone: zone))
                                 .captionFont()
                                 .foregroundStyle(Palette.muted)
@@ -159,7 +167,7 @@ struct UsageView: View {
     @ViewBuilder private func claudeSection(_ claude: ClaudeUsage) -> some View {
         Section("Claude") {
             if !claude.available {
-                Text(claude.reason.isEmpty ? "读不到 Claude 的用量" : claude.reason)
+                Text(L(claude.reason.isEmpty ? "读不到 Claude 的用量" : claude.reason))
                     .noteFont()
                     .foregroundStyle(Palette.muted)
             } else {
@@ -167,14 +175,37 @@ struct UsageView: View {
                     if !claude.text.isEmpty { Text(claude.text) }
                 } else {
                     ForEach(Array(claude.windows.enumerated()), id: \.offset) { _, window in
-                        windowRow(window, line: window.resetsText.isEmpty ? "" : window.resetsText + " 重置")
+                        windowRow(window, line: window.resetsText.isEmpty ? "" : LF("%@ 重置", window.resetsText))
                     }
                 }
-                Text("读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。"
-                     + (claude.minimized ? "Claude 窗口最小化了，数字可能是旧的。" : ""))
+                Text(L(claude.minimized
+                         ? "读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。Claude 窗口最小化了，数字可能是旧的。"
+                         : "读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。"))
                     .captionFont()
                     .foregroundStyle(Palette.muted)
             }
+        }
+        .listRowBackground(Palette.controlFill)
+    }
+
+    /// A new assistant's limits (§3.3): its catalog name, the windows the computer gave, and its own reason when it
+    /// could not be read. The old three keep the sections above exactly as before.
+    @ViewBuilder private func agentSection(id: String, agent: AgentUsage, now: Int64) -> some View {
+        let name = model.catalog.name(id)
+        Section {
+            if !agent.available {
+                Text(agentUsageLine(agent, name: name))
+                    .noteFont()
+                    .foregroundStyle(Palette.muted)
+            } else if agent.windows.isEmpty {
+                if !agent.text.isEmpty { Text(agent.text) }
+            } else {
+                ForEach(Array(agent.windows.enumerated()), id: \.offset) { _, window in
+                    windowRow(window, line: agentWindowLine(window, source: agent.source, nowMs: now, zone: zone))
+                }
+            }
+        } header: {
+            Text(name)
         }
         .listRowBackground(Palette.controlFill)
     }
@@ -244,11 +275,13 @@ struct UsageView: View {
     private func load() async {
         loading = true
         failure = nil
+        async let usage: Void = model.refreshVoiceUsage()
         do {
             data = try await model.deviceCall("usage", query: [("live", "1")])
         } catch {
             failure = describe(error)
         }
+        await usage
         loading = false
     }
 }

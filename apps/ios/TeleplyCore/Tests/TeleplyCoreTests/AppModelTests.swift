@@ -31,9 +31,9 @@ func temporaryFolder() -> URL {
 /// The app on the demo service (as if it were the real one): one store and vault per phone.
 @MainActor
 func makeApp(world: DemoWorld = DemoWorld(), store: LocalStore = LocalStore(folder: temporaryFolder()),
-             vault: MemoryCookieVault = MemoryCookieVault()) -> AppModel {
+             vault: MemoryCookieVault = MemoryCookieVault(), groupingDefaults: UserDefaults = .standard) -> AppModel {
     AppModel(services: AppServices(store: store, vault: vault, transport: DemoTransport(world: world), demo: { DemoTransport() },
-                                   pacer: IdlePacer(), newScope: { "scope-1" }))
+                                   pacer: IdlePacer(), newScope: { "scope-1" }), groupingDefaults: groupingDefaults)
 }
 
 /// The demo computer with a list of the rows a test chose, all running: what a list brings changes from read to read.
@@ -551,7 +551,7 @@ struct AppModelTests {
         model.open(model.chats[0])
         await model.settle()
         #expect(model.conversation.key?.chat == "demo")
-        // The fresh read comes first; the stream is not available on this fake service, so it waits to reconnect.
+        // The fresh read comes first; the demo's live stream is open and quiet, so the state stays as read.
         for _ in 0..<50 where world.stateReads.isEmpty { await Task.yield() }
         #expect(world.stateReads.first?.fresh == true)
     }

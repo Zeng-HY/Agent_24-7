@@ -11,6 +11,8 @@ import TeleplyState
 /// and the computer cut to its first letter. It sits in the top safe-area bar, so rows still fade under it.
 struct ChatListView: View {
     let model: AppModel
+    /// Room the window's own controls take at the top-left (iPadOS 26); 0 on a phone or full screen.
+    var windowControlsInset: CGFloat = 0
     @Environment(Chrome.self) private var chrome
     @State private var query = ""
     @State private var folds = ListFolds()
@@ -54,6 +56,8 @@ struct ChatListView: View {
         }
         .onChange(of: model.query) { if model.query.isEmpty { query = "" } }
         .onChange(of: model.device?.id) { query = model.query }
+        // A list made again (the window became one column, or two) starts from the words it is filtered by.
+        .onAppear { if query != model.query { query = model.query } }
     }
 
     // MARK: Title bar
@@ -70,25 +74,33 @@ struct ChatListView: View {
             }
             .disabled(model.device == nil || model.knownApps?.isEmpty == true)
         }
-        .padding(.horizontal, 16)
+        .padding(.leading, 16 + windowControlsInset)
+        .padding(.trailing, 16)
         .padding(.vertical, 8)
     }
 
     private static let stateNotes = ["running": "只显示运行中的对话", "waiting": "只显示等待处理的对话", "idle": "只显示已结束的对话"]
 
+    /// The list's own failure beside a conversation, or the page's on a phone (where the list is the page).
+    private var failure: String? {
+        model.listError ?? (model.screen == .chats ? model.error : nil)
+    }
+
     @ViewBuilder
     private var notes: some View {
         VStack(spacing: 0) {
-            DelayedProgressLine(busy: model.busy)
-            if model.fixture {
-                NoteBar(text: "本地示例 · 固定数据 · 未连接真实服务", tone: .info)
+            DelayedProgressLine(busy: model.listPageBusy)
+            if model.fixture && model.recording == nil && !LaunchOptions.storeShots {
+                NoteBar(text: "示例模式，未连接电脑", tone: .info)
             }
             // 11-02: the island's 还有 N 个 leaves the list on one state, with nothing on the page to say so.
             if let note = Self.stateNotes[model.listStatus] {
-                NoteBar(text: note, tone: .info, action: "显示全部", actionEnabled: !model.busy) { model.listDisplay(status: "all") }
+                NoteBar(text: note, tone: .info, action: "显示全部", actionEnabled: !model.listPageBusy) { model.listDisplay(status: "all") }
             }
-            if let error = model.error {
-                NoteBar(text: error, tone: .error, action: "重试", actionEnabled: !model.busy, onAction: model.retry)
+            if let error = failure {
+                let offline = model.device?.connectable == false || error.contains("离线") || error.localizedCaseInsensitiveContains("offline")
+                NoteBar(text: offline ? "电脑离线，请在电脑上打开遥应。" : "暂时无法读取对话，请检查网络后重试。", tone: .error, action: "重试", actionEnabled: !model.listPageBusy, onAction: model.retryList)
+                FailureDetails(error: error)
             }
         }
     }
@@ -98,7 +110,7 @@ struct ChatListView: View {
     @ViewBuilder
     private var rows: some View {
         if model.chats.isEmpty {
-            if !model.busy {
+            if !model.listPageBusy && failure == nil {
                 EmptyList(model: model, searching: !query.trimmingCharacters(in: .whitespaces).isEmpty) {
                     query = ""
                     model.clearListFilters()
@@ -113,7 +125,7 @@ struct ChatListView: View {
             if model.listMore {
                 Button("加载更多对话", action: model.moreChats)
                     .buttonStyle(PillStyle())
-                    .disabled(model.busy)
+                    .disabled(model.listPageBusy)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 12)
                     .padding(.bottom, 24)
@@ -145,15 +157,16 @@ struct ChatListView: View {
                     model.open(chat)
                 }
             }) {
-                ChatRow(chat: chat, first: first, open: chat.group ? folds.keys.contains(key) : nil, draft: model.drafts[key])
+                ChatRow(chat: chat, first: first, open: chat.group ? folds.keys.contains(key) : nil, draft: model.drafts[key],
+                        catalog: model.catalog)
             }
             .buttonStyle(RowPressStyle())
-            .disabled(model.busy)
+            .disabled(model.listPageBusy)
             // 左滑归档 (spec 4.1, web archive-ui.js): a slide uncovers 归档 and stops there; a tap on it archives. No full
             // swipe: the system's takes a flick as one too, and a conversation went at a brush (user 10-26). 撤销 stays
             // under the list for six seconds. VoiceOver finds it among the row's actions.
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                if !chat.group && chat.kind.isEmpty && sourceOrder.contains(chat.app) {
+                if !chat.group && chat.kind.isEmpty && model.catalog.can(chat.app, { $0.archive }) {
                     Button {
                         model.archive(chat)
                     } label: {
@@ -162,18 +175,23 @@ struct ChatListView: View {
                     .tint(Color(red: 0x63 / 255, green: 0x66 / 255, blue: 0xF1 / 255))
                 }
             }
-        case .fold(let chat):
+        case .fold(let chat, let depth):
             let key = rowKey(chat)
-            FoldRow(open: folds.keys.contains(key), count: chat.childCount, running: chat.childRunning, toggle: chrome.tap {
+            FoldRow(depth: depth, open: folds.keys.contains(key), count: chat.childCount, running: chat.childRunning, toggle: chrome.tap {
                 withAnimation(.easeOut(duration: 0.2)) { folds.toggle(key) }
             })
-        case .child(let parent, let child):
+        case .child(let parent, let child, let depth):
             Button(action: chrome.tap { model.openChild(child, parent: parent) }) {
-                ChildRow(chat: child)
+                ChildRow(chat: child, parent: parent, depth: depth, catalog: model.catalog)
             }
             .buttonStyle(RowPressStyle())
-            .disabled(model.busy)
-        case .more(let parent, let left):
+            .disabled(model.listPageBusy)
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if child.kind == "delegated" {
+                    Button("移出") { model.unlinkDelegated(child) }
+                }
+            }
+        case .more(let parent, let left, let depth):
             Button {
                 model.moreChildren(parent)
             } label: {
@@ -181,7 +199,7 @@ struct ChatListView: View {
                     .noteFont()
                     .foregroundStyle(Palette.accent)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 24)
+                    .padding(.leading, 24 + CGFloat(depth - 1) * 12)
                     .padding(.top, 6)
                     .padding(.bottom, 14)
             }
@@ -194,8 +212,8 @@ struct ChatListView: View {
     private var items: [ListItem] {
         let name: (Chat) -> String
         switch model.listGroup {
-        case "project": name = { $0.folder.isEmpty ? "未分组" : $0.folder }
-        case "app": name = { Labels.sourceName($0.app) }
+        case "project": name = { $0.folder.isEmpty ? L("未分组") : $0.folder }
+        case "app": name = { Labels.sourceName($0.app, catalog: model.catalog) }
         default: name = { _ in "" }
         }
         let ordered = model.listGroup == "none" ? model.chats
@@ -208,29 +226,10 @@ struct ChatListView: View {
             previous = heading
             let key = rowKey(chat)
             result.append(ListItem(id: "chat:" + key, kind: .chat(chat, first: index == 0)))
-            if chat.childCount > 0, !chat.group { result.append(ListItem(id: "fold:" + key, kind: .fold(chat))) }
-            if folds.keys.contains(key), chat.childCount > 0 {
-                var seen = Set<String>()
-                let kids = (chat.children + (model.moreKids[key] ?? [])).filter { seen.insert($0.id).inserted }
-                for child in kids { result.append(ListItem(id: "child:\(key):\(child.id)", kind: .child(chat, child))) }
-                if chat.childCount > kids.count { result.append(ListItem(id: "more:" + key, kind: .more(chat, chat.childCount - kids.count))) }
-            }
+            result += childListItems(chat, expanded: folds.keys, more: model.moreKids)
         }
         return result
     }
-}
-
-private struct ListItem: Identifiable {
-    enum Kind {
-        case heading(String)
-        case chat(Chat, first: Bool)
-        case fold(Chat)
-        case child(Chat, Chat)
-        case more(Chat, Int)
-    }
-
-    let id: String
-    let kind: Kind
 }
 
 /// Open folds of children, kept on this phone (web lbr_conv_folds).
@@ -269,7 +268,7 @@ private struct ListTitle: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
             let devices = model.account?.devices ?? []
-            let label = model.device?.label ?? "电脑上的工作，随时继续"
+            let label = model.device?.label ?? L("电脑上的工作，随时继续")
             if devices.count > 1 {
                 Menu {
                     Picker("切换电脑", selection: selection) {
@@ -277,7 +276,7 @@ private struct ListTitle: View {
                             if device.connectable {
                                 Text(device.label).tag(device.id)
                             } else {
-                                Text(device.label + "（电脑离线）").tag(device.id)
+                                Text(LF("%@（电脑离线）", device.label)).tag(device.id)
                             }
                         }
                     }
@@ -293,7 +292,7 @@ private struct ListTitle: View {
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text("切换电脑，当前是\(model.device?.label ?? "未选择")"))
+                .accessibilityLabel(Text(LF("切换电脑，当前是%@", model.device?.label ?? L("未选择"))))
             } else {
                 Text(label)
                     .captionFont(.medium)
@@ -308,7 +307,7 @@ private struct ListTitle: View {
     private var selection: Binding<String> {
         Binding(get: { model.device?.id ?? "" }, set: { id in
             guard id != model.device?.id, let device = model.account?.devices.first(where: { $0.id == id }) else { return }
-            if device.connectable { model.select(device) } else { model.notice = "电脑已离线，请稍后刷新。" }
+            if device.connectable { model.select(device) } else { model.notice = "电脑离线，请在电脑上打开遥应。" }
         })
     }
 }
@@ -325,7 +324,7 @@ private struct SourceChips: View {
     var body: some View {
         let known = model.knownApps
         let apps = known ?? (model.listSource == "all" ? [] : [model.listSource])
-        let options = [("all", L("全部"))] + apps.map { ($0, Labels.sourceName($0)) }
+        let options = [("all", L("全部"))] + apps.map { ($0, Labels.sourceName($0, catalog: model.catalog)) }
         HStack(spacing: 8) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
@@ -335,7 +334,7 @@ private struct SourceChips: View {
                                 model.listDisplay(source: value)
                                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(value) }
                             }
-                            .disabled(model.busy)
+                            .disabled(model.listPageBusy)
                             .id(value)
                         }
                         if known == nil, model.device != nil {
@@ -455,12 +454,12 @@ private struct ListDisplayMenu: View {
             Picker("来源", selection: Binding(get: { model.listSource }, set: { model.listDisplay(source: $0) })) {
                 Text("全部应用").tag("all")
                 ForEach(apps, id: \.self) { app in
-                    Text(Labels.sourceName(app)).tag(app)
+                    Text(Labels.sourceName(app, catalog: model.catalog)).tag(app)
                 }
             }
             .pickerStyle(.menu)
             if known == nil {
-                Text(model.sources.failed != nil && !model.sources.loading ? "读不到这台电脑上有哪些应用，可在列表上方重试" : "正在读取这台电脑上的应用…")
+                Text(L(model.sources.failed != nil && !model.sources.loading ? "读不到这台电脑上有哪些应用，可在列表上方重试" : "正在读取这台电脑上的应用…"))
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -526,7 +525,7 @@ private struct UndoBar: View {
         if let undo = model.undo {
             HStack(spacing: 4) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(undo.waiting ? "正在归档…" : "对话已归档")
+                    Text(L(undo.waiting ? "正在归档…" : "对话已归档"))
                         .smallBodyFont()
                         .foregroundStyle(.white)
                     Text(undo.chat.title)
@@ -552,7 +551,7 @@ private struct UndoBar: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .contain)
             .task(id: "\(undo.serial)|\(undo.waiting)") {
-                AccessibilityNotification.Announcement(undo.waiting ? "正在归档" : "对话已归档").post()
+                AccessibilityNotification.Announcement(L(undo.waiting ? "正在归档" : "对话已归档")).post()
                 guard !undo.waiting else { return }
                 try? await Task.sleep(for: .seconds(6))
                 if !Task.isCancelled { model.dropUndo(undo.serial) }
@@ -574,18 +573,18 @@ private struct EmptyList: View {
                 Text("这台电脑上没有找到桌面应用")
                     .headingFont()
                     .foregroundStyle(Palette.ink)
-                Text("没找到 Codex、Claude 或 DeepSeek 桌面版。装好后点重试；也可以在电脑的 remote_config.json 里用 \"apps\" 指定。")
+                Text("在电脑上安装 Codex、Claude 或 DeepSeek 桌面版，再点「重试」。")
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .multilineTextAlignment(.center)
                 Button("重试", action: model.retrySources)
                     .buttonStyle(PillStyle())
             } else {
-                Text(model.error == nil ? "没有找到对话" : "暂时无法读取对话")
+                Text("没有找到对话")
                     .headingFont()
                     .foregroundStyle(Palette.ink)
                 if !conditions.isEmpty {
-                    Text("当前条件：" + conditions.joined(separator: "，"))
+                    Text(LF("当前条件：%@", conditions.joined(separator: L("，"))))
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                         .multilineTextAlignment(.center)
@@ -608,10 +607,10 @@ private struct EmptyList: View {
 
     private var conditions: [String] {
         var parts: [String] = []
-        if model.listSource != "all" { parts.append("来源：" + Labels.sourceName(model.listSource)) }
+        if model.listSource != "all" { parts.append(LF("来源：%@", Labels.sourceName(model.listSource, catalog: model.catalog))) }
         let states = ["running": "运行中", "waiting": "等待处理", "idle": "已结束"]
-        if model.listStatus != "all" { parts.append("状态：" + (states[model.listStatus] ?? "")) }
-        if searching { parts.append("搜索：" + model.query) }
+        if model.listStatus != "all" { parts.append(LF("状态：%@", L(states[model.listStatus] ?? ""))) }
+        if searching { parts.append(LF("搜索：%@", model.query)) }
         return parts
     }
 }

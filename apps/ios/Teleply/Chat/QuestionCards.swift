@@ -17,6 +17,8 @@ enum InlineCard: Identifiable {
     case claudeActions([JSONValue])
     case deepseekApproval(JSONValue)
     case deepseekQuestion(JSONValue)
+    /// A new assistant's own card (docs §五): the layout is not one of the three's.
+    case generic(JSONValue)
 
     var id: String {
         switch self {
@@ -26,13 +28,15 @@ enum InlineCard: Identifiable {
         case .claudeActions: return "claude-actions"
         case .deepseekApproval(let event): return "approval:" + event["eventId"].string()
         case .deepseekQuestion(let card): return "question:" + card["callId"].string()
+        case .generic(let card): return "generic:" + card["id"].string() + ":" + card["answer_revision"].string()
         }
     }
 }
 
 /// The cards of a source's state: Codex's pending ones and answered ones it lets you change; Claude's desktop
-/// question, or else its plan options; DeepSeek's approvals, then its questions.
-func inlineCards(app: String, raw: JSONValue) -> [InlineCard] {
+/// question, or else its plan options; DeepSeek's approvals, then its questions; a new assistant's own cards.
+func inlineCards(app: String, raw: JSONValue, catalog: AgentCatalogSnapshot) -> [InlineCard] {
+    guard catalog.isLegacy(app) else { return genericCards(raw).map(InlineCard.generic) }
     switch app {
     case "claude":
         if claudeAsks(raw) { return [.claudePrompt(raw["prompt"])] }
@@ -54,11 +58,12 @@ struct InlineCardView: View {
     var body: some View {
         switch card {
         case .codex(let question): CodexQuestionCard(model: model, card: question)
-        case .codexApproval(let approval): CodexApprovalCard(model: model, card: approval)
+        case .codexApproval(let approval): CodexApprovalCard(model: model, card: approval).guideTip(.approval)
         case .claudePrompt(let prompt): ClaudePromptCard(model: model, prompt: prompt)
         case .claudeActions(let actions): ClaudeActionsCard(model: model, actions: actions)
-        case .deepseekApproval(let event): DeepSeekApprovalCard(model: model, event: event)
+        case .deepseekApproval(let event): DeepSeekApprovalCard(model: model, event: event).guideTip(.approval)
         case .deepseekQuestion(let question): DeepSeekQuestionCard(model: model, card: question)
+        case .generic(let card): GenericQuestionCard(model: model, card: card)
         }
     }
 }
@@ -107,10 +112,10 @@ struct CardStatus: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Text(L(text))
             .noteFont()
             .foregroundStyle(Palette.accent)
-            .task(id: text) { AccessibilityNotification.Announcement(text).post() }
+            .task(id: text) { AccessibilityNotification.Announcement(L(text)).post() }
     }
 }
 
@@ -206,7 +211,7 @@ private struct CodexQuestionCard: View {
         let questions = card["questions"].array
         if card["status"].string() != "pending" && !editing {
             HStack(spacing: 4) {
-                Text("已答 · " + (questions.first?["question"].string() ?? ""))
+                Text(LF("已答 · %@", questions.first?["question"].string() ?? ""))
                     .processFont()
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
@@ -236,7 +241,7 @@ private struct CodexQuestionCard: View {
                     CardStatus(text: "答案已提交，等 Codex 接着做")
                 }
                 if let error = workspace.error {
-                    Text(error)
+                    Text(L(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -285,7 +290,7 @@ private struct ChoiceQuestion: View {
             .lineLimit(1...4)
             .fieldBox(multiline: true)
             .disabled(!enabled)
-            .accessibilityLabel(Text("自由回答：" + question["question"].string()))
+            .accessibilityLabel(Text(LF("自由回答：%@", question["question"].string())))
     }
 
     private func update(_ id: String, _ values: [String]) {
@@ -314,7 +319,7 @@ private struct CodexApprovalCard: View {
         let cwd = card["cwd"].string()
         let sent = pendingAction(workspace.saved, "codex/answer")
         QuestionCard {
-            CardTitle(text: file ? "Codex 想改文件" : "Codex 想运行命令", tag: file ? "文件" : "终端")
+            CardTitle(text: file ? "Codex 想改文件" : "Codex 想运行命令", tag: file ? L("文件") : L("终端"))
             if !answerable {
                 Text(card["question"].string())
                     .scaledFont(15, relativeTo: .callout, lineHeight: 1.6)
@@ -335,7 +340,7 @@ private struct CodexApprovalCard: View {
                     CodePanel(label: "要改的文件", code: files.joined(separator: "\n"), copyLabel: "复制文件路径")
                 }
                 if !cwd.isEmpty {
-                    Text("工作文件夹：" + cwd)
+                    Text(LF("工作文件夹：%@", cwd))
                         .captionFont()
                         .foregroundStyle(Palette.muted)
                 }
@@ -343,7 +348,7 @@ private struct CodexApprovalCard: View {
                     CardStatus(text: "已交给 Codex")
                 }
                 if let error = workspace.error {
-                    Text(error)
+                    Text(L(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -354,7 +359,7 @@ private struct CodexApprovalCard: View {
                         .buttonStyle(PillStyle(kind: .primary, wide: true))
                 }
                 .disabled(workspace.busy)
-                Text("只放行这一次；以后同样的操作还会再问。")
+                Text("仅允许本次操作，下次仍需批准。")
                     .captionFont()
                     .foregroundStyle(Palette.muted)
             }
@@ -363,6 +368,7 @@ private struct CodexApprovalCard: View {
 
     /// The card's own two answers; accepted, Codex goes on, declined it takes another way.
     private func submit(_ decision: String) {
+        if model.answerRecording(card["id"].string(), allow: decision == "accept") { return }
         model.workspace.action("codex/answer",
                                ["question_id": card["id"], "answer_revision": card["answer_revision"],
                                 "answers": ["decision": [.string(decision)]]])
@@ -384,9 +390,12 @@ private struct ClaudePromptCard: View {
         let workspace = model.workspace
         let title = prompt["title"].string()
         let progress = prompt["progress"].string()
+        let heading = title.isEmpty
+            ? (progress.isEmpty ? L("Claude 想问你") : LF("Claude 想问你（%@）", progress))
+            : (progress.isEmpty ? title : LF("%@（%@）", title, progress))
         let tapping = workspace.busy && pendingAction(workspace.saved, "claude/choose") != nil
         QuestionCard {
-            CardTitle(text: (title.isEmpty ? "Claude 想问你" : title) + (progress.isEmpty ? "" : "（\(progress)）"))
+            CardTitle(text: heading)
             ForEach(Array(prompt["choices"].array.enumerated()), id: \.offset) { _, choice in
                 let token = choice["token"].string()
                 OptionCard(title: claudeChoiceLabel(choice), detail: choice["description"].string(), selected: choice["pressed"].bool(),
@@ -474,7 +483,7 @@ private struct DeepSeekApprovalCard: View {
                     .buttonStyle(PillStyle(kind: .primary, wide: true))
             }
             .disabled(workspace.busy)
-            Text("只放行这一次；以后同样的操作还会再问。")
+            Text("仅允许本次操作，下次仍需批准。")
                 .captionFont()
                 .foregroundStyle(Palette.muted)
         }
@@ -552,7 +561,7 @@ private struct DeepSeekQuestion: View {
             .lineLimit(1...4)
             .fieldBox(multiline: true)
             .disabled(!enabled)
-            .accessibilityLabel(Text("补充回答：" + question["question"].string()))
+            .accessibilityLabel(Text(LF("补充回答：%@", question["question"].string())))
     }
 }
 
@@ -567,7 +576,7 @@ struct AskBar: View {
 
     var body: some View {
         let app = model.conversation.key?.app ?? model.app
-        let cards = pendingCards(app: app, raw: model.conversation.control.raw)
+        let cards = pendingCards(app: app, raw: model.conversation.control.raw, catalog: model.catalog)
         if let first = cards.first {
             let codexSent = app == "codex" && pendingAction(model.workspace.saved, "codex/answer")?["status"].string() == "done"
             let line: (summary: String, go: String) = codexSent ? ("答案已提交，等 Codex 接着做", "刷新 ›")

@@ -7,15 +7,40 @@ import TeleplyModel
 /// sends a heartbeat every 8 s), and it may stay open for a day. Files go up and down on a third: up to an hour
 /// in all (11-15: was 15 minutes, too short for 500 MB on a slow line), a minute of silence. An upload goes from its
 /// file with its length, never in chunks.
-nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileTransport {
+nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileTransport, RelayConnectionFlushing {
     private let session: URLSession
     private let streamSession: URLSession
     private let fileSession: URLSession
 
-    init() {
+    private let log: DiagnosticsLog?
+
+    init(log: DiagnosticsLog? = nil) {
+        self.log = log
         session = URLSession(configuration: Self.configuration(idle: 30, total: 130), delegate: RedirectRefusal(), delegateQueue: nil)
         streamSession = URLSession(configuration: Self.configuration(idle: 25, total: 86_400), delegate: RedirectRefusal(), delegateQueue: nil)
         fileSession = URLSession(configuration: Self.configuration(idle: 60, total: 3_600), delegate: RedirectRefusal(), delegateQueue: nil)
+    }
+
+    /// Flushes the selected session and records the reason in diagnostics.
+    func flushConnections(_ pool: ConnectionPool, because cause: FlushCause) {
+        let name: String
+        switch pool {
+        case .requests:
+            session.flush {}
+            name = "请求"
+        case .stream:
+            streamSession.flush {}
+            name = "实时连接"
+        case .files:
+            fileSession.flush {}
+            name = "文件"
+        }
+        let reason: String
+        switch cause {
+        case .foreground: reason = "回到前台"
+        case .failure(let code): reason = code.isEmpty ? "失败" : code
+        }
+        log?.note("换新连接 \(name)：\(reason)")
     }
 
     static func configuration(idle: TimeInterval, total: TimeInterval) -> URLSessionConfiguration {
@@ -33,17 +58,23 @@ nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileT
     }
 
     func send(_ request: RelayRequest) async throws -> RelayResponse {
+        try await send(request, report: nil)
+    }
+
+    /// Collects connection metrics for the request when a report is supplied.
+    func send(_ request: RelayRequest, report: ConnectionReport?) async throws -> RelayResponse {
         let urlRequest = Self.urlRequest(request)
         // The whole call has a deadline (Android callTimeout); the session's own timeout only covers silence.
         let upload = request.upload
-        let session = upload == nil ? session : fileSession
+        let session = upload == nil ? self.session : fileSession
+        let watch = report.map { ConnectionWatch(report: $0) }
         return try await withThrowingTaskGroup(of: RelayResponse?.self) { group in
             group.addTask {
                 let answer: (Data, URLResponse)
                 if let upload {
-                    answer = try await session.upload(for: urlRequest, fromFile: upload)
+                    answer = try await session.upload(for: urlRequest, fromFile: upload, delegate: watch)
                 } else {
-                    answer = try await session.data(for: urlRequest)
+                    answer = try await session.data(for: urlRequest, delegate: watch)
                 }
                 return Self.response(answer.0, answer.1)
             }
@@ -61,6 +92,11 @@ nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileT
     /// refused rather than kept cut short, and one shorter than its Content-Length too (Android 1.0.2). [progress]
     /// hears the bytes so far four times a second. Cancelling the caller cancels the download.
     func download(_ request: RelayRequest, limit: Int64, progress: (@Sendable (Int64, Int64) -> Void)?) async throws -> RelayDownload {
+        try await download(request, limit: limit, progress: progress, report: nil)
+    }
+
+    /// Collects connection metrics for the file download when a report is supplied.
+    func download(_ request: RelayRequest, limit: Int64, progress: (@Sendable (Int64, Int64) -> Void)?, report: ConnectionReport?) async throws -> RelayDownload {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("teleply-file-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let kept = folder.appendingPathComponent("download")
@@ -95,6 +131,7 @@ nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileT
                             continuation.resume(throwing: error)
                         }
                     }
+                    if let report { task.delegate = ConnectionWatch(report: report) }
                     running.start(task)
                 }
             } onCancel: {
@@ -124,7 +161,12 @@ nonisolated final class URLSessionTransport: RelayStreamingTransport, RelayFileT
     }
 
     func stream(_ request: RelayRequest) async throws -> RelayStream {
-        let (bytes, response) = try await streamSession.bytes(for: Self.urlRequest(request))
+        try await stream(request, report: nil)
+    }
+
+    /// Collects connection metrics for the live stream when a report is supplied.
+    func stream(_ request: RelayRequest, report: ConnectionReport?) async throws -> RelayStream {
+        let (bytes, response) = try await streamSession.bytes(for: Self.urlRequest(request), delegate: report.map { ConnectionWatch(report: $0) })
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let source = bytes
         let chunks = AsyncThrowingStream<[UInt8], any Error> { continuation in
@@ -217,6 +259,25 @@ nonisolated final class RunningDownload: @unchecked Sendable {
 /// The completion-handler form on purpose: Xcode 27.1's compiler crashes generating the bridge for the
 /// async form of this delegate method (build 6adec0d6…, SILGen emitNativeToForeignThunk).
 nonisolated final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+/// Collects task metrics for the report and returns redirects to the caller for handling.
+nonisolated final class ConnectionWatch: NSObject, URLSessionTaskDelegate, Sendable {
+    private let report: ConnectionReport
+
+    init(report: ConnectionReport) {
+        self.report = report
+        super.init()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        report.collect(metrics)
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)

@@ -42,7 +42,7 @@ struct FilesSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity) }
                     if let error = workspace.paneError {
-                        Text(error)
+                        Text(L(error))
                             .noteFont()
                             .foregroundStyle(Palette.danger)
                     }
@@ -64,9 +64,7 @@ struct FilesSheet: View {
                                     workspace.file(file)
                                 } label: {
                                     HStack(spacing: 12) {
-                                        Image(systemName: file["kind"].string() == "image" ? "photo" : "doc.text")
-                                            .font(.system(size: 17))
-                                            .foregroundStyle(Palette.muted)
+                                        FileTypeIcon(name: file["name"].string(), size: 24)
                                             .frame(width: 24)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(file["name"].string())
@@ -130,29 +128,55 @@ struct FilePage: View {
     @State private var saved: URL?
     /// The saved copy being looked at, while the system lets this app read it.
     @State private var reading: URL?
+    /// A table's «查看原文»: the same text through the code page.
+    @State private var tableSource = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let workspace = model.workspace
         let data = workspace.data
         let meta = data["meta"]
-        let name = data["name"].string().isEmpty ? "文件" : data["name"].string()
+        let name = data["name"].string().isEmpty ? L("文件") : data["name"].string()
         let kind = meta["kind"].string()
+        let view = data["view"].string()
         let lower = name.lowercased()
         let html = lower.hasSuffix(".html") || lower.hasSuffix(".htm")
         let text = workspace.fileText
-        let picture = kind == "image" ? workspace.preview.flatMap { UIImage(contentsOfFile: $0.path) } : nil
+        // A kept original (§7) stays in the cache; a temporary copy for an older computer goes with the page.
+        let shownURL = workspace.previewFile ?? workspace.preview
+        let picture = kind == "image" ? shownURL.flatMap { decodeThumbnail($0, maxPixel: pictureDecodeEdge) } : nil
+        let codeLang = view == "text" ? "text" : codeLanguage(data["lang"].string(), name: name)
         Group {
-            if let shown = workspace.preview, kind == "pdf" || kind == "download" {
+            if view == "code" || view == "text" {
+                CodeViewer(text: text, file: data, lang: codeLang, truncated: workspace.fileTextTruncated,
+                           totalSize: workspace.fileTextTotalSize, dark: scheme == .dark)
+            } else if view == "table" {
+                if tableSource {
+                    CodeViewer(text: text, file: data, lang: "text", truncated: workspace.fileTextTruncated,
+                               totalSize: workspace.fileTextTotalSize, dark: scheme == .dark)
+                } else {
+                    TableViewer(text: text, truncated: workspace.fileTextTruncated,
+                                totalSize: workspace.fileTextTotalSize)
+                }
+            } else if view == "audio" || view == "video" {
+                MediaViewer(model: model, file: parseFileRef(data)) { copy { sharing = $0 } }
+            } else if view == "archive" {
+                ZipViewer(data: data)
+            } else if let shown = shownURL, kind == "pdf" || kind == "download" {
                 Group {
                     if kind == "pdf" {
                         PDFPreview(url: shown)
                     } else {
-                        DocumentPreview(url: shown)
+                        DocumentPreviewPage(url: shown, name: name, pdf: pdfVersion,
+                                            busy: workspace.transferring,
+                                            openPDF: { model.workspace.openAnswerFile($0) },
+                                            share: { copy { sharing = $0 } },
+                                            save: { copy { saving = $0 } })
                             .id(shown)
                     }
                 }
                 .ignoresSafeArea(edges: .bottom)
-            } else if let preview = workspace.preview, let picture {
+            } else if let preview = shownURL, let picture {
                 Button { quickLook = preview } label: {
                     Image(uiImage: picture)
                         .resizable()
@@ -164,14 +188,17 @@ struct FilePage: View {
             } else if html && rendered && !text.isEmpty {
                 HtmlPreview(model: model, source: text, file: data)
                     .ignoresSafeArea(edges: .bottom)
-                    .accessibilityLabel(Text("网页预览：" + name))
+                    .accessibilityLabel(Text(LF("网页预览：%@", name)))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         scrolled(name, picture: picture)
                     }
+                    // Long text keeps a readable line length on an iPad; a phone is narrower anyway.
+                    .frame(maxWidth: 900, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -201,7 +228,7 @@ struct FilePage: View {
             switch result {
             case .success(let url):
                 saved = url
-                note = "已保存到所选位置：" + name
+                note = LF("已保存到所选位置：%@", name)
             case .failure:
                 note = "没保存"
             }
@@ -215,15 +242,36 @@ struct FilePage: View {
         }
     }
 
+    /// The answer's PDF of the same name, when this page was opened from an answer (design 4.1.3): 看 PDF 版 on the
+    /// failure page. A file picked under 从电脑选择文件 has no answer behind it and looks none up.
+    private var pdfVersion: FileRef? {
+        let workspace = model.workspace
+        guard !workspace.data["reference"].isObject else { return nil }
+        let id = workspace.data["id"].string()
+        guard !id.isEmpty else { return nil }
+        let name = workspace.data["name"].string()
+        for message in model.messages {
+            guard let files = message.files, files.contains(where: { $0.id == id }) else { continue }
+            guard let pdf = sameNamePDF(in: files, for: name) else { return nil }
+            return pdf.id == id ? nil : pdf
+        }
+        return nil
+    }
+
     /// ⋯: how to show the text of HTML or Markdown, then what to do with the file itself; its state and size above.
     @ViewBuilder
     private func actions(_ name: String, meta: JSONValue) -> some View {
         let workspace = model.workspace
         let lower = name.lowercased()
+        let view = workspace.data["view"].string()
         let html = lower.hasSuffix(".html") || lower.hasSuffix(".htm")
         let markdown = lower.hasSuffix(".md") || lower.hasSuffix(".markdown")
         let busy = workspace.transferring || workspace.paneBusy
         Section(operationLabel(meta["state"].string()) + (meta.has("size") ? " · " + byteSize(meta["size"].int64()) : "")) {
+            if view == "table" {
+                Button(tableSource ? "查看表格" : "查看原文",
+                       systemImage: tableSource ? "tablecells" : "chevron.left.forwardslash.chevron.right") { tableSource.toggle() }
+            }
             if (html || markdown) && !workspace.fileText.isEmpty {
                 Button(rendered ? "查看源码" : html ? "查看页面" : "阅读视图",
                        systemImage: rendered ? "chevron.left.forwardslash.chevron.right" : "doc.richtext") { rendered.toggle() }
@@ -249,17 +297,20 @@ struct FilePage: View {
         let workspace = model.workspace
         let lower = name.lowercased()
         let markdown = lower.hasSuffix(".md") || lower.hasSuffix(".markdown")
+        let newMarkdown = markdown && workspace.data["view"].string() == "markdown"
         let loaded = !workspace.paneBusy && workspace.paneError == nil
         let text = workspace.fileText
+        let resourceLoader: ((String) async -> Data?)? = newMarkdown
+            ? { await workspace.previewResource(for: workspace.data, path: $0) } : nil
         if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
         if let error = workspace.paneError {
-            Text(error)
+            Text(L(error))
                 .noteFont()
                 .foregroundStyle(Palette.danger)
         }
         if !text.isEmpty {
             if markdown && rendered {
-                MarkdownView(source: text)
+                MarkdownView(source: text, resources: newMarkdown, resource: resourceLoader)
             } else {
                 CodePanel(label: name, code: text, copyLabel: "复制文件内容")
             }
@@ -267,7 +318,7 @@ struct FilePage: View {
             unshown(name, size: workspace.data["meta"]["size"].int64())
         }
         if !workspace.fileNote.isEmpty {
-            Text(workspace.fileNote)
+            Text(L(workspace.fileNote))
                 .noteFont()
                 .foregroundStyle(Palette.muted)
                 .frame(maxWidth: .infinity)
@@ -278,11 +329,11 @@ struct FilePage: View {
     @ViewBuilder
     private func unshown(_ name: String, size: Int64) -> some View {
         let looks = Self.quickLooks(name.lowercased())
-        let why = size > RelayClient.previewLimit ? "超过 20MB，不直接显示" : looks ? "这里不直接显示" : "手机上看不了这类文件"
+        let kind = model.workspace.data["kind"].string()
+        let limit = WorkspaceModel.pagePreviewLimit(kind: kind, name: name)
+        let why = unshownReason(kind: kind, size: size, limit: limit, looks: looks)
         VStack(spacing: 12) {
-            Image(systemName: "doc")
-                .font(.system(size: 44))
-                .foregroundStyle(Palette.muted)
+            FileTypeIcon(name: name, size: 72)
             Text(name)
                 .bodyFont()
                 .foregroundStyle(Palette.ink)
@@ -308,14 +359,14 @@ struct FilePage: View {
             HStack(spacing: 12) {
                 if workspace.transferring {
                     ProgressView()
-                    Text(workspace.transfer.isEmpty ? "正在准备…" : workspace.transfer)
+                    Text(L(workspace.transfer.isEmpty ? "正在准备…" : workspace.transfer))
                         .noteFont()
                         .monospacedDigit()
                         .foregroundStyle(Palette.ink)
                     Button("取消") { workspace.cancelCopy() }
                         .buttonStyle(PillStyle(kind: .text))
                 } else if let note {
-                    Text(note)
+                    Text(L(note))
                         .noteFont()
                         .foregroundStyle(Palette.ink)
                         .lineLimit(2)
@@ -404,7 +455,7 @@ struct DiffPage: View {
                 }
                 if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity) }
                 if let error = workspace.paneError {
-                    Text(error)
+                    Text(L(error))
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -420,8 +471,11 @@ struct DiffPage: View {
                         .disabled(workspace.paneBusy)
                 }
             }
+            // A wide column does not stretch the diff's lines the whole way across.
+            .frame(maxWidth: 1000, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
         }
         .background(Palette.page)
         .navigationTitle("本轮差异")
@@ -492,10 +546,10 @@ private struct DiffHunk: View {
 
     static func spoken(_ line: Line) -> String {
         switch line.sign {
-        case "+": return "新增第\(line.new)行：" + line.text
-        case "−": return "删除原第\(line.old)行：" + line.text
+        case "+": return LF("新增第%@行：%@", line.new, line.text)
+        case "−": return LF("删除原第%@行：%@", line.old, line.text)
         case "@": return line.text
-        default: return "第\(line.new)行：" + line.text
+        default: return LF("第%@行：%@", line.new, line.text)
         }
     }
 

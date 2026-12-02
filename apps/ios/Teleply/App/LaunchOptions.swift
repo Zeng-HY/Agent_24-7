@@ -15,6 +15,28 @@ enum LaunchOptions {
         #endif
     }
 
+    static var debugBuild: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+
+    static var skipsGuidance: Bool {
+        recordingDemo || usesDemo || unreachable || globalShots || siteShots || storeShots || agentsDemo || filesDemo || forceNarrow || flag("-TeleplyAppearance")
+    }
+
+    /// -TeleplyRecordingDemo, or TELEPLY_RECORDING_DEMO=1 in the environment: PreviewRecording sets both (build
+    /// 6b0ea5f1's Chinese take came up as an ordinary first launch, introduction and all).
+    static var recordingDemo: Bool {
+        #if DEBUG
+        return flag("-TeleplyRecordingDemo") || ProcessInfo.processInfo.environment["TELEPLY_RECORDING_DEMO"] == "1"
+        #else
+        return false
+        #endif
+    }
+
     /// -TeleplyDemo: open on the local demo's 登录 instead of the service.
     static var usesDemo: Bool { flag("-TeleplyDemo") }
 
@@ -24,14 +46,33 @@ enum LaunchOptions {
     /// -TeleplyDemoSite: the local demo as the website's pictures show it, DeepSeek alone (DemoSite).
     nonisolated static var siteShots: Bool { flag("-TeleplyDemoSite") }
 
+    nonisolated static var globalShots: Bool { flag("-TeleplyDemo") && flag("-TeleplyDemoStore") }
+    nonisolated static var storeVoice: Bool { globalShots && flag("-TeleplyDemoStoreVoice") }
+
+    /// -TeleplyStoreShots: the App Store pictures (ScreenshotTour.testStoreShotsChinese/English): the demo's notice
+    /// line ("示例模式，未连接电脑") is left out. Debug builds only, like the switches above.
+    nonisolated static var storeShots: Bool { flag("-TeleplyStoreShots") }
+
+    /// -TeleplyDemoAgents: the local demo also offers the fake `testing` helper (handoff 3.7), so the new assistant can
+    /// be looked at without a real computer. Off by default: the screenshots' rows and tree stay as 0.8.0 had them.
+    nonisolated static var agentsDemo: Bool { flag("-TeleplyDemoAgents") }
+
+    /// -TeleplyDemoFiles: the local demo also lists 文件预览示例 (file-preview design §6.1). Off by default, so the
+    /// screenshot tour's rows stay as they were.
+    nonisolated static var filesDemo: Bool { flag("-TeleplyDemoFiles") }
+
+    /// -TeleplyForceNarrow: the iPad screenshot tour's narrow window, drawn as a phone-wide column on an iPad.
+    static var forceNarrow: Bool { flag("-TeleplyForceNarrow") }
+
     /// The phone's language is English, for the words in those pictures.
     nonisolated static var english: Bool { Locale.preferredLanguages.first?.hasPrefix("en") == true }
 
-    /// How the app talks to the service: URLSession with every request timed into 诊断记录; for the screenshots
+    /// How the app talks to the service: URLSession with connection recovery and per-request diagnostics; for the screenshots
     /// a demo service that is down.
     static func transport() -> any RelayTransport {
         if unreachable { return DemoTransport(unreachable: true) }
-        return LoggedTransport(base: URLSessionTransport(), log: .shared)
+        let sessions = URLSessionTransport(log: .shared)
+        return FreshConnections(base: LoggedTransport(base: sessions, log: .shared), pools: sessions)
     }
 
     /// -TeleplyAppearance light|dark overrides 外观 for the screenshots.
@@ -56,7 +97,9 @@ nonisolated final class DemoHolder: Sendable {
     private let chosen = Mutex(DemoNetwork.instant)
 
     func fresh() -> any RelayTransport {
-        let next = LaunchOptions.siteShots ? DemoWorld(site: DemoSite(english: LaunchOptions.english)) : DemoWorld()
+        let next = LaunchOptions.siteShots
+            ? DemoWorld(site: DemoSite(english: LaunchOptions.english))
+            : DemoWorld(store: LaunchOptions.globalShots ? DemoStore(english: LaunchOptions.english) : nil, testingAgent: LaunchOptions.agentsDemo, filesDemo: LaunchOptions.filesDemo)
         next.network = chosen.withLock { $0 }
         world.withLock { $0 = next }
         return DemoTransport(world: next)

@@ -12,6 +12,9 @@ public struct Computer: Sendable, Equatable, Identifiable {
 }
 
 public struct Account: Sendable, Equatable {
+    public var plan = "free"
+    public var proUntil: Double = 0
+    public var voice = VoiceUsage(.null)
     public var devices: [Computer]
     public var email: String
 
@@ -25,7 +28,7 @@ public struct Account: Sendable, Equatable {
 /// [updated] and [created] are milliseconds. A row may carry [children] that fold under it (DeepSeek subagents, one-shot sessions
 /// a script started from it), [childCount] in all; a [group] row (DeepSeek's 未分组的会话) only folds and opens
 /// nothing. A child row has a [kind] ("subagent" or another) and its [parent].
-public struct Chat: Sendable, Equatable, Identifiable {
+public struct Chat: Sendable, Hashable, Identifiable {
     public let id: String
     public var title: String
     public var folder: String = ""
@@ -37,7 +40,21 @@ public struct Chat: Sendable, Equatable, Identifiable {
     public var group: Bool = false
     public var kind: String = ""
     public var parent: String = ""
+    public var readable: Bool? = nil
+    public var parentApp: String = ""
+    public var delegatedFromTitle: String = ""
     public var parentTitle: String = ""
+    public var branches: [Chat] = []
+    public var branchCount = 0
+    public var branchLabel: String? {
+        switch kind {
+        case "fork": return "分叉"
+        case "side_chat": return "侧边"
+        case "side_session": return "子会话"
+        default: return nil
+        }
+    }
+
     public var children: [Chat] = []
     public var childCount: Int = 0
     public var childRunning: Int = 0
@@ -72,6 +89,11 @@ public struct Message: Sendable, Equatable, Identifiable {
     /// 0.6.4: the turn this message belongs to, Unix seconds of its start and end.
     public var turnStarted: Int64 = 0
     public var turnEnded: Int64 = 0
+    /// §5.1: the files this answer names, as the computer listed them. An empty list too means a newer computer; nil
+    /// is an older one, whose answers keep 0.9.0's way of showing links. [fileNotes] say why a file-like link could not
+    /// be given (§6.4).
+    public var files: [FileRef]? = nil
+    public var fileNotes: [FileNote] = []
 
     public init(id: String, role: String, text: String) {
         self.id = id
@@ -136,9 +158,6 @@ public struct ReadFailure: Error, Sendable, Equatable {
     }
 }
 
-/// The desktop apps in the order the web and the sidebar show them.
-public let sourceOrder = ["codex", "claude", "deepseek"]
-
 /// org.json getString: present and not null, or the read fails.
 func requiredString(_ json: JSONValue, _ key: String) throws -> String {
     guard json.has(key) else { throw RelayError.unreadable }
@@ -156,7 +175,12 @@ public func parseChat(_ json: JSONValue) throws -> Chat {
     chat.group = json["group"].bool()
     chat.kind = json["kind"].string()
     chat.parent = json["parent"].string()
+    if case .bool(let flag) = json["readable"] { chat.readable = flag }
+    chat.parentApp = json["parent_app"].string()
+    chat.delegatedFromTitle = json["delegated_from"]["title"].string()
     chat.parentTitle = json["parent_title"].string()
+    chat.branches = try json["branches"].array.map(parseChat)
+    chat.branchCount = max(chat.branches.count, json["branch_count"].int())
     chat.children = try json["children"].array.map(parseChat)
     chat.childCount = json["child_count"].int()
     chat.childRunning = json["child_running"].int()
@@ -169,9 +193,10 @@ public func parseChat(_ json: JSONValue) throws -> Chat {
 /// Fields a message keeps besides its text: a tool step's title and changes; Claude's checklist (plan: items),
 /// next-step box (next: tool_id, recap, ask, actions, open) and proposed task (task: title, brief, offer); a
 /// DeepSeek subagent (subagent: child, label, status); a message from another conversation (origin) and thinking;
-/// when the record wrote it (time), which ties a Claude send's pictures to it (sentPictures).
+/// when the record wrote it (time), which ties a Claude send's pictures to it (sentPictures); and the pictures a user
+/// message carries itself (images, handoff 11-26 §8.2).
 let messageDetails = ["tool", "title", "changes", "activity_turn", "items", "tool_id", "recap", "ask", "actions", "blocked", "open",
-                      "brief", "offer", "label", "child", "status", "mode", "origin", "thinking", "source_id", "time"]
+                      "brief", "offer", "label", "child", "status", "mode", "origin", "thinking", "source_id", "time", "images"]
 
 public func parseMessage(_ json: JSONValue) throws -> Message {
     var message = Message(id: try requiredString(json, "id"), role: json["role"].string(), text: json["text"].string())
@@ -188,6 +213,12 @@ public func parseMessage(_ json: JSONValue) throws -> Message {
     message.request = json["client_request_id"].string()
     message.turnStarted = json["turn_started"].int64()
     message.turnEnded = json["turn_ended"].int64()
+    // §5.1: an answer carries `files`, an empty list too, once the computer knows about file previews; no field at all
+    // is an older computer, and every link then goes the way it did in 0.9.0.
+    if json.has("files") {
+        message.files = json["files"].array.map(parseFileRef)
+        message.fileNotes = json["file_notes"].array.map(parseFileNote)
+    }
     return message
 }
 
@@ -215,6 +246,10 @@ public func keepWhole(_ messages: [Message], _ whole: [String: Message]) -> [Mes
 }
 
 /// The words of 展开全文 (web reading-ui.js): with the whole length when the computer gave it.
-public func expandLabel(_ message: Message) -> String {
-    message.length > 0 ? "展开全文（\(message.length) 字）" : "展开全文"
+public func expandLabel(_ message: Message, language: String = Labels.language) -> String {
+    let english = language.hasPrefix("en")
+    if message.length > 0 {
+        return english ? "Show Full Text (\(message.length) characters)" : "展开全文（\(message.length) 字）"
+    }
+    return english ? "Show Full Text" : "展开全文"
 }

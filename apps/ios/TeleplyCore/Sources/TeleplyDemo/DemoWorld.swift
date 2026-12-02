@@ -29,6 +29,10 @@ public enum DemoNetwork: String, Sendable, CaseIterable {
 /// credentials. Phase 1 holds what reading needs; answers, queues and archiving arrive with phases 2 and 3.
 public final class DemoWorld: Sendable {
     struct State {
+        var forks: [String: JSONValue] = [:]
+        var forkPromptFailure = false
+        var inferByDevice: [String: Bool] = [:]
+        var unlinkedDevices = Set<String>()
         var signedIn = false
         var network = DemoNetwork.instant
         var devices = [
@@ -62,6 +66,7 @@ public final class DemoWorld: Sendable {
         var deepseekPermission = "workspace"
         // What answering changes (Android FixtureWorld): the cards each source shows until they are dealt with.
         var codexAnswered = false
+        var storeChoice = "t-choice-1"
         var claudeStep = 0
         var deepseekDecided = false
         var nextPressed = ""
@@ -80,18 +85,47 @@ public final class DemoWorld: Sendable {
         // Notifications (Bark) and voice.
         var bark = ""
         var recent: [JSONValue] = []
-        var terms = "遥应\nTeleply\nCodex"
+        var dictionaries: [String: DemoVoiceDictionary] = [:]
         var voicePieces = 0
+        // The fake testing helper's own addresses (handoff 3.7): the cards it has answered, the sends it has taken,
+        // where each request stands, and the conversations its new-conversation steps made.
+        var testingAnswered: Set<String> = []
+        var testingStopped = false
+        var testingSends: [String: JSONValue] = [:]
+        var testingCreates: [String: JSONValue] = [:]
+        var testingNew = 0
+        // 11-27: 插话等待示例's one command was ended by 结束这条命令，马上插话.
+        var steerKilled = false
     }
 
     let state = Mutex(State())
 
     /// Set for the website's pictures: this computer has DeepSeek alone, in the phone's language (DemoSite).
     public let site: DemoSite?
+    private let storeSnapshot: Mutex<DemoStore?>
+    public var store: DemoStore? { storeSnapshot.withLock { $0 } }
 
-    public init(site: DemoSite? = nil) {
+    public func setRecordingPhase(_ phase: RecordingPhase) {
+        storeSnapshot.withLock { $0?.recording = phase }
+    }
+    /// The fake `testing` helper is offered too (handoff 3.7): off by default, so the demo answers exactly as it did
+    /// before the 0.9.0 work (the screenshot tour's rows and tree must match 0.8.0). `-TeleplyDemoAgents` turns it on.
+    public let testingAgent: Bool
+    /// 文件预览示例 is listed too (file-preview design §6.1): off by default, so the screenshot tour's rows stay as they
+    /// were. `-TeleplyDemoFiles` turns it on.
+    public let filesDemo: Bool
+    /// 插话等待示例 is listed too (design 11-27 §4.2, §4.3): off by default, so the screenshot tour's rows stay as they
+    /// were. `-TeleplyDemoSteer` turns it on; a test may say so itself.
+    public let steerDemo: Bool
+
+    public init(site: DemoSite? = nil, store: DemoStore? = nil, testingAgent: Bool = false, filesDemo: Bool = false, steerDemo: Bool = SteerDemo.on) {
         self.site = site
-        if let site { state.withLock { $0.devices = site.computers } }
+        self.storeSnapshot = Mutex(store)
+        self.testingAgent = testingAgent
+        self.filesDemo = filesDemo
+        self.steerDemo = steerDemo
+        if store?.recording != nil { state.withLock { $0.signedIn = true } }
+        if let devices = store?.computers ?? site?.computers { state.withLock { $0.devices = devices } }
     }
 
     public var network: DemoNetwork {
@@ -103,10 +137,14 @@ public final class DemoWorld: Sendable {
         state.withLock { $0.stateReads }
     }
 
-    /// The desktop apps each demo computer has; 测试电脑 B has no Claude, like a tester's (Android 0.9.1).
+    /// The desktop apps each demo computer has; 测试电脑 B has no Claude, like a tester's (Android 0.9.1). 测试电脑 A
+    /// also has the fake testing helper when this demo was opened with it (handoff 3.7); otherwise exactly as before.
     func apps(of device: String) -> [String] {
+        if let store { return store.apps }
         if site != nil { return ["deepseek"] }
-        return device == DemoData.computerB ? ["codex", "deepseek"] : sourceOrder
+        var apps = device == DemoData.computerB ? ["codex", "deepseek"] : DemoData.builtinApps
+        if testingAgent, device == DemoData.computerA { apps.append("testing") }
+        return apps
     }
 
     /// Times the demo computer opened Claude's menus on its desktop (only 刷新 or a first read should).
@@ -118,10 +156,12 @@ public final class DemoWorld: Sendable {
 
     /// A source's state as /api/{app}/state reports it, with the turn, queue and settings that sending changed.
     func control(app: String, chat: String) -> JSONValue {
-        state.withLock { state in Self.control(state, app: app, chat: chat, site: site) }
+        if let store { return state.withLock { store.state(chat: chat, selected: $0.storeChoice) } }
+        return state.withLock { state in Self.control(state, app: app, chat: chat, site: site, steer: steerDemo) }
     }
 
-    private static func control(_ state: State, app: String, chat: String, site: DemoSite? = nil) -> JSONValue {
+    private static func control(_ state: State, app: String, chat: String, site: DemoSite? = nil,
+                                steer: Bool = false) -> JSONValue {
         let queued = state.queues[app] ?? []
         let fixtureRunning = chat == "running-demo"  // 0.6.4: the list's running row, also on its page
         let run = state.running[app] == true || fixtureRunning
@@ -130,7 +170,7 @@ public final class DemoWorld: Sendable {
         // The cards as far as they have been answered; a conversation the demo just made has nothing waiting.
         let made = state.created.contains { $0.row["id"].string() == chat }
         switch app {
-        case _ where made || fixtureRunning:
+        case _ where made || fixtureRunning || chat == SendDemo.chat || chat == SteerDemo.chat:
             fields["prompt"] = nil
             fields["interactions"] = []
             fields["questions"] = []
@@ -182,7 +222,41 @@ public final class DemoWorld: Sendable {
         default:
             fields["queued"] = .array(queued.map { ["id": .string($0.id), "text": .string($0.text), "status": .string($0.status)] })
         }
+        // 11-27 (design §4.2, §4.3; handoff 11-27 §6.3): 插话等待示例's turn runs one command, and its state is the one
+        // that says a command may be ended (`kill_command`, and `command` itself). Once the demo ended that command the
+        // state has none, and the turn goes on — the line keeps waiting, the button is gone. 停止这一轮 turns it off as on
+        // any other demo conversation.
+        if steer, chat == SteerDemo.chat {
+            let runs = state.running["codex"] != false
+            fields["running"] = .bool(runs)
+            fields["active_turn_id"] = .string(runs ? "steer-turn" : "")
+            fields["turn_id"] = "steer-turn"
+            fields["turn_started"] = .number(Double(DemoData.startedSeconds))
+            fields["step"] = .string(runs ? "run" : "")
+            fields["recent_turns"] = [["id": "steer-turn", "status": .string(runs ? "inProgress" : "interrupted")]]
+            var caps = fields["capabilities_now"]?.object ?? [:]
+            caps["kill_command"] = .bool(true)
+            fields["capabilities_now"] = .object(caps)
+            if runs, !state.steerKilled {
+                fields["command"] = ["running": true, "since_ms": .number(Double(DemoData.now)), "can_kill": true]
+            } else {
+                fields["command"] = nil
+            }
+        }
         return .object(fields)
+    }
+
+    /// 结束这条命令，马上插话 (design §4.3; the demo's own answer): 插话等待示例's one command is ended and its turn goes on.
+    /// Any other conversation is refused the way the computer refuses — 409, no command, `not_submitted`.
+    func killCommand(_ body: JSONValue) -> (status: Int, reply: JSONValue) {
+        state.withLock { state in
+            guard steerDemo, body["id"].string() == SteerDemo.chat, !state.steerKilled else {
+                return (409, ["error": "这个对话没有正在跑的命令，不能结束", "not_submitted": true, "server_ms": .number(3)])
+            }
+            state.steerKilled = true
+            return (200, ["ok": true, "killed": true, "killed_pids": .array([.number(4_242)]),
+                          "text": "已结束命令，这一轮继续", "server_ms": .number(12)])
+        }
     }
 
     /// A send, stop or queue action, with the status the computer answers. Claude takes a message by Enter in its
@@ -238,6 +312,144 @@ public final class DemoWorld: Sendable {
         state.withLock { $0.receipts[request] }
     }
 
+    // MARK: The fake testing helper's own addresses (handoff 3.7; agents/testing.py)
+
+    /// GET /api/agents/testing/state?id=…: 测试对话 A 在跑, 测试对话 B 等你处理 (with one generic approval card),
+    /// anything else idle. `capabilities_now` mirrors the manifest, so the app's own narrowing runs on the demo too.
+    func testingState(_ chat: String) -> JSONValue {
+        state.withLock { state in
+            let answered = state.testingAnswered.contains(DemoData.testingApprovalID)
+            let running = chat == "test-running" && !state.testingStopped
+            let waiting = chat == "test-waiting" && !answered
+            return [
+                "available": true,
+                "running": .bool(running),
+                "status": .string(running ? "running" : waiting ? "waiting" : "idle"),
+                "turn_id": "",
+                "turn_started": .number(Double(running ? DemoData.startedSeconds : 0)),
+                "turn_ended": 0,
+                "step": .string(running ? "run" : ""),
+                "settings": [:], "runtime": [:], "tasks": [],
+                "questions": .array(waiting ? [DemoData.testingApprovalCard] : []),
+                "queued": [], "queue_available": false, "stop_token": "",
+                "capabilities_now": DemoData.testingCapsNow,
+                "capability_notes": [:],
+            ]
+        }
+    }
+
+    /// POST /api/agents/testing/send: taken once, queued while a turn runs (as Antigravity's own send does).
+    func testingSend(_ body: JSONValue) -> (status: Int, reply: JSONValue) {
+        state.withLock { state in
+            let id = body["id"].string()
+            let text = body["text"].string()
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !body["attachments"].array.isEmpty else {
+                return (400, ["error": "消息不能为空", "not_submitted": true])
+            }
+            guard id == "test-running" || id == "test-waiting" || state.forks.values.contains(where: { $0["id"].string() == id }) else { return (404, ["error": "找不到这个对话"]) }
+            let rid = body["request_id"].string()
+            let busy = id == "test-running" && !state.testingStopped
+            state.testingSends[rid] = ["delivered": true, "queued": .bool(busy), "stage": .string(busy ? "queued" : "accepted")]
+            return (200, ["ok": true, "accepted": true, "pressed": false, "offset": 0, "request_id": .string(rid),
+                          "text": .string(busy ? "测试助手正在跑，这条会等这一轮做完再交给它" : "已交给测试助手"),
+                          "delivery_state": .string(busy ? "queued" : "accepted"),
+                          "accepted_at": .number(Double(Int64(Date().timeIntervalSince1970 * 1000)))])
+        }
+    }
+
+    /// GET /api/agents/testing/receipt?request_id=…: a send is delivered at once; an unknown id says so.
+    func testingReceipt(_ request: String) -> JSONValue {
+        state.withLock { state in
+            guard let sent = state.testingSends[request] else {
+                return ["state": "unknown", "request_id": .string(request), "delivered": false, "queued": false, "stage": ""]
+            }
+            return ["state": .string(sent["delivered"].bool() ? "accepted" : "unknown"), "request_id": .string(request),
+                    "delivered": sent["delivered"], "queued": sent["queued"], "stage": sent["stage"]]
+        }
+    }
+
+    /// POST /api/agents/testing/stop: only 测试对话 A runs.
+    func testingStop(_ body: JSONValue) -> (status: Int, reply: JSONValue) {
+        state.withLock { state in
+            guard body["id"].string() == "test-running", !state.testingStopped else {
+                return (409, ["error": "这个对话没在跑"])
+            }
+            state.testingStopped = true
+            return (200, ["ok": true, "text": "已停止测试助手这一轮"])
+        }
+    }
+
+    /// POST /api/agents/testing/answer: the one card, once, with one of its own options.
+    func testingAnswer(_ body: JSONValue) -> (status: Int, reply: JSONValue) {
+        state.withLock { state in
+            let card = body["question_id"].string()
+            guard card == DemoData.testingApprovalID else { return (404, ["error": "没有这张卡片"]) }
+            guard !state.testingAnswered.contains(card) else { return (409, ["error": "这张卡片已经答过了"]) }
+            let choice = body["answers"]["decision"].array.first?.string() ?? ""
+            guard DemoData.testingApprovalOptions.contains(choice) else { return (400, ["error": "回答的选项不对"]) }
+            state.testingAnswered.insert(card)
+            return (200, ["ok": true, "accepted": true, "text": .string("已交给测试助手：\(choice)")])
+        }
+    }
+
+    /// GET /api/agents/testing/options: one project, its folder, and a fixed model (nothing to pick).
+    func testingOptions() -> JSONValue {
+        ["models": [], "note": "新建对话固定用测试模型，手机上不用选模型",
+         "projects": [["id": "p-testing", "name": "测试项目", "folders": ["D:/fixture/测试项目"]]],
+         "default_project": "p-testing"]
+    }
+
+    func testingFork(_ body: JSONValue) -> (status: Int, reply: JSONValue) {
+        state.withLock { state in
+            let request = body["request_id"].string()
+            if let prior = state.forks[request] { return (200, prior) }
+            let prompt = body["prompt"].string()
+            let sent = !prompt.isEmpty && !state.forkPromptFailure
+            let id = "test-fork-" + request
+            let reply: JSONValue = ["ok": true, "app": "testing", "id": .string(id), "parent": body["id"],
+                                    "kind": "fork", "title": body["prompt"], "readable": true,
+                                    "prompt_sent": .bool(sent), "prompt_error": .string(state.forkPromptFailure ? "offline" : "")]
+            state.forks[request] = reply
+            state.created.append((row: reply, text: sent ? prompt : ""))
+            return (200, reply)
+        }
+    }
+
+    /// POST /api/agents/testing/create: one conversation per request id, with its first words as the title.
+    func testingCreate(_ body: JSONValue) -> (status: Int, reply: JSONValue) {
+        state.withLock { state in
+            let rid = body["request_id"].string()
+            guard !rid.isEmpty else { return (400, ["error": "请求编号不对", "not_submitted": true]) }
+            if let known = state.testingCreates[rid] { return (200, known) }
+            guard body["attachments"].array.isEmpty, body["references"].array.isEmpty else {
+                return (400, ["error": "新建对话只收一句话，图片和引用请建好后再发", "not_submitted": true])
+            }
+            let text = body["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return (400, ["error": "新建对话要先写一句话", "not_submitted": true]) }
+            let folder = body["folder"].string()
+            guard !folder.isEmpty || body["projectless"].bool() else {
+                return (400, ["error": "测试助手的新对话要选一个项目", "not_submitted": true])
+            }
+            state.testingNew += 1
+            let id = "test-new-\(state.testingNew)"
+            let title = String(text.prefix(20))
+            let row = DemoData.row(id, title, folder, "新对话", "idle", "testing",
+                                   Int64(Date().timeIntervalSince1970 * 1000))
+            state.created.append((row: row, text: text))
+            let reply: JSONValue = ["request_id": .string(rid), "state": "accepted", "app": "testing", "id": .string(id),
+                                    "title": .string(title), "folder": .string(folder), "message": "对话已建好"]
+            state.testingCreates[rid] = reply
+            return (200, reply)
+        }
+    }
+
+    /// GET /api/agents/testing/create/state?request_id=…: accepted once created, unconfirmed before that.
+    func testingCreateState(_ request: String) -> JSONValue {
+        state.withLock { state in
+            state.testingCreates[request] ?? ["request_id": .string(request), "state": "unconfirmed", "message": "没确认这次建好没有"]
+        }
+    }
+
     /// Claude read the message on the second look; while it runs, the first two looks find it queued.
     func claudeCheck(offset: Int64) -> JSONValue {
         state.withLock { state in
@@ -252,7 +464,9 @@ public final class DemoWorld: Sendable {
     /// its question (t-choice-…, t-nav-…), which moves the question on.
     func claudeChoose(token: String) -> JSONValue {
         state.withLock { state in
-            if token == "t-stop" {
+            if store != nil, token.hasPrefix("t-choice-") {
+                state.storeChoice = token
+            } else if token == "t-stop" {
                 state.running["claude"] = false
             } else if token.hasPrefix("t-steer-") {
                 let id = String(token.dropFirst("t-steer-".count))
@@ -297,8 +511,9 @@ public final class DemoWorld: Sendable {
     /// The first list page as things stand: the conversations made here first, then the fixed rows, those whose
     /// state answering changed saying so (Android FixtureWorld.firstPage).
     func firstPage() -> [JSONValue] {
-        state.withLock { state in
-            (Array(state.created.map(\.row).reversed()) + (site?.rows ?? DemoData.firstPage).map { row in
+        if let store { return store.rows }
+        return state.withLock { state in
+            let listed: [JSONValue] = (site?.rows ?? DemoData.firstPage).map { row in
                 var fields = row.object
                 switch row["id"].string() {
                 case "demo":
@@ -322,13 +537,36 @@ public final class DemoWorld: Sendable {
                         fields["preview"] = "已按计划开始"
                         if state.running["codex"] == true { fields["status"] = "running" }
                     }
+                case "test-running":
+                    // The fake testing helper's own addresses move its rows too (handoff 3.7).
+                    if state.testingStopped {
+                        fields["status"] = "idle"
+                        fields["preview"] = "已停止"
+                    }
+                case "test-waiting":
+                    if state.testingAnswered.contains(DemoData.testingApprovalID) {
+                        fields["status"] = "idle"
+                        fields["preview"] = "已处理批准"
+                    }
                 default:
                     break
                 }
                 return .object(fields)
-            }).filter { row in
+            }
+            let extra: [JSONValue] = (site == nil && filesDemo ? [DemoData.previewRow] : []) + (SendDemo.on ? [SendDemo.row] : [])
+                + (steerDemo ? [SteerDemo.row] : [])
+            let forks = Array(state.forks.values)
+            return (Array(state.created.map(\.row).reversed()) + listed + extra).filter { row in
                 let key = row["app"].string() + ":" + row["id"].string()
                 return !state.archived.contains(key) && !state.deleted.contains(key)
+            }.map { row in
+                guard !forks.isEmpty else { return row }
+                let children = forks.filter { $0["parent"] == row["id"] && $0["app"] == row["app"] }
+                guard !children.isEmpty else { return row }
+                var fields = row.object
+                fields["branches"] = .array(children)
+                fields["branch_count"] = .number(Double(children.count))
+                return .object(fields)
             }
         }
     }
@@ -376,20 +614,12 @@ public final class DemoWorld: Sendable {
                 let count = min(state.voicePieces * 2, words.count)
                 return ["final": .string(String(words[..<count])), "partial": .string(String(words[count..<min(count + 2, words.count)]))]
             case "voice/stream/end":
-                return ["text": .string(DemoData.heard)]
+                return ["text": .string(DemoData.heard), "fixes": []]
             case "voice", "voice/stream/cloud":
-                return ["text": .string(DemoData.heard), "raw": .string(DemoData.heard), "tidied": false]
+                return ["text": .string(DemoData.heard), "raw": .string(DemoData.heard), "tidied": false, "fixes": []]
             default:
                 return ["ok": true]
             }
-        }
-    }
-
-    func voiceTerms(_ body: JSONValue?) -> JSONValue {
-        state.withLock { state in
-            if let body { state.terms = body["text"].string() }
-            let count = state.terms.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
-            return body == nil ? ["text": .string(state.terms), "count": .number(Double(count))] : ["ok": true, "count": .number(Double(count))]
         }
     }
 
@@ -409,10 +639,11 @@ public final class DemoWorld: Sendable {
 
     // MARK: 用量 (11-17; Android FixtureWorld.usage)
 
-    /// Codex read live with one reset credit, and Claude's one limit from its window.
+    /// Codex read live with one reset credit, Claude's one limit from its window, and — only when the fake helper is
+    /// offered — its two windows under protocol 2 `agents.testing`.
     func usage() -> JSONValue {
         let used = state.withLock { $0.codexResetUsed }
-        return [
+        var report: [String: JSONValue] = [
             "codex": codexUsage(used: used),
             "claude": [
                 "available": true, "source": "window", "as_of": .number(Double(DemoData.now)),
@@ -425,6 +656,18 @@ public final class DemoWorld: Sendable {
             ],
             "now": .number(Double(DemoData.now)),
         ]
+        if testingAgent {
+            report["agents"] = .object(["testing": .object([
+                "available": true, "source": "live", "as_of": .number(Double(DemoData.now)),
+                "windows": .array([
+                    .object(["kind": "5h", "name": "测试助手 · 5 小时", "used_percent": .number(35),
+                             "resets_at": .number(Double(DemoData.now / 1000 + 3_600)), "resets_text": ""]),
+                    .object(["kind": "weekly", "name": "测试助手 · 每周", "used_percent": .number(70),
+                             "resets_at": .null, "resets_text": "周五 10:00"]),
+                ]),
+            ])])
+        }
+        return .object(report)
     }
 
     private func codexUsage(used: Bool) -> JSONValue {
@@ -655,6 +898,8 @@ enum DemoData {
     static let computerA = String(repeating: "a", count: 32)
     static let computerB = String(repeating: "b", count: 32)
     static let offline = String(repeating: "c", count: 32)
+    /// The three assistants the demo computers have always had (A and the offline one); B has no Claude.
+    static let builtinApps = ["codex", "claude", "deepseek"]
     static let ungrouped = "ungrouped"
     static let taskTitle = "整理发布清单"
 
@@ -683,6 +928,11 @@ enum DemoData {
         row("claude-demo", "Claude 选项示例", "测试项目", "请选择发布说明的格式", "waiting", "claude", now - 600_000),
         row("deepseek-demo", "DeepSeek 批准示例", "固定测试项目", "批准这一步吗？", "waiting", "deepseek", now - 1_800_000,
             ["children": .array(Array(deepseekChildren.prefix(2))), "child_count": 3, "child_running": 1]),
+        // 3.7: the fake testing helper's two rows, as agents/testing.py has them (while it runs, and waiting). They are
+        // listed only when the demo was opened with the helper (DemoWorld(testingAgent:), -TeleplyDemoAgents).
+        row("test-running", "测试对话 A", "测试项目", "正在跑测试", "running", "testing", now - 2_400_000,
+            ["turn_started": .number(Double(startedSeconds)), "step": "run"]),
+        row("test-waiting", "测试对话 B", "", "等你选择", "waiting", "testing", now - 3_000_000),
         row("question", "只读问题记录", "测试项目", "问题卡在时间线里作答", "waiting", "codex", now - 7_200_000),
         row("claude-next", "Claude 下一步示例", "测试项目", "下一步按钮和任务卡片", "idle", "claude", now - 9_000_000),
         row("plan-demo", "Codex 计划示例", "测试项目", "计划待确认", "idle", "codex", now - 10_800_000),
@@ -692,6 +942,164 @@ enum DemoData {
 
     static let older = row("older", "更早的对话", "测试项目", "第二页", "idle", "codex", now - 86_400_000 * 3)
 
+    /// 文件预览示例 (file-preview design §6.1): an older row, listed only with -TeleplyDemoFiles. Names, paths and
+    /// contents are all made up.
+    static let previewRow = row("file-preview", "文件预览示例", "测试项目", "回答里的图片、文件条和原因", "idle", "codex", now - 86_400_000 * 3)
+
+    /// The files the example answer names: a picture drawn in place (PNG and SVG), a linked PDF, R source and
+    /// spreadsheet, two pictures the agent presented, an inline-code path and one written in the words.
+    static let previewFiles: [FileRef] = [
+        FileRef(id: "fp-chart", name: "图表.png", path: "D:\\fixture\\file-preview\\chart.png", kind: "image", view: "image",
+                size: 462, state: "current", version: "v1", width: 1200, height: 800, thumb: true, via: ["image"]),
+        FileRef(id: "fp-logo", name: "标志.svg", path: "D:\\fixture\\file-preview\\logo.svg", kind: "download", view: "svg",
+                size: 300, state: "current", version: "v1", width: 240, height: 120, thumb: true, via: ["image"]),
+        FileRef(id: "fp-contract", name: "合同.pdf", path: "D:\\fixture\\file-preview\\contract.pdf", kind: "pdf", view: "pdf",
+                size: 36_864, state: "current", version: "v1", via: ["link"]),
+        FileRef(id: "fp-analysis", name: "分析.R", path: "D:\\fixture\\file-preview\\analysis.R", kind: "text", view: "code",
+                size: 1_200, state: "current", version: "v1", line: 2, lang: "r", via: ["link"]),
+        FileRef(id: "fp-budget", name: "预算表.xlsx", path: "D:\\fixture\\file-preview\\budget.xlsx", kind: "download", view: "table",
+                size: 2_293, state: "current", version: "v1", via: ["link"], preview: "pdf"),
+        FileRef(id: "fp-pages", name: "多页说明.pdf", path: "D:\\fixture\\file-preview\\pages.pdf", kind: "pdf", view: "pdf",
+                size: 2_687, state: "current", version: "v1", via: ["link"]),
+        FileRef(id: "fp-huge", name: "超长图.png", path: "D:\\fixture\\file-preview\\huge.png", kind: "image", view: "image",
+                size: 41_943_040, state: "current", version: "v1", width: 6000, height: 4000, thumb: true, via: ["image"]),
+        FileRef(id: "fp-gif", name: "动图.gif", path: "D:\\fixture\\file-preview\\anim.gif", kind: "download", view: "image",
+                size: 5_391, state: "current", version: "v1", width: 320, height: 200, thumb: true, via: ["image"]),
+        FileRef(id: "fp-shot-1", name: "截图一.png", path: "D:\\fixture\\file-preview\\shot-1.png", kind: "image", view: "image",
+                size: 462, state: "current", version: "v1", width: 1080, height: 720, thumb: true, via: ["presented"]),
+        FileRef(id: "fp-shot-2", name: "截图二.png", path: "D:\\fixture\\file-preview\\shot-2.png", kind: "image", view: "image",
+                size: 462, state: "updated", version: "v2", width: 1080, height: 720, thumb: true, via: ["presented"]),
+        FileRef(id: "fp-run", name: "run.R", path: "D:\\fixture\\file-preview\\run.R", kind: "text", view: "code",
+                size: 620, state: "current", version: "v1", lang: "r", texts: ["D:\\fixture\\file-preview\\run.R"], via: ["code"]),
+        FileRef(id: "fp-report", name: "报告.txt", path: "D:\\fixture\\file-preview\\report.txt", kind: "text", view: "text",
+                size: 480, state: "current", version: "v1", texts: ["D:/fixture/file-preview/report.txt"], via: ["path"]),
+        FileRef(id: "fp-longlog", name: "长日志.log", path: "D:\\fixture\\file-preview\\long.log", kind: "text", view: "text",
+                size: 300_000, state: "current", version: "v1", via: ["link"]),
+        FileRef(id: "fp-csv", name: "数据.csv", path: "D:\\fixture\\file-preview\\data.csv", kind: "text", view: "table",
+                size: 4_000, state: "current", version: "v1", via: ["link"]),
+        FileRef(id: "fp-audio", name: "提示音.mp3", path: "D:\\fixture\\file-preview\\tone.mp3", kind: "download", view: "audio",
+                size: 2_420, state: "current", version: "v1", via: ["link"]),
+        FileRef(id: "fp-video", name: "演示视频.mp4", path: "D:\\fixture\\file-preview\\clip.mp4", kind: "download", view: "video",
+                size: 2_311, state: "current", version: "v1", via: ["link"]),
+        FileRef(id: "fp-zip", name: "资料.zip", path: "D:\\fixture\\file-preview\\files.zip", kind: "download", view: "archive",
+                size: 435, state: "current", version: "v1", via: ["link"]),
+        FileRef(id: "fp-markdown", name: "说明.md", path: "D:\\fixture\\file-preview\\notes.md", kind: "text", view: "markdown",
+                size: 1_500, state: "current", version: "v1", via: ["link"]),
+        FileRef(id: "fp-html", name: "页面.html", path: "D:\\fixture\\file-preview\\page.html", kind: "text", view: "html",
+                size: 1_200, state: "current", version: "v1", via: ["link"]),
+        // 11-26 P3: a Word file the phone's own converter cannot show, and the answer's PDF of the same name, so the
+        // failure page and 看 PDF 版 can be looked at without a real computer. Its bytes are not a Word file at all.
+        FileRef(id: "fp-heavy-docx", name: "季度报告.docx", path: "D:\\fixture\\file-preview\\quarter.docx", kind: "download",
+                view: "download", size: 420, state: "current", version: "v1", via: ["link"]),
+        FileRef(id: "fp-heavy-pdf", name: "季度报告.pdf", path: "D:\\fixture\\file-preview\\quarter.pdf", kind: "pdf", view: "pdf",
+                size: 1_024, state: "current", version: "v1", via: ["link"]),
+    ]
+
+    /// The answer, written the way a newer computer marks it up: pictures in place, links that match `files`, an
+    /// inline-code path, a path in the words, a page anchor, a localhost address and two reasons.
+    static let previewAnswer = #"""
+    文件都在这儿。
+
+    ![月度图表](D:/fixture/file-preview/chart.png)
+
+    ![标志](D:/fixture/file-preview/logo.svg)
+
+    ![超长图](D:/fixture/file-preview/huge.png)
+
+    ![动图](D:/fixture/file-preview/anim.gif)
+
+    [合同.pdf](D:/fixture/file-preview/contract.pdf) 和 [分析.R](D:/fixture/file-preview/analysis.R) 也放好了。
+
+    [多页说明.pdf](D:/fixture/file-preview/pages.pdf) 有三页。
+
+    [长日志](D:/fixture/file-preview/long.log)、[数据.csv](D:/fixture/file-preview/data.csv)、[提示音.mp3](D:/fixture/file-preview/tone.mp3)、[演示视频.mp4](D:/fixture/file-preview/clip.mp4)、[资料.zip](D:/fixture/file-preview/files.zip)、[说明.md](D:/fixture/file-preview/notes.md)、[页面.html](D:/fixture/file-preview/page.html)。
+
+    还有一份大文件 [季度报告.docx](D:/fixture/file-preview/quarter.docx)，同一份的 [季度报告.pdf](D:/fixture/file-preview/quarter.pdf) 也在。
+
+    生成的脚本是 `D:\fixture\file-preview\run.R`，说明写在 D:/fixture/file-preview/report.txt。
+
+    [#本轮记录](#本轮记录) 只是页内文字，[开发服务器](http://localhost:3000) 在电脑上。
+
+    没找到的是 [旧图](out/old.png)，网络上的 [共享报表](//nas/share/report.pdf) 看不了。
+    """#
+
+    /// The example conversation: an answer with files and reasons, and an older computer's answer without them.
+    static let previewMessages: [JSONValue] = [
+        message("fp-1", "user", "看一下这几个文件。"),
+        previewAnswerMessage,
+        message("fp-3", "assistant", "这是老电脑的回复，没有 files：\n\n[说明.md](D:/fixture/old/说明.md)"),
+    ]
+
+    /// The answer with its files and reasons, written as the computer sends a message.
+    private static let previewAnswerMessage: JSONValue = .object([
+        "id": .string("fp-2"),
+        "role": .string("assistant"),
+        "text": .string(previewAnswer),
+        "files": .array(previewFiles.map { $0.pageJSON }),
+        "file_notes": .array([
+            .object(["href": .string("out/old.png"), "reason": .string("not_found"),
+                     "text": .string("电脑上没找到这个文件")]),
+            .object(["href": .string("//nas/share/report.pdf"), "reason": .string("not_local"),
+                     "text": .string("文件在网络位置或别的电脑上")]),
+        ]),
+    ])
+
+    /// The example's own words: an R script, and the note the answer says it wrote.
+    static let previewSource = "# 固定示例：按天汇总\ncounts <- table(demo[[\"day\"]])\nprint(counts)\n"
+    static let previewReport = "文件预览示例\n\n这是一段固定的说明文字，用来检查文字页。\n所有名字和路径都是编造的。\n"
+
+    /// Over 200 KB of made-up log, for the code page's no-highlighting line.
+    static let previewLongLog: String = {
+        var text = "# 固定示例日志\n"
+        for line in 1...3_600 {
+            text += "2026-11-25 12:00:\(String(format: "%02d", line % 60))  [fixture] step \(line) finished in \(line % 97) ms\n"
+        }
+        return text
+    }()
+
+    /// A GBK file the demo computer already decoded: quotes, a comma and a newline inside quotes, and a doubled quote.
+    static let previewCSV = """
+    name,note,amount
+    "张三","第一行
+    第二行",12.5
+    "李四","带,逗号",3
+    "王五","引号""在里",7
+    """
+
+    /// A Markdown file whose picture is beside it, and an HTML page whose stylesheet is beside it (§5.6).
+    static let previewMarkdown = """
+    # 固定说明
+
+    这是 **Markdown** 文件，图片在同目录。
+
+    ![同目录图片](pic.png)
+
+    段落后面还有字。
+    """
+
+    static let previewHTML = """
+    <link rel="stylesheet" href="style.css">
+    <h1>固定页面</h1>
+    <p>样式表在同一个文件夹里，通过附属资源接口取。</p>
+    """
+
+    static let previewCSS = "h1 { color: #2563eb; } p { font-size: 17px; }"
+
+    /// The zip's listing: a folder first, then files by path.
+    static let previewZip: JSONValue = [
+        "entries": .array([
+            ["name": "docs/", "size": 0, "packed": 0, "modified": 1_764_020_000_000, "dir": true],
+            ["name": "docs/readme.txt", "size": 16, "packed": 16, "modified": 1_764_020_060_000, "dir": false],
+            ["name": "chart.png", "size": 8, "packed": 8, "modified": 1_764_020_120_000, "dir": false],
+            ["name": "run.R", "size": 9, "packed": 9, "modified": 1_764_020_180_000, "dir": false],
+        ]),
+        "total": 4,
+        "truncated": false,
+    ]
+
+
+    static func previewFile(_ id: String) -> FileRef? { previewFiles.first { $0.id == id } }
+
     static func message(_ id: String, _ role: String, _ text: String, _ extra: [String: JSONValue] = [:]) -> JSONValue {
         var fields: [String: JSONValue] = ["id": .string(id), "role": .string(role), "text": .string(text)]
         fields.merge(extra) { _, new in new }
@@ -699,7 +1107,14 @@ enum DemoData {
     }
 
     /// [nextPressed]: the next-step button pressed so far; the box then keeps its recap and the words show as sent.
-    static func messages(app: String, chat: String, nextPressed: String = "") -> [JSONValue] {
+    static func messages(app: String, chat: String, nextPressed: String = "", steer: Bool = false) -> [JSONValue] {
+        // 文件预览示例 (file-preview design §6.1), listed only with -TeleplyDemoFiles: names, paths and contents all
+        // made up.
+        if chat == "file-preview" { return previewMessages }
+        // 发送恢复示例, listed only with -TeleplyDemoSend (handoff 11-26 §3.2): a message with pictures of its own.
+        if chat == SendDemo.chat, SendDemo.on { return SendDemo.messages }
+        // 插话等待示例, listed only with -TeleplyDemoSteer (design 11-27 §4.2): a turn running one command.
+        if chat == SteerDemo.chat, steer { return SteerDemo.messages }
         if app == "claude" && chat == "claude-next" {
             let plan: JSONValue = .array([("读现有测试", "completed"), ("补发布说明的测试", "completed"), ("跑一遍全部测试", "in_progress"), ("更新说明文档", "pending")]
                 .map { ["text": .string($0.0), "status": .string($0.1)] })
@@ -736,6 +1151,13 @@ enum DemoData {
                 message("d2", "assistant", "需要运行一个命令删除构建目录，等你批准。", ["phase": "commentary"]),
                 message("subagent:sa-1", "subagent", "子智能体：检查日志", ["child": "sa-1", "label": "检查日志", "status": "running"]),
             ]
+        case "testing":
+            // The fake testing helper's record, word for word as agents/testing.py has it.
+            if chat == "test-waiting" {
+                return [message("t3", "user", "选一个方案"),
+                        message("t4", "assistant", "请选择 A 或 B", ["kind": "question"])]
+            }
+            return [message("t1", "user", "跑一下测试"), message("t2", "assistant", "正在跑")]
         default:
             if chat == "plan-demo" {
                 return [
@@ -779,14 +1201,14 @@ enum DemoData {
 
     static func tree(device: String, apps: [String], more: String?, rows: [JSONValue] = firstPage, deepseekProject: String = "固定测试项目") -> JSONValue {
         func item(_ row: JSONValue) -> JSONValue {
-            ["app": row["app"], "id": row["id"], "title": row["title"], "folder": row["folder"], "updated": row["updated"], "status": row["status"]]
+            row
         }
         func project(_ key: String, _ name: String, _ items: [JSONValue], projectless: Bool = false) -> JSONValue {
             ["key": .string(key), "name": .string(name), "count": .number(Double(items.count)), "folder": .string(projectless ? "" : "D:/fixture"),
              "projectless": .bool(projectless), "updated": .number(Double(now)), "items": .array(items)]
         }
         func only(_ app: String) -> [JSONValue] {
-            rows.filter { $0["app"].string() == app && !$0["group"].bool() }.map(item)
+            rows.filter { $0["app"].string() == app && !$0["group"].bool() && $0["kind"].string() != "fork" }.map(item)
         }
         var codex = only("codex")
         if (more ?? "").contains("p-test") { codex.append(item(older)) }
@@ -795,14 +1217,56 @@ enum DemoData {
              "projects": [project("p-test", "测试项目", codex), project("p-none", "其他对话", [], projectless: true)]],
             ["app": "claude", "name": "Claude", "count": .number(Double(only("claude").count)), "projects": [project("p-claude", "测试项目", only("claude"))]],
             ["app": "deepseek", "name": "DeepSeek", "count": .number(Double(only("deepseek").count)), "projects": [project("p-deepseek", deepseekProject, only("deepseek"))]],
+            ["app": "testing", "name": "测试助手", "count": .number(Double(only("testing").count)), "projects": [project("p-testing", "测试项目", only("testing"))]],
         ]
         // Only the apps this computer has, even with none of their conversations (remote.py filters the same way).
         return ["now": .number(Double(now)), "apps": .array(groups.filter { apps.contains($0["app"].string()) })]
     }
 
+    /// GET /api/agents as the demo computer answers (docs §三): only the assistants this computer has. The three old
+    /// ones' words and colours are ignored by the app, which keeps its own; the fake testing helper shows that a new
+    /// assistant needs no build of the app (handoff 3.2, 3.7).
+    static func agents(_ apps: [String]) -> JSONValue {
+        ["schema": 1, "protocol": 2, "agents": .array(agentManifests.filter { apps.contains($0["id"].string()) })]
+    }
+
+    /// One manifest per assistant, word for word as docs §三 describes them. `testing` matches agents/testing.py.
+    static let agentManifests: [JSONValue] = [
+        parse(##"{"id":"antigravity","name":{"zh":"Antigravity","en":"Antigravity"},"order":40,"color":"#4285F4","color_dark":"#8AB4F8","icon":{"kind":"builtin","key":"generic"},"legacy":false,"min_protocol":2,"schema":1,"capabilities":{"list":true,"read":true,"search":true,"open":false,"stop":true,"queue":false,"steer":false,"approve":true,"answer":false,"new":true,"new_projectless":false,"new_permission":false,"archive":false,"restore":false,"delete":false,"usage":false,"waiting":true,"attachments":true,"slash_commands":false,"settings":[],"send_modes":["send"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":140,"refresh_ms":2500,"max_images":5,"max_image_bytes":20971520,"max_text":20000},"ui":{"card_layout":"generic.v1","waiting_text":"等待你处理"}}"##),
+        parse(##"{"schema":1,"id":"codex","name":{"zh":"Codex","en":"Codex"},"order":10,"color":"#1E222A","color_dark":"#EEEEEE","icon":{"kind":"builtin","key":"codex"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":false,"archive":true,"restore":true,"delete":true,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":2500,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"codex.v1","waiting_text":"等你处理"}}"##),
+        parse(##"{"schema":1,"id":"claude","name":{"zh":"Claude","en":"Claude"},"order":20,"color":"#D97757","color_dark":"#D97757","icon":{"kind":"builtin","key":"claude"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":false,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":false,"archive":true,"restore":true,"delete":false,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort","permission","mode"],"send_modes":["send","steer"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":20,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":70,"refresh_ms":5000,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"claude.v1","waiting_text":"等待你处理"}}"##),
+        parse(##"{"schema":1,"id":"deepseek","name":{"zh":"DeepSeek","en":"DeepSeek"},"order":30,"color":"#4D6BFE","color_dark":"#4D6BFE","icon":{"kind":"builtin","key":"deepseek"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":false,"new_permission":true,"archive":true,"restore":true,"delete":false,"usage":false,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","permission"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":2500,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"deepseek.v1","waiting_text":"等待你处理"}}"##),
+        parse(##"{"schema":1,"id":"testing","name":{"zh":"测试助手","en":"Test Helper"},"order":99,"color":"#7C3AED","color_dark":"#A78BFA","icon":{"kind":"builtin","key":"generic"},"legacy":false,"min_protocol":2,"capabilities":{"fork":true,"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":true,"archive":true,"restore":true,"delete":true,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":2,"send_timeout_s":5,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":1000,"max_images":5,"max_image_bytes":20971520,"max_text":20000},"ui":{"card_layout":"generic.v1","waiting_text":"等待你处理"}}"##),
+    ]
+
     static func parse(_ text: String) -> JSONValue {
         (try? JSONValue.parse(Data(text.utf8))) ?? [:]
     }
+
+    /// The fake testing helper's one generic card, word for word as agents/testing.py builds it (docs §五): an
+    /// approval to run `npm test`, three choices, no time limit (`expires_at` 0 waits as long as the computer does).
+    static let testingApprovalID = "approval-7"
+    static let testingApprovalOptions = ["允许一次", "本对话里这条都允许", "拒绝"]
+    static let testingApprovalCard: JSONValue = .object([
+        "id": .string(testingApprovalID), "status": "pending", "kind": "approval", "turn_id": "turn-3",
+        "title": "测试助手想运行命令", "detail": .string("npm test\n在 D:\\fixture\\测试项目"),
+        "questions": .array([.object([
+            "id": .string("decision"), "header": "",
+            "question": "允许运行这条命令吗？",
+            "options": .array(testingApprovalOptions.map { .object(["label": .string($0), "description": ""]) }),
+            "isOther": false, "isSecret": false, "isMultiple": false,
+        ])]),
+        "answer_revision": "", "expires_at": 0,
+    ])
+
+    /// The testing helper's capabilities as its state reports them (`capabilities_now`), all of its manifest's on.
+    static let testingCapsNow: JSONValue = [
+        "list": true, "read": true, "search": true, "open": true, "stop": true, "queue": true, "steer": true,
+        "approve": true, "answer": true, "new": true, "new_projectless": true, "new_permission": true,
+        "archive": true, "restore": true, "delete": true, "usage": true, "waiting": true, "attachments": true,
+        "slash_commands": true, "settings": ["model", "effort"], "send_modes": ["send", "steer", "queue"],
+        "statuses": ["running", "waiting", "idle", "unknown"],
+    ]
 
     static let codexState = parse(#"{"available":true,"settings":{"model":"fixture-model","effort":"medium","mode":"default","service_tier":null},"catalog":{"models":[{"id":"fixture-model","name":"测试模型","efforts":["low","medium"],"default_effort":"medium"}]},"questions":[{"id":"fixture-question","answer_revision":"v1","status":"pending","kind":"native","turn_id":"fixture-question-turn","questions":[{"id":"q1","header":"方案","question":"选择固定测试方案","options":[{"label":"方案A","description":"固定选项"},{"label":"方案B","description":"另一选项"}]}]}]}"#)
 
@@ -841,6 +1305,10 @@ enum DemoData {
         RvY3VtZW50LnhtbFBLBQYAAAAAAwADALkAAACDAwAAAAA=
         """, options: .ignoreUnknownCharacters) ?? Data()
 
+    /// 季度报告.docx of 文件预览示例: named .docx, but not a Word file at all, so the system's converter makes its
+    /// own error page of it and the failure page (design 4.1) can be looked at. Made-up words only.
+    static let heavyDocx = "这不是 Word 文件，只是用来检查失败页的固定内容。\n"
+
     /// A file picked from the demo computer (从电脑选择文件): its ticket and its text.
     static let computerFile = "固定测试内容"
 
@@ -848,6 +1316,12 @@ enum DemoData {
         switch id {
         case "fixture-md": return markdownFile
         case "fixture-html": return htmlFile
+        case "fp-run", "fp-analysis": return previewSource
+        case "fp-report": return previewReport
+        case "fp-longlog": return previewLongLog
+        case "fp-csv": return previewCSV
+        case "fp-markdown": return previewMarkdown
+        case "fp-html": return previewHTML
         default: return "固定测试内容"
         }
     }
@@ -866,6 +1340,28 @@ enum DemoData {
     static let markdownFile = "# 说明\n\n这是一个 **Markdown** 文件，默认用阅读视图显示。\n\n- 第一条\n- 第二条\n\n> 也可以切到「查看源码」看原文。"
 
     static let png = "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAoCAIAAACO8WhuAAABlUlEQVR42u3QhzICAAAGYM9CyB4hMyF7JDOrsreydyIzhczISNll772P4zjHcRzHOY7jOOcNPIe7/3uETys+6Tcu+Sc25ZuT+sVJ+2Snf7Ay3lmZbzFZr9Hcl2jec1T2U2TOY2TuQ0TePTP/jllwG154E1Z0HVZ8FVpyGVJ6EVx2Hlx+FsQ/ZVScMATHgZVH9KpDuvAgoHrPv2bXv3bbr27Tt37Dt2HNR7Tq3bjsLV7ykix4Ns17NM96tMy4S6dorRpam9qtfdy1Y8y1c8Sla5gqU1G7lc49Coq8n9Lb59Qnd+zvcRyQOSi67Ac77JTtdqpW2yEpebiZPCKxGRVbj4msxxusJupI6lqSptpyUmgxVWkxLTCf4ZvNlpnNlZrOF5ssFBkvFhgv5Rst5xqu5Biu8gzWuMT1TOJGuv5mmt5Wit52su5OImE3gbAXp7Mfq33A1j5kaSEIQQhCEIIQhCAEIQhBCEIQghCEIAQhCEEIQhCCEIQgBCEIQQhCEIIQhCAEIQhBCEIQghCEIAQhCEEI+m9BfzQ+a2t+SvdoAAAAAElFTkSuQmCC"
+
+    /// One page, for 文件预览示例's linked PDF.
+    static let pdf = """
+        JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5
+        cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAg
+        UiAvTWVkaWFCb3ggWzAgMCA2MDAgNDIwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA1IDAgUiA+PiA+PiAvQ29udGVudHMgNCAwIFIg
+        Pj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA0NzEgPj4Kc3RyZWFtCjAuOTMgMC45NSAxIHJnIDI0IDI0IDU1MiAzNzIgcmUgZgowLjE1
+        IDAuMzkgMC45MiByZyAyNCAzNDAgNTUyIDU2IHJlIGYKQlQgL0YxIDIyIFRmIDEgMSAxIHJnIDQ0IDM2MCBUZCAoUXVhcnRlcmx5IHJlcG9y
+        dCAtIGRlbW8pIFRqIEVUCkJUIC9GMSAxNSBUZiAwLjEgMC4xIDAuMTIgcmcgNDQgMzAwIFRkIChDb252ZXJ0ZWQgZnJvbSBQb3dlclBvaW50
+        IG9uIHRoZSBjb21wdXRlci4pIFRqIEVUCkJUIC9GMSAxNSBUZiAwLjEgMC4xIDAuMTIgcmcgNDQgMjcwIFRkICgxLiBXb3JkIGFuZCBFeGNl
+        bCBmaWxlcyBzaG93IG9uIHRoZSBwaG9uZS4pIFRqIEVUCkJUIC9GMSAxNSBUZiAwLjEgMC4xIDAuMTIgcmcgNDQgMjQ1IFRkICgyLiBQb3dl
+        cnBvaW50IHNob3dzIGFzIHRoZSBjb21wdXRlcidzIFBERi4pIFRqIEVUCkJUIC9GMSAxMSBUZiAwLjQ1IDAuNDcgMC41MiByZyA0NCA2MCBU
+        ZCAoVGVsZXBseSBsb2NhbCBkZW1vKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCjUgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUg
+        L1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUg
+        MDAwMDAgbiAKMDAwMDAwMDA2NCAwMDAwMCBuIAowMDAwMDAwMTIxIDAwMDAwIG4gCjAwMDAwMDAyNDcgMDAwMDAgbiAKMDAwMDAwMDc2
+        OSAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDYgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjgzOQolJUVPRgo=
+        """
+
+    /// The spreadsheet 文件预览示例 links, the same fixed workbook the demo has always had.
+    static let xlsx = """
+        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
+        """
 
     static let heard = "好的帮我把发布说明里的升级步骤补上"
     static let tidied = "好的，帮我把发布说明里的升级步骤补上。"

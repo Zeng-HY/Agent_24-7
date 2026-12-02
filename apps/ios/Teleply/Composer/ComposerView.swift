@@ -9,6 +9,8 @@ struct InputArea: View {
     let model: AppModel
     /// The question bar's tap: to the first card in the timeline.
     var onAsk: () -> Void = {}
+    /// 待确认's 移除 asks first: it takes the copy off the phone only (handoff 11-26 §3.1 point 4).
+    @State private var removing: Submission?
 
     var body: some View {
         let chat = model.conversation
@@ -16,23 +18,14 @@ struct InputArea: View {
         VStack(spacing: 8) {
             AskBar(model: model, onAsk: onAsk)
             QueueTray(model: model)
+            // 11-27 (design §4.2): what an interjection the computer took is waiting for, and the button that ends just
+            // the command so it goes in as soon as it stops (§4.3).
+            SteerWaitBar(model: model)
             if let last, last.action == "send", last.label == "未接收" {
                 RejectedBar(model: model, record: last)
             }
-            if let last, last.label == "送达状态待确认" {
-                HStack(spacing: 4) {
-                    Text("上一条送达状态待确认")
-                        .noteFont()
-                        .foregroundStyle(Palette.noteInk)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
-                    Button("核对待发送消息") { chat.check(last) }
-                        .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                        .disabled(chat.submitting)
-                }
-                .padding(.leading, 14)
-                .padding(.trailing, 4)
-                .background(Palette.noteFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            if let last, last.action == "send", last.label == unknownReceiptLabel || last.label == missingLabel {
+                RecoveryBar(model: model, record: last, removing: $removing)
             }
             ComposerCard(model: model)
         }
@@ -40,6 +33,112 @@ struct InputArea: View {
         .padding(.bottom, 8)
         .frame(maxWidth: 820)
         .animation(.easeOut(duration: 0.2), value: chat.submissions.first?.label)
+        .alert("只从手机上去掉这条？", isPresented: removingShown, presenting: removing) { record in
+            Button("取消", role: .cancel) {}
+            Button("移除", role: .destructive) { chat.dismiss(record) }
+        } message: { _ in
+            Text("只从手机上去掉这条。如果电脑其实收到了，它仍会出现在对话里。")
+        }
+    }
+
+    private var removingShown: Binding<Bool> {
+        Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
+    }
+}
+
+/// A send still to be settled (handoff 11-26 §3.1): 送达状态待确认 when the computer said nothing either way, and
+/// 电脑没收到 when its delivery records have no such request id. 待确认 can be read again; once the computer says it
+/// cannot tell, or says nothing of the send, its words can go back in the box (as a new request) or the copy can be
+/// removed. 电脑没收到 can also go again under its own request id, which the computer de-duplicates. Nothing here is
+/// sent by itself.
+private struct RecoveryBar: View {
+    let model: AppModel
+    let record: Submission
+    @Binding var removing: Submission?
+
+    var body: some View {
+        let chat = model.conversation
+        let missing = record.label == missingLabel
+        let unsure = !missing && chat.mayBeMissing(record)
+        VStack(alignment: .leading, spacing: 2) {
+            if missing {
+                Text("电脑没收到这条消息，可以重发。")
+                    .noteFont()
+                    .foregroundStyle(Palette.warning)
+                    .lineLimit(3)
+            } else {
+                Text("上一条送达状态待确认")
+                    .noteFont()
+                    .foregroundStyle(Palette.noteInk)
+            }
+            if unsure {
+                Text("电脑查不到这条的记录，可能没收到。")
+                    .noteFont()
+                    .foregroundStyle(Palette.muted)
+            }
+            if chat.checking.contains(record.request) {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在核对…")
+                        .noteFont()
+                        .foregroundStyle(Palette.muted)
+                }
+                .padding(.vertical, 2)
+                .accessibilityElement(children: .combine)
+            } else if let note = chat.checkNotes[record.request] {
+                Text(checkResultSentence(note))
+                    .noteFont()
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(3)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 2) { actions(chat: chat, missing: missing, unsure: unsure) }
+                VStack(alignment: .leading, spacing: 0) { actions(chat: chat, missing: missing, unsure: unsure) }
+            }
+            // 11-26: the button stays visible when the box already has words; this says why it cannot be used.
+            if !chat.draft.isEmpty, missing || unsure {
+                Text("输入框里有字，先清空才能恢复")
+                    .noteFont()
+                    .foregroundStyle(Palette.muted)
+                    .padding(.leading, 2)
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.noteFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func actions(chat: ChatModel, missing: Bool, unsure: Bool) -> some View {
+        if missing {
+            // The same request id and the same request body go again; the computer de-duplicates by both.
+            Button("重发") { chat.resend(record) }
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                .disabled(chat.control.sendDisabled || chat.submitting || !(chat.control.available || sendsWhileAway(record.app)))
+                .accessibilityLabel(Text("用原来的请求编号重发这条消息"))
+            Button("恢复草稿") { chat.restoreAndRemove(record) }
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                .disabled(chat.submitting || !chat.draft.isEmpty)
+            Button("移除") { chat.dismiss(record) }
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                .accessibilityLabel(Text("移除这条电脑没收到的记录"))
+        } else {
+            Button("核对待发送消息") { chat.check(record) }
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                .disabled(chat.submitting)
+            if unsure {
+                Button("恢复草稿") { chat.restoreAndRemove(record) }
+                    .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                    .disabled(chat.submitting || !chat.draft.isEmpty)
+            }
+            Button("移除") { removing = record }
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                .accessibilityLabel(Text("移除这条待确认的记录"))
+        }
     }
 }
 
@@ -107,6 +206,66 @@ private struct QueueTray: View {
     }
 }
 
+/// 11-27 (design §4.2, §4.3): while an interjection the computer took (已接收, `intent: steer`) still waits for the step
+/// the source is on, a grey line over the input says what it waits for — 等 Codex 做完这一步再插进去 · 已等 N 秒 — with N the
+/// phone's own seconds from the computer's answer. When that step is a command the store may end (`command.can_kill` and
+/// `kill_command`, handoff 11-27 §6.3), the same row offers 结束这条命令，马上插话, which asks first. The line goes when the
+/// send is delivered or taken off the list, and the button goes once nothing runs.
+private struct SteerWaitBar: View {
+    let model: AppModel
+    @State private var confirming = false
+    /// A fixed origin, so the seconds tick without restarting the schedule at each redraw.
+    private static let start = Date(timeIntervalSince1970: 0)
+
+    var body: some View {
+        let chat = model.conversation
+        let app = chat.key?.app ?? model.app
+        let name = Labels.sourceName(app, catalog: model.catalog)
+        // The note of a tap stays a few seconds even when the line it belonged to is already gone (the words may go in
+        // the moment the command stops).
+        if chat.steerWait != nil || chat.killNote != nil {
+            VStack(alignment: .leading, spacing: 2) {
+                if let waiting = chat.steerWait {
+                    HStack(spacing: 4) {
+                        TimelineView(.periodic(from: Self.start, by: 1)) { _ in
+                            Text(LF("等 %@ 做完这一步再插进去 · 已等 %lld 秒", name,
+                                    max(0, chat.steerWaitSeconds(waiting))))
+                                .noteFont()
+                                .foregroundStyle(Palette.muted)
+                                .lineLimit(3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if chat.control.canKillCommand {
+                            Button("结束这条命令，马上插话") { confirming = true }
+                                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                                .disabled(chat.killing)
+                        }
+                    }
+                }
+                if let note = chat.killNote {
+                    Text(L(note))
+                        .noteFont()
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(3)
+                        .padding(.leading, 2)
+                }
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .alert("结束这条命令？", isPresented: $confirming) {
+                Button("取消", role: .cancel) {}
+                Button("结束命令", role: .destructive) { chat.killCommand() }
+            } message: {
+                Text(LF("%@ 正在跑的这条命令会被结束，它的结果作废；你的话会马上交给 %@。", name, name))
+            }
+        }
+    }
+}
+
 /// A send the computer turned away (web: 没发出去 ›): why, and what can be done. Claude's box on the computer
 /// holding other text offers to send again replacing exactly that text; 恢复草稿 puts the message back in the box;
 /// 移除 takes the record away. Nothing is sent again by itself.
@@ -120,7 +279,7 @@ private struct RejectedBar: View {
         let box = notes[SendNote.desktopDraft].string()
         let reason = notes[SendNote.sendError].string()
         VStack(alignment: .leading, spacing: 2) {
-            Text("上一条没发出去" + (reason.isEmpty ? "" : "：" + reason))
+            Text(reason.isEmpty ? L("上一条没发出去") : LF("上一条没发出去：%@", reason))
                 .noteFont()
                 .foregroundStyle(Palette.stopInk)
                 .lineLimit(3)
@@ -177,11 +336,15 @@ struct ComposerCard: View {
     var body: some View {
         let chat = model.conversation
         let saved = model.workspace.saved
-        let queue = chat.control.running && chat.control.queueAvailable
+        let app = chat.key?.app ?? model.app
+        // 11-27 (design §4.1): while the source runs, a tap sends an interjection (插话) when the assistant takes one; a
+        // hold on the key may queue instead when it takes both. Off a running turn both are false and the key is as it
+        // always was. The three keep exactly the buttons they had; only a new assistant goes by what it can do now.
+        let key = chat.sendKey
         let words = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let extras = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
         // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
-        let reachable = chat.control.available || sendsWhileAway(chat.key?.app ?? model.app)
+        let reachable = model.offersSend(app) && (chat.control.available || sendsWhileAway(app))
         let canSend = chat.ready && reachable && !chat.submitting && (!words.isEmpty || extras) && words.count <= 20_000
         // A new conversation's page: words only, sent once the conversation exists; no files or chips yet.
         let newPage = isNewPage(chat.key?.chat)
@@ -223,8 +386,10 @@ struct ComposerCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 MicButton(model: model, voice: voice, cursor: cursor)
+                    .guideTip(.microphone)
                 if !voice.active {
-                    sendButton(queue: queue && !newPage, enabled: canSend && !newPage)
+                    sendButton(tapQueues: key.tapQueues && !newPage, steers: key.steers && !newPage,
+                               queues: key.queues && !newPage, enabled: canSend && !newPage)
                 }
             }
         }
@@ -256,6 +421,7 @@ struct ComposerCard: View {
     /// (Android); at the largest text sizes they take their own line above ＋. Send keeps its size.
     private var controls: some View {
         let app = model.conversation.key?.app ?? model.app
+        let showsAttach = model.offersAttachments(app)
         let row = ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) { chips }
         }
@@ -264,11 +430,11 @@ struct ComposerCard: View {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
                     row
-                    AttachButton(model: model, app: app, enabled: model.workspace.ready)
+                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready).guideTip(.picture) }
                 }
             } else {
                 HStack(spacing: 4) {
-                    AttachButton(model: model, app: app, enabled: model.workspace.ready)
+                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready).guideTip(.picture) }
                     row
                 }
             }
@@ -282,7 +448,10 @@ struct ComposerCard: View {
         guard focused, chat.ready, !newPage, !voice.active, text != picked else { return nil }
         let spot = cursor()
         guard spot.0 == spot.1, let found = composerTrigger(text, cursor: spot.1) else { return nil }
-        if found.kind == .skill, (chat.key?.app ?? model.app) == "deepseek" { return nil }
+        let app = chat.key?.app ?? model.app
+        // What the three always offered: `/` to all, `$` to all but DeepSeek. A new assistant asks its manifest.
+        if found.kind == .command, !model.allowsCommands(app) { return nil }
+        if found.kind == .skill, !model.allowsSkills(app) { return nil }
         return found
     }
 
@@ -310,9 +479,10 @@ struct ComposerCard: View {
         let raw = model.conversation.control.raw
         let labels = chipLabels(app: app, raw: raw, saved: model.workspace.saved)
         let narrow = width + 24 < 370
-        let modeName = app == "deepseek" ? "权限" : "模式"
+        let modeName = app == "deepseek" ? L("权限") : L("模式")
+        let generic = model.isGeneric(app)
         return Group {
-            if chipAway(app: app, raw: raw) {
+            if chipAway(app: app, raw: raw) && model.offersOpenOnComputer(app) {
                 // Not open on the computer: the chip opens it there; its menus would act on another conversation
                 // (web codex-ui.js, claude-ui.js "away").
                 Button { model.workspace.openOnComputer() } label: {
@@ -321,7 +491,7 @@ struct ComposerCard: View {
                 .buttonStyle(.plain)
                 .disabled(model.workspace.busy)
                 .accessibilityLabel(Text("电脑上打开这个对话"))
-            } else {
+            } else if !generic {
                 modelChip(labels: labels, narrow: narrow)
                 modeChip(labels: labels, narrow: narrow, modeName: modeName)
             }
@@ -354,12 +524,16 @@ struct ComposerCard: View {
         // The system turns a menu that opens upward around; the models stay first (spec 4.3).
         .menuOrder(.fixed)
         .accessibilityLabel(Text("\(modeName)：\(labels.mode)"))
-        .accessibilityValue(Text(labels.plan ? "计划模式" : ""))
+        .accessibilityValue(Text(L(labels.plan ? "计划模式" : "")))
     }
 
-    private func sendButton(queue: Bool, enabled: Bool) -> some View {
-        Button {
-            if enabled { model.conversation.send(queue: queue) }
+    /// 11-27 (design §4.1, S1): a tap sends an interjection while the source runs, unless the assistant only queues; a
+    /// hold on the key offers 排队到这一轮结束后再发 only when it takes both (SendKeyModes). Off a running turn the label
+    /// and the menu are exactly what they always were.
+    @ViewBuilder
+    private func sendButton(tapQueues: Bool, steers: Bool, queues: Bool, enabled: Bool) -> some View {
+        let button = Button {
+            if enabled { model.conversation.send(queue: tapQueues) }
         } label: {
             Image(systemName: "arrow.up")
                 .font(.system(size: 17, weight: .semibold))
@@ -373,12 +547,20 @@ struct ComposerCard: View {
         .buttonStyle(PressScaleStyle(scale: 0.88))
         .disabled(!enabled)
         .keyboardShortcut(.return, modifiers: .command)
-        .accessibilityLabel(Text(queue ? "发送并排队" : "发送"))
-        .accessibilityValue(Text(model.conversation.submitting ? "提交中" : ""))
+        .accessibilityLabel(Text(L(steers ? "发送（插话）" : tapQueues ? "发送并排队" : "发送")))
+        .accessibilityHint(Text(L(steers && queues ? "按住可排队" : "")))
+        .accessibilityValue(Text(L(model.conversation.submitting ? "提交中" : "")))
+        if steers && queues {
+            button.contextMenu {
+                Button("排队到这一轮结束后再发") { model.conversation.send(queue: true) }
+            }
+        } else {
+            button
+        }
     }
 
     private var confirmTitle: String {
-        "确认改成「\(confirming?["name"].string() ?? "")」？"
+        LF("确认改成「%@」？", confirming?["name"].string() ?? "")
     }
 
     private var confirmShown: Binding<Bool> {
@@ -485,28 +667,7 @@ private struct StatusLine: View {
 
     var body: some View {
         if let voice, let pill = voice.pill {
-            // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
-            HStack(spacing: 4) {
-                Text(pill.text)
-                    .noteFont()
-                    .foregroundStyle(pill.error ? Palette.danger : Palette.muted)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
-                if let action = pill.action {
-                    Button(action) { voice.runPill() }
-                        .buttonStyle(PillStyle(kind: .text, minHeight: 32))
-                }
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 2)
-            .padding(.top, 2)
-            .task(id: pill.serial) {
-                AccessibilityNotification.Announcement(pill.text).post()
-                guard pill.hideAfter > .zero else { return }
-                try? await Task.sleep(for: pill.hideAfter)
-                if !Task.isCancelled, voice.pill?.serial == pill.serial { voice.pill = nil }
-            }
+            VoicePillLine(voice: voice, pill: pill)
         } else {
             lines
         }
@@ -516,22 +677,24 @@ private struct StatusLine: View {
     private var lines: some View {
         let chat = model.conversation
         let workspace = model.workspace
+        let app = chat.key?.app ?? model.app
         let receipt = chat.submissions.first { $0.label != removedLabel }?.label
         let unknown = workspace.saved["pending_action"]["status"].string() == "unknown"
         // The computer's words on why the next message cannot go, in place of an old receipt (user 10-27); 11-17:
-        // they also win over a kept result of 电脑上打开.
-        let away = awayReason(app: chat.key?.app ?? model.app, raw: chat.control.raw)
-        let text = statusLineText(chatError: chat.error, workspaceError: workspace.error, note: "",
-                                  result: workspace.result, unknown: unknown, away: away, receipt: receipt)
+        // they also win over a kept result of 电脑上打开. A new assistant's state says the same in capability_notes.
+        let away = awayReason(app: app, raw: chat.control.raw)
+        let blocked = model.sendBlockedNote(app)
+        let text = blocked ?? statusLineText(chatError: chat.error, workspaceError: workspace.error, note: "",
+                                             result: workspace.result, unknown: unknown, away: away, receipt: receipt)
         let isError = chat.error != nil || workspace.error != nil
-        let opens = away != nil && text == away
+        let opens = blocked == nil && away != nil && text == away
         if let text {
             HStack(spacing: 4) {
-                Text(text)
+                Text(L(text))
                     .noteFont()
                     .foregroundStyle(isError ? Palette.danger : Palette.muted)
                     // The computer's reason whole: it says what to do.
-                    .lineLimit(opens ? 3 : 2)
+                    .lineLimit(opens || blocked != nil ? 3 : 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 4)
                 if unknown {

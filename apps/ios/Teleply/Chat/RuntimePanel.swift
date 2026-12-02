@@ -41,10 +41,10 @@ struct ContextRing: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: "上下文已用约 \(percent)%，查看会话状态"))
+        .accessibilityLabel(Text("上下文已用约 \(percent)%，查看会话状态"))
         .accessibilityShowsLargeContentViewer {
             Label {
-                Text(verbatim: "上下文 \(percent)%")
+                Text("上下文 \(percent)%")
             } icon: {
                 Image(systemName: "gauge.with.dots.needle.33percent")
             }
@@ -81,8 +81,8 @@ struct RuntimePanel: View {
         let used = runtime["used_tokens"].int64()
         let window = runtime["context_window"].int64()
         // Without the window only the last request's size is known (web: 最近输入 N tokens).
-        let counts = used > 0 && window > 0 ? "已用\(Labels.wan(used)) · 窗口\(Labels.wan(window))"
-            : used > 0 && state == "partial" ? "最近输入 \(Labels.wan(used)) tokens · 窗口大小未知" : nil
+        let counts = used > 0 && window > 0 ? LF("已用%@ · 窗口%@", Labels.wan(used), Labels.wan(window))
+            : used > 0 && state == "partial" ? LF("最近输入 %@ tokens · 窗口大小未知", Labels.wan(used)) : nil
         let effort = effortShown
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
@@ -96,7 +96,7 @@ struct RuntimePanel: View {
                             .foregroundStyle(ink)
                             .padding(.leading, 1)
                     } else {
-                        Text(contextText(state))
+                        Text(L(contextText(state)))
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(Palette.muted)
                     }
@@ -119,7 +119,7 @@ struct RuntimePanel: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text((percent.map { "上下文已用约 \($0)%" } ?? "上下文" + contextText(state)) + (counts.map { "，" + $0.replacingOccurrences(of: " · ", with: "，") } ?? "")))
+            .accessibilityLabel(Text(contextAccessibility(percent: percent, state: state, counts: counts)))
             HStack(spacing: 8) {
                 tile("模型", modelLabel(runtime["model"].string()), nil)
                 tile("推理强度", effort.isEmpty ? "暂无" : Labels.effort(effort), Labels.effort(effort) != effort ? effort : nil)
@@ -135,9 +135,18 @@ struct RuntimePanel: View {
         .padding(.bottom, 12)
     }
 
+    /// What the ring and the counts say, read as one sentence: "About 42% of context used, Used 16.9K, Window 200K".
+    private func contextAccessibility(percent: Int?, state: String, counts: String?) -> String {
+        var words = percent.map { LF("上下文已用约 %lld%%", $0) } ?? L("上下文") + L(contextText(state))
+        if let counts {
+            words += LF("，%@", counts.replacingOccurrences(of: " · ", with: "，"))
+        }
+        return words
+    }
+
     private func tile(_ label: String, _ value: String, _ original: String?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label)
+            Text(L(label))
                 .captionFont()
                 .foregroundStyle(Palette.muted)
             HStack(alignment: .lastTextBaseline, spacing: 4) {
@@ -183,7 +192,7 @@ struct RuntimePanel: View {
         if app == "claude", !control["model_label"].string().isEmpty { return control["model_label"].string() }
         let named = control["catalog"]["models"].array.first { $0["id"].string() == id }?["name"].string() ?? ""
         if !named.isEmpty { return named }
-        return id.isEmpty ? "暂无" : id
+        return id.isEmpty ? L("暂无") : id
     }
 
     private func footer(percent: Int?) -> String {

@@ -1,16 +1,17 @@
 import SwiftUI
 import TeleplyIsland
+import TeleplyDemo
 
 /// The website's pictures (-TeleplyDemoSite) name DeepSeek alone, in the phone's language; otherwise the usual samples.
 private enum PreviewSample {
     static var site: Bool { LaunchOptions.siteShots }
-    static var first: String { site ? "deepseek" : "claude" }
+    static var first: String { LaunchOptions.globalShots ? "codex" : site ? "deepseek" : "claude" }
     static var second: String { site ? "deepseek" : "codex" }
     static var fallback: String { (site ? "DeepSeek · " : "Claude · ") + computer }
     static var computer: String { word("我的电脑", "My PC") }
 
     static func word(_ chinese: String, _ other: String) -> String {
-        site && LaunchOptions.english ? other : chinese
+        (site || LaunchOptions.globalShots) && LaunchOptions.english ? other : chinese
     }
 }
 
@@ -36,7 +37,13 @@ struct IslandPreviewPage: View {
     }
 
     private var samples: [Sample] {
-        [
+        if LaunchOptions.globalShots {
+            let sample = DemoStore(english: LaunchOptions.english)
+            let peer = IslandPeer(app: "codex", chat: "retry", title: sample.approvalTitle, state: "waiting", since: now - 30, turn: now - 180)
+            return [Sample(id: "waiting", status: .waiting, state: IslandState(status: .waiting, since: now - 30, turn: now - 180,
+                        askType: "permission", choices: 2, askText: sample.approvalNotice, peers: [peer]))]
+        }
+        return [
             Sample(id: "working", status: .working, state: IslandState(status: .working, since: now - 271, turn: now - 271,
                                                                       step: "run")),
             Sample(id: "waiting", status: .waiting, state: IslandState(status: .waiting, since: now - 30, turn: now - 180,
@@ -199,13 +206,13 @@ private struct ExpandedPreview: View {
                 ForEach(Array((state.peers ?? []).prefix(3)), id: \.chat) { peer in
                     HStack(spacing: 8) {
                         SourceMark(app: peer.app, size: 13)
-                        Text(peer.title.isEmpty ? IslandWords.appName(peer.app) : peer.title)
+                        Text(peer.title.isEmpty ? IslandWords.appName(peer.app, name: peer.sourceName) : peer.title)
                             .font(.system(size: 12)).lineLimit(1)
                         Spacer(minLength: 8)
                         if peer.status == .working, let name = IslandWords.stepName(peer.step) {
                             Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.8))
                         }
-                        Text(peer.status == .waiting ? "等你" : "4:31")
+                        Text(L(peer.status == .waiting ? "等你" : "4:31"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(peer.status == .waiting ? Palette.askGo : .white)
                     }
@@ -270,13 +277,13 @@ private struct LockCardPreview: View {
                 ForEach(Array((state.peers ?? []).prefix(3)), id: \.chat) { peer in
                     HStack(spacing: 7) {
                         SourceMark(app: peer.app, size: 15)
-                        Text(peer.title.isEmpty ? IslandWords.appName(peer.app) : peer.title)
+                        Text(peer.title.isEmpty ? IslandWords.appName(peer.app, name: peer.sourceName) : peer.title)
                             .font(.system(size: 13)).foregroundStyle(Palette.ink).lineLimit(1)
                         Spacer(minLength: 6)
                         if peer.status == .working, let name = IslandWords.stepName(peer.step) {
                             Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.ink.opacity(0.8))
                         }
-                        Text(peer.status == .waiting ? "等你" : "4:31")
+                        Text(L(peer.status == .waiting ? "等你" : "4:31"))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(peer.status == .waiting ? Palette.askGo : Palette.ink)
                     }

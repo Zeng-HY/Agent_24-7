@@ -1,6 +1,8 @@
+import AudioToolbox
 import AVFoundation
 import Speech
 import SwiftUI
+import TeleplyDemo
 import TeleplyModel
 import TeleplyState
 
@@ -17,7 +19,7 @@ enum VoiceSettings {
 nonisolated final class VoiceCapture: @unchecked Sendable {
     private let engine = AVAudioEngine()
 
-    func start(samples: @escaping @Sendable ([Int16]) -> Void, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)? = nil) throws {
+    func start(samples: @escaping @Sendable ([Int16]) -> Void, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)? = nil) throws -> Int {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
         try session.setActive(true)
@@ -45,12 +47,130 @@ nonisolated final class VoiceCapture: @unchecked Sendable {
         }
         engine.prepare()
         try engine.start()
+        return Int(format.channelCount)
+    }
+
+    /// The encoder asks for PCM packets synchronously. All its buffers stay on this worker.
+    static func m4a(_ samples: [Int16]) throws -> Data {
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: voiceRate,
+                                       AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000]
+        guard !samples.isEmpty,
+              let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(voiceRate),
+                                      channels: 1, interleaved: false),
+              let aac = AVAudioFormat(settings: settings),
+              let encoder = AVAudioConverter(from: pcm, to: aac) else { throw URLError(.cannotCreateFile) }
+        encoder.bitRate = 32_000
+        let output = AVAudioCompressedBuffer(format: aac, packetCapacity: 16,
+                                             maximumPacketSize: max(1, encoder.maximumOutputPacketSize))
+        let memory = VoiceFileBytes()
+        var fileID: AudioFileID?
+        var description = encoder.outputFormat.streamDescription.pointee
+        if description.mFramesPerPacket == 0 { description.mFramesPerPacket = 1024 }
+        let context = Unmanaged.passUnretained(memory).toOpaque()
+        try memory.check(AudioFileInitializeWithCallbacks(context, { context, position, count, buffer, actual in
+            let store = Unmanaged<VoiceFileBytes>.fromOpaque(context).takeUnretainedValue()
+            let length = min(Int(count), max(0, store.data.count - Int(position)))
+            if length > 0 {
+                store.data.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self),
+                                     from: Int(position)..<(Int(position) + length))
+            }
+            actual.pointee = UInt32(length)
+            return noErr
+        }, { context, position, count, buffer, actual in
+            let store = Unmanaged<VoiceFileBytes>.fromOpaque(context).takeUnretainedValue()
+            let start = Int(position)
+            let end = start + Int(count)
+            if end > store.data.count { store.data.count = end }
+            let bytes = UnsafeRawBufferPointer(start: buffer, count: Int(count))
+            store.data.replaceSubrange(start..<end, with: bytes)
+            actual.pointee = count
+            return noErr
+        }, { context in
+            Int64(Unmanaged<VoiceFileBytes>.fromOpaque(context).takeUnretainedValue().data.count)
+        }, { context, size in
+            Unmanaged<VoiceFileBytes>.fromOpaque(context).takeUnretainedValue().data.count = Int(size)
+            return noErr
+        }, kAudioFileM4AType, &description, [], &fileID))
+        guard let file = fileID else { throw URLError(.cannotCreateFile) }
+        defer { if fileID != nil { AudioFileClose(file) } }
+        var offset = 0
+        var packet: Int64 = 0
+        while true {
+            var failure: NSError?
+            let status = encoder.convert(to: output, error: &failure) { requested, state in
+                let count = min(Int(requested), samples.count - offset)
+                guard count > 0 else { state.pointee = .endOfStream; return nil }
+                guard let input = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(count)),
+                      let channel = input.int16ChannelData else { state.pointee = .noDataNow; return nil }
+                input.frameLength = input.frameCapacity
+                samples.withUnsafeBufferPointer { source in
+                    channel[0].update(from: source.baseAddress!.advanced(by: offset), count: count)
+                }
+                offset += count
+                state.pointee = .haveData
+                return input
+            }
+            if let failure { throw failure }
+            var count = output.packetCount
+            if count > 0 {
+                let expected = count
+                try memory.check(AudioFileWritePackets(file, false, output.byteLength, output.packetDescriptions,
+                                                       packet, &count, output.data))
+                guard count == expected else { throw URLError(.cannotCreateFile) }
+                packet += Int64(count)
+            }
+            if status == .endOfStream { break }
+            guard status == .haveData, count > 0 else { throw URLError(.cannotCreateFile) }
+        }
+        if let cookie = encoder.magicCookie, !cookie.isEmpty {
+            try cookie.withUnsafeBytes { bytes in
+                try memory.check(AudioFileSetProperty(file, kAudioFilePropertyMagicCookieData,
+                                                      UInt32(bytes.count), bytes.baseAddress!))
+            }
+        }
+        let frames = packet * Int64(description.mFramesPerPacket)
+        let priming = Int32(encoder.primeInfo.leadingFrames)
+        var table = AudioFilePacketTableInfo(mNumberValidFrames: Int64(samples.count), mPrimingFrames: priming,
+                                             mRemainderFrames: Int32(max(0, frames - Int64(priming) - Int64(samples.count))))
+        try memory.check(AudioFileSetProperty(file, kAudioFilePropertyPacketTableInfo,
+                                              UInt32(MemoryLayout.size(ofValue: table)), &table))
+        let closed = AudioFileClose(file)
+        fileID = nil
+        try memory.check(closed)
+        return memory.data
     }
 
     func stop() {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+/// Serializes tap appends with replacement or detachment of the active Speech request.
+nonisolated private final class PhoneFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+
+    func replace(with next: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.lock()
+        defer { lock.unlock() }
+        request = next
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        request?.append(buffer)
+    }
+}
+
+/// AudioFile accesses its seekable memory synchronously, only inside one encoder task.
+nonisolated private final class VoiceFileBytes {
+    var data = Data()
+
+    func check(_ status: OSStatus) throws {
+        if status != noErr { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 }
 
@@ -65,11 +185,63 @@ struct VoicePill: Equatable {
     static func == (a: VoicePill, b: VoicePill) -> Bool { a.serial == b.serial }
 }
 
+/// A recording keeps its destination, including when the computer returns a second transcript later.
+@MainActor
+struct VoiceTextTarget {
+    let title: String
+    let folder: String
+    let currentKey: () -> ChatKey?
+    let read: () -> String
+    private let insert: (ChatKey, String, Int, Int?) -> VoicePlacement?
+    private let swap: (ChatKey, VoicePlacement, String) -> VoicePlacement?
+
+    var key: ChatKey? { currentKey() }
+    var draft: String { read() }
+
+    init(conversation model: AppModel) {
+        let chat = model.conversation
+        title = model.chat?.title ?? ""
+        folder = model.chat?.folder ?? ""
+        currentKey = { chat.key }
+        read = { chat.draft }
+        insert = { chat.insertVoice($0, $1, start: $2, end: $3) }
+        swap = { chat.swapVoice($0, $1, with: $2) }
+    }
+
+    init(text: Binding<String>, title: String, folder: String, currentKey: @escaping () -> ChatKey?) {
+        self.title = title
+        self.folder = folder
+        self.currentKey = currentKey
+        read = { text.wrappedValue }
+        insert = { _, words, start, end in
+            let placed = placeDictation(text.wrappedValue, words, start: start, end: end)
+            text.wrappedValue = placed.draft
+            return placed
+        }
+        swap = { _, placed, words in
+            guard let next = swapDictation(text.wrappedValue, placed, with: words) else { return nil }
+            text.wrappedValue = next.draft
+            return next
+        }
+    }
+
+    func insertVoice(_ expected: ChatKey, _ words: String, start: Int, end: Int? = nil) -> VoicePlacement? {
+        guard key == expected else { return nil }
+        return insert(expected, words, start, end)
+    }
+
+    func swapVoice(_ expected: ChatKey, _ placed: VoicePlacement, with words: String) -> VoicePlacement? {
+        guard key == expected else { return nil }
+        return swap(expected, placed, words)
+    }
+}
+
 /// Voice input (spec 4.3; web voice-ui.js; Android PcVoice). Through the computer: while you talk, a quarter second
 /// of audio goes to its recogniser at a time and the words show in the card as they come; ✓ (or letting go after
 /// holding) puts them where the cursor was, and with 录音后自动整理 the computer then tidies them, which 撤销 undoes.
 /// When the computer loses the recording, all of it goes to its cloud recogniser instead. A computer with voice
-/// turned off leaves the phone's own recogniser. Nothing is ever sent by itself, and no audio is kept.
+/// turned off leaves the phone's own recogniser; one that can only transcribe (no recogniser of its own) lets the
+/// phone show its own words while the whole recording goes to the computer, whose transcript then replaces them.
 @Observable
 final class VoiceInput {
     enum Mode { case idle, press, hold, recording, finishing }
@@ -81,52 +253,144 @@ final class VoiceInput {
     var cancelArmed = false
     var pill: VoicePill?
     private(set) var levels: [Float] = []
-    /// Whether the computer in use has its voice service; nil until asked.
-    private(set) var computer: Bool?
+    /// How the computer in use does voice (handoff iOS 语音 §2.1); nil until asked.
+    private(set) var route: VoiceRoute?
     var active: Bool { mode != .idle }
 
     @ObservationIgnored private var session: Session?
     @ObservationIgnored private var busy = false
     @ObservationIgnored private var pillAction: (() -> Void)?
+    /// When the computer's voice was last asked about (a recording over a minute later asks again).
+    @ObservationIgnored private var lastAsked: Date?
 
     /// One recording: where its words go, and what was said.
     private final class Session {
         let model: AppModel
+        let target: VoiceTextTarget
         let chat: ChatKey
         let app: String
         let title: String
         let folder: String
         let start: Int
         let end: Int
-        let phone: Bool
+        let route: VoiceRoute
+        /// The box as it was when the recording began, to tell whether its cursor still means the same place.
+        let draft: String
         var all: [Int16] = []
         var queue: [Int16] = []
+        var segmenter = VoiceSegmenter()
+        var cloudClosed = false
+        var waitingToApply = false
+        var progressPill: UUID?
+        var chunks: [Task<(Data, Double), Never>] = []
+        var maxGainDB = 0.0
+
+        func transcriptionWAV() -> Data {
+            let adjusted = voiceGain(all)
+            maxGainDB = max(maxGainDB, adjusted.gainDB)
+            return wavBytes(adjusted.samples)
+        }
+        var socket: URLSessionWebSocketTask?
+        let pressed = ContinuousClock.now
+        var retriedOffline = false
+        var tries = 0
+        var passMS = 0
+        var connectMS = 0
+        var connectionID = UUID()
+        var receiver: Task<Void, Never>?
+        var deadline: Task<Void, Never>?
+        var wake: AsyncStream<Void>.Continuation?
+        var parts: [Int: String] = [:]
+        var quotaReset = ""
+        var cloudError: String?
+        var finalWords: String?
+        var tidyWords: String?
+        var tidyFailed = false
+        var settled = false
+        var placed: VoicePlacement?
+        var applied = false
+        var renewed = false
+        let wantsTidy = VoiceSettings.tidy
         var sid: String?
         var local = true
         var stopping = false
+        var dropped = false
         var capturing = false
         let capture = VoiceCapture()
         var sender: Task<Void, Never>?
+        /// The computer transcribing the whole recording after the phone's own words (phoneThenComputer).
+        var transcript: Task<Void, Never>?
+        /// That request's answer: its reply, or no reply with [off] (404, its voice is off). nil: not answered.
+        var transcriptAnswer: (reply: JSONValue?, off: Bool)?
         var request: SFSpeechAudioBufferRecognitionRequest?
+        let phoneFeed = PhoneFeed()
+        var recognizer: SFSpeechRecognizer?
+        var phoneStats = PhoneRecognitionStats()
+        var pauseWatch = PauseWatch()
+        var taskHeardWords = false
+        var emptyInARow = 0
         var recognition: SFSpeechRecognitionTask?
-        var finalText: String?
+        /// What the phone's recogniser heard, every stretch of it: after a pause it starts afresh.
+        var stretches = HeardStretches()
 
-        init(model: AppModel, chat: ChatKey, start: Int, end: Int, phone: Bool) {
+        init(model: AppModel, target: VoiceTextTarget, chat: ChatKey, start: Int, end: Int, route: VoiceRoute) {
             self.model = model
+            self.target = target
             self.chat = chat
             app = chat.app
-            title = model.chat?.title ?? ""
-            folder = model.chat?.folder ?? ""
+            title = target.title
+            folder = target.folder
             self.start = start
             self.end = end
-            self.phone = phone
+            self.route = route
+            draft = target.draft
         }
     }
 
-    /// Asks once per computer whether it has its voice on.
+    /// Asks once per computer how its voice goes; until it answers, nothing is known and the microphone is off.
     func check(_ model: AppModel) async {
-        computer = nil
-        computer = await model.voiceAvailable()
+        route = nil
+        let id = model.device?.id
+        let owner = model.scope
+        lastAsked = Date()
+        async let terms: Void = refreshTerms(model)
+        let next = await model.voiceRoute()
+        // On first use give the dictionary a short read alongside route discovery. A disconnected
+        // computer must still leave the microphone available for the phone's own recognition.
+        if model.voiceDictionary == nil { await terms }
+        guard !Task.isCancelled, model.scope == owner, model.device?.id == id else { return }
+        route = next
+        if next == .cloud { Task { _ = try? await model.obtainVoicePass() } }
+        await terms
+    }
+
+    private func refreshTerms(_ model: AppModel) async {
+        guard model.device?.connectable == true else { return }
+        _ = try? await model.loadVoiceDictionary(deadline: 3)
+    }
+
+    /// Asks again without clearing what is known: the recording starting now keeps the old answer, the next one uses
+    /// this. Called when a recording starts over a minute after the last answer and when the app comes back.
+    func refresh(_ model: AppModel) {
+        lastAsked = Date()
+        Task { [weak self] in
+            let id = model.device?.id
+            let next = await model.voiceRoute(force: true)
+            guard model.device?.id == id else { return }
+            self?.route = next
+            if next == .cloud { Task { _ = try? await model.obtainVoicePass() } }
+            await self?.refreshTerms(model)
+        }
+    }
+
+    func leaveDraft() {
+        cancel()
+        pill = nil
+        pillAction = nil
+    }
+
+    func permissionError(_ text: String) {
+        show(text, error: true, hideAfter: .seconds(6))
     }
 
     func runPill() {
@@ -144,10 +408,12 @@ final class VoiceInput {
     // MARK: Recording
 
     /// Starts listening for [model]'s open conversation; [start]…[end] is the cursor or selection, in characters.
-    func begin(_ model: AppModel, start: Int, end: Int) {
-        guard !active, !busy, let chat = model.conversation.key else { return }
-        let phone = computer == false
-        let s = Session(model: model, chat: chat, start: start, end: end, phone: phone)
+    func begin(_ model: AppModel, start: Int, end: Int, target custom: VoiceTextTarget? = nil) {
+        let target = custom ?? VoiceTextTarget(conversation: model)
+        guard !active, !busy, let chat = target.key, let known = route else { return }
+        let route = model.recordingRoute(known: known)
+        pillAction = nil
+        let s = Session(model: model, target: target, chat: chat, start: start, end: end, route: route)
         session = s
         mode = .press
         heard = ""
@@ -156,28 +422,36 @@ final class VoiceInput {
         levels = []
         cancelArmed = false
         pill = nil
-        if phone {
-            startPhone(s)
-            return
-        }
-        // The computer starts listening while the phone does; without it, the cloud gets the whole recording.
-        Task { [weak self] in
-            do {
-                let started = try await model.voiceCall("voice/stream/start", query: [("tidy", VoiceSettings.tidy ? "1" : "0")])
-                let sid = started["sid"].string()
-                s.sid = sid.isEmpty ? nil : sid
-                if s.sid == nil {
+        // This recording goes with the answer known now; one over a minute old is asked again for the next.
+        if let lastAsked, Date().timeIntervalSince(lastAsked) > 60 { refresh(model) }
+        switch route {
+        case .cloud:
+            connectCloud(s)
+            startPhone(s, notice: false)
+        case .phone:
+            startPhone(s, notice: true)
+        case .phoneThenComputer:
+            startPhone(s, notice: false)
+        case .computer:
+            // The computer starts listening while the phone does; without it, the cloud gets the whole recording.
+            Task { [weak self] in
+                do {
+                    let started = try await model.voiceCall("voice/stream/start", query: [("tidy", VoiceSettings.tidy ? "1" : "0")])
+                    let sid = started["sid"].string()
+                    s.sid = sid.isEmpty ? nil : sid
+                    if s.sid == nil {
+                        s.local = false
+                    } else if self?.session === s {
+                        self?.send(s)
+                    } else {
+                        self?.cancelOnComputer(s)
+                    }
+                } catch {
                     s.local = false
-                } else if self?.session === s {
-                    self?.send(s)
-                } else {
-                    self?.cancelOnComputer(s)
                 }
-            } catch {
-                s.local = false
             }
+            startCapture(s, buffers: nil)
         }
-        startCapture(s, buffers: nil)
     }
 
     /// A short tap: it keeps listening until ✓.
@@ -186,7 +460,7 @@ final class VoiceInput {
 
     private func startCapture(_ s: Session, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
         do {
-            try s.capture.start(samples: { [weak self] samples in
+            s.phoneStats.channels = try s.capture.start(samples: { [weak self] samples in
                 Task { @MainActor in self?.feed(s, samples) }
             }, buffers: buffers)
             s.capturing = true
@@ -198,8 +472,23 @@ final class VoiceInput {
 
     private func feed(_ s: Session, _ samples: [Int16]) {
         guard session === s, !s.stopping else { return }
+        if s.request != nil {
+            for event in s.pauseWatch.feed(samples) {
+                switch event {
+                case .quiet:
+                    s.stretches.quiet()
+                    s.phoneStats.pauses += 1
+                case .speaking:
+                    s.stretches.speaking()
+                }
+            }
+        }
         s.all += samples
-        if !s.phone { s.queue += samples }
+        if s.route == .cloud, s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
+            let cuts = s.segmenter.feed(samples)
+            for cut in cuts { encode(s, cut) }
+        }
+        if s.route == .computer { s.queue += samples }
         levels.append(voiceLevel(samples))
         if levels.count > 160 { levels.removeFirst(levels.count - 160) }
         seconds = s.all.count / voiceRate
@@ -239,11 +528,28 @@ final class VoiceInput {
     func finish() {
         guard let s = session, mode != .finishing, mode != .idle else { return }
         s.stopping = true
+        if s.route == .cloud, s.sender == nil, s.cloudError == nil {
+            waitForReady(s, until: voiceReleaseDeadline(pressed: s.pressed, released: .now))
+        }
         mode = .finishing
         busy = true
         s.capture.stop()
         s.capturing = false
-        if s.phone {
+        if s.route == .cloud, s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
+            // The last stretch goes at once, so the server is already transcribing it while the iPhone says its
+            // last words. Sending the whole recording instead (nothing went, yet the iPhone heard words) is
+            // decided in settlePhone, once those words are in.
+            if let tail = s.segmenter.finish() { encode(s, tail) }
+            s.wake?.yield(())
+        }
+        if s.route == .cloud, s.cloudError == nil {
+            showCloudProgress(s)
+        }
+        if s.route != .computer {
+            if s.route == .phoneThenComputer, s.all.count >= voiceRate / 2 {
+                // The whole recording starts on its way at once, while the phone says its last words.
+                s.transcript = transcribe(s)
+            }
             finishPhone(s)
             return
         }
@@ -266,11 +572,12 @@ final class VoiceInput {
                     text = try await s.model.voiceCall("voice/stream/end", query: [("sid", sid)])["text"].string()
                 } else {
                     source = "cloud"
-                    let reply = try await s.model.voiceCall("voice", query: self.query(s), audio: wavBytes(s.all), type: "audio/wav")
+                    let reply = try await s.model.voiceCall("voice", query: self.query(s), audio: s.transcriptionWAV(), type: "audio/wav")
                     text = reply["text"].string()
                     raw = reply["raw"].string().trimmingCharacters(in: .whitespacesAndNewlines)
                     tidied = reply["tidied"].bool()
                 }
+                guard !s.dropped else { return }
                 text = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.end()
                 if text.isEmpty {
@@ -283,6 +590,7 @@ final class VoiceInput {
                 }
                 self.place(s, text, raw: raw, tidied: tidied, cloud: source == "cloud")
             } catch {
+                guard !s.dropped else { return }
                 self.end()
                 self.show("没转成文字", action: s.all.isEmpty ? nil : "换云端识别", error: true, hideAfter: .seconds(10)) { [weak self] in self?.cloudAgain(s) }
             }
@@ -290,7 +598,32 @@ final class VoiceInput {
     }
 
     /// ✕ or sliding up: the recording goes; the computer is told to drop it.
+    #if DEBUG
+    func showStoreVoice() async {
+        let sample = DemoStore(english: LaunchOptions.english)
+        mode = .hold
+        seconds = 4
+        levels = (0..<80).map { Float(1 + ($0 * 13 % 19)) / 24 }
+        heard = sample.dictated
+        for letter in sample.partial {
+            guard !Task.isCancelled, mode == .hold else { return }
+            partial.append(letter)
+            try? await Task.sleep(for: .milliseconds(45))
+        }
+    }
+    #endif
+
     func cancel() {
+        #if DEBUG
+        if LaunchOptions.storeVoice, session == nil {
+            mode = .idle
+            heard = ""
+            partial = ""
+            levels = []
+            seconds = 0
+            return
+        }
+        #endif
         guard let s = session else { return }
         drop(s)
         cancelOnComputer(s)
@@ -298,10 +631,23 @@ final class VoiceInput {
 
     private func drop(_ s: Session) {
         s.stopping = true
+        s.dropped = true
+        if s.route == .cloud {
+            let socket = s.socket
+            s.socket = nil
+            closeCloud(s)
+            Task {
+                try? await socket?.send(.string(#"{"type":"cancel"}"#))
+                socket?.cancel(with: .normalClosure, reason: nil)
+            }
+        }
         if s.capturing { s.capture.stop() }
         s.capturing = false
         s.sender?.cancel()
+        s.transcript?.cancel()
+        s.phoneFeed.replace(with: nil)
         s.recognition?.cancel()
+        if s.route != .computer { busy = false }
         end()
         session = nil
     }
@@ -323,40 +669,467 @@ final class VoiceInput {
         [("tidy", VoiceSettings.tidy ? "1" : "0"), ("app", s.app), ("title", String(s.title.prefix(120))), ("folder", String(s.folder.prefix(120)))]
     }
 
+    // MARK: Pro transcription
+
+    private func encode(_ s: Session, _ range: Range<Int>) {
+        let samples = Array(s.all[range])
+        s.chunks.append(Task.detached {
+            let adjusted = voiceGain(samples)
+            let bytes = (try? VoiceCapture.m4a(adjusted.samples)) ?? wavBytes(adjusted.samples)
+            return (bytes, adjusted.gainDB)
+        })
+        s.wake?.yield(())
+    }
+
+    private func showCloudProgress(_ s: Session) {
+        show("Pro 转写中…")
+        s.progressPill = pill?.serial
+    }
+
+    private func clearCloudProgress(_ s: Session) {
+        if let serial = s.progressPill, pill?.serial == serial { pill = nil }
+        s.progressPill = nil
+    }
+
+    private func closeCloud(_ s: Session) {
+        clearCloudProgress(s)
+        s.connectionID = UUID()
+        s.deadline?.cancel()
+        s.receiver?.cancel()
+        s.sender?.cancel()
+        s.wake?.finish()
+        s.socket?.cancel(with: .goingAway, reason: nil)
+        s.socket = nil
+        s.sender = nil
+        s.wake = nil
+    }
+
+    private func waitForReady(_ s: Session, until deadline: ContinuousClock.Instant) {
+        let id = s.connectionID
+        s.deadline = Task {
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            if s.connectionID == id && s.sender == nil { failCloud(s, "offline") }
+        }
+    }
+
+    private func elapsedMS(since start: ContinuousClock.Instant) -> Int {
+        let elapsed = start.duration(to: .now).components
+        return Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)
+    }
+
+    private func connectCloud(_ s: Session, renew: Bool = false) {
+        closeCloud(s)
+        guard s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device else { return }
+        let id = s.connectionID
+        s.parts.removeAll()
+        s.cloudError = nil
+        let started = ContinuousClock.now
+        s.tries += 1
+        if s.stopping {
+            showCloudProgress(s)
+            waitForReady(s, until: started.advanced(by: .seconds(3)))
+        }
+        s.receiver = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let passStarted = ContinuousClock.now
+                let pass = try await s.model.obtainVoicePass(force: renew)
+                guard s.connectionID == id, s.model.cloudVoiceAvailable, s.chat.scope == s.model.scope,
+                      s.chat.device == s.model.device?.id else { throw CancellationError() }
+                s.passMS = self.elapsedMS(since: passStarted)
+                var request = URLRequest(url: pass.url)
+                request.setValue("Bearer " + pass.token, forHTTPHeaderField: "Authorization")
+                let socket = URLSession.shared.webSocketTask(with: request)
+                s.socket = socket
+                socket.resume()
+                let dictionary = s.model.voiceDictionary ?? VoiceDictionary(.null)
+                let fields: [String: JSONValue] = ["type": "start", "format": "m4a", "app": .string(s.app),
+                    "title": .string(s.title), "folder": .string(s.folder),
+                    "existing": .string(String(s.draft.prefix(max(0, s.start)).suffix(400))), "tidy": .bool(s.wantsTidy)]
+                let start = try dictionary.startFrame(fields: fields)
+                try await socket.send(.string(String(decoding: start, as: UTF8.self)))
+                while s.connectionID == id {
+                    let frame = try await socket.receive()
+                    guard s.connectionID == id else { return }
+                    guard case let .string(line) = frame,
+                          let message = CloudVoiceMessage(try JSONValue.parse(Data(line.utf8))) else { continue }
+                    switch message {
+                    case .ready:
+                        guard s.sender == nil else { continue }
+                        s.connectMS = self.elapsedMS(since: started)
+                        s.deadline?.cancel()
+                        self.upload(s, socket: socket, id: id)
+                    case let .segment(seq, text): s.parts[seq] = text
+                    case let .final(text, _, _, _):
+                        guard s.stopping, s.finalWords == nil else { continue }
+                        self.clearCloudProgress(s)
+                        s.finalWords = text
+                        s.chunks.removeAll()
+                        s.all.removeAll()
+                        self.applyCloud(s)
+                        if !s.wantsTidy { self.closeCloud(s); return }
+                    case let .tidy(text, _, _):
+                        self.clearCloudProgress(s)
+                        s.tidyWords = text
+                        self.applyCloud(s)
+                        self.closeCloud(s)
+                        return
+                    case .tidyFailed:
+                        self.clearCloudProgress(s)
+                        s.tidyFailed = true
+                        self.applyCloud(s)
+                        self.closeCloud(s)
+                        return
+                    case let .error(code, _):
+                        self.failCloud(s, code)
+                        return
+                    }
+                }
+            } catch {
+                guard s.connectionID == id else { return }
+                let failure = error as? ServiceFailure
+                s.quotaReset = failure?.voiceResets ?? ""
+                let unauthorized = (s.socket?.response as? HTTPURLResponse)?.statusCode == 401
+                self.failCloud(s, unauthorized ? "pass_expired" : failure?.detail ?? "offline")
+            }
+        }
+    }
+
+    private func upload(_ s: Session, socket: URLSessionWebSocketTask, id: UUID) {
+        let (events, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        s.wake = wake
+        wake.yield(())
+        s.sender = Task {
+            var seq = 0
+            do {
+                for await _ in events {
+                    while seq < s.chunks.count {
+                        let (bytes, gainDB) = await s.chunks[seq].value
+                        guard s.connectionID == id else { return }
+                        let header: JSONValue = ["type": "segment", "seq": .number(Double(seq))]
+                        try await socket.send(.string(String(decoding: try header.encoded(), as: UTF8.self)))
+                        try await socket.send(.data(bytes))
+                        s.maxGainDB = max(s.maxGainDB, gainDB)
+                        seq += 1
+                    }
+                    if s.settled {
+                        let stats = s.phoneStats.endStats(segmenter: s.segmenter, sent: seq, connectMS: s.connectMS,
+                                                         passMS: s.passMS, tries: s.tries, gainDB: s.maxGainDB)
+                        let end: JSONValue = ["type": "end", "stats": stats]
+                        try await socket.send(.string(String(decoding: try end.encoded(), as: UTF8.self)))
+                        guard s.connectionID == id else { return }
+                        s.deadline = Task {
+                            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                            if s.connectionID == id { self.failCloud(s, "offline") }
+                        }
+                        return
+                    }
+                }
+            } catch {
+                if s.connectionID == id { failCloud(s, "offline") }
+            }
+        }
+    }
+
+    private func failCloud(_ s: Session, _ code: String) {
+        let retryOffline = code == "offline" && !s.stopping && s.sender == nil && !s.retriedOffline
+        closeCloud(s)
+        if retryOffline {
+            s.retriedOffline = true
+            let id = s.connectionID
+            s.receiver = Task {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if s.connectionID == id { connectCloud(s) }
+            }
+            return
+        }
+        if s.finalWords != nil {
+            s.tidyFailed = true
+        } else if (code == "not_pro" || code == "pass_expired") && !s.renewed {
+            s.renewed = true
+            connectCloud(s, renew: true)
+            return
+        } else {
+            s.cloudError = code
+            if code == "too_long" && !s.stopping { finish(); return }
+            if !s.settled { show(cloudNotice(s, code)) }
+        }
+        applyCloud(s)
+    }
+
+    private func cloudNotice(_ s: Session, _ code: String) -> String {
+        switch code {
+        case "quota":
+            let date = s.quotaReset.isEmpty ? (s.model.account?.voice.resets ?? "") : s.quotaReset
+            if !date.isEmpty {
+                let parser = DateFormatter()
+                parser.locale = Locale(identifier: "en_US_POSIX")
+                parser.dateFormat = "yyyy-MM-dd"
+                let day = parser.date(from: date)?.formatted(.dateTime.month().day()) ?? date
+                return LF("本月 Pro 语音时长用完了，%@ 重置", day)
+            }
+            return L("本月 Pro 语音时长用完了")
+        case "too_long": return L("单次录音最长 5 分钟")
+        case "provider", "bad_audio": return L("转写服务暂时出错")
+        default: return L("这次没连上 Pro 转写")
+        }
+    }
+
+    private func applyCloud(_ s: Session) {
+        guard !s.dropped, !s.cloudClosed, s.settled, !s.waitingToApply else { return }
+        guard s.target.key == s.chat else {
+            s.cloudClosed = true
+            closeCloud(s)
+            return
+        }
+        if active {
+            s.waitingToApply = true
+            Task {
+                while active && !s.dropped { try? await Task.sleep(for: .milliseconds(250)) }
+                s.waitingToApply = false
+                applyCloud(s)
+            }
+            return
+        }
+        if let code = s.cloudError {
+            let notice = cloudNotice(s, code)
+            switch code {
+            case "provider", "bad_audio":
+                show(notice, action: "重试", error: true) { [weak self] in
+                    self?.connectCloud(s)
+                }
+            case "too_long":
+                s.cloudClosed = true
+                let words = s.parts.sorted { $0.key < $1.key }.map { $0.value }.joined()
+                if !words.isEmpty { applyCloudWords(s, words) }
+                if pill?.action == nil { show(notice, hideAfter: .seconds(5)) }
+                s.all.removeAll()
+                s.chunks.removeAll()
+            default:
+                show(notice, hideAfter: .seconds(5))
+                s.chunks.removeAll()
+                Task {
+                    let fallback = await s.model.computerVoiceRoute()
+                    guard !s.dropped, !s.cloudClosed, s.target.key == s.chat,
+                          s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device,
+                          fallback != .phone, s.all.count >= voiceRate / 2 else {
+                        s.all.removeAll()
+                        return
+                    }
+                    s.transcript = transcribe(s)
+                    await s.transcript?.value
+                    while active && !s.dropped { try? await Task.sleep(for: .milliseconds(250)) }
+                    if !s.dropped, !s.cloudClosed, s.target.key == s.chat {
+                        s.cloudClosed = true
+                        applyTranscript(s, placed: s.placed)
+                        if s.transcriptAnswer?.reply != nil { s.all.removeAll() }
+                    }
+                }
+            }
+            return
+        }
+        guard let final = s.finalWords else { return }
+        s.cloudClosed = !s.wantsTidy || s.tidyWords != nil || s.tidyFailed
+        if !s.applied {
+            s.applied = true
+            if final.isEmpty && s.placed == nil { show("没听清", hideAfter: .seconds(4)) }
+            applyCloudWords(s, final)
+        }
+        if let tidy = s.tidyWords, !tidy.isEmpty, let placed = s.placed {
+            guard let swapped = s.target.swapVoice(s.chat, placed, with: tidy) else {
+                wordsChanged(s, text: tidy)
+                return
+            }
+            finishTranscript(s, placed: swapped, raw: final, undo: nil)
+        } else if s.tidyFailed, pill?.action == nil {
+            show("整理没成功，保留原话", error: true, hideAfter: .seconds(4))
+        }
+    }
+
+    private func applyCloudWords(_ s: Session, _ text: String) {
+        guard !text.isEmpty else { return }
+        let chat = s.target
+        if let placed = s.placed {
+            s.placed = chat.swapVoice(s.chat, placed, with: text)
+        } else if chat.draft == s.draft {
+            s.placed = chat.insertVoice(s.chat, text, start: s.start, end: s.end)
+        }
+        if s.placed == nil { wordsChanged(s, text: text) }
+    }
+
     // MARK: The words in the draft
 
-    private func place(_ s: Session, _ text: String, raw: String, tidied: Bool, cloud: Bool) {
-        let chat = s.model.conversation
+    @discardableResult
+    private func place(_ s: Session, _ text: String, raw: String, tidied: Bool, cloud: Bool) -> VoicePlacement? {
+        let chat = s.target
         if chat.key != s.chat {
             show("对话已经换了", action: "填到这里", hideAfter: .seconds(12)) {
                 if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
             }
-            return
+            return nil
         }
-        guard let placed = chat.insertVoice(s.chat, text, start: s.start, end: s.end) else { return }
+        guard let placed = chat.insertVoice(s.chat, text, start: s.start, end: s.end) else { return nil }
         if cloud {
             if tidied && !raw.isEmpty && raw != text {
                 tidiedPill(s, VoicePlacement(at: placed.at, text: placed.text, raw: raw, draft: placed.draft))
             } else {
                 pill = nil
             }
+            return placed
+        }
+        if VoiceSettings.tidy && s.route == .computer { tidyIn(s, placed) }
+        return placed
+    }
+
+    /// Where the words go when the phone heard none: the cursor's place when the box is still as it was, else the end.
+    private func placeTranscript(_ s: Session, text: String, raw: String) {
+        let chat = s.target
+        let same = chat.draft == s.draft
+        let start = same ? s.start : chat.draft.count
+        let end = same ? s.end : start
+        guard let placed = chat.insertVoice(s.chat, text, start: start, end: end) else { return }
+        finishTranscript(s, placed: placed, raw: raw, undo: nil)
+    }
+
+    /// The transcript replaces the phone's own words, when the box still holds them.
+    private func replacePhoneWords(_ s: Session, _ placed: VoicePlacement, text: String, raw: String) {
+        let chat = s.target
+        guard let swapped = chat.swapVoice(s.chat, placed, with: text) else {
+            wordsChanged(s, text: text)
             return
         }
-        if VoiceSettings.tidy && !s.phone { tidyIn(s, placed) }
+        finishTranscript(s, placed: swapped, raw: raw, undo: placed.text)
+    }
+
+    /// 填到末尾: the words the phone put in were changed or are gone, so the transcript goes to the end instead.
+    private func wordsChanged(_ s: Session, text: String) {
+        show("输入框改过了，转写没换上", action: "填到末尾", hideAfter: .seconds(8)) {
+            let chat = s.target
+            if s.route == .cloud && chat.key != s.chat { return }
+            if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
+        }
+    }
+
+    /// The transcript is in the box: 整理 next when that is on, otherwise say it replaced the phone's words.
+    private func finishTranscript(_ s: Session, placed: VoicePlacement, raw: String, undo: String?) {
+        if s.route == .cloud && s.cloudError == nil {
+            tidiedPill(s, VoicePlacement(at: placed.at, text: placed.text, raw: raw, draft: placed.draft))
+        } else if VoiceSettings.tidy {
+            tidyIn(s, VoicePlacement(at: placed.at, text: placed.text, raw: raw, draft: placed.draft))
+        } else if let undo {
+            show("已换成电脑转写", action: "撤销", hideAfter: .seconds(5)) {
+                _ = s.target.swapVoice(s.chat, placed, with: undo)
+            }
+        }
+    }
+
+    // MARK: The computer's transcript, after the phone's words
+
+    /// The whole recording to the computer's cloud recogniser with tidy=0: the transcript stays as it was said, and
+    /// 整理 is a step of its own afterwards (so its 撤销 goes back to the transcript).
+    private func transcribe(_ s: Session) -> Task<Void, Never> {
+        s.transcriptAnswer = nil
+        return Task {
+            do {
+                let reply = try await s.model.voiceCall("voice", query: [("tidy", "0"), ("app", s.app),
+                                                                         ("title", String(s.title.prefix(120))),
+                                                                         ("folder", String(s.folder.prefix(120)))],
+                                                        audio: s.transcriptionWAV(), type: "audio/wav")
+                s.transcriptAnswer = (reply: reply, off: false)
+            } catch let failure as ServiceFailure where failure.status == 404 {
+                s.transcriptAnswer = (reply: nil, off: true)
+            } catch {
+                // No answer: the phone's words stay, and 重试 sends the same recording again.
+            }
+        }
+    }
+
+    /// Waits for that transcript once the phone's words are in the box ([placed], when it heard any).
+    private func waitForTranscript(_ s: Session, placed: VoicePlacement?) {
+        guard let request = s.transcript else {
+            if placed == nil { show("没听清", hideAfter: .seconds(4)) }
+            return
+        }
+        show("电脑转写中…")
+        let waiting = pill
+        Task { [weak self] in
+            await request.value
+            while self?.active == true {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard let self else { return }
+            if self.pill == waiting { self.pill = nil }
+            guard !s.dropped else { return }
+            if s.route == .cloud && s.target.key != s.chat { return }
+            self.applyTranscript(s, placed: placed)
+        }
+    }
+
+    /// 重试: the same recording, sent again.
+    private func retryTranscript(_ s: Session, placed: VoicePlacement?) {
+        s.transcript = transcribe(s)
+        waitForTranscript(s, placed: placed)
+    }
+
+    private func applyTranscript(_ s: Session, placed: VoicePlacement?) {
+        guard let answer = s.transcriptAnswer else {
+            transcriptFailed(s, placed: placed)
+            return
+        }
+        if answer.off {
+            s.model.forgetVoiceRoute(s.route == .cloud ? .phoneThenComputer : s.route)
+            if s.route != .cloud { route = VoiceRoute.phone }
+            if placed == nil { show("没听清", hideAfter: .seconds(4)) }
+            return
+        }
+        guard let reply = answer.reply else { return }
+        let text = reply["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            show(placed == nil ? "没听清" : "电脑没听清，保留 iPhone 的识别", hideAfter: .seconds(4))
+            return
+        }
+        let said = reply["raw"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = said.isEmpty ? text : said
+        let chat = s.target
+        guard chat.key == s.chat else {
+            show("对话已经换了", action: "填到这里", hideAfter: .seconds(12)) {
+                if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
+            }
+            return
+        }
+        guard let placed else {
+            placeTranscript(s, text: text, raw: raw)
+            return
+        }
+        guard placed.text != text else {
+            // The same words: nothing to swap, but 整理 may still tidy them.
+            finishTranscript(s, placed: placed, raw: raw, undo: nil)
+            return
+        }
+        replacePhoneWords(s, placed, text: text, raw: raw)
+    }
+
+    /// The request came back with nothing: the phone's words stay, with 重试 for the same recording.
+    private func transcriptFailed(_ s: Session, placed: VoicePlacement?) {
+        let text = placed == nil ? "没转成文字" : "电脑转写没成功，保留 iPhone 的识别"
+        show(text, action: "重试", error: true, hideAfter: .seconds(8)) { [weak self] in
+            self?.retryTranscript(s, placed: placed)
+        }
     }
 
     private func tidyIn(_ s: Session, _ placed: VoicePlacement) {
+        guard !s.dropped, s.target.key == s.chat else { return }
         show("整理中…")
         Task { [weak self] in
             do {
-                let draft = Array(s.model.conversation.draft)
+                let draft = Array(s.target.draft)
                 let upTo = min(placed.at, draft.count)
                 let existing = String(draft[max(0, upTo - 400)..<upTo])
                 let reply = try await s.model.deviceCall("voice/tidy", body: ["text": .string(placed.raw), "app": .string(s.app), "title": .string(s.title),
                                                                              "folder": .string(s.folder), "existing": .string(existing)])
                 guard let self, !self.active else { return }
                 let text = reply["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty, text != placed.text, let swapped = s.model.conversation.swapVoice(s.chat, placed, with: text) else {
+                guard !text.isEmpty, text != placed.text, let swapped = s.target.swapVoice(s.chat, placed, with: text) else {
                     self.pill = nil
                     return
                 }
@@ -370,7 +1143,7 @@ final class VoiceInput {
 
     private func tidiedPill(_ s: Session, _ placed: VoicePlacement) {
         show("已整理", action: "撤销", hideAfter: .seconds(5)) {
-            _ = s.model.conversation.swapVoice(s.chat, placed, with: placed.raw)
+            _ = s.target.swapVoice(s.chat, placed, with: placed.raw)
         }
     }
 
@@ -382,14 +1155,14 @@ final class VoiceInput {
         Task { [weak self] in
             defer { self?.busy = false }
             do {
-                let reply = try await s.model.voiceCall("voice", query: self?.query(s) ?? [], audio: wavBytes(s.all), type: "audio/wav")
+                let reply = try await s.model.voiceCall("voice", query: self?.query(s) ?? [], audio: s.transcriptionWAV(), type: "audio/wav")
                 guard let self else { return }
                 let text = reply["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.isEmpty {
                     self.show("云端也没听清", hideAfter: .seconds(4))
                     return
                 }
-                let chat = s.model.conversation
+                let chat = s.target
                 guard chat.key == s.chat, let placed = chat.insertVoice(s.chat, text, start: chat.draft.count) else {
                     self.show("对话已经换了", hideAfter: .seconds(4))
                     return
@@ -406,41 +1179,109 @@ final class VoiceInput {
         }
     }
 
-    // MARK: The phone's own recogniser (the computer's voice is off)
+    // MARK: The phone's own recogniser (the computer's voice is off, or only transcribes)
 
-    private func startPhone(_ s: Session) {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable else {
+    private func startPhone(_ s: Session, notice: Bool) {
+        if SFSpeechRecognizer.authorizationStatus() == .authorized,
+           let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable {
+            s.recognizer = recognizer
+            startRecognition(s, recognizer: recognizer)
+            if notice {
+                show(L(recognizer.supportsOnDeviceRecognition ? "这台电脑没开语音，用 iPhone 自带的识别" : "这台电脑没开语音，用 iPhone 自带的识别（可能联网）"))
+            }
+            let feed = s.phoneFeed
+            startCapture(s) { buffer in feed.append(buffer) }
+            return
+        }
+        // No words from the phone are coming; the recording is not lost where the computer can transcribe it.
+        if s.route == .phone {
             drop(s)
             show("iPhone 的语音识别现在用不了，可以继续打字", error: true, hideAfter: .seconds(6))
             return
         }
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
-        s.request = request
-        // The recogniser answers on a queue of its own: only plain words cross to the main actor.
-        s.recognition = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
-            let text = result?.bestTranscription.formattedString
-            let done = result?.isFinal == true || error != nil
-            Task { @MainActor in self?.heardOnPhone(s, text: text, done: done) }
-        }
-        show(recognizer.supportsOnDeviceRecognition ? "这台电脑没开语音，用 iPhone 自带的识别" : "这台电脑没开语音，用 iPhone 自带的识别（可能联网）")
-        // The request takes audio from any thread (Speech framework).
-        nonisolated(unsafe) let feed = request
-        startCapture(s) { buffer in feed.append(buffer) }
+        startCapture(s, buffers: nil)
     }
 
-    private func heardOnPhone(_ s: Session, text: String?, done: Bool) {
-        guard session === s else { return }
-        if let text {
-            s.finalText = text
-            if mode != .finishing { partial = text }
+    private func startRecognition(_ s: Session, recognizer: SFSpeechRecognizer) {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.contextualStrings = s.model.voiceDictionary?.contextualStrings(title: s.title, folder: s.folder) ?? []
+        request.shouldReportPartialResults = true
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        s.phoneStats.tasks += 1
+        let generation = s.phoneStats.tasks
+        s.phoneStats.onDevice = request.requiresOnDeviceRecognition
+        s.taskHeardWords = false
+        s.request = request
+        s.phoneFeed.replace(with: request)
+        // The recogniser answers on a queue of its own: only plain values cross to the main actor. With the words go
+        // whether the answer closes a stretch (it carries metadata) and when its words start and end, so that a
+        // fresh start after a pause is told from a revision (HeardStretches).
+        s.recognition = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
+            let text = result?.bestTranscription.formattedString
+            let closes = result?.speechRecognitionMetadata != nil
+            let segments = result?.bestTranscription.segments ?? []
+            let startsAt = segments.first?.timestamp ?? 0
+            let endsAt = segments.last.map { $0.timestamp + $0.duration } ?? 0
+            let done = result?.isFinal == true || error != nil
+            let errorCode = (error as NSError?)?.code ?? 0
+            Task { @MainActor in
+                self?.heardOnPhone(s, generation: generation, text: text, closes: closes,
+                                   start: startsAt, end: endsAt, done: done, errorCode: errorCode)
+            }
         }
-        if done && mode == .finishing { settlePhone(s) }
+    }
+
+    /// Each answer replaces only its own stretch; the stretches before a pause stay, shown as settled words.
+    private func heardOnPhone(_ s: Session, generation: Int, text: String?, closes: Bool,
+                              start: Double, end: Double, done: Bool, errorCode: Int) {
+        guard session === s, generation == s.phoneStats.tasks, s.request != nil else { return }
+        if errorCode != 0 { s.phoneStats.lastError = errorCode }
+        if let text {
+            if text.contains(where: { $0.isLetter || $0.isNumber }) { s.taskHeardWords = true }
+            s.stretches.take(text, closes: closes, start: start, end: end)
+            if mode != .finishing {
+                heard = s.stretches.settled
+                partial = String(s.stretches.text.dropFirst(heard.count))
+            }
+        }
+        guard done else { return }
+        if mode == .finishing {
+            settlePhone(s)
+            return
+        }
+        guard recordingOnPhone(s) else { return }
+        s.phoneFeed.replace(with: nil)
+        s.request = nil
+        s.recognition = nil
+        s.stretches.taskEnded()
+        s.phoneStats.ends += 1
+        s.emptyInARow = s.taskHeardWords ? 0 : s.emptyInARow + 1
+        guard let delay = recognitionRestartDelay(heardWords: s.taskHeardWords, emptyInARow: s.emptyInARow,
+                                                  tasks: generation) else { return }
+        if delay == .zero {
+            if let recognizer = s.recognizer, recognizer.isAvailable { startRecognition(s, recognizer: recognizer) }
+        } else {
+            Task { [weak self] in
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, self.recordingOnPhone(s), generation == s.phoneStats.tasks,
+                      let recognizer = s.recognizer, recognizer.isAvailable else { return }
+                self.startRecognition(s, recognizer: recognizer)
+            }
+        }
+    }
+
+    private func recordingOnPhone(_ s: Session) -> Bool {
+        session === s && mode != .finishing && s.capturing && !s.stopping && !s.dropped
     }
 
     private func finishPhone(_ s: Session) {
-        s.request?.endAudio()
+        guard let request = s.request else {
+            // No phone's words are coming (its recogniser was unavailable): settle at once for the computer's.
+            settlePhone(s)
+            return
+        }
+        s.phoneFeed.replace(with: nil)
+        request.endAudio()
         // The recogniser says its last word shortly after the audio ends; it gets two seconds.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
@@ -452,9 +1293,32 @@ final class VoiceInput {
         guard session === s else { return }
         session = nil
         busy = false
-        let text = (s.finalText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = s.stretches.text
+        s.phoneFeed.replace(with: nil)
         s.recognition?.cancel()
         end()
+        if s.route == .cloud {
+            // finish() already sent the last stretch. Nothing went at all, yet the iPhone heard words: the whole
+            // recording (its last 120 s) goes, so a level judged too low never loses what was said.
+            if s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio",
+               s.chunks.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !s.all.isEmpty {
+                let start = max(0, s.all.count - 120 * voiceRate)
+                encode(s, start..<s.all.count)
+            }
+            s.placed = text.isEmpty ? nil : place(s, text, raw: text, tidied: false, cloud: false)
+            s.phoneStats.parts = s.stretches.count
+            s.phoneStats.characters = text.count
+            s.settled = true
+            s.wake?.yield(())
+            applyCloud(s)
+            return
+        }
+        if s.route == .phoneThenComputer {
+            // The phone's words go in at once; the computer's transcript replaces them when it comes.
+            let placed: VoicePlacement? = text.isEmpty ? nil : place(s, text, raw: text, tidied: false, cloud: false)
+            waitForTranscript(s, placed: placed)
+            return
+        }
         if text.isEmpty {
             show("没听清", hideAfter: .seconds(4))
             return
@@ -473,7 +1337,7 @@ struct VoiceLive: View {
         ScrollView {
             Group {
                 if voice.heard.isEmpty && voice.partial.isEmpty {
-                    Text(voice.mode == .finishing ? "正在出字…" : "正在听…")
+                    Text(L(voice.mode == .finishing ? "正在出字…" : "正在听…"))
                         .foregroundStyle(Palette.muted)
                 } else {
                     Text("\(Text(voice.heard).foregroundStyle(Palette.ink))\(Text(voice.partial).foregroundStyle(Palette.muted))")
@@ -536,7 +1400,7 @@ struct VoiceBar: View {
                 .foregroundStyle(Palette.muted)
                 .padding(.horizontal, 6)
             if voice.mode == .hold {
-                Text(voice.cancelArmed ? "松开取消" : "松开放入 · 上滑取消")
+                Text(L(voice.cancelArmed ? "松开取消" : "松开放入 · 上滑取消"))
                     .captionFont()
                     .foregroundStyle(voice.cancelArmed ? Palette.danger : Palette.muted)
                     .lineLimit(1)
@@ -554,6 +1418,7 @@ struct MicButton: View {
     let voice: VoiceInput
     /// Where the cursor or selection is now, in characters.
     let cursor: () -> (Int, Int)
+    var target: VoiceTextTarget? = nil
     @State private var touching = false
     /// This touch started the recording (a later tap on ✓ ends it instead).
     @State private var startedByTouch = false
@@ -561,7 +1426,7 @@ struct MicButton: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        let enabled = model.conversation.ready && voice.computer != nil
+        let enabled = (target.map { $0.key != nil } ?? model.conversation.ready) && voice.route != nil
         ZStack {
             Circle().fill(fill)
             switch voice.mode {
@@ -593,9 +1458,24 @@ struct MicButton: View {
             default: break
             }
         }
+        #if DEBUG
+        .task(id: model.conversation.key) {
+            if LaunchOptions.storeVoice, model.fixture, model.conversation.key?.chat == "draft" {
+                // Let the normal key-change handler clear the previous conversation's recording first.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                await voice.showStoreVoice()
+            }
+        }
+        #endif
         .task(id: model.device?.id) { await voice.check(model) }
-        .onChange(of: scenePhase) { if scenePhase == .background && voice.active { voice.finish() } }
-        .onChange(of: model.conversation.key) { if voice.active { voice.cancel() } }
+        .onChange(of: model.cloudVoiceAvailable) { Task { await voice.check(model) } }
+        .onChange(of: scenePhase) {
+            if scenePhase == .background && voice.active { voice.finish() }
+            // Back in the app, the computer's voice may have been turned on or off meanwhile.
+            if scenePhase == .active && voice.route != nil { voice.refresh(model) }
+        }
+        .onChange(of: target.map { $0.key } ?? model.conversation.key) { if voice.active { voice.cancel() } }
         .onDisappear { if voice.active { voice.cancel() } }
     }
 
@@ -652,46 +1532,134 @@ struct MicButton: View {
             }
     }
 
-    /// Listening needs the microphone, and the phone's recogniser its own permission; asked the first time, after
-    /// which it listens until ✓.
+    /// Listening needs the microphone, and the phone's recogniser its own permission. The computer's own recogniser
+    /// needs neither Speech; the iPhone-then-computer way goes on without Speech, only the computer then transcribes.
     private func start(tap: Bool) {
-        let phone = voice.computer == false
+        guard let known = voice.route else { return }
+        let route = model.recordingRoute(known: known)
+        let phoneOnly = route == .phone
+        let speech = route != .computer
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
-            if phone && SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+            if speech && SFSpeechRecognizer.authorizationStatus() == .notDetermined {
                 Task {
-                    if await requestSpeech() == .authorized { begin(tap: true) }
+                    _ = await requestSpeech()
+                    if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized {
+                        permissionError("没有语音识别权限：到 设置 → 遥应 里打开语音识别；可以继续打字。")
+                        return
+                    }
+                    begin(tap: true)
                 }
                 return
             }
-            if phone && SFSpeechRecognizer.authorizationStatus() != .authorized {
-                model.workspace.error = "没有语音识别权限：到 设置 → 遥应 里打开语音识别；可以继续打字。"
+            if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized {
+                permissionError("没有语音识别权限：到 设置 → 遥应 里打开语音识别；可以继续打字。")
                 return
             }
             begin(tap: tap)
         case .undetermined:
             Task {
                 guard await AVAudioApplication.requestRecordPermission() else {
-                    model.workspace.error = "没有麦克风权限：到 设置 → 遥应 里打开麦克风；可以继续打字。"
+                    permissionError("没有麦克风权限：到 设置 → 遥应 里打开麦克风；可以继续打字。")
                     return
                 }
-                if phone && SFSpeechRecognizer.authorizationStatus() == .notDetermined, await requestSpeech() != .authorized { return }
+                if speech && SFSpeechRecognizer.authorizationStatus() == .notDetermined { _ = await requestSpeech() }
+                if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized {
+                    permissionError("没有语音识别权限：到 设置 → 遥应 里打开语音识别；可以继续打字。")
+                    return
+                }
                 begin(tap: true)
             }
         default:
-            model.workspace.error = "没有麦克风权限：到 设置 → 遥应 里打开麦克风；可以继续打字。"
+            permissionError("没有麦克风权限：到 设置 → 遥应 里打开麦克风；可以继续打字。")
+        }
+    }
+
+    private func permissionError(_ text: String) {
+        if let target {
+            if target.key != nil { voice.permissionError(text) }
+        } else {
+            model.workspace.error = text
         }
     }
 
     private func begin(tap: Bool) {
         let (start, end) = cursor()
-        voice.begin(model, start: start, end: end)
+        voice.begin(model, start: start, end: end, target: target)
         if tap { voice.toTap() }
     }
 
     private func requestSpeech() async -> SFSpeechRecognizerAuthorizationStatus {
         await withCheckedContinuation { (done: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
             SFSpeechRecognizer.requestAuthorization { @Sendable status in done.resume(returning: status) }
+        }
+    }
+}
+
+struct VoicePillLine: View {
+    let voice: VoiceInput
+    let pill: VoicePill
+
+    var body: some View {
+        // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
+        HStack(spacing: 4) {
+            Text(L(pill.text))
+                .noteFont()
+                .foregroundStyle(pill.error ? Palette.danger : Palette.muted)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            if let action = pill.action {
+                Button(L(action)) { voice.runPill() }
+                    .buttonStyle(PillStyle(kind: .text, minHeight: 32))
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 2)
+        .padding(.top, 2)
+        .task(id: pill.serial) {
+            AccessibilityNotification.Announcement(L(pill.text)).post()
+            guard pill.hideAfter > .zero else { return }
+            try? await Task.sleep(for: pill.hideAfter)
+            if !Task.isCancelled, voice.pill?.serial == pill.serial { voice.pill = nil }
+        }
+    }
+}
+
+/// The two sheet composers append dictation to their own editable first-message field.
+struct DraftVoiceControls: View {
+    let model: AppModel
+    let voice: VoiceInput
+    @Binding var text: String
+    let title: String
+    let folder: String
+    let currentKey: () -> ChatKey?
+    @State private var visit: UUID?
+
+    var body: some View {
+        let lifetime = $visit
+        let opened = visit
+        let key = currentKey
+        let target = VoiceTextTarget(text: $text, title: title, folder: folder) {
+            guard let opened, lifetime.wrappedValue == opened else { return nil }
+            return key()
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            if let pill = voice.pill { VoicePillLine(voice: voice, pill: pill) }
+            if voice.active { VoiceLive(voice: voice) }
+            HStack {
+                if voice.active { VoiceBar(voice: voice) }
+                MicButton(model: model, voice: voice, cursor: {
+                    let end = target.draft.count
+                    return (end, end)
+                }, target: target)
+                .opacity(voice.route == nil ? 0 : 1)
+            }
+        }
+        .onAppear { visit = UUID() }
+        .onDisappear {
+            visit = nil
+            voice.leaveDraft()
         }
     }
 }
