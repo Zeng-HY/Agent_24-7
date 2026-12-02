@@ -874,7 +874,10 @@ final class VoiceInput {
             if final.isEmpty && s.placed == nil { show("没听清", hideAfter: .seconds(4)) }
             if let placed = s.placed, proTranscriptMissesWords(phone: placed.text, pro: final) {
                 s.keptPhoneWords = true
-                offerProTranscript(s, placed: placed, final: final)
+                // An empty transcript keeps the phone's words quietly, as before: 换成 Pro would only clear them.
+                if final.contains(where: { $0.isLetter || $0.isNumber }) {
+                    offerProTranscript(s, placed: placed, final: final)
+                }
             } else {
                 applyCloudWords(s, final)
             }
