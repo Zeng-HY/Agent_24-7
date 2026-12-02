@@ -6,6 +6,31 @@ import TeleplyModel
 
 /// Where voice's words go and how audio is packed (Android Voice.kt placeDictation, pcmBytes, wavBytes).
 struct VoiceTextTests {
+    @Test func decibelRangeAndDisplayLevel() {
+        #expect(voiceDecibels(Array(repeating: 0, count: 64)) == -100)
+        let square: [Int16] = (0..<64).map { $0 % 8 < 4 ? 32767 : -32767 }
+        #expect(abs(voiceDecibels(square)) < 0.001)
+        for amplitude: Int16 in [33, 328, 3277] {
+            let samples = Array(repeating: amplitude, count: 64)
+            let db = Float(20 * log10(Double(amplitude) / 32768))
+            #expect(abs(voiceDecibels(samples) - db) < 0.01)
+            #expect(abs(voiceLevel(samples) - min(1, max(0, (db + 55) / 40))) < 0.001)
+        }
+    }
+
+    @Test func shortProTranscript() {
+        let sentence = "现在还不能确定是不是这台设备本身的问题"
+        let phone = String(String(repeating: sentence, count: 5).prefix(85))
+        #expect(phone.count == 85)
+        #expect(proTranscriptMissesWords(phone: phone, pro: String(phone.prefix(25))))
+        #expect(!proTranscriptMissesWords(phone: phone, pro: String(phone.prefix(70))))
+        #expect(!proTranscriptMissesWords(phone: String(phone.prefix(10)), pro: ""))
+        #expect(proTranscriptMissesWords(phone: String(phone.prefix(20)), pro: ""))
+        let mixed = "AbCd EfGh, 1234! IjKl MnOp"
+        #expect(!proTranscriptMissesWords(phone: mixed, pro: "abcd EFGH 1234 ij"))
+        #expect(proTranscriptMissesWords(phone: mixed, pro: "abcd EFGH 1234 i..."))
+    }
+
     @Test func wordsGoWhereTheCursorWasWithTheRightGap() {
         #expect(placeDictation("", "你好", start: 0).draft == "你好")
         #expect(placeDictation("先说", "后说", start: 2).draft == "先说后说")

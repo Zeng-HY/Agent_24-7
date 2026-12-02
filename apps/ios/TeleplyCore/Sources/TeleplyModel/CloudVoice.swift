@@ -86,6 +86,15 @@ public enum CloudVoiceMessage: Equatable, Sendable {
     }
 }
 
+private struct SpeechGate: Sendable {
+    private(set) var floor: Float = -51
+
+    mutating func observe(_ db: Float) -> (speech: Bool, quiet: Bool) {
+        floor = db < floor ? db : floor + (db - floor) * 0.01
+        return (db >= max(floor + 6, -62), db <= floor + 3.2)
+    }
+}
+
 /// Fixed 100 ms windows make cuts independent of microphone callback sizes.
 public struct VoiceSegmenter: Sendable {
     private static let window = voiceRate / 10
@@ -93,10 +102,10 @@ public struct VoiceSegmenter: Sendable {
     private static let maximum = 25 * voiceRate
     private static let quietWindows = 7
     private static let searchWindows = 10
-    // voiceLevel spans 40 dB per unit. iPhone .measurement has no automatic gain.
-    // Start near −51 dBFS. Follow dips immediately and rises over ~10 s (100 windows).
-    private var floor: Float = 0.1
-    private var peak: Float = 0
+    private var gate = SpeechGate()
+    private var peak: Float = -100
+    private var wordPositions: [Int] = []
+    private var keptPhone = 0
     private var windows = 0
     private var speech = 0
     private var dropped = 0
@@ -111,18 +120,36 @@ public struct VoiceSegmenter: Sendable {
 
     public init() {}
 
+    public mutating func noteWords(at position: Int) {
+        guard position > (wordPositions.last ?? start) else { return }
+        wordPositions.append(position)
+    }
+
+    private mutating func segment(endingAt end: Int, speechCount: Int) -> Range<Int>? {
+        guard end > start else { return nil }
+        defer { wordPositions.removeAll { $0 <= end } }
+        if speechCount < Self.minimumSpeechWindows {
+            // Early results may belong to the preceding segment.
+            guard wordPositions.contains(where: { $0 > start + voiceRate && $0 <= end }) else {
+                dropped += 1
+                return nil
+            }
+            keptPhone += 1
+        }
+        return start..<end
+    }
+
     public mutating func feed(_ samples: [Int16]) -> [Range<Int>] {
         pending.append(contentsOf: samples)
         var cuts: [Range<Int>] = []
         var offset = 0
         while offset + Self.window <= pending.count {
             let next = offset + Self.window
-            let level = voiceLevel(Array(pending[offset..<next]))
+            let level = voiceDecibels(Array(pending[offset..<next]))
             offset = next
             scanned += Self.window
-            floor = level < floor ? level : floor + (level - floor) * 0.01
-            // 0.15 above background is 6 dB, 0.08 is 3.2 dB. Keep a 0.12 speech minimum.
-            let spoken = level >= max(floor + 0.15, 0.12)
+            let activity = gate.observe(level)
+            let spoken = activity.speech
             windows += 1
             peak = max(peak, level)
             if spoken {
@@ -131,7 +158,7 @@ public struct VoiceSegmenter: Sendable {
             }
             recent.append((level, spoken))
             if recent.count > Self.searchWindows { recent.removeFirst() }
-            quiet = level <= floor + 0.08 ? quiet + 1 : 0
+            quiet = activity.quiet ? quiet + 1 : 0
             let length = scanned - start
             let cut: Int
             if length >= Self.minimum && quiet >= Self.quietWindows {
@@ -142,10 +169,8 @@ public struct VoiceSegmenter: Sendable {
             } else { continue }
             let carried = recent.suffix((scanned - cut) / Self.window)
             let carriedSpeech = carried.filter { $0.speech }.count
-            if speechWindows - carriedSpeech >= Self.minimumSpeechWindows {
-                cuts.append(start..<cut)
-            } else {
-                dropped += 1
+            if let range = segment(endingAt: cut, speechCount: speechWindows - carriedSpeech) {
+                cuts.append(range)
             }
             speechWindows = carriedSpeech
             start = cut
@@ -164,12 +189,11 @@ public struct VoiceSegmenter: Sendable {
 
     public mutating func finish() -> Range<Int>? {
         let end = scanned + pending.count
-        let tail = speechWindows >= Self.minimumSpeechWindows ? start..<end : nil
-        if tail == nil && end > start { dropped += 1 }
+        let tail = segment(endingAt: end, speechCount: speechWindows)
         let stats: [String: JSONValue] = [
             "windows": .number(Double(windows)), "speech": .number(Double(speech)),
-            "dropped": .number(Double(dropped)), "peak": .number((Double(peak) * 100).rounded() / 100),
-            "floor": .number((Double(floor) * 100).rounded() / 100)
+            "dropped": .number(Double(dropped)), "kept_ph": .number(Double(keptPhone)),
+            "peak_db": .number(Double(peak.rounded())), "floor_db": .number(Double(gate.floor.rounded()))
         ]
         self = Self()
         finishedStats = stats
@@ -182,7 +206,7 @@ public struct PauseWatch: Sendable {
 
     private static let window = voiceRate / 10
     private var pending: [Int16] = []
-    private var floor: Float = 0.1
+    private var gate = SpeechGate()
     private var spoken = 0
     private var quiet = 0
     private var paused = false
@@ -195,11 +219,11 @@ public struct PauseWatch: Sendable {
         var offset = 0
         while offset + Self.window <= pending.count {
             let end = offset + Self.window
-            let level = voiceLevel(Array(pending[offset..<end]))
+            let level = voiceDecibels(Array(pending[offset..<end]))
             offset = end
-            floor = level < floor ? level : floor + (level - floor) * 0.01
-            quiet = level <= floor + 0.08 ? quiet + 1 : 0
-            if level >= max(floor + 0.15, 0.12) {
+            let activity = gate.observe(level)
+            quiet = activity.quiet ? quiet + 1 : 0
+            if activity.speech {
                 spoken += 1
                 if paused {
                     events.append(.speaking)

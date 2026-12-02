@@ -202,6 +202,11 @@ private func comparable(_ text: String) -> [Character] {
     Array(text.lowercased().filter { $0.isLetter || $0.isNumber })
 }
 
+public func proTranscriptMissesWords(phone: String, pro: String) -> Bool {
+    let count = comparable(phone).count
+    return count >= 12 && comparable(pro).count * 10 < count * 7
+}
+
 /// Whether [next] begins with at least four fifths of [earlier], in order (only its first 60 characters compared):
 /// the same words heard again, perhaps revised or carried on.
 private func heldAgain(_ earlier: [Character], by next: [Character]) -> Bool {
@@ -267,6 +272,10 @@ public func wavBytes(_ samples: [Int16], rate: Int = voiceRate) -> Data {
 
 /// Loudness 0…1 of a piece of audio (web pushLevel: dB of every fourth sample, −55 to −15).
 public func voiceLevel(_ samples: [Int16]) -> Float {
+    min(1, max(0, (voiceDecibels(samples) + 55) / 40))
+}
+
+public func voiceDecibels(_ samples: [Int16]) -> Float {
     var sum = 0.0
     var count = 0
     var index = 0
@@ -276,6 +285,5 @@ public func voiceLevel(_ samples: [Int16]) -> Float {
         count += 1
         index += 4
     }
-    let decibels = 10 * log10(sum / Double(max(1, count)) + 1e-9)
-    return Float(min(1, max(0, (decibels + 55) / 40)))
+    return Float(10 * log10(sum / Double(max(1, count)) + 1e-10))
 }
