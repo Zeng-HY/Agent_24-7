@@ -207,13 +207,32 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
      * 11-29 注册开关：登录下面那一行分开三种状态。读不到时是「重新检查是否开放注册」，不是「暂未开放注册」；点了再读，
      * 服务器说开着就出现「创建账号」「忘记密码？」；服务器明确说 false 才是「暂未开放注册」。
      */
+    @Test fun emptyComputerListShowsBindingStepsAndRefresh() {
+        var reads = 0
+        val relay = object : ReadApi by FixtureApi() {
+            override fun forSource(app: String): ReadApi = this
+            override suspend fun account(): Account {
+                reads++
+                return Account(emptyList(), "test@example.invalid")
+            }
+        }
+        launch(api = { relay })
+        compose.waitUntil(10000) { vm.state.value.screen == Screen.Devices && !vm.state.value.busy }
+        compose.onNodeWithText("1. 在电脑上安装并打开遥应").assertExists()
+        compose.onNodeWithText("2. 用同一个账号登录").assertExists()
+        compose.onNodeWithText("3. 点「绑定这台电脑」").assertExists()
+        val before = reads
+        compose.onNodeWithText("刷新").performClick()
+        compose.waitUntil(10000) { reads > before }
+    }
+
     @Test fun signupLineTellsUnknownApartFromNotOpen() {
         val relay = object : ReadApi by FixtureApi() {
             /** What /account/config says about sign-ups; null is an address that does not answer. */
             var email: Boolean? = null
             override fun forSource(app: String): ReadApi = this
             override suspend fun accountConfig(): org.json.JSONObject {
-                val said = email ?: throw java.io.IOException("连不上服务器")
+                val said = email ?: throw java.io.IOException("network unreachable")
                 return org.json.JSONObject().put("version", "test").put("email_enabled", said)
             }
             // Not signed in: the app stops on 登录.
@@ -226,6 +245,9 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
         compose.onNodeWithText("暂未开放注册").assertDoesNotExist()
         compose.onNodeWithText("重新检查是否开放注册").assertExists()
         compose.onNodeWithText("连不上服务器，请检查网络后重试。").assertExists()
+        compose.onNodeWithText("network unreachable").assertDoesNotExist()
+        compose.onNodeWithText("详细信息").performClick()
+        compose.onNodeWithText("network unreachable").assertExists()
         // 点一下，这次读通了：服务器说开着，「创建账号」出来，那句自相矛盾的「连不上服务器」跟着走（11-29 复审）。
         relay.email = true
         compose.onNodeWithText("重新检查是否开放注册").performClick()

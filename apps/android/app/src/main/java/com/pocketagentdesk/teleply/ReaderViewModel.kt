@@ -72,7 +72,7 @@ data class ReaderState(
     val chat: Chat? = null, val messages: List<Message> = emptyList(), val cursor: String? = null,
     val older: Boolean = false, val newer: Boolean = false, val searchQuery: String = "",
     val hits: List<Message> = emptyList(), val hitCursor: String? = null, val hitMore: Boolean = false, val searched: Boolean = false,
-    val busy: Boolean = false, val error: String? = null, val expired: Boolean = false,
+    val busy: Boolean = false, val error: String? = null, val errorDetail: String? = null, val expired: Boolean = false,
     /** A line under 登录 that is not an error (web account page say): 账号已删除. */
     val accountNote: String? = null,
     val theme: String = "system", val dynamic: Boolean = false, val serverVersion: String = "",
@@ -294,14 +294,27 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         if (origin.isNotBlank()) { api?.close(); api = apiFactory(origin).forSource(p.app); restore(g) }
     }
     private fun commit(g: Int, update: (ReaderState) -> ReaderState) { if (g == generation) mutable.update(update) }
+    private fun failureDetail(e: Exception): String? = when (e) {
+        is ServiceFailure -> listOf("HTTP ${e.status}", e.code, e.detail.take(500)).filter(String::isNotBlank).joinToString(" · ")
+        else -> e.localizedMessage?.take(500)
+    }
+
     private fun operation(block: suspend (Int) -> Unit) {
         work?.cancel(); val g = ++generation
-        mutable.update { it.copy(busy=true,error=null) }
+        mutable.update { it.copy(busy=true,error=null,errorDetail=null) }
         work = viewModelScope.launch {
             try { block(g) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                commit(g) { s -> s.copy(error=when(e) { is ServiceFailure -> e.message; is IllegalArgumentException -> e.message; else -> "连接失败，请检查网络和服务地址后重试。" }, screen=if (e is ServiceFailure && e.status==401) Screen.Login else s.screen, expired=s.expired || (e is ServiceFailure && e.status==401)) }
+                val expired = e is ServiceFailure && e.status == 401
+                val message = when (e) {
+                    is ServiceFailure, is IllegalArgumentException -> e.message
+                    else -> "连接失败，请检查网络和服务地址后重试。"
+                }
+                commit(g) { s -> s.copy(
+                    error = message, errorDetail = failureDetail(e),
+                    screen = if (expired) Screen.Login else s.screen, expired = s.expired || expired,
+                ) }
                 // 11-29: a sign-in that failed (a wrong password as much as the network) is a good moment to ask again
                 // whether this service takes registrations, quietly, while nobody has answered that yet.
                 if (state.value.screen==Screen.Login) askSignupAfterFailure()
@@ -315,9 +328,9 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
      */
     private suspend fun restore(g: Int) {
         val service = requireNotNull(api)
-        val config = try { service.accountConfig() } catch (e: CancellationException) { throw e } catch (_: Exception) {
+        val config = try { service.accountConfig() } catch (e: CancellationException) { throw e } catch (e: Exception) {
             // Out of reach: the computer is still to be checked, and what registrations are is not known (not 没开: 11-29).
-            commit(g) { it.copy(screen=Screen.Login,error="连不上服务器，请检查网络后重试。") }; return
+            commit(g) { it.copy(screen=Screen.Login,error="连不上服务器，请检查网络后重试。",errorDetail=failureDetail(e)) }; return
         }
         signupAt = now()
         val emailSignup = if (config.optBoolean("email_enabled")) EmailSignup.Open else EmailSignup.Closed

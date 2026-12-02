@@ -362,9 +362,25 @@ abstract class ReaderUiScenarios {
         compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(24f,height-24f)) }
         compose.onNodeWithText("来自会话记录",substring=true).assertDoesNotExist()
         compose.onNodeWithContentDescription("对话菜单").performClick()
+        compose.onNodeWithText("从这里另开对话").assertExists()
+        compose.onNodeWithText("查看相关对话", substring=true).assertDoesNotExist()
         compose.onNodeWithText("会话状态").performClick()
         compose.onNodeWithText("来自会话记录",substring=true).assertExists()
     }
+    @Test fun relatedChatsLinkChildAndParent() {
+        launch(); fixtureList()
+        compose.runOnIdle { vm.open(vm.state.value.chats.first { it.id == "plan-demo" }) }
+        compose.waitUntil(10000) { vm.state.value.chat?.id == "plan-demo" && !vm.state.value.busy }
+        compose.onNodeWithContentDescription("对话菜单").performClick()
+        compose.onNodeWithText("查看相关对话（2）").performClick()
+        compose.onNodeWithText("另一种方案").performClick()
+        compose.waitUntil(10000) { vm.state.value.chat?.id == "fixture-fork" && !vm.state.value.busy }
+        compose.onNodeWithContentDescription("对话菜单").performClick()
+        compose.onNodeWithText("查看相关对话（1）").performClick()
+        compose.onNodeWithText("回到主对话").performClick()
+        compose.waitUntil(10000) { vm.state.value.chat?.id == "plan-demo" && !vm.state.value.busy }
+    }
+
     @Test fun htmlShowsAsPageWithItsSourceBeside() {
         launch();fixtureList();compose.onNodeWithText("原生阅读示例").performClick()
         compose.waitUntil(10000) { vm.workspace.state.value.ready && !vm.state.value.busy }
@@ -487,7 +503,11 @@ abstract class ReaderUiScenarios {
         compose.runOnIdle { vm.settings() }
         compose.onNodeWithText("已归档对话").performScrollTo().performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("恢复 Codex 计划示例").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。",substring=true).assertExists()
+        compose.onNodeWithText("Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。",substring=true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("选中删除 Codex 计划示例").performClick()
+        compose.onNodeWithText("删除（1）").performScrollTo().performClick()
+        compose.onNodeWithText("删除后在电脑上也找不回来。").assertExists()
+        compose.onNodeWithText("取消").performClick()
         compose.onNodeWithContentDescription("恢复 Codex 计划示例").performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithText("已恢复，回到对话列表里了").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { org.junit.Assert.assertFalse("codex:plan-demo" in vm.state.value.hidden) }
@@ -929,7 +949,10 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithTag("chat-search").performTextInput("error")
         compose.onNodeWithTag("chat-search").performImeAction()
         compose.waitUntil(10000) { vm.state.value.error!=null }
-        compose.onNodeWithText("电脑已离线，请稍后刷新电脑列表。").assertIsDisplayed()
+        compose.onNodeWithText("电脑离线了，去电脑上打开遥应后重试。").assertIsDisplayed()
+        compose.onNodeWithText("HTTP 503").assertDoesNotExist()
+        compose.onNodeWithText("详细信息").performClick()
+        compose.onNodeWithText("HTTP 503").assertIsDisplayed()
         compose.onNodeWithText("重试").assertHasClickAction()
     }
     @Test fun loadingIsAnnouncedAndCommandsAreAbsent() {

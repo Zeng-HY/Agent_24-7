@@ -147,11 +147,7 @@ class AgentCatalogTest {
         assertFalse(chipAway("mystery_bot", raw, snap))
         assertFalse(sendsWhileAway("testing", snap))
         assertFalse(sendsWhileAway("mystery_bot", snap))
-        // Archive explanation keeps built-in copy and handles testing by capabilities.
-        val explain = archiveExplain(listOf("codex", "claude", "deepseek", "testing"), snap)
-        assertTrue(explain.contains("Codex 的可以恢复"))
-        assertTrue(explain.contains("删除后电脑上也找不回来"))
-        assertTrue(explain.contains("DeepSeek 没有删除对话的功能"))
-        assertTrue(explain.contains("测试助手") || explain.contains("Test Helper"))
+        assertTrue(snap.info("testing").caps.restore)
+        assertFalse(snap.info("mystery_bot").caps.restore)
     }
 }

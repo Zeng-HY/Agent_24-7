@@ -183,7 +183,7 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
                 ListTopBar(s, vm, onMenu)
                 ProgressLine(s.busy)
                 if (s.fixture) NoteBar("示例模式，未连接电脑", NoteTone.Info)
-                s.error?.let { NoteBar(it, NoteTone.Error, action = "重试", actionEnabled = !s.busy, onAction = vm::retry) }
+                FailureNote(s, vm)
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottom + 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 NoticeToast(s.notice, { vm.notice(null) })

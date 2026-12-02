@@ -348,10 +348,27 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
     })
 }
 
+@Composable
+fun FailureNote(s: ReaderState, vm: ReaderViewModel, retry: Boolean = true) {
+    val error = s.error ?: return
+    val summary = when {
+        error.contains("离线") -> "电脑离线了，去电脑上打开遥应后重试。"
+        error.contains("HTTP") || s.errorDetail?.startsWith("HTTP 5") == true -> "连接失败，请检查网络后重试。"
+        else -> error
+    }
+    NoteBar(summary, NoteTone.Error, action = if (retry) "重试" else null, actionEnabled = !s.busy, onAction = vm::retry)
+    val detail = s.errorDetail ?: error
+    if (detail.isNotBlank() && detail != summary) {
+        var expanded by remember(error, detail) { mutableStateOf(false) }
+        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起详情" else "详细信息") }
+        if (expanded) Text(detail, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 @Composable private fun ColumnScope.ScreenNotes(s:ReaderState,vm:ReaderViewModel) {
     ProgressLine(s.busy)
     if(s.fixture && s.screen!=Screen.Service) NoteBar("示例模式，未连接电脑",NoteTone.Info)
-    s.error?.let { NoteBar(it,NoteTone.Error,action=if(s.screen in listOf(Screen.Devices,Screen.Chats,Screen.Reading)) "重试" else null,actionEnabled=!s.busy,onAction=vm::retry) }
+    FailureNote(s, vm, retry = s.screen in listOf(Screen.Devices, Screen.Chats, Screen.Reading))
 }
 
 /**

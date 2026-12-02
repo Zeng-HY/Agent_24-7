@@ -304,11 +304,9 @@ fun LoginPage(s: ReaderState, vm: ReaderViewModel, create: Boolean = false) {
                     }
                 }
                 val offline = s.error?.startsWith("连不上服务器") == true && s.account == null
-                AccountMessage(
-                    s.error ?: s.accountNote ?: if (s.expired) "登录已失效，请重新登录；回到原来的位置。" else null,
-                    error = s.error != null,
-                    action = if (offline) "重试" else null,
-                    onAction = vm::retry,
+                if (s.error != null) FailureNote(s, vm, retry = offline) else AccountMessage(
+                    s.accountNote ?: if (s.expired) "登录已失效，请重新登录；回到原来的位置。" else null,
+                    error = false,
                 )
             }
         }
@@ -422,11 +420,9 @@ fun DevicesPage(s: ReaderState, vm: ReaderViewModel) {
     val devices = s.account?.devices.orEmpty()
     val prefs = guidePrefs(LocalContext.current)
     val owner = selectionPreference(s)
-    var waited by rememberSaveable(s.scope) { mutableStateOf(false) }
     var attempted by rememberSaveable(s.scope) { mutableStateOf(false) }
     LaunchedEffect(devices, s.busy) {
         if (s.fixture || s.busy || s.account == null) return@LaunchedEffect
-        if (devices.isEmpty()) waited = true
         if (devices.size > 1) prefs.edit().putBoolean(owner, true).apply()
         if (!attempted) {
             firstComputer(devices, prefs.getBoolean(owner, false) || s.device != null)?.let {
@@ -469,9 +465,9 @@ fun DevicesPage(s: ReaderState, vm: ReaderViewModel) {
                         onConnect = { connecting = device.id; vm.select(device) }, onRename = { renaming = device }, onRemove = { removing = device })
                 }
             }
-            if (!s.fixture && (devices.isEmpty() || waited)) BindingSteps(computerAppeared(devices))
+            if (!s.fixture && devices.isEmpty()) BindingSteps(s.busy, vm::computers)
             s.accountNote?.let { AccountMessage(it, error = false) }
-            AccountMessage(s.error, error = true)
+            FailureNote(s, vm)
         }
     }
     // 管理电脑 (web dialog): a sheet in the page's own window, so the field types like every other one.
@@ -515,7 +511,7 @@ private fun DeviceRow(device: Computer, current: Boolean, busy: Boolean, onConne
             Text(device.label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (online) { Box(Modifier.size(7.dp).clip(CircleShape).background(c.online)); Spacer(Modifier.width(7.dp)) }
-                Text((if (online) "在线" else "离线") + if (current) " · 当前" else "", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.muted)
+                Text((if (online) "在线" else "离线 · 去电脑上打开遥应") + if (current) " · 当前" else "", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.muted)
             }
         }
         val interaction = remember { MutableInteractionSource() }

@@ -245,27 +245,6 @@ fun NoticeToast(text: String?, onDone: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
-/** Builds the archive/restore/delete explanation from each assistant's capabilities (plan §6.1), keeping the three built-ins' exact wording. */
-fun archiveExplain(apps: List<String>, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin): String {
-    val lines = mutableListOf<String>()
-    apps.distinct().forEach { app ->
-        when (catalog.cardLayout(app)) {
-            "codex.v1" -> lines += "Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。"
-            "deepseek.v1" -> lines += "DeepSeek 没有删除对话的功能，只能恢复。"
-            "claude.v1" -> lines += "Claude 可以归档和恢复，需电脑解锁；有工作副本的会话请在电脑上归档。暂不支持删除。"
-            else -> {
-                val info = catalog.info(app)
-                val label = info.displayName()
-                when {
-                    info.caps.delete -> lines += "${label} 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。"
-                    info.caps.restore || info.caps.archive -> lines += "${label} 可以恢复，暂不支持删除。"
-                }
-            }
-        }
-    }
-    return lines.joinToString("")
-}
-
 /**
  * 设置 → 已归档对话 (web archivedSheet): by source; 恢复 brings one back. Codex ones can be ticked and deleted for good
  * after a confirmation; DeepSeek has no delete, so its rows only restore; Claude's restore when the computer has it.
@@ -288,12 +267,9 @@ fun ArchivedSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
     LaunchedEffect(Unit) { load() }
     val items = data?.rows("items") { it }.orEmpty()
     val deletable = data?.let { d -> d.optJSONArray("deletable")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } }.orEmpty()
-    val apps = data?.optJSONArray("apps")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
     val canDelete = items.filter { it.optBoolean("can_delete") && it.string("app") in deletable }
     TeleplySheet("已归档对话", onDismiss) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = p.accent, trackColor = p.line)
-        val explain = archiveExplain(apps, catalog)
-        if (explain.isNotBlank()) Text(explain, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
         note?.let { Text(it, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val d = data
         when {
@@ -357,7 +333,7 @@ private fun ArchivedRow(v: JSONObject, picked: Boolean, canPick: Boolean, enable
     val p = LocalTeleply.current
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 6.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         val title = v.string("title").ifBlank { "未命名对话" }
-        Box(
+        if (canPick) Box(
             Modifier.size(44.dp).clip(CircleShape)
                 .then(if (canPick) Modifier.clickable(role = Role.Checkbox, onClickLabel = if (picked) "不删除" else "选中删除", onClick = onPick) else Modifier)
                 .semantics { contentDescription = (if (picked) "不删除 " else "选中删除 ") + title; stateDescription = if (picked) "已选中" else "未选中" }
@@ -376,7 +352,11 @@ private fun ArchivedRow(v: JSONObject, picked: Boolean, canPick: Boolean, enable
             val line = listOf(v.string("folder"), when_).filter { it.isNotBlank() }.joinToString(" · ")
             if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
-        PillButton("恢复", onRestore, enabled = enabled, minHeight = 36.dp, description = "恢复 $title")
+        val catalog = LocalAgentCatalog.current
+        if (v.optBoolean("can_restore", catalog.info(v.string("app")).caps.restore)) {
+            if (catalog.cardLayout(v.string("app")) == "claude.v1") Text("先解锁电脑", style = MaterialTheme.typography.note, color = p.muted)
+            PillButton("恢复", onRestore, enabled = enabled, minHeight = 36.dp, description = "恢复 $title")
+        }
     }
 }
 

@@ -336,7 +336,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                 NoticeToast(s.notice, { vm.notice(null) })
                 ProgressLine(s.busy)
                 if (s.fixture) NoteBar("示例模式，未连接电脑", NoteTone.Info)
-                s.error?.let { NoteBar(it, NoteTone.Error, action = "重试", actionEnabled = !s.busy, onAction = vm::retry) }
+                FailureNote(s, vm)
                 if (chat.connection.contains("中断") || chat.connection.contains("失效")) NoteBar(chat.connection, NoteTone.Connection)
             }
             Column(
@@ -465,9 +465,10 @@ private fun MenuScope.ChatMenu(s: ReaderState, vm: ReaderViewModel, chat: Compos
     val unconfirmed = chat.submissions.count { it.label in listOf("提交中", "送达状态待确认") }
     if (s.catalog.can(s.app) { it.open }) MenuRow("电脑上打开", { vm.workspace.openOnComputer() }, icon = TeleplyIcons.Open)
     if (s.catalog.capsAt(s.app, JSONObject(chat.control.raw)).fork && s.chat?.kind != "subagent")
-        MenuRow("分叉提问", { sheets.fork = true }, icon = TeleplyIcons.Open)
-    s.chat?.takeIf { it.branches.isNotEmpty() }?.let { parent ->
-        MenuRow("侧边与分叉 (${maxOf(parent.branchCount, parent.branches.size)})", { sheets.branches = true }, icon = TeleplyIcons.Info)
+        MenuRow("从这里另开对话", { sheets.fork = true }, icon = TeleplyIcons.Open)
+    s.chat?.let { chat ->
+        val count = chat.branches.size + (if (chat.parent.isNotBlank()) 1 else 0)
+        if (count > 0) MenuRow("查看相关对话（$count）", { sheets.branches = true }, icon = TeleplyIcons.Info)
     }
     MenuRow("会话状态", onRuntime, icon = TeleplyIcons.Info)
     if (s.catalog.can(s.app) { it.usage }) MenuRow("用量", { sheets.usage = true }, icon = TeleplyIcons.Clock)
@@ -1354,18 +1355,19 @@ private fun DeepSeekCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewMode
 
 @Composable
 private fun ChatSheetsHost(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, sheets: ChatSheets) {
-    if (sheets.branches) TeleplySheet("侧边与分叉", { sheets.branches = false }) {
+    if (sheets.branches) TeleplySheet("相关对话", { sheets.branches = false }) {
+        s.chat?.takeIf { it.parent.isNotBlank() }?.let { child ->
+            CardRow("回到主对话", { sheets.branches = false; vm.open(Chat(child.parent, child.parentTitle, app = child.parentApp.ifBlank { s.app })) }, detail = child.parentTitle)
+        }
         s.chat?.branches?.forEach { branch ->
             CardRow(branch.title, { sheets.branches = false; vm.open(branch.copy(app = branch.app.ifBlank { s.app }, parentTitle = s.chat.title)) },
                 detail = listOf(branchLabel(branch.kind), statusLabel(branch.status), branch.step).filter(String::isNotBlank).joinToString(" · "))
         }
-        if (s.catalog.capsAt(s.app, raw).fork && s.chat?.kind != "subagent")
-            PillButton("新建分叉", { sheets.branches = false; sheets.fork = true })
     }
     if (sheets.fork) {
         val requestId = rememberSaveable { java.util.UUID.randomUUID().toString() }
         var prompt by rememberSaveable { mutableStateOf("") }
-        TeleplySheet("分叉提问", { if (!s.busy) sheets.fork = false }) {
+        TeleplySheet("从这里另开对话", { if (!s.busy) sheets.fork = false }) {
             Text("带着当前进度另开一条对话，不打断主对话。")
             val destination = VoiceDestination(ChatKey(s.scope, s.device?.id.orEmpty(), requestId, s.app),
                 s.chat?.title.orEmpty(), s.chat?.folder.orEmpty())
@@ -1373,7 +1375,7 @@ private fun ChatSheetsHost(s: ReaderState, vm: ReaderViewModel, chat: ComposerSt
                 field = { TeleplyTextField(prompt, { prompt = it }, "问题（可选）", enabled = !s.busy) }) { recording ->
                 if (!recording) {
                     Spacer(Modifier.weight(1f))
-                    PillButton(if (prompt.isBlank()) "直接分叉" else "分叉并发送", { vm.fork(requestId, prompt.trim()) },
+                    PillButton(if (prompt.isBlank()) "另开对话" else "另开并发送", { vm.fork(requestId, prompt.trim()) },
                         enabled = !s.busy && s.catalog.capsAt(s.app, raw).fork, style = PillStyle.Primary)
                 }
             }

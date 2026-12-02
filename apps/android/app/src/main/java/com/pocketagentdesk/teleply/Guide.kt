@@ -45,7 +45,7 @@ fun GuideIntro(close: () -> Unit, create: () -> Unit, login: () -> Unit, demo: (
     var page by rememberSaveable { mutableIntStateOf(0) }
     BackHandler { if (page > 0) page-- else close() }
     val titles = listOf("电脑上的 AI 编程助手，装进口袋", "要和电脑一起用", "只连你自己的电脑")
-    val captions = listOf("助手要你批准、做完的时候，锁屏上就能看到，点一下就回。", "在电脑上装遥应电脑端，用同一个账号登录，点「绑定这台电脑」。", "对话在你的手机和你的电脑之间转发，服务器不保存对话内容。")
+    val captions = listOf("助手要你批准、做完的时候，锁屏上就能看到，点一下就回。", "登录后，到「我的电脑」绑定电脑。", "对话在你的手机和你的电脑之间转发，服务器不保存对话内容。")
     Column(Modifier.fillMaxSize().background(accountColors().page).windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         TextButton(close, Modifier.align(Alignment.End)) { Text("跳过") }
@@ -106,10 +106,10 @@ private fun ApprovalIllustration() {
 }
 
 @Composable
-fun BindingSteps(appeared: Boolean) {
+fun BindingSteps(busy: Boolean, onRefresh: () -> Unit) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("1. 在电脑上装遥应")
+        Text("1. 在电脑上安装并打开遥应")
         Text(DesktopSite, style = MaterialTheme.typography.headlineSmall)
         Row {
             TextButton({ context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("遥应", "https://$DesktopSite")) }) { Text("复制") }
@@ -118,8 +118,9 @@ fun BindingSteps(appeared: Boolean) {
                 context.startActivity(Intent.createChooser(send, null))
             }) { Text("分享") }
         }
-        Text("2. 在电脑端用同一个账号登录，点「绑定这台电脑」")
-        Text(if (appeared) "✓ 电脑已出现" else "3. 等电脑出现")
+        Text("2. 用同一个账号登录")
+        Text("3. 点「绑定这台电脑」")
+        PillButton("刷新", onRefresh, enabled = !busy)
     }
 }
 
