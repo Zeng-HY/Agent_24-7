@@ -750,7 +750,7 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
             ChoiceList(model?.strings("efforts").orEmpty().map { it to effortName(it) }, chosen.string("effort"), idle, { e ->
                 c.selectSettings(JSONObject(chosen.toString()).put("effort", e), current)
             }) {
-                if (models.isEmpty()) MenuHint("电脑没有给出可选的模型")
+                if (models.isEmpty()) MenuHint("暂无可选模型")
                 models.forEach { m ->
                     val id = m.string("id")
                     val on = id == chosen.string("model")
@@ -819,7 +819,7 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
                 }
             }
         }
-        else -> MenuHint("电脑没有给出可选的模型")
+        else -> MenuHint("暂无可选模型")
     }
 }
 
@@ -846,7 +846,7 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
         }
         "claude.v1" -> {
             val options = raw.rows("mode_options") { it }
-            if (options.isEmpty()) MenuHint("电脑没有给出可选的模式")
+            if (options.isEmpty()) MenuHint("暂无可选模式")
             options.forEach { option ->
                 val on = current.string("mode") == option.string("name")
                 MenuRow(option.string("label").ifBlank { option.string("name") }, {
@@ -871,7 +871,7 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
                 }, detail = option.string("description").ifBlank { null }, trailing = check(on), enabled = idle)
             }
         }
-        else -> MenuHint("电脑没有给出可选的设置")
+        else -> MenuHint("暂无可选设置")
     }
 }
 

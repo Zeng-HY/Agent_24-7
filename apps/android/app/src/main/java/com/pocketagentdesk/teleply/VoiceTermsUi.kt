@@ -87,7 +87,7 @@ internal fun VoiceTermsSheet(connected: Boolean, call: suspend (String, JSONObje
                         }
                     }
                 }
-                if (data.entries.isEmpty()) InfoNote("加上你常说的人名、公司名、术语，转写会更准。不用加同音错字。")
+                if (data.entries.isEmpty()) InfoNote("填写常用人名、公司名或术语的正确写法即可。")
                 val groups = remember(data) {
                     val byWord = Collator.getInstance(Locale.CHINA)
                     data.entries.sortedWith { a, b -> byWord.compare(a.word, b.word) }.groupBy { it.category }

@@ -182,7 +182,7 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
                 ListTopBar(s, vm, onMenu)
                 ProgressLine(s.busy)
-                if (s.fixture) NoteBar("本地示例 · 固定数据 · 未连接真实服务", NoteTone.Info)
+                if (s.fixture) NoteBar("示例模式，未连接电脑", NoteTone.Info)
                 s.error?.let { NoteBar(it, NoteTone.Error, action = "重试", actionEnabled = !s.busy, onAction = vm::retry) }
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottom + 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -613,7 +613,7 @@ private fun EmptyList(s: ReaderState, vm: ReaderViewModel, searching: Boolean, c
     if (s.knownApps()?.isEmpty() == true) {
         Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("这台电脑上没有找到桌面应用", style = MaterialTheme.typography.titleMedium, color = p.text)
-            Text("没找到 Codex、Claude 或 DeepSeek 桌面版。装好后点重试；也可以在电脑的 remote_config.json 里用 \"apps\" 指定。", style = MaterialTheme.typography.note, color = p.muted)
+            Text("在电脑上安装 Codex、Claude 或 DeepSeek 桌面版，再点「重试」。", style = MaterialTheme.typography.note, color = p.muted)
             PillButton("重试", vm::retrySources)
         }
         return

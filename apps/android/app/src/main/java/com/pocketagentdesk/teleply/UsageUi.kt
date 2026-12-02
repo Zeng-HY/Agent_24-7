@@ -148,7 +148,7 @@ private fun CodexBlock(codex: CodexUsage, now: Long, sending: Boolean, zone: Zon
         Text(codex.reason.ifBlank { "读不到 Codex 的用量" }, style = MaterialTheme.typography.note, color = p.muted)
         return
     }
-    if (codex.reached != null) Text("Codex 的用量用完了", style = MaterialTheme.typography.note, color = p.error)
+    if (codex.reached != null) Text("已达用量上限", style = MaterialTheme.typography.note, color = p.error)
     codex.windows.forEach { window -> WindowRow(window, resetLine(window, codex.source, now, zone)) }
     val from = sourceLine(codex.source, codex.asOf, now, zone)
     if (from.isNotBlank()) Text(from, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
@@ -157,7 +157,7 @@ private fun CodexBlock(codex: CodexUsage, now: Long, sending: Boolean, zone: Zon
     }
     when {
         !codex.resets -> if (codex.source == "records") {
-            Text("重置次数要实时读到才显示，点「刷新」再读一次", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
+            Text("点「刷新」查看剩余重置次数。", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
         }
         codex.resetsAvailable == 0 -> Text("没有可用的重置次数", style = MaterialTheme.typography.note, color = p.muted)
         else -> {

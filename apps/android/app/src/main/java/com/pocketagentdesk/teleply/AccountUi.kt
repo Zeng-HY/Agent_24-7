@@ -277,7 +277,7 @@ fun LoginPage(s: ReaderState, vm: ReaderViewModel, create: Boolean = false) {
                 }
                 Spacer(Modifier.height(30.dp))
                 if (s.fixture) {
-                    Rise(2, key = s.fixture) { Text("示例无需真实账号或密码，数据都是固定的，不连接真实服务。", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 24.sp), color = c.muted) }
+                    Rise(2, key = s.fixture) { Text("示例无需真实账号或密码。", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 24.sp), color = c.muted) }
                 } else {
                     Rise(2) { AccountField(name, { name = it }, "邮箱或账号", keyboardType = KeyboardType.Email) }
                     Spacer(Modifier.height(12.dp))

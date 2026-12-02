@@ -350,7 +350,7 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
 
 @Composable private fun ColumnScope.ScreenNotes(s:ReaderState,vm:ReaderViewModel) {
     ProgressLine(s.busy)
-    if(s.fixture && s.screen!=Screen.Service) NoteBar("本地示例 · 固定数据 · 未连接真实服务",NoteTone.Info)
+    if(s.fixture && s.screen!=Screen.Service) NoteBar("示例模式，未连接电脑",NoteTone.Info)
     s.error?.let { NoteBar(it,NoteTone.Error,action=if(s.screen in listOf(Screen.Devices,Screen.Chats,Screen.Reading)) "重试" else null,actionEnabled=!s.busy,onAction=vm::retry) }
 }
 

@@ -135,7 +135,7 @@ fun WorkspaceDrawer(s: ReaderState, vm: ReaderViewModel, onClose: () -> Unit, wi
         }
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val (dot, text) = when {
-                s.fixture -> p.amber to "本地示例，未连接真实服务"
+                s.fixture -> p.amber to "示例模式，未连接电脑"
                 s.expired -> p.error to "登录已失效"
                 s.device == null -> p.muted to "没有选择电脑"
                 s.error != null -> p.amber to "${s.device.label} · 连接有问题"

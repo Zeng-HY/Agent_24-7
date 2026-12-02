@@ -285,14 +285,14 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                 item(key = "history-tools") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         if (s.older) PillButton("加载更早消息", loadOlder, enabled = !s.busy, style = PillStyle.Text)
-                        if (s.newer) InfoNote("这里是历史位置，后面还有更新的消息。", Modifier.padding(vertical = 8.dp))
+                        if (s.newer) InfoNote("下方还有更新的消息。", Modifier.padding(vertical = 8.dp))
                         if (!s.busy && s.messages.isEmpty() && !newPage && handoff == null) Text("暂无消息", style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(24.dp))
                     }
                 }
                 // A new conversation (0.8, web): its first message with where it stands, until the record has it.
                 if (newPage) item(key = "new-first") {
                     Reading {
-                        if (job == null) InfoNote("这个创建请求已经处理过了，请从对话列表打开。", Modifier.padding(vertical = 16.dp))
+                        if (job == null) InfoNote("请回到对话列表查看结果。", Modifier.padding(vertical = 16.dp))
                         else NewFirstMessage(job.text, newJobInline(job), job.problem) { vm.openJob(job) }
                     }
                 }
@@ -335,7 +335,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                 }
                 NoticeToast(s.notice, { vm.notice(null) })
                 ProgressLine(s.busy)
-                if (s.fixture) NoteBar("本地示例 · 固定数据 · 未连接真实服务", NoteTone.Info)
+                if (s.fixture) NoteBar("示例模式，未连接电脑", NoteTone.Info)
                 s.error?.let { NoteBar(it, NoteTone.Error, action = "重试", actionEnabled = !s.busy, onAction = vm::retry) }
                 if (chat.connection.contains("中断") || chat.connection.contains("失效")) NoteBar(chat.connection, NoteTone.Connection)
             }
@@ -1108,7 +1108,7 @@ private fun CodexApprovalCard(card: JSONObject, saved: JSONObject, vm: ReaderVie
                 PillButton("拒绝", { send("decline") }, enabled = !ws.busy, modifier = Modifier.weight(1f))
                 PillButton("允许一次", { send("accept") }, style = PillStyle.Primary, enabled = !ws.busy, modifier = Modifier.weight(1f))
             }
-            Text("只放行这一次；以后同样的操作还会再问。", style = MaterialTheme.typography.bodySmall, color = p.muted)
+            Text("仅允许本次操作，下次仍需批准。", style = MaterialTheme.typography.bodySmall, color = p.muted)
         }
     }
 }
@@ -1310,7 +1310,7 @@ private fun DeepSeekCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewMode
                 PillButton("拒绝", { c.action("deepseek/approval", JSONObject().put("event_id", event.string("eventId")).put("choice", "rejected")) }, enabled = !ws.busy, modifier = Modifier.weight(1f))
                 PillButton("仅允许本次", { c.action("deepseek/approval", JSONObject().put("event_id", event.string("eventId")).put("choice", "allowed-once")) }, style = PillStyle.Primary, enabled = !ws.busy, modifier = Modifier.weight(1f))
             }
-            Text("只放行这一次；以后同样的操作还会再问。", style = MaterialTheme.typography.bodySmall, color = p.muted)
+            Text("仅允许本次操作，下次仍需批准。", style = MaterialTheme.typography.bodySmall, color = p.muted)
         }
     }
     val events = raw.rows("interactions") { it }.filter { it.string("event") == "user-questions/request" }
@@ -1501,7 +1501,7 @@ private fun PendingSheet(chat: ComposerState, vm: ReaderViewModel, onDismiss: ()
     val p = LocalTeleply.current
     val rows = chat.submissions.filter { it.label in listOf("提交中", "送达状态待确认", "已接收", "已排队", MissingLabel) }
     TeleplySheet("待核对发送记录", onDismiss, trailing = "${rows.size} 条") {
-        InfoNote("这些消息的结果还没确认。核对只读取回执，不会重新发送。")
+        InfoNote("核对电脑是否收到消息，不会重发。")
         if (chat.checkNote.isNotBlank()) Text(chat.checkNote, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (rows.isEmpty()) Text("没有待核对的记录", style = MaterialTheme.typography.note, color = p.muted)
         rows.forEach { record ->
@@ -1566,7 +1566,7 @@ private fun PromptLibrarySheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var removing by remember { mutableStateOf<Int?>(null) }
     TeleplySheet("常用提示语", onDismiss) {
-        if (items.isEmpty() && editing == null) Text("还没有提示语。点下面的按钮加一条，以后可以一点插入草稿。", style = MaterialTheme.typography.note, color = p.muted)
+        if (items.isEmpty() && editing == null) Text("添加后，写消息时可直接插入提示语。", style = MaterialTheme.typography.note, color = p.muted)
         if (editing == null) {
             items.forEachIndexed { index, (title, body) ->
                 QuestionCard {

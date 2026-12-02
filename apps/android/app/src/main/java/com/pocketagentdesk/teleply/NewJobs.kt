@@ -154,7 +154,7 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
                 val now = current(rid) ?: return@launch
                 require(r.string("request_id").let { it.isBlank() || it == rid }) { "回执身份不匹配" }
                 // The computer has no submission for it: the same request may be sent on, it would not be created twice.
-                val pending = if (r.string("state") == "draft") JSONObject(r.toString()).put("state", "unconfirmed").put("can_submit", true).put("message", "服务器尚无提交记录。可继续发送同一请求，不会重复创建。") else r
+                val pending = if (r.string("state") == "draft") JSONObject(r.toString()).put("state", "unconfirmed").put("can_submit", true).put("message", "还没有发送记录。点「继续发送」不会重复创建对话。") else r
                 val next = now.copy(pending = pending.toString(), note = "")
                 put(next)
                 when (next.state) {
