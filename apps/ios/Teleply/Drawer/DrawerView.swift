@@ -39,6 +39,7 @@ struct DrawerView: View {
     let windowControlsInset: CGFloat
     let close: () -> Void
     @Environment(Chrome.self) private var chrome
+    @State private var expandedBranches: [String: Bool] = [:]
     @State private var folds = DrawerFolds()
 
     var body: some View {
@@ -149,11 +150,38 @@ struct DrawerView: View {
             })
             .transition(.opacity)
         case .chat(let chat, let place):
-            TreeChat(chat: chat, place: place, current: chat.id == model.chat?.id && chat.app == model.app, open: chrome.tap {
-                close()
-                model.open(chat)
-            })
-            .transition(.opacity)
+            let expanded = expandedBranches[row.id] ?? chat.branches.contains {
+                ($0.id == model.chat?.id && $0.app == model.app) || ["running", "waiting"].contains($0.status)
+            }
+            HStack {
+                TreeChat(chat: chat, place: place, current: chat.id == model.chat?.id && chat.app == model.app, open: chrome.tap {
+                    close()
+                    model.open(chat)
+                })
+                if chat.branchCount > 0 {
+                    Button(LF(expanded ? "▾ %lld" : "▸ %lld", chat.branchCount)) {
+                        expandedBranches[row.id] = !expanded
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                }
+            }
+            if expanded {
+                ForEach(chat.branches) { child in
+                    Button {
+                        close()
+                        model.openChild(child, parent: chat)
+                    } label: {
+                        HStack {
+                            Circle().fill(statusColor(child.status)).frame(width: 7, height: 7)
+                            Text(L(child.branchLabel ?? "子会话")).font(.caption)
+                            Text(child.title).lineLimit(1)
+                            Spacer()
+                        }
+                    }
+                    .padding(.leading, 48)
+                }
+            }
         case .more(let app, let project, let left):
             Button(action: chrome.tap { model.moreTree(app: app, project: project) }) {
                 Text("显示更多（还有 \(left) 个）")
@@ -168,7 +196,7 @@ struct DrawerView: View {
     }
 
     private func treeChat(_ row: JSONValue, app: String) -> Chat {
-        var chat = Chat(id: row["id"].string(), title: row["title"].string().isEmpty ? "未命名对话" : row["title"].string())
+        var chat = (try? parseChat(row)) ?? Chat(id: row["id"].string(), title: row["title"].string())
         chat.folder = row["folder"].string()
         chat.status = row["status"].string()
         chat.app = row["app"].string().isEmpty ? app : row["app"].string()

@@ -109,6 +109,7 @@ public struct DemoTransport: RelayFileTransport {
         case "send": reply = world.testingSend(body)
         case "stop": reply = world.testingStop(body)
         case "answer": reply = world.testingAnswer(body)
+        case "fork": reply = world.testingFork(body)
         case "create": reply = world.testingCreate(body)
         default: return Self.notFound
         }
@@ -224,8 +225,13 @@ public struct DemoTransport: RelayFileTransport {
         let app = query["app"] ?? "codex"
         let chat = query["id"] ?? ""
         switch route {
+<<<<<<< HEAD
         case "/api/agents/antigravity/state" where world.store != nil:
             return Self.json(world.control(app: "antigravity", chat: chat))
+=======
+        case "/api/settings/delegation":
+            return Self.json(["delegation_infer": .bool(world.state.withLock { $0.inferByDevice[device] ?? false })])
+>>>>>>> ios-list-conn
         case "/api/chats":
             return chats(device: device, app: app, query: query)
         case "/api/chat":
@@ -256,8 +262,16 @@ public struct DemoTransport: RelayFileTransport {
             return Self.json(DemoData.tree(device: device, apps: world.apps(of: device), more: query["more"], rows: world.firstPage(),
                                            deepseekProject: world.site?.project ?? "固定测试项目"))
         case "/api/chats/children":
-            let offset = Int(query["offset"] ?? "") ?? 0
-            let kids = chat == "deepseek-demo" ? DemoData.deepseekChildren : []
+            let offset = max(0, Int(query["offset"] ?? "") ?? 0)
+            let kids: [JSONValue]
+            if chat == "demo", app == "codex", query["group_delegated"] == "1" {
+                let root = groupedDemoRows(device: device, app: "all").first { $0["id"].string() == chat }
+                let embedded = root?["children"].array ?? []
+                kids = embedded + ((root?["child_count"].int() ?? 0) > embedded.count ? [readableDemoChild] : [])
+            } else {
+                let branches = world.firstPage().first { $0["app"].string() == app && $0["id"].string() == chat }?["branches"].array ?? []
+                kids = (chat == "deepseek-demo" ? DemoData.deepseekChildren : []) + branches
+            }
             return Self.json(["items": .array(Array(kids.dropFirst(offset).prefix(50))), "total": .number(Double(kids.count)), "offset": .number(Double(offset))])
         case "/api/status":
             return Self.json(["ok": true, "ui_version": "fixture"])
@@ -354,6 +368,16 @@ public struct DemoTransport: RelayFileTransport {
     func action(_ route: String, _ body: JSONValue, device: String) -> RelayResponse? {
         let reply: (status: Int, reply: JSONValue)
         switch route {
+        case "/api/settings/delegation":
+            guard case .bool(let flag) = body["delegation_infer"] else { return Self.json([:], status: 400) }
+            world.state.withLock { $0.inferByDevice[device] = flag }
+            reply = (200, ["delegation_infer": .bool(flag)])
+        case "/api/chats/unlink":
+            guard body["app"].string() == "deepseek", body["id"].string() == "deepseek-demo" else {
+                return Self.notFound
+            }
+            world.state.withLock { _ = $0.unlinkedDevices.insert(device) }
+            reply = (200, ["ok": true, "text": "已移出到顶层列表"])
         case "/api/codex/send", "/api/codex/stop", "/api/codex/queue-action", "/api/codex/answer":
             reply = world.command(app: "codex", route: String(route.dropFirst("/api/codex/".count)), body: body)
         case "/api/chat/send":
@@ -430,6 +454,45 @@ public struct DemoTransport: RelayFileTransport {
         return Self.json(reply.reply, status: reply.status)
     }
 
+    private var readableDemoChild: JSONValue {
+        DemoData.row("demo-review", "检查演示记录", "测试项目", "", "idle", "codex", DemoData.now,
+                     ["kind": "subagent", "parent": "demo", "readable": true])
+    }
+
+    private func groupedDemoRows(device: String, app: String) -> [JSONValue] {
+        let rows = world.firstPage()
+        let linked = !world.state.withLock { $0.unlinkedDevices.contains(device) }
+        guard world.apps(of: device).contains("deepseek"),
+              let parent = rows.first(where: { $0["id"].string() == "demo" }),
+              let child = rows.first(where: { $0["id"].string() == "deepseek-demo" }) else { return rows }
+        var delegated = child.object
+        delegated["kind"] = "delegated"
+        delegated["parent"] = parent["id"]
+        delegated["parent_app"] = parent["app"]
+        return rows.compactMap { row in
+            if row == child, linked {
+                if app == "deepseek" {
+                    var floated = child.object
+                    floated["delegated_from"] = ["app": parent["app"], "id": parent["id"], "title": parent["title"]]
+                    return .object(floated)
+                }
+                return nil
+            }
+            if row == parent {
+                var root = parent.object
+                if linked && app == "all" {
+                    root["children"] = [.object(delegated)]
+                    root["child_count"] = 2
+                } else {
+                    root["children"] = [readableDemoChild]
+                    root["child_count"] = 1
+                }
+                return .object(root)
+            }
+            return row
+        }
+    }
+
     func chats(device: String, app: String, query: [String: String]) -> RelayResponse {
         let words = query["query"] ?? ""
         switch words {
@@ -445,7 +508,8 @@ public struct DemoTransport: RelayFileTransport {
         let cursor = query["cursor"]
         let has = world.apps(of: device)
         let status = query["status"] ?? "all"
-        let rows = (cursor == nil ? world.firstPage() : [DemoData.older]).filter { row in
+        let first = query["group_delegated"] == "1" ? groupedDemoRows(device: device, app: app) : world.firstPage()
+        let rows = (cursor == nil ? first : [DemoData.older]).filter { row in
             has.contains(row["app"].string()) && (app == "all" || row["app"].string() == app)
                 && (words.isEmpty || row["title"].string().contains(words) || row["folder"].string().contains(words))
                 && Self.statusMatches(row["status"].string(), status)
@@ -465,9 +529,17 @@ public struct DemoTransport: RelayFileTransport {
     }
 
     func history(app: String, chat: String, before: String?) -> RelayResponse {
-        let title = world.firstPage().first { $0["id"].string() == chat }?["title"].string() ?? "固定对话"
+        let rows = world.firstPage()
+        let row = rows.first { $0["id"].string() == chat && $0["app"].string() == app }
+        let title = row?["title"].string() ?? "固定对话"
         var page: [String: JSONValue] = ["app": .string(app), "id": .string(chat), "title": .string(title),
                                          "folder": .string(world.site?.project ?? (app == "deepseek" ? "固定测试项目" : "测试项目")), "runtime": DemoData.runtime(app)]
+        if let row {
+            for key in ["parent", "kind", "branches", "branch_count"] where row.has(key) { page[key] = row[key] }
+            if row.has("parent") {
+                page["parent_title"] = rows.first { $0["id"] == row["parent"] && $0["app"] == row["app"] }?["title"]
+            }
+        }
         if let store = world.store {
             page["folder"] = .string(store.project)
             page["runtime"] = [:]
@@ -476,6 +548,8 @@ public struct DemoTransport: RelayFileTransport {
             page["messages"] = .array(site.messages(chat: chat))
         } else if chat == "performance" {
             page["messages"] = .array(DemoData.performance)
+        } else if page["kind"] == "fork", world.createdText(chat)?.isEmpty == true {
+            page["messages"] = []
         } else if let text = world.createdText(chat) {
             page["messages"] = [DemoData.message(chat + "-1", "user", text.isEmpty ? "请查看这些图片或引用。" : text),
                                 DemoData.message(chat + "-2", "assistant", "本地示例：收到，这是固定的回复。")]

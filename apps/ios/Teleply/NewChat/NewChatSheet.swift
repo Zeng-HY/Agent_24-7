@@ -66,6 +66,7 @@ struct NewChatSheet: View {
                             .foregroundStyle(Palette.danger)
                     }
                     NewComposer(model: model, app: app, saved: saved, ready: ready)
+                        .id(key)
                     if let note = workspace.newNote {
                         Text(L(note))
                             .noteFont()
@@ -353,6 +354,7 @@ private struct NewComposer: View {
     let app: String
     let saved: JSONValue
     let ready: Bool
+    @State private var voice = VoiceInput()
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -363,21 +365,29 @@ private struct NewComposer: View {
         let uploading = uploads.contains { $0["status"].string() != "ready" }
         let folder = saved["folder"].string()
         // 创建并发送 waits for a project where the assistant needs one (handoff 3.4; the three are unchanged).
-        let canCreate = ready && !workspace.busy && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || extras > 0) && !uploading
+        let canCreate = ready && !voice.active && !workspace.busy && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || extras > 0) && !uploading
             && (!folder.isEmpty || model.catalog.caps(app).newProjectless)
         VStack(alignment: .leading, spacing: 0) {
             if ready { AttachmentTiles(workspace: workspace, saved: saved) }
-            TextField("", text: Binding(get: { text }, set: { workspace.edit("first_message", .string($0)) }),
+            let draft = Binding(get: { ready ? workspace.saved["first_message"].string() : text },
+                                set: { workspace.edit("first_message", .string($0)) })
+            TextField("", text: draft,
                       prompt: Text("想做什么？").foregroundStyle(Palette.muted), axis: .vertical)
                 .bodyFont()
                 .foregroundStyle(Palette.ink)
                 .tint(Palette.accent)
                 .lineLimit(2...6)
                 .focused($focused)
-                .disabled(!ready)
+                .disabled(!ready || voice.active)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .accessibilityLabel(Text("首条消息"))
+            if ready, let key = workspace.key {
+                DraftVoiceControls(model: model, voice: voice, text: draft, title: "", folder: folder) {
+                    guard workspace.key == key, workspace.pane == "new", workspace.ready, !workspace.busy else { return nil }
+                    return key
+                }
+            }
             HStack(spacing: 4) {
                 AttachButton(model: model, app: app, enabled: ready)
                 Spacer(minLength: 0)

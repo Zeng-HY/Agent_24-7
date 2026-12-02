@@ -38,6 +38,24 @@ struct SettingsView: View {
                     }
                     .listRowBackground(Palette.controlFill)
                 }
+                Section {
+                    Toggle("将跨助手指挥的对话折叠到主对话下", isOn: Binding(get: { model.groupDelegated }, set: model.setGroupDelegated))
+                    Toggle("自动从记录识别第三方调度器", isOn: Binding(get: { model.delegationInfer ?? false }, set: { enabled in
+                        Task { await model.setDelegationInfer(enabled) }
+                    }))
+                    .disabled(model.device == nil || model.delegationInferBusy || model.delegationInfer == nil)
+                } header: {
+                    Text("跨助手归类")
+                } footer: {
+                    VStack(alignment: .leading) {
+                        Text("电脑会从记录中识别第三方调度器建立的指挥关系。")
+                        if let error = model.delegationError {
+                            Text(L(error)).foregroundStyle(Palette.danger)
+                            Button("重试") { Task { await model.loadDelegationSettings() } }
+                        }
+                    }
+                }
+                .listRowBackground(Palette.controlFill)
                 Section("外观") {
                     AppearanceChoice(selection: model.theme) { model.setAppearance($0) }
                         .listRowBackground(Color.clear)
@@ -83,6 +101,7 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Palette.page)
+            .task(id: model.device?.id) { await model.loadDelegationSettings() }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

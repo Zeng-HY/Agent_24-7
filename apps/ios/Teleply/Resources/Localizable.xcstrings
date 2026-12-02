@@ -1,36 +1,6 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
-    "退出录屏演示": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exit recording demo"
-          }
-        }
-      }
-    },
-    "打开后锁屏，几秒后会来一个批准请求。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lock your phone after opening. An approval request arrives in a few seconds."
-          }
-        }
-      }
-    },
-    "录屏演示": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Record a demo"
-          }
-        }
-      }
-    },
     "\n系统收集的崩溃报告（%lld 份）\n": {
       "localizations": {
         "en": {
@@ -101,6 +71,26 @@
         }
       }
     },
+    " · 由「%@」指挥": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Directed by “%@”"
+          }
+        }
+      }
+    },
+    " · 跨助手任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Cross-assistant task"
+          }
+        }
+      }
+    },
     " 后恢复": {
       "localizations": {
         "en": {
@@ -141,6 +131,26 @@
         }
       }
     },
+    "%@ · 已删除": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Deleted"
+          }
+        }
+      }
+    },
+    "%@ · 已更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Updated"
+          }
+        }
+      }
+    },
     "%@ · 已连接": {
       "localizations": {
         "en": {
@@ -157,6 +167,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ · Connection issue"
+          }
+        }
+      }
+    },
+    "%@ 正在跑的这条命令会被结束，它的结果作废；你的话会马上交给 %@。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The command that %@ is running will be ended and its result discarded; your words go to %@ right away."
+          }
+        }
+      }
+    },
+    "%@ 的新对话要选一个项目": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ needs a project for a new conversation"
+          }
+        }
+      }
+    },
+    "%@ 重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ reset"
           }
         }
       }
@@ -197,6 +237,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ limit reached, "
+          }
+        }
+      }
+    },
+    "%@（电脑离线）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (Computer Offline)"
           }
         }
       }
@@ -381,6 +431,16 @@
         }
       }
     },
+    "Claude 想问你（%@）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Asks You (%@)"
+          }
+        }
+      }
+    },
     "Claude 提议新开一个任务": {
       "localizations": {
         "en": {
@@ -427,6 +487,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Codex and Claude usage"
+          }
+        }
+      }
+    },
+    "Codex 想改文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex Wants to Change Files"
+          }
+        }
+      }
+    },
+    "Codex 想运行命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex Wants to Run a Command"
           }
         }
       }
@@ -531,6 +611,46 @@
         }
       }
     },
+    "Pro 语音": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro voice"
+          }
+        }
+      }
+    },
+    "Pro 转写 · 本月还剩 %lld 分钟": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro transcription · %lld min left this month"
+          }
+        }
+      }
+    },
+    "Pro 转写 · 本月还剩 %lld 小时": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro transcription · %lld hr left this month"
+          }
+        }
+      }
+    },
+    "Pro 转写中…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing with Pro…"
+          }
+        }
+      }
+    },
     "[图片：%@ · 可在当前文件中查看已授权资源]": {
       "localizations": {
         "en": {
@@ -581,12 +701,54 @@
         }
       }
     },
+    "iPhone 自带的预览打不开这份文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone’s Built-in Preview Can’t Open This File"
+          }
+        }
+      }
+    },
+    "▸ %lld": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "▸ %lld"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "▸ %lld"
+          }
+        }
+      }
+    },
     "▸ 子对话 %lld 个": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "▸ %lld Sub-conversations"
+          }
+        }
+      }
+    },
+    "▾ %lld": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "▾ %lld"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "▾ %lld"
           }
         }
       }
@@ -651,6 +813,16 @@
         }
       }
     },
+    "上一条没发出去：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last message wasn’t sent: %@"
+          }
+        }
+      }
+    },
     "上一条送达状态待确认": {
       "localizations": {
         "en": {
@@ -697,6 +869,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "About %@%% of context used"
+          }
+        }
+      }
+    },
+    "上下文已用约 %lld%%": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About %lld%% of context used"
           }
         }
       }
@@ -801,6 +983,16 @@
         }
       }
     },
+    "不删除 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don’t delete %@"
+          }
+        }
+      }
+    },
     "不放进任何项目": {
       "localizations": {
         "en": {
@@ -851,6 +1043,26 @@
         }
       }
     },
+    "个": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "items"
+          }
+        }
+      }
+    },
+    "个运行中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "running"
+          }
+        }
+      }
+    },
     "中": {
       "localizations": {
         "en": {
@@ -887,6 +1099,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "The model you picked earlier isn't in the computer's current list. Please choose again."
+          }
+        }
+      }
+    },
+    "也可以自己填写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Or write your own"
+          }
+        }
+      }
+    },
+    "也打开灵动岛吗？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Dynamic Island too?"
           }
         }
       }
@@ -961,6 +1193,16 @@
         }
       }
     },
+    "从左边选一个对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a conversation on the left"
+          }
+        }
+      }
+    },
     "从电脑选择文件": {
       "localizations": {
         "en": {
@@ -977,6 +1219,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Code"
+          }
+        }
+      }
+    },
+    "代码页用 highlight.js 11.12.0（BSD-3-Clause），许可证全文如下：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The code page uses highlight.js 11.12.0 (BSD-3-Clause). The full license follows:"
+          }
+        }
+      }
+    },
+    "以后再说": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maybe later"
           }
         }
       }
@@ -1031,12 +1293,54 @@
         }
       }
     },
+    "侧边": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "侧边"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side chat"
+          }
+        }
+      }
+    },
+    "侧边与分叉": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "侧边与分叉"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side chats and forks"
+          }
+        }
+      }
+    },
     "保存": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Save"
+          }
+        }
+      }
+    },
+    "保存到手机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to iPhone"
           }
         }
       }
@@ -1111,6 +1415,16 @@
         }
       }
     },
+    "允许一次": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Once"
+          }
+        }
+      }
+    },
     "先不用": {
       "localizations": {
         "en": {
@@ -1147,6 +1461,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign in first, then use this."
+          }
+        }
+      }
+    },
+    "先看看示例": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try the demo"
           }
         }
       }
@@ -1221,6 +1545,16 @@
         }
       }
     },
+    "共 %lld 项，解压后 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Items: %lld · %@ unpacked"
+          }
+        }
+      }
+    },
     "关于遥应": {
       "localizations": {
         "en": {
@@ -1247,6 +1581,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Turn Off Test Island"
+          }
+        }
+      }
+    },
+    "关闭": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
           }
         }
       }
@@ -1311,6 +1655,16 @@
         }
       }
     },
+    "写下答案（只用于这一次提交）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write your answer (used once for this submission)"
+          }
+        }
+      }
+    },
     "写下需要调整的地方…": {
       "localizations": {
         "en": {
@@ -1361,12 +1715,70 @@
         }
       }
     },
+    "分叉": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分叉"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fork"
+          }
+        }
+      }
+    },
+    "分叉已创建，请重新发送首条消息": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分叉已创建，请重新发送首条消息"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fork created. Send the first message again."
+          }
+        }
+      }
+    },
+    "分叉提问": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分叉提问"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask in a fork"
+          }
+        }
+      }
+    },
     "分组": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Group By"
+          }
+        }
+      }
+    },
+    "切换权限": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch permissions"
           }
         }
       }
@@ -1441,6 +1853,22 @@
         }
       }
     },
+    "创建分叉": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建分叉"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create fork"
+          }
+        }
+      }
+    },
     "创建并发送": {
       "localizations": {
         "en": {
@@ -1481,12 +1909,32 @@
         }
       }
     },
+    "删了 %lld 个，%lld 个没删：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted: %lld · not deleted: %lld · %@"
+          }
+        }
+      }
+    },
     "删除": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Delete"
+          }
+        }
+      }
+    },
+    "删除原第%@行：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted old line %@: %@"
           }
         }
       }
@@ -1651,6 +2099,26 @@
         }
       }
     },
+    "助手等你批准、做完的时候，用通知叫你。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get notified when an agent needs approval or finishes a task."
+          }
+        }
+      }
+    },
+    "助手要你批准、做完的时候，锁屏上就能看到，点一下就回。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See approvals and finished tasks on your Lock Screen. Tap to reply."
+          }
+        }
+      }
+    },
     "包名": {
       "localizations": {
         "en": {
@@ -1671,6 +2139,16 @@
         }
       }
     },
+    "单次录音最长 5 分钟": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings can be up to 5 minutes long."
+          }
+        }
+      }
+    },
     "历史位置已变化，请回到最新消息后重试。": {
       "localizations": {
         "en": {
@@ -1687,6 +2165,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Past Plans"
+          }
+        }
+      }
+    },
+    "压缩上下文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compact context"
           }
         }
       }
@@ -1721,12 +2209,32 @@
         }
       }
     },
+    "去登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to sign in"
+          }
+        }
+      }
+    },
     "去选择 ›": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Choose ›"
+          }
+        }
+      }
+    },
+    "反馈": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Feedback"
           }
         }
       }
@@ -1771,6 +2279,16 @@
         }
       }
     },
+    "发送（插话）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send (Steer)"
+          }
+        }
+      }
+    },
     "取消": {
       "localizations": {
         "en": {
@@ -1791,6 +2309,46 @@
         }
       }
     },
+    "只从手机上去掉这条。如果电脑其实收到了，它仍会出现在对话里。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This removes the record from the iPhone only. If the computer did receive it, it will still appear in the conversation."
+          }
+        }
+      }
+    },
+    "只从手机上去掉这条？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove This From the iPhone Only?"
+          }
+        }
+      }
+    },
+    "只列了前 %lld 项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing the first %lld items"
+          }
+        }
+      }
+    },
+    "只列了前 %lld 项，共 %lld 项": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing the first %lld of %lld items"
+          }
+        }
+      }
+    },
     "只填读音差得远、老是错的写法；同音字不用填": {
       "localizations": {
         "en": {
@@ -1807,6 +2365,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Allows it this time only. You'll be asked again for the same action."
+          }
+        }
+      }
+    },
+    "只显示了前 %lld 行，共 %lld 行": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing the first %lld of %lld rows"
+          }
+        }
+      }
+    },
+    "只显示了开头 %@ MB，共 %@ MB，可以保存后看全文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing the first %@ MB of %@ MB. Save the file to read all of it."
           }
         }
       }
@@ -1851,12 +2429,52 @@
         }
       }
     },
+    "只连你自己的电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only your own computer"
+          }
+        }
+      }
+    },
     "可以先写下一条，创建完成后发送": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "You can write the next message now; it will send once the conversation is created."
+          }
+        }
+      }
+    },
+    "可用的命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available commands"
+          }
+        }
+      }
+    },
+    "可用的技能": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available skills"
+          }
+        }
+      }
+    },
+    "可用重置：%lld 次": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resets available: %lld"
           }
         }
       }
@@ -1991,6 +2609,26 @@
         }
       }
     },
+    "图片菜单": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image Menu"
+          }
+        }
+      }
+    },
+    "图片超过 %lldMB，传不上去": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The image is over %lld MB and can’t be uploaded."
+          }
+        }
+      }
+    },
     "图片超过 20MB，传不上去": {
       "localizations": {
         "en": {
@@ -2031,6 +2669,16 @@
         }
       }
     },
+    "在卡片上选一下，助手就会收到你的决定。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an option to send your decision to the agent."
+          }
+        }
+      }
+    },
     "在干活": {
       "localizations": {
         "en": {
@@ -2041,12 +2689,52 @@
         }
       }
     },
+    "在文件页打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in File Page"
+          }
+        }
+      }
+    },
     "在电脑上点「%@」": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Select “%@” on the computer"
+          }
+        }
+      }
+    },
+    "在电脑上装遥应": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Teleply on your computer"
+          }
+        }
+      }
+    },
+    "在电脑上装遥应电脑端，用同一个账号登录，点「绑定这台电脑」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Teleply on your computer. Sign in with the same account and click “Bind this computer”."
+          }
+        }
+      }
+    },
+    "在电脑端用同一个账号登录，点「绑定这台电脑」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in on your computer with the same account and click “Bind this computer”."
           }
         }
       }
@@ -2097,6 +2785,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Places"
+          }
+        }
+      }
+    },
+    "填到末尾": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to End"
           }
         }
       }
@@ -2193,12 +2891,32 @@
         }
       }
     },
+    "复制命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Command"
+          }
+        }
+      }
+    },
     "复制文件内容": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Copy File Contents"
+          }
+        }
+      }
+    },
+    "复制文件路径": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy File Paths"
           }
         }
       }
@@ -2293,6 +3011,32 @@
         }
       }
     },
+    "子会话": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子会话"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Child session"
+          }
+        }
+      }
+    },
+    "子对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sub-chats"
+          }
+        }
+      }
+    },
     "子智能体 · ": {
       "localizations": {
         "en": {
@@ -2303,12 +3047,42 @@
         }
       }
     },
+    "子智能体 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subagent · %@"
+          }
+        }
+      }
+    },
     "存在未完成或失败的附件，请重选或移除后再发送": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Some attachments are incomplete or failed. Reselect or remove them before sending."
+          }
+        }
+      }
+    },
+    "安全审查": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Security review"
+          }
+        }
+      }
+    },
+    "完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
           }
         }
       }
@@ -2403,6 +3177,26 @@
         }
       }
     },
+    "审查当前的代码改动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the current code changes"
+          }
+        }
+      }
+    },
+    "审查改动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review changes"
+          }
+        }
+      }
+    },
     "密码": {
       "localizations": {
         "en": {
@@ -2449,6 +3243,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Creating conversation…"
+          }
+        }
+      }
+    },
+    "对话在你的手机和你的电脑之间转发，服务器不保存对话内容。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats pass between your phone and computer. The server doesn’t store their contents."
           }
         }
       }
@@ -2513,6 +3317,16 @@
         }
       }
     },
+    "对话页上方多一行黄字：是否跟着最新内容、离底部远近、手指在不在滑，以及刚才是什么把页面拉动了。查「往上翻被拉回底部」用，查完关掉。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adds a yellow line at the top of the conversation: whether it follows the newest content, how far it is from the bottom, whether a finger is scrolling, and what just moved the page. Use it to look into “scrolling up snaps back to the bottom”, then turn it off."
+          }
+        }
+      }
+    },
     "导出 %lld\n\n": {
       "localizations": {
         "en": {
@@ -2529,6 +3343,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Export Diagnostics"
+          }
+        }
+      }
+    },
+    "将跨助手指挥的对话折叠到主对话下": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group delegated conversations under their parent"
+          }
+        }
+      }
+    },
+    "小提示已重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tips reset"
           }
         }
       }
@@ -2573,12 +3407,32 @@
         }
       }
     },
+    "展开全部 %lld 行": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show all %lld lines"
+          }
+        }
+      }
+    },
     "展开完整计划": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Expand Full Plan"
+          }
+        }
+      }
+    },
+    "展开对话列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Conversation List"
           }
         }
       }
@@ -2613,12 +3467,32 @@
         }
       }
     },
+    "工作文件夹：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working folder: %@"
+          }
+        }
+      }
+    },
     "差异显示": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Diff Display"
+          }
+        }
+      }
+    },
+    "已交给 Codex": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handed to Codex"
           }
         }
       }
@@ -2649,6 +3523,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saved to the selected location: "
+          }
+        }
+      }
+    },
+    "已保存到所选位置：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to the selected location: %@"
           }
         }
       }
@@ -2729,6 +3613,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "No matches among the loaded skills, and some sources couldn't be read."
+          }
+        }
+      }
+    },
+    "已取消": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelled"
           }
         }
       }
@@ -2863,6 +3757,26 @@
         }
       }
     },
+    "已批准": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved"
+          }
+        }
+      }
+    },
+    "已换成电脑转写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replaced with the computer’s transcript"
+          }
+        }
+      }
+    },
     "已排队": {
       "localizations": {
         "en": {
@@ -2933,6 +3847,126 @@
         }
       }
     },
+    "已核对：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: %@"
+          }
+        }
+      }
+    },
+    "已核对：Claude 的记录里还没看到这条": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: Not in Claude’s record yet"
+          }
+        }
+      }
+    },
+    "已核对：已取消排队": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: Removed from Queue"
+          }
+        }
+      }
+    },
+    "已核对：已排队": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: Queued"
+          }
+        }
+      }
+    },
+    "已核对：已送达": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: Delivered"
+          }
+        }
+      }
+    },
+    "已核对：提交中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: Submitting"
+          }
+        }
+      }
+    },
+    "已核对：未接收": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: Not Received"
+          }
+        }
+      }
+    },
+    "已核对：电脑收到了，还在处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: The computer received it and is still working on it"
+          }
+        }
+      }
+    },
+    "已核对：电脑查不到这条的记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: The computer has no record of it"
+          }
+        }
+      }
+    },
+    "已核对：电脑没收到": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: Computer didn’t receive it"
+          }
+        }
+      }
+    },
+    "已核对：送达状态待确认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked: Delivery Unconfirmed"
+          }
+        }
+      }
+    },
+    "已用 %lld 分钟，每月 %lld 分钟，%@ 重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld min used of %lld min per month, resets %@"
+          }
+        }
+      }
+    },
     "已用 %lld%%": {
       "localizations": {
         "en": {
@@ -2943,12 +3977,32 @@
         }
       }
     },
+    "已用%@ · 窗口%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used %@ · Window %@"
+          }
+        }
+      }
+    },
     "已用%lld · 窗口%lld": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Used %lld · Window %lld"
+          }
+        }
+      }
+    },
+    "已移出到顶层列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved to the top-level list"
           }
         }
       }
@@ -2973,6 +4027,16 @@
         }
       }
     },
+    "已答 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answered · %@"
+          }
+        }
+      }
+    },
     "已结束": {
       "localizations": {
         "en": {
@@ -2989,6 +4053,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Read back the selected settings"
+          }
+        }
+      }
+    },
+    "已过时，请在电脑上处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expired. Handle this on the computer."
           }
         }
       }
@@ -3143,6 +4217,16 @@
         }
       }
     },
+    "归档于 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archived %@"
+          }
+        }
+      }
+    },
     "当前会话已变化，未恢复附件": {
       "localizations": {
         "en": {
@@ -3159,6 +4243,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Current Password"
+          }
+        }
+      }
+    },
+    "当前对话无法分叉": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前对话无法分叉"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forking is unavailable in this chat."
           }
         }
       }
@@ -3203,6 +4303,16 @@
         }
       }
     },
+    "当前条件：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filters: %@"
+          }
+        }
+      }
+    },
     "当前来源不支持操作": {
       "localizations": {
         "en": {
@@ -3219,6 +4329,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Current version"
+          }
+        }
+      }
+    },
+    "录屏演示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record a demo"
           }
         }
       }
@@ -3373,6 +4493,16 @@
         }
       }
     },
+    "恢复 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore %@"
+          }
+        }
+      }
+    },
     "恢复提交快照": {
       "localizations": {
         "en": {
@@ -3439,6 +4569,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Succeeded"
+          }
+        }
+      }
+    },
+    "我有账号，登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I have an account"
           }
         }
       }
@@ -3513,12 +4653,32 @@
         }
       }
     },
+    "打开 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open %@"
+          }
+        }
+      }
+    },
     "打开了。手机发出去的对话会出现岛；电脑上开始的跑过一分钟也会。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Turned on. Conversations sent from your iPhone show a Dynamic Island; ones started on the computer appear after a minute."
+          }
+        }
+      }
+    },
+    "打开后锁屏，几秒后会来一个批准请求。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock your phone after opening. An approval request arrives in a few seconds."
           }
         }
       }
@@ -3563,6 +4723,16 @@
         }
       }
     },
+    "打开灵动岛": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Dynamic Island"
+          }
+        }
+      }
+    },
     "打开系统设置": {
       "localizations": {
         "en": {
@@ -3573,12 +4743,32 @@
         }
       }
     },
+    "打开通知": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on notifications"
+          }
+        }
+      }
+    },
     "执行计划": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Execute Plan"
+          }
+        }
+      }
+    },
+    "批准": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve"
           }
         }
       }
@@ -3633,6 +4823,26 @@
         }
       }
     },
+    "把较早的对话压成摘要，腾出上下文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarize earlier messages to free up context"
+          }
+        }
+      }
+    },
+    "把较早的对话压成摘要，腾出上下文；后面可写要保留的重点": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarize earlier messages to free up context; add what to keep after it"
+          }
+        }
+      }
+    },
     "拍照": {
       "localizations": {
         "en": {
@@ -3663,6 +4873,26 @@
         }
       }
     },
+    "按住可排队": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold to Queue"
+          }
+        }
+      }
+    },
+    "按住麦克风说话，松手后可以改文字。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold the mic to talk, then release to edit."
+          }
+        }
+      }
+    },
     "按来源应用": {
       "localizations": {
         "en": {
@@ -3679,6 +4909,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Project"
+          }
+        }
+      }
+    },
+    "换一个权限档位（沙盒和批准方式）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick another permission preset (sandbox and approvals)"
           }
         }
       }
@@ -3733,6 +4973,16 @@
         }
       }
     },
+    "排队到这一轮结束后再发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue for After This Turn"
+          }
+        }
+      }
+    },
     "推理强度": {
       "localizations": {
         "en": {
@@ -3743,12 +4993,32 @@
         }
       }
     },
+    "提交": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Submit"
+          }
+        }
+      }
+    },
     "提交中": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Submitting"
+          }
+        }
+      }
+    },
+    "提交中…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Submitting…"
           }
         }
       }
@@ -3853,6 +5123,16 @@
         }
       }
     },
+    "搜索：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search: %@"
+          }
+        }
+      }
+    },
     "撤回这条": {
       "localizations": {
         "en": {
@@ -3893,6 +5173,36 @@
         }
       }
     },
+    "收起": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse"
+          }
+        }
+      }
+    },
+    "收起子对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Sub-chats"
+          }
+        }
+      }
+    },
+    "收起对话列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Conversation List"
+          }
+        }
+      }
+    },
     "收起计划": {
       "localizations": {
         "en": {
@@ -3929,6 +5239,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enlarge "
+          }
+        }
+      }
+    },
+    "放大看 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom in on %@"
           }
         }
       }
@@ -4013,12 +5333,32 @@
         }
       }
     },
+    "文件是空的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is empty"
+          }
+        }
+      }
+    },
     "文件是空的，没有上传": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "The file is empty, so it wasn't uploaded."
+          }
+        }
+      }
+    },
+    "文件本身没有问题。它太大或太复杂（比如几百页、几百张表），苹果系统自带的转换器处理不了。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file itself is fine. It is too large or too complex (for example, hundreds of pages or tables) for Apple’s built-in converter."
           }
         }
       }
@@ -4109,6 +5449,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Disconnected: "
+          }
+        }
+      }
+    },
+    "新增第%@行：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added line %@: %@"
           }
         }
       }
@@ -4223,6 +5573,16 @@
         }
       }
     },
+    "新手指引": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting started"
+          }
+        }
+      }
+    },
     "新版本由 TestFlight 提醒和安装。": {
       "localizations": {
         "en": {
@@ -4259,6 +5619,32 @@
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't save the submission snapshot. Nothing was sent."
+          }
+        }
+      }
+    },
+    "无法确认分叉结果": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认分叉结果"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm the fork."
+          }
+        }
+      }
+    },
+    "无法读取归类设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read grouping settings"
           }
         }
       }
@@ -4303,6 +5689,16 @@
         }
       }
     },
+    "显示/隐藏对话列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show/Hide Conversation List"
+          }
+        }
+      }
+    },
     "显示全部": {
       "localizations": {
         "en": {
@@ -4339,6 +5735,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Show More (%lld remaining)"
+          }
+        }
+      }
+    },
+    "显示滚动诊断": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Scroll Diagnostics"
           }
         }
       }
@@ -4513,6 +5919,26 @@
         }
       }
     },
+    "最后活动 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last active %@"
+          }
+        }
+      }
+    },
+    "最多%lld张图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image limit: %lld"
+          }
+        }
+      }
+    },
     "最多5张图片": {
       "localizations": {
         "en": {
@@ -4549,6 +5975,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Recent requests and logs\n"
+          }
+        }
+      }
+    },
+    "最近输入 %@ tokens · 窗口大小未知": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last input %@ tokens · Window size unknown"
           }
         }
       }
@@ -4773,6 +6209,16 @@
         }
       }
     },
+    "未选择": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Selected"
+          }
+        }
+      }
+    },
     "本地固定场景": {
       "localizations": {
         "en": {
@@ -4813,6 +6259,26 @@
         }
       }
     },
+    "本月 Pro 语音时长用完了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your monthly Pro voice time is used up."
+          }
+        }
+      }
+    },
+    "本月 Pro 语音时长用完了，%@ 重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your monthly Pro voice time is used up. Resets %@."
+          }
+        }
+      }
+    },
     "本轮差异": {
       "localizations": {
         "en": {
@@ -4829,6 +6295,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Changes this turn: "
+          }
+        }
+      }
+    },
+    "本轮差异：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes this turn: %@"
           }
         }
       }
@@ -4929,6 +6405,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Source: "
+          }
+        }
+      }
+    },
+    "来源：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source: %@"
           }
         }
       }
@@ -5043,6 +6529,26 @@
         }
       }
     },
+    "查看 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View %@"
+          }
+        }
+      }
+    },
+    "查看原文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Source"
+          }
+        }
+      }
+    },
     "查看成果文件": {
       "localizations": {
         "en": {
@@ -5059,6 +6565,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "View Source"
+          }
+        }
+      }
+    },
+    "查看表格": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Table"
           }
         }
       }
@@ -5139,6 +6655,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The desktop options changed. Refresh."
+          }
+        }
+      }
+    },
+    "检查当前改动里的安全问题": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the current changes for security issues"
           }
         }
       }
@@ -5335,12 +6861,32 @@
         }
       }
     },
+    "正在打开…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening…"
+          }
+        }
+      }
+    },
     "正在提交，结果可核对": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Submitting. You can verify the result."
+          }
+        }
+      }
+    },
+    "正在核对…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
           }
         }
       }
@@ -5385,6 +6931,16 @@
         }
       }
     },
+    "正在确认是否开放注册…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking Sign-Up Availability…"
+          }
+        }
+      }
+    },
     "正在确认首条消息": {
       "localizations": {
         "en": {
@@ -5411,6 +6967,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Loading"
+          }
+        }
+      }
+    },
+    "正在读取…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading…"
           }
         }
       }
@@ -5515,6 +7081,22 @@
         }
       }
     },
+    "此电脑端不支持分叉，请更新电脑端": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此电脑端不支持分叉，请更新电脑端"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the desktop app to fork a chat."
+          }
+        }
+      }
+    },
     "每行一个词，存在电脑上。": {
       "localizations": {
         "en": {
@@ -5575,6 +7157,16 @@
         }
       }
     },
+    "没删除：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not deleted: %@"
+          }
+        }
+      }
+    },
     "没发出去": {
       "localizations": {
         "en": {
@@ -5621,6 +7213,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't restore: "
+          }
+        }
+      }
+    },
+    "没恢复：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not restored: %@"
           }
         }
       }
@@ -5735,12 +7337,32 @@
         }
       }
     },
+    "没有找到匹配的命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching commands"
+          }
+        }
+      }
+    },
     "没有找到匹配的对话。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "No matching conversations found."
+          }
+        }
+      }
+    },
+    "没有找到匹配的技能": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching skills"
           }
         }
       }
@@ -5815,12 +7437,52 @@
         }
       }
     },
+    "没确认这次用成了没有。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t confirm whether this went through."
+          }
+        }
+      }
+    },
+    "没能加载缩略图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load the thumbnail"
+          }
+        }
+      }
+    },
+    "没能打开这张图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Open This Image"
+          }
+        }
+      }
+    },
     "没读到词典：": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't read the dictionary: "
+          }
+        }
+      }
+    },
+    "没读到词典：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read the word list: %@"
           }
         }
       }
@@ -5985,6 +7647,16 @@
         }
       }
     },
+    "滚动诊断": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scroll Diagnostics"
+          }
+        }
+      }
+    },
     "灵动岛": {
       "localizations": {
         "en": {
@@ -6001,6 +7673,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dynamic Island Style"
+          }
+        }
+      }
+    },
+    "点加号就能加图片。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the plus button to add a picture."
           }
         }
       }
@@ -6075,6 +7757,26 @@
         }
       }
     },
+    "状态：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status: %@"
+          }
+        }
+      }
+    },
+    "生成 CLAUDE.md": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write CLAUDE.md"
+          }
+        }
+      }
+    },
     "用 DeepSeek 当前的设置": {
       "localizations": {
         "en": {
@@ -6095,12 +7797,32 @@
         }
       }
     },
+    "用原来的请求编号重发这条消息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send this message again with the same request id"
+          }
+        }
+      }
+    },
     "用快速查看打开": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Open in Quick Look"
+          }
+        }
+      }
+    },
+    "用我的电脑转写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use my computer for transcription"
           }
         }
       }
@@ -6185,6 +7907,16 @@
         }
       }
     },
+    "电脑上已经没有在等这张卡片，上次的回答已处理。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer is no longer waiting for this card; the last answer was handled."
+          }
+        }
+      }
+    },
     "电脑上打开": {
       "localizations": {
         "en": {
@@ -6211,6 +7943,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This conversation isn't open on your computer. Tap “Open on Computer”, then send."
+          }
+        }
+      }
+    },
+    "电脑上的 AI 编程助手，装进口袋": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your coding agents, in your pocket"
           }
         }
       }
@@ -6265,12 +8007,42 @@
         }
       }
     },
+    "电脑上的项目这次没读到：%@，先用手机上记着的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read the projects on the computer this time: %@. Using what’s saved on your iPhone for now."
+          }
+        }
+      }
+    },
+    "电脑上还在等这张卡片；上次那一下可能没送到，请再答一次。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer is still waiting for this card; the last tap may not have arrived. Answer again."
+          }
+        }
+      }
+    },
     "电脑上还没有项目文件夹": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "No project folders on your computer yet"
+          }
+        }
+      }
+    },
+    "电脑会从记录中识别第三方调度器建立的指挥关系。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your computer checks conversation records for tasks assigned by third-party schedulers."
           }
         }
       }
@@ -6315,12 +8087,52 @@
         }
       }
     },
+    "电脑查不到这条的记录，可能没收到。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer has no record of this message; it may not have received it."
+          }
+        }
+      }
+    },
     "电脑标识无效": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Invalid computer identifier."
+          }
+        }
+      }
+    },
+    "电脑没听清，保留 iPhone 的识别": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer didn’t catch that; kept iPhone’s text"
+          }
+        }
+      }
+    },
+    "电脑没收到这条消息，可以重发。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer didn’t receive this message. You can send it again."
+          }
+        }
+      }
+    },
+    "电脑没有结束这条命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer didn’t end this command"
           }
         }
       }
@@ -6371,6 +8183,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "After the computer transcribes your speech, it cleans up the spoken wording into written text. You can undo this."
+          }
+        }
+      }
+    },
+    "电脑转写中…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing on the computer…"
+          }
+        }
+      }
+    },
+    "电脑转写没成功，保留 iPhone 的识别": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer transcription failed; kept iPhone’s text"
           }
         }
       }
@@ -6475,6 +8307,16 @@
         }
       }
     },
+    "看 PDF 版": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View PDF Version"
+          }
+        }
+      }
+    },
     "真机上遥应一台电脑一个岛；同时有几个对话时，紧凑样子显示个数。这里是各种状态的样子，尺寸是按苹果的规格近似画的。": {
       "localizations": {
         "en": {
@@ -6485,12 +8327,32 @@
         }
       }
     },
+    "知道了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Got It"
+          }
+        }
+      }
+    },
     "确定": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "OK"
+          }
+        }
+      }
+    },
+    "确认改成「%@」？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to “%@”?"
           }
         }
       }
@@ -6545,6 +8407,26 @@
         }
       }
     },
+    "移出": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move out"
+          }
+        }
+      }
+    },
+    "移出失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not move the conversation"
+          }
+        }
+      }
+    },
     "移除": {
       "localizations": {
         "en": {
@@ -6585,6 +8467,16 @@
         }
       }
     },
+    "移除引用 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove reference %@"
+          }
+        }
+      }
+    },
     "移除这一条？": {
       "localizations": {
         "en": {
@@ -6605,6 +8497,16 @@
         }
       }
     },
+    "移除这条待确认的记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this unconfirmed record"
+          }
+        }
+      }
+    },
     "移除这条没发出去的记录": {
       "localizations": {
         "en": {
@@ -6615,12 +8517,32 @@
         }
       }
     },
+    "移除这条电脑没收到的记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this record the computer didn’t receive"
+          }
+        }
+      }
+    },
     "移除附件 ": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Remove attachment "
+          }
+        }
+      }
+    },
+    "移除附件 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove attachment %@"
           }
         }
       }
@@ -6655,6 +8577,16 @@
         }
       }
     },
+    "第 %lld 张，共 %lld 张": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld of %lld"
+          }
+        }
+      }
+    },
     "第 %lld 档": {
       "localizations": {
         "en": {
@@ -6665,12 +8597,42 @@
         }
       }
     },
+    "第 %lld 页，共 %lld 页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page %lld of %lld"
+          }
+        }
+      }
+    },
+    "第%@行：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Line %@: %@"
+          }
+        }
+      }
+    },
     "第%lld行：": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Line %lld: "
+          }
+        }
+      }
+    },
+    "等 %@ 做完这一步再插进去 · 已等 %lld 秒": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for %@ to finish this step · %lld s"
           }
         }
       }
@@ -6721,6 +8683,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Awaiting update"
+          }
+        }
+      }
+    },
+    "等电脑出现": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for your computer to appear"
           }
         }
       }
@@ -6825,12 +8797,52 @@
         }
       }
     },
+    "终端": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal"
+          }
+        }
+      }
+    },
     "结束": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Ended"
+          }
+        }
+      }
+    },
+    "结束命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Command"
+          }
+        }
+      }
+    },
+    "结束这条命令，马上插话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End This Command and Steer Now"
+          }
+        }
+      }
+    },
+    "结束这条命令？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End This Command?"
           }
         }
       }
@@ -6851,6 +8863,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "For development and troubleshooting. You don't normally need these."
+          }
+        }
+      }
+    },
+    "给这个对话记一条反馈": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record feedback about this conversation"
           }
         }
       }
@@ -6935,12 +8957,42 @@
         }
       }
     },
+    "网页预览：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web preview: %@"
+          }
+        }
+      }
+    },
+    "自动从记录识别第三方调度器": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detect third-party schedulers from conversation records"
+          }
+        }
+      }
+    },
     "自动换行": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Wrap Lines"
+          }
+        }
+      }
+    },
+    "自己填写：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your answer: %@"
           }
         }
       }
@@ -6965,6 +9017,16 @@
         }
       }
     },
+    "自由回答：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your answer: %@"
+          }
+        }
+      }
+    },
     "草稿": {
       "localizations": {
         "en": {
@@ -6981,6 +9043,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Draft: "
+          }
+        }
+      }
+    },
+    "草稿：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft: %@"
           }
         }
       }
@@ -7005,6 +9077,16 @@
         }
       }
     },
+    "补充回答：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Additional answer: %@"
+          }
+        }
+      }
+    },
     "补充说明": {
       "localizations": {
         "en": {
@@ -7025,12 +9107,32 @@
         }
       }
     },
+    "要保留的重点": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "what to keep"
+          }
+        }
+      }
+    },
     "要做的操作": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Action"
+          }
+        }
+      }
+    },
+    "要和电脑一起用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use it with your computer"
           }
         }
       }
@@ -7045,12 +9147,42 @@
         }
       }
     },
+    "要在锁屏上看到助手的提醒吗？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See agent alerts on your Lock Screen?"
+          }
+        }
+      }
+    },
+    "要改的文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files to Change"
+          }
+        }
+      }
+    },
     "要自己写答案的话，请在电脑上点「Other」填写。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "To write your own answer, select “Other” on the computer."
+          }
+        }
+      }
+    },
+    "要运行的命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command to Run"
           }
         }
       }
@@ -7095,6 +9227,16 @@
         }
       }
     },
+    "计划进度 %lld / %lld：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan progress %lld of %lld: %@"
+          }
+        }
+      }
+    },
     "让中转改一下": {
       "localizations": {
         "en": {
@@ -7111,6 +9253,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The record or computer is no longer available. Refresh the list."
+          }
+        }
+      }
+    },
+    "设定、查看或暂停一个长任务的目标": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set, view or pause the goal of a long task"
           }
         }
       }
@@ -7261,6 +9413,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "Voice Input"
+          }
+        }
+      }
+    },
+    "说话时先用 iPhone 自带的识别出字；录音同时交给电脑转写，转写好后自动换上。录音不保存在手机上，文字只放进输入框，不会自动发送。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While you talk, iPhone’s own recognition shows the words; the recording also goes to the computer, and its transcript replaces them when ready. Recordings aren’t kept on the phone, and text only goes into the text box, never sent by itself."
+          }
+        }
+      }
+    },
+    "说话时由 iPhone 即时出字，松手后换成 Pro 转写。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone shows words as you speak. Pro transcription replaces them when you finish."
+          }
+        }
+      }
+    },
+    "请在电脑上处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handle this on the computer"
+          }
+        }
+      }
+    },
+    "请在电脑上处理这次请求。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handle this request on the computer."
           }
         }
       }
@@ -7435,12 +9627,82 @@
         }
       }
     },
+    "读一遍这个项目，写一份给 Claude 看的说明": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read this project and write instructions for Claude"
+          }
+        }
+      }
+    },
     "读不到 ": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't read "
+          }
+        }
+      }
+    },
+    "读不到 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read %@"
+          }
+        }
+      }
+    },
+    "读不到 Claude 的用量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Read Claude Usage"
+          }
+        }
+      }
+    },
+    "读不到 Codex 的用量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Read Codex Usage"
+          }
+        }
+      }
+    },
+    "读不到命令列表，请稍后再输入 / 试一次。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read the command list. Type / again in a moment."
+          }
+        }
+      }
+    },
+    "读不到实时用量：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read live usage: %@"
+          }
+        }
+      }
+    },
+    "读不到技能列表，请稍后再输入 $ 试一次。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read the skill list. Type $ again in a moment."
           }
         }
       }
@@ -7501,6 +9763,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reading files"
+          }
+        }
+      }
+    },
+    "读秒表示助手这一轮已经运行了多久。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The timer shows how long this turn has been running."
+          }
+        }
+      }
+    },
+    "读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read from Claude’s window on the computer. Claude shows only the tightest limit."
+          }
+        }
+      }
+    },
+    "读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。Claude 窗口最小化了，数字可能是旧的。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read from Claude’s window on the computer. Claude shows only the tightest limit. Claude’s window is minimized, so the numbers may be old."
           }
         }
       }
@@ -7635,12 +9927,62 @@
         }
       }
     },
+    "跨助手归类": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cross-assistant grouping"
+          }
+        }
+      }
+    },
+    "跳过": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip"
+          }
+        }
+      }
+    },
+    "转写服务暂时出错": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription is temporarily unavailable."
+          }
+        }
+      }
+    },
     "输入常错写法后按回车": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Enter a misheard spelling and press Return"
+          }
+        }
+      }
+    },
+    "输入框改过了，转写没换上": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The text box changed; transcript not applied"
+          }
+        }
+      }
+    },
+    "输入框里有字，先清空才能恢复": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear the message box before restoring"
           }
         }
       }
@@ -7705,6 +10047,38 @@
         }
       }
     },
+    "返回主对话": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回主对话"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to parent chat"
+          }
+        }
+      }
+    },
+    "返回主对话 · %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回主对话 · %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to parent · %@"
+          }
+        }
+      }
+    },
     "返回登录": {
       "localizations": {
         "en": {
@@ -7721,6 +10095,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "%%u more conversations"
+          }
+        }
+      }
+    },
+    "还有 %lld 个": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "And %lld more"
+          }
+        }
+      }
+    },
+    "还有 %lld 个 ›": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "And %lld more ›"
+          }
+        }
+      }
+    },
+    "还有 %lld 个，接着输入可以筛选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld more. Keep typing to narrow them."
           }
         }
       }
@@ -7765,6 +10169,16 @@
         }
       }
     },
+    "这一题没有可选的答案，请在电脑上回答。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This question has no choices. Answer it on the computer."
+          }
+        }
+      }
+    },
     "这个会话还没有可显示的状态。": {
       "localizations": {
         "en": {
@@ -7785,12 +10199,62 @@
         }
       }
     },
+    "这个助手只能发图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This assistant only takes images"
+          }
+        }
+      }
+    },
+    "这个助手的新对话还不能带图片，建好后再发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new conversation with this assistant can’t take images yet. Create it first, then send."
+          }
+        }
+      }
+    },
+    "这个压缩包读不了，可以保存后用其他应用打开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This archive can’t be read. Save it and open it in another app."
+          }
+        }
+      }
+    },
     "这个对话正在运行，先停止这一轮再归档": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "This conversation is running. Stop the current turn before archiving."
+          }
+        }
+      }
+    },
+    "这个对话没有能从手机用的命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation has no commands you can use from the phone"
+          }
+        }
+      }
+    },
+    "这个对话现在不能从手机发消息，请在电脑上处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation can’t take messages from the iPhone. Handle it on the computer."
           }
         }
       }
@@ -7805,6 +10269,16 @@
         }
       }
     },
+    "这个文件为什么打不开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Why This File Won’t Open"
+          }
+        }
+      }
+    },
     "这个版本": {
       "localizations": {
         "en": {
@@ -7815,12 +10289,52 @@
         }
       }
     },
+    "这个视频放不了，可以保存后用其他应用打开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This video can’t play. Save it and open it in another app."
+          }
+        }
+      }
+    },
+    "这个音频放不了，可以保存后用其他应用打开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This audio can’t play. Save it and open it in another app."
+          }
+        }
+      }
+    },
     "这些消息的结果还没确认。核对只读取回执，不会重新发送。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "The results for these messages haven't been confirmed yet. Checking only reads receipts; nothing is resent."
+          }
+        }
+      }
+    },
+    "这台 iPad 没有可用的实时活动。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Activities aren’t available on this iPad."
+          }
+        }
+      }
+    },
+    "这台 iPad 没有可用的实时活动：iPadOS 支持时到 设置 → 遥应 里打开；不支持时就用不了。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live Activities aren’t available on this iPad. If iPadOS supports them, turn them on in Settings → Teleply; otherwise they can’t be used."
           }
         }
       }
@@ -7885,6 +10399,16 @@
         }
       }
     },
+    "这张图没能加载": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This image couldn’t load"
+          }
+        }
+      }
+    },
     "这张照片没读出来，请换一张或从手机文件里选": {
       "localizations": {
         "en": {
@@ -7895,12 +10419,32 @@
         }
       }
     },
+    "这张表格读不出来": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This table can’t be read"
+          }
+        }
+      }
+    },
     "这是一个 word 的双语文件…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "This is a bilingual Word file…"
+          }
+        }
+      }
+    },
+    "这是示例，装好电脑端就能连你自己的电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is a demo. Install Teleply on your computer to connect to it."
           }
         }
       }
@@ -7935,6 +10479,16 @@
         }
       }
     },
+    "这次没连上 Pro 转写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t connect to Pro transcription this time."
+          }
+        }
+      }
+    },
     "这里不直接显示": {
       "localizations": {
         "en": {
@@ -7961,6 +10515,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "You're viewing an earlier part of this conversation. There are newer messages below."
+          }
+        }
+      }
+    },
+    "进入或离开计划模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter or leave plan mode"
           }
         }
       }
@@ -8085,6 +10649,16 @@
         }
       }
     },
+    "退出录屏演示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit recording demo"
+          }
+        }
+      }
+    },
     "退出登录": {
       "localizations": {
         "en": {
@@ -8121,6 +10695,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Delete Selected "
+          }
+        }
+      }
+    },
+    "选中删除 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select %@ for deletion"
+          }
+        }
+      }
+    },
+    "选择一个项目": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a Project"
           }
         }
       }
@@ -8275,6 +10869,16 @@
         }
       }
     },
+    "重发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Again"
+          }
+        }
+      }
+    },
     "重命名": {
       "localizations": {
         "en": {
@@ -8305,6 +10909,16 @@
         }
       }
     },
+    "重新检查是否开放注册": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Sign-Up Availability Again"
+          }
+        }
+      }
+    },
     "重新读取": {
       "localizations": {
         "en": {
@@ -8315,12 +10929,32 @@
         }
       }
     },
+    "重看三页介绍": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watch the introduction again"
+          }
+        }
+      }
+    },
     "重置密码": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Reset Password"
+          }
+        }
+      }
+    },
+    "重置小提示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset tips"
           }
         }
       }
@@ -8361,6 +10995,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lock Screen Card · Dark"
+          }
+        }
+      }
+    },
+    "长任务目标": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long-task goal"
           }
         }
       }
@@ -8440,6 +11084,28 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "Needs your answer · %lld steps"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "需要你批准 · %lld 步": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Needs your approval · %lld step"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Needs your approval · %lld steps"
                 }
               }
             }
@@ -8533,6 +11199,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "First message delivered."
+          }
+        }
+      }
+    },
+    "首条消息（可选）": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首条消息（可选）"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First message (optional)"
           }
         }
       }
@@ -8707,6 +11389,16 @@
         }
       }
     },
+    "，": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", "
+          }
+        }
+      }
+    },
     "，%lld 个运行中": {
       "localizations": {
         "en": {
@@ -8723,2358 +11415,6 @@
           "stringUnit": {
             "state": "translated",
             "value": ", open Activity"
-          }
-        }
-      }
-    },
-    "还有 %lld 个 ›": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "And %lld more ›"
-          }
-        }
-      }
-    },
-    "子对话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sub-chats"
-          }
-        }
-      }
-    },
-    "个": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "items"
-          }
-        }
-      }
-    },
-    "个运行中": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "running"
-          }
-        }
-      }
-    },
-    "收起子对话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hide Sub-chats"
-          }
-        }
-      }
-    },
-    "还有 %lld 个，接着输入可以筛选": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld more. Keep typing to narrow them."
-          }
-        }
-      }
-    },
-    "正在读取…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reading…"
-          }
-        }
-      }
-    },
-    "没有找到匹配的技能": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No matching skills"
-          }
-        }
-      }
-    },
-    "这个对话没有能从手机用的命令": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This conversation has no commands you can use from the phone"
-          }
-        }
-      }
-    },
-    "没有找到匹配的命令": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No matching commands"
-          }
-        }
-      }
-    },
-    "可用的命令": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Available commands"
-          }
-        }
-      }
-    },
-    "可用的技能": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Available skills"
-          }
-        }
-      }
-    },
-    "读不到命令列表，请稍后再输入 / 试一次。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t read the command list. Type / again in a moment."
-          }
-        }
-      }
-    },
-    "读不到技能列表，请稍后再输入 $ 试一次。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t read the skill list. Type $ again in a moment."
-          }
-        }
-      }
-    },
-    "压缩上下文": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compact context"
-          }
-        }
-      }
-    },
-    "把较早的对话压成摘要，腾出上下文": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Summarize earlier messages to free up context"
-          }
-        }
-      }
-    },
-    "把较早的对话压成摘要，腾出上下文；后面可写要保留的重点": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Summarize earlier messages to free up context; add what to keep after it"
-          }
-        }
-      }
-    },
-    "要保留的重点": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "what to keep"
-          }
-        }
-      }
-    },
-    "生成 CLAUDE.md": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Write CLAUDE.md"
-          }
-        }
-      }
-    },
-    "读一遍这个项目，写一份给 Claude 看的说明": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read this project and write instructions for Claude"
-          }
-        }
-      }
-    },
-    "审查改动": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review changes"
-          }
-        }
-      }
-    },
-    "审查当前的代码改动": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review the current code changes"
-          }
-        }
-      }
-    },
-    "安全审查": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Security review"
-          }
-        }
-      }
-    },
-    "检查当前改动里的安全问题": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check the current changes for security issues"
-          }
-        }
-      }
-    },
-    "长任务目标": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Long-task goal"
-          }
-        }
-      }
-    },
-    "设定、查看或暂停一个长任务的目标": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set, view or pause the goal of a long task"
-          }
-        }
-      }
-    },
-    "进入或离开计划模式": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter or leave plan mode"
-          }
-        }
-      }
-    },
-    "切换权限": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch permissions"
-          }
-        }
-      }
-    },
-    "换一个权限档位（沙盒和批准方式）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pick another permission preset (sandbox and approvals)"
-          }
-        }
-      }
-    },
-    "反馈": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Feedback"
-          }
-        }
-      }
-    },
-    "给这个对话记一条反馈": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Record feedback about this conversation"
-          }
-        }
-      }
-    },
-    "正在确认是否开放注册…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking Sign-Up Availability…"
-          }
-        }
-      }
-    },
-    "重新检查是否开放注册": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Sign-Up Availability Again"
-          }
-        }
-      }
-    },
-    "从左边选一个对话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a conversation on the left"
-          }
-        }
-      }
-    },
-    "没能加载缩略图": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t load the thumbnail"
-          }
-        }
-      }
-    },
-    "查看 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View %@"
-          }
-        }
-      }
-    },
-    "这张图没能加载": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This image couldn’t load"
-          }
-        }
-      }
-    },
-    "还有 %lld 个": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "And %lld more"
-          }
-        }
-      }
-    },
-    "%@ · 已更新": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ · Updated"
-          }
-        }
-      }
-    },
-    "%@ · 已删除": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ · Deleted"
-          }
-        }
-      }
-    },
-    "打开 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open %@"
-          }
-        }
-      }
-    },
-    "子智能体 · %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Subagent · %@"
-          }
-        }
-      }
-    },
-    "电脑没收到这条消息，可以重发。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The computer didn’t receive this message. You can send it again."
-          }
-        }
-      }
-    },
-    "电脑查不到这条的记录，可能没收到。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The computer has no record of this message; it may not have received it."
-          }
-        }
-      }
-    },
-    "正在核对…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking…"
-          }
-        }
-      }
-    },
-    "输入框里有字，先清空才能恢复": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear the message box before restoring"
-          }
-        }
-      }
-    },
-    "只从手机上去掉这条？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove This From the iPhone Only?"
-          }
-        }
-      }
-    },
-    "只从手机上去掉这条。如果电脑其实收到了，它仍会出现在对话里。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This removes the record from the iPhone only. If the computer did receive it, it will still appear in the conversation."
-          }
-        }
-      }
-    },
-    "重发": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send Again"
-          }
-        }
-      }
-    },
-    "这个文件为什么打不开": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Why This File Won’t Open"
-          }
-        }
-      }
-    },
-    "知道了": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Got It"
-          }
-        }
-      }
-    },
-    "显示/隐藏对话列表": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show/Hide Conversation List"
-          }
-        }
-      }
-    },
-    "展开对话列表": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Conversation List"
-          }
-        }
-      }
-    },
-    "收起对话列表": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hide Conversation List"
-          }
-        }
-      }
-    },
-    "批准": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approve"
-          }
-        }
-      }
-    },
-    "提交中…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Submitting…"
-          }
-        }
-      }
-    },
-    "提交": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Submit"
-          }
-        }
-      }
-    },
-    "收起": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse"
-          }
-        }
-      }
-    },
-    "展开全部 %lld 行": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show all %lld lines"
-          }
-        }
-      }
-    },
-    "请在电脑上处理": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Handle this on the computer"
-          }
-        }
-      }
-    },
-    "已过时，请在电脑上处理": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Expired. Handle this on the computer."
-          }
-        }
-      }
-    },
-    "这一题没有可选的答案，请在电脑上回答。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This question has no choices. Answer it on the computer."
-          }
-        }
-      }
-    },
-    "写下答案（只用于这一次提交）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Write your answer (used once for this submission)"
-          }
-        }
-      }
-    },
-    "也可以自己填写": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Or write your own"
-          }
-        }
-      }
-    },
-    "自己填写：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your answer: %@"
-          }
-        }
-      }
-    },
-    "已答 · %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Answered · %@"
-          }
-        }
-      }
-    },
-    "自由回答：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your answer: %@"
-          }
-        }
-      }
-    },
-    "Codex 想改文件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Codex Wants to Change Files"
-          }
-        }
-      }
-    },
-    "Codex 想运行命令": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Codex Wants to Run a Command"
-          }
-        }
-      }
-    },
-    "终端": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Terminal"
-          }
-        }
-      }
-    },
-    "请在电脑上处理这次请求。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Handle this request on the computer."
-          }
-        }
-      }
-    },
-    "要运行的命令": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command to Run"
-          }
-        }
-      }
-    },
-    "复制命令": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy Command"
-          }
-        }
-      }
-    },
-    "要改的文件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Files to Change"
-          }
-        }
-      }
-    },
-    "复制文件路径": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy File Paths"
-          }
-        }
-      }
-    },
-    "工作文件夹：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Working folder: %@"
-          }
-        }
-      }
-    },
-    "已交给 Codex": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Handed to Codex"
-          }
-        }
-      }
-    },
-    "允许一次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Once"
-          }
-        }
-      }
-    },
-    "Claude 想问你（%@）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Asks You (%@)"
-          }
-        }
-      }
-    },
-    "补充回答：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Additional answer: %@"
-          }
-        }
-      }
-    },
-    "已用%@ · 窗口%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Used %@ · Window %@"
-          }
-        }
-      }
-    },
-    "最近输入 %@ tokens · 窗口大小未知": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last input %@ tokens · Window size unknown"
-          }
-        }
-      }
-    },
-    "上下文已用约 %lld%%": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "About %lld%% of context used"
-          }
-        }
-      }
-    },
-    "需要你批准 · %lld 步": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Needs your approval · %lld step"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Needs your approval · %lld steps"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "本轮差异：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Changes this turn: %@"
-          }
-        }
-      }
-    },
-    "移除附件 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove attachment %@"
-          }
-        }
-      }
-    },
-    "移除引用 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove reference %@"
-          }
-        }
-      }
-    },
-    "放大看 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zoom in on %@"
-          }
-        }
-      }
-    },
-    "等 %@ 做完这一步再插进去 · 已等 %lld 秒": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for %@ to finish this step · %lld s"
-          }
-        }
-      }
-    },
-    "结束这条命令，马上插话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "End This Command and Steer Now"
-          }
-        }
-      }
-    },
-    "结束这条命令？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "End This Command?"
-          }
-        }
-      }
-    },
-    "结束命令": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "End Command"
-          }
-        }
-      }
-    },
-    "%@ 正在跑的这条命令会被结束，它的结果作废；你的话会马上交给 %@。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The command that %@ is running will be ended and its result discarded; your words go to %@ right away."
-          }
-        }
-      }
-    },
-    "上一条没发出去：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last message wasn’t sent: %@"
-          }
-        }
-      }
-    },
-    "发送（插话）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send (Steer)"
-          }
-        }
-      }
-    },
-    "按住可排队": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hold to Queue"
-          }
-        }
-      }
-    },
-    "排队到这一轮结束后再发": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Queue for After This Turn"
-          }
-        }
-      }
-    },
-    "已核对：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: %@"
-          }
-        }
-      }
-    },
-    "已核对：电脑没收到": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: Computer didn’t receive it"
-          }
-        }
-      }
-    },
-    "已核对：电脑查不到这条的记录": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: The computer has no record of it"
-          }
-        }
-      }
-    },
-    "已核对：电脑收到了，还在处理": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: The computer received it and is still working on it"
-          }
-        }
-      }
-    },
-    "已核对：已送达": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: Delivered"
-          }
-        }
-      }
-    },
-    "已核对：已排队": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: Queued"
-          }
-        }
-      }
-    },
-    "已核对：Claude 的记录里还没看到这条": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: Not in Claude’s record yet"
-          }
-        }
-      }
-    },
-    "已核对：提交中": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: Submitting"
-          }
-        }
-      }
-    },
-    "已核对：未接收": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: Not Received"
-          }
-        }
-      }
-    },
-    "已核对：送达状态待确认": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: Delivery Unconfirmed"
-          }
-        }
-      }
-    },
-    "已核对：已取消排队": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checked: Removed from Queue"
-          }
-        }
-      }
-    },
-    "正在打开…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opening…"
-          }
-        }
-      }
-    },
-    "iPhone 自带的预览打不开这份文件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone’s Built-in Preview Can’t Open This File"
-          }
-        }
-      }
-    },
-    "文件本身没有问题。它太大或太复杂（比如几百页、几百张表），苹果系统自带的转换器处理不了。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The file itself is fine. It is too large or too complex (for example, hundreds of pages or tables) for Apple’s built-in converter."
-          }
-        }
-      }
-    },
-    "看 PDF 版": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View PDF Version"
-          }
-        }
-      }
-    },
-    "网页预览：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Web preview: %@"
-          }
-        }
-      }
-    },
-    "已保存到所选位置：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved to the selected location: %@"
-          }
-        }
-      }
-    },
-    "查看表格": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View Table"
-          }
-        }
-      }
-    },
-    "查看原文": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View Source"
-          }
-        }
-      }
-    },
-    "新增第%@行：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Added line %@: %@"
-          }
-        }
-      }
-    },
-    "删除原第%@行：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deleted old line %@: %@"
-          }
-        }
-      }
-    },
-    "第%@行：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Line %@: %@"
-          }
-        }
-      }
-    },
-    "这个视频放不了，可以保存后用其他应用打开。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This video can’t play. Save it and open it in another app."
-          }
-        }
-      }
-    },
-    "这个音频放不了，可以保存后用其他应用打开。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This audio can’t play. Save it and open it in another app."
-          }
-        }
-      }
-    },
-    "第 %lld 页，共 %lld 页": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page %lld of %lld"
-          }
-        }
-      }
-    },
-    "关闭": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close"
-          }
-        }
-      }
-    },
-    "第 %lld 张，共 %lld 张": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld of %lld"
-          }
-        }
-      }
-    },
-    "保存到手机": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save to iPhone"
-          }
-        }
-      }
-    },
-    "在文件页打开": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open in File Page"
-          }
-        }
-      }
-    },
-    "图片菜单": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Image Menu"
-          }
-        }
-      }
-    },
-    "已取消": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancelled"
-          }
-        }
-      }
-    },
-    "没能打开这张图": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t Open This Image"
-          }
-        }
-      }
-    },
-    "只显示了开头 %@ MB，共 %@ MB，可以保存后看全文": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Showing the first %@ MB of %@ MB. Save the file to read all of it."
-          }
-        }
-      }
-    },
-    "只显示了前 %lld 行，共 %lld 行": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Showing the first %lld of %lld rows"
-          }
-        }
-      }
-    },
-    "文件是空的": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The file is empty"
-          }
-        }
-      }
-    },
-    "这张表格读不出来": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This table can’t be read"
-          }
-        }
-      }
-    },
-    "这个压缩包读不了，可以保存后用其他应用打开。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This archive can’t be read. Save it and open it in another app."
-          }
-        }
-      }
-    },
-    "共 %lld 项，解压后 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Items: %lld · %@ unpacked"
-          }
-        }
-      }
-    },
-    "只列了前 %lld 项": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Showing the first %lld items"
-          }
-        }
-      }
-    },
-    "只列了前 %lld 项，共 %lld 项": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Showing the first %lld of %lld items"
-          }
-        }
-      }
-    },
-    "%@（电脑离线）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ (Computer Offline)"
-          }
-        }
-      }
-    },
-    "未选择": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not Selected"
-          }
-        }
-      }
-    },
-    "当前条件：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filters: %@"
-          }
-        }
-      }
-    },
-    "来源：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Source: %@"
-          }
-        }
-      }
-    },
-    "状态：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Status: %@"
-          }
-        }
-      }
-    },
-    "搜索：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search: %@"
-          }
-        }
-      }
-    },
-    "草稿：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Draft: %@"
-          }
-        }
-      }
-    },
-    "，": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": ", "
-          }
-        }
-      }
-    },
-    "选择一个项目": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a Project"
-          }
-        }
-      }
-    },
-    "确认改成「%@」？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch to “%@”?"
-          }
-        }
-      }
-    },
-    "这台 iPad 没有可用的实时活动。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Activities aren’t available on this iPad."
-          }
-        }
-      }
-    },
-    "没读到词典：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t read the word list: %@"
-          }
-        }
-      }
-    },
-    "代码页用 highlight.js 11.12.0（BSD-3-Clause），许可证全文如下：": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The code page uses highlight.js 11.12.0 (BSD-3-Clause). The full license follows:"
-          }
-        }
-      }
-    },
-    "显示滚动诊断": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Scroll Diagnostics"
-          }
-        }
-      }
-    },
-    "滚动诊断": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scroll Diagnostics"
-          }
-        }
-      }
-    },
-    "对话页上方多一行黄字：是否跟着最新内容、离底部远近、手指在不在滑，以及刚才是什么把页面拉动了。查「往上翻被拉回底部」用，查完关掉。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adds a yellow line at the top of the conversation: whether it follows the newest content, how far it is from the bottom, whether a finger is scrolling, and what just moved the page. Use it to look into “scrolling up snaps back to the bottom”, then turn it off."
-          }
-        }
-      }
-    },
-    "这台 iPad 没有可用的实时活动：iPadOS 支持时到 设置 → 遥应 里打开；不支持时就用不了。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Activities aren’t available on this iPad. If iPadOS supports them, turn them on in Settings → Teleply; otherwise they can’t be used."
-          }
-        }
-      }
-    },
-    "读不到 Codex 的用量": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t Read Codex Usage"
-          }
-        }
-      }
-    },
-    "读不到实时用量：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t read live usage: %@"
-          }
-        }
-      }
-    },
-    "可用重置：%lld 次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resets available: %lld"
-          }
-        }
-      }
-    },
-    "读不到 Claude 的用量": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t Read Claude Usage"
-          }
-        }
-      }
-    },
-    "%@ 重置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ reset"
-          }
-        }
-      }
-    },
-    "读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。Claude 窗口最小化了，数字可能是旧的。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read from Claude’s window on the computer. Claude shows only the tightest limit. Claude’s window is minimized, so the numbers may be old."
-          }
-        }
-      }
-    },
-    "读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read from Claude’s window on the computer. Claude shows only the tightest limit."
-          }
-        }
-      }
-    },
-    "没确认这次用成了没有。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t confirm whether this went through."
-          }
-        }
-      }
-    },
-    "电脑上的项目这次没读到：%@，先用手机上记着的": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t read the projects on the computer this time: %@. Using what’s saved on your iPhone for now."
-          }
-        }
-      }
-    },
-    "最多%lld张图片": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Image limit: %lld"
-          }
-        }
-      }
-    },
-    "图片超过 %lldMB，传不上去": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The image is over %lld MB and can’t be uploaded."
-          }
-        }
-      }
-    },
-    "%@ 的新对话要选一个项目": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ needs a project for a new conversation"
-          }
-        }
-      }
-    },
-    "用原来的请求编号重发这条消息": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send this message again with the same request id"
-          }
-        }
-      }
-    },
-    "移除这条电脑没收到的记录": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove this record the computer didn’t receive"
-          }
-        }
-      }
-    },
-    "移除这条待确认的记录": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove this unconfirmed record"
-          }
-        }
-      }
-    },
-    "这个对话现在不能从手机发消息，请在电脑上处理": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This conversation can’t take messages from the iPhone. Handle it on the computer."
-          }
-        }
-      }
-    },
-    "电脑没有结束这条命令": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The computer didn’t end this command"
-          }
-        }
-      }
-    },
-    "这个助手的新对话还不能带图片，建好后再发": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A new conversation with this assistant can’t take images yet. Create it first, then send."
-          }
-        }
-      }
-    },
-    "这个助手只能发图片": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This assistant only takes images"
-          }
-        }
-      }
-    },
-    "电脑上已经没有在等这张卡片，上次的回答已处理。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The computer is no longer waiting for this card; the last answer was handled."
-          }
-        }
-      }
-    },
-    "电脑上还在等这张卡片；上次那一下可能没送到，请再答一次。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The computer is still waiting for this card; the last tap may not have arrived. Answer again."
-          }
-        }
-      }
-    },
-    "读不到 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t read %@"
-          }
-        }
-      }
-    },
-    "没恢复：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not restored: %@"
-          }
-        }
-      }
-    },
-    "删了 %lld 个，%lld 个没删：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deleted: %lld · not deleted: %lld · %@"
-          }
-        }
-      }
-    },
-    "没删除：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not deleted: %@"
-          }
-        }
-      }
-    },
-    "不删除 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Don’t delete %@"
-          }
-        }
-      }
-    },
-    "选中删除 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select %@ for deletion"
-          }
-        }
-      }
-    },
-    "归档于 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archived %@"
-          }
-        }
-      }
-    },
-    "最后活动 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last active %@"
-          }
-        }
-      }
-    },
-    "恢复 %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore %@"
-          }
-        }
-      }
-    },
-    "计划进度 %lld / %lld：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Plan progress %lld of %lld: %@"
-          }
-        }
-      }
-    },
-    "电脑转写中…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Transcribing on the computer…"
-          }
-        }
-      }
-    },
-    "电脑转写没成功，保留 iPhone 的识别": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Computer transcription failed; kept iPhone’s text"
-          }
-        }
-      }
-    },
-    "电脑没听清，保留 iPhone 的识别": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The computer didn’t catch that; kept iPhone’s text"
-          }
-        }
-      }
-    },
-    "已换成电脑转写": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Replaced with the computer’s transcript"
-          }
-        }
-      }
-    },
-    "输入框改过了，转写没换上": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The text box changed; transcript not applied"
-          }
-        }
-      }
-    },
-    "填到末尾": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add to End"
-          }
-        }
-      }
-    },
-    "说话时先用 iPhone 自带的识别出字；录音同时交给电脑转写，转写好后自动换上。录音不保存在手机上，文字只放进输入框，不会自动发送。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "While you talk, iPhone’s own recognition shows the words; the recording also goes to the computer, and its transcript replaces them when ready. Recordings aren’t kept on the phone, and text only goes into the text box, never sent by itself."
-          }
-        }
-      }
-    },
-    "Pro 转写 · 本月还剩 %lld 小时": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pro transcription · %lld hr left this month"
-          }
-        }
-      }
-    },
-    "Pro 转写 · 本月还剩 %lld 分钟": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pro transcription · %lld min left this month"
-          }
-        }
-      }
-    },
-    "用我的电脑转写": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use my computer for transcription"
-          }
-        }
-      }
-    },
-    "说话时由 iPhone 即时出字，松手后换成 Pro 转写。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone shows words as you speak. Pro transcription replaces them when you finish."
-          }
-        }
-      }
-    },
-    "Pro 语音": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pro voice"
-          }
-        }
-      }
-    },
-    "已用 %lld 分钟，每月 %lld 分钟，%@ 重置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld min used of %lld min per month, resets %@"
-          }
-        }
-      }
-    },
-    "本月 Pro 语音时长用完了，%@ 重置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your monthly Pro voice time is used up. Resets %@."
-          }
-        }
-      }
-    },
-    "本月 Pro 语音时长用完了": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your monthly Pro voice time is used up."
-          }
-        }
-      }
-    },
-    "单次录音最长 5 分钟": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recordings can be up to 5 minutes long."
-          }
-        }
-      }
-    },
-    "转写服务暂时出错": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Transcription is temporarily unavailable."
-          }
-        }
-      }
-    },
-    "这次没连上 Pro 转写": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t connect to Pro transcription this time."
-          }
-        }
-      }
-    },
-    "Pro 转写中…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Transcribing with Pro…"
-          }
-        }
-      }
-    },
-    "也打开灵动岛吗？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn on Dynamic Island too?"
-          }
-        }
-      }
-    },
-    "以后再说": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Maybe later"
-          }
-        }
-      }
-    },
-    "先看看示例": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try the demo"
-          }
-        }
-      }
-    },
-    "助手等你批准、做完的时候，用通知叫你。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Get notified when an agent needs approval or finishes a task."
-          }
-        }
-      }
-    },
-    "助手要你批准、做完的时候，锁屏上就能看到，点一下就回。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "See approvals and finished tasks on your Lock Screen. Tap to reply."
-          }
-        }
-      }
-    },
-    "去登录": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Go to sign in"
-          }
-        }
-      }
-    },
-    "只连你自己的电脑": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only your own computer"
-          }
-        }
-      }
-    },
-    "在卡片上选一下，助手就会收到你的决定。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose an option to send your decision to the agent."
-          }
-        }
-      }
-    },
-    "在电脑上装遥应": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install Teleply on your computer"
-          }
-        }
-      }
-    },
-    "在电脑上装遥应电脑端，用同一个账号登录，点「绑定这台电脑」。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Install Teleply on your computer. Sign in with the same account and click “Bind this computer”."
-          }
-        }
-      }
-    },
-    "在电脑端用同一个账号登录，点「绑定这台电脑」": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign in on your computer with the same account and click “Bind this computer”."
-          }
-        }
-      }
-    },
-    "对话在你的手机和你的电脑之间转发，服务器不保存对话内容。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chats pass between your phone and computer. The server doesn’t store their contents."
-          }
-        }
-      }
-    },
-    "小提示已重置": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tips reset"
-          }
-        }
-      }
-    },
-    "已批准": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approved"
-          }
-        }
-      }
-    },
-    "我有账号，登录": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I have an account"
-          }
-        }
-      }
-    },
-    "打开灵动岛": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn on Dynamic Island"
-          }
-        }
-      }
-    },
-    "打开通知": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn on notifications"
-          }
-        }
-      }
-    },
-    "按住麦克风说话，松手后可以改文字。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hold the mic to talk, then release to edit."
-          }
-        }
-      }
-    },
-    "新手指引": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Getting started"
-          }
-        }
-      }
-    },
-    "点加号就能加图片。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap the plus button to add a picture."
-          }
-        }
-      }
-    },
-    "电脑上的 AI 编程助手，装进口袋": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your coding agents, in your pocket"
-          }
-        }
-      }
-    },
-    "等电脑出现": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wait for your computer to appear"
-          }
-        }
-      }
-    },
-    "要和电脑一起用": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use it with your computer"
-          }
-        }
-      }
-    },
-    "要在锁屏上看到助手的提醒吗？": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "See agent alerts on your Lock Screen?"
-          }
-        }
-      }
-    },
-    "读秒表示助手这一轮已经运行了多久。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The timer shows how long this turn has been running."
-          }
-        }
-      }
-    },
-    "跳过": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skip"
-          }
-        }
-      }
-    },
-    "这是示例，装好电脑端就能连你自己的电脑": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This is a demo. Install Teleply on your computer to connect to it."
-          }
-        }
-      }
-    },
-    "重看三页介绍": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Watch the introduction again"
-          }
-        }
-      }
-    },
-    "重置小提示": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset tips"
-          }
-        }
-      }
-    },
-    "完成": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done"
           }
         }
       }

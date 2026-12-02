@@ -185,6 +185,57 @@ struct VoicePill: Equatable {
     static func == (a: VoicePill, b: VoicePill) -> Bool { a.serial == b.serial }
 }
 
+/// A recording keeps its destination, including when the computer returns a second transcript later.
+@MainActor
+struct VoiceTextTarget {
+    let title: String
+    let folder: String
+    let currentKey: () -> ChatKey?
+    let read: () -> String
+    private let insert: (ChatKey, String, Int, Int?) -> VoicePlacement?
+    private let swap: (ChatKey, VoicePlacement, String) -> VoicePlacement?
+
+    var key: ChatKey? { currentKey() }
+    var draft: String { read() }
+
+    init(conversation model: AppModel) {
+        let chat = model.conversation
+        title = model.chat?.title ?? ""
+        folder = model.chat?.folder ?? ""
+        currentKey = { chat.key }
+        read = { chat.draft }
+        insert = { chat.insertVoice($0, $1, start: $2, end: $3) }
+        swap = { chat.swapVoice($0, $1, with: $2) }
+    }
+
+    init(text: Binding<String>, title: String, folder: String, currentKey: @escaping () -> ChatKey?) {
+        self.title = title
+        self.folder = folder
+        self.currentKey = currentKey
+        read = { text.wrappedValue }
+        insert = { _, words, start, end in
+            let placed = placeDictation(text.wrappedValue, words, start: start, end: end)
+            text.wrappedValue = placed.draft
+            return placed
+        }
+        swap = { _, placed, words in
+            guard let next = swapDictation(text.wrappedValue, placed, with: words) else { return nil }
+            text.wrappedValue = next.draft
+            return next
+        }
+    }
+
+    func insertVoice(_ expected: ChatKey, _ words: String, start: Int, end: Int? = nil) -> VoicePlacement? {
+        guard key == expected else { return nil }
+        return insert(expected, words, start, end)
+    }
+
+    func swapVoice(_ expected: ChatKey, _ placed: VoicePlacement, with words: String) -> VoicePlacement? {
+        guard key == expected else { return nil }
+        return swap(expected, placed, words)
+    }
+}
+
 /// Voice input (spec 4.3; web voice-ui.js; Android PcVoice). Through the computer: while you talk, a quarter second
 /// of audio goes to its recogniser at a time and the words show in the card as they come; ✓ (or letting go after
 /// holding) puts them where the cursor was, and with 录音后自动整理 the computer then tidies them, which 撤销 undoes.
@@ -215,6 +266,7 @@ final class VoiceInput {
     /// One recording: where its words go, and what was said.
     private final class Session {
         let model: AppModel
+        let target: VoiceTextTarget
         let chat: ChatKey
         let app: String
         let title: String
@@ -281,16 +333,17 @@ final class VoiceInput {
         /// What the phone's recogniser heard, every stretch of it: after a pause it starts afresh.
         var stretches = HeardStretches()
 
-        init(model: AppModel, chat: ChatKey, start: Int, end: Int, route: VoiceRoute) {
+        init(model: AppModel, target: VoiceTextTarget, chat: ChatKey, start: Int, end: Int, route: VoiceRoute) {
             self.model = model
+            self.target = target
             self.chat = chat
             app = chat.app
-            title = model.chat?.title ?? ""
-            folder = model.chat?.folder ?? ""
+            title = target.title
+            folder = target.folder
             self.start = start
             self.end = end
             self.route = route
-            draft = model.conversation.draft
+            draft = target.draft
         }
     }
 
@@ -330,6 +383,16 @@ final class VoiceInput {
         }
     }
 
+    func leaveDraft() {
+        cancel()
+        pill = nil
+        pillAction = nil
+    }
+
+    func permissionError(_ text: String) {
+        show(text, error: true, hideAfter: .seconds(6))
+    }
+
     func runPill() {
         let action = pillAction
         pill = nil
@@ -345,11 +408,12 @@ final class VoiceInput {
     // MARK: Recording
 
     /// Starts listening for [model]'s open conversation; [start]…[end] is the cursor or selection, in characters.
-    func begin(_ model: AppModel, start: Int, end: Int) {
-        guard !active, !busy, let chat = model.conversation.key, let known = route else { return }
+    func begin(_ model: AppModel, start: Int, end: Int, target custom: VoiceTextTarget? = nil) {
+        let target = custom ?? VoiceTextTarget(conversation: model)
+        guard !active, !busy, let chat = target.key, let known = route else { return }
         let route = model.recordingRoute(known: known)
         pillAction = nil
-        let s = Session(model: model, chat: chat, start: start, end: end, route: route)
+        let s = Session(model: model, target: target, chat: chat, start: start, end: end, route: route)
         session = s
         mode = .press
         heard = ""
@@ -513,6 +577,7 @@ final class VoiceInput {
                     raw = reply["raw"].string().trimmingCharacters(in: .whitespacesAndNewlines)
                     tidied = reply["tidied"].bool()
                 }
+                guard !s.dropped else { return }
                 text = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.end()
                 if text.isEmpty {
@@ -525,6 +590,7 @@ final class VoiceInput {
                 }
                 self.place(s, text, raw: raw, tidied: tidied, cloud: source == "cloud")
             } catch {
+                guard !s.dropped else { return }
                 self.end()
                 self.show("没转成文字", action: s.all.isEmpty ? nil : "换云端识别", error: true, hideAfter: .seconds(10)) { [weak self] in self?.cloudAgain(s) }
             }
@@ -811,7 +877,7 @@ final class VoiceInput {
 
     private func applyCloud(_ s: Session) {
         guard !s.dropped, !s.cloudClosed, s.settled, !s.waitingToApply else { return }
-        guard s.model.conversation.key == s.chat else {
+        guard s.target.key == s.chat else {
             s.cloudClosed = true
             closeCloud(s)
             return
@@ -844,7 +910,7 @@ final class VoiceInput {
                 s.chunks.removeAll()
                 Task {
                     let fallback = await s.model.computerVoiceRoute()
-                    guard !s.dropped, !s.cloudClosed, s.model.conversation.key == s.chat,
+                    guard !s.dropped, !s.cloudClosed, s.target.key == s.chat,
                           s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device,
                           fallback != .phone, s.all.count >= voiceRate / 2 else {
                         s.all.removeAll()
@@ -853,7 +919,7 @@ final class VoiceInput {
                     s.transcript = transcribe(s)
                     await s.transcript?.value
                     while active && !s.dropped { try? await Task.sleep(for: .milliseconds(250)) }
-                    if !s.dropped, !s.cloudClosed, s.model.conversation.key == s.chat {
+                    if !s.dropped, !s.cloudClosed, s.target.key == s.chat {
                         s.cloudClosed = true
                         applyTranscript(s, placed: s.placed)
                         if s.transcriptAnswer?.reply != nil { s.all.removeAll() }
@@ -870,7 +936,7 @@ final class VoiceInput {
             applyCloudWords(s, final)
         }
         if let tidy = s.tidyWords, !tidy.isEmpty, let placed = s.placed {
-            guard let swapped = s.model.conversation.swapVoice(s.chat, placed, with: tidy) else {
+            guard let swapped = s.target.swapVoice(s.chat, placed, with: tidy) else {
                 wordsChanged(s, text: tidy)
                 return
             }
@@ -882,7 +948,7 @@ final class VoiceInput {
 
     private func applyCloudWords(_ s: Session, _ text: String) {
         guard !text.isEmpty else { return }
-        let chat = s.model.conversation
+        let chat = s.target
         if let placed = s.placed {
             s.placed = chat.swapVoice(s.chat, placed, with: text)
         } else if chat.draft == s.draft {
@@ -895,7 +961,7 @@ final class VoiceInput {
 
     @discardableResult
     private func place(_ s: Session, _ text: String, raw: String, tidied: Bool, cloud: Bool) -> VoicePlacement? {
-        let chat = s.model.conversation
+        let chat = s.target
         if chat.key != s.chat {
             show("对话已经换了", action: "填到这里", hideAfter: .seconds(12)) {
                 if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
@@ -917,7 +983,7 @@ final class VoiceInput {
 
     /// Where the words go when the phone heard none: the cursor's place when the box is still as it was, else the end.
     private func placeTranscript(_ s: Session, text: String, raw: String) {
-        let chat = s.model.conversation
+        let chat = s.target
         let same = chat.draft == s.draft
         let start = same ? s.start : chat.draft.count
         let end = same ? s.end : start
@@ -927,7 +993,7 @@ final class VoiceInput {
 
     /// The transcript replaces the phone's own words, when the box still holds them.
     private func replacePhoneWords(_ s: Session, _ placed: VoicePlacement, text: String, raw: String) {
-        let chat = s.model.conversation
+        let chat = s.target
         guard let swapped = chat.swapVoice(s.chat, placed, with: text) else {
             wordsChanged(s, text: text)
             return
@@ -938,7 +1004,7 @@ final class VoiceInput {
     /// 填到末尾: the words the phone put in were changed or are gone, so the transcript goes to the end instead.
     private func wordsChanged(_ s: Session, text: String) {
         show("输入框改过了，转写没换上", action: "填到末尾", hideAfter: .seconds(8)) {
-            let chat = s.model.conversation
+            let chat = s.target
             if s.route == .cloud && chat.key != s.chat { return }
             if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
         }
@@ -952,7 +1018,7 @@ final class VoiceInput {
             tidyIn(s, VoicePlacement(at: placed.at, text: placed.text, raw: raw, draft: placed.draft))
         } else if let undo {
             show("已换成电脑转写", action: "撤销", hideAfter: .seconds(5)) {
-                _ = s.model.conversation.swapVoice(s.chat, placed, with: undo)
+                _ = s.target.swapVoice(s.chat, placed, with: undo)
             }
         }
     }
@@ -994,7 +1060,7 @@ final class VoiceInput {
             guard let self else { return }
             if self.pill == waiting { self.pill = nil }
             guard !s.dropped else { return }
-            if s.route == .cloud && s.model.conversation.key != s.chat { return }
+            if s.route == .cloud && s.target.key != s.chat { return }
             self.applyTranscript(s, placed: placed)
         }
     }
@@ -1024,7 +1090,7 @@ final class VoiceInput {
         }
         let said = reply["raw"].string().trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = said.isEmpty ? text : said
-        let chat = s.model.conversation
+        let chat = s.target
         guard chat.key == s.chat else {
             show("对话已经换了", action: "填到这里", hideAfter: .seconds(12)) {
                 if let key = chat.key { _ = chat.insertVoice(key, text, start: chat.draft.count) }
@@ -1052,17 +1118,18 @@ final class VoiceInput {
     }
 
     private func tidyIn(_ s: Session, _ placed: VoicePlacement) {
+        guard !s.dropped, s.target.key == s.chat else { return }
         show("整理中…")
         Task { [weak self] in
             do {
-                let draft = Array(s.model.conversation.draft)
+                let draft = Array(s.target.draft)
                 let upTo = min(placed.at, draft.count)
                 let existing = String(draft[max(0, upTo - 400)..<upTo])
                 let reply = try await s.model.deviceCall("voice/tidy", body: ["text": .string(placed.raw), "app": .string(s.app), "title": .string(s.title),
                                                                              "folder": .string(s.folder), "existing": .string(existing)])
                 guard let self, !self.active else { return }
                 let text = reply["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty, text != placed.text, let swapped = s.model.conversation.swapVoice(s.chat, placed, with: text) else {
+                guard !text.isEmpty, text != placed.text, let swapped = s.target.swapVoice(s.chat, placed, with: text) else {
                     self.pill = nil
                     return
                 }
@@ -1076,7 +1143,7 @@ final class VoiceInput {
 
     private func tidiedPill(_ s: Session, _ placed: VoicePlacement) {
         show("已整理", action: "撤销", hideAfter: .seconds(5)) {
-            _ = s.model.conversation.swapVoice(s.chat, placed, with: placed.raw)
+            _ = s.target.swapVoice(s.chat, placed, with: placed.raw)
         }
     }
 
@@ -1095,7 +1162,7 @@ final class VoiceInput {
                     self.show("云端也没听清", hideAfter: .seconds(4))
                     return
                 }
-                let chat = s.model.conversation
+                let chat = s.target
                 guard chat.key == s.chat, let placed = chat.insertVoice(s.chat, text, start: chat.draft.count) else {
                     self.show("对话已经换了", hideAfter: .seconds(4))
                     return
@@ -1351,6 +1418,7 @@ struct MicButton: View {
     let voice: VoiceInput
     /// Where the cursor or selection is now, in characters.
     let cursor: () -> (Int, Int)
+    var target: VoiceTextTarget? = nil
     @State private var touching = false
     /// This touch started the recording (a later tap on ✓ ends it instead).
     @State private var startedByTouch = false
@@ -1358,7 +1426,7 @@ struct MicButton: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        let enabled = model.conversation.ready && voice.route != nil
+        let enabled = (target.map { $0.key != nil } ?? model.conversation.ready) && voice.route != nil
         ZStack {
             Circle().fill(fill)
             switch voice.mode {
@@ -1407,7 +1475,7 @@ struct MicButton: View {
             // Back in the app, the computer's voice may have been turned on or off meanwhile.
             if scenePhase == .active && voice.route != nil { voice.refresh(model) }
         }
-        .onChange(of: model.conversation.key) { if voice.active { voice.cancel() } }
+        .onChange(of: target.map { $0.key } ?? model.conversation.key) { if voice.active { voice.cancel() } }
         .onDisappear { if voice.active { voice.cancel() } }
     }
 
@@ -1476,40 +1544,122 @@ struct MicButton: View {
             if speech && SFSpeechRecognizer.authorizationStatus() == .notDetermined {
                 Task {
                     _ = await requestSpeech()
-                    if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized { return }
+                    if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized {
+                        permissionError("没有语音识别权限：到 设置 → 遥应 里打开语音识别；可以继续打字。")
+                        return
+                    }
                     begin(tap: true)
                 }
                 return
             }
             if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized {
-                model.workspace.error = "没有语音识别权限：到 设置 → 遥应 里打开语音识别；可以继续打字。"
+                permissionError("没有语音识别权限：到 设置 → 遥应 里打开语音识别；可以继续打字。")
                 return
             }
             begin(tap: tap)
         case .undetermined:
             Task {
                 guard await AVAudioApplication.requestRecordPermission() else {
-                    model.workspace.error = "没有麦克风权限：到 设置 → 遥应 里打开麦克风；可以继续打字。"
+                    permissionError("没有麦克风权限：到 设置 → 遥应 里打开麦克风；可以继续打字。")
                     return
                 }
                 if speech && SFSpeechRecognizer.authorizationStatus() == .notDetermined { _ = await requestSpeech() }
-                if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized { return }
+                if phoneOnly && SFSpeechRecognizer.authorizationStatus() != .authorized {
+                    permissionError("没有语音识别权限：到 设置 → 遥应 里打开语音识别；可以继续打字。")
+                    return
+                }
                 begin(tap: true)
             }
         default:
-            model.workspace.error = "没有麦克风权限：到 设置 → 遥应 里打开麦克风；可以继续打字。"
+            permissionError("没有麦克风权限：到 设置 → 遥应 里打开麦克风；可以继续打字。")
+        }
+    }
+
+    private func permissionError(_ text: String) {
+        if let target {
+            if target.key != nil { voice.permissionError(text) }
+        } else {
+            model.workspace.error = text
         }
     }
 
     private func begin(tap: Bool) {
         let (start, end) = cursor()
-        voice.begin(model, start: start, end: end)
+        voice.begin(model, start: start, end: end, target: target)
         if tap { voice.toTap() }
     }
 
     private func requestSpeech() async -> SFSpeechRecognizerAuthorizationStatus {
         await withCheckedContinuation { (done: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
             SFSpeechRecognizer.requestAuthorization { @Sendable status in done.resume(returning: status) }
+        }
+    }
+}
+
+struct VoicePillLine: View {
+    let voice: VoiceInput
+    let pill: VoicePill
+
+    var body: some View {
+        // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
+        HStack(spacing: 4) {
+            Text(L(pill.text))
+                .noteFont()
+                .foregroundStyle(pill.error ? Palette.danger : Palette.muted)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            if let action = pill.action {
+                Button(L(action)) { voice.runPill() }
+                    .buttonStyle(PillStyle(kind: .text, minHeight: 32))
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 2)
+        .padding(.top, 2)
+        .task(id: pill.serial) {
+            AccessibilityNotification.Announcement(L(pill.text)).post()
+            guard pill.hideAfter > .zero else { return }
+            try? await Task.sleep(for: pill.hideAfter)
+            if !Task.isCancelled, voice.pill?.serial == pill.serial { voice.pill = nil }
+        }
+    }
+}
+
+/// The two sheet composers append dictation to their own editable first-message field.
+struct DraftVoiceControls: View {
+    let model: AppModel
+    let voice: VoiceInput
+    @Binding var text: String
+    let title: String
+    let folder: String
+    let currentKey: () -> ChatKey?
+    @State private var visit: UUID?
+
+    var body: some View {
+        let lifetime = $visit
+        let opened = visit
+        let key = currentKey
+        let target = VoiceTextTarget(text: $text, title: title, folder: folder) {
+            guard let opened, lifetime.wrappedValue == opened else { return nil }
+            return key()
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            if let pill = voice.pill { VoicePillLine(voice: voice, pill: pill) }
+            if voice.active { VoiceLive(voice: voice) }
+            HStack {
+                if voice.active { VoiceBar(voice: voice) }
+                MicButton(model: model, voice: voice, cursor: {
+                    let end = target.draft.count
+                    return (end, end)
+                }, target: target)
+                .opacity(voice.route == nil ? 0 : 1)
+            }
+        }
+        .onAppear { visit = UUID() }
+        .onDisappear {
+            visit = nil
+            voice.leaveDraft()
         }
     }
 }

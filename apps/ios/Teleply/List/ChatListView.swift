@@ -173,18 +173,23 @@ struct ChatListView: View {
                     .tint(Color(red: 0x63 / 255, green: 0x66 / 255, blue: 0xF1 / 255))
                 }
             }
-        case .fold(let chat):
+        case .fold(let chat, let depth):
             let key = rowKey(chat)
-            FoldRow(open: folds.keys.contains(key), count: chat.childCount, running: chat.childRunning, toggle: chrome.tap {
+            FoldRow(depth: depth, open: folds.keys.contains(key), count: chat.childCount, running: chat.childRunning, toggle: chrome.tap {
                 withAnimation(.easeOut(duration: 0.2)) { folds.toggle(key) }
             })
-        case .child(let parent, let child):
+        case .child(let parent, let child, let depth):
             Button(action: chrome.tap { model.openChild(child, parent: parent) }) {
-                ChildRow(chat: child)
+                ChildRow(chat: child, parent: parent, depth: depth, catalog: model.catalog)
             }
             .buttonStyle(RowPressStyle())
             .disabled(model.listPageBusy)
-        case .more(let parent, let left):
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if child.kind == "delegated" {
+                    Button("移出") { model.unlinkDelegated(child) }
+                }
+            }
+        case .more(let parent, let left, let depth):
             Button {
                 model.moreChildren(parent)
             } label: {
@@ -192,7 +197,7 @@ struct ChatListView: View {
                     .noteFont()
                     .foregroundStyle(Palette.accent)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 24)
+                    .padding(.leading, 24 + CGFloat(depth - 1) * 12)
                     .padding(.top, 6)
                     .padding(.bottom, 14)
             }
@@ -219,29 +224,10 @@ struct ChatListView: View {
             previous = heading
             let key = rowKey(chat)
             result.append(ListItem(id: "chat:" + key, kind: .chat(chat, first: index == 0)))
-            if chat.childCount > 0, !chat.group { result.append(ListItem(id: "fold:" + key, kind: .fold(chat))) }
-            if folds.keys.contains(key), chat.childCount > 0 {
-                var seen = Set<String>()
-                let kids = (chat.children + (model.moreKids[key] ?? [])).filter { seen.insert($0.id).inserted }
-                for child in kids { result.append(ListItem(id: "child:\(key):\(child.id)", kind: .child(chat, child))) }
-                if chat.childCount > kids.count { result.append(ListItem(id: "more:" + key, kind: .more(chat, chat.childCount - kids.count))) }
-            }
+            result += childListItems(chat, expanded: folds.keys, more: model.moreKids)
         }
         return result
     }
-}
-
-private struct ListItem: Identifiable {
-    enum Kind {
-        case heading(String)
-        case chat(Chat, first: Bool)
-        case fold(Chat)
-        case child(Chat, Chat)
-        case more(Chat, Int)
-    }
-
-    let id: String
-    let kind: Kind
 }
 
 /// Open folds of children, kept on this phone (web lbr_conv_folds).

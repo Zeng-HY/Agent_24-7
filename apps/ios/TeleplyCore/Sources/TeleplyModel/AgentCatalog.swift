@@ -84,6 +84,7 @@ public struct AgentCapabilities: Sendable, Equatable {
     /// nil when the manifest does not say (an older computer): the caller keeps its own old rule.
     public var skills: Bool?
     public var settings: [String]
+    public var fork: Bool
     public var sendModes: [String]
     public var statuses: [String]
 
@@ -92,7 +93,7 @@ public struct AgentCapabilities: Sendable, Equatable {
                 newProjectless: Bool = false, newPermission: Bool = false, archive: Bool = false, restore: Bool = false,
                 delete: Bool = false, usage: Bool = false, waiting: Bool = false, attachments: Bool = false,
                 slashCommands: Bool = false, skills: Bool? = nil, settings: [String] = [], sendModes: [String] = [],
-                statuses: [String] = ["running", "waiting", "idle", "unknown"]) {
+                statuses: [String] = ["running", "waiting", "idle", "unknown"], fork: Bool = false) {
         self.list = list
         self.read = read
         self.search = search
@@ -114,6 +115,7 @@ public struct AgentCapabilities: Sendable, Equatable {
         self.slashCommands = slashCommands
         self.skills = skills
         self.settings = settings
+        self.fork = fork
         self.sendModes = sendModes
         self.statuses = statuses
     }
@@ -153,6 +155,7 @@ public struct AgentCapabilities: Sendable, Equatable {
             next.skills = skills == false ? false : now["skills"].bool()
         }
         next.settings = words("settings", settings)
+        next.fork = flag("fork", fork)
         next.sendModes = words("send_modes", sendModes)
         next.statuses = words("statuses", statuses)
         return next
@@ -165,6 +168,7 @@ public struct AgentCapabilities: Sendable, Equatable {
         case "list": return list
         case "read": return read
         case "search": return search
+        case "fork": return fork
         case "open": return open
         case "stop": return stop
         case "queue": return queue
@@ -244,6 +248,7 @@ public struct AgentInfo: Sendable, Equatable, Identifiable {
     public var icon: AgentIcon
     public var legacy: Bool
     public var minProtocol: Int
+    var declaresFork = false
     public var caps: AgentCapabilities
     public var params: AgentParams
     public var ui: AgentUi
@@ -314,7 +319,7 @@ public func parseAgentInfo(_ json: JSONValue) -> AgentInfo? {
     }
 
     let ui = json["ui"].isObject ? json["ui"] : [:]
-    return AgentInfo(
+    var agent = AgentInfo(
         id: id,
         name: AgentName(zh: zh, en: en),
         order: json.has("order") ? json["order"].int(or: 1_000) : 1_000,
@@ -347,7 +352,7 @@ public func parseAgentInfo(_ json: JSONValue) -> AgentInfo? {
             skills: caps.has("skills") ? caps["skills"].bool() : nil,
             settings: words("settings"),
             sendModes: words("send_modes"),
-            statuses: statuses.isEmpty ? AgentCapabilities.defaultStatuses : statuses),
+            statuses: statuses.isEmpty ? AgentCapabilities.defaultStatuses : statuses, fork: flag("fork", false)),
         params: AgentParams(
             stateTimeoutS: seconds("state_timeout_s", 40),
             sendTimeoutS: seconds("send_timeout_s", 60),
@@ -359,6 +364,8 @@ public func parseAgentInfo(_ json: JSONValue) -> AgentInfo? {
             maxText: seconds("max_text", 20_000)),
         ui: AgentUi(cardLayout: ui["card_layout"].string().isEmpty ? "generic.v1" : ui["card_layout"].string(),
                     waitingText: ui["waiting_text"].string().isEmpty ? "等待你处理" : ui["waiting_text"].string()))
+    agent.declaresFork = caps.has("fork")
+    return agent
 }
 
 /// Every valid entry of an `agents` answer, sorted by `order` then id. A broken entry is dropped alone.

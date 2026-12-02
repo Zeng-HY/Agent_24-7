@@ -29,6 +29,10 @@ public enum DemoNetwork: String, Sendable, CaseIterable {
 /// credentials. Phase 1 holds what reading needs; answers, queues and archiving arrive with phases 2 and 3.
 public final class DemoWorld: Sendable {
     struct State {
+        var forks: [String: JSONValue] = [:]
+        var forkPromptFailure = false
+        var inferByDevice: [String: Bool] = [:]
+        var unlinkedDevices = Set<String>()
         var signedIn = false
         var network = DemoNetwork.instant
         var devices = [
@@ -342,7 +346,7 @@ public final class DemoWorld: Sendable {
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !body["attachments"].array.isEmpty else {
                 return (400, ["error": "消息不能为空", "not_submitted": true])
             }
-            guard id == "test-running" || id == "test-waiting" else { return (404, ["error": "找不到这个对话"]) }
+            guard id == "test-running" || id == "test-waiting" || state.forks.values.contains(where: { $0["id"].string() == id }) else { return (404, ["error": "找不到这个对话"]) }
             let rid = body["request_id"].string()
             let busy = id == "test-running" && !state.testingStopped
             state.testingSends[rid] = ["delivered": true, "queued": .bool(busy), "stage": .string(busy ? "queued" : "accepted")]
@@ -393,6 +397,22 @@ public final class DemoWorld: Sendable {
         ["models": [], "note": "新建对话固定用测试模型，手机上不用选模型",
          "projects": [["id": "p-testing", "name": "测试项目", "folders": ["D:/fixture/测试项目"]]],
          "default_project": "p-testing"]
+    }
+
+    func testingFork(_ body: JSONValue) -> (status: Int, reply: JSONValue) {
+        state.withLock { state in
+            let request = body["request_id"].string()
+            if let prior = state.forks[request] { return (200, prior) }
+            let prompt = body["prompt"].string()
+            let sent = !prompt.isEmpty && !state.forkPromptFailure
+            let id = "test-fork-" + request
+            let reply: JSONValue = ["ok": true, "app": "testing", "id": .string(id), "parent": body["id"],
+                                    "kind": "fork", "title": body["prompt"], "readable": true,
+                                    "prompt_sent": .bool(sent), "prompt_error": .string(state.forkPromptFailure ? "offline" : "")]
+            state.forks[request] = reply
+            state.created.append((row: reply, text: sent ? prompt : ""))
+            return (200, reply)
+        }
     }
 
     /// POST /api/agents/testing/create: one conversation per request id, with its first words as the title.
@@ -535,9 +555,18 @@ public final class DemoWorld: Sendable {
             }
             let extra: [JSONValue] = (site == nil && filesDemo ? [DemoData.previewRow] : []) + (SendDemo.on ? [SendDemo.row] : [])
                 + (steerDemo ? [SteerDemo.row] : [])
+            let forks = Array(state.forks.values)
             return (Array(state.created.map(\.row).reversed()) + listed + extra).filter { row in
                 let key = row["app"].string() + ":" + row["id"].string()
                 return !state.archived.contains(key) && !state.deleted.contains(key)
+            }.map { row in
+                guard !forks.isEmpty else { return row }
+                let children = forks.filter { $0["parent"] == row["id"] && $0["app"] == row["app"] }
+                guard !children.isEmpty else { return row }
+                var fields = row.object
+                fields["branches"] = .array(children)
+                fields["branch_count"] = .number(Double(children.count))
+                return .object(fields)
             }
         }
     }
@@ -1172,14 +1201,14 @@ enum DemoData {
 
     static func tree(device: String, apps: [String], more: String?, rows: [JSONValue] = firstPage, deepseekProject: String = "固定测试项目") -> JSONValue {
         func item(_ row: JSONValue) -> JSONValue {
-            ["app": row["app"], "id": row["id"], "title": row["title"], "folder": row["folder"], "updated": row["updated"], "status": row["status"]]
+            row
         }
         func project(_ key: String, _ name: String, _ items: [JSONValue], projectless: Bool = false) -> JSONValue {
             ["key": .string(key), "name": .string(name), "count": .number(Double(items.count)), "folder": .string(projectless ? "" : "D:/fixture"),
              "projectless": .bool(projectless), "updated": .number(Double(now)), "items": .array(items)]
         }
         func only(_ app: String) -> [JSONValue] {
-            rows.filter { $0["app"].string() == app && !$0["group"].bool() }.map(item)
+            rows.filter { $0["app"].string() == app && !$0["group"].bool() && $0["kind"].string() != "fork" }.map(item)
         }
         var codex = only("codex")
         if (more ?? "").contains("p-test") { codex.append(item(older)) }
@@ -1207,7 +1236,7 @@ enum DemoData {
         parse(##"{"schema":1,"id":"codex","name":{"zh":"Codex","en":"Codex"},"order":10,"color":"#1E222A","color_dark":"#EEEEEE","icon":{"kind":"builtin","key":"codex"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":false,"archive":true,"restore":true,"delete":true,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":2500,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"codex.v1","waiting_text":"等你处理"}}"##),
         parse(##"{"schema":1,"id":"claude","name":{"zh":"Claude","en":"Claude"},"order":20,"color":"#D97757","color_dark":"#D97757","icon":{"kind":"builtin","key":"claude"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":false,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":false,"archive":true,"restore":true,"delete":false,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort","permission","mode"],"send_modes":["send","steer"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":20,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":70,"refresh_ms":5000,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"claude.v1","waiting_text":"等待你处理"}}"##),
         parse(##"{"schema":1,"id":"deepseek","name":{"zh":"DeepSeek","en":"DeepSeek"},"order":30,"color":"#4D6BFE","color_dark":"#4D6BFE","icon":{"kind":"builtin","key":"deepseek"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":false,"new_permission":true,"archive":true,"restore":true,"delete":false,"usage":false,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","permission"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":2500,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"deepseek.v1","waiting_text":"等待你处理"}}"##),
-        parse(##"{"schema":1,"id":"testing","name":{"zh":"测试助手","en":"Test Helper"},"order":99,"color":"#7C3AED","color_dark":"#A78BFA","icon":{"kind":"builtin","key":"generic"},"legacy":false,"min_protocol":2,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":true,"archive":true,"restore":true,"delete":true,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":2,"send_timeout_s":5,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":1000,"max_images":5,"max_image_bytes":20971520,"max_text":20000},"ui":{"card_layout":"generic.v1","waiting_text":"等待你处理"}}"##),
+        parse(##"{"schema":1,"id":"testing","name":{"zh":"测试助手","en":"Test Helper"},"order":99,"color":"#7C3AED","color_dark":"#A78BFA","icon":{"kind":"builtin","key":"generic"},"legacy":false,"min_protocol":2,"capabilities":{"fork":true,"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":true,"archive":true,"restore":true,"delete":true,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":2,"send_timeout_s":5,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":1000,"max_images":5,"max_image_bytes":20971520,"max_text":20000},"ui":{"card_layout":"generic.v1","waiting_text":"等待你处理"}}"##),
     ]
 
     static func parse(_ text: String) -> JSONValue {

@@ -253,7 +253,7 @@ struct AgentUnifiedFlowTests {
         #expect(ChatModel.sendModes(of: closed, app: "some-new-assistant", catalog: .builtin).isEmpty)
     }
 
-    @Test func theThreeKeepEveryButtonWhateverTheStateSays() async throws {
+    @Test func legacyAssistantsRespectExplicitReadOnlyState() async throws {
         let model = makeAgentModel(AllOffTransport(world: DemoWorld(), paths: ["/api/codex/state"]))
         await enterA(model)
         let row = try #require(model.chats.first { $0.app == "codex" && $0.id == "demo" })
@@ -261,13 +261,12 @@ struct AgentUnifiedFlowTests {
         await model.settle()
         await until { model.conversation.control.available }
         #expect(model.conversation.control.available)
-        // The state really did turn everything off (the display narrows for anyone), yet the three's buttons are the
-        // ones they always had.
+        // Legacy controls keep their existing behavior, with explicit read-only state applied to sending.
         #expect(!model.capabilities("codex").stop)
         #expect(model.capabilities("codex").sendModes.isEmpty)
         #expect(model.offersStop("codex"))
         #expect(model.offersQueue("codex"))
-        #expect(model.offersSend("codex"))
+        #expect(!model.offersSend("codex"))
         #expect(model.offersAttachments("codex"))
         #expect(model.offersOpenOnComputer("codex"))
         #expect(model.showsUsage("codex"))
@@ -276,7 +275,7 @@ struct AgentUnifiedFlowTests {
         // DeepSeek's own rules are the ones they had: no 用量, no $.
         #expect(!model.showsUsage("deepseek"))
         #expect(!model.allowsSkills("deepseek"))
-        #expect(model.sendBlockedNote("codex") == nil)
+        #expect(model.sendBlockedNote("codex") == "电脑上的助手没开")
     }
 
     @Test func aNewAssistantsButtonsFollowItsState() async throws {
