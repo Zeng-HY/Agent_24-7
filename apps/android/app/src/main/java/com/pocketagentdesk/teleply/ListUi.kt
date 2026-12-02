@@ -544,6 +544,7 @@ fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selecte
                 )
                 val detail = when {
                     chat.group -> " · ${chat.childCount} 个" + if (chat.childRunning > 0) "，${chat.childRunning} 个运行中" else ""
+                    branchLabel(chat.kind).isNotEmpty() -> " · ${branchLabel(chat.kind)}"
                     chat.kind == "subagent" -> " · 子智能体"
                     chat.kind == "delegated" -> " · 跨助手任务"
                     chat.folder.isNotBlank() -> " · ${chat.folder}"
@@ -595,6 +596,7 @@ private fun ChildRow(chat: Chat, parent: Chat, depth: Int, enabled: Boolean, mod
             }
             Row(Modifier.padding(top = 2.dp)) {
                 Text(statusLabel(chat.status), style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = when (chat.status) { "running" -> p.success; "waiting" -> p.askGo; "failed" -> p.error; else -> p.muted })
+                if (branchLabel(chat.kind).isNotEmpty()) Text(" · ${branchLabel(chat.kind)}", style = MaterialTheme.typography.bodySmall, color = p.muted)
                 if (chat.kind in listOf("subagent","delegated")) Text(if(chat.kind == "subagent") " · 子智能体" else " · 跨助手任务", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
             }
         }

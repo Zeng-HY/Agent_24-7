@@ -15,6 +15,39 @@ import org.junit.Assert.*
 import java.util.concurrent.TimeUnit
 
 class RelayApiTest {
+    @Test fun forkUsesSinglePostAndExplainsMissingRoute() = runTest {
+        val body = JSONObject().put("id", "parent").put("prompt", "问题").put("request_id", "fixed").put("environment", "same-directory")
+        response("""{"ok":true,"id":"child","prompt_sent":true}""")
+        assertEquals("child", api.fork(device, "codex", body).string("id"))
+        val call = server.takeRequest()
+        assertEquals("POST", call.method)
+        assertEquals("/d/$device/api/agents/codex/fork", call.requestUrl!!.encodedPath)
+        assertEquals(body.toString(), call.body.readUtf8())
+        response("{}", 404)
+        val missing = runCatching { api.fork(device, "codex", body) }.exceptionOrNull()
+        assertEquals("电脑端版本较旧，暂不支持分叉对话", missing?.message)
+        assertTrue(runCatching { api.fork(device, "../bad", body) }.isFailure)
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+        response("""{"ok":true,"id":"unexpected"}""")
+        assertTrue(runCatching { api.fork(device, "codex", body) }.exceptionOrNull() is ServiceFailure)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun forkLineageSurvivesHistoryAndProjectReads() = runTest {
+        val child = JSONObject().put("id", "child").put("parent", "parent").put("kind", "fork").put("readable", true)
+        val parent = JSONObject().put("id", "parent").put("branch_count", 1).put("branches", JSONArray().put(child))
+        response(parent.put("app", "codex").put("messages", JSONArray()).toString())
+        val row = Chat("parent", "主对话").withPageMeta(JSONObject(api.history(device, "parent").meta))
+        assertEquals(1, row.branchCount)
+        assertEquals("fork", row.branches.single().kind)
+        response(JSONObject(child.toString()).put("parent_title", "主对话").put("app", "codex").put("messages", JSONArray()).toString())
+        val opened = Chat("child", "").withPageMeta(JSONObject(api.history(device, "child").meta))
+        assertEquals("parent", opened.parent)
+        assertEquals("主对话", opened.parentTitle)
+        response(JSONObject().put("items", JSONArray().put(parent)).toString())
+        assertEquals(row.branches, api.detail(device, "chat/projects").rows("items", ::parseChat).single().branches)
+    }
+
     @Test fun delegationRequestsUseDeviceRoutesAndOptInGrouping()=runTest {
         for (grouped in listOf(false,true)) {
             response("""{"items":[]}""")

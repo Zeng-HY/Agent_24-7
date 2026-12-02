@@ -9,6 +9,43 @@ import org.junit.Test
  * 老电脑没有 capabilities_now 时和改前完全一样；有就逐键收窄，没写的键等于说明书，列表取交集。
  */
 class AgentCapsTest {
+    @Test fun fixtureOpensEveryBranchKindAndReusesForkRequest() = kotlinx.coroutines.test.runTest {
+        val api = FixtureApi()
+        val device = api.world.devices.first().id
+        val projects = api.detail(device, "chat/projects").rows("apps") { group ->
+            group.rows("projects") { it.rows("items", ::parseChat) }.flatten()
+        }.flatten()
+        val branches = projects.flatMap { it.branches }
+        assertEquals(setOf("side_chat", "fork", "side_session"), branches.map { it.kind }.toSet())
+        for (row in branches) {
+            assertTrue(row.readable == true)
+            assertEquals(row, childTarget(row, null))
+            val page = api.forSource(row.app).history(device, row.id)
+            assertEquals(row.parent, JSONObject(page.meta).string("parent"))
+        }
+        val side = branches.single { it.kind == "side_chat" }
+        val raw = JSONObject(api.forSource(side.app).control(device, side.id).raw)
+        assertFalse(capsNow(AgentCapabilities(fork = true), raw).fork)
+        assertTrue(capsNote(raw, "send").contains("只读"))
+        val body = JSONObject().put("request_id", "same").put("id", "plan-demo").put("prompt", "问题")
+        val first = api.fork(device, "codex", body)
+        assertEquals(first.string("id"), api.fork(device, "codex", body).string("id"))
+        assertEquals("问题", api.history(device, first.string("id")).items.single().text)
+    }
+
+    @Test fun forkRequiresManifestAndRespectsReadOnlyOverride() {
+        val manifest = JSONObject().put("id", "claude")
+        assertFalse(parseAgentInfo(manifest)!!.caps.fork)
+        manifest.put("capabilities", JSONObject("""{"fork":true,"send_modes":["send"]}"""))
+        val base = parseAgentInfo(manifest)!!.caps
+        assertTrue(capsNow(base, null).fork)
+        val control = JSONObject("""{"capabilities_now":{"fork":false,"send_modes":[]},"capability_notes":{"send":"只读"}}""")
+        val live = capsNow(base, control)
+        assertFalse(live.fork)
+        assertTrue(live.sendModes.isEmpty())
+        assertEquals("只读", capsNote(control, "send"))
+    }
+
     private val codex = AgentCapabilities(
         list = true, read = true, search = true, open = true, stop = true, queue = true, steer = true,
         approve = true, answer = true, new = true, newProjectless = true, newPermission = false,

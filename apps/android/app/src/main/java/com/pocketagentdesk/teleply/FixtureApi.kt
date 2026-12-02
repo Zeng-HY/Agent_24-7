@@ -20,7 +20,15 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         if (network.delay > 0) kotlinx.coroutines.delay(network.delay)
     }
 
-    override suspend fun control(device: String, chat: String, fresh: Boolean): Control { net(); return world.control(source, chat, fresh) }
+    override suspend fun fork(device: String, app: String, body: JSONObject): JSONObject {
+        net()
+        return world.fork(app, body)
+    }
+    override suspend fun control(device: String, chat: String, fresh: Boolean): Control { net(); val control = world.control(source, chat, fresh)
+        if (chat != "fixture-btw") return control
+        val raw = JSONObject(control.raw).put("capabilities_now", JSONObject().put("fork", false).put("send_modes", JSONArray()))
+            .put("capability_notes", JSONObject().put("send", "侧边对话只读，请返回主对话继续提问。"))
+        return control.copy(raw = raw.toString()) }
 
     override suspend fun agents(device: String): List<AgentInfo>? { net(); return world.agentsOf(device) }
 
@@ -262,7 +270,7 @@ class FixtureWorld {
     fun agentsOf(device: String): List<AgentInfo>? {
         if (legacyAgents404) return null
         val has = appsOf(device).toSet()
-        return (AgentCatalogSnapshot.BuiltinAgents + TESTING_AGENT).filter { it.id in has }
+        return (AgentCatalogSnapshot.BuiltinAgents + TESTING_AGENT).filter { it.id in has }.map { it.copy(caps = it.caps.copy(fork = it.id in setOf("codex", "claude"))) }
     }
     /** Signed in to the demo service (登录 with anything, 进入示例); its computers can be renamed or removed. */
     var signedIn = false
@@ -300,6 +308,23 @@ class FixtureWorld {
     private val awaySettings = JSONObject().put("model", "claude-opus-5-5").put("effort", "high").put("mode", "auto")
     private val newRequests = mutableMapOf<String, JSONObject>()
     private var drafts = 0
+    private val branches = mutableListOf(
+        Chat("fixture-btw", "旁问一个问题", app = "claude", parent = "claude-next", kind = "side_chat", readable = true, status = "idle"),
+        Chat("fixture-fork", "另一种方案", app = "codex", parent = "plan-demo", kind = "fork", readable = true, status = "running"),
+        Chat("fixture-session", "独立子会话", app = "codex", parent = "plan-demo", kind = "side_session", readable = true, status = "idle"),
+    )
+    private val forkRequests = mutableMapOf<Pair<String, String>, JSONObject>()
+    private val forkPrompts = mutableMapOf<String, String>()
+    fun fork(app: String, body: JSONObject): JSONObject = forkRequests.getOrPut(app to body.getString("request_id")) {
+        val parent = body.getString("id")
+        val id = java.util.UUID.randomUUID().toString()
+        val prompt = body.string("prompt")
+        val row = Chat(id, prompt.ifBlank { "新分叉" }, app = app, parent = parent, kind = "fork", readable = true, status = "idle")
+        branches.add(row)
+        forkPrompts[id] = prompt
+        child(row).put("ok", true).put("prompt_sent", prompt.isNotBlank())
+    }
+
     private val created = mutableListOf<Pair<Chat, String>>()
     private val queues = mutableMapOf<String, MutableMap<String, Queued>>()
     private var codexAnswered = false
@@ -354,7 +379,12 @@ class FixtureWorld {
         FixtureSendStory.chat(),
         FixtureSteerStory.chat(),
     )
-    fun firstPage() = (created.map { it.first }.reversed() + all()).filter { "${it.app}:${it.id}" !in archivedKeys && "${it.app}:${it.id}" !in deleted }
+    private fun attachBranches(row: Chat): Chat {
+        val nested = branches.filter { it.parent == row.id && it.app == row.app }
+        if (nested.isEmpty()) return row
+        return row.copy(branches = nested, branchCount = nested.size, children = row.children + nested, childCount = row.childCount + nested.size)
+    }
+    fun firstPage() = (created.map { it.first }.reversed() + all()).map(::attachBranches).filter { "${it.app}:${it.id}" !in archivedKeys && "${it.app}:${it.id}" !in deleted }
 
     fun control(app: String, chat: String, fresh: Boolean): Control {
         stateReads += Triple(app, chat, fresh)
@@ -727,6 +757,7 @@ class FixtureWorld {
                 }
                 find(grouped(device,firstPage().filter { it.app in appsOf(device) },"all"))?.children.orEmpty()
             }
+            branches.any { it.parent == id } -> branches.filter { it.parent == id }
             else -> emptyList()
         }
         return JSONObject().put("items", JSONArray(kids.drop(offset).take(50).map { child(it) })).put("total", kids.size).put("offset", offset)
@@ -835,9 +866,15 @@ class FixtureWorld {
             "claude" -> """{"model":"opus","effort":"high","model_time":${NOW / 1000 - 900},"used_tokens":61000,"context_window":200000,"percent":31,"context_state":"available","usage_time":${NOW / 1000 - 600},"source":"desktop"}"""
             else -> """{"model":"fixture-model","effort":"medium","model_time":${NOW / 1000 - 60},"used_tokens":118000,"context_window":258000,"percent":46,"context_state":"available","usage_time":${NOW / 1000 - 30},"source":"session"}"""
         },
-    )).toString()
+    )).apply {
+        branches.find { it.id == chat }?.let { put("kind", it.kind); put("parent", it.parent); put("title", it.title)
+            put("parent_title", firstPage().find { row -> row.id == it.parent }?.title ?: it.parent) }
+        val nested = branches.filter { it.parent == chat && it.app == app }
+        put("branches", JSONArray(nested.map(::child))).put("branch_count", nested.size)
+    }.toString()
 
     fun messages(app: String, chat: String): List<Message> = when {
+        chat in forkPrompts -> listOfNotNull(forkPrompts[chat]?.takeIf(String::isNotBlank)?.let { Message("$chat-1", "user", it) })
         chat == FixtureSendStory.CHAT -> FixtureSendStory.messages()
         chat == FixtureSteerStory.CHAT -> FixtureSteerStory.messages()
         created.any { it.first.id == chat } -> created.first { it.first.id == chat }.second.let { text ->
@@ -918,6 +955,7 @@ class FixtureWorld {
     }
 
     private fun item(chat: Chat) = JSONObject().put("app", chat.app).put("id", chat.id).put("title", chat.title).put("folder", chat.folder).put("updated", chat.updated).put("status", chat.status)
+        .put("branch_count", chat.branchCount).put("branches", JSONArray(chat.branches.map(::child)))
 
     companion object {
         /** Fixed clock so the demo reads the same every time (2026-10-24 12:00 UTC). */

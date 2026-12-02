@@ -25,6 +25,7 @@ fun capsNow(base: AgentCapabilities, control: JSONObject?): AgentCapabilities {
         else -> now.optBoolean("skills", false)
     }
     return base.copy(
+        fork = flag("fork", base.fork),
         list = flag("list", base.list),
         read = flag("read", base.read),
         search = flag("search", base.search),

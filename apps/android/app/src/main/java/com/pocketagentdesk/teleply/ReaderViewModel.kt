@@ -533,6 +533,27 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         commit(g) { it.copy(query=query,chats=emptyList(),listCursor=null,listMore=false) }; loadChats(g)
     }
     fun moreChats() = operation { g -> loadChats(g,true) }
+    fun fork(requestId: String, prompt: String) {
+        val source = state.value
+        val parent = source.chat ?: return
+        val device = source.device ?: return
+        val raw = JSONObject(composer.state.value.control.raw)
+        if (source.busy || parent.kind == "subagent" || !source.catalog.capsAt(source.app, raw).fork) return
+        operation { generation ->
+            val body = JSONObject().put("id", parent.id).put("request_id", requestId)
+                .put("prompt", prompt).put("environment", "same-directory")
+            val result = requireNotNull(api).fork(device.id, source.app, body)
+            require(result.optBoolean("ok") && result.string("id").isNotBlank()) { result.string("error").ifBlank { "分叉失败" } }
+            val child = Chat(result.string("id"), result.string("title").ifBlank { "分叉" }, app = source.app,
+                parent = parent.id, parentTitle = parent.title, kind = "fork")
+            if (prompt.isNotBlank() && !result.optBoolean("prompt_sent")) {
+                composer.seedForkDraft(ChatKey(source.scope, device.id, child.id, source.app), prompt, source.fixture)
+                notice(result.string("prompt_error").ifBlank { "首条消息未发送，已保留到新对话草稿。" })
+            }
+            readChat(generation, child)
+        }
+    }
+
     fun open(chat: Chat) = operation { g ->
         pendingNotification=null
         // Opened from the list: a job that made it is done with (web route).
@@ -891,7 +912,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         commit(g) { it.copy(screen=Screen.Reading,chat=chat,messages=if(it.chat?.id==chat.id) it.messages else emptyList(),cursor=if(it.chat?.id==chat.id) it.cursor else null,older=it.chat?.id==chat.id && it.older,newer=it.chat?.id==chat.id && it.newer,hits=emptyList(),searched=false,searchQuery="",handoff=it.handoff?.takeIf { h -> h.id==chat.id && h.app==chat.app }) }
         val page = requireNotNull(api).history(device.id,chat.id)
         currentCoroutineContext().ensureActive()
-        commit(g) { it.copy(messages=kept(it,page.items),cursor=page.cursor,older=page.hasMore,newer=page.hasNewer,anchor=null,scrollRevision=it.scrollRevision+1,runtime=page.meta,chat=it.chat?.let { c -> pageTitle(page.meta)?.let { t -> c.copy(title=t) } ?: c }) }
+        commit(g) { it.copy(messages=kept(it,page.items),cursor=page.cursor,older=page.hasMore,newer=page.hasNewer,anchor=null,scrollRevision=it.scrollRevision+1,runtime=page.meta,chat=it.chat?.let { c -> c.withPageMeta(JSONObject(page.meta)) }) }
         persistSelection(s.scope,device.id,chat.id,state.value.chat?.title ?: chat.title)
     }
     fun older() = operation { g ->
@@ -1016,4 +1037,3 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     override fun onCleared() { api?.close() }
 }
 /** The server's own title for an opened conversation, when it gives one (notifications open with a placeholder). */
-private fun pageTitle(meta:String)=runCatching { org.json.JSONObject(meta).string("title").ifBlank { null } }.getOrNull()

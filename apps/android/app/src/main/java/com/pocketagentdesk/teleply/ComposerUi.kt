@@ -310,9 +310,9 @@ internal fun statusLineText(chatError: String?, wsError: String?, paneOpen: Bool
     result.isNotBlank() && !paneOpen && away == null -> result
     unknown -> "上次操作的结果还没确认"
     // The computer's words on why the next message cannot go, in place of an old receipt (10-27).
-    away != null -> away
     // 此刻能力说不能发（第二批 A1）：控制态 capability_notes 里的原因。
     capsNote != null -> capsNote
+    away != null -> away
     receipt != null && receipt !in listOf("送达状态待确认", MissingLabel) -> receipt
     else -> null
 }
@@ -461,10 +461,17 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
         SendRun.Send -> "send" in live.sendModes
     }
     // 此刻不能发时，输入卡片的状态行写 capability_notes 里的原因（没有就不写，保持现在的样子）。
-    val sendNote = if (live.sendModes.isEmpty()) s.catalog.noteAt(s.app, raw, "send").ifBlank { null } else null
+    val checkingBranch = s.chat?.kind == "side_chat" && (chat.key?.chat != s.chat.id || raw.length() == 0)
+    val readOnly = raw.optJSONObject("capabilities_now")?.optJSONArray("send_modes")?.length() == 0
+    val sendNote = when {
+        checkingBranch -> "正在核对侧边对话的发送权限…"
+        readOnly -> s.catalog.noteAt(s.app, raw, "send").ifBlank { "此对话只读" }
+        live.sendModes.isEmpty() -> s.catalog.noteAt(s.app, raw, "send").ifBlank { null }
+        else -> null
+    }
     // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
     val reachable = chat.control.available || sendsWhileAway(s.app, s.catalog)
-    val canSend = chat.ready && sendAllowed && reachable && !chat.submitting && input.composition == null && (chat.draft.isNotBlank() || hasExtras) && chat.draft.trim().length <= info.params.maxText
+    val canSend = chat.ready && !checkingBranch && sendAllowed && reachable && !chat.submitting && input.composition == null && (chat.draft.isNotBlank() || hasExtras) && chat.draft.trim().length <= info.params.maxText
     val send = { if (canSend) controller.send(plan.run == SendRun.Queue) }
     val narrow = LocalConfiguration.current.screenWidthDp < 370
     val shape = TeleplyShape.Composer
@@ -492,7 +499,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && event.isCtrlPressed) { send(); true } else false
                     },
-                enabled = chat.ready,
+                enabled = chat.ready && !(s.chat?.kind == "side_chat" && readOnly) && !checkingBranch,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
                 cursorBrush = SolidColor(p.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),

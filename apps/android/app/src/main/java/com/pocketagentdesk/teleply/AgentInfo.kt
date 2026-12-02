@@ -56,6 +56,7 @@ data class AgentCapabilities(
     val settings: List<String> = emptyList(),
     val sendModes: List<String> = emptyList(),
     val statuses: List<String> = listOf("running", "waiting", "idle", "unknown"),
+    val fork: Boolean = false,
 )
 
 data class AgentParams(
@@ -151,6 +152,7 @@ fun parseAgentInfo(json: JSONObject): AgentInfo? {
     }
     val capsObj = json.optJSONObject("capabilities") ?: JSONObject()
     val caps = AgentCapabilities(
+        fork = capsObj.optBoolean("fork"),
         list = capsObj.optBoolean("list", true),
         read = capsObj.optBoolean("read", true),
         search = capsObj.optBoolean("search", false),

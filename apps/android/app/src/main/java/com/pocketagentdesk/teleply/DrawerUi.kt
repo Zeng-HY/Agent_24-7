@@ -100,9 +100,22 @@ fun WorkspaceDrawer(s: ReaderState, vm: ReaderViewModel, onClose: () -> Unit, wi
                         if (open) {
                             val items = project.rows("items") { it }
                             items.forEach { row ->
-                                val chat = Chat(row.string("id"), row.string("title").ifBlank { "未命名对话" }, row.string("folder"), "", row.string("status"), row.string("app").ifBlank { app }, row.optLong("updated"))
+                                val chat = parseChat(row).copy(app = row.string("app").ifBlank { app })
                                 item(key = "$key:${chat.id}") {
-                                    TreeChat(chat, row.string("place"), chat.id == s.chat?.id && chat.app == s.app, Modifier.drawerItem(this)) { onClose(); vm.open(chat) }
+                                    val count = maxOf(chat.branchCount, chat.branches.size)
+                                    val auto = chat.branches.any { (it.id == s.chat?.id && s.app == app) || it.status in setOf("running", "waiting") }
+                                    var expanded by remember(auto) { mutableStateOf(auto) }
+                                    Column(Modifier.drawerItem(this)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            TreeChat(chat, row.string("place"), chat.id == s.chat?.id && chat.app == s.app, Modifier.weight(1f)) { onClose(); vm.open(chat) }
+                                            if (count > 0) PillButton(if (expanded) "▾ $count" else "▸ $count", { expanded = !expanded }, style = PillStyle.Text)
+                                        }
+                                        if (expanded) chat.branches.forEach { branch ->
+                                            TreeChat(branch, branch.step, branch.id == s.chat?.id && app == s.app, Modifier.padding(start = 16.dp), tag = branchLabel(branch.kind)) {
+                                                onClose(); vm.open(branch.copy(app = branch.app.ifBlank { app }, parentTitle = chat.title))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             val left = project.optInt("count") - items.size
@@ -207,7 +220,7 @@ private fun TreeProject(name: String, projectless: Boolean, open: Boolean, modif
 
 /** A conversation (web .tree-item): indented, a breathing green dot while it runs (amber while it waits), its time. */
 @Composable
-private fun TreeChat(chat: Chat, place: String, current: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun TreeChat(chat: Chat, place: String, current: Boolean, modifier: Modifier, tag: String = "", onClick: () -> Unit) {
     val p = LocalTeleply.current
     Box(
         modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
@@ -217,6 +230,11 @@ private fun TreeChat(chat: Chat, place: String, current: Boolean, modifier: Modi
     ) {
         if (chat.status == "running" || chat.status == "waiting") StatusDot(chat.status == "running", Modifier.padding(start = 22.5.dp))
         Row(Modifier.fillMaxWidth().padding(start = 43.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (tag.isNotBlank()) {
+                Text(tag, style = MaterialTheme.typography.labelSmall, color = p.muted,
+                    modifier = Modifier.background(p.selected, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp))
+                Spacer(Modifier.width(6.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(chat.title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = if (current) p.onSelected else p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (place.isNotBlank()) Text(place, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)

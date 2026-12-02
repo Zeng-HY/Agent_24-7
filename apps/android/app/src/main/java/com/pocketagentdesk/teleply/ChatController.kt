@@ -205,6 +205,11 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         scope.launch { try { writes.withLock { if(!synthetic) persistent.draft(k,text) } } catch(_:Exception) { update(k) { it.copy(error="草稿保存失败，请保留输入内容。",ready=false) } } }
     }
     /** Replaces the draft and pushes it into the text field (prompt library). */
+    suspend fun seedForkDraft(child: ChatKey, text: String, synthetic: Boolean) {
+        memory[child] = text
+        if (!synthetic) writes.withLock { persistent.draft(child, text) }
+    }
+
     fun replaceDraft(text:String) { if(state.value.ready) { voiceSpans.remove(key);edit(text);mutable.update { it.copy(draftReset=it.draftReset+1) } } }
     fun appendVoice(expected:ChatKey,text:String) { if(key==expected && foreground && state.value.ready && text.isNotBlank()) { saveDraft(expected,appendDictation(state.value.draft,text));mutable.update { it.copy(draftReset=it.draftReset+1) } } }
     /** Voice text put in where the cursor was (web voice-ui.js insert); null when the conversation changed meanwhile. */
@@ -264,9 +269,11 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
      * already has from its record (`codex_control._begin`), so a late original cannot arrive twice; the label is 提交中
      * until that answer comes.
      */
+    private fun sendDisabled(app: String) = catalog().capsAt(app, JSONObject(state.value.control.raw)).sendModes.isEmpty()
+
     fun resend(record:Submission) {
         val k=key ?: return;val service=api ?: return
-        if(record.action!="send" || record.label!=MissingLabel) return
+        if(sendDisabled(k.app) || record.action!="send" || record.label!=MissingLabel) return
         if(k!=ChatKey(record.scope,record.device,record.chat,record.app) || !foreground || !state.value.ready || !state.value.control.available || !inFlight.add(k)) return
         val body=runCatching { JSONObject(record.body) }.getOrNull()
         if(body==null || body.string("request_id")!=record.request) { inFlight.remove(k);return }
@@ -328,7 +335,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         val k=key ?: return;val service=api ?: return
         val old=runCatching { JSONObject(record.body) }.getOrNull() ?: return
         val draft=old.string(DesktopDraftKey)
-        if(!isClaudeLayout(k.app) || k!=ChatKey(record.scope,record.device,record.chat,record.app) || draft.isBlank() || record.label!="未接收") return
+        if(sendDisabled(k.app) || !isClaudeLayout(k.app) || k!=ChatKey(record.scope,record.device,record.chat,record.app) || draft.isBlank() || record.label!="未接收") return
         if(!foreground || !state.value.ready || !state.value.control.available || !inFlight.add(k)) return
         val rid=UUID.randomUUID().toString()
         val body=JSONObject(old.toString()).apply { LocalKeys.forEach { remove(it) } }.put("request_id",rid).put("replace_draft",draft.take(2000))
@@ -353,6 +360,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         // 此刻能力（第二批设计 A1）：发送方式、排队、插话、停止、计划模式都按最近一次控制态判断。
         val controlRaw=runCatching { JSONObject(s.control.raw) }.getOrDefault(JSONObject())
         val caps=snap.capsAt(k.app,controlRaw)
+        if (action == "send" && caps.sendModes.isEmpty()) return
         // A2：控制态里有 capabilities_now 时计划模式看此刻 settings 里有没有 mode，老电脑保持 Codex 布局的旧规则。
         val canPlan=if(hasCapsNow(controlRaw)) "mode" in caps.settings else isCodexLayout(k.app)
         // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).

@@ -328,6 +328,12 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
         overlay = {
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
                 ChatTopBar(s, vm, chat, raw, onBack, sheets)
+                s.chat?.takeIf { it.parent.isNotBlank() && branchLabel(it.kind).isNotEmpty() }?.let { branch ->
+                    CardRow("${branchLabel(branch.kind)} · 来自「${branch.parentTitle.ifBlank { branch.parent }}」›", {
+                        vm.open(Chat(branch.parent, branch.parentTitle, app = branch.parentApp.ifBlank { s.app }))
+                    })
+                }
+                NoticeToast(s.notice, { vm.notice(null) })
                 ProgressLine(s.busy)
                 if (s.fixture) NoteBar("本地示例 · 固定数据 · 未连接真实服务", NoteTone.Info)
                 s.error?.let { NoteBar(it, NoteTone.Error, action = "重试", actionEnabled = !s.busy, onAction = vm::retry) }
@@ -398,6 +404,8 @@ private fun Reading(content: @Composable () -> Unit) {
 /** Sheets and pages the conversation page can open. */
 @Stable
 class ChatSheets {
+    var fork by mutableStateOf(false)
+    var branches by mutableStateOf(false)
     var search by mutableStateOf(false)
     var pending by mutableStateOf(false)
     var prompts by mutableStateOf(false)
@@ -456,6 +464,11 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
 private fun MenuScope.ChatMenu(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, sheets: ChatSheets, onRuntime: () -> Unit) {
     val unconfirmed = chat.submissions.count { it.label in listOf("提交中", "送达状态待确认") }
     if (s.catalog.can(s.app) { it.open }) MenuRow("电脑上打开", { vm.workspace.openOnComputer() }, icon = TeleplyIcons.Open)
+    if (s.catalog.capsAt(s.app, JSONObject(chat.control.raw)).fork && s.chat?.kind != "subagent")
+        MenuRow("分叉提问", { sheets.fork = true }, icon = TeleplyIcons.Open)
+    s.chat?.takeIf { it.branches.isNotEmpty() }?.let { parent ->
+        MenuRow("侧边与分叉 (${maxOf(parent.branchCount, parent.branches.size)})", { sheets.branches = true }, icon = TeleplyIcons.Info)
+    }
     MenuRow("会话状态", onRuntime, icon = TeleplyIcons.Info)
     if (s.catalog.can(s.app) { it.usage }) MenuRow("用量", { sheets.usage = true }, icon = TeleplyIcons.Clock)
     if (s.catalog.can(s.app) { it.search }) MenuRow("查找消息", { sheets.search = true }, icon = TeleplyIcons.Search)
@@ -1341,6 +1354,25 @@ private fun DeepSeekCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewMode
 
 @Composable
 private fun ChatSheetsHost(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, sheets: ChatSheets) {
+    if (sheets.branches) TeleplySheet("侧边与分叉", { sheets.branches = false }) {
+        s.chat?.branches?.forEach { branch ->
+            CardRow(branch.title, { sheets.branches = false; vm.open(branch.copy(app = branch.app.ifBlank { s.app }, parentTitle = s.chat.title)) },
+                detail = listOf(branchLabel(branch.kind), statusLabel(branch.status), branch.step).filter(String::isNotBlank).joinToString(" · "))
+        }
+        if (s.catalog.capsAt(s.app, raw).fork && s.chat?.kind != "subagent")
+            PillButton("新建分叉", { sheets.branches = false; sheets.fork = true })
+    }
+    if (sheets.fork) {
+        val requestId = rememberSaveable { java.util.UUID.randomUUID().toString() }
+        var prompt by rememberSaveable { mutableStateOf("") }
+        TeleplySheet("分叉提问", { if (!s.busy) sheets.fork = false }) {
+            Text("带着当前进度另开一条对话，不打断主对话。")
+            TeleplyTextField(prompt, { if (!s.busy) prompt = it }, "问题（可选）")
+            s.error?.let { Text(it) }
+            PillButton(if (prompt.isBlank()) "直接分叉" else "分叉并发送", { vm.fork(requestId, prompt.trim()) },
+                enabled = !s.busy && s.catalog.capsAt(s.app, raw).fork, style = PillStyle.Primary)
+        }
+    }
     if (sheets.search) SearchSheet(s, vm) { sheets.search = false }
     if (sheets.pending) PendingSheet(chat, vm) { sheets.pending = false }
     if (sheets.prompts) PromptLibrarySheet(vm) { sheets.prompts = false }
