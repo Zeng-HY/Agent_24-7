@@ -106,18 +106,27 @@ def _rollout_state(path, size, modified):
     return chats.parse_codex(lines)[1]
 
 
+_FORKED_FROM_RE = re.compile(rb'"forked_from_id"\s*:\s*"([A-Za-z0-9_-]{1,128})"')
+
+
 @lru_cache(maxsize=4096)
 def _rollout_fork_parent(path, size, modified) -> str:
     try:
         with open(path, "rb") as f:
-            head = f.readline(16384)
-        if not head or b"forked_from_id" not in head:
-            return ""
-        rec = json.loads(head)
-        payload = rec.get("payload") if isinstance(rec, dict) else None
-        val = payload.get("forked_from_id") if isinstance(payload, dict) else None
-        return val.strip() if isinstance(val, str) and val.strip() else ""
-    except (OSError, ValueError):
+            head = f.readline(4096)
+            if not head:
+                return ""
+            m = _FORKED_FROM_RE.search(head)
+            if m:
+                return m.group(1).decode("ascii", errors="ignore").strip()
+            if not head.endswith(b"\n"):
+                rest = f.readline(512 * 1024)
+                if b"forked_from_id" not in rest:
+                    return ""
+                m = _FORKED_FROM_RE.search(head + rest)
+                return m.group(1).decode("ascii", errors="ignore").strip() if m else ""
+        return ""
+    except OSError:
         return ""
 
 

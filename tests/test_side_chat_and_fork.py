@@ -42,7 +42,7 @@ def test_codex_side_chat_fork_grouping_orphans_and_sidebar(tmp_path, monkeypatch
         for p, extra in (
             (r_main, {}),
             (r_side, {"forked_from_id": "main"}),
-            (r_fork, {"forked_from_id": "main"}),
+            (r_fork, {"forked_from_id": "main", "base_instructions": "x" * 30000}),
             (r_sub, {}),
         ):
             lines = [
@@ -133,8 +133,8 @@ def test_codex_fork_api_idempotent_and_half_success(tmp_path, monkeypatch):
         assert ca.has_fork_tool(tools_without_fork) is False
         assert ca.has_fork_tool(tools_without_fork + [{"namespace": "codex_app", "name": "fork_thread"}]) is True
 
-        legacy = SimpleNamespace(data_root=tmp_path)
-        calls = {"fork": 0, "send": 0}
+        legacy = SimpleNamespace(data_root=tmp_path / "codex_delivery")
+        calls = {"fork": 0, "send": 0, "send_rids": []}
         bridge = ca.AppToolsBridge(legacy)
 
         def fake_fork_thread(thread_id, *, environment="same-directory", turn_id=None, timeout=30.0):
@@ -143,6 +143,7 @@ def test_codex_fork_api_idempotent_and_half_success(tmp_path, monkeypatch):
 
         def fake_send_fail(body):
             calls["send"] += 1
+            calls["send_rids"].append(body.get("request_id"))
             raise ca.AppToolsError("临时发送失败", 503, not_submitted=True)
 
         monkeypatch.setattr(bridge.client, "fork_thread", fake_fork_thread)
@@ -168,9 +169,10 @@ def test_codex_fork_api_idempotent_and_half_success(tmp_path, monkeypatch):
             assert body["kind"] == "fork"
             assert body["prompt_sent"] is False
             assert "临时发送失败" in body["prompt_error"]
-            assert calls == {"fork": 1, "send": 1}
+            assert calls["fork"] == 1 and calls["send"] == 1
+            assert len(calls["send_rids"]) == 1 and ":" not in calls["send_rids"][0] and len(calls["send_rids"][0]) == 36
             assert len(invalidated) == 1
-            assert ca.load_fork_links(data_dir=tmp_path) == {"forked-99": "src-1"}
+            assert ca.load_fork_links() == {"forked-99": "src-1"}
 
             # 2) Retry with same request_id returns cached fork without creating a duplicate!
             code2, body2 = _http_post(server, "/api/agents/codex/fork", {

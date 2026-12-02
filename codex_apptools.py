@@ -2172,8 +2172,19 @@ class AppToolsBridge:
         if not child_id:
             raise AppToolsError("Codex 没有返回新分叉的对话编号", 502, code="fork_no_id", not_submitted=False)
 
-        record_fork_link(child_id, source_id, data_dir=self.legacy.data_root)
+        record_fork_link(child_id, source_id)
         child_item = chats.codex_thread(child_id)
+        source_path = Path(source["path"]) if source.get("path") else None
+        source_has_content = bool(source_path and source_path.is_file() and source_path.stat().st_size > 0)
+        if source_has_content:
+            deadline = time.monotonic() + 2.5
+            while time.monotonic() < deadline:
+                if child_item and child_item.get("path"):
+                    cp = Path(child_item["path"])
+                    if cp.is_file() and cp.stat().st_size > 0:
+                        break
+                time.sleep(0.15)
+                child_item = chats.codex_thread(child_id)
         title = (
             (child_item or {}).get("title")
             or str(parsed.get("title") or "").strip()
@@ -2197,11 +2208,12 @@ class AppToolsBridge:
             self._save_fork_requests(reqs)
 
         if prompt.strip():
+            prompt_rid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"teleply-codex-fork-prompt:{rid}"))
             try:
                 self.send({
                     "id": child_id,
                     "text": prompt,
-                    "request_id": f"{rid}:first",
+                    "request_id": prompt_rid,
                     "intent": "steer",
                 })
                 result["prompt_sent"] = True
