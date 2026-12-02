@@ -551,16 +551,6 @@
         }
       }
     },
-    "Codex 的用量用完了": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Codex’s limit is used up"
-          }
-        }
-      }
-    },
     "DeepSeek 想问你": {
       "localizations": {
         "en": {
@@ -973,6 +963,26 @@
         }
       }
     },
+    "下拉刷新，查看剩余重置次数。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pull to refresh to check the remaining resets."
+          }
+        }
+      }
+    },
+    "下方还有更新的消息。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are newer messages below."
+          }
+        }
+      }
+    },
     "不分组": {
       "localizations": {
         "en": {
@@ -1189,6 +1199,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Allow Once"
+          }
+        }
+      }
+    },
+    "仅允许本次操作，下次仍需批准。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this action once. It will require approval again next time."
           }
         }
       }
@@ -2109,16 +2129,6 @@
         }
       }
     },
-    "加上你常说的人名、公司名、术语，转写会更准。不用加同音错字。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add names, companies, and terms you say often to improve transcription. You can leave out sound-alike misspellings."
-          }
-        }
-      }
-    },
     "加载更多对话": {
       "localizations": {
         "en": {
@@ -2405,16 +2415,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Add frequent mistakes that sound different from the correct word. You can leave out homophones."
-          }
-        }
-      }
-    },
-    "只放行这一次；以后同样的操作还会再问。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allows it this time only. You'll be asked again for the same action."
           }
         }
       }
@@ -2749,6 +2749,16 @@
         }
       }
     },
+    "在电脑上安装 Codex、Claude 或 DeepSeek 桌面版，再点「重试」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Codex, Claude, or DeepSeek on your computer, then tap Retry."
+          }
+        }
+      }
+    },
     "在电脑上点「%@」": {
       "localizations": {
         "en": {
@@ -2835,6 +2845,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Places"
+          }
+        }
+      }
+    },
+    "填写常用人名、公司名或术语的正确写法即可。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the correct spelling of names, companies, or terms you use often."
           }
         }
       }
@@ -4143,6 +4163,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Read back the selected settings"
+          }
+        }
+      }
+    },
+    "已达用量上限": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage limit reached"
           }
         }
       }
@@ -5909,6 +5939,26 @@
         }
       }
     },
+    "暂无可选模型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No models available"
+          }
+        }
+      }
+    },
+    "暂无可选模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No modes available"
+          }
+        }
+      }
+    },
     "暂无数据": {
       "localizations": {
         "en": {
@@ -6199,16 +6249,6 @@
         }
       }
     },
-    "服务器尚无提交记录。可继续发送同一请求，不会重复创建。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The server has no record of the submission. You can send the same request again; it won't be created twice."
-          }
-        }
-      }
-    },
     "服务器还没开通遥应通知": {
       "localizations": {
         "en": {
@@ -6385,26 +6425,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Local Sample"
-          }
-        }
-      }
-    },
-    "本地示例 · 固定数据 · 未连接真实服务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local sample · Fixed data · Not connected to a real service"
-          }
-        }
-      }
-    },
-    "本地示例，未连接真实服务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local sample. Not connected to a real service."
           }
         }
       }
@@ -6795,6 +6815,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Check Status"
+          }
+        }
+      }
+    },
+    "核对电脑是否收到消息，不会重发。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check whether your computer received the messages. This won’t resend them."
           }
         }
       }
@@ -7387,16 +7417,6 @@
         }
       }
     },
-    "没找到 Codex、Claude 或 DeepSeek 桌面版。装好后点重试；也可以在电脑的 remote_config.json 里用 \"apps\" 指定。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Codex, Claude, or DeepSeek desktop app not found. Install one and tap Retry, or set it with \"apps\" in remote_config.json on your computer."
-          }
-        }
-      }
-    },
     "没拿到这个岛的推送令牌，稍后再试一次。": {
       "localizations": {
         "en": {
@@ -7743,6 +7763,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Add to Message"
+          }
+        }
+      }
+    },
+    "添加后，写消息时可直接插入提示语。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save a prompt to insert it when writing a message."
           }
         }
       }
@@ -8297,26 +8327,6 @@
         }
       }
     },
-    "电脑没有给出可选的模型": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your computer didn't provide any models."
-          }
-        }
-      }
-    },
-    "电脑没有给出可选的模式": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your computer didn't provide any modes."
-          }
-        }
-      }
-    },
     "电脑端更新后可以用表单添加": {
       "localizations": {
         "en": {
@@ -8547,12 +8557,22 @@
         }
       }
     },
-    "示例无需真实账号或密码，数据都是固定的，不连接真实服务。": {
+    "示例无需真实账号或密码。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The sample needs no real account or password. All data is fixed and does not connect to a real service."
+            "value": "No real account or password is needed for the demo."
+          }
+        }
+      }
+    },
+    "示例模式，未连接电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo mode · No computer connected"
           }
         }
       }
@@ -9657,6 +9677,16 @@
         }
       }
     },
+    "请回到对话列表查看结果。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to the conversation list to check the result."
+          }
+        }
+      }
+    },
     "请在电脑上处理": {
       "localizations": {
         "en": {
@@ -10369,12 +10399,12 @@
         }
       }
     },
-    "还没有提示语。点下面的按钮加一条，以后可以一点插入草稿。": {
+    "还没有发送记录。点「继续发送」不会重复创建对话。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No prompts yet. Tap the button below to add one, then insert it into your draft with a tap."
+            "value": "No send record yet. Tap Continue Sending to proceed without creating a duplicate conversation."
           }
         }
       }
@@ -10415,16 +10445,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This session has no status to show yet."
-          }
-        }
-      }
-    },
-    "这个创建请求已经处理过了，请从对话列表打开。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This creation request has already been handled. Open it from the conversation list."
           }
         }
       }
@@ -10535,16 +10555,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This audio can’t play. Save it and open it in another app."
-          }
-        }
-      }
-    },
-    "这些消息的结果还没确认。核对只读取回执，不会重新发送。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The results for these messages haven't been confirmed yet. Checking only reads receipts; nothing is resent."
           }
         }
       }
@@ -10735,16 +10745,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This shows the file as it is now. To see what changed in a turn, open Changes this turn from that step in the timeline."
-          }
-        }
-      }
-    },
-    "这里是历史位置，后面还有更新的消息。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You're viewing an earlier part of this conversation. There are newer messages below."
           }
         }
       }
@@ -11185,16 +11185,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reset tips"
-          }
-        }
-      }
-    },
-    "重置次数要实时读到才显示，下拉刷新试试": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset credits come from a live read. Pull down to refresh."
           }
         }
       }

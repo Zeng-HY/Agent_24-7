@@ -146,7 +146,7 @@ struct PendingSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("这些消息的结果还没确认。核对只读取回执，不会重新发送。")
+                    Text("核对电脑是否收到消息，不会重发。")
                         .noteFont()
                         .foregroundStyle(Palette.muted)
                     if rows.isEmpty {
@@ -304,7 +304,7 @@ struct PromptLibrarySheet: View {
                         editor(editing)
                     } else {
                         if items.isEmpty {
-                            Text("还没有提示语。点下面的按钮加一条，以后可以一点插入草稿。")
+                            Text("添加后，写消息时可直接插入提示语。")
                                 .noteFont()
                                 .foregroundStyle(Palette.muted)
                         }

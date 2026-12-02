@@ -324,7 +324,7 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             DelayedProgressLine(busy: model.busy)
             if model.fixture && model.recording == nil && !LaunchOptions.storeShots {
-                NoteBar(text: "本地示例 · 固定数据 · 未连接真实服务", tone: .info)
+                NoteBar(text: "示例模式，未连接电脑", tone: .info)
             }
             if let note = model.forkPromptNote, !model.conversation.draft.isEmpty {
                 NoteBar(text: L(note), tone: .error)
@@ -353,7 +353,7 @@ struct ConversationView: View {
                 .disabled(model.busy)
             }
             if model.newerAvailable {
-                Text("这里是历史位置，后面还有更新的消息。")
+                Text("下方还有更新的消息。")
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .padding(.vertical, 8)
@@ -376,7 +376,7 @@ struct ConversationView: View {
             if let job = model.jobs.jobs.first(where: { $0.preview == model.chat?.id }) {
                 NewFirstMessage(text: job.text, status: newJobInline(job), problem: job.problem) { model.openJob(job) }
             } else {
-                Text("这个创建请求已经处理过了，请从对话列表打开。")
+                Text("请回到对话列表查看结果。")
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity)

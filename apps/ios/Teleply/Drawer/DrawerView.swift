@@ -206,7 +206,7 @@ struct DrawerView: View {
 
     private var footer: some View {
         let (dot, text): (Color, String) = {
-            if model.fixture { return (Palette.warning, "本地示例，未连接真实服务") }
+            if model.fixture { return (Palette.warning, "示例模式，未连接电脑") }
             if model.expired { return (Palette.danger, "登录已失效") }
             guard let device = model.device else { return (Palette.muted, "没有选择电脑") }
             if model.error != nil { return (Palette.warning, LF("%@ · 连接有问题", device.label)) }

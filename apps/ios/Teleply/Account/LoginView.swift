@@ -86,7 +86,7 @@ struct LoginView: View {
             }
             Group {
                 if model.fixture {
-                    Text("示例无需真实账号或密码，数据都是固定的，不连接真实服务。")
+                    Text("示例无需真实账号或密码。")
                         .scaledFont(15, relativeTo: .callout, lineHeight: 1.6)
                         .foregroundStyle(AccountPalette.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)

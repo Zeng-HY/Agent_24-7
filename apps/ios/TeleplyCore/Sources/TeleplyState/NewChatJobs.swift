@@ -174,7 +174,7 @@ public final class NewChatJobs {
                 if reply["state"].string() == "draft", case .object(var fields) = reply {
                     fields["state"] = "unconfirmed"
                     fields["can_submit"] = true
-                    fields["message"] = "服务器尚无提交记录。可继续发送同一请求，不会重复创建。"
+                    fields["message"] = "还没有发送记录。点「继续发送」不会重复创建对话。"
                     pending = .object(fields)
                 }
                 let was = now.state

@@ -102,7 +102,7 @@ struct UsageView: View {
                     .foregroundStyle(Palette.muted)
             } else {
                 if codex.reached != nil {
-                    Text("Codex 的用量用完了")
+                    Text("已达用量上限")
                         .noteFont()
                         .foregroundStyle(Palette.danger)
                 }
@@ -129,7 +129,7 @@ struct UsageView: View {
     @ViewBuilder private func resetsRows(_ codex: CodexUsage) -> some View {
         if !codex.resets {
             if codex.source == "records" {
-                Text("重置次数要实时读到才显示，下拉刷新试试")
+                Text("下拉刷新，查看剩余重置次数。")
                     .captionFont()
                     .foregroundStyle(Palette.muted)
             }

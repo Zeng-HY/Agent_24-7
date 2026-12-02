@@ -66,8 +66,8 @@ final class ScreenshotTour: XCTestCase {
             tap(app.buttons[w("进入示例", "Open Sample")])
             let computer = row(app, w("书房的电脑", "Home PC"))
             XCTAssertTrue(computer.waitForExistence(timeout: 15))
-            XCTAssertFalse(app.staticTexts[w("本地示例 · 固定数据 · 未连接真实服务",
-                                              "Local sample · Fixed data · Not connected to a real service")].exists)
+            XCTAssertFalse(app.staticTexts[w("示例模式，未连接电脑",
+                                              "Demo mode · No computer connected")].exists)
             if capture { shot("8-devices") }
             computer.tap()
         }
@@ -322,8 +322,8 @@ final class ScreenshotTour: XCTestCase {
         enter.tap()
         XCTAssertTrue(app.staticTexts[word("我的电脑", "My Computers", language)].waitForExistence(timeout: 10), "我的电脑 never showed")
         // §2.1: the picture must not say it is a sample.
-        XCTAssertFalse(app.staticTexts[word("本地示例 · 固定数据 · 未连接真实服务",
-                                            "Local sample · Fixed data · Not connected to a real service", language)].exists,
+        XCTAssertFalse(app.staticTexts[word("示例模式，未连接电脑",
+                                            "Demo mode · No computer connected", language)].exists,
                        "the sample notice is still shown")
         storeSnap(app, page: "store-1-devices", variant: variant)
 

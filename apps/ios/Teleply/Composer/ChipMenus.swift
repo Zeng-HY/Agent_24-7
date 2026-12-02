@@ -81,7 +81,7 @@ struct ModelMenu: View {
         let chosen = saved["settings"].isObject ? saved["settings"] : current
         let models = raw["catalog"]["models"].array
         if models.isEmpty {
-            Text("电脑没有给出可选的模型")
+            Text("暂无可选模型")
         }
         ForEach(Array(models.enumerated()), id: \.offset) { _, row in
             let id = row["id"].string()
@@ -265,7 +265,7 @@ struct ModeMenu: View {
                 }
             case "claude":
                 let options = raw["mode_options"].array
-                if options.isEmpty { Text("电脑没有给出可选的模式") }
+                if options.isEmpty { Text("暂无可选模式") }
                 ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                     let name = option["name"].string()
                     let on = current["mode"].string() == name

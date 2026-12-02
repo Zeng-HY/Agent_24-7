@@ -359,7 +359,7 @@ private struct CodexApprovalCard: View {
                         .buttonStyle(PillStyle(kind: .primary, wide: true))
                 }
                 .disabled(workspace.busy)
-                Text("只放行这一次；以后同样的操作还会再问。")
+                Text("仅允许本次操作，下次仍需批准。")
                     .captionFont()
                     .foregroundStyle(Palette.muted)
             }
@@ -483,7 +483,7 @@ private struct DeepSeekApprovalCard: View {
                     .buttonStyle(PillStyle(kind: .primary, wide: true))
             }
             .disabled(workspace.busy)
-            Text("只放行这一次；以后同样的操作还会再问。")
+            Text("仅允许本次操作，下次仍需批准。")
                 .captionFont()
                 .foregroundStyle(Palette.muted)
         }

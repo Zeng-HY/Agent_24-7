@@ -29,7 +29,7 @@ struct VoiceTermsView: View {
                             .buttonStyle(PillStyle(kind: .primary, wide: true))
                             .disabled(!writable)
                         if dictionary.entries.isEmpty {
-                            Text("加上你常说的人名、公司名、术语，转写会更准。不用加同音错字。")
+                            Text("填写常用人名、公司名或术语的正确写法即可。")
                                 .foregroundStyle(Palette.muted)
                         }
                     }

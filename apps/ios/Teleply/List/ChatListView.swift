@@ -91,7 +91,7 @@ struct ChatListView: View {
         VStack(spacing: 0) {
             DelayedProgressLine(busy: model.listPageBusy)
             if model.fixture && model.recording == nil && !LaunchOptions.storeShots {
-                NoteBar(text: "本地示例 · 固定数据 · 未连接真实服务", tone: .info)
+                NoteBar(text: "示例模式，未连接电脑", tone: .info)
             }
             // 11-02: the island's 还有 N 个 leaves the list on one state, with nothing on the page to say so.
             if let note = Self.stateNotes[model.listStatus] {
@@ -573,7 +573,7 @@ private struct EmptyList: View {
                 Text("这台电脑上没有找到桌面应用")
                     .headingFont()
                     .foregroundStyle(Palette.ink)
-                Text("没找到 Codex、Claude 或 DeepSeek 桌面版。装好后点重试；也可以在电脑的 remote_config.json 里用 \"apps\" 指定。")
+                Text("在电脑上安装 Codex、Claude 或 DeepSeek 桌面版，再点「重试」。")
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .multilineTextAlignment(.center)

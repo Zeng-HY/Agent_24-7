@@ -46,7 +46,7 @@ struct DevicesView: View {
                         .rise(0)
                 }
                 if model.fixture && model.recording == nil && !LaunchOptions.storeShots {
-                    Text(LK("本地示例 · 固定数据 · 未连接真实服务"))
+                    Text(LK("示例模式，未连接电脑"))
                         .scaledFont(13, relativeTo: .footnote)
                         .foregroundStyle(AccountPalette.muted)
                         .padding(.top, 8)

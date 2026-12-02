@@ -50,7 +50,7 @@ enum LaunchOptions {
     nonisolated static var storeVoice: Bool { globalShots && flag("-TeleplyDemoStoreVoice") }
 
     /// -TeleplyStoreShots: the App Store pictures (ScreenshotTour.testStoreShotsChinese/English): the demo's notice
-    /// line ("本地示例 · 固定数据 · 未连接真实服务") is left out. Debug builds only, like the switches above.
+    /// line ("示例模式，未连接电脑") is left out. Debug builds only, like the switches above.
     nonisolated static var storeShots: Bool { flag("-TeleplyStoreShots") }
 
     /// -TeleplyDemoAgents: the local demo also offers the fake `testing` helper (handoff 3.7), so the new assistant can
