@@ -318,6 +318,8 @@ class Push:
                 db.execute('DELETE FROM push_phones WHERE owner=? AND token=?', (owner, data.get('token', '').strip().lower()))
             return {'ok': True}
         if action == 'test':
+            if not data.get('token', '').strip():
+                raise ValueError('这部手机还没登记遥应通知，请重新打开')
             return await self.test(owner, data.get('token', '').strip().lower())
         if action == 'activity':
             return self.activity(owner, data)
@@ -356,7 +358,11 @@ class Push:
 
     async def test(self, owner, token):
         with self.store.connect() as db:
-            phone = db.execute('SELECT * FROM push_phones WHERE owner=? AND token=?', (owner, token)).fetchone()
+            if token:
+                phone = db.execute('SELECT * FROM push_phones WHERE owner=? AND token=?', (owner, token)).fetchone()
+            else:
+                phone = db.execute('SELECT * FROM push_phones WHERE owner=? ORDER BY refreshed DESC,id LIMIT 1',
+                                   (owner,)).fetchone()
         if not phone:
             raise ValueError('这部手机还没登记遥应通知，请重新打开')
         lang = language_of(phone['language'])

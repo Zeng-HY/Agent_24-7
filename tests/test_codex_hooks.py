@@ -1024,23 +1024,13 @@ class IntegrationAndChatsStep2Tests(unittest.TestCase):
 
                 from relay_controller import DesktopController
                 dc = DesktopController.__new__(DesktopController)
-                dc.binding = {"device": "dev1"}
-                dc.cfg = {"name": "测试电脑"}
-                dc.state = "已连接"
-                dc.detail = ""
-                dc.online = True
-                dc.migration_flash_until = 0
-                dc.version = "0.27.0-dev.47"
-                dc.startup = True
-                dc.settings_open = False
-                dc.auth_active = False
-                dc.update = None
-                dc.update_title = ""
-                dc.update_notes = ""
-                dc.downloading = False
-                dc.installer = None
-                dc.percent = 0
-                self.assertIn("打开并信任 3 个遥应钩子", dc.view()["detail"])
+                dc.step = 3
+                def desktop_pending():
+                    dc.next_scan = 0
+                    with patch.object(registry,'load',return_value=[agent]), patch.object(agent,'detect',return_value=True):
+                        dc.refresh_guide()
+                    return dc.agents[0]['pending']
+                self.assertTrue(desktop_pending())
 
                 # Now trust all 3 hooks using real Codex config.toml format (snake_case + trusted_hash only)
                 # -> capabilities_now flips True, desktop & phone trust hints disappear while manifest remains fixed
@@ -1060,7 +1050,7 @@ class IntegrationAndChatsStep2Tests(unittest.TestCase):
                 self.assertTrue(now_enabled["capabilities"]["approve"])
                 self.assertTrue(now_enabled["capabilities"]["answer"])
                 self.assertNotIn("stop", now_enabled["notes"])
-                self.assertEqual(dc.view()["detail"], "")
+                self.assertFalse(desktop_pending())
                 st_enabled = bridge.status(TID, fresh=True)
                 self.assertEqual(st_enabled["hook_status"], "enabled")
                 self.assertNotIn("hook_notice", st_enabled)
@@ -1082,7 +1072,7 @@ class IntegrationAndChatsStep2Tests(unittest.TestCase):
                 self.assertFalse(now_disabled["capabilities"]["approve"])
                 self.assertFalse(now_disabled["capabilities"]["answer"])
                 self.assertEqual(now_disabled["notes"]["stop"], ch.TRUST_HINT)
-                self.assertIn("打开并信任 3 个遥应钩子", dc.view()["detail"])
+                self.assertTrue(desktop_pending())
                 st_disabled = bridge.status(TID, fresh=True)
                 self.assertEqual(st_disabled["hook_status"], "pending_trust")
                 self.assertIn("打开并信任 3 个遥应钩子", st_disabled["hook_notice"])

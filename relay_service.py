@@ -315,6 +315,22 @@ class Service:
 
     async def device_auth(self, request, token):
         action=request.path.removeprefix('/device-auth/')
+        if (action, request.method) in (('onboarding-status', 'GET'), ('test-push', 'POST')):
+            info = self.store.channel_owner(bearer(request))
+            headers = {'Cache-Control': 'no-store'}
+            if not info:
+                raise web.HTTPUnauthorized(headers=headers)
+            if action == 'onboarding-status':
+                with self.store.connect() as db:
+                    count = db.execute('SELECT count(*) FROM push_phones WHERE owner=?',
+                                       (info['owner'],)).fetchone()[0]
+                return web.json_response({'phones': count, 'push_available': bool(self.push.available)}, headers=headers)
+            self.store.rate('device-test-push:' + info['id'], 3, 60)
+            if not self.push.available:
+                return web.json_response({'error': '服务器还没开通遥应通知', 'code': 'push_unavailable'},
+                                         status=409, headers=headers)
+            result = await self.push.test(info['owner'], '')
+            return web.json_response(result, headers=headers)
         if action=='start' and request.method=='POST':
             self.store.rate('auth-start:'+digest(self.source(request)),30,3600)
             self.store.rate('auth-start-global',120,3600)

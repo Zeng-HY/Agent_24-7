@@ -3,62 +3,336 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace AgentRemoteChrome {
-    // WebView2 owns child HWNDs on another input thread. WinForms' automatic
-    // dismissal cannot reliably see their clicks. Poll only while this menu is
-    // open; never intercept input or expose a page-to-host bridge.
-    public sealed class MenuDismissal : IDisposable {
-        readonly ContextMenuStrip menu;
-        readonly Form owner;
-        readonly Timer timer = new Timer();
-        bool wasDown;
-        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
-        static bool PointerDown() { return (GetAsyncKeyState(1)&0x8000)!=0 || (GetAsyncKeyState(2)&0x8000)!=0 || (GetAsyncKeyState(4)&0x8000)!=0; }
-        public MenuDismissal(ContextMenuStrip menu,Form owner) {
-            this.menu=menu;this.owner=owner;menu.AutoClose=true;timer.Interval=25;
-            menu.Opened+=Opened;menu.Closed+=Closed;owner.Deactivate+=Deactivated;timer.Tick+=Tick;
+    // Keep standard WS_THICKFRAME/WS_CAPTION behaviors (Aero Snap, shadows, Win11 rounded corners,
+    // minimize animation) while handing the title bar area to the bundled local WebView2.
+    public sealed class FramelessHost : NativeWindow, IDisposable {
+        const int WM_NCCALCSIZE = 0x0083;
+        const int WM_NCLBUTTONDOWN = 0x00A1;
+        const int WM_SETTINGCHANGE = 0x001A;
+        const int WM_DPICHANGED = 0x02E0;
+        const int WM_SYSCOMMAND = 0x0112;
+        const int WM_NCACTIVATE = 0x0086;
+
+        const int HTCAPTION = 2;
+        const int HTTOP = 12;
+        const int HTTOPLEFT = 13;
+        const int HTTOPRIGHT = 14;
+
+        const int SM_CXFRAME = 32;
+        const int SM_CYFRAME = 33;
+        const int SM_CXPADDEDBORDER = 92;
+
+        const uint SWP_NOSIZE = 0x0001;
+        const uint SWP_NOMOVE = 0x0002;
+        const uint SWP_NOZORDER = 0x0004;
+        const uint SWP_NOACTIVATE = 0x0010;
+        const uint SWP_FRAMECHANGED = 0x0020;
+
+        const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+        const uint TPM_RETURNCMD = 0x0100;
+        const uint TPM_RIGHTBUTTON = 0x0002;
+        const uint MF_BYCOMMAND = 0x0000;
+        const uint MF_ENABLED = 0x0000;
+        const uint MF_GRAYED = 0x0001;
+
+        const uint SC_RESTORE = 0xF120;
+        const uint SC_MOVE = 0xF010;
+        const uint SC_SIZE = 0xF000;
+        const uint SC_MINIMIZE = 0xF020;
+        const uint SC_MAXIMIZE = 0xF030;
+
+        const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+        const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        const int DWMWA_BORDER_COLOR = 34;
+        const int DWMWCP_ROUND = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
         }
-        void Opened(object sender,EventArgs args) { wasDown=PointerDown();timer.Start(); }
-        void Closed(object sender,ToolStripDropDownClosedEventArgs args) { timer.Stop(); }
-        void Deactivated(object sender,EventArgs args) { if(menu.Visible)menu.Close(ToolStripDropDownCloseReason.AppFocusChange); }
-        void Tick(object sender,EventArgs args) { ObservePointer(PointerDown(),Cursor.Position); }
-        public void ObservePointer(bool down,Point screenPoint) {
-            bool pressed=down&&!wasDown;wasDown=down;
-            if(menu.Visible&&pressed&&!menu.Bounds.Contains(screenPoint))menu.Close(ToolStripDropDownCloseReason.AppClicked);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct NCCALCSIZE_PARAMS {
+            public RECT rgrc0;
+            public RECT rgrc1;
+            public RECT rgrc2;
+            public IntPtr lppos;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MARGINS {
+            public int cxLeftWidth;
+            public int cxRightWidth;
+            public int cyTopHeight;
+            public int cyBottomHeight;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MONITORINFO {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+        [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+        [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern uint GetDoubleClickTime();
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+        [DllImport("user32.dll")] static extern IntPtr GetSystemMenu(IntPtr hwnd, bool revert);
+        [DllImport("user32.dll")] static extern bool EnableMenuItem(IntPtr menu, uint item, uint enable);
+        [DllImport("user32.dll")] static extern uint TrackPopupMenu(IntPtr menu, uint flags, int x, int y, int reserved, IntPtr hwnd, IntPtr rect);
+        [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        readonly Form form;
+        readonly Action<bool> onThemeChanged;
+        readonly Action<int> onDpiChanged;
+        readonly Action<bool> onMaximizedChanged;
+        bool lastDark;
+        bool lastMaximized;
+        int lastDragTick;
+        Point lastDragPoint;
+        bool disposed;
+
+        public FramelessHost(Form form, Action<bool> onThemeChanged, Action<int> onDpiChanged, Action<bool> onMaximizedChanged) {
+            this.form = form;
+            this.onThemeChanged = onThemeChanged;
+            this.onDpiChanged = onDpiChanged;
+            this.onMaximizedChanged = onMaximizedChanged;
+            this.lastDark = IsDarkMode();
+            this.lastMaximized = form.WindowState == FormWindowState.Maximized;
+            form.HandleCreated += OnHandleCreated;
+            form.HandleDestroyed += OnHandleDestroyed;
+            form.SizeChanged += OnSizeChanged;
+            if (form.IsHandleCreated) {
+                Attach(form.Handle);
+            }
+        }
+
+        public static bool IsDarkMode() {
+            try {
+                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")) {
+                    if (key != null) {
+                        object val = key.GetValue("AppsUseLightTheme");
+                        if (val is int) return ((int)val) == 0;
+                    }
+                }
+            } catch { }
+            return false;
+        }
+
+        public int CurrentDpi() {
+            if (!form.IsHandleCreated) return 96;
+            try {
+                uint dpi = GetDpiForWindow(form.Handle);
+                if (dpi >= 72 && dpi <= 480) return (int)dpi;
+            } catch { }
+            try {
+                using (var g = form.CreateGraphics()) {
+                    return (int)Math.Round(g.DpiX);
+                }
+            } catch {
+                return 96;
+            }
+        }
+
+        void Attach(IntPtr hwnd) {
+            if (hwnd == IntPtr.Zero) return;
+            if (Handle != hwnd) {
+                if (Handle != IntPtr.Zero) ReleaseHandle();
+                AssignHandle(hwnd);
+            }
+            ApplyFrameAndTheme(hwnd);
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+
+        void ApplyFrameAndTheme(IntPtr hwnd) {
+            if (hwnd == IntPtr.Zero) return;
+            var margins = new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 1, cyBottomHeight = 0 };
+            try { DwmExtendFrameIntoClientArea(hwnd, ref margins); } catch { }
+            int dark = IsDarkMode() ? 1 : 0;
+            try {
+                if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int)) != 0) {
+                    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref dark, sizeof(int));
+                }
+            } catch { }
+            try {
+                int corner = DWMWCP_ROUND;
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            } catch { }
+            try {
+                // COLORREF is 0x00BBGGRR: soft cool gray in light mode, subtle graphite rim in dark mode.
+                int border = dark == 1 ? 0x00302E2C : 0x00E4DFDC;
+                DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
+            } catch { }
+            Color bg = dark == 1 ? Color.FromArgb(9, 9, 11) : Color.FromArgb(246, 247, 249);
+            if (form.BackColor != bg) form.BackColor = bg;
+        }
+
+        void OnHandleCreated(object sender, EventArgs e) {
+            Attach(form.Handle);
+        }
+
+        void OnHandleDestroyed(object sender, EventArgs e) {
+            if (Handle != IntPtr.Zero) ReleaseHandle();
+        }
+
+        void OnSizeChanged(object sender, EventArgs e) {
+            bool max = form.WindowState == FormWindowState.Maximized;
+            if (max != lastMaximized) {
+                lastMaximized = max;
+                if (onMaximizedChanged != null) onMaximizedChanged(max);
+            }
+        }
+
+        int MetricForDpi(int index, uint dpi) {
+            try {
+                return GetSystemMetricsForDpi(index, dpi);
+            } catch {
+                return (int)Math.Round(GetSystemMetrics(index) * (dpi / 96.0));
+            }
+        }
+
+        protected override void WndProc(ref Message m) {
+            if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero) {
+                var calc = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
+                if (IsZoomed(m.HWnd)) {
+                    IntPtr mon = MonitorFromWindow(m.HWnd, MONITOR_DEFAULTTONEAREST);
+                    var mi = new MONITORINFO();
+                    mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+                    if (mon != IntPtr.Zero && GetMonitorInfo(mon, ref mi)) {
+                        calc.rgrc0 = mi.rcWork;
+                        // Leave 1px when taskbar is auto-hidden so moving to the edge reveals it.
+                        if (mi.rcWork.Left == mi.rcMonitor.Left && mi.rcWork.Top == mi.rcMonitor.Top &&
+                            mi.rcWork.Right == mi.rcMonitor.Right && mi.rcWork.Bottom == mi.rcMonitor.Bottom) {
+                            calc.rgrc0.Bottom -= 1;
+                        }
+                    } else {
+                        uint dpi = (uint)CurrentDpi();
+                        int pad = MetricForDpi(SM_CXPADDEDBORDER, dpi);
+                        int fx = MetricForDpi(SM_CXFRAME, dpi) + pad;
+                        int fy = MetricForDpi(SM_CYFRAME, dpi) + pad;
+                        calc.rgrc0.Left += fx;
+                        calc.rgrc0.Top += fy;
+                        calc.rgrc0.Right -= fx;
+                        calc.rgrc0.Bottom -= fy;
+                    }
+                } else {
+                    uint dpi = (uint)CurrentDpi();
+                    int pad = MetricForDpi(SM_CXPADDEDBORDER, dpi);
+                    int fx = MetricForDpi(SM_CXFRAME, dpi) + pad;
+                    int fy = MetricForDpi(SM_CYFRAME, dpi) + pad;
+                    calc.rgrc0.Left += fx;
+                    calc.rgrc0.Right -= fx;
+                    calc.rgrc0.Bottom -= fy;
+                }
+                Marshal.StructureToPtr(calc, m.LParam, false);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            if (m.Msg == WM_NCACTIVATE) {
+                // Prevent Windows from repainting the removed standard title bar when focus changes.
+                m.Result = new IntPtr(1);
+                return;
+            }
+            if (m.Msg == WM_SETTINGCHANGE) {
+                base.WndProc(ref m);
+                bool dark = IsDarkMode();
+                if (dark != lastDark) {
+                    lastDark = dark;
+                    ApplyFrameAndTheme(m.HWnd);
+                    if (onThemeChanged != null) onThemeChanged(dark);
+                }
+                return;
+            }
+            if (m.Msg == WM_DPICHANGED) {
+                base.WndProc(ref m);
+                int dpi = m.WParam.ToInt32() & 0xFFFF;
+                if (dpi >= 72 && dpi <= 480 && onDpiChanged != null) {
+                    onDpiChanged(dpi);
+                }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public void BeginDrag() {
+            if (disposed || !form.IsHandleCreated) return;
+            int now = Environment.TickCount;
+            Point pos = Cursor.Position;
+            int dt = unchecked(now - lastDragTick);
+            if (dt >= 0 && dt <= (int)GetDoubleClickTime() &&
+                Math.Abs(pos.X - lastDragPoint.X) <= 4 && Math.Abs(pos.Y - lastDragPoint.Y) <= 4) {
+                lastDragTick = 0;
+                ToggleMaximize();
+                return;
+            }
+            lastDragTick = now;
+            lastDragPoint = pos;
+            ReleaseCapture();
+            SendMessage(form.Handle, WM_NCLBUTTONDOWN, new IntPtr(HTCAPTION), IntPtr.Zero);
+        }
+
+        public void BeginResize(int hitTest) {
+            if (disposed || !form.IsHandleCreated || form.WindowState == FormWindowState.Maximized) return;
+            if (hitTest != HTTOP && hitTest != HTTOPLEFT && hitTest != HTTOPRIGHT) return;
+            ReleaseCapture();
+            SendMessage(form.Handle, WM_NCLBUTTONDOWN, new IntPtr(hitTest), IntPtr.Zero);
+        }
+
+        public void Minimize() {
+            if (disposed || form.IsDisposed) return;
+            form.WindowState = FormWindowState.Minimized;
+        }
+
+        public void ToggleMaximize() {
+            if (disposed || form.IsDisposed) return;
+            form.WindowState = form.WindowState == FormWindowState.Maximized
+                ? FormWindowState.Normal
+                : FormWindowState.Maximized;
+        }
+
+        public void ShowSystemMenu() {
+            if (disposed || !form.IsHandleCreated) return;
+            IntPtr menu = GetSystemMenu(form.Handle, false);
+            if (menu == IntPtr.Zero) return;
+            bool max = form.WindowState == FormWindowState.Maximized;
+            EnableMenuItem(menu, SC_RESTORE, MF_BYCOMMAND | (max ? MF_ENABLED : MF_GRAYED));
+            EnableMenuItem(menu, SC_MOVE, MF_BYCOMMAND | (max ? MF_GRAYED : MF_ENABLED));
+            EnableMenuItem(menu, SC_SIZE, MF_BYCOMMAND | (max ? MF_GRAYED : MF_ENABLED));
+            EnableMenuItem(menu, SC_MINIMIZE, MF_BYCOMMAND | MF_ENABLED);
+            EnableMenuItem(menu, SC_MAXIMIZE, MF_BYCOMMAND | (max ? MF_GRAYED : MF_ENABLED));
+            Point pos = Cursor.Position;
+            uint cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pos.X, pos.Y, 0, form.Handle, IntPtr.Zero);
+            if (cmd != 0) {
+                PostMessage(form.Handle, WM_SYSCOMMAND, new IntPtr(cmd), IntPtr.Zero);
+            }
+        }
+
         public void Dispose() {
-            timer.Stop();timer.Tick-=Tick;menu.Opened-=Opened;menu.Closed-=Closed;owner.Deactivate-=Deactivated;timer.Dispose();
+            if (disposed) return;
+            disposed = true;
+            form.HandleCreated -= OnHandleCreated;
+            form.HandleDestroyed -= OnHandleDestroyed;
+            form.SizeChanged -= OnSizeChanged;
+            if (Handle != IntPtr.Zero) ReleaseHandle();
         }
     }
-    public sealed class MenuRenderer : ToolStripProfessionalRenderer {
-        readonly float scale;
-        public MenuRenderer(float scale) { this.scale=scale; RoundedEdges=false; }
-        int D(float n) { return (int)Math.Round(n*scale); }
-        static GraphicsPath Round(RectangleF r,float radius) {
-            var p=new GraphicsPath();float d=2*radius;
-            p.AddArc(r.Left,r.Top,d,d,180,90);p.AddArc(r.Right-d,r.Top,d,d,270,90);
-            p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.Left,r.Bottom-d,d,d,90,90);p.CloseFigure();return p;
-        }
-        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(Color.White); }
-        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { using(var b=new SolidBrush(Color.White))e.Graphics.FillRectangle(b,e.AffectedBounds); }
-        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
-            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var p=Round(new RectangleF(.5f,.5f,e.ToolStrip.Width-1,e.ToolStrip.Height-1),12*scale))
-            using(var pen=new Pen(Color.FromArgb(229,231,235)))e.Graphics.DrawPath(pen,p);
-        }
-        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
-            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var p=Round(new RectangleF(1,1,e.Item.Width-2,e.Item.Height-2),7*scale))
-            using(var b=new SolidBrush(e.Item.Selected&&e.Item.Enabled?Color.FromArgb(243,244,246):Color.White))e.Graphics.FillPath(b,p);
-        }
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
-            var color=e.Item.Enabled?Color.FromArgb(36,39,45):Color.FromArgb(156,160,168);
-            TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,new Rectangle(D(32),0,e.Item.Width-D(42),e.Item.Height),color,
-                TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
-        }
-        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) {
-            using(var pen=new Pen(Color.FromArgb(235,236,239)))e.Graphics.DrawLine(pen,D(10),e.Item.Height/2,e.Item.Width-D(10),e.Item.Height/2);
-        }
-    }
+
 }

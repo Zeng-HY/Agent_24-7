@@ -315,43 +315,19 @@ class AgentUninstallTests(unittest.TestCase):
             self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")), user)
 
 
-class FakeHintAgent:
-    def __init__(self, ident, hint="", *, fail=False):
-        self.id = ident
-        self.hint = hint
-        self.fail = fail
-        self.asked = 0
-
-    def status_hint(self, cfg):
-        self.asked += 1
-        if self.fail:
-            raise RuntimeError("fake hint failure")
-        return self.hint
-
-
-class StatusHintTests(unittest.TestCase):
-    def _controller(self):
+class StatusScanTests(unittest.TestCase):
+    def test_installed_agents_are_first_and_codex_trust_is_refreshed(self):
+        from types import SimpleNamespace
         controller = DesktopController.__new__(DesktopController)
-        controller.online = True
-        controller.cfg = {}
-        return controller
-
-    def test_the_first_non_empty_hint_wins_and_a_failure_is_skipped(self):
-        controller = self._controller()
-        first = FakeHintAgent("one")
-        broken = FakeHintAgent("two", fail=True)
-        hint = FakeHintAgent("three", "去信任钩子")
-        with patch.object(registry, "load", return_value=[first, broken, hint]):
-            self.assertEqual(controller._agent_hint(), "去信任钩子")
-        self.assertEqual([a.asked for a in (first, broken, hint)], [1, 1, 1])
-
-    def test_not_online_shows_nothing_and_asks_nobody(self):
-        controller = self._controller()
-        controller.online = False
-        agent = FakeHintAgent("one", "去信任钩子")
-        with patch.object(registry, "load", return_value=[agent]):
-            self.assertEqual(controller._agent_hint(), "")
-        self.assertEqual(agent.asked, 0)
+        controller.step = 3
+        controller.next_scan = 0
+        agents = [SimpleNamespace(id='missing', detect=lambda:False),
+                  SimpleNamespace(id='codex', detect=lambda:True)]
+        with patch.object(registry, 'load', return_value=agents), patch('codex_hooks.read_trust_status',return_value='pending_trust') as trust:
+            controller.refresh_guide()
+        trust.assert_called_once_with(force=True)
+        self.assertEqual([row['id'] for row in controller.agents], ['codex','missing'])
+        self.assertTrue(controller.agents[0]['pending'])
 
 
 class CodexStatusHintTests(unittest.TestCase):

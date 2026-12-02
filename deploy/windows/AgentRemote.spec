@@ -3,7 +3,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, collect_dynamic_libs
 root=Path(SPECPATH).parents[1]
 datas=[(str(root/'remote.html'),'.'),(str(root/'voice_tidy_prompt.txt'),'.'),
-       (str(root/'static'),'static'),(str(root/'desktop_status.html'),'.'),
+       (str(root/'static'),'static'),(str(root/'desktop_ui'),'desktop_ui'),
        (str(root/'windows-version.json'),'.'),(str(root/'windows-release-notes.json'),'.'),(str(root/'build/windows-build.json'),'.'),(str(root/'build/AgentRemote.Chrome.dll'),'.')]
 datas+=collect_data_files('webview')
 datas+=collect_data_files('pypinyin', includes=['*.json'])

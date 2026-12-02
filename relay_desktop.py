@@ -47,7 +47,7 @@ def current_binding(binding):
 
 
 def api(origin,path,data,key):
-    request=Request(origin+path,data=json.dumps(data).encode(),headers={
+    request=Request(origin+path,data=None if data is None else json.dumps(data).encode(),headers={
         'Content-Type':'application/json','Origin':origin,'Authorization':'Bearer '+key})
     try:
         with build_opener(ProxyHandler({}),NoRedirect()).open(request,timeout=20) as response:
@@ -116,9 +116,17 @@ def save_preferences(value):
     temp=DATA/'desktop-preferences.json.tmp';temp.write_text(json.dumps(value),encoding='utf-8');temp.replace(DATA/'desktop-preferences.json')
 
 
+_preferences_lock = threading.Lock()
+
+def update_preferences(**changes):
+    with _preferences_lock:
+        value = preferences()
+        value.update(changes)
+        save_preferences(value)
+
 def set_startup(enabled):
     startup(enabled)
-    value=preferences();value['startup']=enabled;save_preferences(value)
+    update_preferences(startup=enabled)
 
 
 def select_legacy(path):
@@ -363,8 +371,14 @@ def main():
             assert references('[file](<D:/candidate/file (1).md>)')==['D:/candidate/file (1).md']
             for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js'):
                 assert (ASSETS/'static'/asset).is_file()
-            import relay_controller,relay_updates,relay_instance
-            assert (ASSETS/'desktop_status.html').is_file()
+            import relay_controller,relay_updates,relay_instance,relay_shell
+            dll=ASSETS/('AgentRemote.Chrome.dll' if getattr(sys,'frozen',False) else 'build/AgentRemote.Chrome.dll')
+            import clr
+            clr.AddReference(str(dll))
+            from AgentRemoteChrome import FramelessHost
+            assert FramelessHost and relay_shell.TOPBAR_WIN_ACTIONS.isdisjoint(relay_controller.ACTIONS)
+            for asset in ('status.html','tokens.css','topbar.html','qr-download.svg','status.js'):
+                assert (ASSETS/'desktop_ui'/asset).is_file()
             assert relay_updates.metadata()['build']>=1
             return 0
         except Exception:return 1
