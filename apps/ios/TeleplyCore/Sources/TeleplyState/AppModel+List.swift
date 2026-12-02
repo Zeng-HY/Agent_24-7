@@ -47,27 +47,32 @@ extension AppModel {
 
     func loadChats(_ g: Int, more: Bool = false) async throws {
         guard let device else { return }
+        let revision = groupingRevision
         await loadDrafts()
         let source = listSource
-        let page = try await client.chatList(device: device.id, app: source, query: query, cursor: more ? listCursor : nil, sort: listSort, status: listStatus)
-        guard current(g), self.device?.id == device.id, listSource == source else { return }
+        let page = try await client.chatList(device: device.id, app: source, query: query, cursor: more ? listCursor : nil, sort: listSort, status: listStatus, groupDelegated: groupDelegated)
+        guard revision == groupingRevision, current(g), self.device?.id == device.id, listSource == source else { return }
         var rows = more ? chats + page.items : page.items
         var seen = Set<String>()
         rows = rows.filter { seen.insert(rowKey($0)).inserted && !hidden.contains(rowKey($0)) }
         chats = rows
         listCursor = page.cursor
         listMore = page.hasMore
-        if !more { moreKids = [:] }
+        if !more {
+            groupingRevision += 1
+            moreKids = [:]
+        }
     }
 
     /// The first page again, merged into what shows (web loadList): its rows first, the rest kept below with
     /// where the next page starts.
     func mergeFirstPage(_ g: Int? = nil) async throws {
         guard let device else { return }
+        let revision = groupingRevision
         let asked = (listSource, query, listSort, listStatus)
-        let page = try await client.chatList(device: device.id, app: asked.0, query: asked.1, sort: asked.2, status: asked.3)
+        let page = try await client.chatList(device: device.id, app: asked.0, query: asked.1, sort: asked.2, status: asked.3, groupDelegated: groupDelegated)
         if let g, !current(g) { return }
-        guard self.device?.id == device.id, (listSource, query, listSort, listStatus) == asked else { return }
+        guard revision == groupingRevision, self.device?.id == device.id, (listSource, query, listSort, listStatus) == asked else { return }
         let fresh = Set(page.items.map(rowKey))
         // 11-02: in a list of one state the first page speaks for every row up to its last. One of those it leaves out has
         // left that state (运行中: it ended). Kept, nothing would read it again: it said 运行中, its timer ticking, hours
@@ -447,30 +452,92 @@ extension AppModel {
     public func moreChildren(_ parent: Chat) {
         guard let device else { return }
         let key = rowKey(parent)
+        let revision = groupingRevision
+        let grouped = groupDelegated
         let have = parent.children.count + (moreKids[key]?.count ?? 0)
         let client = client
         Task { [weak self] in
             do {
                 let page = try await client.json(client.get(RelayClient.devicePath(device.id, "/api/chats/children"),
-                                                            query: [("app", parent.app), ("id", parent.id), ("offset", String(have)), ("limit", "50")]))
+                                                            query: [("app", parent.app), ("id", parent.id), ("offset", String(have)), ("limit", "50"), ("group_delegated", grouped ? "1" : nil)]))
                 let items = try page["items"].array.map(parseChat)
-                guard let self else { return }
+                guard let self, self.groupingRevision == revision, self.device?.id == device.id else { return }
                 var seen = Set<String>()
-                self.moreKids[key] = ((self.moreKids[key] ?? []) + items).filter { seen.insert($0.id).inserted }
+                self.moreKids[key] = ((self.moreKids[key] ?? []) + items).filter { seen.insert(rowKey($0)).inserted }
             } catch {
-                self?.notice = describe(error)
+                guard let self, self.groupingRevision == revision, self.device?.id == device.id else { return }
+                self.notice = describe(error)
             }
         }
     }
 
-    /// A subagent's own record is not readable here: its row opens the conversation that shows its card.
-    public func openChild(_ child: Chat, parent: Chat?) {
-        if child.kind != "subagent" {
-            open(child)
-        } else {
-            var fallback = Chat(id: child.parent, title: child.parentTitle.isEmpty ? "对话" : child.parentTitle)
-            fallback.app = child.app
-            open(parent ?? fallback)
+    public func setGroupDelegated(_ enabled: Bool) {
+        guard enabled != groupDelegated else { return }
+        groupDelegated = enabled
+        groupingDefaults.set(enabled, forKey: "teleply.groupDelegated")
+        refreshGrouping()
+    }
+
+    private func refreshGrouping() {
+        groupingRevision += 1
+        moreKids = [:]
+        if device != nil { searchChats(query) }
+    }
+
+    public func unlinkDelegated(_ child: Chat) {
+        guard let device, child.kind == "delegated" else { return }
+        operation(.list) { [weak self] g in
+            guard let self else { return }
+            let path = try RelayClient.devicePath(device.id, "/api/chats/unlink")
+            let result = try await self.client.json(self.client.post(path, json: ["app": .string(child.app), "id": .string(child.id)]))
+            guard self.current(g), self.device?.id == device.id else { return }
+            guard result["ok"].bool() else { throw ReadFailure("移出失败") }
+            self.notice = "已移出到顶层列表"
+            self.groupingRevision += 1
+            self.moreKids = [:]
+            try await self.loadChats(g)
         }
+    }
+
+    public func loadDelegationSettings() async {
+        await delegationSettings(change: nil)
+    }
+
+    public func setDelegationInfer(_ enabled: Bool) async {
+        guard !delegationInferBusy else { return }
+        await delegationSettings(change: enabled)
+    }
+
+    private func delegationSettings(change: Bool?) async {
+        guard let device else { return }
+        delegationRevision += 1
+        let revision = delegationRevision
+        delegationError = nil
+        let previous = delegationInfer
+        delegationInfer = change
+        delegationInferBusy = true
+        defer { if revision == delegationRevision { delegationInferBusy = false } }
+        do {
+            let path = try RelayClient.devicePath(device.id, "/api/settings/delegation")
+            let request: RelayRequest
+            if let change {
+                request = try client.post(path, json: ["delegation_infer": .bool(change)])
+            } else {
+                request = try client.get(path)
+            }
+            let response = try await client.json(request)
+            guard revision == delegationRevision, self.device?.id == device.id else { return }
+            guard case .bool(let value) = response["delegation_infer"] else { throw ReadFailure("无法读取归类设置") }
+            delegationInfer = value
+            if change != nil, groupDelegated { refreshGrouping() }
+        } catch {
+            guard revision == delegationRevision, self.device?.id == device.id else { return }
+            delegationInfer = previous
+            delegationError = describe(error)
+        }
+    }
+
+    public func openChild(_ child: Chat, parent: Chat?) {
+        open(childDestination(child, parent: parent))
     }
 }

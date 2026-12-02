@@ -261,10 +261,10 @@ public struct RelayClient: Sendable {
     /// waiting / idle. Every row must belong to a source the computer named, and to [app] when it is one; an
     /// assistant this app does not know yet is a legal source too, drawn generically and read-only (handoff 3.2).
     public func chatList(device: String, app: String, query: String = "", cursor: String? = nil,
-                         sort: String = "updated", status: String = "all") async throws -> Page<Chat> {
+                         sort: String = "updated", status: String = "all", groupDelegated: Bool = false) async throws -> Page<Chat> {
         guard app == "all" || isValidAgentId(app) else { throw ReadFailure("来源应用无效") }
         let page = try await json(get(Self.devicePath(device, "/api/chats"),
-                                      query: [("app", app), ("limit", "40"), ("query", query), ("cursor", cursor), ("sort", sort), ("status", status)]))
+                                      query: [("app", app), ("limit", "40"), ("query", query), ("cursor", cursor), ("sort", sort), ("status", status), ("group_delegated", groupDelegated ? "1" : nil)]))
         let items = try page["items"].array.map { row -> Chat in
             let chat = try parseChat(row)
             guard isValidAgentId(chat.app), app == "all" || chat.app == app else { throw ReadFailure("来源应用不匹配") }

@@ -148,6 +148,13 @@ public final class AppModel {
     public internal(set) var drafts: [String: String] = [:]
     /// The bar under the list after a swipe: 对话已归档 with 撤销 (AppModel+Archive).
     public internal(set) var undo: ArchiveUndo?
+    let groupingDefaults: UserDefaults
+    public internal(set) var groupDelegated: Bool
+    public internal(set) var delegationInfer: Bool?
+    public internal(set) var delegationInferBusy = false
+    public internal(set) var delegationError: String?
+    var groupingRevision = 0
+    var delegationRevision = 0
     public internal(set) var moreKids: [String: [Chat]] = [:]
     public internal(set) var sources = SourceInfo()
     public internal(set) var tree: JSONValue = [:]
@@ -264,7 +271,9 @@ public final class AppModel {
     /// Goes up when a read starts and when an address is dropped, so a late answer is not taken for the new one.
     @ObservationIgnored var signupReads = 0
 
-    public init(services: AppServices) {
+    public init(services: AppServices, groupingDefaults: UserDefaults = .standard) {
+        self.groupingDefaults = groupingDefaults
+        groupDelegated = groupingDefaults.bool(forKey: "teleply.groupDelegated")
         self.services = services
         origin = services.defaultOrigin
         client = RelayClient(origin: services.defaultOrigin, transport: services.transport, vault: services.vault)
@@ -446,6 +455,11 @@ public final class AppModel {
         hidden = []
         drafts = [:]
         draftsFor = nil
+        delegationRevision += 1
+        delegationError = nil
+        delegationInfer = nil
+        delegationInferBusy = false
+        groupingRevision += 1
         moreKids = [:]
         sources = SourceInfo()
         tree = [:]
@@ -712,6 +726,10 @@ public final class AppModel {
             guard self.current(g) else { return }
             let filter = self.listSource == "all" || known?.contains(self.listSource) == true ? self.listSource : "all"
             // Old content goes before selecting, even if the new selection fails.
+            self.delegationRevision += 1
+            self.delegationInfer = nil
+            self.delegationInferBusy = false
+            self.delegationError = nil
             self.device = nil
             self.chats = []
             self.clearReading()

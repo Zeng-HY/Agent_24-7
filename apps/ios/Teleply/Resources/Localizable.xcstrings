@@ -1,6 +1,106 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    " · 由「%@」指挥": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Directed by “%@”"
+          }
+        }
+      }
+    },
+    " · 跨助手任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Cross-assistant task"
+          }
+        }
+      }
+    },
+    "移出": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move out"
+          }
+        }
+      }
+    },
+    "跨助手归类": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cross-assistant grouping"
+          }
+        }
+      }
+    },
+    "将跨助手指挥的对话折叠到主对话下": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group delegated conversations under their parent"
+          }
+        }
+      }
+    },
+    "自动从记录识别第三方调度器": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detect third-party schedulers from conversation records"
+          }
+        }
+      }
+    },
+    "电脑会从记录中识别第三方调度器建立的指挥关系。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your computer checks conversation records for tasks assigned by third-party schedulers."
+          }
+        }
+      }
+    },
+    "已移出到顶层列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved to the top-level list"
+          }
+        }
+      }
+    },
+    "移出失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not move the conversation"
+          }
+        }
+      }
+    },
+    "无法读取归类设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read grouping settings"
+          }
+        }
+      }
+    },
     "\n系统收集的崩溃报告（%lld 份）\n": {
       "localizations": {
         "en": {

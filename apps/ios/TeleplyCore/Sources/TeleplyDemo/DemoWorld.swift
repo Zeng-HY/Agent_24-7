@@ -29,6 +29,8 @@ public enum DemoNetwork: String, Sendable, CaseIterable {
 /// credentials. Phase 1 holds what reading needs; answers, queues and archiving arrive with phases 2 and 3.
 public final class DemoWorld: Sendable {
     struct State {
+        var inferByDevice: [String: Bool] = [:]
+        var unlinkedDevices = Set<String>()
         var signedIn = false
         var network = DemoNetwork.instant
         var devices = [

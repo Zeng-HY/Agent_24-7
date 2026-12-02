@@ -40,6 +40,9 @@ public struct Chat: Sendable, Equatable, Identifiable {
     public var group: Bool = false
     public var kind: String = ""
     public var parent: String = ""
+    public var readable: Bool? = nil
+    public var parentApp: String = ""
+    public var delegatedFromTitle: String = ""
     public var parentTitle: String = ""
     public var children: [Chat] = []
     public var childCount: Int = 0
@@ -161,6 +164,9 @@ public func parseChat(_ json: JSONValue) throws -> Chat {
     chat.group = json["group"].bool()
     chat.kind = json["kind"].string()
     chat.parent = json["parent"].string()
+    if case .bool(let flag) = json["readable"] { chat.readable = flag }
+    chat.parentApp = json["parent_app"].string()
+    chat.delegatedFromTitle = json["delegated_from"]["title"].string()
     chat.parentTitle = json["parent_title"].string()
     chat.children = try json["children"].array.map(parseChat)
     chat.childCount = json["child_count"].int()

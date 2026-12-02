@@ -118,12 +118,16 @@ struct ChatRow: View {
                 + (chat.childRunning > 0 ? LF("，%lld 个运行中", chat.childRunning) : "")
         } else if chat.kind == "subagent" {
             text = L(" · 子智能体")
+        } else if chat.kind == "delegated" {
+            text = L(" · 跨助手任务")
         } else if !chat.folder.isEmpty {
             text = " · " + chat.folder
         } else {
             text = ""
         }
-        if !chat.kind.isEmpty {
+        if !chat.delegatedFromTitle.isEmpty {
+            text += LF(" · 由「%@」指挥", chat.delegatedFromTitle)
+        } else if !chat.kind.isEmpty {
             text += chat.parentTitle.isEmpty ? L(" · 未分组") : LF(" · 属于「%@」", chat.parentTitle)
         }
         return text
@@ -171,6 +175,7 @@ struct RunningStatus: View {
 
 /// 子对话 N 个 · M 个运行中, or 收起子对话 (web .conv-fold): folds a row's children under it.
 struct FoldRow: View {
+    let depth: Int
     let open: Bool
     let count: Int
     let running: Int
@@ -183,7 +188,7 @@ struct FoldRow: View {
                 .noteFont(.medium)
                 .foregroundStyle(Palette.accent)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 16)
+                .padding(.leading, 16 + CGFloat(depth - 1) * 12)
                 .padding(.top, 2)
                 .padding(.bottom, 12)
         }
@@ -195,16 +200,20 @@ struct FoldRow: View {
 /// A child under its conversation (web .conv-child): a line on the left, its title, state and time.
 struct ChildRow: View {
     let chat: Chat
+    let parent: Chat
+    let depth: Int
+    let catalog: AgentCatalogSnapshot
 
     var body: some View {
         HStack(spacing: 0) {
             RoundedRectangle(cornerRadius: 1)
-                .fill(Palette.line)
+                .fill(Palette.line.opacity(1 - Double(depth - 1) * 0.18))
                 .frame(width: 2)
-                .padding(.leading, 11)
+                .padding(.leading, 11 + CGFloat(depth - 1) * 12)
                 .padding(.vertical, 8)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
+                    if chat.app != parent.app { SourceBadge(app: chat.app, catalog: catalog) }
                     Text(chat.title)
                         .scaledFont(15, .medium, relativeTo: .callout)
                         .foregroundStyle(Palette.ink)
@@ -216,8 +225,8 @@ struct ChildRow: View {
                     Text(Labels.status(chat.status))
                         .captionFont()
                         .foregroundStyle(chat.status == "unknown" || chat.status.isEmpty ? Palette.muted : statusColor(chat.status))
-                    if chat.kind == "subagent" {
-                        Text(" · 子智能体")
+                    if chat.kind == "subagent" || chat.kind == "delegated" {
+                        Text(L(chat.kind == "subagent" ? " · 子智能体" : " · 跨助手任务"))
                             .captionFont()
                             .foregroundStyle(Palette.muted)
                     }

@@ -384,3 +384,53 @@ public func timingWords(_ timing: PhoneTiming?, language: String = Labels.langua
 func secondsWords(_ value: Int) -> String {
     String(format: "%.1f", Double(value) / 1_000)
 }
+
+public func childDestination(_ child: Chat, parent: Chat?) -> Chat {
+    if child.readable == true || child.kind != "subagent" { return child }
+    if let parent, child.parent.isEmpty || (parent.app == child.app && parent.id == child.parent) { return parent }
+    var fallback = Chat(id: child.parent, title: child.parentTitle.isEmpty ? "对话" : child.parentTitle)
+    fallback.app = child.app
+    return fallback
+}
+
+public struct ListItem: Identifiable, Sendable {
+    public enum Kind: Sendable {
+        case heading(String)
+        case chat(Chat, first: Bool)
+        case fold(Chat, depth: Int)
+        case child(Chat, Chat, depth: Int)
+        case more(Chat, Int, depth: Int)
+    }
+
+    public let id: String
+    public let kind: Kind
+
+    public init(id: String, kind: Kind) {
+        self.id = id
+        self.kind = kind
+    }
+}
+
+public func childListItems(_ root: Chat, expanded: Set<String>, more: [String: [Chat]]) -> [ListItem] {
+    var rows: [ListItem] = []
+    func append(_ parent: Chat, level: Int, path: String, ancestors: Set<String>) {
+        let key = rowKey(parent)
+        guard !ancestors.contains(key), parent.childCount > 0 else { return }
+        let depth = min(level, 3)
+        if !parent.group || level > 1 {
+            rows.append(ListItem(id: "fold:" + path, kind: .fold(parent, depth: depth)))
+        }
+        guard expanded.contains(key) else { return }
+        var seen = Set<String>()
+        for child in parent.children + (more[key] ?? []) where seen.insert(rowKey(child)).inserted {
+            let childPath = path + "/" + rowKey(child)
+            rows.append(ListItem(id: "child:" + childPath, kind: .child(parent, child, depth: depth)))
+            append(child, level: level + 1, path: childPath, ancestors: ancestors.union([key]))
+        }
+        if parent.childCount > seen.count {
+            rows.append(ListItem(id: "more:" + path, kind: .more(parent, parent.childCount - seen.count, depth: depth)))
+        }
+    }
+    append(root, level: 1, path: rowKey(root), ancestors: [])
+    return rows
+}
