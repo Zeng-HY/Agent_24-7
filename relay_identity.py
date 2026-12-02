@@ -213,7 +213,8 @@ class Identity(Accounts):
             if row and (row['approved'] or row['expires']>time.time()): return row['id']
             db.execute('DELETE FROM device_authorizations WHERE key_hash=?',(digest(key),))
             ident=secrets.token_hex(16)
-            db.execute('INSERT INTO device_authorizations VALUES (?,?,?,?,?,0)',
+            # Named columns: a column another build added on the live server (11-21 kind) takes its default.
+            db.execute('INSERT INTO device_authorizations(id,key_hash,label,device,expires,approved) VALUES (?,?,?,?,?,0)',
                        (ident,digest(key),label.strip(),'',time.time()+900))
             return ident
 
@@ -247,7 +248,8 @@ class Identity(Accounts):
                 if db.execute('SELECT count(*) FROM devices WHERE owner=? AND revoked=0',(owner,)).fetchone()[0]>=self.device_limit:
                     raise ValueError('已达到电脑数量上限')
                 device=secrets.token_hex(16)
-                db.execute('INSERT INTO devices VALUES (?,?,?,?,?,?,?,0)',(device,owner,row['label'],'','',None,None))
+                db.execute('INSERT INTO devices(id,owner,label,gateway_secret,tunnel_secret,ingress,port,revoked) '
+                           'VALUES (?,?,?,?,?,?,?,0)',(device,owner,row['label'],'','',None,None))
             db.execute('INSERT INTO device_channels(id,key_hash,enabled) VALUES (?,?,1) '
                        'ON CONFLICT(id) DO UPDATE SET key_hash=excluded.key_hash,enabled=1',(device,row['key_hash']))
             db.execute('UPDATE device_authorizations SET device=?,approved=1 WHERE id=?',(device,ident))

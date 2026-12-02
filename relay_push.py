@@ -686,7 +686,9 @@ class Push:
                                    (owner, PHONES - 1)).fetchall()
                 db.executemany('DELETE FROM push_phones WHERE id=?', [(r['id'],) for r in stale])
                 db.executemany('DELETE FROM push_phone_protocol WHERE token=?', [(r['token'],) for r in stale])
-                db.execute('INSERT INTO push_phones VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                # Named columns: the live table has one more (topic, from the 11-21 build), which takes its default.
+                db.execute('INSERT INTO push_phones(id,owner,platform,environment,token,label,version,created,refreshed,'
+                           'result,language) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                            (secrets.token_hex(16), owner, platform, environment, token, label, version, now, now, '', language))
             db.execute('INSERT INTO push_phone_protocol(token,protocol) VALUES (?,?) '
                        'ON CONFLICT(token) DO UPDATE SET protocol=excluded.protocol', (token, protocol))

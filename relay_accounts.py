@@ -234,7 +234,8 @@ class Accounts:
             if count >= 32:
                 raise ValueError('设备名额已用完，请联系管理员')
             ident = secrets.token_hex(16)
-            db.execute('INSERT INTO devices VALUES (?,?,?,?,?,?,?,0)',
+            db.execute('INSERT INTO devices(id,owner,label,gateway_secret,tunnel_secret,ingress,port,revoked) '
+                       'VALUES (?,?,?,?,?,?,?,0)',
                        (ident, owner, label.strip(), secrets.token_urlsafe(32),
                         secrets.token_urlsafe(32), 7101+count, 18101+count))
             return dict(db.execute('SELECT * FROM devices WHERE id=?', (ident,)).fetchone())
