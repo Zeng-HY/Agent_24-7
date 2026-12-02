@@ -61,6 +61,7 @@ class DeepSeekAgent(Agent):
                 "new": True,
                 "new_projectless": False,
                 "new_permission": True,
+                "fork": True,
                 "archive": True,
                 "restore": True,
                 "delete": False,
@@ -231,10 +232,37 @@ class DeepSeekAgent(Agent):
     def notify_step(self, name: str, argument: str = "") -> str | None:
         return DEEPSEEK_STEPS.get((name or "").strip().rsplit(".", 1)[-1])
 
+    def capabilities_now(self, server, conv_id: str) -> dict | None:
+        if not conv_id:
+            return None
+        import deepseek_control
+        try:
+            row = deepseek_control.listing()["index"].get(conv_id)
+        except Exception:
+            return None
+        if row and row.get("kind") == "subagent":
+            return {"capabilities": {"fork": False}, "notes": {"fork": "子智能体对话不支持分叉"}}
+        return None
+
     def notify_conversations(self, limit: int) -> tuple[list[dict], list[dict]]:
         import deepseek_control
+        from .base import BRANCH_KINDS
         catalog = deepseek_control.catalog()
-        return catalog[:limit], catalog
+        flat: list[dict] = []
+        seen: set[str] = set()
+        has_branch = False
+        for item in catalog:
+            if item["id"] not in seen:
+                seen.add(item["id"])
+                flat.append(item)
+            for child in item.get("children") or ():
+                if child.get("kind") in BRANCH_KINDS and child["id"] not in seen:
+                    seen.add(child["id"])
+                    flat.append(child)
+                    has_branch = True
+        if has_branch:
+            flat.sort(key=lambda v: -(v.get("updated") or 0))
+        return flat[:limit], flat
 
     def notify_poll(self, notifier, found, item: dict) -> bool:
         import time
@@ -438,7 +466,20 @@ class DeepSeekAgent(Agent):
 
     def http_state(self, handler) -> None:
         q = handler._query()
-        self._run_deepseek(handler, lambda bridge: bridge.state(q.get("id", "")))
+        tid = q.get("id", "")
+        self._run_deepseek(
+            handler,
+            lambda bridge: self.attach_capabilities_now(handler, tid, bridge.state(tid)),
+        )
+
+    def http_fork(self, handler, body: dict) -> None:
+        def run(bridge):
+            result = bridge.fork(body)
+            history = getattr(getattr(handler, "server", None), "history", None)
+            if history is not None:
+                history.invalidate()
+            return result
+        self._run_deepseek(handler, run)
 
     def http_receipt(self, handler) -> None:
         q = handler._query()

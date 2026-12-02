@@ -469,21 +469,26 @@ def _codex_rows(where: str, args: tuple, limit: int) -> list[dict]:
 
         sql = ("select id, " + col("name", "''") + ", title, cwd, rollout_path, "
                + col("updated_at_ms", "updated_at * 1000") + ", " + col("is_pinned", "0") + ", " + col("created_at_ms", col("created_at", "0") + " * 1000")
+               + ", " + col("attached_thread_parent_id", "''")
                + " from threads where archived = 0 and " + where
                + " order by 6 desc limit ?")
         rows = con.execute(sql, args + (limit,)).fetchall()
     finally:
         con.close()
     out = []
-    for tid, name, title, cwd, rollout, updated, pinned, created in rows:
+    for tid, name, title, cwd, rollout, updated, pinned, created, attached_parent in rows:
         cwd = _strip_unc(cwd or "")
         label = (name or "").strip()
         if not label:
             first = clean_codex_user(title or "").strip().splitlines()
             label = one_line(first[0], 60) if first else ""
-        out.append({"app": "codex", "id": tid, "title": label or "（无标题）", "cwd": cwd,
-                    "folder": Path(cwd).name if cwd else "", "updated": int(updated or 0),
-                    "path": _strip_unc(rollout or ""), "pinned": bool(pinned), "created": int(created or 0)})
+        row = {"app": "codex", "id": tid, "title": label or "（无标题）", "cwd": cwd,
+               "folder": Path(cwd).name if cwd else "", "updated": int(updated or 0),
+               "path": _strip_unc(rollout or ""), "pinned": bool(pinned), "created": int(created or 0)}
+        ap = str(attached_parent or "").strip()
+        if ap:
+            row["attached_parent"] = ap
+        out.append(row)
     return out
 
 
@@ -579,15 +584,23 @@ def claude_sessions(limit: int = 60, pending: bool = False) -> list[dict]:
                 except (OSError, ValueError):
                     continue
                 d = {k: raw.get(k) for k in ("sessionId", "cliSessionId", "cwd", "originCwd", "title",
-                                             "lastActivityAt", "isArchived")}
+                                             "lastActivityAt", "isArchived", "spawnedFrom",
+                                             "forkedFromSessionId", "lineageDetached")}
                 _index_cache[str(f)] = (mtime, d)
             if d.get("isArchived") or not d.get("sessionId") or not (d.get("cliSessionId") or pending) or d["sessionId"] in seen:
                 continue
             seen.add(d["sessionId"])
             cwd = d.get("cwd") or d.get("originCwd") or ""
-            out.append({"app": "claude", "id": d["sessionId"], "title": (d.get("title") or "").strip() or "（无标题）",
-                        "cwd": cwd, "folder": Path(cwd).name if cwd else "", "updated": int(d.get("lastActivityAt") or 0),
-                        "cli": d.get("cliSessionId"), "origin": d.get("originCwd") or cwd, "pinned": False})
+            entry = {"app": "claude", "id": d["sessionId"], "title": (d.get("title") or "").strip() or "（无标题）",
+                     "cwd": cwd, "folder": Path(cwd).name if cwd else "", "updated": int(d.get("lastActivityAt") or 0),
+                     "cli": d.get("cliSessionId"), "origin": d.get("originCwd") or cwd, "pinned": False}
+            if isinstance(d.get("spawnedFrom"), dict):
+                entry["spawned_from"] = d["spawnedFrom"]
+            if isinstance(d.get("forkedFromSessionId"), str) and d["forkedFromSessionId"].strip():
+                entry["forked_from"] = d["forkedFromSessionId"].strip()
+            if d.get("lineageDetached"):
+                entry["lineage_detached"] = True
+            out.append(entry)
     out.sort(key=lambda x: -x["updated"])
     return out[:limit]
 

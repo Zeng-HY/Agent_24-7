@@ -224,6 +224,7 @@ def _groups(catalog: list[dict]) -> dict[tuple[str, str], dict]:
 
 
 def _row(entry: tuple[dict, str], status, now_ms: int) -> dict:
+    from agents.base import BRANCH_KINDS
     item, place = entry
     out = {k: item.get(k) for k in ("app", "id", "title", "folder", "cwd", "updated")}
     if place:
@@ -233,6 +234,14 @@ def _row(entry: tuple[dict, str], status, now_ms: int) -> dict:
         out["status"] = status(item) if recent else "idle"
     except Exception:
         out["status"] = "unknown"
+    branches = [c for c in (item.get("children") or ()) if c.get("kind") in BRANCH_KINDS]
+    if branches:
+        out["branch_count"] = len(branches)
+        out["branches"] = [
+            {k: c.get(k) for k in ("app", "id", "title", "folder", "cwd", "updated", "status", "kind", "parent")}
+            | ({"readable": bool(c["readable"])} if "readable" in c else {})
+            for c in branches[:10]
+        ]
     return out
 
 

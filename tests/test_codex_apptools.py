@@ -53,6 +53,15 @@ VALID_TOOLS = [
             "properties": {"threadId": {}, "hostId": {}, "includeTurns": {}},
         },
     },
+    {
+        "name": "fork_thread",
+        "namespace": "codex_app",
+        "inputSchema": {
+            "type": "object",
+            "required": ["threadId"],
+            "properties": {"threadId": {}, "environment": {}},
+        },
+    },
 ]
 
 
@@ -152,8 +161,8 @@ class RouteSelectionTests(unittest.TestCase):
             self.assertEqual(m_legacy["capabilities"]["settings"], ["model", "effort", "mode"])
             self.assertEqual(m_legacy["sources"]["control"], "ipc")
             now_legacy = agent.capabilities_now(None, TID)
-            self.assertEqual(now_legacy["capabilities"], m_legacy["capabilities"])
-            self.assertEqual(now_legacy["notes"], {})
+            self.assertEqual(now_legacy["capabilities"], {**m_legacy["capabilities"], "fork": False})
+            self.assertIn("fork", now_legacy["notes"])
             self.assertEqual([c["name"] for c in composer_commands.catalog("codex", TID)["items"]], ["compact"])
 
             # Mid-run switch to apptools on the SAME agent instance: manifest stays fixed, capabilities_now follows route
@@ -700,8 +709,8 @@ class AppToolsBridgeTests(unittest.TestCase):
 
             code2, st2 = _call_http(server, "GET", f"/api/agents/codex/state?id={TID}", protocol=2)
             self.assertEqual(code2, 200)
-            self.assertEqual(st2["capabilities_now"], manifest_caps)
-            self.assertEqual(st2["capability_notes"], {})
+            self.assertEqual(st2["capabilities_now"], {**manifest_caps, "fork": False})
+            self.assertIn("fork", st2["capability_notes"])
             assert_never_wider(st2["capabilities_now"])
 
             code_cmd, cmd_body = _call_http(server, "GET", f"/api/agents/codex/commands?id={TID}", protocol=2)
