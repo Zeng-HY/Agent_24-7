@@ -114,6 +114,96 @@ struct CloudVoiceTests {
         speechAboveBackground(background: -62, voice: -44)
     }
 
+    @Test func quietMicrophone() {
+        // The old gate discarded this speech: −52 dBFS is below roughly −49 dBFS.
+        speechAboveBackground(background: -75, voice: -52)
+    }
+
+    @Test func quietMicrophonePauses() {
+        var seed: UInt32 = 42
+        var watch = PauseWatch()
+        let background = noise(-75, windows: 1, seed: &seed)
+        let voice = noise(-52, windows: 1, seed: &seed)
+        let windows = Array(repeating: background, count: 10) + Array(repeating: voice, count: 10)
+            + Array(repeating: background, count: 10) + [voice]
+        for (index, samples) in windows.enumerated() {
+            let expected: [PauseWatch.Event]
+            switch index + 1 {
+            case 28: expected = [.quiet]
+            case 31: expected = [.speaking]
+            default: expected = []
+            }
+            let events = watch.feed(samples)
+            #expect(events == expected)
+        }
+    }
+
+    @Test func phoneWordsKeepQuietSegments() {
+        var seed: UInt32 = 42
+        let voice = noise(-68, windows: 35, seed: &seed)
+        let background = noise(-75, windows: 7, seed: &seed)
+        let window = voiceRate / 10
+        let wordWindows: [[Int]] = [[], [5], [20, 30]]
+        for marks in wordWindows {
+            var stream = VoiceSegmenter()
+            var cuts: [Range<Int>] = []
+            // Establish the background before speech so the quiet cut follows the phrase.
+            let samples = Array(background.prefix(window)) + voice + background
+            for start in stride(from: 0, to: samples.count, by: window) {
+                if marks.contains(start / window) { stream.noteWords(at: start) }
+                cuts += stream.feed(Array(samples[start..<(start + window)]))
+            }
+            let tail = stream.finish()
+            let stats = stream.endStats(sent: cuts.count)
+            let kept = marks.contains(20)
+            #expect(cuts == (kept ? [0..<samples.count] : []))
+            #expect(tail == nil)
+            #expect(stats["speech"] == 0)
+            #expect(stats["kept_ph"].int() == (kept ? 1 : 0))
+            #expect(stats["dropped"].int() == (kept ? 0 : 1))
+        }
+    }
+
+    @Test func phoneWordsRespectForcedCut() {
+        var seed: UInt32 = 42
+        let background = noise(-75, windows: 1, seed: &seed)
+        let voice = noise(-68, windows: 1, seed: &seed)
+        let dip = noise(-85, windows: 1, seed: &seed)
+        let window = voiceRate / 10
+        for mark in [240, 248] {
+            var stream = VoiceSegmenter()
+            var cuts: [Range<Int>] = []
+            for index in 0..<250 {
+                if index == mark { stream.noteWords(at: index * window) }
+                let samples = index.isMultiple(of: 2) ? background : voice
+                cuts += stream.feed(index == 244 ? dip : samples)
+            }
+            let tail = stream.finish()
+            let stats = stream.endStats(sent: cuts.count)
+            let kept = mark == 240
+            #expect(cuts == (kept ? [0..<(245 * window)] : []))
+            #expect(tail == nil)
+            #expect(stats["kept_ph"].int() == (kept ? 1 : 0))
+            #expect(stats["dropped"].int() == (kept ? 1 : 2))
+        }
+    }
+
+    @Test func phoneWordsKeepQuietTail() {
+        var seed: UInt32 = 42
+        let samples = noise(-68, windows: 20, seed: &seed)
+        var stream = VoiceSegmenter()
+        for kept in [true, false] {
+            let cuts = stream.feed(samples)
+            if kept { stream.noteWords(at: samples.count) }
+            let tail = stream.finish()
+            let stats = stream.endStats(sent: 0)
+            #expect(cuts.isEmpty)
+            #expect(tail == (kept ? 0..<samples.count : nil))
+            #expect(stats["kept_ph"].int() == (kept ? 1 : 0))
+            #expect(stats["dropped"].int() == (kept ? 0 : 1))
+        }
+    }
+
     @Test func noisyRoom() {
         speechAboveBackground(background: -46, voice: -34)
     }

@@ -10619,6 +10619,36 @@
         }
       }
     },
+    "Pro 只转出一部分，保留了本机识别的字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro only caught part of it. Kept the on-device transcript."
+          }
+        }
+      }
+    },
+    "换成 Pro": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Pro"
+          }
+        }
+      }
+    },
+    "已换成 Pro 转写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switched to the Pro transcript"
+          }
+        }
+      }
+    },
     "已换成电脑转写": {
       "localizations": {
         "en": {

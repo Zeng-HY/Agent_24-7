@@ -119,19 +119,22 @@ struct PhoneRecognitionTests {
         phone.ends = 2
         phone.lastError = 1101
         phone.onDevice = true
-        phone.parts = 12
-        phone.characters = 850
-        phone.pauses = 11
+        phone.parts = 4
+        phone.characters = 85
+        phone.pauses = 3
         phone.channels = 2
         var segmenter = VoiceSegmenter()
         _ = segmenter.feed(tone(3000, windows: 32))
         _ = segmenter.finish()
-        let stats = phone.endStats(segmenter: segmenter, sent: 1, connectMS: 1234, passMS: 321, tries: 1, gainDB: 12.34)
-        var expected = segmenter.endStats(sent: 1).object
+        let stats = phone.endStats(segmenter: segmenter, sent: 1, connectMS: 234, passMS: 321, tries: 1, gainDB: 24)
+        var expected: [String: JSONValue] = [
+            "windows": 32, "speech": 32, "sent": 1, "dropped": 0,
+            "kept_ph": 0, "floor_db": -44, "peak_db": -24
+        ]
         let extra: [String: JSONValue] = [
-            "connect_ms": 1234, "pass_ms": 321, "tries": 1, "gain_db": .number(12.3),
+            "connect_ms": 234, "pass_ms": 321, "tries": 1, "gain_db": .number(24),
             "ph_tasks": 3, "ph_ends": 2, "ph_err": 1101, "ph_dev": 1,
-            "ph_parts": 12, "ph_chars": 850, "ph_quiet": 11, "in_ch": 2
+            "ph_parts": 4, "ph_chars": 85, "ph_quiet": 3, "in_ch": 2
         ]
         for (key, value) in extra { expected[key] = value }
         #expect(stats.object == expected)

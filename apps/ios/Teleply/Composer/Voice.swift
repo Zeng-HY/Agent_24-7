@@ -257,6 +257,7 @@ final class VoiceInput {
         var settled = false
         var placed: VoicePlacement?
         var applied = false
+        var keptPhoneWords = false
         var renewed = false
         let wantsTidy = VoiceSettings.tidy
         var sid: String?
@@ -406,6 +407,10 @@ final class VoiceInput {
         }
     }
 
+    private func collectingCloudAudio(_ s: Session) -> Bool {
+        s.route == .cloud && (s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio")
+    }
+
     private func feed(_ s: Session, _ samples: [Int16]) {
         guard session === s, !s.stopping else { return }
         if s.request != nil {
@@ -420,7 +425,7 @@ final class VoiceInput {
             }
         }
         s.all += samples
-        if s.route == .cloud, s.cloudError == nil || s.cloudError == "provider" || s.cloudError == "bad_audio" {
+        if collectingCloudAudio(s) {
             let cuts = s.segmenter.feed(samples)
             for cut in cuts { encode(s, cut) }
         }
@@ -867,8 +872,14 @@ final class VoiceInput {
         if !s.applied {
             s.applied = true
             if final.isEmpty && s.placed == nil { show("没听清", hideAfter: .seconds(4)) }
-            applyCloudWords(s, final)
+            if let placed = s.placed, proTranscriptMissesWords(phone: placed.text, pro: final) {
+                s.keptPhoneWords = true
+                offerProTranscript(s, placed: placed, final: final)
+            } else {
+                applyCloudWords(s, final)
+            }
         }
+        guard !s.keptPhoneWords else { return }
         if let tidy = s.tidyWords, !tidy.isEmpty, let placed = s.placed {
             guard let swapped = s.model.conversation.swapVoice(s.chat, placed, with: tidy) else {
                 wordsChanged(s, text: tidy)
@@ -877,6 +888,26 @@ final class VoiceInput {
             finishTranscript(s, placed: swapped, raw: final, undo: nil)
         } else if s.tidyFailed, pill?.action == nil {
             show("整理没成功，保留原话", error: true, hideAfter: .seconds(4))
+        }
+    }
+
+    private func offerProTranscript(_ s: Session, placed: VoicePlacement, final: String) {
+        show("Pro 只转出一部分，保留了本机识别的字", action: "换成 Pro", hideAfter: .seconds(10)) { [weak self] in
+            guard let self else { return }
+            let text: String
+            if let tidy = s.tidyWords, !tidy.isEmpty { text = tidy } else { text = final }
+            guard let swapped = s.model.conversation.swapVoice(s.chat, placed, with: text) else {
+                self.wordsChanged(s, text: text)
+                return
+            }
+            s.placed = swapped
+            self.show("已换成 Pro 转写", action: "撤销", hideAfter: .seconds(5)) { [weak self] in
+                guard let restored = s.model.conversation.swapVoice(s.chat, swapped, with: placed.text) else {
+                    self?.wordsChanged(s, text: placed.text)
+                    return
+                }
+                s.placed = restored
+            }
         }
     }
 
@@ -1171,7 +1202,12 @@ final class VoiceInput {
         if errorCode != 0 { s.phoneStats.lastError = errorCode }
         if let text {
             if text.contains(where: { $0.isLetter || $0.isNumber }) { s.taskHeardWords = true }
+            let trackWords = !s.stopping && collectingCloudAudio(s)
+            let previous = trackWords ? s.stretches.text.filter { $0.isLetter || $0.isNumber }.count : 0
             s.stretches.take(text, closes: closes, start: start, end: end)
+            if trackWords, s.stretches.text.filter({ $0.isLetter || $0.isNumber }).count > previous {
+                s.segmenter.noteWords(at: s.all.count)
+            }
             if mode != .finishing {
                 heard = s.stretches.settled
                 partial = String(s.stretches.text.dropFirst(heard.count))
