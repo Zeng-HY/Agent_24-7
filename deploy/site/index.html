@@ -3,31 +3,305 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>遥应 Teleply</title>
-<meta name="description" content="在手机上查看和回复自己电脑上 AI 编程助手的对话。">
+<title>遥应 Teleply · 在手机上接着用电脑上的本地开发工具</title>
+<meta name="description" content="遥应让你在手机上远程查看和回复自己电脑上本地开发工具与桌面助手的任务进度。免费，电脑端支持 Windows，手机支持 iPhone 和安卓。">
+<link rel="canonical" href="https://pocketagentdesk.com/">
+<link rel="alternate" hreflang="zh-CN" href="https://pocketagentdesk.com/">
+<link rel="alternate" hreflang="en" href="https://pocketagentdesk.com/en">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="遥应 Teleply">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:title" content="遥应 Teleply · 在手机上接着用电脑上的本地开发工具">
+<meta property="og:description" content="电脑上的本地开发工具与桌面助手跑到了哪一步，手机上都看得到；需要你确认时，点一下就行。">
+<meta property="og:url" content="https://pocketagentdesk.com/">
+<meta property="og:image" content="https://pocketagentdesk.com/img/og-cover.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="遥应 Teleply：在手机上接着用电脑上的本地开发工具">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/site.css?v=20261202b">
 </head>
 <body>
-<main>
-<a class="brand" href="/"><picture><source srcset="/favicon-dark.svg" media="(prefers-color-scheme: dark)"><img src="/favicon.svg" alt=""></picture>遥应 Teleply</a>
-<h1>在手机上接着用电脑上的 AI 编程助手</h1>
-<p class="lead">遥应把你电脑上 AI 编程助手的对话放到手机上：看它做到了哪一步，回答它的提问，给它发新的要求。</p>
-<ul class="cards">
-<li><strong>看进度</strong>对话在跑、在等你确认、已经做完，打开就知道。iPhone 的锁屏和灵动岛上也能看到。</li>
-<li><strong>随手回复</strong>文字、照片、语音都能发，直接进到电脑上的那段对话里。</li>
-<li><strong>只连你自己的电脑</strong>对话内容在你的手机和电脑之间转发，我们的服务器不保存。</li>
-</ul>
-<h2>开始用</h2>
-<ol>
-<li>在 Windows 电脑上安装遥应电脑端。</li>
-<li>在手机上安装遥应，注册并登录。</li>
-<li>在电脑端点“绑定”，用同一个账号登录并确认。</li>
+<a class="skip" href="#main">跳到主要内容</a>
+<header class="site-header">
+<div class="wrap header-inner">
+<a class="brand" href="/"><picture><source srcset="/favicon-dark.svg" media="(prefers-color-scheme: dark)"><img src="/favicon.svg" alt="" width="28" height="28"></picture>遥应 Teleply</a>
+<nav class="site-nav" aria-label="主导航">
+<a href="#features">功能</a>
+<a href="/download">下载</a>
+<a href="/support">帮助</a>
+<a href="/en" lang="en" hreflang="en">English</a>
+<a class="nav-cta" href="https://dl.pocketagentdesk.com/windows/AgentRemote-0.27.0-dev.66-Setup.exe" download>下载电脑端</a>
+</nav>
+</div>
+</header>
+
+<main id="main">
+
+<section class="hero">
+<div class="wrap hero-grid">
+<div class="hero-copy">
+<div class="eyebrow-pill"><span class="live-dot" aria-hidden="true"></span>口袋工作台 · 免费个人工具</div>
+<h1>在手机上接着用<br>电脑上的 <span class="hl">本地开发工具</span></h1>
+<p class="lead">电脑上的桌面助手和命令行任务跑到了哪一步、需要你选哪个方案还是批准哪条命令，打开手机就能看到，点一下它就接着跑。</p>
+<div class="actions">
+<a class="btn primary" href="https://dl.pocketagentdesk.com/windows/AgentRemote-0.27.0-dev.66-Setup.exe" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>下载 Windows 电脑端</a>
+<a class="btn" href="https://apps.apple.com/app/id6826968427" rel="noopener">App Store 下载 iPhone 版</a>
+</div>
+<p class="fine">点击直接下载 Windows 安装包（国内高速）；也可以<a href="https://dl.pocketagentdesk.com/android/Teleply-1.0.21-32.apk" download>直接下载安卓版</a>，或查看<a href="/download">安装说明</a>。</p>
+</div>
+
+<figure class="hero-stage">
+<div class="hero-canvas">
+<div class="pc-chip"><span class="live-dot" aria-hidden="true"></span>书房的电脑 · 已连接</div>
+<div class="hero-phone"><img src="/img/zh-hero.webp" width="720" height="1564" alt="遥应手机端示例界面，展示远程选择任务方案"></div>
+<div class="hero-island" aria-hidden="true">
+<div class="hero-island-top"><span>书房的电脑 · 开发任务</span><span class="hero-island-badge">等你</span></div>
+<div class="hero-island-sub">批准这一步吗？rm -rf build/</div>
+</div>
+</div>
+<figcaption class="stage-cap">界面截图使用本地示例数据，不连真实电脑也能先体验。</figcaption>
+</figure>
+</div>
+</section>
+
+<section class="section-tight">
+<div class="wrap">
+<div class="demo-card">
+<div class="demo-copy">
+<span class="tag-sm">真实联动</span>
+<h2>手机上点一下批准，<br>电脑里的助手接着跑</h2>
+<p>不用一直守在桌前，也不用回来才发现它卡在一条确认命令前干等了二十分钟。要批准、要选方案，在手机上点一下，电脑端马上继续执行。</p>
+<p><a href="#start">看看三步怎么连上</a></p>
+</div>
+<figure class="demo-media">
+<video src="/img/approve-demo.webm?v=20261202b" autoplay loop muted playsinline preload="metadata" aria-label="手机点允许一次后电脑助手继续运行的无声循环演示"></video>
+<figcaption>手机端批准命令后，电脑端自动继续运行</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="section" id="features">
+<div class="wrap">
+<div class="sec-head">
+<h2>每一项功能，都为了离开工位也能放心</h2>
+<p>不用在手机上配 SSH 或内网穿透，也不用担心错过关键确认。</p>
+</div>
+
+<article class="wide-card">
+<div>
+<span class="tag-sm">实时状态</span>
+<h3>一眼看清哪些在跑、哪个在等你</h3>
+<p>电脑上的每个对话都会同步成清晰的列表：谁正在跑命令、已经跑了多久、谁卡在「等待你处理」，点进去直接回复文字、图片或语音。</p>
+</div>
+<div class="wide-phone"><img src="/img/zh-list.webp" width="600" height="1304" loading="lazy" alt="遥应的任务会话列表，显示本地桌面工具的运行状态"></div>
+</article>
+
+<div class="two-col">
+<article class="sub-card">
+<h3>iPhone 灵动岛和锁屏卡片</h3>
+<p>不用一直亮着屏幕看，锁屏扫一眼就能知道几个对话在跑、有没有需要你点头的步骤。</p>
+<div class="sub-img"><picture><source srcset="/img/zh-island-dark.webp" media="(prefers-color-scheme: dark)"><img class="crop-island" src="/img/zh-island-light.webp" width="600" height="1304" loading="lazy" alt="iPhone 锁屏卡片上的遥应进度，显示正在跑命令、等你处理或已经完成"></picture></div>
+</article>
+<article class="sub-card">
+<h3>随时打开电脑上的文件与改动</h3>
+<p>助手刚写完的说明文档、代码改动、Word、Excel 和网页预览，直接在手机上点开验收。</p>
+<div class="sub-img"><img class="crop-files" src="/img/zh-files.webp" width="600" height="1304" loading="lazy" alt="遥应里的对话文件列表，可以打开网页、图片、说明文档、Word、Excel 和 PDF 文件"></div>
+</article>
+</div>
+
+<div class="feature-grid">
+<article class="feature-card">
+<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8z"/></svg></span>
+<h3>文字、照片、语音随时发</h3>
+<p>出门在外懒得打字就按住说话，助手正在忙时可以排在后面，也能直接补充新要求。</p>
+</article>
+<article class="feature-card">
+<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></span>
+<h3>在手机上发起新任务</h3>
+<p>选好电脑、项目目录和工作配置，写下第一条指令，电脑那边立刻开始执行。</p>
+</article>
+<article class="feature-card">
+<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg></span>
+<h3>切换配置与执行模式</h3>
+<p>工作目录、预设配置和执行模式，在手机上和在电脑端一样能切换。</p>
+</article>
+<article class="feature-card">
+<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="13" height="9" rx="2"/><path d="M7 17.5h5"/><rect x="16.5" y="10.5" width="4.5" height="7" rx="1.5"/></svg></span>
+<h3>几台电脑随时切</h3>
+<p>家里的台式机、公司的电脑可以绑在同一个账号下，目前最多 3 台，随时切换。</p>
+</article>
+</div>
+</div>
+</section>
+
+<section class="section" id="how">
+<div class="wrap">
+<div class="panel">
+<h2>它是怎么连起来的</h2>
+<p class="panel-lead">只连你自己的电脑，代码始终留在本地运行。</p>
+<div class="diagram" aria-hidden="true">
+<svg class="diagram-wide" viewBox="0 0 760 190" focusable="false">
+<defs>
+<marker id="arw-r" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="d-head" d="M0 0 8 4 0 8z"/></marker>
+</defs>
+<rect class="d-box" x="8" y="45" width="192" height="100" rx="16"/>
+<text class="d-title" x="104" y="88" text-anchor="middle">手机</text>
+<text class="d-sub" x="104" y="116" text-anchor="middle">装有遥应 App</text>
+<rect class="d-box" x="284" y="45" width="192" height="100" rx="16"/>
+<text class="d-title" x="380" y="88" text-anchor="middle">中转服务器</text>
+<text class="d-sub" x="380" y="116" text-anchor="middle">只负责转发，不保存</text>
+<rect class="d-box" x="560" y="45" width="192" height="100" rx="16"/>
+<text class="d-title" x="656" y="88" text-anchor="middle">你的电脑</text>
+<text class="d-sub" x="656" y="116" text-anchor="middle">装有遥应电脑端</text>
+<line class="d-arrow" x1="208" y1="78" x2="276" y2="78" marker-end="url(#arw-r)"/>
+<line class="d-arrow" x1="276" y1="112" x2="208" y2="112" marker-end="url(#arw-r)"/>
+<line class="d-arrow" x1="484" y1="78" x2="552" y2="78" marker-end="url(#arw-r)"/>
+<line class="d-arrow" x1="552" y1="112" x2="484" y2="112" marker-end="url(#arw-r)"/>
+</svg>
+<svg class="diagram-tall" viewBox="0 0 340 388" focusable="false">
+<defs>
+<marker id="arw-t" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="d-head" d="M0 0 8 4 0 8z"/></marker>
+</defs>
+<rect class="d-box" x="40" y="8" width="260" height="86" rx="16"/>
+<text class="d-title" x="170" y="46" text-anchor="middle">手机</text>
+<text class="d-sub" x="170" y="72" text-anchor="middle">装有遥应 App</text>
+<rect class="d-box" x="40" y="150" width="260" height="86" rx="16"/>
+<text class="d-title" x="170" y="188" text-anchor="middle">中转服务器</text>
+<text class="d-sub" x="170" y="214" text-anchor="middle">只负责转发，不保存</text>
+<rect class="d-box" x="40" y="292" width="260" height="86" rx="16"/>
+<text class="d-title" x="170" y="330" text-anchor="middle">你的电脑</text>
+<text class="d-sub" x="170" y="356" text-anchor="middle">装有遥应电脑端</text>
+<line class="d-arrow" x1="155" y1="102" x2="155" y2="142" marker-end="url(#arw-t)"/>
+<line class="d-arrow" x1="185" y1="142" x2="185" y2="102" marker-end="url(#arw-t)"/>
+<line class="d-arrow" x1="155" y1="244" x2="155" y2="284" marker-end="url(#arw-t)"/>
+<line class="d-arrow" x1="185" y1="284" x2="185" y2="244" marker-end="url(#arw-t)"/>
+</svg>
+</div>
+<div class="how-notes">
+<p>你电脑上的遥应电脑端主动连到中转服务器，手机也连到这里，中转把两边的话传过去。不用在路由器上开端口，电脑和手机也不用在同一个网络。</p>
+<p>对话内容只经过中转，不在服务器上保存。传输用 HTTPS 加密，但不是端到端加密：内容在中转服务器上解密后再转发。服务器上存了什么，见<a href="/privacy">隐私政策</a>。</p>
+<p>电脑要开着，遥应电脑端要在运行，手机才连得上它。</p>
+</div>
+<div class="disclaimer">遥应仅为个人电脑与手机之间的远程查看与消息转发工具，本网站及软件均不提供任何在线算法生成、云端计算或内容托管服务；电脑上运行的第三方本地程序均由用户自行安装，并遵守其各自条款。</div>
+</div>
+</div>
+</section>
+
+<section class="section" id="start">
+<div class="wrap">
+<h2>三步开始</h2>
+<ol class="steps">
+<li>
+<span class="step-num">01</span>
+<h3>在 Windows 电脑上装遥应</h3>
+<p><a href="https://dl.pocketagentdesk.com/windows/AgentRemote-0.27.0-dev.66-Setup.exe" download>点击直接下载安装包</a>，双击安装。装好会自动打开一个小窗口，后续版本会自动提示更新。</p>
+</li>
+<li>
+<span class="step-num">02</span>
+<h3>在手机上装遥应并登录</h3>
+<p>装好 iPhone 或安卓版，用邮箱注册并填入收到的验证码即可登录。</p>
+</li>
+<li>
+<span class="step-num">03</span>
+<h3>在电脑端确认绑定</h3>
+<p>用同一个账号登录并绑定这台电脑。手机的「我的电脑」里就会立刻出现它，点进去就能看到对话。</p>
+</li>
 </ol>
-<div class="actions"><a class="button" href="https://github.com/Zeng-HY/Agent_24-7/releases">下载电脑端和安卓版</a><a class="button secondary" href="https://app.pocketagentdesk.com/account">网页版登录</a></div>
-<p class="muted">iPhone 版即将上架 App Store。</p>
-<footer><a href="/privacy">隐私政策</a><a href="/support">帮助与联系</a><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">粤ICP备2026170106号</a></footer>
+</div>
+</section>
+
+<section class="section" id="download">
+<div class="wrap">
+<h2>下载遥应</h2>
+<div class="dl-home-grid">
+<div class="dl-home-card">
+<div>
+<h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>Windows 电脑端</h3>
+<p>Windows 10 / 11（64 位），阿里云国内直连下载，约 33 MB。</p>
+</div>
+<a class="btn primary" href="https://dl.pocketagentdesk.com/windows/AgentRemote-0.27.0-dev.66-Setup.exe" download>直接下载安装包</a>
+</div>
+
+<div class="dl-home-card">
+<div>
+<h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="3"/><path d="M10 5.2h4"/></svg>iPhone / iPad</h3>
+<p>iOS 26 及以上。外区 App Store 搜「遥应」或「Teleply」，国区暂未上架。</p>
+</div>
+<a class="btn" href="https://apps.apple.com/app/id6826968427" rel="noopener">前往 App Store</a>
+</div>
+
+<div class="dl-home-card">
+<div>
+<h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9.5h10v7.5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 17z"/><path d="M9 9.5a3 3 0 0 1 6 0M8.2 6.3 9.4 8M15.8 6.3 14.6 8M10 13v2M14 13v2M4 11.5v4M20 11.5v4"/></svg>安卓</h3>
+<p>Android 8.0 及以上，国内直连下载安装包（约 3 MB），后续自动更新。</p>
+</div>
+<a class="btn" href="https://dl.pocketagentdesk.com/android/Teleply-1.0.21-32.apk" download>直接下载 APK</a>
+</div>
+</div>
+<p class="dl-foot-link">第一次安装遇到 Windows 安全提示？查看<a href="/download">完整下载与安装说明</a>。</p>
+</div>
+</section>
+
+<section class="section-tight" id="faq">
+<div class="wrap-narrow">
+<h2>常见问题</h2>
+<div class="faq">
+<details>
+<summary>要钱吗？</summary>
+<p>不要。遥应是个人做的免费工具，没有付费功能，也没有广告。</p>
+</details>
+<details>
+<summary>电脑要一直开着吗？</summary>
+<p>要。手机连的是你的电脑：电脑关机、睡眠或断网时，手机上会显示离线。</p>
+</details>
+<details>
+<summary>支持 Mac 吗？</summary>
+<p>电脑端目前只有 Windows 版。</p>
+</details>
+<details>
+<summary>我的对话安全吗？</summary>
+<p>对话内容只经过中转、不保存，传输用 HTTPS 加密，但不是端到端加密。中转服务器在阿里云广州。详见<a href="/privacy">隐私政策</a>。</p>
+</details>
+<details>
+<summary>收不到通知或灵动岛？</summary>
+<p>在遥应里打开 设置 → 手机通知，看通知和灵动岛是否开着；再到 iPhone 的 设置 → 遥应 → 通知，允许通知。</p>
+</details>
+</div>
+<p class="more"><a href="/support">全部问题和求助方法</a></p>
+</div>
+</section>
+
+<section class="section-tight">
+<div class="wrap">
+<div class="cta-panel">
+<h2>现在就试试</h2>
+<p>装上电脑端，几分钟就能在手机上接着查看自己电脑里的开发任务。</p>
+<div class="actions center">
+<a class="btn primary" href="https://dl.pocketagentdesk.com/windows/AgentRemote-0.27.0-dev.66-Setup.exe" download>下载 Windows 电脑端</a>
+<a class="btn" href="https://app.pocketagentdesk.com/account" rel="noopener">网页版登录</a>
+</div>
+</div>
+</div>
+</section>
+
 </main>
+
+<footer class="site-footer">
+<div class="wrap footer-inner">
+<p class="footer-brand">口袋工作台 · 个人网站</p>
+<nav class="footer-links" aria-label="页脚">
+<a href="/privacy">隐私政策</a>
+<a href="/support">帮助与联系</a>
+<a href="/en" lang="en" hreflang="en">English</a>
+<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">粤ICP备2026170106号</a>
+</nav>
+<p class="footer-contact">联系：<a href="mailto:390116927@qq.com">390116927@qq.com</a></p>
+</div>
+</footer>
 </body>
 </html>
