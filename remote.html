@@ -318,7 +318,12 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
   .cv-parent-bar { display:flex; align-items:center; gap:6px; width:100%; min-height:36px; padding:4px 16px; border:0; border-bottom:1px solid var(--line); border-radius:0; background:var(--bg); color:var(--blue); font-size:13px; font-weight:500; text-align:left; flex:none; }
   .cv-parent-bar[hidden] { display:none; }
   .cv-parent-bar span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-  #forkPrompt { width:100%; min-height:88px; padding:12px 14px; border:1px solid var(--line); border-radius:16px; background:var(--bg); color:var(--text); font-size:15px; line-height:1.5; resize:vertical; }
+  .fork-composer { position:relative; padding:10px 12px; border:1px solid var(--line); border-radius:20px; background:var(--bg); min-width:0; }
+  .fork-composer:focus-within { border-color:#9db8f8; }
+  #forkPrompt { width:100%; min-height:78px; padding:4px 2px; border:0; background:transparent; color:var(--text); font-size:15px; line-height:1.5; resize:vertical; outline:none; display:block; }
+  .fork-composer-bar { display:flex; align-items:center; gap:8px; }
+  .fork-composer-bar .hint { flex:1; }
+  .fork-composer-bar:not(:has(button)) { display:none; }
   .branch-row { display:flex; align-items:center; gap:10px; width:100%; min-height:48px; padding:10px 12px; border:0; border-radius:14px; background:var(--bg); color:var(--text); text-align:left; }
   .branch-row + .branch-row { margin-top:8px; }
   .branch-tag { flex:none; font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:rgba(29,35,48,.08); color:var(--muted); }
@@ -414,7 +419,10 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
   <div class="sh-head"><b id="forkTitle">从当前对话分叉</b><button class="icon-btn" aria-label="关闭分叉" onclick="closeSheet('forkSheet')" data-icon="close"></button></div>
   <div class="sh-body">
     <p id="forkHint" class="hint" style="margin:0">带着当前进度另开一条对话，不打断主对话。</p>
-    <textarea id="forkPrompt" rows="3" placeholder="想问什么？（可留空直接分叉）" aria-label="分叉首条问题"></textarea>
+    <div class="fork-composer">
+      <textarea id="forkPrompt" rows="3" placeholder="想问什么？（可留空直接分叉）" aria-label="分叉首条问题"></textarea>
+      <div class="fork-composer-bar"><span class="hint"></span></div>
+    </div>
     <div id="forkError" class="hint" style="color:var(--red);margin:0" hidden></div>
     <button id="forkSubmit" class="big" type="button" onclick="submitFork()">直接分叉</button>
   </div>
@@ -1526,6 +1534,7 @@ function hideOverlay(id) {
   closing.reverse().forEach(o => {
     window.claudeUI?.onSheetClose(o.id);
     window.referencesUI?.onSheetClose(o.id);
+    window.voiceUI?.onSheetClose?.(o.id);
     const n = $(o.id); n.classList.remove('is-open'); n._closing = setTimeout(()=> { if (!overlays.some(x=>x.id===o.id)) n.style.display='none'; }, window.navigationUI?.closeDelay?.(o.id) ?? 160);
     if (o.id === 'confirmSheet' && confirmResolve) { const resolve = confirmResolve; confirmResolve = null; resolve(false); }
   });
