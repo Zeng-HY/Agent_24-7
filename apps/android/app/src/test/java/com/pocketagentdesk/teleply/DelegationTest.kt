@@ -21,6 +21,7 @@ class DelegationTest {
           {"id":"d","app":"deepseek","kind":"subagent","readable":true}]}]}"""))
         val task = root.children.single()
         val (card,record) = task.children
+        assertNull(parseChat(JSONObject("""{"id":"string","readable":"true"}""")).readable)
         assertNull(root.readable)
         assertNull(parseChat(JSONObject("""{"id":"null","readable":null}""")).readable)
         assertEquals("codex",task.parentApp)
@@ -30,6 +31,39 @@ class DelegationTest {
         assertSame(task,childTarget(task,root))
         assertSame(task,childTarget(card,task))
         assertEquals(Chat("b","B",app="deepseek"),childTarget(card,root.copy(id="b")))
+    }
+
+    @Test fun pollingRemovesNewlyDelegatedRootAndKeepsOlderLoadedRows() = runTest(dispatcher) {
+        val parent = Chat("parent","主对话",app="codex",updated=40)
+        val task = Chat("task","受派对话",app="claude",updated=30)
+        val next = Chat("next","下一条",app="codex",updated=20)
+        val older = Chat("older","旧对话",app="claude",updated=10)
+        var linked = false
+        val api = object : TestApi() {
+            override suspend fun chatList(device:String, app:String, query:String, cursor:String?, sort:String, status:String, groupDelegated:Boolean):Page<Chat> {
+                if (cursor != null) return Page(listOf(next,older))
+                if (linked && groupDelegated) {
+                    val child = task.copy(kind="delegated",parent=parent.id,parentApp=parent.app)
+                    return Page(listOf(parent.copy(children=listOf(child),childCount=1),next),"page2",true)
+                }
+                return Page(listOf(parent,task),"page2",true)
+            }
+        }
+        val vm = ReaderViewModel(TestStore()) { api }
+        advanceUntilIdle()
+        vm.connect("https://example.invalid"); advanceUntilIdle()
+        vm.login("fixture","test"); advanceUntilIdle()
+        vm.select(api.a); advanceUntilIdle()
+        vm.setGroupDelegated(true); advanceUntilIdle()
+        vm.moreChats(); advanceUntilIdle()
+        assertEquals(listOf(parent,task,next,older),vm.state.value.chats)
+
+        linked = true
+        vm.live(true); advanceTimeBy(10_000); runCurrent(); vm.live(false)
+        val roots = vm.state.value.chats
+        assertEquals(listOf(parent.id,next.id,older.id),roots.map { it.id })
+        assertEquals(task.id,roots.first().children.single().id)
+        assertFalse(vm.state.value.listMore)
     }
 
     @Test fun expandedTreeCapsDepthAndPaginatesEachParent() {

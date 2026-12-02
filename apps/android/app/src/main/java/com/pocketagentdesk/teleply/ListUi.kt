@@ -545,6 +545,7 @@ fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selecte
                 val detail = when {
                     chat.group -> " · ${chat.childCount} 个" + if (chat.childRunning > 0) "，${chat.childRunning} 个运行中" else ""
                     chat.kind == "subagent" -> " · 子智能体"
+                    chat.kind == "delegated" -> " · 跨助手任务"
                     chat.folder.isNotBlank() -> " · ${chat.folder}"
                     else -> ""
                 } + if (chat.delegatedFromTitle.isNotBlank()) " · 由「${chat.delegatedFromTitle}」指挥" else if (chat.kind.isNotBlank()) (if (chat.parentTitle.isNotBlank()) " · 属于「${chat.parentTitle}」" else " · 未分组") else ""
