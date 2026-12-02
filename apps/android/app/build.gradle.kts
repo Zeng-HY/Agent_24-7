@@ -23,8 +23,8 @@ android {
         applicationId = "com.pocketagentdesk.teleply"
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "1.0.21"
+        versionCode = 33
+        versionName = "1.0.22"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         manifestPlaceholders["appLabel"] = "遥应"
