@@ -666,28 +666,7 @@ private struct StatusLine: View {
 
     var body: some View {
         if let voice, let pill = voice.pill {
-            // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
-            HStack(spacing: 4) {
-                Text(L(pill.text))
-                    .noteFont()
-                    .foregroundStyle(pill.error ? Palette.danger : Palette.muted)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
-                if let action = pill.action {
-                    Button(L(action)) { voice.runPill() }
-                        .buttonStyle(PillStyle(kind: .text, minHeight: 32))
-                }
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 2)
-            .padding(.top, 2)
-            .task(id: pill.serial) {
-                AccessibilityNotification.Announcement(L(pill.text)).post()
-                guard pill.hideAfter > .zero else { return }
-                try? await Task.sleep(for: pill.hideAfter)
-                if !Task.isCancelled, voice.pill?.serial == pill.serial { voice.pill = nil }
-            }
+            VoicePillLine(voice: voice, pill: pill)
         } else {
             lines
         }
