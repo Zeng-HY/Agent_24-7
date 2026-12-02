@@ -69,6 +69,25 @@ class RelayApiTest {
         }
     }
 
+    @Test fun emailVerificationAndPasswordResetBothKeepTheSignIn() = runTest {
+        for (action in listOf(EmailAction.Verify, EmailAction.Reset)) {
+            val fields = action.fields(" example@example.invalid ", "x".repeat(12), "123456")
+            server.enqueue(MockResponse().setBody("{}").addHeader("Set-Cookie", "__Host-ar_account=synthetic; Path=/; Secure; HttpOnly"))
+            api.emailForm(action, fields)
+            val post = server.takeRequest()
+            assertEquals("/account/${action.route}", post.requestUrl!!.encodedPath)
+            assertEquals(server.url("/").toString().removeSuffix("/"), post.getHeader("Origin"))
+            val body = JSONObject(post.body.readUtf8())
+            assertEquals("123456", body.getString("pin"))
+            assertEquals("example@example.invalid", body.getString("email"))
+            assertEquals(action == EmailAction.Reset, body.has("password"))
+            response("""{"devices":[]}""")
+            api.account()
+            assertEquals("__Host-ar_account=synthetic", server.takeRequest().getHeader("Cookie"))
+            vault.write(server.url("/").toString(), null)
+        }
+    }
+
     @Test fun sourceIdentityUploadAndDownloadStayDeviceBound()=runTest {
         val ds=api.forSource("deepseek")
         response("""{"app":"deepseek","id":"chat","messages":[]}""");ds.history(device,"chat")

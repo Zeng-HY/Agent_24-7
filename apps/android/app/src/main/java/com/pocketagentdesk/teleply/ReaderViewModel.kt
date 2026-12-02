@@ -437,10 +437,44 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     }
     /** The sign-in or connection check again, as at launch (登录's 重试). */
     fun relaunch() = launch()
+
+    /** Open the saved service's login form without restoring the previous computer or signing anyone out. */
+    fun showLogin() = operation { g ->
+        val prefs = store.preferences()
+        val origin = prefs.origin.ifBlank { defaultOrigin }
+        signupJob?.cancel()
+        signupSerial++
+        api?.close()
+        api = apiFactory(origin).forSource(prefs.app)
+        val previous = state.value
+        commit(g) { ReaderState(app = prefs.app, origin = origin, theme = prefs.theme, dynamic = prefs.dynamic,
+            screen = Screen.Login, emailSignup = if (previous.origin == origin) previous.emailSignup else EmailSignup.Unknown) }
+        checkSignup()
+    }
     fun login(name: String, password: String) = operation { g ->
         require(name.isNotBlank() && password.isNotBlank()) { "请输入账号与密码。" }
         val service = requireNotNull(api)
         service.login(name.trim(),password)
+        finishSignIn(g, service)
+    }
+
+    fun submitEmail(action: EmailAction, email: String, password: String, pin: String, refused: (Int) -> Unit, sent: () -> Unit) = operation { g ->
+        val service = requireNotNull(api)
+        require(state.value.emailSignup == EmailSignup.Open) { "暂未开放注册" }
+        try {
+            service.emailForm(action, action.fields(email, password, pin))
+        } catch (e: ServiceFailure) {
+            if (g == generation) refused(e.retryAfter)
+            throw IllegalArgumentException(e.detail.ifBlank { e.message.orEmpty() })
+        }
+        currentCoroutineContext().ensureActive()
+        if (action == EmailAction.Verify || action == EmailAction.Reset) {
+            finishSignIn(g, service)
+            if (action == EmailAction.Reset) commit(g) { it.copy(accountNote = "密码已更新") }
+        } else if (g == generation) sent()
+    }
+
+    private suspend fun finishSignIn(g: Int, service: ReadApi) {
         val account = service.account()
         currentCoroutineContext().ensureActive()
         val previous = state.value
@@ -996,6 +1030,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     // last answer (and 还不知道 stays 还不知道); it sets neither busy nor error, so the sign-in button and the page's
     // own words are not touched, and nothing is reported about it.
     /** 重新检查是否开放注册 under the sign-in form: read again, however fresh the last answer is. */
+    fun clearAccountMessage() { mutable.update { it.copy(error = null, accountNote = null) } }
     fun checkSignup() { readSignup() }
     /** 登录 shows, or comes back to the front: read while nobody knows, or the last answer is over ten minutes old. */
     private fun askSignupWhenStale() {

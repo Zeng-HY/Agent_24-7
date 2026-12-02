@@ -55,7 +55,8 @@ class SpeedSteerTest {
             "r1", key.scope, key.device, app = "codex", chat = key.chat, text = "插话", action = "send", turn = "t",
             body = JSONObject().put("intent", intent ?: "").toString(), label = label,
         )
-        assertEquals(record("已接收", "steer"), waitingSteer(listOf(record("已接收", "steer")), true))
+        val accepted = record("已接收", "steer")
+        assertEquals(accepted, waitingSteer(listOf(accepted), true))
         assertNull(waitingSteer(listOf(record("已接收", "queue")), true))
         assertNull(waitingSteer(listOf(record("已送达", "steer")), true))
         assertNull(waitingSteer(listOf(record("已接收", "steer").copy(action = "stop")), true))

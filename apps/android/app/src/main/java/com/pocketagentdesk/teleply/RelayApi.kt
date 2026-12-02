@@ -25,6 +25,14 @@ class MemoryCookieVault : CookieVault {
 }
 /** A preview past what the phone draws ([limit], 20 MB): the file itself can still be saved and opened elsewhere. */
 class PreviewTooLarge(val limit: Long) : Exception("转成的 PDF 超过${limit / (1024 * 1024)}MB预览上限，可保存后使用系统应用打开。")
+internal const val FileUploadLimit = 64L * 1024 * 1024
+internal fun checkUploadSize(size: Long, image: Boolean, imageLimit: Long = 20L * 1024 * 1024) {
+    require(size > 0) { "文件是空的" }
+    require(size <= if (image) imageLimit else FileUploadLimit) {
+        if (image) "图片超过上传上限" else "单个文件最多 64 MB"
+    }
+}
+
 /** A file saved or shared from the computer, at most (11-15: was 100 MB, user). A preview is read into memory: 100 MB still. */
 const val DownloadLimit = 500L * 1024 * 1024
 /** A thumbnail is a small WebP (§5.3); this only keeps a wrong answer from filling the phone. */
@@ -75,6 +83,7 @@ interface ReadApi {
     suspend fun config(): String
     /** /account/config whole: the version and whether email sign-up and resets are open (web account page). */
     suspend fun accountConfig(): JSONObject = JSONObject().put("version", config())
+    suspend fun emailForm(action: EmailAction, fields: JSONObject) { error("示例不发送邮件") }
     suspend fun login(name: String, password: String)
     /** 退出登录: the service ends the sign-in and the cookie here is dropped (web account menu). */
     suspend fun logout() {}
@@ -165,10 +174,10 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
                         if (!r.isSuccessful) {
                             if (r.code == 401) vault.write(key, null)
                             val error=runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
-                            throw ServiceFailure(r.code,error.string("code"),error.string("error"),error.optBoolean("not_submitted"),error.string("draft"))
+                            throw ServiceFailure(r.code,error.string("code"),error.string("error"),error.optBoolean("not_submitted"),error.string("draft"), r.header("Retry-After")?.toIntOrNull()?.coerceIn(0, 900) ?: 0)
                         }
                         val json = JSONObject(raw)
-                        if (path == "/account/login") {
+                        if (path in setOf("/account/login", "/account/verify", "/account/reset")) {
                             val cookie = Cookie.parseAll(root, r.headers).firstOrNull { it.name == "__Host-ar_account" && it.secure && it.httpOnly && it.hostOnly && it.path == "/" }
                                 ?: throw IOException("登录响应缺少有效的账号凭据")
                             vault.write(key, cookie.toString())
@@ -306,7 +315,7 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         val SlowRoutes=mapOf("claude/next" to 65L,"claude/task" to 65L,"chat/archive" to 65L,"chat/unarchive" to 95L,"chat/delete" to 125L,"chat/archived" to 25L,"notify" to 35L,"notify/ntfy" to 35L,"notify/automations" to 35L,"notify/test" to 35L,"voice/tidy" to 65L,"status" to 10L,"usage" to 45L,"usage/codex-reset" to 75L)
     }
     override suspend fun upload(device:String,chat:String,name:String,bytes:ByteArray,image:Boolean,draft:Boolean):JSONObject {
-        require(bytes.isNotEmpty() && bytes.size <= if(image) 20*1024*1024 else 100*1024*1024) { "文件超过上传上限" }
+        checkUploadSize(bytes.size.toLong(), image)
         val keyParam = if(draft) "draft" else "id"
         if (!image) return request(devicePath(device,"/api/files/upload"),mapOf("app" to app,keyParam to chat,"name" to name),bytes=bytes)
         return withLegacyFallback(device, true, {
@@ -316,7 +325,7 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         }
     }
     override suspend fun uploadStream(device:String,chat:String,name:String,size:Long,image:Boolean,draft:Boolean,open:()->java.io.InputStream):JSONObject {
-        require(size>0 && size<=if(image) 20L*1024*1024 else 100L*1024*1024) { "文件超过上传上限" }
+        checkUploadSize(size, image)
         fun makeBody()=object:RequestBody() {
             override fun contentType()="application/octet-stream".toMediaType()
             override fun contentLength()=size
@@ -432,6 +441,9 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
                 } } catch(e:Exception) { if(continuation.isActive) continuation.resumeWithException(e) }
             }
         })
+    }
+    override suspend fun emailForm(action: EmailAction, fields: JSONObject) {
+        request("/account/${action.route}", body = fields)
     }
     override suspend fun login(name: String, password: String) { request("/account/login", body = JSONObject().put("name", name).put("password", password)) }
     override suspend fun account(): Account = request("/account/state").let { j -> Account(j.rows("devices") { Computer(it.getString("id"), it.string("label"), it.optBoolean("connectable")) }, j.string("email")) }

@@ -191,7 +191,7 @@ fun expandLabel(message: Message) = if (message.length > 0) "展开全文（${me
  * [detail] is the computer's own words ({"error": …}), shown where a fixed sentence would say less (a file preview);
  * [draft] is the text found in Claude's box on the computer when that turned a send away (code desktop_draft).
  */
-class ServiceFailure(val status: Int, val code: String = "",val detail:String="",val notSubmitted:Boolean=false,val draft:String="") : Exception(when {
+class ServiceFailure(val status: Int, val code: String = "",val detail:String="",val notSubmitted:Boolean=false,val draft:String="", val retryAfter: Int = 0) : Exception(when {
     status == 401 -> "登录已失效，请重新登录；当前阅读位置已保留。"
     status == 409 && code == "device_offline" || status == 503 -> "电脑已离线，请稍后刷新电脑列表。"
     status == 403 -> "服务拒绝访问，请核对服务地址或账号权限。"

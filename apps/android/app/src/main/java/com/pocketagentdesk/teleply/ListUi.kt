@@ -534,6 +534,7 @@ fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selecte
                 val ago = agoLabel(chat.updated)
                 if (ago.isNotEmpty()) Text(ago, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1)
             }
+            if (first && chat.updated > 0) GuideTip("time", "右边的时间表示距离这条对话上次更新过了多久。")
             Row(Modifier.padding(top = 6.dp)) {
                 val status = statusLabel(chat.status)
                 Text(

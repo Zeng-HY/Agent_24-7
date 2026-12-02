@@ -244,12 +244,23 @@ private fun AccountMessage(text: String?, error: Boolean, action: String? = null
  * nothing else to fill in. The gear opens 设置 (服务地址 and 本地示例 are under its 开发者选项).
  */
 @Composable
-fun LoginPage(s: ReaderState, vm: ReaderViewModel) {
+fun LoginPage(s: ReaderState, vm: ReaderViewModel, create: Boolean = false) {
     val c = accountColors()
-    val context = LocalContext.current
+    var form by rememberSaveable(s.origin) { mutableStateOf<EmailAction?>(null) }
+    var requested by rememberSaveable(s.origin, create) { mutableStateOf(create) }
+    LaunchedEffect(requested, s.emailSignup) {
+        if (requested && s.emailSignup != EmailSignup.Unknown) {
+            requested = false
+            if (s.emailSignup == EmailSignup.Open) form = EmailAction.Register
+        }
+    }
     var name by rememberSaveable(s.origin) { mutableStateOf("") }
     var password by remember { mutableStateOf("") } // never saved
     DisposableEffect(Unit) { onDispose { password = "" } }
+    form?.let { action ->
+        EmailForm(s, vm, action, name, { name = it }, { vm.clearAccountMessage(); form = it })
+        return
+    }
     val ready = s.fixture || name.isNotBlank() && password.isNotBlank()
     val submit = { if (ready && !s.busy) { val typed = password; password = ""; vm.login(if (s.fixture) "fixture" else name, if (s.fixture) "fixture" else typed) } }
     BoxWithConstraints(Modifier.fillMaxSize().background(c.page)) {
@@ -279,11 +290,10 @@ fun LoginPage(s: ReaderState, vm: ReaderViewModel) {
                         val quiet = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         when {
                             s.fixture -> AccountTextButton("返回登录") { vm.back() }
-                            // Signing up and resetting by email belong to the web page; the phone hands over to it.
                             s.emailSignup == EmailSignup.Open -> {
-                                AccountTextButton("忘记密码？") { openAccountPage(context, s.origin) }
+                                AccountTextButton("忘记密码？") { vm.clearAccountMessage(); form = EmailAction.Forgot }
                                 Spacer(Modifier.width(28.dp))
-                                AccountTextButton("创建账号") { openAccountPage(context, s.origin) }
+                                AccountTextButton("创建账号") { vm.clearAccountMessage(); form = EmailAction.Register }
                             }
                             s.emailSignup == EmailSignup.Closed -> Text("暂未开放注册", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = Color(0xFFB4B4B9), modifier = quiet)
                             // 11-29: the service has not said yet (a read failed, or none has finished). It is not 没开:
@@ -309,9 +319,66 @@ fun LoginPage(s: ReaderState, vm: ReaderViewModel) {
     }
 }
 
-private fun openAccountPage(context: android.content.Context, origin: String) = openInBrowser(context, origin.removeSuffix("/") + "/account")
+@Composable
+private fun EmailForm(s: ReaderState, vm: ReaderViewModel, action: EmailAction, email: String, setEmail: (String) -> Unit, switch: (EmailAction?) -> Unit) {
+    var password by remember(action) { mutableStateOf("") }
+    var code by remember(action) { mutableStateOf("") }
+    var notice by rememberSaveable(action) { mutableStateOf("") }
+    var waitUntil by rememberSaveable(action) { mutableLongStateOf(0L) }
+    var remaining by remember(action) { mutableIntStateOf(0) }
+    LaunchedEffect(waitUntil) {
+        do {
+            remaining = ((waitUntil - System.currentTimeMillis() + 999) / 1000).toInt().coerceAtLeast(0)
+            if (remaining > 0) delay(1000)
+        } while (remaining > 0)
+    }
+    fun refused(wait: Int) {
+        code = ""
+        waitUntil = System.currentTimeMillis() + wait * 1000L
+    }
+    val verify = action == EmailAction.Verify
+    val reset = action == EmailAction.Reset
+    val needsPassword = reset || action == EmailAction.Register
+    val title = when (action) {
+        EmailAction.Verify -> "输入验证码"
+        EmailAction.Reset -> "重置密码"
+        EmailAction.Forgot -> "忘记密码"
+        else -> "创建账号"
+    }
+    fun submit() {
+        if (s.busy) return
+        vm.submitEmail(action, email, password, code, ::refused) {
+            switch(if (action == EmailAction.Register) EmailAction.Verify else EmailAction.Reset)
+        }
+    }
+    androidx.activity.compose.BackHandler { if (!s.busy) switch(null) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        BrandHeader(false)
+        Text(title, style = MaterialTheme.typography.headlineMedium)
+        if (verify || reset) {
+            Text(if (verify) "验证码已发送至 ${email.trim()}" else "请查收邮件：${email.trim()}")
+            AccountField(code, {
+                code = it.filter { digit -> digit in '0'..'9' }.take(6)
+                if (verify && code.length == 6) submit()
+            }, "验证码", keyboardType = KeyboardType.Number)
+        } else AccountField(email, { if (!s.busy) setEmail(it) }, "邮箱", keyboardType = KeyboardType.Email)
+        if (needsPassword) AccountField(password, { password = it }, if (reset) "新密码（至少 12 位）" else "密码（至少 12 位）", password = true)
+        AccountButton(when (action) {
+            EmailAction.Verify -> "验证"
+            EmailAction.Reset -> "保存密码"
+            EmailAction.Register -> "注册"
+            else -> "发送验证码"
+        }, ::submit, busy = s.busy, enabled = email.isNotBlank() && (!needsPassword || password.isNotEmpty()) && (!(verify || reset) || code.length == 6))
+        if (remaining > 0) Text("${remaining} 秒后重发") else if (verify || reset) AccountTextButton("重新发送") {
+            if (!s.busy) vm.submitEmail(if (reset) EmailAction.Forgot else EmailAction.Resend, email, "", "", ::refused) { code = ""; notice = "已重新发送" }
+        }
+        AccountMessage(s.error ?: notice.takeIf { it.isNotBlank() }, error = s.error != null)
+        AccountTextButton("返回登录") { if (!s.busy) switch(null) }
+    }
+}
 
-/** A web page in the phone's browser (登录's 忘记密码？ and 创建账号, 设置's 隐私政策); nothing happens when there is none. */
+/** Opens an external link, such as the privacy policy. */
 fun openInBrowser(context: android.content.Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
@@ -353,6 +420,21 @@ fun DevicesPage(s: ReaderState, vm: ReaderViewModel) {
     var connecting by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(s.busy) { if (!s.busy) connecting = null }
     val devices = s.account?.devices.orEmpty()
+    val prefs = guidePrefs(LocalContext.current)
+    val owner = selectionPreference(s)
+    var waited by rememberSaveable(s.scope) { mutableStateOf(false) }
+    var attempted by rememberSaveable(s.scope) { mutableStateOf(false) }
+    LaunchedEffect(devices, s.busy) {
+        if (s.fixture || s.busy || s.account == null) return@LaunchedEffect
+        if (devices.isEmpty()) waited = true
+        if (devices.size > 1) prefs.edit().putBoolean(owner, true).apply()
+        if (!attempted) {
+            firstComputer(devices, prefs.getBoolean(owner, false) || s.device != null)?.let {
+                attempted = true
+                vm.select(it)
+            }
+        }
+    }
     Column(
         Modifier.fillMaxSize().background(c.page).verticalScroll(rememberScrollState())
             .windowInsetsPadding(WindowInsets.safeDrawing).padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 32.dp),
@@ -363,7 +445,10 @@ fun DevicesPage(s: ReaderState, vm: ReaderViewModel) {
                 if (s.device != null) TeleplyIconButton(TeleplyIcons.Back, "返回", vm::back, style = IconButtonStyle.Plain, tint = c.ink)
                 Rise(0) { BrandHeader(home = true) }
             }
-            if (s.fixture) Text("本地示例 · 固定数据 · 未连接真实服务", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.muted, modifier = Modifier.padding(top = 8.dp))
+            if (s.fixture) {
+                Text("这是示例，装好电脑端就能连你自己的电脑")
+                AccountTextButton("去登录") { vm.showLogin() }
+            }
             Spacer(Modifier.height(32.dp))
             Rise(1) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -384,7 +469,8 @@ fun DevicesPage(s: ReaderState, vm: ReaderViewModel) {
                         onConnect = { connecting = device.id; vm.select(device) }, onRename = { renaming = device }, onRemove = { removing = device })
                 }
             }
-            if (devices.isEmpty() && !s.busy) Text("暂无电脑", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), color = c.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp))
+            if (!s.fixture && (devices.isEmpty() || waited)) BindingSteps(computerAppeared(devices))
+            s.accountNote?.let { AccountMessage(it, error = false) }
             AccountMessage(s.error, error = true)
         }
     }

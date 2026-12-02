@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars=!dark
                 }
             }
-            TeleplyTheme(state.theme,state.dynamic) { ReaderApp(state,vm); StartupCrashDialog() }
+            TeleplyTheme(state.theme,state.dynamic) { ReaderApp(state,vm, guidance = true); StartupCrashDialog() }
         }
     }
 }
@@ -135,7 +135,7 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
  * The whole app (spec 4): glass menus over everything, in-window sheets, the sidebar drawer, and one page per screen.
  * Wide windows (840dp and 480dp high) show the list and the conversation side by side (spec 6.7).
  */
-@Composable fun ReaderApp(s:ReaderState,vm:ReaderViewModel) {
+@Composable fun ReaderApp(s:ReaderState,vm:ReaderViewModel, guidance: Boolean = false) {
     // A file an answer links to opens its page (Markdown fileLink, 10-27); a newer computer's entry opens its own page
     // directly, and a grey note's dialog shows its whole reason (§6.1, 6.4); any other link goes to the system.
     val system=LocalUriHandler.current
@@ -152,7 +152,7 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
     // Pictures in an answer come from the workspace's reader into this phone's cache (§6.1, §7).
     val thumbs: suspend (FileRef,Int) -> android.graphics.Bitmap? = remember(vm,caches) { { file,width -> vm.workspace.answerThumb(caches,file,width) } }
     val note by vm.answerNote.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalUriHandler provides links, LocalAnswerThumb provides thumbs, LocalAgentCatalog provides s.catalog) { ReaderScreens(s,vm) }
+    CompositionLocalProvider(LocalGuidance provides guidance, LocalUriHandler provides links, LocalAnswerThumb provides thumbs, LocalAgentCatalog provides s.catalog) { ReaderScreens(s,vm) }
     note?.let { n ->
         AlertDialog(
             onDismissRequest=vm::dismissAnswerNote,
@@ -192,6 +192,41 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
         syncLifecycle()
         onDispose { owner.lifecycle.removeObserver(observer);vm.live(false);graph?.watch?.foreground=null }
     }
+    val prefs = guidePrefs(LocalContext.current)
+    val guidance = LocalGuidance.current
+    var replay by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var finished by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var create by androidx.compose.runtime.saveable.rememberSaveable(s.origin) { mutableStateOf(false) }
+    val selection = selectionPreference(s)
+    LaunchedEffect(s.device?.id, selection, s.fixture, s.screen) {
+        if (!s.fixture && s.screen in listOf(Screen.Chats, Screen.Reading) && s.device != null)
+            prefs.edit().putBoolean(selection, true).apply()
+    }
+    LaunchedEffect(s.account, s.fixture) {
+        if (s.account != null || s.fixture) create = false
+        if (!s.fixture && s.account != null) prefs.edit().putBoolean("signedIn", true).apply()
+    }
+    val automatic = guidance && !finished && s.screen == Screen.Login && !s.busy && !s.fixture && !s.expired &&
+        needsIntro(prefs.getBoolean("intro", false), prefs.getBoolean("signedIn", false) || s.scope.isNotBlank())
+    fun finish() {
+        prefs.edit().putBoolean("intro", true).apply()
+        finished = true
+        replay = false
+    }
+    if (automatic || replay) {
+        fun account(register: Boolean) {
+            finish()
+            if (s.fixture || s.account != null) vm.showLogin()
+            else if (s.screen == Screen.Settings) vm.back()
+            create = register
+        }
+        GuideIntro(::finish, { account(true) }, { account(false) }, {
+            finish()
+            vm.fixture()
+            vm.login("fixture", "fixture")
+        })
+        return
+    }
     MenuHost(Modifier.fillMaxSize()) {
         SheetHost {
             val drawer=rememberDrawerState(DrawerValue.Closed)
@@ -220,11 +255,17 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
                         }
                     },
                 ) {
-                    Box(Modifier.fillMaxSize().background(p.page)) {
+                    Column(Modifier.fillMaxSize().background(p.page)) {
+                        if (s.fixture && s.screen == Screen.Chats) {
+                            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("这是示例，装好电脑端就能连你自己的电脑", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                TextButton(vm::showLogin) { Text("去登录") }
+                            }
+                        }
                         when(s.screen) {
                             Screen.Launch -> LaunchPage()
                             Screen.Service -> ServiceScreen(s,vm)
-                            Screen.Login -> LoginPage(s,vm)
+                            Screen.Login -> LoginPage(s,vm,create)
                             Screen.Devices -> DevicesPage(s,vm)
                             Screen.Chats -> savedPages.SaveableStateProvider("list/${s.scope}/${s.device?.id}") { ChatListScreen(s,vm,openMenu) }
                             Screen.Reading -> if(twoPane) {
@@ -234,11 +275,14 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
                                     Box(Modifier.weight(1f).fillMaxHeight()) { ChatScreen(s,vm,null) }
                                 }
                             } else ChatScreen(s,vm,vm::back)
-                            Screen.Settings -> SettingsScreen(s,vm)
+                            Screen.Settings -> SettingsScreen(s,vm) { replay = true }
                             Screen.Developer -> DeveloperScreen(s,vm)
                         }
                     }
                 }
+            }
+            if (guidance && s.screen == Screen.Chats && !s.fixture && graph != null && s.device != null) {
+                NoticeIntro(s, graph)
             }
             WorkspacePanes(vm)
             PendingNewSheet(s,vm)
@@ -326,7 +370,7 @@ const val PrivacyPolicyUrl = "https://pocketagentdesk.com/privacy"
  * Settings page (spec 4.6). Only what users set (0.9): conversations, appearance, notifications, voice, the account and
  * about; the service address, the local demo and diagnostics are under 开发者选项 at the bottom.
  */
-@Composable private fun SettingsScreen(s:ReaderState,vm:ReaderViewModel) {
+@Composable private fun SettingsScreen(s:ReaderState,vm:ReaderViewModel, replay: () -> Unit) {
     val context=LocalContext.current
     var archived by remember { mutableStateOf(false) }
     var usage by remember { mutableStateOf(false) }
@@ -367,6 +411,11 @@ const val PrivacyPolicyUrl = "https://pocketagentdesk.com/privacy"
             CardDivider()
             CardRow("开源组件",{ licences=true },chevron=true)
         }
+        CardSection { CardRow("新手指引", {
+            val prefs = guidePrefs(context)
+            prefs.edit().apply { prefs.all.keys.filter { it.startsWith("tip.") }.forEach { remove(it) } }.apply()
+            replay()
+        }, detail = "重看介绍，重新显示小提示", chevron = true) }
         CardSection { CardRow("开发者选项",vm::developer,chevron=true) }
     }
     if (showExit) lastExit?.let { report ->
