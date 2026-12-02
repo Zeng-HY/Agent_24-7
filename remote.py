@@ -30,6 +30,7 @@ import collections
 import gzip
 import ipaddress
 import json
+import delegations
 import os
 import secrets
 import select
@@ -101,6 +102,7 @@ def stamp_page(page: bytes) -> bytes:
     return SCRIPT_SRC.sub(lambda m: m.group(1) + b"?v=" + VERSION.encode("ascii") + b'"', page).replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii'))
 
 DEFAULT_CONFIG = {
+    'delegation_infer': False,
     "port": 8765,
     "bind": "127.0.0.1",
     "token": "",
@@ -552,6 +554,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self._guarded("GET", self._get)
 
+    def do_DELETE(self):
+        self._guarded("DELETE", self._delete_link)
+
+    def _delete_link(self):
+        if not self._authorized():
+            self.close_connection=True
+            self._refuse()
+            return
+        if urlsplit(self.path).path != '/api/chats/link':
+            self._json({'error':'没有这个接口'},404)
+            return
+        body=self._body()
+        try:
+            child=delegations.endpoint(body) if 'app' in body else delegations.relation_endpoint(body,'child')
+            self.server.delegations.unlink(*child)
+            self._json({'ok':True})
+        except ValueError as exc:self._json({'error':str(exc)},400)
+
     def do_POST(self) -> None:
         self._guarded("POST", self._post)
 
@@ -736,6 +756,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(out)
             except chats.ChatError as exc:self._json({'error':str(exc)},getattr(exc,'status',400))
             return
+        if path == '/api/settings/delegation':
+            self._json({'delegation_infer':self.cfg.get('delegation_infer') is True})
+            return
         if path in ('/api/chat/new/state','/api/chat/new/references'):
             try:
                 q=self._query()
@@ -766,17 +789,24 @@ class Handler(BaseHTTPRequestHandler):
                 # An old phone's page leaves those out before the page, its cursor and its total are counted, so a
                 # page is not shortened by rows it can never see. Protocol 2 has always seen every row here and
                 # keeps asking for all of them; the filter below still trims what it may not read.
+                grouping=q.get('group_delegated')=='1'
                 result=self.history.conversations(q.get("app", "all"),limit,q.get("cursor", ""),q.get("query", ""),q.get('sort','updated'),q.get('status','all'),self.server.tasks.apply_status,
-                                                  apps=apps if self._client_protocol() < 2 else None)
+                                                  apps=apps if grouping or self._client_protocol() < 2 else None,**({'group_delegated':True} if grouping else {}))
                 result['items']=[v for v in self.server.tasks.apply_status(result['items']) if v.get('app') in apps]
                 self._json(result)
+                if self.cfg.get('delegation_infer') is True:
+                    self.server.delegations.schedule(self.history.catalog)
             except (chat_history.HistoryError,ValueError,TypeError) as exc:self._json({"error":str(exc)},getattr(exc,"status",400))
         elif path == "/api/chats/children":  # past the first children a row carries (10-20)
             q = self._query();app=q.get("app", "")
             if app and self._app_visible(app) is False:
                 self._json({"error": "没有这个来源"}, 404)
             else:
-                try:self._json(self.history.children(app,q.get("id", ""),int(q.get("offset", "0") or 0),int(q.get("limit", "50") or 50)))
+                try:
+                    kwargs={}
+                    if q.get('group_delegated')=='1':
+                        kwargs=dict(group_delegated=True,apps=self._visible_apps(),status_resolver=self.server.tasks.apply_status)
+                    self._json(self.history.children(app,q.get('id',''),int(q.get('offset') or 0),int(q.get('limit') or 50),**kwargs))
                 except (chat_history.HistoryError,ValueError,TypeError) as exc:self._json({"error":str(exc)},getattr(exc,"status",400))
         elif path == "/api/chat":
             q = self._query();app=q.get("app", "")
@@ -867,6 +897,24 @@ class Handler(BaseHTTPRequestHandler):
             agent, sub = self._agent_for_unified(path)
             if agent is not None:
                 agent.http_post(self, sub, body)
+            return
+        if path == '/api/chats/link':
+            try:
+                child=delegations.relation_endpoint(body,'child')
+                parent=delegations.relation_endpoint(body,'parent')
+                if child[0]==parent[0]:raise ValueError('请选择另一助手的对话')
+                self.server.delegations.record_link(*child,*parent,label=body.get('label',''))
+                self._json({'ok':True})
+            except ValueError as exc:self._json({'error':str(exc)},400)
+            return
+        if path == '/api/settings/delegation':
+            enabled=body.get('delegation_infer')
+            if not isinstance(enabled,bool):
+                self._json({'error':'开关值无效'},400)
+                return
+            self.cfg['delegation_infer']=enabled
+            save_config(self.cfg)
+            self._json({'delegation_infer':enabled})
             return
         if path == '/api/chat/resolve':
             try:
@@ -1011,7 +1059,11 @@ class Handler(BaseHTTPRequestHandler):
             if app and self._app_visible(app) is False:
                 self._json({"error": "没有这个来源"}, 404)
                 return
-            try:self._json(self.server.new_chats.submit(body))
+            try:
+                if 'parent' not in body and 'X-Teleply-Parent' in self.headers:
+                    parent_app,_,parent_id=self.headers['X-Teleply-Parent'].partition(':')
+                    body['parent']={'app':parent_app,'id':parent_id}
+                self._json(self.server.new_chats.submit(body))
             except (chats.ChatError,OSError,ValueError,TypeError) as exc:self._json({'error':str(exc),'not_submitted':True},400)
         elif path == '/api/chat/new/draft':
             self._json(self.server.new_chats.create_draft())
@@ -1044,7 +1096,7 @@ class Handler(BaseHTTPRequestHandler):
     @property
     def history(self):
         if not hasattr(self.server,"history"):
-            self.server.history=chat_history.History(self.cfg.get("roots",[]),self.cfg["token"])
+            self.server.history=chat_history.History(self.cfg.get("roots",[]),self.cfg["token"],delegations=getattr(self.server,'delegations',None))
         return self.server.history
 
     def _reading_get(self,path):
@@ -1375,7 +1427,8 @@ def main(argv: list[str] | None = None) -> int:
     server.claude = claude_control.Controller(server.desktop)
     server.claude_reads = collections.deque(maxlen=60)  # when the page last read Claude's state, and from what (10-12)
     server.tasks = activity.TaskCenter(server.codex)
-    server.history = chat_history.History(cfg.get('roots',[]),cfg['token'])
+    server.delegations = delegations.Delegations()
+    server.history = chat_history.History(cfg.get('roots',[]),cfg['token'],delegations=server.delegations)
     server.files = pc_files.Files(cfg['token'], inbox=cfg.get('phone_files') or None)  # type: ignore[attr-defined]
     server.references = composer_references.References(server.history, files=server.files)
     server.archives = archives.Archives(server.codex, server.history, log.write,  # type: ignore[attr-defined]
@@ -1383,7 +1436,7 @@ def main(argv: list[str] | None = None) -> int:
     server.usage = usage_limits.Usage(server.desktop, log.write, apps=lambda: server.machine["apps"])  # type: ignore[attr-defined]
     server.deepseek.references = server.references
     server.codex.references = server.references
-    server.new_chats = new_conversations.NewConversations(server.history,server.references,server.codex,server.desktop)
+    server.new_chats = new_conversations.NewConversations(server.history,server.references,server.codex,server.desktop,delegations=server.delegations)
     server.new_chats.claude = server.claude  # a new Claude conversation's model and effort are picked through its menus
     start_app_rechecks(server, cfg)  # this computer's apps, and when they were last looked at (11-29)
     server.owner = machines.Owner()  # type: ignore[attr-defined]  (this computer's Tailscale account, let in without the token)

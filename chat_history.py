@@ -306,7 +306,8 @@ class Transcript:
         self.held=held
 
 class History:
-    def __init__(self,roots=None,secret='',warm=None):
+    def __init__(self,roots=None,secret='',warm=None,delegations=None):
+        self.delegations=delegations
         self.entries=OrderedDict();self.lock=threading.RLock();self.roots=roots or [];self.secret=secret.encode();self.files={};self.catalog_cache=(0,[],[])
         self.scan_cache=OrderedDict();self.scan_cache_lock=threading.Lock()
         self.catalog_load_lock=threading.Lock();self.catalog_generation=0
@@ -438,7 +439,14 @@ class History:
     def child_row(c):
         from agents.base import child_row
         return child_row(c)
-    def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None):
+    def _delegation_catalog(self,found,status_resolver=None):
+        from delegations import key
+        links=self.delegations.all_links()
+        rows=[v|{'status':chats.summary(v)['status']} if key(v) in links and not v.get('status') else dict(v)
+              for v in found]
+        return status_resolver(rows) if status_resolver else rows
+
+    def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None,group_delegated=False):
         """One page of conversations. `apps` (when given) is the assistants this client can read: they are left
         out before the page and its total are counted, so an old phone's page is not shortened by ones it cannot see."""
         limit=max(5,min(100,limit));query=query.strip().casefold()[:200]
@@ -447,10 +455,29 @@ class History:
             allowed={str(app) for app in apps}
             found=[v for v in found if v.get('app') in allowed]
             stray=[v for v in stray if v.get('app') in allowed]
+        if status not in ('all','running','waiting','idle'):raise HistoryError('状态筛选无效')
+        grouped=group_delegated and self.delegations is not None
+        filter_before_tree=grouped and app=='all' and not query and status!='all'
+        if grouped:
+            import delegations
+            if filter_before_tree:
+                found=[v|{'status':chats.summary(v)['status']} for v in found]
+            found=self._delegation_catalog(found,status_resolver)
+            if filter_before_tree:
+                found=[v for v in found if v.get('status')==status]
+                stray=[v for v in stray if v.get('status')==status]
+            forest=self.delegations.build_tree(found)
+            if app=='all' or query:
+                found=list(delegations.walk(forest)) if query else forest
+            else:
+                labels={delegations.key(v): {'app':v['parent_app'],'id':v['parent'],'title':v['parent_title']}
+                        for v in delegations.walk(forest) if v.get('kind')=='delegated'}
+                found=[v|{'delegated_from':labels[delegations.key(v)],'parent_title':labels[delegations.key(v)]['title']}
+                       if delegations.key(v) in labels else v for v in found]
         items=[v for v in found if app=='all' or v['app']==app]
         if query:
             # a search looks through children and the Ungrouped bucket too; a hit is a row of its own
-            items += [c | {'parent_title': v['title']} for v in items for c in v.get('children', [])]
+            if not grouped:items += [c | {'parent_title': v['title']} for v in items for c in v.get('children', [])]
             items += [v for v in stray if app == 'all' or v['app'] == app]
             from agents import registry
             preview_apps={a.id for a in registry.load() if getattr(a,'search_in_preview',False)}
@@ -459,9 +486,8 @@ class History:
             items.sort(key=lambda v:(-v['updated'],v['app'],v['id']))
         elif stray and (app=='all' or app==stray[0]['app']):
             items=sorted(items+[self.bucket(stray)],key=lambda v:(-v['updated'],v['app'],v['id']))
-        if status not in ('all','running','waiting','idle'):raise HistoryError('状态筛选无效')
         if sort not in ('updated','created'):raise HistoryError('排序无效')
-        if status!='all':
+        if status!='all' and not filter_before_tree:
             items=[v|{'status':chats.summary(v)['status']} if not v.get('kind') else v for v in items]
             if status_resolver:items=status_resolver(items)
             items=[v for v in items if v.get('status')==status]
@@ -474,25 +500,64 @@ class History:
             items=[v for v in items if sort_key(v)>tuple(boundary)]
         page=items[:limit];out=[]
         for item in page:
-            if item.get('kind'):out.append(self.child_row(item));continue
+            if item.get('kind'):out.append(self._tree_row(item) if grouped else self.child_row(item));continue
             info=chats.summary(item);row=chats.public(item)|{'status':info['status'],'preview':info['preview'],
                 # 11-27: what the row's running timer is counted from against the phone's own now.
                 'turn_started':pc_clock.to_true_seconds(info.get('turn_started') or item.get('turn_started',0)),
                 'turn_ended':pc_clock.to_true_seconds(info.get('turn_ended',0)),'step':info.get('step','') or item.get('step','')}
             if item.get('group'):row['group']=True
-            if item.get('children'):
+            if item.get('children') and not grouped:
                 kids=item['children']
                 row|={'children':[self.child_row(c) for c in kids[:CHILDREN_SHOWN]],'child_count':len(kids),
                       'child_running':sum(1 for c in kids if c.get('status')=='running')}
+            if grouped:
+                row.update(self._tree_fields(item))
             out.append(row)
         next_cursor=encode(list(sort_key(page[-1]))) if len(items)>limit and page else None
         return {'items':out,'has_more':bool(next_cursor),'next_cursor':next_cursor,'total':total,'now':int(time.time()*1000)}
-    def children(self,app,tid,offset=0,limit=50):
+    def _tree_fields(self,item):
+        fields={k:item[k] for k in ('parent_app','delegation_source','delegated_from','parent_title','child_running','child_count') if k in item}
+        if item.get('children'):
+            kids=item['children']
+            fields.update(children=[self._tree_row(c) for c in kids[:CHILDREN_SHOWN]],child_count=len(kids))
+            fields.setdefault('child_running',sum(c.get('status') in ('running','waiting') for c in kids))
+        return fields
+
+    def _tree_row(self,item):
+        return self.child_row(item)|self._tree_fields(item)
+
+    def children(self,app,tid,offset=0,limit=50,group_delegated=False,apps=None,status_resolver=None):
         """More children of one conversation, or more of the Ungrouped bucket, past the first CHILDREN_SHOWN."""
         from agents import registry
         from agents.base import AgentError, UnknownAgent, Unsupported
         try:
-            return registry.get(app).children(tid,offset,limit)
+            agent=registry.get(app)
+            if group_delegated and self.delegations is not None:
+                import delegations
+                catalog=[v for v in self.catalog() if apps is None or v['app'] in apps]
+                forest=self.delegations.build_tree(self._delegation_catalog(catalog,status_resolver))
+                if any(delegations.key(leaf)==(app,tid) for root in forest for branch in root['children']
+                       for leaf in branch['children']):
+                    return {'items':[],'total':0,'offset':max(0,offset)}
+                node=next((r for r in delegations.walk(forest) if delegations.key(r)==(app,tid)),None)
+                rows=node['children'] if node else []
+                merged={delegations.key(r):r for r in rows}
+                pos=0
+                try:
+                    while True:
+                        page=agent.children(tid,pos,100)
+                        for row in page['items']:
+                            merged.setdefault(delegations.key(row),row)
+                        pos+=len(page['items'])
+                        if not page['items'] or pos>=page['total']:break
+                except Unsupported:
+                    pass
+                except chats.ChatError as exc:
+                    if not node or getattr(exc,'status',400)!=404:raise
+                rows=sorted(merged.values(),key=delegations.order)
+                offset=max(0,offset)
+                return {'items':[self._tree_row(r) for r in rows[offset:offset+max(1,min(100,limit))]],'total':len(rows),'offset':offset}
+            return agent.children(tid,offset,limit)
         except (UnknownAgent,Unsupported):
             raise HistoryError('这个助手没有子对话',400) from None
         except AgentError as exc:
