@@ -229,6 +229,6 @@
   // A new DeepSeek conversation comes from the shared sheet (new-chat-ui.js) like the others: workspace, model and first
   // message in one go (10-20; there was a sheet here that made an empty conversation in a folder).
   function reset(){clearTimeout(timer);state=null;askSig='';subs=[];tray.dataset.sig='';tray.replaceChildren();tray.hidden=runBar.hidden=stop.hidden=subBar.hidden=true;if($('cvOpts').dataset.owner==='deepseek'){$('cvOpts').replaceChildren();delete $('cvOpts').dataset.owner;}}
-  window.deepseekUI={send,refresh,onOpen(me){reset();controls();if(me.app==='deepseek'){if(!modelCatalog)api('/api/deepseek/models').then(v=>{modelCatalog=v;if(active(me))controls();}).catch(()=>{});refresh(me);}},onClose(){reset();tools.hidden=true;}};
+  window.deepseekUI={send,refresh,lastControl(me){return me&&active(me)?state:null;},onOpen(me){reset();controls();if(me.app==='deepseek'){if(!modelCatalog)api('/api/deepseek/models').then(v=>{modelCatalog=v;if(active(me))controls();}).catch(()=>{});refresh(me);}},onClose(){reset();tools.hidden=true;}};
   if(cur)deepseekUI.onOpen(cur);
 })();

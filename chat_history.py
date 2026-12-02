@@ -741,13 +741,32 @@ class History:
                 elif ledger:result['delivery_state']=ledger.get('state')
                 out.append(result)
         return {'items':out}
+    def _lineage_meta(self,app,tid):
+        """Parent or interactive branch metadata from the cached catalog (zero extra agent calls)."""
+        from agents.base import BRANCH_KINDS
+        try:found,_=self._load()
+        except Exception:return {}
+        for item in found:
+            if item.get('app')!=app:continue
+            kids=item.get('children') or ()
+            if item.get('id')==tid:
+                branches=[c for c in kids if c.get('kind') in BRANCH_KINDS]
+                if branches:
+                    return {'branch_count':len(branches),'branches':[self.child_row(c) for c in branches[:20]]}
+                return {}
+            for c in kids:
+                if c.get('id')==tid:
+                    out={'parent':item.get('id',''),'parent_title':item.get('title','')}
+                    if c.get('kind'):out['kind']=c['kind']
+                    return out
+        return {}
     def conversation(self,app,tid,limit=60,before='',around='',lite=False):
         from agents import registry
         from agents.base import AgentError
         try:agent=registry.get(app)
         except AgentError as exc:raise HistoryError(str(exc),400) from None
         if not agent.home_list:
-            try:return self._public_read(app,tid,agent,agent.read(tid,limit=limit,before=before,around=around,lite=lite))
+            try:return self._public_read(app,tid,agent,agent.read(tid,limit=limit,before=before,around=around,lite=lite))|self._lineage_meta(app,tid)
             except chats.ChatError as exc:raise HistoryError(str(exc),getattr(exc,'status',400)) from None
         item,entry=self.transcript(app,tid);limit=max(5,min(100,limit));reset=False
         req_map=agent.message_request_ids(tid)
@@ -777,7 +796,7 @@ class History:
                        'turn_ended':pc_clock.to_true_seconds(seconds(tr.get('ended_at')))}
                 items.append(self.public_message(timed,item=item,entry=entry,lite=lite,app=app,tid=tid,
                                                  cache_on=m))
-            return chats.public(item)|{'messages':items, 'status':chats._status(entry.state,entry.mtime/1e9),
+            return chats.public(item)|self._lineage_meta(app,tid)|{'messages':items, 'status':chats._status(entry.state,entry.mtime/1e9),
                 'size':entry.size,'runtime':agent.runtime(entry.path),'modified':entry.mtime//1000000,
                 # 0.6.4: the turn's own times, Unix seconds; each message of that turn carries them too.
                 'turn_started':pc_clock.to_true_seconds(seconds(clock.get('started_at'))),

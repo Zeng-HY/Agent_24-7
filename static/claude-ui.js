@@ -71,7 +71,7 @@ function initializeclaudeUI(){
       else if(r.rid){const x=el('button','queue-x','×');x.setAttribute('aria-label','移除这条记录');x.onclick=()=>window.workspaceUI?.dismissRid(r.rid);row.append(x);}
       queue.append(row);}
   }
-  function paint(me,data){if(!active(me)||workspaceUI.composing)return;currentData=data;cache.set(me.id,data);window.codexUI?.setClaudeImages(me,data.images||[]);controls.hidden=false;
+  function paint(me,data){if(!active(me)||workspaceUI.composing)return;currentData=data;cache.set(me.id,data);window.updateConvBranchUI?.();updateSendButton();window.codexUI?.setClaudeImages(me,data.images||[]);controls.hidden=false;
     // Model, effort and mode come from the conversation's own record and the lists kept from the PC, so they show while
     // the PC shows another conversation; a pick switches the PC there itself (10-12; the chip used to say 电脑上打开 and
     // needed a second tap). Only with nothing recorded does the chip open the conversation on the PC.
@@ -184,7 +184,7 @@ function initializeclaudeUI(){
     const settled=!!data?.on_screen&&Array.isArray(data.tasks)&&!data.tasks.includes(node.dataset.title);
     node.classList.toggle('settled',settled);node.querySelector('.task-note').textContent=settled?'电脑上已经处理过了：开始了、在这里做了，或者关掉了。':'';
   }
-  window.claudeUI={onOpen,refresh,pressNext,pressTask,markTask,turnAnchor(){return currentData?.on_screen&&currentData?.running?currentData.turn_anchor:null;},onSheetClose(id){if(id===sheet.id)closeMenu();},onClose(){controls.hidden=true;note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';closeMenu();ask=null;if(askOpen())closeSheet(askSheet.id);},renderQueue(){renderQueue();},
+  window.claudeUI={onOpen,refresh,lastControl(me){return me&&cache.get(me.id)||null;},pressNext,pressTask,markTask,turnAnchor(){return currentData?.on_screen&&currentData?.running?currentData.turn_anchor:null;},onSheetClose(id){if(id===sheet.id)closeMenu();},onClose(){controls.hidden=true;note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';closeMenu();ask=null;if(askOpen())closeSheet(askSheet.id);},renderQueue(){renderQueue();},
     runtimeFor(value){const data=cur?.app==='claude'?cache.get(cur.id):null;return data?.runtime?.source==='desktop'&&Date.now()-data.observed_at<15000?data.runtime:value;}};
   setInterval(()=>refresh(),5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
   if(cur)onOpen(cur);

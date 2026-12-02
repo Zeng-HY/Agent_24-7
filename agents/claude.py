@@ -52,6 +52,49 @@ CLAUDE_STEPS = {
 
 
 _CHILD_MARK = "::subagent::"
+_BTW_READONLY_NOTE = "这是 Claude 侧边对话，目前支持查看记录，发消息或停止请到电脑端操作"
+
+
+def _claude_lineage(item: dict) -> tuple[str, str]:
+    """Return (parent_id, kind) for a Claude side chat / fork / task sideSession, else ('', '')."""
+    if item.get("lineage_detached"):
+        return "", ""
+    tid = item.get("id") or ""
+    sf = item.get("spawned_from")
+    fk = str(item.get("forked_from") or "").strip()
+    if isinstance(sf, dict):
+        parent = str(sf.get("sessionId") or fk or "").strip()
+        if not parent or parent == tid:
+            return "", ""
+        if sf.get("btw"):
+            return parent, "side_chat"
+        if sf.get("sideSession"):
+            kind = "fork" if (sf.get("userFork") or sf.get("handOff")) else "side_session"
+            return parent, kind
+    return "", ""
+
+
+def _resolve_root(tid: str, all_ids: set[str], parents: dict[str, str]) -> str | None:
+    seen = {tid}
+    cur = parents.get(tid)
+    last_valid = None
+    while cur and cur in all_ids and cur not in seen:
+        seen.add(cur)
+        last_valid = cur
+        cur = parents.get(cur)
+    if cur and cur in seen:
+        return None
+    return last_valid
+
+
+def _is_btw_session(conv_id: str) -> bool:
+    if not conv_id:
+        return False
+    for item in chats.claude_sessions(100000):
+        if item["id"] == conv_id:
+            sf = item.get("spawned_from")
+            return isinstance(sf, dict) and bool(sf.get("btw"))
+    return False
 
 
 @lru_cache(maxsize=4096)
@@ -178,7 +221,11 @@ class ClaudeAgent(Agent):
         return kids
 
     def capabilities_now(self, server, conv_id):
-        return readonly_child() if _CHILD_MARK in (conv_id or "") else None
+        if _CHILD_MARK in (conv_id or ""):
+            return readonly_child()
+        if conv_id and _is_btw_session(conv_id):
+            return readonly_child(_BTW_READONLY_NOTE)
+        return None
 
     def find(self, conv_id: str) -> dict:
         parent, marker, _ = conv_id.partition(_CHILD_MARK)
@@ -344,11 +391,49 @@ class ClaudeAgent(Agent):
         return context.get("activity_turn")
 
     def catalog_entries(self, limit: int) -> list[dict]:
-        items = [attach_children(dict(item), [child_row(kid) for kid in self._children(item)])
-                 for item in chats.claude_sessions(100000)]
+        all_sessions = chats.claude_sessions(100000)
+        all_ids = {item["id"] for item in all_sessions}
+        parents: dict[str, str] = {}
+        kinds: dict[str, str] = {}
+        for item in all_sessions:
+            parent, kind = _claude_lineage(item)
+            if parent:
+                parents[item["id"]] = parent
+                kinds[item["id"]] = kind
+        roots = []
+        grouped: dict[str, list[dict]] = {}
+        for item in all_sessions:
+            tid = item["id"]
+            root = _resolve_root(tid, all_ids, parents)
+            if root is None:
+                roots.append(item)
+            else:
+                st = chats.summary_for(self, item)["status"]
+                kid = dict(
+                    app=self.id,
+                    id=tid,
+                    title=chats.one_line(item.get("title") or "（无标题）", 120),
+                    cwd=item.get("cwd") or "",
+                    folder=item.get("folder") or "",
+                    updated=item.get("updated") or 0,
+                    kind=kinds.get(tid, "side_session"),
+                    parent=root,
+                    readable=True,
+                    status=st,
+                )
+                grouped.setdefault(root, []).append(kid)
+                for sub in self._children(item):
+                    grouped.setdefault(root, []).append(dict(sub, parent=root))
+        items = []
+        for item in roots:
+            kids = [child_row(k) for k in grouped.get(item["id"], [])] + [child_row(k) for k in self._children(item)]
+            items.append(attach_children(dict(item), kids))
         return sorted(items, key=lambda item: (-item["updated"], item["id"]))[:limit]
 
     def children(self, tid, offset=0, limit=50):
+        for row in self.catalog_entries(100000):
+            if row["id"] == tid:
+                return paginate_children(row.get("children", []), offset, limit)
         item = self.find(tid)
         kids = self._children(item) if item.get("kind") != "subagent" else []
         kids.sort(key=lambda kid: (-kid["updated"], kid["id"]))
@@ -968,10 +1053,10 @@ class ClaudeAgent(Agent):
                 "fresh": q.get("fresh") == "1",
                 "from": "iPhone" if "iPhone" in ua else "Android" if "Android" in ua else "other",
             })
-            handler._json({
+            handler._json(self.attach_capabilities_now(handler, tid, {
                 **handler.server.claude.state(tid, q.get("fresh") == "1"),
                 "images": handler.server.codex.message_images(tid),
-            })
+            }))
         except Exception as exc:
             handler._json({"error": str(exc)}, 400)
 
@@ -997,6 +1082,13 @@ class ClaudeAgent(Agent):
     def http_send(self, handler, body: dict) -> None:
         import time
         started = time.monotonic()
+        tid = str(body.get("id") or "")
+        if _CHILD_MARK in tid:
+            handler._json({"error": "这是子智能体记录，请回到主对话操作", "not_submitted": True}, 409)
+            return
+        if _is_btw_session(tid):
+            handler._json({"error": _BTW_READONLY_NOTE, "not_submitted": True}, 409)
+            return
         if body.get("intent") == "steer" and (body.get("expected_turn") or body.get("turn_id")):
             def run():
                 tid = str(body.get("id", ""))

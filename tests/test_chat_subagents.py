@@ -108,9 +108,11 @@ def test_codex_children(tmp_path, monkeypatch):
     tops = agent.catalog_entries(20)
     # The plain and extended spellings of the same rollout share one status read.
     assert codex._rollout_state.cache_info().misses - with_cache.misses == 1
-    assert [r["id"] for r in tops] == ["main", "side"]
+    assert [r["id"] for r in tops] == ["main"]
     assert tops[0]["updated"] == 4000
-    first = tops[0]["children"][0]
+    assert [(c["id"], c["kind"]) for c in tops[0]["children"]] == [
+        ("side", "side_chat"), ("b", "subagent"), ("a", "subagent")]
+    first = tops[0]["children"][1]
     assert (first["cwd"], first["folder"]) == (str(tmp_path), tmp_path.name)
     assert first["title"] == "first " + "x" * 113 + "…"
     assert first["status"] == "idle"
@@ -118,8 +120,8 @@ def test_codex_children(tmp_path, monkeypatch):
     assert now["capabilities"]["kill_command"] is False
     assert now["notes"]["kill_command"] == now["notes"]["stop"]
     hits = codex._rollout_state.cache_info().hits
-    result = page(agent.id, "main", 1)
-    assert result["total"] == 2
+    result = page(agent.id, "main", 2)
+    assert result["total"] == 3
     assert codex._rollout_state.cache_info().hits > hits
     kid = result["items"][0]
     assert kid["status"] == "idle"
