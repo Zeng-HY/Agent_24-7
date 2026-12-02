@@ -9,6 +9,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceEditsTest {
+    @Test fun sheetDictationTidiesAndUndoesOnlyItsOwnWords() {
+        var draft = "前缀旧字后缀"
+        val target = VoiceDraftTarget({ draft }, { draft = it })
+        val placed = target.insert("听写", 2, 4)
+        assertEquals("前缀听写后缀", draft)
+        draft += "手写"
+        val tidied = requireNotNull(target.replace(placed, "整理稿"))
+        assertEquals("前缀整理稿后缀手写", draft)
+        target.replace(tidied, tidied.raw)
+        assertEquals("前缀听写后缀手写", draft)
+        draft = "前缀用户修改"
+        assertNull(target.replace(placed, "过期的整理稿"))
+        assertEquals("前缀用户修改", draft)
+    }
+
     @Test fun oneWordAndTwoSeparatedWords() {
         assertEquals(listOf(VoiceCorrection("教员", "焦元")), voiceCorrections("明天跟教员开会", "明天跟焦元开会"))
         assertEquals(listOf(VoiceCorrection("义卖", "易迈"), VoiceCorrection("教员", "焦元")),

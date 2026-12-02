@@ -206,18 +206,27 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val maxField=(LocalConfiguration.current.screenHeightDp*0.28f).dp
     Column(Modifier.fillMaxWidth().clip(shape).background(p.card).border(1.dp,p.line,shape).padding(start=6.dp,end=6.dp,top=6.dp,bottom=4.dp)) {
         Attachments(j,vm)
-        Box(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)) {
-            if(text.isEmpty()) Text("想做什么？",style=MaterialTheme.typography.bodyLarge,color=p.muted)
-            BasicTextField(
-                text,
-                { vm.workspace.edit("first_message",it) },
-                Modifier.fillMaxWidth().heightIn(min=48.dp,max=maxField).testTag("new-message").semantics { contentDescription="首条消息" },
-                enabled=ready,
-                textStyle=MaterialTheme.typography.bodyLarge.copy(color=p.text),
-                cursorBrush=SolidColor(p.accent),
-            )
-        }
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+        val key = vm.workspace.state.value.key ?: ChatKey("", "", "@new", app)
+        DraftVoiceField(vm, VoiceDestination(key.copy(app = app), "新建对话", j.string("folder")), ready && !busy,
+            read = { JSONObject(vm.workspace.state.value.saved).string("first_message") },
+            write = { value ->
+                val current = vm.workspace.state.value
+                if (current.key == key && current.pane == "new") vm.workspace.edit("first_message", value)
+            },
+            field = {
+                Box(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)) {
+                    if(text.isEmpty()) Text("想做什么？",style=MaterialTheme.typography.bodyLarge,color=p.muted)
+                    BasicTextField(
+                        text,
+                        { vm.workspace.edit("first_message",it) },
+                        Modifier.fillMaxWidth().heightIn(min=48.dp,max=maxField).testTag("new-message").semantics { contentDescription="首条消息" },
+                        enabled=ready,
+                        textStyle=MaterialTheme.typography.bodyLarge.copy(color=p.text),
+                        cursorBrush=SolidColor(p.accent),
+                    )
+                }
+            }) { recording ->
+            if (recording) return@DraftVoiceField
             if(caps.attachments || caps.slashCommands) {
                 TeleplyIconButton(TeleplyIcons.Plus,"添加附件或引用",{
                     menus?.show(MenuRequest(plus.bounds,MenuPlacement.BelowStart,"添加附件或引用",width=240.dp) { AttachMenu(app,ready,pickers,vm,catalog) })

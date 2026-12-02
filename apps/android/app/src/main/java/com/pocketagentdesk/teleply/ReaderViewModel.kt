@@ -857,6 +857,12 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val device=state.value.device ?: throw IllegalStateException("先选择一台电脑");val service=api ?: throw IllegalStateException("服务未连接")
         return service.voice(device.id,route,query,bytes,type)
     }
+    fun cancelVoice(key: ChatKey, sid: String) {
+        if (key.scope != state.value.scope) return
+        val service = api ?: return
+        viewModelScope.launch { runCatching { service.voice(key.device, "voice/stream/cancel", mapOf("sid" to sid)) } }
+    }
+
     private val voiceOn=mutableMapOf<String,Boolean>()
     /** Whether this computer has its voice service on (web window.MACHINE.voice); asked once per computer. */
     suspend fun voiceAvailable():Boolean {

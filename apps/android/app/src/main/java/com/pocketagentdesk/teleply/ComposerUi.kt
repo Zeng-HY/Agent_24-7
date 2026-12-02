@@ -326,11 +326,7 @@ internal fun statusLineText(chatError: String?, wsError: String?, paneOpen: Bool
 private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObject, local: String, vm: ReaderViewModel, away: String?, pill: VoicePill? = null, canOpen: Boolean = true, capsNote: String? = null) {
     val p = LocalTeleply.current
     if (pill != null) {
-        // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(pill.text, style = MaterialTheme.typography.note, color = if (pill.error) p.error else p.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
-            if (pill.action != null && pill.run != null) PillButton(pill.action, pill.run, style = PillStyle.Text, minHeight = 32.dp)
-        }
+        VoicePillRow(pill)
         return
     }
     val receipt = chat.submissions.firstOrNull { it.label != RemovedLabel }?.label?.takeIf { it != "未接收" }
@@ -431,7 +427,6 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     var confirm by remember { mutableStateOf<JSONObject?>(null) }
     val pickers = rememberAttachPickers(vm) { note = it }
     val voice = rememberPcVoice(vm)
-    voice.pill?.let { pill -> LaunchedEffect(pill.serial) { if (pill.hideAfter > 0) { kotlinx.coroutines.delay(pill.hideAfter); if (voice.pill?.serial == pill.serial) voice.pill = null } } }
     val hasExtras = saved.rows("uploads") { it }.isNotEmpty() || saved.rows("references") { it }.isNotEmpty()
     val newPage = isNewPage(s.chat)
     // TextFieldValue keeps IME composition and selection across state emissions.

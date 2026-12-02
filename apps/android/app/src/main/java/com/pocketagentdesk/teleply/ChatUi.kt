@@ -1367,10 +1367,17 @@ private fun ChatSheetsHost(s: ReaderState, vm: ReaderViewModel, chat: ComposerSt
         var prompt by rememberSaveable { mutableStateOf("") }
         TeleplySheet("分叉提问", { if (!s.busy) sheets.fork = false }) {
             Text("带着当前进度另开一条对话，不打断主对话。")
-            TeleplyTextField(prompt, { if (!s.busy) prompt = it }, "问题（可选）")
+            val destination = VoiceDestination(ChatKey(s.scope, s.device?.id.orEmpty(), requestId, s.app),
+                s.chat?.title.orEmpty(), s.chat?.folder.orEmpty())
+            DraftVoiceField(vm, destination, !s.busy, { prompt }, { prompt = it },
+                field = { TeleplyTextField(prompt, { prompt = it }, "问题（可选）", enabled = !s.busy) }) { recording ->
+                if (!recording) {
+                    Spacer(Modifier.weight(1f))
+                    PillButton(if (prompt.isBlank()) "直接分叉" else "分叉并发送", { vm.fork(requestId, prompt.trim()) },
+                        enabled = !s.busy && s.catalog.capsAt(s.app, raw).fork, style = PillStyle.Primary)
+                }
+            }
             s.error?.let { Text(it) }
-            PillButton(if (prompt.isBlank()) "直接分叉" else "分叉并发送", { vm.fork(requestId, prompt.trim()) },
-                enabled = !s.busy && s.catalog.capsAt(s.app, raw).fork, style = PillStyle.Primary)
         }
     }
     if (sheets.search) SearchSheet(s, vm) { sheets.search = false }
