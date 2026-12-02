@@ -29,30 +29,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 @Composable
-fun DelegationSettings(vm:ReaderViewModel,s:ReaderState) {
+fun DisplaySettingsContent(vm: ReaderViewModel, s: ReaderState) {
+    val p = LocalTeleply.current
     LaunchedEffect(s.device?.id) { vm.loadDelegationSettings() }
-    SectionLabel("跨助手归类")
     CardSection {
-        SwitchRow("将跨助手指挥的对话折叠到主对话下",s.groupDelegated,!s.busy,onChange=vm::setGroupDelegated)
-        SwitchRow("自动从记录识别第三方调度器",s.delegationInfer == true,
-            s.device!=null && !s.delegationInferBusy && s.delegationInfer!=null,
-            "开启后会尝试从近期工具输出里识别外部脚本拉起的对话；如有误归类可随时移出到顶层",vm::setDelegationInfer)
+        SwitchRow("将跨助手子对话折叠到主对话下", s.groupDelegated, !s.busy, onChange = vm::setGroupDelegated)
+        CardDivider()
+        SwitchRow(
+            "自动识别外部工具发起的子对话",
+            s.delegationInfer == true,
+            s.device != null && !s.delegationInferBusy && s.delegationInfer != null,
+            onChange = vm::setDelegationInfer,
+        )
     }
+    Text("把同一次任务里其他助手或外部脚本发起的对话归到主对话下，可随时移回顶层。", style = MaterialTheme.typography.note, color = p.muted)
 }
 
 /** A settings row with a switch; the whole row toggles it. */
@@ -73,53 +75,21 @@ fun SwitchRow(title: String, checked: Boolean, enabled: Boolean = true, detail: 
     }
 }
 
-/**
- * 手机通知 → ntfy (web notify-ui.js, as an Android phone shows it), as short as on the iPhone (user 10-28: "安卓端也相应
- * 搞简洁一点"): one switch, whether the phone is listening under it, then the topic and the computer's own address to
- * copy into the ntfy app. A line under it only when something went wrong. Bark is for iPhones and is not shown here.
- */
-@Composable
-fun NtfySettings(vm: ReaderViewModel, s: ReaderState) {
-    val p = LocalTeleply.current
-    val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
-    var state by remember(s.device?.id) { mutableStateOf<JSONObject?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    suspend fun load() { state = runCatching { vm.deviceCall("notify") }.getOrElse { e -> failure = e.message; state } }
-    LaunchedEffect(s.device?.id) { if (s.device != null) load() }
-    if (s.device == null) return
-    val ntfy = state?.optJSONObject("ntfy")
-    val on = ntfy?.optBoolean("on") == true
-    val topic = ntfy?.string("topic")?.ifBlank { null } ?: "agent-remote"
-    val server = ntfy?.string("server").orEmpty()
-    CardSection {
-        SwitchRow("ntfy 通知", on, enabled = state != null && !busy, detail = if (!on) null else if ((ntfy?.optInt("listening") ?: 0) > 0) "手机连着" else "手机没连着") { want ->
-            if (busy) return@SwitchRow
-            busy = true
-            failure = null
-            scope.launch {
-                try { vm.deviceCall("notify/ntfy", body = JSONObject().put("on", want)) } catch (e: Exception) { failure = e.message ?: "电脑没有回应" }
-                load(); busy = false
-            }
-        }
-        CardDivider()
-        CardRow("主题", { clipboard.setText(AnnotatedString(topic)) }, value = topic)
-        CardDivider()
-        CardRow("服务器", if (server.isNotBlank()) ({ clipboard.setText(AnnotatedString(server)) }) else null, value = server.ifBlank { "电脑没有给出地址" })
-    }
-    failure?.let { Text(it, style = MaterialTheme.typography.note, color = p.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-}
-
 private const val UiPrefs = "teleply_ui"
 private const val TidyKey = "voice_tidy"
+private const val DevUnlockedKey = "developer_unlocked"
 
 /** 录音后自动整理 (web voice-ui.js): on unless turned off here. */
 fun voiceTidy(context: Context) = context.getSharedPreferences(UiPrefs, Context.MODE_PRIVATE).getBoolean(TidyKey, true)
 
+fun developerUnlocked(context: Context) = context.getSharedPreferences(UiPrefs, Context.MODE_PRIVATE).getBoolean(DevUnlockedKey, false)
+
+fun setDeveloperUnlocked(context: Context, unlocked: Boolean) {
+    context.getSharedPreferences(UiPrefs, Context.MODE_PRIVATE).edit().putBoolean(DevUnlockedKey, unlocked).apply()
+}
+
 /**
- * 语音输入 (web): 录音后自动整理 and 语音词典, both of the computer's voice service. When this computer has its voice
- * turned off, the microphone uses the phone's own recogniser instead, and this says so.
+ * 语音输入 subpage: 录音后自动整理 and 语音词典, both of the computer's voice service.
  */
 @Composable
 fun VoiceSettings(vm: ReaderViewModel, s: ReaderState) {
@@ -130,7 +100,7 @@ fun VoiceSettings(vm: ReaderViewModel, s: ReaderState) {
     var available by remember(s.device?.id) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(s.device?.id) { available = if (s.device == null) null else runCatching { vm.voiceAvailable() }.getOrDefault(true) }
     CardSection {
-        SwitchRow("录音后自动整理", tidy, enabled = available != false, detail = "电脑识别出文字后，再把口语整理成书面语；可以撤销。") {
+        SwitchRow("录音后自动整理", tidy, enabled = available != false, detail = "口语自动整理为书面语，可撤销") {
             tidy = it
             context.getSharedPreferences(UiPrefs, Context.MODE_PRIVATE).edit().putBoolean(TidyKey, it).apply()
         }
@@ -138,9 +108,9 @@ fun VoiceSettings(vm: ReaderViewModel, s: ReaderState) {
         CardRow("语音词典", { terms = true }, chevron = true, enabled = s.device != null && available != false)
     }
     val line = when {
-        s.device == null -> "选好电脑后可以用。录音交给电脑上的语音服务识别，不保存在手机上。"
-        available == false -> "这台电脑没开语音：麦克风会改用手机自带的识别，结果同样只放进输入框。"
-        else -> "录音交给电脑上的语音服务识别，不保存在手机上；识别出的文字只放进输入框，不会自动发送。"
+        s.device == null -> "选好电脑后可用。录音交由电脑识别，不保存在手机上。"
+        available == false -> "当前电脑未开启语音服务，将使用手机系统识别。"
+        else -> "录音交由电脑识别，不保存在手机上，结果仅填入输入框。"
     }
     Text(line, style = MaterialTheme.typography.note, color = p.muted)
     if (terms) VoiceTermsSheet(s.device?.connectable == true, { route, body -> vm.deviceCall(route, body = body) }) { terms = false }

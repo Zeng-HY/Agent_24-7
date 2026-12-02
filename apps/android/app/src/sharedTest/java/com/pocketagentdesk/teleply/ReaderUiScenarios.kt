@@ -505,20 +505,23 @@ abstract class ReaderUiScenarios {
         listRow("检查日志").performClick()
         compose.waitUntil(10000) { vm.state.value.chat?.id=="deepseek-demo" && !vm.state.value.busy }
     }
-    /** 安卓 1.0.10: 遥应通知's group leads 手机通知 (design-2 §3.5); the demo shows it and contacts no relay. */
+    /** 设置 → 通知: native push switch, background keep-alive, system settings, and Codex automations; no ntfy or test push. */
     @Test fun pushNotificationsGroupShowsInTheDemo() {
         launch();fixtureList();compose.runOnIdle { vm.settings() }
-        val switch = hasText("遥应通知") and isToggleable()
+        compose.onNodeWithText("通知").performScrollTo().performClick()
+        val switch = hasText("推送通知") and isToggleable()
         compose.waitUntil(10000) { compose.onAllNodes(switch).fetchSemanticsNodes().isNotEmpty() && !vm.state.value.busy }
         compose.onNode(switch).performScrollTo().assertIsOff().performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithText("本地示例 · 不连接中转").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(switch).assertIsOn()
-        compose.onNodeWithText("本地示例不连接中转，试推不可用；真机上打开后会先登记这台手机。").assertExists()
-        // The demo has no relay to ask, so 试推一条 is not offered (the switch, the channels and the real one are on a phone).
+        compose.onNodeWithText("本地示例不连接真实服务。").assertExists()
+        // Legacy test/self-hosted options are gone: no 试推一条, no ntfy, no 后台会话检查.
         compose.onNodeWithText("试推一条").assertDoesNotExist()
-        // ntfy keeps its own line, folded open at first, and 后台运行设置 is here.
-        compose.onNodeWithText("用 ntfy 收（经 Tailscale）").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("ntfy 通知").assertDoesNotExist()
+        compose.onNodeWithText("用 ntfy 收（经 Tailscale）").assertDoesNotExist()
+        compose.onNodeWithText("后台会话检查").assertDoesNotExist()
         compose.onNodeWithText("后台运行设置").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("系统通知设置").performScrollTo().assertHasClickAction()
         // Codex 定时任务 comes from the computer: three choices, the picked one is marked.
         compose.onNodeWithText("Codex 定时任务").performScrollTo().assertExists()
         compose.onNodeWithText("跟 Codex 一样").performScrollTo().assertIsSelected()
@@ -534,6 +537,7 @@ abstract class ReaderUiScenarios {
         val reads=java.util.concurrent.atomic.AtomicInteger()
         val api=demoNotifyAnswer(org.json.JSONObject().put("mode","failed"),reads)
         launch(api={ api });fixtureList();compose.runOnIdle { vm.settings() }
+        compose.onNodeWithText("通知").performScrollTo().performClick()
         compose.waitUntil(10000) { reads.get()>0 && !vm.state.value.busy }
         compose.onNodeWithText("Codex 定时任务").performScrollTo().assertExists()
         compose.onNodeWithText("只推失败的").performScrollTo().assertIsSelected()
@@ -543,26 +547,30 @@ abstract class ReaderUiScenarios {
         val reads=java.util.concurrent.atomic.AtomicInteger()
         val api=demoNotifyAnswer(null,reads)
         launch(api={ api });fixtureList();compose.runOnIdle { vm.settings() }
+        compose.onNodeWithText("通知").performScrollTo().performClick()
         compose.waitUntil(10000) { reads.get()>0 && !vm.state.value.busy }
         compose.waitForIdle()
         compose.onNodeWithText("Codex 定时任务").assertDoesNotExist()
     }
-    /** Notifications and voice on 设置; 诊断测速 under its 开发者选项 (0.9). */
+    /** Subpages under 设置 (语音输入, 关于遥应) and 诊断测速 under 开发者选项; ntfy and server are gone from Settings. */
     @Test fun ntfyAndVoiceInSettingsAndDiagnosticsUnderDeveloper() {
         launch();fixtureList();compose.runOnIdle { vm.settings() }
-        // One switch (10-28): on, with whether the phone listens under it; no test button, no words.
-        compose.waitUntil(10000) { compose.onAllNodesWithText("ntfy 通知").fetchSemanticsNodes().isNotEmpty() && !vm.state.value.busy }
-        compose.waitUntil(10000) { runCatching { compose.onNodeWithText("ntfy 通知").assertIsEnabled() }.isSuccess }
-        compose.onNodeWithText("ntfy 通知").performScrollTo().assertIsOff().performClick()
-        compose.waitUntil(10000) { compose.onAllNodesWithText("手机连着").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("ntfy 通知").assertIsOn()
+        compose.onNodeWithText("ntfy 通知").assertDoesNotExist()
+        compose.onNodeWithText("服务器").assertDoesNotExist()
         compose.onNodeWithText("试推一条").assertDoesNotExist()
-        compose.onNodeWithText("主题").assertExists()
-        compose.onNodeWithText("录音后自动整理").performScrollTo().assertIsOn()
         compose.onNodeWithText("显示操作耗时").assertDoesNotExist()
-        // The demo has no account to delete; 隐私政策 is there all the same (not tapped here: it opens the browser).
         compose.onNodeWithText("删除账号").assertDoesNotExist()
+        // 语音输入 subpage
+        compose.onNodeWithText("语音输入").performScrollTo().performClick()
+        compose.onNodeWithText("录音后自动整理").performScrollTo().assertIsOn()
+        compose.onNodeWithText("语音词典").performScrollTo().assertHasClickAction()
+        compose.onNodeWithContentDescription("返回").performClick()
+        // 关于遥应 subpage
+        compose.onNodeWithText("关于遥应").performScrollTo().performClick()
         compose.onNodeWithText("隐私政策").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("开源组件").performScrollTo().assertHasClickAction()
+        compose.onNodeWithContentDescription("返回").performClick()
+        // 开发者选项
         compose.onNodeWithText("开发者选项").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Developer }
         compose.onNodeWithText("显示操作耗时").performScrollTo().performClick()
@@ -593,13 +601,15 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithText("退出登录").performClick()
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Login && vm.state.value.account==null && !vm.state.value.busy }
     }
-    /** 删除账号 (设置 → 账号): one sheet asks for the password; turned down it says why and stays; done, 登录 says 账号已删除. */
+    /** 删除账号 (设置 → 账号): inside 账号管理 subpage, away from 退出登录; one sheet asks for the password. */
     @Test fun deletingTheAccountAsksForThePasswordOnOneSheet() {
         launch();compose.waitUntil(10000) { vm.state.value.screen==Screen.Login && !vm.state.value.busy }
         // Signed in to a service (the demo's, not the demo itself, which has no account to delete).
         compose.runOnIdle { vm.login("测试账号","测试密码") }
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Devices && !vm.state.value.busy }
         compose.runOnIdle { vm.settings() }
+        compose.onNodeWithText("删除账号").assertDoesNotExist()
+        compose.onNodeWithText("账号").performScrollTo().performClick()
         compose.onNodeWithText("删除账号").performScrollTo().performClick()
         compose.onNodeWithText("删除账号？").assertIsDisplayed()
         compose.onNodeWithText("账号、关联的邮箱、绑定的电脑和通知设置都会删除，不能恢复。电脑上的文件和对话不受影响。").assertIsDisplayed()
@@ -786,7 +796,7 @@ abstract class ReaderUiScenarios {
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Login && !vm.state.value.busy }
         compose.onNodeWithContentDescription("设置").performClick()
         compose.onNodeWithText("开发者选项").performScrollTo().performClick()
-        compose.onNodeWithText("打开本地示例").performScrollTo().performClick()
+        compose.onNodeWithText("本地示例").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.state.value.fixture && vm.state.value.screen==Screen.Login }
     }
     protected fun fixtureList(computer:String="测试电脑 A") {
@@ -895,13 +905,15 @@ abstract class ReaderUiScenarios {
         // not there but under its 开发者选项, and 返回 comes back the same way.
         compose.onNodeWithText("服务地址").assertDoesNotExist()
         compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("外观").performScrollTo().performClick()
         compose.onNodeWithText("跟随系统").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("深色").performScrollTo().assertHasClickAction()
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithText("服务地址").assertDoesNotExist()
-        compose.onNodeWithText("打开本地示例").assertDoesNotExist()
+        compose.onNodeWithText("本地示例").assertDoesNotExist()
         compose.onNodeWithText("开发者选项").performScrollTo().performClick()
         compose.onNodeWithText("服务地址").performScrollTo().assertHasClickAction()
-        compose.onNodeWithText("打开本地示例").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("本地示例").performScrollTo().assertHasClickAction()
         compose.onNodeWithContentDescription("返回").performClick()
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Settings }
         compose.onNodeWithContentDescription("返回").performClick()

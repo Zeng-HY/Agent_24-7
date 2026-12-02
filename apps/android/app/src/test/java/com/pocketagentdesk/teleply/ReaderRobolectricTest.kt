@@ -130,6 +130,7 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
     @Test fun privacyPolicyOpensInTheBrowser() {
         launch();compose.waitUntil(10000) { vm.state.value.screen==Screen.Login && !vm.state.value.busy }
         compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("关于遥应").performScrollTo().performClick()
         compose.onNodeWithText("隐私政策").performScrollTo().performClick()
         val opened=org.robolectric.Shadows.shadowOf(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
         org.junit.Assert.assertEquals(android.content.Intent.ACTION_VIEW,opened.action)

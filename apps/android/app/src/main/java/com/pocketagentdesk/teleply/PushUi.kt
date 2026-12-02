@@ -31,8 +31,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * 设置 → 手机通知 → 遥应通知 (design-2 §3.5): the switch, the line that says what the connection is doing, 试推一条,
- * 后台运行设置, and 定时任务's three choices. The demo shows the same group with fixed data and contacts nothing.
+ * 设置 → 通知: native Teleply push switch, background keep-alive guide, system notification settings,
+ * and Codex 定时任务 choices.
  */
 @Composable
 fun PushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeApplication?) {
@@ -42,15 +42,17 @@ fun PushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeApplication?)
 @Composable
 private fun FixturePushSettings(s: ReaderState, vm: ReaderViewModel) {
     val p = LocalTeleply.current
+    val context = LocalContext.current
     var on by remember { mutableStateOf(false) }
     var background by remember { mutableStateOf(false) }
-    SectionLabel("遥应通知")
     CardSection {
-        SwitchRow("遥应通知", on, detail = if (on) "本地示例 · 不连接中转" else null) { on = it }
+        SwitchRow("推送通知", on, detail = if (on) "本地示例 · 不连接中转" else null) { on = it }
         CardDivider()
-        CardRow("后台运行设置", { background = true }, detail = "按手机牌子告诉你怎样让它一直在后台", chevron = true)
+        CardRow("后台运行设置", { background = true }, chevron = true)
+        CardDivider()
+        CardRow("系统通知设置", { openNotificationSettings(context) }, chevron = true)
     }
-    if (on) Text("本地示例不连接中转，试推不可用；真机上打开后会先登记这台手机。", style = MaterialTheme.typography.note, color = p.muted)
+    if (on) Text("本地示例不连接真实服务。", style = MaterialTheme.typography.note, color = p.muted)
     CodexAutomationSettings(s, vm)
     if (background) PushBackgroundSheet { background = false }
 }
@@ -58,23 +60,21 @@ private fun FixturePushSettings(s: ReaderState, vm: ReaderViewModel) {
 @Composable
 private fun RealPushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeApplication) {
     val p = LocalTeleply.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val enabled by graph.push.channel.enabled.collectAsStateWithLifecycle()
     val status by PushRuntime.status.collectAsStateWithLifecycle()
     var busy by remember { mutableStateOf(false) }
-    var testing by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
-    var testNote by remember { mutableStateOf<String?>(null) }
     var background by remember { mutableStateOf(false) }
-    val line = when {
-        !enabled -> "未开启"
+    val detail = when {
+        !enabled -> null
         status.enabled -> pushStatusText(status)
-        else -> "正在连接中转…"
+        else -> "正在连接…"
     }
     val enablePush = rememberEnablePush(s.origin, graph, { busy = it }, { failure = it })
-    SectionLabel("遥应通知")
     CardSection {
-        SwitchRow("遥应通知", enabled, enabled = !busy, detail = line) { want ->
+        SwitchRow("推送通知", enabled, enabled = !busy, detail = detail) { want ->
             if (busy) return@SwitchRow
             if (!want) {
                 busy = true
@@ -83,28 +83,21 @@ private fun RealPushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeA
             }
             enablePush()
         }
-        if (enabled) {
-            CardDivider()
-            CardRow("试推一条", {
-                if (!testing) {
-                    testing = true
-                    testNote = null
-                    failure = null
-                    scope.launch {
-                        try { graph.push.test(); testNote = pushTestText() } catch (e: Exception) { failure = pushFailureText(e) } finally { testing = false }
-                    }
-                }
-            }, detail = if (testing) "正在请中转发…" else "经这条连接推一条，看看通知和锁屏", enabled = !testing)
-        }
         CardDivider()
-        CardRow("后台运行设置", { background = true }, detail = "按手机牌子告诉你怎样让它一直在后台", chevron = true)
+        CardRow("后台运行设置", { background = true }, chevron = true)
+        CardDivider()
+        CardRow("系统通知设置", { openNotificationSettings(context) }, chevron = true)
     }
-    if (enabled) Text("可以把电脑上的 ntfy 关掉，免得收两遍。", style = MaterialTheme.typography.note, color = p.muted)
-    Text("「后台连接」那条通知可以长按关掉，服务照常运行。", style = MaterialTheme.typography.note, color = p.muted)
-    testNote?.let { Text(it, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    Text("「后台连接」通知可长按关闭，不影响接收提醒。", style = MaterialTheme.typography.note, color = p.muted)
     failure?.let { Text(it, style = MaterialTheme.typography.note, color = p.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     CodexAutomationSettings(s, vm)
     if (background) PushBackgroundSheet { background = false }
+}
+
+private fun openNotificationSettings(context: Context) {
+    runCatching {
+        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+    }.onFailure { openAppDetails(context) }
 }
 
 @Composable
