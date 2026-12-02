@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import chats
 
-from .base import Agent, NotFound, Unsupported, make_manifest
+from .base import Agent, NotFound, Unsupported, make_manifest, paginate_children
 
 DEEPSEEK_STEPS = {
     "pwsh": "run",
@@ -61,6 +61,7 @@ class DeepSeekAgent(Agent):
                 "new": True,
                 "new_projectless": False,
                 "new_permission": True,
+                "fork": True,
                 "archive": True,
                 "restore": True,
                 "delete": False,
@@ -144,16 +145,7 @@ class DeepSeekAgent(Agent):
             kids = next((v.get("children", []) for v in rows if v.get("id") == tid), None)
         if kids is None:
             raise chats.ChatError("找不到这个对话，请刷新列表", 404)
-        offset = max(0, int(offset)); limit = max(1, min(100, int(limit)))
-        return {"items": [self._child(c) for c in kids[offset:offset + limit]],
-                "total": len(kids), "offset": offset}
-
-    @staticmethod
-    def _child(c: dict) -> dict:
-        out = {k: c.get(k) for k in ("app", "id", "title", "folder", "cwd", "updated", "status", "kind", "parent")}
-        if c.get("parent_title"):
-            out["parent_title"] = c["parent_title"]
-        return out
+        return paginate_children(kids, offset, limit)
 
     def ungrouped_bucket(self, stray: list[dict]) -> dict:
         running = sum(1 for c in stray if c.get("status") == "running")
@@ -240,10 +232,37 @@ class DeepSeekAgent(Agent):
     def notify_step(self, name: str, argument: str = "") -> str | None:
         return DEEPSEEK_STEPS.get((name or "").strip().rsplit(".", 1)[-1])
 
+    def capabilities_now(self, server, conv_id: str) -> dict | None:
+        if not conv_id:
+            return None
+        import deepseek_control
+        try:
+            row = deepseek_control.listing()["index"].get(conv_id)
+        except Exception:
+            return None
+        if row and row.get("kind") == "subagent":
+            return {"capabilities": {"fork": False}, "notes": {"fork": "子智能体对话不支持分叉"}}
+        return None
+
     def notify_conversations(self, limit: int) -> tuple[list[dict], list[dict]]:
         import deepseek_control
+        from .base import BRANCH_KINDS
         catalog = deepseek_control.catalog()
-        return catalog[:limit], catalog
+        flat: list[dict] = []
+        seen: set[str] = set()
+        has_branch = False
+        for item in catalog:
+            if item["id"] not in seen:
+                seen.add(item["id"])
+                flat.append(item)
+            for child in item.get("children") or ():
+                if child.get("kind") in BRANCH_KINDS and child["id"] not in seen:
+                    seen.add(child["id"])
+                    flat.append(child)
+                    has_branch = True
+        if has_branch:
+            flat.sort(key=lambda v: -(v.get("updated") or 0))
+        return flat[:limit], flat
 
     def notify_poll(self, notifier, found, item: dict) -> bool:
         import time
@@ -447,7 +466,20 @@ class DeepSeekAgent(Agent):
 
     def http_state(self, handler) -> None:
         q = handler._query()
-        self._run_deepseek(handler, lambda bridge: bridge.state(q.get("id", "")))
+        tid = q.get("id", "")
+        self._run_deepseek(
+            handler,
+            lambda bridge: self.attach_capabilities_now(handler, tid, bridge.state(tid)),
+        )
+
+    def http_fork(self, handler, body: dict) -> None:
+        def run(bridge):
+            result = bridge.fork(body)
+            history = getattr(getattr(handler, "server", None), "history", None)
+            if history is not None:
+                history.invalidate()
+            return result
+        self._run_deepseek(handler, run)
 
     def http_receipt(self, handler) -> None:
         q = handler._query()

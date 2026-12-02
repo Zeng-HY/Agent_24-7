@@ -398,6 +398,84 @@ def verify_tools_schema(tools: Any) -> tuple[bool, str]:
     return True, ""
 
 
+def has_fork_tool(tools: Any) -> bool:
+    """Optional check: whether tools/list advertises codex_app.fork_thread (never blocks normal sends)."""
+    if not isinstance(tools, list):
+        return False
+    for item in tools:
+        if not isinstance(item, dict):
+            continue
+        if item.get("namespace") not in (None, "", "codex_app"):
+            continue
+        if item.get("name") == "fork_thread":
+            return True
+    return False
+
+
+_FORK_LINKS_LOCK = threading.Lock()
+_FORK_LINKS_CACHE: dict[str, tuple[int, int, dict[str, str]]] = {}
+FORK_LINKS_FILE = "codex-forks.json"
+FORK_REQUESTS_FILE = "codex-fork-requests.json"
+
+
+def _fork_links_path(data_dir: Path | None = None) -> Path:
+    base = Path(data_dir) if data_dir is not None else default_data_dir()
+    return base / FORK_LINKS_FILE
+
+
+def load_fork_links(*, data_dir: Path | None = None) -> dict[str, str]:
+    """Read persisted {child_id: parent_id} map for Teleply-created Codex forks, cached by file stamp."""
+    path = _fork_links_path(data_dir)
+    key = str(path)
+    try:
+        st = path.stat()
+    except OSError:
+        with _FORK_LINKS_LOCK:
+            _FORK_LINKS_CACHE.pop(key, None)
+        return {}
+    with _FORK_LINKS_LOCK:
+        hit = _FORK_LINKS_CACHE.get(key)
+        if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+            return dict(hit[2])
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, str] = {}
+    if isinstance(raw, dict):
+        for cid, val in raw.items():
+            parent = val.get("parent") if isinstance(val, dict) else val
+            if isinstance(cid, str) and cid and isinstance(parent, str) and parent and cid != parent:
+                out[cid] = parent
+    with _FORK_LINKS_LOCK:
+        _FORK_LINKS_CACHE[key] = (st.st_size, st.st_mtime_ns, dict(out))
+    return out
+
+
+def record_fork_link(child_id: str, parent_id: str, *, data_dir: Path | None = None) -> None:
+    if not child_id or not parent_id or child_id == parent_id:
+        return
+    path = _fork_links_path(data_dir)
+    with _FORK_LINKS_LOCK:
+        existing: dict[str, dict] = {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                existing = {k: v for k, v in raw.items() if isinstance(k, str)}
+        except (OSError, ValueError):
+            existing = {}
+        existing[child_id] = {"parent": parent_id, "created_at": int(time.time() * 1000)}
+        if len(existing) > 1000:
+            oldest = sorted(existing, key=lambda k: (existing[k].get("created_at", 0) if isinstance(existing[k], dict) else 0))[:200]
+            for k in oldest:
+                existing.pop(k, None)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(existing, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        _FORK_LINKS_CACHE.pop(str(path), None)
+
+
 class AppToolsClient:
     """JSON-RPC 2.0 client over Codex's codex-app-tools-<uuid> pipe."""
 
@@ -420,6 +498,7 @@ class AppToolsClient:
         self._verified_pipe: str | None = None
         self._disabled_pipe: str | None = None
         self._disabled_detail: str = ""
+        self._supports_fork: dict[str, bool] = {}
 
     def _log(self, text: str) -> None:
         if callable(self.log):
@@ -473,6 +552,14 @@ class AppToolsClient:
         self._verified_pipe = pipe_name
         self._disabled_pipe = None
         self._disabled_detail = ""
+        self._supports_fork[pipe_name] = has_fork_tool(tools)
+
+    def supports_fork(self, pipe_name: str | None = None) -> bool | None:
+        """Cached result of whether fork_thread was present in tools/list for this pipe; None if not yet verified."""
+        target = pipe_name or self._verified_pipe
+        if not target:
+            return None
+        return self._supports_fork.get(target)
 
     def _call_tool_raw(
         self,
@@ -591,6 +678,32 @@ class AppToolsClient:
             turn_id=turn_id,
             timeout=timeout,
         )
+
+    def fork_thread(
+        self,
+        thread_id: str,
+        *,
+        environment: str = "same-directory",
+        turn_id: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict:
+        args: dict[str, Any] = {"threadId": thread_id, "environment": {"type": environment}}
+        result = self.call_tool(
+            "fork_thread",
+            args,
+            thread_id=thread_id,
+            turn_id=turn_id or f"teleply-fork-{uuid.uuid4()}",
+            timeout=timeout,
+        )
+        for item in result.get("contentItems") or []:
+            if isinstance(item, dict) and item.get("type") == "inputText" and isinstance(item.get("text"), str):
+                try:
+                    parsed = json.loads(item["text"])
+                    if isinstance(parsed, dict):
+                        return parsed
+                except ValueError:
+                    continue
+        return result if isinstance(result, dict) else {}
 
 
 # ---------------------------------------------------------------- transcript helpers
@@ -1998,6 +2111,120 @@ class AppToolsBridge:
                     break
                 time.sleep(step)
         raise codex_control.CodexNotTaken(str(last_exc or WINDOW_NOT_READY_REASON))
+
+    def _fork_requests_path(self) -> Path:
+        return self.legacy.data_root / FORK_REQUESTS_FILE
+
+    def _load_fork_requests(self) -> dict[str, dict]:
+        try:
+            raw = json.loads(self._fork_requests_path().read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_fork_requests(self, data: dict[str, dict]) -> None:
+        if len(data) > 400:
+            oldest = sorted(data, key=lambda k: int((data[k] or {}).get("at") or 0))[:100]
+            for k in oldest:
+                data.pop(k, None)
+        path = self._fork_requests_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+
+    def fork(self, body: dict) -> dict:
+        source_id = str(body.get("id") or "").strip()
+        if not source_id or len(source_id) > 200:
+            raise AppToolsError("缺少要分叉的对话编号", 400, code="invalid_thread", not_submitted=True)
+        rid = str(body.get("request_id") or "").strip()
+        if not rid or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", rid):
+            raise AppToolsError("分叉请求编号无效", 400, code="invalid_request_id", not_submitted=True)
+        env = str(body.get("environment") or "same-directory").strip() or "same-directory"
+        if env != "same-directory":
+            raise AppToolsError("目前只支持同目录分叉对话", 400, code="unsupported_environment", not_submitted=True)
+        prompt = body.get("prompt")
+        if prompt is None:
+            prompt = ""
+        if not isinstance(prompt, str) or len(prompt) > chats.MAX_TEXT:
+            raise AppToolsError("分叉附带的消息无效或过长", 400, code="invalid_prompt", not_submitted=True)
+        source = chats.codex_thread(source_id)
+        if source is None:
+            raise AppToolsError("找不到要分叉的 Codex 对话", 404, code="thread_not_found", not_submitted=True)
+
+        with self._lock:
+            reqs = self._load_fork_requests()
+            existing = reqs.get(rid)
+            if isinstance(existing, dict):
+                if existing.get("source_id") != source_id or existing.get("environment") != env:
+                    raise AppToolsError("分叉请求编号已用于其他对话", 409, code="request_id_conflict", not_submitted=True)
+                saved = existing.get("result")
+                if isinstance(saved, dict) and saved.get("id"):
+                    return dict(saved)
+
+        parsed = self.client.fork_thread(source_id, environment=env, turn_id=f"teleply-fork-{rid[:24]}")
+        child_id = str(
+            parsed.get("threadId")
+            or parsed.get("id")
+            or ((parsed.get("thread") or {}).get("id") if isinstance(parsed.get("thread"), dict) else "")
+            or ""
+        ).strip()
+        if not child_id:
+            raise AppToolsError("Codex 没有返回新分叉的对话编号", 502, code="fork_no_id", not_submitted=False)
+
+        record_fork_link(child_id, source_id)
+        child_item = chats.codex_thread(child_id)
+        source_path = Path(source["path"]) if source.get("path") else None
+        source_has_content = bool(source_path and source_path.is_file() and source_path.stat().st_size > 0)
+        if source_has_content:
+            deadline = time.monotonic() + 2.5
+            while time.monotonic() < deadline:
+                if child_item and child_item.get("path"):
+                    cp = Path(child_item["path"])
+                    if cp.is_file() and cp.stat().st_size > 0:
+                        break
+                time.sleep(0.15)
+                child_item = chats.codex_thread(child_id)
+        title = (
+            (child_item or {}).get("title")
+            or str(parsed.get("title") or "").strip()
+            or source.get("title")
+            or "分叉对话"
+        )
+        result: dict[str, Any] = {
+            "ok": True,
+            "app": "codex",
+            "id": child_id,
+            "parent": source_id,
+            "kind": "fork",
+            "title": title,
+            "prompt_sent": False,
+            "prompt_error": "",
+        }
+        # Persist immediately after fork succeeds so retries never create a duplicate fork.
+        with self._lock:
+            reqs = self._load_fork_requests()
+            reqs[rid] = {"source_id": source_id, "environment": env, "at": int(time.time() * 1000), "result": dict(result)}
+            self._save_fork_requests(reqs)
+
+        if prompt.strip():
+            prompt_rid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"teleply-codex-fork-prompt:{rid}"))
+            try:
+                self.send({
+                    "id": child_id,
+                    "text": prompt,
+                    "request_id": prompt_rid,
+                    "intent": "steer",
+                })
+                result["prompt_sent"] = True
+            except Exception as exc:
+                result["prompt_sent"] = False
+                result["prompt_error"] = str(exc)
+            with self._lock:
+                reqs = self._load_fork_requests()
+                reqs[rid] = {"source_id": source_id, "environment": env, "at": int(time.time() * 1000), "result": dict(result)}
+                self._save_fork_requests(reqs)
+        return result
 
     def _link_delivery(self, tid: str, rid: str, evidence: dict | None) -> None:
         msg_id = (evidence or {}).get("message_id")

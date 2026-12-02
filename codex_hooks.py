@@ -862,6 +862,7 @@ class CodexHookServer:
         codex_home: Path | None = None,
         pop_queued: Callable[[str], dict[str, Any] | None] | None = None,
         has_queued: Callable[[str], bool] | None = None,
+        on_env: Callable[[str, str, dict], None] | None = None,
         on_change: Callable[[str], None] | None = None,
         on_waiting: Callable[[str, dict[str, Any]], None] | None = None,
         on_progress: Callable[[str, dict[str, Any]], None] | None = None,
@@ -883,6 +884,8 @@ class CodexHookServer:
         self.codex_home = Path(codex_home) if codex_home is not None else None
         self._pop_queued = pop_queued
         self._has_queued = has_queued
+        self._on_env = on_env
+        self._env_seen = set()
         self._on_change = on_change
         self._on_waiting = on_waiting
         self._on_progress = on_progress
@@ -1240,6 +1243,30 @@ class CodexHookServer:
             except Exception:
                 pass
 
+    def _record_env(self, payload, env):
+        if not self._on_env or not isinstance(env, dict):
+            return
+        for field in ('thread_id', 'session_id'):
+            value = payload.get(field)
+            if isinstance(value, str) and 0 < len(value.strip()) <= 256:
+                tid = value.strip()
+                break
+        else:
+            return
+        allowed = ('ANTIGRAVITY_CONVERSATION_ID', 'DSH_SESSION_ID', 'CLAUDE_SESSION_ID', 'TELEPLY_PARENT_CONVERSATION')
+        parents = {k: env[k].strip() for k in allowed if isinstance(env.get(k), str) and env[k].strip()}
+        if not parents:
+            return
+        with self._lock:
+            if tid in self._env_seen:
+                return
+            self._env_seen.add(tid)
+        try:
+            self._on_env('codex', tid, parents)
+        except Exception:
+            with self._lock:
+                self._env_seen.discard(tid)
+
     def handle_event(self, event_name: str, payload: dict[str, Any] | None) -> str:
         """Process one Codex hook event and return the exact stdout string to print."""
         data = payload if isinstance(payload, dict) else {}
@@ -1556,6 +1583,7 @@ class CodexHookServer:
                 req = {}
             event = str(req.get("event") or "") if isinstance(req, dict) else ""
             payload = req.get("payload") if isinstance(req, dict) and isinstance(req.get("payload"), dict) else {}
+            self._record_env(payload, req.get('env') if isinstance(req, dict) else None)
             stdout_text = self.handle_event(event, payload)
             resp = json.dumps({"stdout": stdout_text}, ensure_ascii=False).encode("utf-8")
             _write_pipe_all(handle, struct.pack("<I", len(resp)) + resp)

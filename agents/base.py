@@ -40,6 +40,7 @@ CAPABILITIES: dict[str, Any] = {
     "new": False,
     "new_projectless": False,
     "new_permission": False,
+    "fork": False,
     "archive": False,
     "restore": False,
     "delete": False,
@@ -100,6 +101,59 @@ def make_manifest(
         "ui": ui or {"card_layout": "generic.v1", "waiting_text": "等待你处理"},
         "sources": sources or {},
     }
+
+
+BRANCH_KINDS = ("side_chat", "fork", "side_session")
+
+
+def child_sort_key(row: dict) -> tuple:
+    return (0 if row.get("kind") in BRANCH_KINDS else 1, -(row.get("updated") or 0), row.get("id") or "")
+
+
+def child_row(item: dict) -> dict:
+    keys = ("app", "id", "title", "folder", "cwd", "updated", "status", "kind", "parent")
+    row = {key: item.get(key) for key in keys}
+    if item.get("parent_title"):
+        row["parent_title"] = item["parent_title"]
+    if "readable" in item:
+        row["readable"] = bool(item["readable"])
+    return row
+
+
+def paginate_children(kids, offset, limit):
+    offset = max(0, int(offset))
+    limit = max(1, min(100, int(limit)))
+    return {"items": [child_row(k) for k in kids[offset:offset + limit]],
+            "total": len(kids), "offset": offset}
+
+
+def attach_children(parent, kids):
+    if kids:
+        kids.sort(key=child_sort_key)
+        parent["children"] = kids
+        newest = max((k.get("updated") or 0) for k in kids)
+        parent["updated"] = max(parent.get("updated") or 0, newest)
+    return parent
+
+
+def root_parent(tid, roots, parents):
+    seen = {tid}
+    for _ in range(12):
+        tid = parents.get(tid)
+        if not tid or tid in seen:
+            break
+        if tid in roots:
+            return tid
+        seen.add(tid)
+    return None
+
+
+def readonly_child(reason: str | None = None):
+    text = reason or "这是子智能体记录，请回到主对话操作"
+    caps = dict(send_modes=[], settings=[], approve=False, stop=False, answer=False,
+                queue=False, steer=False, open=False, fork=False, archive=False, restore=False, delete=False,
+                attachments=False, slash_commands=False)
+    return {"capabilities": caps, "notes": {key: text for key in (*caps, "send")}}
 
 
 class Agent:
@@ -338,6 +392,9 @@ class Agent:
 
     def open(self, conv_id: str) -> dict:
         raise Unsupported("这个助手还不能在电脑上打开")
+
+    def fork(self, payload: dict) -> dict:
+        raise Unsupported("这个助手还不能分叉对话")
 
     # -- new conversations
     def create(self, payload: dict) -> dict:
@@ -654,6 +711,16 @@ class Agent:
         except Exception as exc:
             self._http_error(handler, exc)
 
+    def http_fork(self, handler, body: dict) -> None:
+        try:
+            result = self.fork(body)
+            history = getattr(getattr(handler, "server", None), "history", None)
+            if history is not None:
+                history.invalidate()
+            handler._json(result)
+        except Exception as exc:
+            self._http_error(handler, exc)
+
     def http_create(self, handler, body: dict) -> None:
         import chats
         try:
@@ -730,6 +797,7 @@ class Agent:
             "answer": self.http_answer,
             "open": self.http_open,
             "create": self.http_create,
+            "fork": self.http_fork,
         }
         fn = routes.get(sub)
         if fn is None:

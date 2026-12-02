@@ -24,6 +24,13 @@
 .tree-app{margin-top:12px;min-height:42px;font-size:14px;font-weight:600}
 .tree-proj{font-size:15px;font-weight:500}
 .tree-item{min-height:40px;padding-left:43px;font-size:14px}
+.tree-branch-toggle{position:relative;z-index:3;flex:none;display:inline-flex;align-items:center;gap:2px;min-height:28px;padding:0 6px;border-radius:999px;font-size:12px;color:var(--muted);background:rgba(29,35,48,.05);font-variant-numeric:tabular-nums}
+.tree-branch-toggle:active{background:rgba(29,35,48,.12)}
+.tree-branches{display:flex;flex-direction:column;margin-left:43px;padding-left:10px;border-left:2px solid var(--line)}
+.tree-branches[hidden]{display:none}
+.tree-branch{min-height:36px;padding-left:10px;font-size:13px}
+.tree-branch .tree-dot{left:-5px}
+.tree-branch-tag{flex:none;font-size:11px;padding:1px 6px;border-radius:999px;color:var(--muted);background:rgba(29,35,48,.06)}
 .tree-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tree-name small{display:block;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 .tree-time{flex:none;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -104,16 +111,59 @@
     window.navigationUI?.tapLabel?.(b);
     return b;
   }
+  const BRANCH_TAG = {side_chat: '侧边', fork: '分叉', side_session: '子会话'};
+  function branchRow(b, parent) {
+    const r = row('tree-branch', 4, () => openItem({...b, parent_title: parent.title}));
+    r.dataset.id = b.app + ':' + b.id;
+    if (b.status === 'running' || b.status === 'waiting') {
+      const dot = el('span', 'tree-dot');
+      dot.setAttribute('aria-label', b.status === 'waiting' ? '等待你处理' : '运行中');
+      if (b.status === 'waiting') dot.style.background = 'var(--amber)';
+      r.append(dot);
+    }
+    const tag = BRANCH_TAG[b.kind];
+    if (tag) r.append(el('span', 'tree-branch-tag', tag));
+    r.append(el('span', 'tree-name', b.title), el('span', 'tree-time', when(b.updated)));
+    return r;
+  }
   function item(c) {
     const r = row('tree-item', 3, () => openItem(c)), name = el('span', 'tree-name', c.title);
     r.dataset.id = c.app + ':' + c.id;
     if (c.place) name.append(el('small', '', c.place));
     if (c.status === 'running' || c.status === 'waiting') { const dot = el('span', 'tree-dot'); dot.setAttribute('aria-label', c.status==='waiting'?'等待你处理':'运行中');if(c.status==='waiting')dot.style.background='var(--amber)';r.append(dot); }
-    r.append(name, el('span', 'tree-time', when(c.updated)));
+    r.append(name);
+    const branches = Array.isArray(c.branches) ? c.branches : [];
+    if (branches.length) {
+      const bKey = 'br:' + c.app + ':' + c.id;
+      const autoOpen = branches.some(b => b.status === 'running' || b.status === 'waiting' || (window.cur && cur.app === b.app && cur.id === b.id));
+      const open = bKey in folds ? !!folds[bKey] : autoOpen;
+      const boxWrap = el('div', 'tree-item-wrap');
+      const list = el('div', 'tree-branches'); list.hidden = !open; list.setAttribute('role', 'group');
+      branches.forEach(b => list.append(branchRow(b, c)));
+      const btn = el('span', 'tree-branch-toggle', (open ? '▾ ' : '▸ ') + (c.branch_count || branches.length));
+      btn.setAttribute('role', 'button'); btn.tabIndex = 0;
+      btn.setAttribute('aria-expanded', String(open));
+      btn.setAttribute('aria-label', (open ? '收起' : '展开') + '侧边与分叉对话');
+      const flip = e => {
+        e.stopPropagation();
+        const next = list.hidden;
+        list.hidden = !next;
+        setFold(bKey, next);
+        btn.textContent = (next ? '▾ ' : '▸ ') + (c.branch_count || branches.length);
+        btn.setAttribute('aria-expanded', String(next));
+      };
+      btn.onclick = flip; btn.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(e); } };
+      r.append(btn, el('span', 'tree-time', when(c.updated)));
+      boxWrap.append(r, list);
+      return boxWrap;
+    }
+    r.append(el('span', 'tree-time', when(c.updated)));
     return r;
   }
   function openItem(c) {
-    const conv = {app: c.app, id: c.id, title: c.title, folder: c.folder, cwd: c.cwd, status: c.status, updated: c.updated};
+    const conv = {app: c.app, id: c.id, title: c.title, folder: c.folder, cwd: c.cwd, status: c.status, updated: c.updated,
+                  ...(c.kind ? {kind: c.kind} : {}), ...(c.parent ? {parent: c.parent} : {}),
+                  ...(c.parent_title ? {parent_title: c.parent_title} : {}), ...(c.branches ? {branches: c.branches, branch_count: c.branch_count} : {})};
     if (window.navigationUI?.openFromDrawer) navigationUI.openFromDrawer(() => openConv(conv)); else openConv(conv);
   }
 

@@ -50,6 +50,17 @@ def _away_input() -> tuple[int, int]:
 
 
 class HookServerCoreTests(unittest.TestCase):
+    def test_parent_env_is_filtered_and_emitted_once(self):
+        seen = []
+        server = ch.CodexHookServer(on_env=lambda *args: seen.append(args))
+        server._record_env({'thread_id': TID}, {'IRRELEVANT': 'unused'})
+        env = {'DSH_SESSION_ID': ' parent ', 'IRRELEVANT': 'unused'}
+        server._record_env({}, env)
+        server._record_env({'thread_id': TID}, env)
+        server._record_env({'session_id': TID}, env)
+        server._record_env({'thread_id':' ', 'session_id':OTHER_TID}, env)
+        self.assertEqual(seen, [('codex', tid, {'DSH_SESSION_ID':'parent'}) for tid in (TID, OTHER_TID)])
+
     def test_fast_path_and_disabled_server_return_empty_immediately(self) -> None:
         server = ch.CodexHookServer(pipe_name=r"\\.\pipe\teleply-unused", input_ticks=_recent_input)
         t0 = time.perf_counter()
@@ -861,6 +872,8 @@ class HookExeTests(unittest.TestCase):
         if self.exe_path is None:
             self.skipTest("csc.exe 未找到，跳过 C# 钩子小程序测试")
         env = os.environ.copy()
+        for key in ('DSH_SESSION_ID','ANTIGRAVITY_CONVERSATION_ID','CLAUDE_SESSION_ID','TELEPLY_PARENT_CONVERSATION'):
+            env.pop(key, None)
         env["TELEPLY_CODEX_HOOK_PIPE"] = pipe_name
         if extra_env:
             env.update(extra_env)
@@ -894,9 +907,11 @@ class HookExeTests(unittest.TestCase):
 
     def test_real_named_pipe_roundtrip_fast_empty_and_decisions(self) -> None:
         pipe = r"\\.\pipe\teleply-codex-hooks-test-" + secrets.token_hex(6)
+        received_env = []
         queue = [{"id": "q1", "prompt": "下一条排队任务"}]
         server = ch.CodexHookServer(
             pipe_name=pipe,
+            on_env=lambda *args: received_env.append(args),
             has_queued=lambda tid: tid == TID and bool(queue),
             pop_queued=lambda tid: queue.pop(0) if tid == TID and queue else None,
             list_processes=lambda: [],
@@ -906,7 +921,9 @@ class HookExeTests(unittest.TestCase):
         time.sleep(0.08)
 
         # Fast-path empty reply (warm run)
-        out1, _ = self._run_hook("PreToolUse", json.dumps({"session_id": OTHER_TID, "tool_name": "Bash"}).encode(), pipe)
+        out1, _ = self._run_hook("PreToolUse", json.dumps({"session_id": OTHER_TID, "tool_name": "Bash"}).encode(), pipe,
+                                 {'DSH_SESSION_ID':'fixture-parent', 'IGNORED':'test-only'})
+        self.assertEqual(received_env, [('codex', OTHER_TID, {'DSH_SESSION_ID':'fixture-parent'})])
         self.assertEqual(out1, "")
         out_stop, elapsed_ms = self._run_hook("Stop", json.dumps({"session_id": OTHER_TID, "stop_hook_active": False}).encode(), pipe)
         self.assertEqual(out_stop, "{}")

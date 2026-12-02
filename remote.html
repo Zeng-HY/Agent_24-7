@@ -170,6 +170,12 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
   .conv.conv-fold::before { content:'▸ '; } .conv.conv-fold.open::before { content:'▾ '; }
   .conv.conv-child { position:relative; padding:9px 4px 9px 24px; border-top:0; }
   .conv.conv-child::before { content:''; position:absolute; left:11px; top:8px; bottom:8px; width:2px; border-radius:1px; background:var(--line); }
+  .conv.conv-child { padding-left:calc(12px + 12px * var(--depth,1)); }
+  .conv.conv-child::before { left:calc(12px * var(--depth,1) - 1px); opacity:var(--branch-opacity,1); }
+  .conv[data-depth="2"] { --depth:2; --branch-opacity:.75; }
+  .conv[data-depth="3"] { --depth:3; --branch-opacity:.55; }
+  .badge.badge-sm { font-size:10px; padding:1px 4px; }
+  .conv-unlink { position:relative; z-index:3; margin-inline-start:8px; color:var(--blue); font-size:12px; }
   .conv.conv-child .ct { font-weight:500; font-size:15px; }
   .conv.conv-child .c2 { margin-top:2px; font-size:12px; }
   .conv.conv-more { padding:6px 4px 14px 24px; border-top:0; color:var(--blue); font-size:13px; }
@@ -309,6 +315,20 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
   .runtime-field span { color:var(--muted); font-size:14px; }.runtime-field strong { text-align:right; font-size:15px; font-weight:500; overflow-wrap:anywhere; }
   .connection-note { padding:8px 16px; background:#fff7ed; color:#92400e; font-size:13px; flex:none; }
   .pending-alert { width:100%; border:0; padding:8px 16px; border-radius:0; background:#fff7ed; color:#92400e; font-size:13px; text-align:left; flex:none; }
+  .cv-parent-bar { display:flex; align-items:center; gap:6px; width:100%; min-height:36px; padding:4px 16px; border:0; border-bottom:1px solid var(--line); border-radius:0; background:var(--bg); color:var(--blue); font-size:13px; font-weight:500; text-align:left; flex:none; }
+  .cv-parent-bar[hidden] { display:none; }
+  .cv-parent-bar span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .fork-composer { position:relative; padding:10px 12px; border:1px solid var(--line); border-radius:20px; background:var(--bg); min-width:0; }
+  .fork-composer:focus-within { border-color:#9db8f8; }
+  #forkPrompt { width:100%; min-height:78px; padding:4px 2px; border:0; background:transparent; color:var(--text); font-size:15px; line-height:1.5; resize:vertical; outline:none; display:block; }
+  .fork-composer-bar { display:flex; align-items:center; gap:8px; }
+  .fork-composer-bar .hint { flex:1; }
+  .fork-composer-bar:not(:has(button)) { display:none; }
+  .branch-row { display:flex; align-items:center; gap:10px; width:100%; min-height:48px; padding:10px 12px; border:0; border-radius:14px; background:var(--bg); color:var(--text); text-align:left; }
+  .branch-row + .branch-row { margin-top:8px; }
+  .branch-tag { flex:none; font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:rgba(29,35,48,.08); color:var(--muted); }
+  .branch-row-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:500; }
+  .branch-row-meta { flex:none; font-size:12px; color:var(--muted); }
   .toast { bottom:calc(24px + env(safe-area-inset-bottom)); }
   .toast.chat-toast { bottom:calc(var(--composer-height, 140px) + 12px); }
   .line > * { min-width:0; } .grid > button { overflow-wrap:anywhere; }
@@ -349,6 +369,7 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
     <button id="ctxRing" class="ctx-ring" hidden onclick="openRuntime()" aria-label="上下文用量"><i><span></span></i></button>
     <button class="icon-btn" aria-label="对话菜单" onclick="openSheet('convMenu', this)" data-icon="more"></button>
   </div>
+  <button id="cvParent" class="cv-parent-bar" hidden onclick="openParentConv()"><span id="cvParentText"></span><span>›</span></button>
   <div id="cvConnection" class="connection-note" role="status" hidden></div>
   <button id="cvPending" class="pending-alert" hidden onclick="showPending()"></button>
   <div class="message-region"><div id="cvMsgs" tabindex="0" aria-label="对话消息"></div>
@@ -392,7 +413,23 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
   <div id="computerList" class="sh-body"></div>
 </div></div>
 <div id="convMenu" class="sheet popover" aria-label="对话菜单"><div class="box">
-  <div class="sh-body"><button id="convOpenBtn" class="menu-row" onclick="closeSheet('convMenu'); openOnPC()"><span data-icon="window"></span>电脑上打开</button><button class="menu-row" onclick="closeSheet('convMenu'); setTimeout(openRuntime, 180)"><span data-icon="box"></span>会话状态</button><div id="convFolder" class="hint"></div></div>
+  <div class="sh-body"><button id="convForkBtn" class="menu-row" hidden onclick="closeSheet('convMenu'); setTimeout(openForkSheet, 160)"><span data-icon="fork"></span>分叉提问</button><button id="convBranchesBtn" class="menu-row" hidden onclick="closeSheet('convMenu'); setTimeout(openBranchesSheet, 160)"><span data-icon="chat"></span><span id="convBranchesLabel">侧边与分叉</span></button><button id="convOpenBtn" class="menu-row" onclick="closeSheet('convMenu'); openOnPC()"><span data-icon="window"></span>电脑上打开</button><button class="menu-row" onclick="closeSheet('convMenu'); setTimeout(openRuntime, 180)"><span data-icon="box"></span>会话状态</button><div id="convFolder" class="hint"></div></div>
+</div></div>
+<div id="forkSheet" class="sheet" aria-label="分叉提问" onclick="if (event.target === this) closeSheet('forkSheet')"><div class="box">
+  <div class="sh-head"><b id="forkTitle">从当前对话分叉</b><button class="icon-btn" aria-label="关闭分叉" onclick="closeSheet('forkSheet')" data-icon="close"></button></div>
+  <div class="sh-body">
+    <p id="forkHint" class="hint" style="margin:0">带着当前进度另开一条对话，不打断主对话。</p>
+    <div class="fork-composer">
+      <textarea id="forkPrompt" rows="3" placeholder="想问什么？（可留空直接分叉）" aria-label="分叉首条问题"></textarea>
+      <div class="fork-composer-bar"><span class="hint"></span></div>
+    </div>
+    <div id="forkError" class="hint" style="color:var(--red);margin:0" hidden></div>
+    <button id="forkSubmit" class="big" type="button" onclick="submitFork()">直接分叉</button>
+  </div>
+</div></div>
+<div id="branchesSheet" class="sheet" aria-label="侧边与分叉对话" onclick="if (event.target === this) closeSheet('branchesSheet')"><div class="box">
+  <div class="sh-head"><b>侧边与分叉对话</b><button class="icon-btn" aria-label="关闭" onclick="closeSheet('branchesSheet')" data-icon="close"></button></div>
+  <div id="branchesBody" class="sh-body"></div>
 </div></div>
 <div id="runtimeSheet" class="sheet" aria-label="会话状态"><div class="box">
   <div class="sh-head"><b>会话状态</b><button class="icon-btn" aria-label="关闭状态" onclick="closeSheet('runtimeSheet')" data-icon="close"></button></div>
@@ -550,15 +587,27 @@ function takeInitialConvPage(app) {
   const first = initialConvPage; initialConvPage = null;
   return first?.app === app ? first.promise : null;
 }
+function delegationQuery() {
+  try { return localStorage.getItem('lbr_group_delegated') === '1' ? '&group_delegated=1' : ''; }
+  catch (_) { return ''; }
+}
+let delegationRevision = 0;
+function refreshDelegations() {
+  delegationRevision++;
+  convMoreKids.clear();
+  initialConvPage = null;
+  if (window.readingUI) return readingUI.loadList(false,true);
+  return loadConvs();
+}
 async function loadConvs() {
   if(window.readingUI)return readingUI.loadList();
   if (convLoading) return; convLoading = true;
-  const app = convApp;
-  const request = api('/api/chats?app=' + app + '&limit=' + CONV_PAGE_SIZE);
+  const app = convApp, revision = delegationRevision;
+  const request = api('/api/chats?app=' + app + '&limit=' + CONV_PAGE_SIZE + delegationQuery());
   initialConvPage = {app, promise: request};
-  try { const j = await request; if (!window.readingUI && app === convApp) { convItems = j.items; renderConvs(); } }
+  try { const j = await request; if (!window.readingUI && app === convApp && revision === delegationRevision) { convItems = j.items; renderConvs(); } }
   catch (e) { $('convHint').textContent = '读不到对话：' + e.message; }
-  finally { convLoading = false; }
+  finally { convLoading = false; if (!window.readingUI && revision !== delegationRevision) loadConvs(); }
 }
 // A conversation's children fold under it (10-20): DeepSeek subagents and the one-shot sessions a script started from
 // it; DeepSeek's sessions in no workspace are one row, 未分组的会话 (group). Open folds are kept on the phone.
@@ -567,29 +616,36 @@ const convMoreKids = new Map();  // row key → children fetched past the first 
 function convKey(c) { return c.app + ':' + c.id; }
 function pressable(node, act) {
   node.tabIndex = 0; node.setAttribute('role', 'button'); node.onclick = act;
-  node.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } };
+  node.onkeydown = e => { if (e.target === node && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); act(); } };
 }
 function toggleFold(c) {
   const k = convKey(c); if (convFolds.has(k)) convFolds.delete(k); else convFolds.add(k);
   try { localStorage.setItem('lbr_conv_folds', JSON.stringify([...convFolds].slice(-200))); } catch (e) {}
   renderConvs();
 }
-function openChild(ch, parent) {  // a subagent's own record is not readable: open the conversation that shows its card
-  if (ch.kind !== 'subagent') return openConv(ch);
-  openConv(parent || {app: ch.app, id: ch.parent, title: ch.parent_title || '', folder: '', status: 'idle', updated: 0});
+function openChild(ch, parent) {
+  if (ch.readable === true || ch.kind !== 'subagent') {
+    const withParent = parent && !ch.parent_title ? {...ch, parent: ch.parent || parent.id, parent_title: parent.title} : ch;
+    return openConv(withParent);
+  }
+  if (parent && (!ch.parent || (parent.app === ch.app && parent.id === ch.parent))) return openConv(parent);
+  openConv({app: ch.app, id: ch.parent, title: ch.parent_title || '', folder: '', status: 'idle', updated: 0});
 }
 async function moreChildren(c) {
   const k = convKey(c), have = (c.children || []).length + (convMoreKids.get(k) || []).length;
   try {
-    const j = await api('/api/chats/children?app=' + c.app + '&id=' + encodeURIComponent(c.id) + '&offset=' + have + '&limit=50');
+    const revision = delegationRevision;
+    const j = await api('/api/chats/children?app=' + c.app + '&id=' + encodeURIComponent(c.id) + '&offset=' + have + '&limit=50' + delegationQuery());
+    if (revision !== delegationRevision) return;
     convMoreKids.set(k, [...(convMoreKids.get(k) || []), ...j.items]); renderConvs();
   } catch (e) { toast(e.message, true); }
 }
-function convRow(c, child = false) {
+function convRow(c, parent = null) {
+  const child = !!parent;
   const row = el('div', 'conv' + (child ? ' conv-child' : c.group ? ' conv-group' : ''));
   const l1 = el('div', 'c1');
-  if (!child) {
-    const badge = el('span', 'badge ' + c.app, Agents.name(c.app));
+  if (!child || c.app !== parent.app) {
+    const badge = el('span', 'badge ' + (child ? 'badge-sm ' : '') + c.app, Agents.name(c.app));
     const bg = Agents.badgeColor(c.app);
     if (bg) badge.style.background = bg;
     l1.appendChild(badge);
@@ -599,13 +655,68 @@ function convRow(c, child = false) {
   const l2 = el('div', 'c2');
   l2.appendChild(el('span', 'st ' + c.status, STATUS[c.status] || c.status));
   if (c.group) l2.appendChild(document.createTextNode(' · ' + (c.child_count || 0) + ' 个' + (c.child_running ? '，' + c.child_running + ' 个运行中' : '')));
+  else if (c.kind === 'side_chat') l2.appendChild(document.createTextNode(' · 侧边对话'));
+  else if (c.kind === 'fork') l2.appendChild(document.createTextNode(' · 分叉'));
+  else if (c.kind === 'side_session') l2.appendChild(document.createTextNode(' · 子会话'));
   else if (c.kind === 'subagent') l2.appendChild(document.createTextNode(' · 子智能体'));
+  else if (c.kind === 'delegated') l2.appendChild(document.createTextNode(' · 跨助手任务'));
   else if (c.folder) l2.appendChild(document.createTextNode(' · ' + c.folder));
+  if (!child && c.delegated_from) l2.appendChild(document.createTextNode(' · 由「' + (c.delegated_from.title || c.parent_title) + '」指挥'));
   if (!child && c.kind) l2.appendChild(document.createTextNode(c.parent_title ? ' · 属于「' + c.parent_title + '」' : ' · 未分组'));
   row.appendChild(l1); row.appendChild(l2);
   if (c.preview && !child) row.appendChild(el('div', 'c3', c.preview));
   row.dataset.key = convKey(c);
   return row;
+}
+function renderChildren(box, parent, depth) {
+  const count = parent.child_count || 0;
+  if (!count || depth > 3) return;
+  const k = convKey(parent), open = convFolds.has(k);
+  if (!parent.group) {
+    const kidsPreview = parent.children || [];
+    const hasBranch = kidsPreview.some(ch => ch.kind === 'side_chat' || ch.kind === 'fork' || ch.kind === 'side_session');
+    const onlyBranch = hasBranch && kidsPreview.every(ch => ch.kind === 'side_chat' || ch.kind === 'fork' || ch.kind === 'side_session') && count === kidsPreview.length;
+    const noun = onlyBranch ? '侧边与分叉' : hasBranch ? '侧边与子对话' : '子对话';
+    const fold = el('div', 'conv conv-fold' + (open ? ' open' : ''), (open ? '收起' + noun : noun + ' ' + count + ' 个') + (parent.child_running ? ' · ' + parent.child_running + ' 个运行中' : ''));
+    fold.style.paddingLeft = (16 + (depth - 1) * 12) + 'px';
+    fold.dataset.key = 'fold:' + k;
+    fold.setAttribute('aria-expanded', String(open));
+    pressable(fold, () => toggleFold(parent));
+    box.appendChild(fold);
+  }
+  if (!open) return;
+  const seen = new Set();
+  for (const ch of [...(parent.children || []), ...(convMoreKids.get(k) || [])]) {
+    if (seen.has(convKey(ch))) continue;
+    seen.add(convKey(ch));
+    const row = convRow(ch, parent);
+    row.dataset.depth = depth;
+    pressable(row, () => openChild(ch, parent));
+    if (ch.kind === 'delegated') {
+      const button = el('button','conv-unlink','移出');
+      button.type = 'button';
+      button.setAttribute('aria-label','移出到顶层');
+      button.onclick = async e => {
+        e.stopPropagation();
+        button.disabled = true;
+        try {
+          await api('/api/chats/unlink',{app:ch.app,id:ch.id});
+          toast('已移出到顶层列表');
+          await refreshDelegations();
+        } catch (err) { toast(err.message,true); button.disabled = false; }
+      };
+      row.querySelector('.c2').appendChild(button);
+    }
+    box.appendChild(row);
+    renderChildren(box, ch, depth + 1);
+  }
+  if (count > seen.size) {
+    const more = el('div', 'conv conv-more', '再显示 ' + Math.min(50,count - seen.size) + ' 个（共 ' + count + ' 个）');
+    more.style.paddingLeft = (12 + depth * 12) + 'px';
+    more.dataset.key = 'more:' + k;
+    pressable(more, () => moreChildren(parent));
+    box.appendChild(more);
+  }
 }
 function renderConvs() {
   const box = $('convList'); box.innerHTML = '';
@@ -613,23 +724,11 @@ function renderConvs() {
   let previousGroup=null;
   for (const c of (window.interactionUI?.list(convItems)||convItems)) {
     const heading=window.interactionUI?.groupName(c);if(heading&&heading!==previousGroup){box.append(el('h3','display-group',heading));previousGroup=heading;}
-    const row = convRow(c), k = convKey(c), open = convFolds.has(k), count = c.child_count || 0;
+    const row = convRow(c);
     pressable(row, c.group ? () => toggleFold(c) : c.kind ? () => openChild(c, null) : () => openConv(c));
     box.appendChild(row);
-    if (!count) continue;
-    if (c.group) row.setAttribute('aria-expanded', String(open));
-    else {
-      const fold = el('div', 'conv conv-fold' + (open ? ' open' : ''), (open ? '收起子对话' : '子对话 ' + count + ' 个') + (c.child_running ? ' · ' + c.child_running + ' 个运行中' : ''));
-      fold.dataset.key = 'fold:' + k; fold.setAttribute('aria-expanded', String(open)); pressable(fold, () => toggleFold(c));
-      box.appendChild(fold);
-    }
-    if (!open) continue;
-    const seen = new Set(), kids = [...(c.children || []), ...(convMoreKids.get(k) || [])].filter(ch => !seen.has(ch.id) && seen.add(ch.id));
-    for (const ch of kids) { const r = convRow(ch, true); pressable(r, () => openChild(ch, c)); box.appendChild(r); }
-    if (count > kids.length) {
-      const more = el('div', 'conv conv-more', '再显示 ' + Math.min(50, count - kids.length) + ' 个（共 ' + count + ' 个）');
-      more.dataset.key = 'more:' + k; pressable(more, () => moreChildren(c)); box.appendChild(more);
-    }
+    if (c.group) row.setAttribute('aria-expanded', String(convFolds.has(convKey(c))));
+    renderChildren(box, c, 1);
   }
   $('convHint').textContent = '';
 }
@@ -699,11 +798,15 @@ function openConv(c, fromHistory = false) {
   dismissOverlays();
   $('convView').classList.remove('new-provisional');
   $('cvText').placeholder = Agents.isGenericLayout(c.app) && !Agents.canSend(c.app) ? '这个助手暂不支持从手机发送' : '输入消息…';
-  cur = {app: c.app, id: c.id, title: c.title, folder: c.folder, status: c.status, updated: c.updated};
+  cur = {app: c.app, id: c.id, title: c.title, folder: c.folder, status: c.status, updated: c.updated,
+         ...(c.kind ? {kind: c.kind} : {}), ...(c.parent ? {parent: c.parent} : {}),
+         ...(c.parent_title ? {parent_title: c.parent_title} : {}),
+         ...(Array.isArray(c.branches) ? {branches: c.branches, branch_count: c.branch_count || c.branches.length} : {})};
   curSig = ''; optsSig = ''; pendingText = ''; lastRuntime = null; currentMessages = []; $('newMessages').hidden = true;
   $('cvTitle').textContent = c.title;
   $('cvMeta').textContent = Agents.name(c.app) + (c.folder ? ' · ' + c.folder : '');
   if ($('convOpenBtn')) $('convOpenBtn').hidden = !Agents.can(c.app, 'open');
+  updateConvBranchUI(cur);
   if(!c.keepPreview)$('cvMsgs').innerHTML = '<div class="hint" style="text-align:center">读取中…</div>'; delete $('cvMsgs').dataset.ready;
   $('cvOpts').innerHTML = ''; hideNote();
   $('convView').style.display = 'flex'; document.body.style.overflow = 'hidden'; fitView();
@@ -763,6 +866,7 @@ async function loadConv(force) {
     }
     $('cvTitle').textContent = me.title;
     $('cvMeta').textContent = Agents.name(me.app) + (j.folder ? ' · ' + j.folder : '') + ' · ' + (STATUS[j.status] || '');
+    updateConvBranchUI(j);
     const sig = j.size + ':' + j.messages.length + ':' + j.status + ':' + (pendingSends.get(chatKey(me))?.state || '');
     if (force || sig !== curSig) { curSig = sig; renderMsgs(j.messages, j.note); }
   } catch (e) { if (cur === me) { chatReadError = '读不到这个对话：' + e.message; updateConnection(); } }
@@ -1183,6 +1287,146 @@ async function pressOpt(o, text, enter) {
   setTimeout(() => { loadOpts(false); loadConv(false); }, 700); schedulePoll();
 }
 
+let forkBusy = false, forkDraftKey = '', forkDraftRid = '';
+const BRANCH_LABELS = {side_chat: '侧边对话', fork: '分叉', side_session: '子会话'};
+function controlStateFor(c) {
+  if (!c) return null;
+  const layout = Agents.cardLayout(c.app);
+  if (layout === 'codex.v1') return window.codexUI?.lastControl?.(c) || null;
+  if (layout === 'claude.v1') return window.claudeUI?.lastControl?.(c) || null;
+  if (layout === 'deepseek.v1') return window.deepseekUI?.lastControl?.(c) || null;
+  return window.genericAgentUI?.lastControl?.(c) || null;
+}
+function canForkNow(c) {
+  if (!c || !c.app || !c.id || c.kind === 'subagent') return false;
+  return Agents.canNow(c.app, 'fork', controlStateFor(c));
+}
+function updateConvBranchUI(meta) {
+  if (!cur) return;
+  if (meta && meta !== cur) {
+    if (meta.parent) cur.parent = meta.parent;
+    if (meta.parent_title) cur.parent_title = meta.parent_title;
+    if (meta.kind) cur.kind = meta.kind;
+    if (Array.isArray(meta.branches)) { cur.branches = meta.branches; cur.branch_count = meta.branch_count || meta.branches.length; }
+  }
+  const parentBtn = $('cvParent'), parentText = $('cvParentText');
+  if (parentBtn && parentText) {
+    if (cur.parent) {
+      const prefix = BRANCH_LABELS[cur.kind] ? BRANCH_LABELS[cur.kind] + ' · 来自「' : '来自「';
+      parentText.textContent = prefix + (cur.parent_title || '主对话') + '」';
+      parentBtn.hidden = false;
+    } else {
+      parentBtn.hidden = true;
+    }
+  }
+  const forkBtn = $('convForkBtn');
+  if (forkBtn) forkBtn.hidden = !canForkNow(cur);
+  const brBtn = $('convBranchesBtn'), brLabel = $('convBranchesLabel');
+  const brCount = cur.branch_count || (cur.branches ? cur.branches.length : 0);
+  if (brBtn && brLabel) {
+    brBtn.hidden = !brCount;
+    if (brCount) brLabel.textContent = '侧边与分叉（' + brCount + '）';
+  }
+}
+window.updateConvBranchUI = updateConvBranchUI;
+function openParentConv() {
+  if (!cur || !cur.parent) return;
+  openConv({app: cur.app, id: cur.parent, title: cur.parent_title || '主对话', folder: cur.folder || '', status: 'idle', updated: 0});
+}
+function openBranchesSheet() {
+  if (!cur) return;
+  const body = $('branchesBody');
+  body.replaceChildren();
+  const list = Array.isArray(cur.branches) ? cur.branches : [];
+  if (!list.length) {
+    body.append(el('p', 'hint', '当前没有侧边或分叉对话'));
+  } else {
+    for (const b of list) {
+      const btn = el('button', 'branch-row');
+      btn.type = 'button';
+      btn.append(el('span', 'branch-tag', BRANCH_LABELS[b.kind] || '支线'));
+      btn.append(el('span', 'branch-row-title', b.title || '（无标题）'));
+      btn.append(el('span', 'branch-row-meta', (STATUS[b.status] || '') + (b.updated ? ' · ' + ago(b.updated) : '')));
+      btn.onclick = () => { closeSheet('branchesSheet'); openConv({...b, parent: cur.id, parent_title: cur.title}); };
+      body.append(btn);
+    }
+  }
+  if (canForkNow(cur)) {
+    const add = el('button', 'big', '分叉提问');
+    add.type = 'button';
+    add.onclick = () => { closeSheet('branchesSheet'); setTimeout(openForkSheet, 160); };
+    body.append(add);
+  }
+  openSheet('branchesSheet');
+}
+function updateForkSubmitLabel() {
+  const submit = $('forkSubmit'), input = $('forkPrompt');
+  if (!submit || !input || forkBusy) return;
+  submit.textContent = input.value.trim() ? '分叉并发送' : '直接分叉';
+}
+$('forkPrompt')?.addEventListener('input', updateForkSubmitLabel);
+function openForkSheet() {
+  if (!cur || !canForkNow(cur)) { toast('当前对话不支持分叉', true); return; }
+  const key = chatKey(cur);
+  if (forkDraftKey !== key) {
+    forkDraftKey = key;
+    forkDraftRid = (crypto.randomUUID ? crypto.randomUUID() : 'fork-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+    $('forkPrompt').value = '';
+  }
+  $('forkTitle').textContent = '从「' + (cur.title || '当前对话') + '」分叉';
+  $('forkError').hidden = true;
+  $('forkError').textContent = '';
+  $('forkSubmit').disabled = false;
+  updateForkSubmitLabel();
+  openSheet('forkSheet');
+  setTimeout(() => $('forkPrompt')?.focus(), 180);
+}
+async function submitFork() {
+  if (!cur || forkBusy) return;
+  const source = {...cur};
+  const prompt = ($('forkPrompt')?.value || '').trim();
+  const submit = $('forkSubmit'), errBox = $('forkError');
+  const rid = forkDraftRid || (crypto.randomUUID ? crypto.randomUUID() : 'fork-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+  forkDraftRid = rid;
+  forkBusy = true; submit.disabled = true; submit.textContent = '正在分叉…';
+  errBox.hidden = true; errBox.textContent = '';
+  try {
+    const res = await api('/api/agents/' + encodeURIComponent(source.app) + '/fork', {
+      id: source.id,
+      request_id: rid,
+      prompt,
+      environment: 'same-directory',
+    }, 60000);
+    forkDraftKey = ''; forkDraftRid = '';
+    $('forkPrompt').value = '';
+    closeSheet('forkSheet');
+    window.sidebarUI?.load?.(true);
+    openConv({
+      app: source.app,
+      id: res.id,
+      title: res.title || source.title || '分叉对话',
+      folder: source.folder || '',
+      cwd: source.cwd || '',
+      status: res.prompt_sent ? 'running' : 'idle',
+      updated: Date.now(),
+      kind: res.kind || 'fork',
+      parent: res.parent || source.id,
+      parent_title: source.title || '',
+    });
+    if (prompt && !res.prompt_sent) {
+      $('cvText').value = prompt; autoGrow(); updateSendButton();
+      toast('分叉已建好，但首条消息未发出：' + (res.prompt_error || '请点发送重试'), true);
+    } else {
+      toast(res.prompt_sent ? '已分叉并发送' : '已分叉出新对话');
+    }
+  } catch (e) {
+    errBox.textContent = e.message || '分叉失败，请稍后重试';
+    errBox.hidden = false;
+  } finally {
+    forkBusy = false; submit.disabled = false; updateForkSubmitLabel();
+  }
+}
+
 // The full, durable first-message composer is installed by new-chat-ui.js.
 function openNewSheet() { toast('新建面板正在加载，请稍后重试',true); }
 function sendNew() { window.newChatUI?.open(); }
@@ -1202,6 +1446,7 @@ const ICONS = {
   new:'M12 5H5v14h14v-7M14 4l6 6M11 13l2-5 5-5 3 3-5 5z',
   more:'M5 12h.01M12 12h.01M19 12h.01', send:'M12 19V5m-6 6 6-6 6 6', down:'M12 5v14m-6-6 6 6 6-6',
   chat:'M4 4h16v12H9l-5 4z', window:'M3 4h18v13H3zM8 21h8M12 17v4', check:'m5 12 4 4L19 6',
+  fork:'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm12-12a9 9 0 0 1-9 9',
   folder:'M3 7V5h6l2 2h10v13H3z', box:'M4 4h16v16H4z',
   settings:'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'
 };
@@ -1227,7 +1472,12 @@ function rememberScroll() { if (cur && $('cvMsgs').dataset.ready) scrollPosition
 function jumpToLatest() { $('cvMsgs').scrollTop = $('cvMsgs').scrollHeight; $('newMessages').hidden = true; rememberScroll(); }
 $('cvMsgs').addEventListener('scroll', () => { rememberScroll(); if ($('cvMsgs').scrollHeight - $('cvMsgs').scrollTop - $('cvMsgs').clientHeight < 120) $('newMessages').hidden = true; }, {passive:true});
 function updateSendButton() {
-  const canSend = !cur || Agents.canSend(cur.app);
+  const ctrl = cur ? controlStateFor(cur) : null;
+  const canSend = !cur || (ctrl?.capabilities_now ? Agents.modesNow(cur.app, ctrl).length > 0 : Agents.canSend(cur.app));
+  if (cur && ctrl?.capabilities_now && !canSend) {
+    const why = Agents.noteNow(cur.app, 'send', ctrl);
+    if (why) $('cvText').placeholder = why;
+  }
   $('cvBtn').disabled = !canSend || !!window.newChatUI?.isPreview(cur) || sending || !!window.workspaceUI?.composing || (!$('cvText').value.trim() && !window.codexUI?.attachmentCount()) || !!window.codexUI?.blocked();
   const sendIcon=sending ? 'more' : 'send';
   if($('cvBtn').dataset.sendIcon!==sendIcon){$('cvBtn').innerHTML=icon(sendIcon);$('cvBtn').dataset.sendIcon=sendIcon;}
@@ -1272,6 +1522,7 @@ function openSheet(id, anchor = null, fromHistory = false) {
   node.style.display = node.classList.contains('dialog-sheet') ? 'flex' : 'block';
   node.style.zIndex = 60 + overlays.length * 2;
   node.setAttribute('role','dialog'); node.setAttribute('aria-modal','true'); node.tabIndex = -1;
+  if (id === 'settingsSheet') window.delegationUI?.loadSettings();
   overlays.push({id,trigger,anchor});
   window.interactionUI?.opened(node);
   syncInert(); fitOverlays(); node.getBoundingClientRect(); requestAnimationFrame(()=> { node.classList.add('is-open'); node.focus({preventScroll:true}); });
@@ -1283,6 +1534,7 @@ function hideOverlay(id) {
   closing.reverse().forEach(o => {
     window.claudeUI?.onSheetClose(o.id);
     window.referencesUI?.onSheetClose(o.id);
+    window.voiceUI?.onSheetClose?.(o.id);
     const n = $(o.id); n.classList.remove('is-open'); n._closing = setTimeout(()=> { if (!overlays.some(x=>x.id===o.id)) n.style.display='none'; }, window.navigationUI?.closeDelay?.(o.id) ?? 160);
     if (o.id === 'confirmSheet' && confirmResolve) { const resolve = confirmResolve; confirmResolve = null; resolve(false); }
   });
@@ -1470,6 +1722,7 @@ setMode('chat'); replaceUIState();
 <script src="/workspace-ui.js"></script>
 <script src="/activity-ui.js"></script>
 <script src="/artifact-preview.js"></script>
+<script src="/delegation-ui.js" defer></script>
 <script src="/reading-ui.js"></script>
 <script src="/claude-ui.js"></script>
 <script src="/references-ui.js"></script>

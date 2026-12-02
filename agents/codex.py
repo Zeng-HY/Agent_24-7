@@ -6,11 +6,14 @@ from pathlib import Path
 from datetime import datetime
 import difflib
 import json
+import sqlite3
+from contextlib import closing
+from functools import lru_cache
 import re
 
 import chats
 
-from .base import Agent, NotFound, make_manifest
+from .base import Agent, NotFound, make_manifest, attach_children, paginate_children, readonly_child, root_parent
 
 CODEX_STEPS = {
     "exec": "run",
@@ -66,6 +69,104 @@ def output_text(value) -> str:
     return value
 
 
+@lru_cache(maxsize=1)
+def _subagent_rows(db, stamp):
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2)) as con:
+        con.row_factory = sqlite3.Row
+        columns = {r[1] for r in con.execute("pragma table_info(threads)")}
+        if not {"thread_source", "source"} <= columns:
+            return {}
+        fields = ("id", "source", "agent_path", "agent_nickname", "title", "name", "agent_role",
+                  "rollout_path", "cwd", "updated_at_ms", "updated_at")
+        selected = ", ".join(k for k in fields if k in columns)
+        sql = f"select {selected} from threads where archived=0 and thread_source='subagent' and source!='exec'"
+        return {row["id"]: dict(row) for row in con.execute(sql)}
+
+
+def _subagents():
+    db = chats.codex_db()
+    if db is None:
+        return {}
+    try:
+        stamp = []
+        for file in (db, Path(str(db) + "-wal")):
+            try:
+                stat = file.stat()
+                stamp.append((stat.st_size, stat.st_mtime_ns))
+            except FileNotFoundError:
+                stamp.append(None)
+        return _subagent_rows(db, tuple(stamp))
+    except (OSError, sqlite3.Error):
+        return {}
+
+
+@lru_cache(maxsize=4096)
+def _rollout_state(path, size, modified):
+    lines, _ = chats.read_tail(path, 256 << 10)
+    return chats.parse_codex(lines)[1]
+
+
+_FORKED_FROM_RE = re.compile(rb'"forked_from_id"\s*:\s*"([A-Za-z0-9_-]{1,128})"')
+
+
+@lru_cache(maxsize=4096)
+def _rollout_fork_parent(path, size, modified) -> str:
+    try:
+        with open(path, "rb") as f:
+            head = f.readline(4096)
+            if not head:
+                return ""
+            m = _FORKED_FROM_RE.search(head)
+            if m:
+                return m.group(1).decode("ascii", errors="ignore").strip()
+            if not head.endswith(b"\n"):
+                rest = f.readline(512 * 1024)
+                if b"forked_from_id" not in rest:
+                    return ""
+                m = _FORKED_FROM_RE.search(head + rest)
+                return m.group(1).decode("ascii", errors="ignore").strip() if m else ""
+        return ""
+    except OSError:
+        return ""
+
+
+def _fork_parent_of_path(raw_path: str) -> str:
+    if not raw_path:
+        return ""
+    try:
+        path = Path(chats._strip_unc(raw_path))
+        stat = path.stat()
+        return _rollout_fork_parent(path, stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        return ""
+
+
+def _resolve_root(tid: str, all_ids: set[str], parents: dict[str, str]) -> str | None:
+    """Walk parent links within all_ids; returns root ancestor id, or None if tid itself is a root/orphan/cycle."""
+    seen = {tid}
+    cur = parents.get(tid)
+    last_valid = None
+    while cur and cur in all_ids and cur not in seen:
+        seen.add(cur)
+        last_valid = cur
+        cur = parents.get(cur)
+    if cur and cur in seen:
+        return None
+    return last_valid
+
+
+def _child_status(row):
+    try:
+        if not row.get("rollout_path"):
+            return "unknown"
+        path = Path(chats._strip_unc(row["rollout_path"]))
+        stat = path.stat()
+        state = _rollout_state(path, stat.st_size, stat.st_mtime_ns)
+        return chats._status(state, stat.st_mtime)
+    except OSError:
+        return "unknown"
+
+
 class CodexAgent(Agent):
     id = "codex"
     helpers = (("deploy/windows/TeleplyCodexHook.cs", "TeleplyCodexHook.exe"),)
@@ -102,6 +203,7 @@ class CodexAgent(Agent):
             "new": True,
             "new_projectless": True,
             "new_permission": False,
+            "fork": True,
             "archive": True,
             "restore": True,
             "delete": True,
@@ -131,6 +233,11 @@ class CodexAgent(Agent):
         )
 
     def capabilities_now(self, server, conv_id: str) -> dict | None:
+        if conv_id and conv_id in _subagents():
+            result = readonly_child()
+            result["capabilities"]["kill_command"] = False
+            result["notes"]["kill_command"] = result["notes"]["stop"]
+            return result
         import codex_apptools
         import codex_hooks
 
@@ -139,14 +246,20 @@ class CodexAgent(Agent):
             base_caps = self.manifest()["capabilities"]
             caps = {
                 **base_caps,
+                "fork": False,
                 "settings": list(base_caps["settings"]),
                 "send_modes": list(base_caps["send_modes"]),
                 "statuses": list(base_caps["statuses"]),
             }
-            return {"capabilities": caps, "notes": {}}
+            return {"capabilities": caps, "notes": {"fork": "老版 Codex 管道不支持从手机分叉对话"}}
         if route == "apptools":
             trust = codex_hooks.read_trust_status()
             hooks_trusted = trust == "enabled"
+            can_fork = True
+            bridge = getattr(server, "codex", None) if server is not None else None
+            apptools = getattr(bridge, "_apptools_bridge", None) if bridge is not None else None
+            if apptools is not None and apptools.client.supports_fork() is False:
+                can_fork = False
             caps = {
                 "list": True,
                 "read": True,
@@ -161,6 +274,7 @@ class CodexAgent(Agent):
                 "new": True,
                 "new_projectless": True,
                 "new_permission": False,
+                "fork": can_fork,
                 "archive": True,
                 "restore": True,
                 "delete": True,
@@ -176,6 +290,8 @@ class CodexAgent(Agent):
                 "slash_commands": "新版 Codex 不能从手机压缩对话（/compact）",
                 "mode": "新版 Codex 从手机发的消息跟着电脑上当前的模式走，手机上不能切换",
             }
+            if not can_fork:
+                notes["fork"] = "电脑上的 Codex 暂未开放分叉工具"
             if not hooks_trusted:
                 hook_reason = (
                     codex_hooks.TRUST_HINT
@@ -201,6 +317,7 @@ class CodexAgent(Agent):
             "new": True,
             "new_projectless": True,
             "new_permission": False,
+            "fork": False,
             "archive": True,
             "restore": True,
             "delete": True,
@@ -222,6 +339,7 @@ class CodexAgent(Agent):
             "approve": reason,
             "answer": reason,
             "attachments": reason,
+            "fork": reason,
         }
         return {"capabilities": caps, "notes": notes}
 
@@ -394,7 +512,77 @@ class CodexAgent(Agent):
         return chats.runtime_info("codex", path)
 
     def catalog_entries(self, limit: int) -> list[dict]:
-        return chats.codex_threads(limit)
+        import codex_apptools
+        all_threads = chats.codex_threads(1000000)
+        all_ids = {item["id"] for item in all_threads}
+        fork_links = codex_apptools.load_fork_links()
+        branch_parents: dict[str, str] = {}
+        branch_kinds: dict[str, str] = {}
+        for item in all_threads:
+            tid = item["id"]
+            ap = item.get("attached_parent") or ""
+            if ap and ap != tid:
+                branch_parents[tid] = ap
+                branch_kinds[tid] = "side_chat"
+                continue
+            fp = fork_links.get(tid) or _fork_parent_of_path(item.get("path") or "")
+            if fp and fp != tid:
+                branch_parents[tid] = fp
+                branch_kinds[tid] = "fork"
+
+        tops = []
+        grouped: dict[str, list[dict]] = {}
+        for item in all_threads:
+            tid = item["id"]
+            root = _resolve_root(tid, all_ids, branch_parents)
+            if root is None:
+                tops.append(item)
+            else:
+                kid = dict(
+                    app=self.id,
+                    id=tid,
+                    title=chats.one_line(item.get("title") or "（无标题）", 120),
+                    cwd=item.get("cwd") or "",
+                    folder=item.get("folder") or "",
+                    updated=item.get("updated") or 0,
+                    kind=branch_kinds.get(tid, "fork"),
+                    parent=root,
+                    readable=True,
+                    status=_child_status({"rollout_path": item.get("path") or ""}),
+                )
+                grouped.setdefault(root, []).append(kid)
+
+        roots = {item["id"] for item in tops}
+        rows = _subagents()
+        sub_parents = dict(branch_parents)
+        for tid, row in rows.items():
+            try:
+                p = json.loads(row["source"])["subagent"]["thread_spawn"]["parent_thread_id"]
+                if isinstance(p, str) and p:
+                    sub_parents[tid] = p
+            except (KeyError, ValueError, TypeError):
+                continue
+        for tid, row in rows.items():
+            root = root_parent(tid, roots, sub_parents)
+            if not root:
+                continue
+            path = (row.get("agent_path") or "").rstrip("/").rsplit("/", 1)[-1]
+            title = " · ".join(v for v in (path, row.get("agent_nickname")) if v)
+            title = title or row.get("title") or row.get("name") or row.get("agent_role") or "子智能体"
+            cwd = chats._strip_unc(row.get("cwd") or "")
+            kid = dict(app=self.id, id=tid, title=chats.one_line(title, 120),
+                       cwd=cwd, folder=Path(cwd).name,
+                       updated=row.get("updated_at_ms") or (row.get("updated_at") or 0) * 1000,
+                       kind="subagent", parent=root, readable=True, status=_child_status(row))
+            grouped.setdefault(root, []).append(kid)
+        items = [attach_children(dict(item), grouped.get(item["id"], [])) for item in tops]
+        return sorted(items, key=lambda item: (-item["updated"], item["id"]))[:limit]
+
+    def children(self, tid, offset=0, limit=50):
+        for row in self.catalog_entries(1000000):
+            if row["id"] == tid:
+                return paginate_children(row.get("children", []), offset, limit)
+        raise NotFound("找不到这个对话，请刷新列表")
 
     def summary(self, item: dict) -> dict:
         return chats.summary_for(self, item)
@@ -478,6 +666,7 @@ class CodexAgent(Agent):
             has_queued=apptools.queues.has_any,
             on_change=lambda tid: apptools._status_cache.pop(tid, None),
             on_waiting=on_waiting,
+            on_env=getattr(getattr(server, 'delegations', None), 'record_env_link', None),
             log=log,
         )
         bridge._codex_hooks = hooks
@@ -1249,9 +1438,35 @@ class CodexAgent(Agent):
 
         self._run_codex_post(handler, body, run)
 
+    def http_fork(self, handler, body: dict) -> None:
+        import codex_apptools
+        import codex_control
+        try:
+            route, backend = self._backend(handler.server.codex)
+            if route == "legacy":
+                handler._json({"error": "老版 Codex 管道不支持从手机分叉对话", "code": "unsupported", "not_submitted": True}, 400)
+                return
+            if route != "apptools":
+                handler._json({"error": codex_apptools.NOT_RUNNING_REASON, "code": "codex_not_running", "not_submitted": True}, 409)
+                return
+            result = backend.fork(body)
+            history = getattr(getattr(handler, "server", None), "history", None)
+            if history is not None:
+                history.invalidate()
+            handler._json(result)
+        except (codex_control.ControlError, chats.ChatError) as exc:
+            handler._json(
+                {"error": str(exc), "code": getattr(exc, "code", "") or None,
+                 "not_submitted": bool(getattr(exc, "not_submitted", False))},
+                getattr(exc, "status", 400),
+            )
+
     def http_post(self, handler, sub: str, body: dict) -> None:
         if sub == "kill-command":
             self.http_kill_command(handler, body)
+            return
+        if sub == "fork":
+            self.http_fork(handler, body)
             return
         super().http_post(handler, sub, body)
 

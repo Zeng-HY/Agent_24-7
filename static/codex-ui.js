@@ -161,7 +161,7 @@
   }
   async function applyState(me,data){
     if(!isCodex(me)||!data)return;
-    states.set(me.id,data);window.activityUI?.onControl(me,data);
+    states.set(me.id,data);window.activityUI?.onControl(me,data);if(active(me)){window.updateConvBranchUI?.();updateSendButton();}
       const pending=pendingSends.get(chatKey(me));
       if(pending?.request_id && pending.state==='unconfirmed'){
         try{const receipt=await api('/api/codex/receipt?id='+encodeURIComponent(me.id)+'&request_id='+encodeURIComponent(pending.request_id));if(receipt.state==='accepted')settleReceipt(me,pending,receipt.result);}catch(e){}
@@ -362,7 +362,7 @@
     const ready=d.images.filter(v=>v.meta);if(ready.length&&Agents.isLegacy(me.app))try{const data=await api('/api/codex/attachments?id='+encodeURIComponent(me.id)+'&ids='+ready.map(v=>v.meta.id).join(','));const valid=new Map(data.items.map(v=>[v.id,v]));for(const image of ready)if(!valid.has(image.meta.id)){image.meta=null;image.status='failed';image.error='图片已过期，请重试或重新选择';}save(me.id);}catch(e){}
     if(active(me))paintComposer();if(isCodex(me))await refresh(me,true);
   }
-  window.codexUI={onOpen,applyState,setClaudeImages(me,images){states.set(me.id,{images});},saveCurrentDraft(){if(current())save(cur.id);},
+  window.codexUI={onOpen,applyState,lastControl(me){return me&&states.get(me.id)||null;},setClaudeImages(me,images){states.set(me.id,{images});},saveCurrentDraft(){if(current())save(cur.id);},
     async restoreSubmission(item){const d=draft(item.id);d.images=(item.images||[]).map(v=>({...v,status:'ready'}));d.settings=canonicalSettings(item.settings);d.base=canonicalSettings(item.base);save(item.id);if(current()?.id===item.id)await onOpen(cur);},
     onClose(){if(current())save(cur.id);ask=null;if(askOpen())closeSheet(askSheet.id);},refresh,observations,renderCard,renderImages,openModels,openModes,
     openAttachments(anchor){if(current())openSheet('attachmentMenu',anchor);},

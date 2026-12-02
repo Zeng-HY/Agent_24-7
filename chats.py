@@ -469,21 +469,26 @@ def _codex_rows(where: str, args: tuple, limit: int) -> list[dict]:
 
         sql = ("select id, " + col("name", "''") + ", title, cwd, rollout_path, "
                + col("updated_at_ms", "updated_at * 1000") + ", " + col("is_pinned", "0") + ", " + col("created_at_ms", col("created_at", "0") + " * 1000")
+               + ", " + col("attached_thread_parent_id", "''")
                + " from threads where archived = 0 and " + where
                + " order by 6 desc limit ?")
         rows = con.execute(sql, args + (limit,)).fetchall()
     finally:
         con.close()
     out = []
-    for tid, name, title, cwd, rollout, updated, pinned, created in rows:
+    for tid, name, title, cwd, rollout, updated, pinned, created, attached_parent in rows:
         cwd = _strip_unc(cwd or "")
         label = (name or "").strip()
         if not label:
             first = clean_codex_user(title or "").strip().splitlines()
             label = one_line(first[0], 60) if first else ""
-        out.append({"app": "codex", "id": tid, "title": label or "（无标题）", "cwd": cwd,
-                    "folder": Path(cwd).name if cwd else "", "updated": int(updated or 0),
-                    "path": _strip_unc(rollout or ""), "pinned": bool(pinned), "created": int(created or 0)})
+        row = {"app": "codex", "id": tid, "title": label or "（无标题）", "cwd": cwd,
+               "folder": Path(cwd).name if cwd else "", "updated": int(updated or 0),
+               "path": _strip_unc(rollout or ""), "pinned": bool(pinned), "created": int(created or 0)}
+        ap = str(attached_parent or "").strip()
+        if ap:
+            row["attached_parent"] = ap
+        out.append(row)
     return out
 
 
@@ -579,15 +584,23 @@ def claude_sessions(limit: int = 60, pending: bool = False) -> list[dict]:
                 except (OSError, ValueError):
                     continue
                 d = {k: raw.get(k) for k in ("sessionId", "cliSessionId", "cwd", "originCwd", "title",
-                                             "lastActivityAt", "isArchived")}
+                                             "lastActivityAt", "isArchived", "spawnedFrom",
+                                             "forkedFromSessionId", "lineageDetached")}
                 _index_cache[str(f)] = (mtime, d)
             if d.get("isArchived") or not d.get("sessionId") or not (d.get("cliSessionId") or pending) or d["sessionId"] in seen:
                 continue
             seen.add(d["sessionId"])
             cwd = d.get("cwd") or d.get("originCwd") or ""
-            out.append({"app": "claude", "id": d["sessionId"], "title": (d.get("title") or "").strip() or "（无标题）",
-                        "cwd": cwd, "folder": Path(cwd).name if cwd else "", "updated": int(d.get("lastActivityAt") or 0),
-                        "cli": d.get("cliSessionId"), "origin": d.get("originCwd") or cwd, "pinned": False})
+            entry = {"app": "claude", "id": d["sessionId"], "title": (d.get("title") or "").strip() or "（无标题）",
+                     "cwd": cwd, "folder": Path(cwd).name if cwd else "", "updated": int(d.get("lastActivityAt") or 0),
+                     "cli": d.get("cliSessionId"), "origin": d.get("originCwd") or cwd, "pinned": False}
+            if isinstance(d.get("spawnedFrom"), dict):
+                entry["spawned_from"] = d["spawnedFrom"]
+            if isinstance(d.get("forkedFromSessionId"), str) and d["forkedFromSessionId"].strip():
+                entry["forked_from"] = d["forkedFromSessionId"].strip()
+            if d.get("lineageDetached"):
+                entry["lineage_detached"] = True
+            out.append(entry)
     out.sort(key=lambda x: -x["updated"])
     return out[:limit]
 
@@ -1359,7 +1372,7 @@ def _queue_resync(queue: list[dict], text: str) -> None:
 
 
 def parse_claude(lines: list[bytes], context: dict | None = None,
-                 parsed: dict | None = None) -> tuple[list[dict], dict]:
+                 parsed: dict | None = None, *, include_sidechain: bool = False) -> tuple[list[dict], dict]:
     """context: kept by a caller that reads a record a line at a time (chat_history.Transcript), for what one line needs
     to know of earlier ones. With a context, the state returned is only what this line set (empty values too).
     parsed: filled with the last record parsed here, so a caller need not read the same line again (11-16)."""
@@ -1378,6 +1391,10 @@ def parse_claude(lines: list[bytes], context: dict | None = None,
             rec = json.loads(raw)
         except ValueError:
             continue
+        if not isinstance(rec, dict):
+            continue
+        if include_sidechain:
+            rec.pop("isSidechain", None)
         if parsed is not None:
             parsed.clear(); parsed.update(rec)
         uuid = rec.get("uuid")
@@ -1780,7 +1797,7 @@ def conversation_for(agent, conv_id: str, n: int = 60) -> dict:
     nbytes, msgs, state = 1 << 20, [], {}
     while True:
         lines, at_start = read_tail(path, nbytes)
-        msgs, state = _parse(item["app"], lines)
+        msgs, state = agent.parse_for_item(item, lines) if item.get("kind") == "subagent" else _parse(item["app"], lines)
         talk = sum(1 for m in msgs if m["role"] in ("user", "assistant"))
         if talk >= n // 2 or at_start or nbytes >= (32 << 20):
             break

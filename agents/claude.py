@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from functools import lru_cache
 import difflib
 import json
 import secrets
@@ -12,7 +13,7 @@ import chats
 import claude_hooks
 import codex_control
 
-from .base import Agent, NotFound, make_manifest
+from .base import Agent, NotFound, make_manifest, attach_children, child_row, paginate_children, readonly_child
 
 
 def hook_settings(cfg: dict, claude: bool, log) -> None:
@@ -48,6 +49,98 @@ CLAUDE_STEPS = {
     "WebSearch": "search",
     "WebFetch": "search",
 }
+
+
+_CHILD_MARK = "::subagent::"
+_BTW_READONLY_NOTE = "这是 Claude 侧边对话，目前支持查看记录，发消息或停止请到电脑端操作"
+
+
+def _claude_lineage(item: dict) -> tuple[str, str]:
+    """Return (parent_id, kind) for a Claude side chat / fork / task sideSession, else ('', '')."""
+    if item.get("lineage_detached"):
+        return "", ""
+    tid = item.get("id") or ""
+    sf = item.get("spawned_from")
+    fk = str(item.get("forked_from") or "").strip()
+    if isinstance(sf, dict):
+        parent = str(sf.get("sessionId") or fk or "").strip()
+        if not parent or parent == tid:
+            return "", ""
+        if sf.get("btw"):
+            return parent, "side_chat"
+        if sf.get("sideSession"):
+            kind = "fork" if (sf.get("userFork") or sf.get("handOff")) else "side_session"
+            return parent, kind
+    return "", ""
+
+
+def _resolve_root(tid: str, all_ids: set[str], parents: dict[str, str]) -> str | None:
+    seen = {tid}
+    cur = parents.get(tid)
+    last_valid = None
+    while cur and cur in all_ids and cur not in seen:
+        seen.add(cur)
+        last_valid = cur
+        cur = parents.get(cur)
+    if cur and cur in seen:
+        return None
+    return last_valid
+
+
+def _is_btw_session(conv_id: str) -> bool:
+    if not conv_id:
+        return False
+    for item in chats.claude_sessions(100000):
+        if item["id"] == conv_id:
+            sf = item.get("spawned_from")
+            return isinstance(sf, dict) and bool(sf.get("btw"))
+    return False
+
+
+@lru_cache(maxsize=4096)
+def _child_details(path, log_stamp, meta_stamp):
+    try:
+        meta = json.loads(path.with_suffix(".meta.json").read_bytes()) if meta_stamp else {}
+    except (ValueError, OSError):
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    title = next((v.strip() for v in (meta.get("description"), meta.get("agentType"))
+                  if isinstance(v, str) and v.strip()), "")
+    if not title:
+        with path.open("rb") as stream:
+            for raw in stream:
+                try:
+                    record = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(record, dict) and record.get("type") == "user":
+                    message = record.get("message")
+                    content = message.get("content") if isinstance(message, dict) else None
+                    if isinstance(content, (str, list)):
+                        text = ClaudeAgent._claude_text(content).strip()
+                        if text:
+                            title = text.splitlines()[0][:80]
+                            break
+    state = {"running": False}
+    if meta.get("finished") is not True:
+        lines, _ = chats.read_tail(path, 256 << 10)
+        _, state = chats.parse_claude(lines, include_sidechain=True)
+    return path, log_stamp[1], title or "子智能体", state
+
+
+@lru_cache(maxsize=1024)
+def _child_files(directory, directory_mtime, signature):
+    stamps = {name: (size, mtime) for name, size, mtime in signature}
+    files = []
+    for name, stamp in stamps.items():
+        if name.endswith(".jsonl"):
+            path = directory / name
+            try:
+                files.append(_child_details(path, stamp, stamps.get(path.with_suffix(".meta.json").name)))
+            except OSError:
+                continue
+    return files
 
 
 class ClaudeAgent(Agent):
@@ -102,17 +195,56 @@ class ClaudeAgent(Agent):
             sources={"catalog": "json-index", "transcript": "jsonl", "control": "hook+ui-automation", "live": "file-poll"},
         )
 
+    def _children(self, item):
+        path = self.transcript_path(item)
+        if path is None:
+            return []
+        directory = path.with_suffix("") / "subagents"
+        if not directory.is_dir():
+            return []
+        try:
+            signature = []
+            for file in directory.glob("agent-*"):
+                if file.name.endswith((".jsonl", ".meta.json")):
+                    stat = file.stat()
+                    signature.append((file.name, stat.st_size, stat.st_mtime_ns))
+            files = _child_files(directory, directory.stat().st_mtime_ns, tuple(sorted(signature)))
+        except OSError:
+            return []
+        kids = []
+        for file, mtime, title, state in files:
+            kids.append(dict(app=self.id, id=item["id"] + _CHILD_MARK + file.stem[6:],
+                             parent=item["id"], title=title, kind="subagent", readable=True,
+                             cwd=item.get("cwd", ""), folder=item.get("folder", ""),
+                             updated=mtime // 1000000, status=chats._status(state, mtime / 1e9),
+                             _child_file=file))
+        return kids
+
+    def capabilities_now(self, server, conv_id):
+        if _CHILD_MARK in (conv_id or ""):
+            return readonly_child()
+        if conv_id and _is_btw_session(conv_id):
+            return readonly_child(_BTW_READONLY_NOTE)
+        return None
+
     def find(self, conv_id: str) -> dict:
-        item = next((s for s in chats.claude_sessions(100000) if s["id"] == conv_id), None)
+        parent, marker, _ = conv_id.partition(_CHILD_MARK)
+        item = next((s for s in chats.claude_sessions(100000) if s["id"] == parent), None)
+        if marker and item:
+            item = next((kid for kid in self._children(item) if kid["id"] == conv_id), None)
         if item is None:
             raise NotFound("找不到这个对话（可能已归档或删掉了）")
         return item
 
     def transcript_path(self, item: dict):
-        return chats.claude_transcript(item)
+        return item.get("_child_file") or chats.claude_transcript(item)
 
     def parse_lines(self, lines, context=None, parsed=None):
-        return chats.parse_claude(lines, context, parsed)
+        child = _CHILD_MARK in ((context or {}).get("thread_id") or "")
+        return chats.parse_claude(lines, context, parsed, include_sidechain=child)
+
+    def parse_for_item(self, item, lines):
+        return chats.parse_claude(lines, include_sidechain=item.get("kind") == "subagent")
 
     def record_uuid(self, raw: bytes) -> str:
         return chats.record_uuid(raw)
@@ -259,7 +391,53 @@ class ClaudeAgent(Agent):
         return context.get("activity_turn")
 
     def catalog_entries(self, limit: int) -> list[dict]:
-        return chats.claude_sessions(limit)
+        all_sessions = chats.claude_sessions(100000)
+        all_ids = {item["id"] for item in all_sessions}
+        parents: dict[str, str] = {}
+        kinds: dict[str, str] = {}
+        for item in all_sessions:
+            parent, kind = _claude_lineage(item)
+            if parent:
+                parents[item["id"]] = parent
+                kinds[item["id"]] = kind
+        roots = []
+        grouped: dict[str, list[dict]] = {}
+        for item in all_sessions:
+            tid = item["id"]
+            root = _resolve_root(tid, all_ids, parents)
+            if root is None:
+                roots.append(item)
+            else:
+                st = chats.summary_for(self, item)["status"]
+                kid = dict(
+                    app=self.id,
+                    id=tid,
+                    title=chats.one_line(item.get("title") or "（无标题）", 120),
+                    cwd=item.get("cwd") or "",
+                    folder=item.get("folder") or "",
+                    updated=item.get("updated") or 0,
+                    kind=kinds.get(tid, "side_session"),
+                    parent=root,
+                    readable=True,
+                    status=st,
+                )
+                grouped.setdefault(root, []).append(kid)
+                for sub in self._children(item):
+                    grouped.setdefault(root, []).append(dict(sub, parent=root))
+        items = []
+        for item in roots:
+            kids = [child_row(k) for k in grouped.get(item["id"], [])] + [child_row(k) for k in self._children(item)]
+            items.append(attach_children(dict(item), kids))
+        return sorted(items, key=lambda item: (-item["updated"], item["id"]))[:limit]
+
+    def children(self, tid, offset=0, limit=50):
+        for row in self.catalog_entries(100000):
+            if row["id"] == tid:
+                return paginate_children(row.get("children", []), offset, limit)
+        item = self.find(tid)
+        kids = self._children(item) if item.get("kind") != "subagent" else []
+        kids.sort(key=lambda kid: (-kid["updated"], kid["id"]))
+        return paginate_children(kids, offset, limit)
 
     def summary(self, item: dict) -> dict:
         return chats.summary_for(self, item)
@@ -875,10 +1053,10 @@ class ClaudeAgent(Agent):
                 "fresh": q.get("fresh") == "1",
                 "from": "iPhone" if "iPhone" in ua else "Android" if "Android" in ua else "other",
             })
-            handler._json({
+            handler._json(self.attach_capabilities_now(handler, tid, {
                 **handler.server.claude.state(tid, q.get("fresh") == "1"),
                 "images": handler.server.codex.message_images(tid),
-            })
+            }))
         except Exception as exc:
             handler._json({"error": str(exc)}, 400)
 
@@ -904,6 +1082,13 @@ class ClaudeAgent(Agent):
     def http_send(self, handler, body: dict) -> None:
         import time
         started = time.monotonic()
+        tid = str(body.get("id") or "")
+        if _CHILD_MARK in tid:
+            handler._json({"error": "这是子智能体记录，请回到主对话操作", "not_submitted": True}, 409)
+            return
+        if _is_btw_session(tid):
+            handler._json({"error": _BTW_READONLY_NOTE, "not_submitted": True}, 409)
+            return
         if body.get("intent") == "steer" and (body.get("expected_turn") or body.get("turn_id")):
             def run():
                 tid = str(body.get("id", ""))

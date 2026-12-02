@@ -88,7 +88,8 @@ class RequestTiming:
 
 
 class NewConversations:
-    def __init__(self,history,references,bridge,desktop,root=None):
+    def __init__(self,history,references,bridge,desktop,root=None,delegations=None):
+        self.delegations=delegations
         self.history=history;self.references=references;self.bridge=bridge;self.desktop=desktop
         self.claude=None  # claude_control.Controller, set by remote.py: a new Claude conversation's model and effort
         self.root=Path(root or DATA/'attachments');self.root.mkdir(exist_ok=True,parents=True)
@@ -154,6 +155,10 @@ class NewConversations:
         return row[0],json.loads(row[1]),json.loads(row[2]),row[3]
 
     def _save(self,rid,state,data,result):
+        parent=data.get('submitted',{}).get('parent')
+        if self.delegations and parent and data.get('id') and not data.get('parent_recorded'):
+            self.delegations.record_link(data['app'],data['id'],parent['app'],parent['id'],source='teleply_new')
+            data['parent_recorded']=True
         with self._db() as con:con.execute('UPDATE requests SET state=?,data=?,result=? WHERE id=?',(state,json.dumps(data,ensure_ascii=False),json.dumps(result,ensure_ascii=False),rid))
 
     def upload(self,rid,name,raw):
@@ -204,6 +209,11 @@ class NewConversations:
         with self.lock:
             state,data,result,_=self._read(rid)
             supplied={k:body.get(k) for k in ('app','folder','text','attachments','references','projectless','settings','permission','permission_confirmed')}
+            if 'parent' in body:
+                from delegations import endpoint
+                parent_app,parent_id=endpoint(body['parent'])
+                _agent(parent_app)
+                supplied['parent']={'app':parent_app,'id':parent_id}
             if not supplied['permission']:
                 supplied.pop('permission');supplied.pop('permission_confirmed')
             if not supplied['projectless']:supplied.pop('projectless')  # as stored before projectless existed
