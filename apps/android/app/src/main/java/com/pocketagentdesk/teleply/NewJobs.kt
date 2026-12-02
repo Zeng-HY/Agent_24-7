@@ -65,7 +65,7 @@ fun newJobProgress(job: NewJob): String {
     }
 }
 /** A row above the list for a job not on screen (web dockText). */
-fun newJobDock(job: NewJob) = sourceName(job.app) + " · " + newJobState(job) + " · " + job.text.replace(Regex("\\s+"), " ").trim().take(60).ifBlank { "新对话" }
+fun newJobDock(job: NewJob, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin) = sourceName(job.app, catalog) + " · " + newJobState(job) + " · " + job.text.replace(Regex("\\s+"), " ").trim().take(60).ifBlank { "新对话" }
 
 /**
  * The jobs of one computer, kept on this phone until they are opened or removed (a day for one that went through).
@@ -150,11 +150,11 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
         scope.launch {
             var again = 500L
             try {
-                val r = service.detail(k.device, "chat/new/state", mapOf("request_id" to rid))
+                val r = service.detail(k.device, "chat/new/state", mapOf("request_id" to rid, "app" to job.app))
                 val now = current(rid) ?: return@launch
                 require(r.string("request_id").let { it.isBlank() || it == rid }) { "回执身份不匹配" }
                 // The computer has no submission for it: the same request may be sent on, it would not be created twice.
-                val pending = if (r.string("state") == "draft") JSONObject(r.toString()).put("state", "unconfirmed").put("can_submit", true).put("message", "服务器尚无提交记录。可继续发送同一请求，不会重复创建。") else r
+                val pending = if (r.string("state") == "draft") JSONObject(r.toString()).put("state", "unconfirmed").put("can_submit", true).put("message", "还没有发送记录。点「继续发送」不会重复创建对话。") else r
                 val next = now.copy(pending = pending.toString(), note = "")
                 put(next)
                 when (next.state) {

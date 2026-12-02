@@ -10,6 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -47,6 +48,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -88,6 +90,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -119,16 +122,13 @@ fun InputArea(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: Work
             val saved = remember(ws.saved) { json(ws.saved) }
             // Only the bars above the card animate their height: the animation clips, and would cut the card's shadow.
             Column(Modifier.fillMaxWidth().animateContentSize()) {
-                AskBar(s.app, cards, saved, chat, vm, onAsk)
-                QueueTray(s.app, chat, raw, vm, ws)
+                AskBar(s.app, s.catalog, cards, saved, chat, vm, onAsk)
+                QueueTray(s.app, s.catalog, chat, raw, vm, ws)
+                // 11-27 S5/S2: a steer waiting for the current step, with 结束这条命令 when it can be ended.
+                SteerWaitBar(s, chat, raw, vm)
                 val last = chat.submissions.firstOrNull { it.label != RemovedLabel }
                 if (last != null && last.action == "send" && last.label == "未接收") RejectedBar(last, chat, vm)
-                if (last != null && last.label == "送达状态待确认") {
-                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(TeleplyShape.Tray).background(p.noteBg).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("上一条送达状态待确认", style = MaterialTheme.typography.note, color = p.noteText, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
-                        PillButton("核对待发送消息", { vm.composer.check(last) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting)
-                    }
-                }
+                SendStateBar(last, chat, vm)
             }
             ComposerCard(s, vm, chat, ws, raw, saved)
         }
@@ -161,18 +161,76 @@ private fun RejectedBar(record: Submission, chat: ComposerState, vm: ReaderViewM
 }
 
 /**
+ * The bar above the input card for a send still to be settled (11-26, design 3.1): 电脑没收到 with 重发 / 恢复草稿 /
+ * 移除, or 送达状态待确认 with 核对 / 移除 (and 恢复草稿 when the computer could not say whether it got it). Every 核对
+ * leaves one line for a few seconds; 移除 on 待确认 asks first, because the computer may have the message after all.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SendStateBar(record: Submission?, chat: ComposerState, vm: ReaderViewModel) {
+    val p = LocalTeleply.current
+    if (record == null || record.label !in listOf("送达状态待确认", MissingLabel)) return
+    val missing = record.label == MissingLabel
+    val checking = chat.checking == record.request
+    val body = remember(record.body) { json(record.body) }
+    // The computer answered unknown without missing: an older computer, or one that cannot read its record.
+    val unknown = !missing && body.optBoolean(ReceiptUnknownKey)
+    val canRestore = chat.draft.isBlank()
+    var confirming by remember(record.request) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(TeleplyShape.Tray).background(if (missing) p.stopBg else p.noteBg).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)) {
+        Text(
+            if (missing) "电脑没收到这条消息，可以重发。" else "上一条送达状态待确认",
+            style = MaterialTheme.typography.note, color = if (missing) p.stopText else p.noteText, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        if (unknown) Text("电脑查不到这条的记录，可能没收到。", style = MaterialTheme.typography.note, color = p.noteText, modifier = Modifier.padding(top = 2.dp))
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (missing) {
+                PillButton("重发", { vm.composer.resend(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && chat.control.available, description = "用原来的请求编号和原来的内容再发一次")
+                PillButton("恢复草稿", { vm.composer.restoreAndRemove(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = canRestore && !chat.submitting)
+                PillButton("移除", { vm.composer.dismiss(record) }, style = PillStyle.Text, minHeight = 36.dp, description = "移除这条电脑没收到的记录")
+            } else {
+                PillButton(if (checking) "核对中…" else "核对待发送消息", { vm.composer.check(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && !checking)
+                if (unknown) PillButton("恢复草稿", { vm.composer.restoreAndRemove(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = canRestore && !chat.submitting)
+                PillButton("移除", { confirming = true }, style = PillStyle.Text, minHeight = 36.dp, description = "移除这条待确认的记录")
+            }
+        }
+        // The button stays visible when the box has words; this says why it cannot be used (11-26).
+        if (!canRestore && (missing || unknown)) {
+            Text("输入框里有字，先清空才能恢复", style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+        }
+    }
+    if (confirming) RemovePendingDialog(onConfirm = { confirming = false; vm.composer.dismiss(record) }, onDismiss = { confirming = false })
+}
+
+/** 移除 on a 待确认 copy asks first: only the phone forgets it, the computer may still have the message (design 3.1 item 4). */
+@Composable
+internal fun RemovePendingDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val p = LocalTeleply.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("移除这条记录？") },
+        text = { Text("只从手机上去掉这条。如果电脑其实收到了，它仍会出现在对话里。") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("移除", color = p.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/**
  * Question bar: orange dot, one line of summary, the web's wording on the right ("去选择 ›" / "去处理 ›").
  * A tap scrolls to the first open card in the timeline. After Codex got an answer: "答案已提交，等 Codex 接着做".
  */
 @Composable
-private fun AskBar(app: String, cards: List<PendingCard>, saved: JSONObject, chat: ComposerState, vm: ReaderViewModel, onAsk: () -> Unit) {
+private fun AskBar(app: String, catalog: AgentCatalogSnapshot, cards: List<PendingCard>, saved: JSONObject, chat: ComposerState, vm: ReaderViewModel, onAsk: () -> Unit) {
     val p = LocalTeleply.current
     val first = cards.firstOrNull() ?: return
-    val codexSent = app == "codex" && saved.optJSONObject("pending_action")?.let { it.string("route") == "codex/answer" && it.string("status") == "done" } == true
+    if (first.kind == "approval") GuideTip("approval", "看清助手要做的事，再点批准。")
+    val layout = catalog.cardLayout(app)
+    val codexSent = layout == "codex.v1" && saved.optJSONObject("pending_action")?.let { it.string("route") == "codex/answer" && it.string("status") == "done" } == true
     val (summary, go, action) = when {
         codexSent -> Triple("答案已提交，等 Codex 接着做", "刷新 ›", { vm.composer.refreshControl() })
-        app == "deepseek" -> Triple(first.summary + if (first.count > 1) "（共 ${first.count} 项）" else "", "去处理 ›", onAsk)
-        app == "claude" -> Triple(first.summary + if (first.progress.isNotBlank()) "（${first.progress}）" else "", "去选择 ›", onAsk)
+        layout == "deepseek.v1" -> Triple(first.summary + if (first.count > 1) "（共 ${first.count} 项）" else "", "去处理 ›", onAsk)
+        layout == "claude.v1" -> Triple(first.summary + if (first.progress.isNotBlank()) "（${first.progress}）" else "", "去选择 ›", onAsk)
         first.kind == "approval" -> Triple(first.summary, "去处理 ›", onAsk)
         else -> Triple(first.summary, "去选择 ›", onAsk)
     }
@@ -196,13 +254,18 @@ private fun AskBar(app: String, cards: List<PendingCard>, saved: JSONObject, cha
 
 /** Queued messages right above the input card; each can be handed to the running turn now (立即补充) or withdrawn. */
 @Composable
-private fun QueueTray(app: String, chat: ComposerState, raw: JSONObject, vm: ReaderViewModel, ws: WorkspaceState) {
+private fun QueueTray(app: String, catalog: AgentCatalogSnapshot, chat: ComposerState, raw: JSONObject, vm: ReaderViewModel, ws: WorkspaceState) {
     val p = LocalTeleply.current
     val menus = LocalMenuHost.current
+    val info = catalog.info(app)
+    // 此刻能力（第二批设计 A1）：排队消息的「立即补充」「撤回」跟着控制态走。
+    val caps = catalog.capsAt(app, raw)
+    val layout = info.ui.cardLayout
     data class Row3(val id: String, val text: String, val token: String)
-    val rows = if (app == "claude") raw.rows("queued") { Row3(it.string("id"), it.string("text"), it.string("token")) }
+    val rows = if (layout == "claude.v1") raw.rows("queued") { Row3(it.string("id"), it.string("text"), it.string("token")) }
     else chat.control.queued.map { Row3(it.id, it.text, "") }
     if (rows.isEmpty()) return
+    val canPromote = caps.steer || "steer" in caps.sendModes
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(TeleplyShape.Tray).background(p.tray).padding(vertical = 4.dp)) {
         rows.forEach { row ->
             val anchor = remember(row.id) { MenuAnchor() }
@@ -211,15 +274,17 @@ private fun QueueTray(app: String, chat: ComposerState, raw: JSONObject, vm: Rea
                 Spacer(Modifier.width(8.dp))
                 Text(row.text, style = MaterialTheme.typography.bodyMedium, color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
                 val running = chat.control.running
-                PillButton(
-                    "立即补充",
-                    { if (app == "claude") vm.workspace.action("claude/choose", JSONObject().put("token", row.token), local = claudePress("steer", row.id)) else vm.composer.promote(row.id) },
-                    style = PillStyle.Text,
-                    minHeight = 36.dp,
-                    enabled = running && !chat.submitting && !ws.busy && (app != "claude" || row.token.isNotBlank()),
-                    description = "立即补充：${row.text}",
-                )
-                if (app != "claude") TeleplyIconButton(TeleplyIcons.More, "这条排队消息的更多操作", {
+                if (canPromote) {
+                    PillButton(
+                        "立即补充",
+                        { if (layout == "claude.v1") vm.workspace.action("claude/choose", JSONObject().put("token", row.token), local = claudePress("steer", row.id)) else vm.composer.promote(row.id) },
+                        style = PillStyle.Text,
+                        minHeight = 36.dp,
+                        enabled = running && !chat.submitting && !ws.busy && (layout != "claude.v1" || row.token.isNotBlank()),
+                        description = "立即补充：${row.text}",
+                    )
+                }
+                if (layout != "claude.v1" && caps.queue) TeleplyIconButton(TeleplyIcons.More, "这条排队消息的更多操作", {
                     menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowEnd, "排队消息", width = 220.dp) {
                         MenuRow("撤回这条", { vm.composer.cancel(row.id) }, enabled = chat.control.queueAvailable && !chat.submitting, danger = true)
                     })
@@ -236,15 +301,20 @@ private fun QueueTray(app: String, chat: ComposerState, raw: JSONObject, vm: Rea
  * the composer was left and opened again). Pure, so the JVM tests can read it without a screen.
  */
 internal fun statusLineText(chatError: String?, wsError: String?, paneOpen: Boolean, local: String, result: String,
-                            unknown: Boolean, away: String?, receipt: String?): String? = when {
+                            unknown: Boolean, away: String?, receipt: String?, capsNote: String? = null,
+                            checkNote: String? = null): String? = when {
     chatError != null -> chatError
     wsError != null && !paneOpen -> wsError
+    // 11-26: a 核对 just finished; the line stays a few seconds (design 3.1 item 5).
+    checkNote != null -> checkNote
     local.isNotBlank() -> local
     result.isNotBlank() && !paneOpen && away == null -> result
     unknown -> "上次操作的结果还没确认"
     // The computer's words on why the next message cannot go, in place of an old receipt (10-27).
+    // 此刻能力说不能发（第二批 A1）：控制态 capability_notes 里的原因。
+    capsNote != null -> capsNote
     away != null -> away
-    receipt != null && receipt != "送达状态待确认" -> receipt
+    receipt != null && receipt !in listOf("送达状态待确认", MissingLabel) -> receipt
     else -> null
 }
 
@@ -254,19 +324,15 @@ internal fun statusLineText(chatError: String?, wsError: String?, paneOpen: Bool
  * nothing to say. A source action whose result is unknown offers 核对.
  */
 @Composable
-private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObject, local: String, vm: ReaderViewModel, away: String?, pill: VoicePill? = null) {
+private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObject, local: String, vm: ReaderViewModel, away: String?, pill: VoicePill? = null, canOpen: Boolean = true, capsNote: String? = null) {
     val p = LocalTeleply.current
     if (pill != null) {
-        // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(pill.text, style = MaterialTheme.typography.note, color = if (pill.error) p.error else p.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
-            if (pill.action != null && pill.run != null) PillButton(pill.action, pill.run, style = PillStyle.Text, minHeight = 32.dp)
-        }
+        VoicePillRow(pill)
         return
     }
     val receipt = chat.submissions.firstOrNull { it.label != RemovedLabel }?.label?.takeIf { it != "未接收" }
     val unknown = saved.optJSONObject("pending_action")?.string("status") == "unknown"
-    val text = statusLineText(chat.error, ws.error, ws.pane != null, local, ws.result, unknown, away, receipt)
+    val text = statusLineText(chat.error, ws.error, ws.pane != null, local, ws.result, unknown, away, receipt, capsNote, chat.checkNote.ifBlank { null })
     val color = if (chat.error != null || ws.error != null && ws.pane == null) p.error else p.muted
     if (text == null) return
     val opens = !unknown && away != null && text == away
@@ -281,8 +347,67 @@ private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObjec
             modifier = Modifier.weight(1f).padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
         )
         if (unknown) PillButton("核对上次操作", vm.workspace::checkAction, style = PillStyle.Text, minHeight = 32.dp, enabled = !ws.busy && !ws.checking)
-        else if (opens) PillButton("电脑上打开", vm.workspace::openOnComputer, style = PillStyle.Text, minHeight = 32.dp, enabled = !ws.busy)
+        else if (opens && canOpen) PillButton("电脑上打开", vm.workspace::openOnComputer, style = PillStyle.Text, minHeight = 32.dp, enabled = !ws.busy)
     }
+}
+
+/**
+ * 11-27 S1: what the send button does while the assistant works. Tap steers when the assistant can take a steer; the
+ * long press offers a queue only when both are offered, so an assistant with just one keeps that one. Not running is
+ * the old 发送.
+ */
+internal enum class SendRun { Send, Steer, Queue }
+internal data class ComposerSendPlan(val run:SendRun,val label:String,val longPressQueues:Boolean)
+internal fun composerSendPlan(running:Boolean,sendModes:List<String>,queueAvailable:Boolean):ComposerSendPlan {
+    val steer="steer" in sendModes
+    val plain="send" in sendModes
+    val queue="queue" in sendModes && queueAvailable
+    return when {
+        !running -> ComposerSendPlan(SendRun.Send,"发送",false)
+        steer && queue -> ComposerSendPlan(SendRun.Steer,"发送（插话）",true)
+        steer -> ComposerSendPlan(SendRun.Steer,"发送（插话）",false)
+        queue -> ComposerSendPlan(SendRun.Queue,"发送并排队",false)
+        plain -> ComposerSendPlan(SendRun.Send,"发送",false)
+        else -> ComposerSendPlan(SendRun.Send,"发送",false)
+    }
+}
+/** 11-27 S5: the grey line under a waiting steer, in the current assistant's own name. */
+internal fun steerWaitingText(assistant:String,seconds:Long) = "等 $assistant 做完这一步再插进去 · 已等 $seconds 秒"
+/** 11-27 S2: the confirmation's words, §4.3 of the design. */
+internal fun killCommandConfirmText(assistant:String) = "$assistant 正在跑的这条命令会被结束，它的结果作废；你的话会马上交给 $assistant。"
+
+/**
+ * 11-27 S5/S2: while a steer waits for Codex's current step, say so with the phone's own seconds, and offer to end
+ * only the running command when the computer says that is possible. Its one result line stays under it.
+ */
+@Composable
+private fun SteerWaitBar(s:ReaderState,chat:ComposerState,raw:JSONObject,vm:ReaderViewModel) {
+    val p=LocalTeleply.current
+    val record=waitingSteer(chat.submissions,chat.control.running) ?: return
+    val assistant=s.catalog.name(s.app)
+    val since=chat.steerSince[record.request] ?: record.created
+    var now by remember(record.request) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(record.request) { while(true) { now=System.currentTimeMillis();delay(1_000) } }
+    val seconds=((now-since)/1000).coerceAtLeast(0)
+    var confirm by remember(record.request) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(bottom=8.dp).clip(TeleplyShape.Tray).background(p.noteBg).padding(start=14.dp,end=6.dp,top=8.dp,bottom=4.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text(
+                steerWaitingText(assistant,seconds),
+                style=MaterialTheme.typography.note,color=p.muted,
+                modifier=Modifier.weight(1f).padding(vertical=4.dp).semantics { liveRegion=LiveRegionMode.Polite },
+            )
+            if(canKillCommand(raw)) PillButton("结束这条命令，马上插话",{confirm=true},style=PillStyle.Text,minHeight=36.dp,enabled=!chat.killBusy,description="结束这条命令，马上插话")
+        }
+        if(chat.killNote.isNotBlank()) Text(chat.killNote,style=MaterialTheme.typography.note,color=if(chat.killFailed) p.error else p.muted,modifier=Modifier.padding(start=2.dp,bottom=4.dp).semantics { liveRegion=LiveRegionMode.Polite })
+    }
+    if(confirm) AlertDialog(
+        onDismissRequest={confirm=false},
+        title={Text("结束这条命令？")},
+        text={Text(killCommandConfirmText(assistant))},
+        confirmButton={TextButton(onClick={confirm=false;vm.composer.killCommand(record)}) { Text("结束命令",color=p.error) }},
+        dismissButton={TextButton(onClick={confirm=false}) { Text("取消") }},
+    )
 }
 
 /**
@@ -298,11 +423,11 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     val plus = remember { MenuAnchor() }
     val modelAnchor = remember { MenuAnchor() }
     val modeAnchor = remember { MenuAnchor() }
+    val sendAnchor = remember { MenuAnchor() }
     var note by remember(chat.key) { mutableStateOf("") }
     var confirm by remember { mutableStateOf<JSONObject?>(null) }
     val pickers = rememberAttachPickers(vm) { note = it }
     val voice = rememberPcVoice(vm)
-    voice.pill?.let { pill -> LaunchedEffect(pill.serial) { if (pill.hideAfter > 0) { kotlinx.coroutines.delay(pill.hideAfter); if (voice.pill?.serial == pill.serial) voice.pill = null } } }
     val hasExtras = saved.rows("uploads") { it }.isNotEmpty() || saved.rows("references") { it }.isNotEmpty()
     val newPage = isNewPage(s.chat)
     // TextFieldValue keeps IME composition and selection across state emissions.
@@ -319,11 +444,31 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(chat.focus) { if (chat.focus > 0) runCatching { requester.requestFocus(); keyboard?.show() } }
     val lift by animateFloatAsState(if (focused) 1f else 0f, label = "composer-focus")
-    val queue = chat.control.running && chat.control.queueAvailable
+    val info = s.catalog.info(s.app)
+    val caps = info.caps
+    // 此刻能力（第二批设计 A1）：发送方式、排队、插话、模型与模式按钮、「引用技能」都按最近一次控制态判断。
+    val live = s.catalog.capsAt(s.app, raw)
+    val layout = info.ui.cardLayout
+    // 11-27 S1: while the assistant works, a tap steers and a long press offers 排队 (when it offers both).
+    val plan = composerSendPlan(chat.control.running, live.sendModes, live.queue && chat.control.queueAvailable)
+    val sendAllowed = when (plan.run) {
+        SendRun.Queue -> true
+        SendRun.Steer -> "steer" in live.sendModes || "send" in live.sendModes
+        SendRun.Send -> "send" in live.sendModes
+    }
+    // 此刻不能发时，输入卡片的状态行写 capability_notes 里的原因（没有就不写，保持现在的样子）。
+    val checkingBranch = s.chat?.kind == "side_chat" && (chat.key?.chat != s.chat.id || raw.length() == 0)
+    val readOnly = raw.optJSONObject("capabilities_now")?.optJSONArray("send_modes")?.length() == 0
+    val sendNote = when {
+        checkingBranch -> "正在核对侧边对话的发送权限…"
+        readOnly -> s.catalog.noteAt(s.app, raw, "send").ifBlank { "此对话只读" }
+        live.sendModes.isEmpty() -> s.catalog.noteAt(s.app, raw, "send").ifBlank { null }
+        else -> null
+    }
     // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
-    val reachable = chat.control.available || sendsWhileAway(s.app)
-    val canSend = chat.ready && reachable && !chat.submitting && input.composition == null && (chat.draft.isNotBlank() || hasExtras) && chat.draft.trim().length <= 20000
-    val send = { if (canSend) controller.send(queue) }
+    val reachable = chat.control.available || sendsWhileAway(s.app, s.catalog)
+    val canSend = chat.ready && !checkingBranch && sendAllowed && reachable && !chat.submitting && input.composition == null && (chat.draft.isNotBlank() || hasExtras) && chat.draft.trim().length <= info.params.maxText
+    val send = { if (canSend) controller.send(plan.run == SendRun.Queue) }
     val narrow = LocalConfiguration.current.screenWidthDp < 370
     val shape = TeleplyShape.Composer
     val surface = if (LocalGlassMode.current == GlassMode.Solid) {
@@ -336,7 +481,8 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     }
     val maxField = (LocalConfiguration.current.screenHeightDp * 0.3f).dp
     Column(Modifier.fillMaxWidth().then(surface).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp)) {
-        StatusLine(chat, ws, saved, note, vm, awayReason(s.app, raw), voice.pill)
+        GuideTip("voice", "按住麦克风说话，松手后文字会放进输入框。")
+        StatusLine(chat, ws, saved, note, vm, awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote)
         if (!voice.active) Attachments(saved, vm)
         // While recording, the card shows what is heard in place of the text box (web: the box becomes the recorder).
         if (voice.active) VoiceLive(voice, Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
@@ -350,7 +496,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && event.isCtrlPressed) { send(); true } else false
                     },
-                enabled = chat.ready,
+                enabled = chat.ready && !(s.chat?.kind == "side_chat" && readOnly) && !checkingBranch,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
                 cursorBrush = SolidColor(p.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
@@ -362,28 +508,41 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
             // A new conversation's page (0.8, web): words only, sent once the conversation exists; no files or chips yet.
             else if (newPage) Spacer(Modifier.weight(1f))
             else {
-            TeleplyIconButton(TeleplyIcons.Plus, "添加附件或引用", {
-                menus?.show(MenuRequest(plus.bounds, MenuPlacement.BelowStart, "添加附件或引用", width = 240.dp) { AttachMenu(s.app, ws.ready, pickers, vm) })
-            }, modifier = Modifier.menuAnchor(plus), style = IconButtonStyle.Plain, tint = p.muted, enabled = ws.ready)
+            if (caps.attachments || caps.slashCommands) {
+                TeleplyIconButton(TeleplyIcons.Plus, "添加附件或引用", {
+                    menus?.show(MenuRequest(plus.bounds, MenuPlacement.BelowStart, "添加附件或引用", width = 240.dp) { AttachMenu(s.app, ws.ready, pickers, vm, s.catalog) })
+                }, modifier = Modifier.menuAnchor(plus), style = IconButtonStyle.Plain, tint = p.muted, enabled = ws.ready)
+            }
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (chipAway(s.app, raw)) {
+                if (chipAway(s.app, raw, s.catalog)) {
                     // Not open on the computer: the chip opens it there, as its menus would act on another conversation
                     // (web codex-ui.js, claude-ui.js "away"); the mode chip waits until then.
-                    ComposerChip("电脑上打开", vm.workspace::openOnComputer, narrow, description = "电脑上打开这个对话", away = true, enabled = !ws.busy)
+                    if (caps.open) ComposerChip("电脑上打开", vm.workspace::openOnComputer, narrow, description = "电脑上打开这个对话", away = true, enabled = !ws.busy)
                 } else {
-                    val (model, mode, plan) = chipLabels(s.app, raw, saved)
-                    val modeName = if (s.app == "deepseek") "权限" else "模式"
-                    ComposerChip(model, {
-                        menus?.show(MenuRequest(modelAnchor.bounds, MenuPlacement.BelowStart, "模型", width = 300.dp, scrolls = false, maxHeight = 480.dp) { ModelMenu(vm) })
-                    }, narrow, description = "模型：$model", modifier = Modifier.menuAnchor(modelAnchor))
-                    ComposerChip(mode, {
-                        menus?.show(MenuRequest(modeAnchor.bounds, MenuPlacement.BelowStart, modeName, width = 280.dp) { ModeMenu(vm) { confirm = it } })
-                    }, narrow, selected = plan, description = "$modeName：$mode", modifier = Modifier.menuAnchor(modeAnchor))
+                    val (model, mode, plan) = chipLabels(s.app, raw, saved, s.catalog)
+                    val showModel = "model" in live.settings
+                    // A2：控制态里有 capabilities_now 时只看此刻 settings；没有时连同 Codex 布局的旧规则。
+                    val showMode = modeAvailable(live, layout, hasCapsNow(raw))
+                    val modeName = if ("permission" in live.settings && "mode" !in live.settings) "权限" else "模式"
+                    if (showModel) {
+                        ComposerChip(model, {
+                            menus?.show(MenuRequest(modelAnchor.bounds, MenuPlacement.BelowStart, "模型", width = 300.dp, scrolls = false, maxHeight = 480.dp) { ModelMenu(vm) })
+                        }, narrow, description = "模型：$model", modifier = Modifier.menuAnchor(modelAnchor))
+                    }
+                    if (showMode) {
+                        ComposerChip(mode, {
+                            menus?.show(MenuRequest(modeAnchor.bounds, MenuPlacement.BelowStart, modeName, width = 280.dp) { ModeMenu(vm) { confirm = it } })
+                        }, narrow, selected = plan, description = "$modeName：$mode", modifier = Modifier.menuAnchor(modeAnchor))
+                    }
                 }
             }
             }
             MicButton(vm, voice, s, { input.selection.min to input.selection.max }) { note = it }
-            if (!voice.active) SendButton(if (queue) "发送并排队" else "发送", canSend, chat.submitting, send)
+            if (!voice.active) SendButton(
+                plan.label, canSend, chat.submitting, send,
+                onLongPress = if (plan.longPressQueues) ({ menus?.show(MenuRequest(sendAnchor.bounds, MenuPlacement.BelowEnd, "发送方式", width = 260.dp) { MenuRow("排队到这一轮结束后再发", { controller.send(true) }) }) }) else null,
+                modifier = Modifier.menuAnchor(sendAnchor),
+            )
         }
     }
     confirm?.let { option ->
@@ -432,10 +591,10 @@ private val ClaudeModes = mapOf("auto" to "Auto", "default" to "Manual", "accept
  * model, else its id; the recorded effort, else the desktop's; the desktop's mode, else the recorded one. So a
  * conversation the computer is not showing reads "Opus 5.5 · 高" and "Auto", not its bare id and 默认 (10-27).
  */
-fun chipLabels(app: String, raw: JSONObject, saved: JSONObject): Triple<String, String, Boolean> {
+fun chipLabels(app: String, raw: JSONObject, saved: JSONObject, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin): Triple<String, String, Boolean> {
     val settings = raw.optJSONObject("settings") ?: JSONObject()
-    return when (app) {
-        "claude" -> {
+    return when (catalog.cardLayout(app)) {
+        "claude.v1" -> {
             val name = listOf(raw.string("model_label"), raw.string("recorded_label"), settings.string("model")).firstOrNull { it.isNotBlank() }
             val recorded = settings.string("effort")
             val effort = if (recorded.isNotBlank()) effortName(recorded) else raw.string("effort_label")
@@ -444,18 +603,23 @@ fun chipLabels(app: String, raw: JSONObject, saved: JSONObject): Triple<String, 
             val mode = if (plan) "计划模式" else shown.ifBlank { ClaudeModes[settings.string("mode")] ?: "普通执行" }
             Triple(if (name == null) "模型" else "$name · ${effort.ifBlank { "默认" }}", mode, plan)
         }
-        "deepseek" -> {
+        "deepseek.v1" -> {
             val model = settings.string("model").ifBlank { "模型" }
             val effort = effortName(settings.string("reasoningEffort"))
             Triple(if (effort.isNotBlank()) "$model · $effort" else model, raw.string("permission_name").ifBlank { "权限" }, false)
         }
-        else -> {
+        "codex.v1" -> {
             val chosen = saved.optJSONObject("settings") ?: settings
             val id = chosen.string("model")
             val name = raw.optJSONObject("catalog")?.rows("models") { it }?.firstOrNull { it.string("id") == id }?.string("name")?.ifBlank { null } ?: id.ifBlank { "模型" }
             val effort = effortName(chosen.string("effort"))
             val plan = chosen.string("mode") == "plan"
             Triple(if (effort.isNotBlank()) "$name · $effort" else name, if (plan) "计划" else "普通执行", plan)
+        }
+        else -> {
+            val model = listOf(raw.string("model_label"), settings.string("model")).firstOrNull { it.isNotBlank() } ?: "模型"
+            val mode = listOf(raw.string("mode_label"), raw.string("permission_name"), settings.string("mode")).firstOrNull { it.isNotBlank() } ?: "模式"
+            Triple(model, mode, false)
         }
     }
 }
@@ -468,11 +632,11 @@ private fun notOnComputer(raw: JSONObject) = raw.has("available") && !raw.optBoo
  * claude-ui.js "away"): Codex not open on the computer; Claude not shown there with nothing recorded, since a pick in a
  * recorded Claude conversation switches the computer to it by itself.
  */
-fun chipAway(app: String, raw: JSONObject): Boolean {
+fun chipAway(app: String, raw: JSONObject, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin): Boolean {
     if (!notOnComputer(raw)) return false
-    return when (app) {
-        "codex" -> true
-        "claude" -> (raw.optJSONObject("settings") ?: JSONObject()).string("model").isBlank()
+    return when (catalog.cardLayout(app)) {
+        "codex.v1" -> true
+        "claude.v1" -> (raw.optJSONObject("settings") ?: JSONObject()).string("model").isBlank()
         else -> false
     }
 }
@@ -482,16 +646,17 @@ fun chipAway(app: String, raw: JSONObject): Boolean {
  * stays grey with no word on why (10-27). Claude's messages go all the same (the computer opens the conversation
  * itself, as on the web), so only its away chip says why there.
  */
-fun awayReason(app: String, raw: JSONObject): String? {
-    if (!notOnComputer(raw) || app == "claude" && !chipAway(app, raw)) return null
-    return raw.string("reason").ifBlank { if (app == "deepseek") null else "电脑上没有打开这个对话；点「电脑上打开」后再发" }
+fun awayReason(app: String, raw: JSONObject, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin): String? {
+    val layout = catalog.cardLayout(app)
+    if (!notOnComputer(raw) || layout == "claude.v1" && !chipAway(app, raw, catalog)) return null
+    return raw.string("reason").ifBlank { if (layout == "deepseek.v1" || !catalog.can(app) { it.open }) null else "电脑上没有打开这个对话；点「电脑上打开」后再发" }
 }
 
 /**
  * Whether a message can go while the computer shows another conversation: Claude's can (web sendConv; the computer
  * opens it, Windows 0.27.0-dev.19 and later), the others' cannot.
  */
-fun sendsWhileAway(app: String) = app == "claude"
+fun sendsWhileAway(app: String, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin) = catalog.cardLayout(app) == "claude.v1"
 
 /**
  * Claude's effort choices in the model menu. The desktop shows them as named levels (Low, Medium, High…) or as one
@@ -565,7 +730,9 @@ internal fun MenuScope.ChoiceList(efforts: List<Pair<String, String>>, effort: S
 private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
     val chat by vm.composer.state.collectAsStateWithLifecycle()
     val ws by vm.workspace.state.collectAsStateWithLifecycle()
+    val reader by vm.state.collectAsStateWithLifecycle()
     val app = ws.key?.app ?: return
+    val layout = reader.catalog.cardLayout(app)
     val c = vm.workspace
     val raw = remember(chat.control.raw) { json(chat.control.raw) }
     val saved = remember(ws.saved) { json(ws.saved) }
@@ -573,17 +740,17 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
     val current = raw.optJSONObject("settings") ?: JSONObject()
     LaunchedEffect(app, ws.key) { c.loadChoices(model = current.string("model")) }
     // A menu the computer opened for a pick is closed again with the phone's (web closeMenu).
-    DisposableEffect(app, ws.key) { onDispose { if (app == "claude") c.closeClaudeMenu() } }
+    DisposableEffect(app, ws.key, layout) { onDispose { if (layout == "claude.v1") c.closeClaudeMenu() } }
     val idle = !ws.busy
-    when (app) {
-        "codex" -> {
+    when (layout) {
+        "codex.v1" -> {
             val chosen = saved.optJSONObject("settings") ?: current
             val models = raw.optJSONObject("catalog")?.rows("models") { it }.orEmpty()
             val model = models.find { it.string("id") == chosen.string("model") }
             ChoiceList(model?.strings("efforts").orEmpty().map { it to effortName(it) }, chosen.string("effort"), idle, { e ->
                 c.selectSettings(JSONObject(chosen.toString()).put("effort", e), current)
             }) {
-                if (models.isEmpty()) MenuHint("电脑没有给出可选的模型")
+                if (models.isEmpty()) MenuHint("暂无可选模型")
                 models.forEach { m ->
                     val id = m.string("id")
                     val on = id == chosen.string("model")
@@ -593,7 +760,7 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
                 }
             }
         }
-        "claude" -> {
+        "claude.v1" -> {
             val catalog = choices.optJSONObject("source_catalog")
             if (catalog == null) {
                 // Only a conversation never read before waits here: the computer opens Claude's menus once.
@@ -628,7 +795,7 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
                 }
             }
         }
-        else -> {
+        "deepseek.v1" -> {
             val catalog = choices.optJSONObject("source_catalog")
             if (catalog == null) {
                 ws.choicesError?.let { MenuHint(it) } ?: MenuLoading("正在读取电脑上的模型…")
@@ -652,6 +819,7 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
                 }
             }
         }
+        else -> MenuHint("暂无可选模型")
     }
 }
 
@@ -660,23 +828,25 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
 private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> Unit) {
     val chat by vm.composer.state.collectAsStateWithLifecycle()
     val ws by vm.workspace.state.collectAsStateWithLifecycle()
+    val reader by vm.state.collectAsStateWithLifecycle()
     val app = ws.key?.app ?: return
+    val layout = reader.catalog.cardLayout(app)
     val c = vm.workspace
     val raw = remember(chat.control.raw) { json(chat.control.raw) }
     val saved = remember(ws.saved) { json(ws.saved) }
     val idle = !ws.busy
     val current = raw.optJSONObject("settings") ?: JSONObject()
-    when (app) {
-        "codex" -> {
+    when (layout) {
+        "codex.v1" -> {
             val chosen = saved.optJSONObject("settings") ?: current
             val mode = chosen.string("mode").ifBlank { "default" }
             listOf(Triple("default", "普通执行", null), Triple("plan", "计划", "先出计划，你确认后再执行")).forEach { (value, label, detail) ->
                 MenuRow(label, { if (mode != value) c.selectSettings(JSONObject(chosen.toString()).put("mode", value), current) }, detail = detail, trailing = check(mode == value), enabled = idle)
             }
         }
-        "claude" -> {
+        "claude.v1" -> {
             val options = raw.rows("mode_options") { it }
-            if (options.isEmpty()) MenuHint("电脑没有给出可选的模式")
+            if (options.isEmpty()) MenuHint("暂无可选模式")
             options.forEach { option ->
                 val on = current.string("mode") == option.string("name")
                 MenuRow(option.string("label").ifBlank { option.string("name") }, {
@@ -684,7 +854,7 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
                 }, trailing = check(on), enabled = idle)
             }
         }
-        else -> {
+        "deepseek.v1" -> {
             LaunchedEffect(ws.key) { c.loadChoices() }
             val permissions = remember(ws.choices) { json(ws.choices).optJSONObject("permissions") }
             if (permissions == null) {
@@ -701,6 +871,7 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
                 }, detail = option.string("description").ifBlank { null }, trailing = check(on), enabled = idle)
             }
         }
+        else -> MenuHint("暂无可选设置")
     }
 }
 
@@ -742,13 +913,21 @@ fun rememberAttachPickers(vm: ReaderViewModel, onNote: (String) -> Unit): Attach
 
 /** ＋ (web newAddMenu, spec 4.3 and 4.4): the camera, the phone's photos and files, the computer's files, references. */
 @Composable
-fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm: ReaderViewModel) {
-    MenuRow("拍照", pickers::camera, icon = TeleplyIcons.Camera, enabled = ready)
-    MenuRow("手机照片", pickers::photo, icon = TeleplyIcons.Image, enabled = ready)
-    MenuRow("手机文件", pickers::file, icon = TeleplyIcons.File, enabled = ready)
-    MenuRow("从电脑选择文件", { vm.workspace.panel("remote") }, icon = TeleplyIcons.Window, enabled = ready)
-    MenuRow("引用对话", { vm.workspace.panel("chat") }, icon = TeleplyIcons.Chat, enabled = ready)
-    if (app != "deepseek") MenuRow("引用技能", { vm.workspace.panel("skill") }, icon = TeleplyIcons.Skill, enabled = ready)
+fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm: ReaderViewModel, catalog: AgentCatalogSnapshot = LocalAgentCatalog.current) {
+    val caps = catalog.info(app).caps
+    val layout = catalog.cardLayout(app)
+    // A2：「引用技能」不再按助手名字藏：说明书有 skills 就按此刻能力，老电脑沿用旧规则。
+    val raw = runCatching { JSONObject(vm.composer.state.value.control.raw) }.getOrDefault(JSONObject())
+    val live = catalog.capsAt(app, raw)
+    if (caps.attachments) {
+        GuideTip("image", "点手机照片就能加图片。")
+        MenuRow("拍照", pickers::camera, icon = TeleplyIcons.Camera, enabled = ready)
+        MenuRow("手机照片", pickers::photo, icon = TeleplyIcons.Image, enabled = ready)
+        MenuRow("手机文件", pickers::file, icon = TeleplyIcons.File, enabled = ready)
+        MenuRow("从电脑选择文件", { vm.workspace.panel("remote") }, icon = TeleplyIcons.Window, enabled = ready)
+        MenuRow("引用对话", { vm.workspace.panel("chat") }, icon = TeleplyIcons.Chat, enabled = ready)
+    }
+    if (skillsAvailable(live, layout)) MenuRow("引用技能", { vm.workspace.panel("skill") }, icon = TeleplyIcons.Skill, enabled = ready)
 }
 
 /**
@@ -764,7 +943,8 @@ fun Attachments(saved: JSONObject, vm: ReaderViewModel) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 6.dp, end = 6.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         uploads.forEach { row ->
             val status = when (row.string("status")) { "ready" -> null; "uploading", "checking" -> "上传中"; else -> "上传失败" }
-            Tile(if (row.optBoolean("image")) TeleplyIcons.Image else TeleplyIcons.File, row.string("name"), status, status == "上传失败", "移除附件 ${row.string("name")}", row.string("preview").ifBlank { null }, { looking = it }) { vm.workspace.removeUpload(row.string("local")) }
+            val image = row.optBoolean("image")
+            Tile(if (image) TeleplyIcons.Image else TeleplyIcons.File, row.string("name"), status, status == "上传失败", "移除附件 ${row.string("name")}", row.string("preview").ifBlank { null }, { looking = it }, fileMark = if (image) null else row.string("name")) { vm.workspace.removeUpload(row.string("local")) }
         }
         refs.forEach { ref ->
             val name = ref.string("name").ifBlank { ref.string("title") }
@@ -776,7 +956,7 @@ fun Attachments(saved: JSONObject, vm: ReaderViewModel) {
 
 /** [preview]: a picture's preview, drawn small in place of the icon and name, opened large ([onLook]) when tapped. */
 @Composable
-private fun Tile(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, status: String?, failed: Boolean, removeLabel: String, preview: String? = null, onLook: (String) -> Unit = {}, onRemove: () -> Unit) {
+private fun Tile(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, status: String?, failed: Boolean, removeLabel: String, preview: String? = null, onLook: (String) -> Unit = {}, fileMark: String? = null, onRemove: () -> Unit) {
     val p = LocalTeleply.current
     val thumbnail by produceState<ImageBitmap?>(null, preview) { value = preview?.let { withContext(Dispatchers.IO) { photoThumbnail(it, 160)?.asImageBitmap() } } }
     val picture = thumbnail
@@ -784,7 +964,8 @@ private fun Tile(icon: androidx.compose.ui.graphics.vector.ImageVector, name: St
         if (picture != null && preview != null) {
             Image(picture, contentDescription = "放大看 $name", contentScale = ContentScale.Crop,
                 modifier = Modifier.padding(vertical = 4.dp).size(40.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { onLook(preview) })
-        } else Icon(icon, contentDescription = null, tint = if (failed) p.error else p.muted, modifier = Modifier.size(16.dp))
+        } else if (fileMark != null) FileTypeIcon(fileMark, 18.dp)
+        else Icon(icon, contentDescription = null, tint = if (failed) p.error else p.muted, modifier = Modifier.size(16.dp))
         if (picture == null || status != null) Column(Modifier.weight(1f, fill = false).padding(start = 6.dp, top = 6.dp, bottom = 6.dp)) {
             if (picture == null) Text(name, style = MaterialTheme.typography.bodySmall, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (status != null) Text(status, style = MaterialTheme.typography.labelSmall, color = if (failed) p.error else p.muted)
@@ -811,18 +992,22 @@ fun PhotoViewer(path: String, onClose: () -> Unit) {
 
 /**
  * 40dp accent circle, 48dp target, bottom right; shrinks to 0.88 when pressed. [label] is what TalkBack reads:
- * "发送并排队" while running (B05), "创建并发送" in a new conversation.
+ * "发送（插话）" while the assistant works (11-27 S1), "发送并排队" when that is the only way, "创建并发送" in a new
+ * conversation. [onLongPress], when the assistant takes both, opens 排队 to this turn's end.
  */
 @Composable
-fun SendButton(label: String, enabled: Boolean, submitting: Boolean, onClick: () -> Unit) {
+fun SendButton(label: String, enabled: Boolean, submitting: Boolean, onClick: () -> Unit, onLongPress: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     val p = LocalTeleply.current
     val interaction = remember { MutableInteractionSource() }
     Box(
-        Modifier.minimumInteractiveComponentSize().size(40.dp)
+        modifier.minimumInteractiveComponentSize().size(40.dp)
             .pressScale(interaction, 0.88f)
             .clip(CircleShape)
             .background(if (enabled) p.accent else p.control)
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(
+                if (onLongPress != null) Modifier.combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onLongClickLabel = "按住可排队", onLongClick = onLongPress, onClick = onClick)
+                else Modifier.clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+            )
             .semantics { contentDescription = label; if (submitting) stateDescription = "提交中" },
         contentAlignment = Alignment.Center,
     ) {

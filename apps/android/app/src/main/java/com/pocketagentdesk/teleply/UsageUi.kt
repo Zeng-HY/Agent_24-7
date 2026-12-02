@@ -101,8 +101,9 @@ fun UsageSheet(vm: ReaderViewModel, onClose: () -> Unit) {
     }
 
     TeleplySheet("用量", onClose) {
+        val catalog = LocalAgentCatalog.current
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Codex 和 Claude 的用量", style = MaterialTheme.typography.bodyMedium, color = p.muted, modifier = Modifier.weight(1f))
+            Text(catalog.usageTitle("各助手的用量"), style = MaterialTheme.typography.bodyMedium, color = p.muted, modifier = Modifier.weight(1f))
             PillButton("刷新", { load() }, style = PillStyle.Text, enabled = !loading && !sending, minHeight = 36.dp)
         }
         if (loading && report == null) Text("读取中…", style = MaterialTheme.typography.note, color = p.muted)
@@ -120,6 +121,9 @@ fun UsageSheet(vm: ReaderViewModel, onClose: () -> Unit) {
                 asking = true
             }
             ClaudeBlock(data.claude)
+            data.agents.values
+                .filter { catalog.cardLayout(it.id) !in setOf("codex.v1", "claude.v1") }
+                .forEach { extra -> GenericUsageBlock(sourceName(extra.id, catalog), extra, data.now, zone) }
         }
     }
     if (asking) AlertDialog(
@@ -144,7 +148,7 @@ private fun CodexBlock(codex: CodexUsage, now: Long, sending: Boolean, zone: Zon
         Text(codex.reason.ifBlank { "读不到 Codex 的用量" }, style = MaterialTheme.typography.note, color = p.muted)
         return
     }
-    if (codex.reached != null) Text("Codex 的用量用完了", style = MaterialTheme.typography.note, color = p.error)
+    if (codex.reached != null) Text("已达用量上限", style = MaterialTheme.typography.note, color = p.error)
     codex.windows.forEach { window -> WindowRow(window, resetLine(window, codex.source, now, zone)) }
     val from = sourceLine(codex.source, codex.asOf, now, zone)
     if (from.isNotBlank()) Text(from, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
@@ -153,7 +157,7 @@ private fun CodexBlock(codex: CodexUsage, now: Long, sending: Boolean, zone: Zon
     }
     when {
         !codex.resets -> if (codex.source == "records") {
-            Text("重置次数要实时读到才显示，点「刷新」再读一次", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
+            Text("点「刷新」查看剩余重置次数。", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
         }
         codex.resetsAvailable == 0 -> Text("没有可用的重置次数", style = MaterialTheme.typography.note, color = p.muted)
         else -> {
@@ -194,6 +198,28 @@ private fun ClaudeBlock(claude: ClaudeUsage) {
         "读自电脑上的 Claude 窗口。Claude 只显示最紧的那一档。" + if (claude.minimized) "Claude 窗口最小化了，数字可能是旧的。" else "",
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted,
     )
+}
+
+@Composable
+private fun GenericUsageBlock(title: String, usage: AgentUsage, now: Long, zone: ZoneId) {
+    val p = LocalTeleply.current
+    Text(title, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = p.muted)
+    if (!usage.available) {
+        Text(usage.reason.ifBlank { "读不到 $title 的用量" }, style = MaterialTheme.typography.note, color = p.muted)
+        return
+    }
+    if (usage.windows.isEmpty()) {
+        if (usage.text.isNotBlank()) Text(usage.text, style = MaterialTheme.typography.bodyMedium, color = p.text)
+    } else {
+        usage.windows.forEach { window ->
+            val line = when {
+                window.resetsAt != null -> resetLine(window, usage.source, now, zone)
+                window.resetsText.isNotBlank() -> "${window.resetsText} 重置"
+                else -> ""
+            }
+            WindowRow(window, line)
+        }
+    }
 }
 
 /** One limit: its name and how much is used, a bar, and the line under it (when it resets, or nothing). */

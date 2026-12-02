@@ -270,58 +270,97 @@ SVG 的规则同第 4.2 节第 4 条。
 
 ### 10.3 线三 安卓「发送」
 
-（待填）
+已完成 P1、P2 的安卓部分，行为和文字按第 3.1、3.2 节。
+
+**P1 待确认能核对出结果、能重发、能移除**
+- 回执 `missing`：`receiptLabel` 增加 `missing`；`state` 是 `unknown` 且 `missing` 时标成「电脑没收到」。只有 `unknown` 的仍是「送达状态待确认」，并把「电脑查不到这条的记录，可能没收到。」记在本地副本的一个下划线字段里，不发给电脑。
+- 输入框上方：电脑没收到那条显示「电脑没收到这条消息，可以重发。」，按钮依次是「重发」「恢复草稿」「移除」；待确认显示「核对待发送消息」「移除」，老电脑（`unknown` 但没有 `missing`）多一行说明和「恢复草稿」。在待确认上点「移除」先弹确认：「只从手机上去掉这条。如果电脑其实收到了，它仍会出现在对话里。」
+- 重发用原来的 `request_id` 和原来的请求内容（去掉只给手机看的那些下划线字段），草稿不动；标签先回「提交中」，电脑回答「这次请求已提交过，结果尚未确认」时把这句话原样显示，标签回到「送达状态待确认」。
+- 恢复草稿把字放回输入框，同时把这副本标成「已移除」，之后再发是一条新请求。
+- 每次核对都有反馈：按钮显示「核对中…」，完成后输入卡状态栏显示一句结果，4 秒后消失；失败照旧显示「核对失败，原提交仍保留；不会自动重发。」
+- 复核后这一行改成按回执原文生成：`unknown` 且有 `missing` 是「已核对：电脑没收到」；`unknown` 没有 `missing` 是「已核对：电脑查不到这条的记录」；`dispatching` 是「已核对：电脑收到了，还在处理」；其他是「已核对：<标签>」。Claude 按它的记录说「已核对：已送达」「已核对：已排队」或「已核对：Claude 的记录里还没看到这条」。
+- Claude 的发送核对先问一次回执；回执说 `unknown` 且有 `missing` 时同样标成「电脑没收到」、可以重发；其他情况或回执读不到时，照旧问 Claude 的记录，不因此报核对失败。
+- 恢复草稿在输入框有字时不再消失：按钮一直显示但灰掉，下面写「输入框里有字，先清空才能恢复」；PendingSheet 同样。
+- 「同样的字还在待确认时拒绝再发」这条没有改，所以「电脑没收到」的记录不受限制。
+- PendingSheet 加入「电脑没收到」；待确认和电脑没收到两种记录也给出同样的按钮。
+
+**P2 气泡里画出消息自带的图片**
+- `Message` 新增 `images`；`parseMessage` 读电脑放在消息上的 `images`，电脑没有 `files` 时也读。
+- `sentPictures` 先放按发送记录配到的图，再放消息自带、按 `id` 还没出现过的图；只画 `url` 以 `/api/codex/image` 开头且 `id` 合规的项，只有 `path` 的项跳过。下载、缓存、看大图继续用原来的 `sentPicture`。
+- 演示世界新增「发送状态示例」：一条电脑没收到（可点重发、恢复草稿、移除），一条带图插话（图只在消息自己的 `images` 里）。
+
+**改了哪些文件**
+- 代码：`ChatController.kt`、`ChatCore.kt`、`SentPictures.kt`、`Models.kt`、`ChatUi.kt`（只改用户气泡的发送状态颜色和待核对面板）、`ComposerUi.kt`（只改发送状态栏、状态行和移除确认）、`FixtureApi.kt`（接上演示数据）；新建 `FixtureSendStory.kt`。
+- 测试：新建 `SendFixesTest.kt`；`SentPicturesTest.kt` 加两条；`ReaderUiScenarios.kt` 里演示列表的两处期望条数从 12 改成 13、13 改成 14（演示世界多了一条对话）。
+- `RelayApi.kt` 只加了一句注释，行为没变：统一回执本来就问 `/api/agents/<app>/receipt`，老电脑没有这条路时本地答 unknown，Claude 再回落到自己的记录。
+- 没有改版本号，没有开模拟器，没有连手机或安装 APK，没有碰别的工作树。
+
+**测试数字**
+- 开工前基线：在 `c12fa99` 的干净副本上跑 `gradlew.bat --offline testDebugUnitTest`，345 个测试全部通过（31 个结果文件，0 失败）。
+- 做完：`gradlew.bat --offline testDebugUnitTest` 358 个测试全部通过（32 个结果文件，0 失败，新增 13 个）；`gradlew.bat --offline assembleDebug` 通过。
 
 ### 10.4 线四 安卓「文件」
 
-（待填）
+结论：P5 已复现并修好，P4 安卓部分已做完。提交两次：`c814062`（P5，附带失败页要用的类型图标和图标表测试）、下一个提交（P4 各处接入和本节结果）。审阅后按意见补了第三个提交：把 1.0.11 的「电脑转 PDF」按原来的顺序接回来——文件或正文超过门槛、以及手机画失败时，电脑提供 `preview == "pdf"` 就先 `convert(...)`，转换不了才显示失败页；这次改动的测试、结果见下面各节。
+
+#### P5 复现了什么（先复现，再改）
+
+演示数据里加了一份运行时生成的大 Word「大文档.docx」：400 张表、每张表后一个分页符，`word/document.xml` 解开后约 17 MB（压缩后 406 KB），内容全部编造，仓库里不放生成好的文件（`FixtureApi.kt` 的 `madeUpBigWord()`，只在示例里生成一份）。同一条回答里还有同名的「大文档.pdf」。
+
+在模拟器（AVD `AgentRemoteFresh`，`-no-window -gpu swiftshader_indirect`）上用演示数据打开它，日志要点（全文在 `F:\Android-Dev\work\20261101-island-duplicates\20261126-and-files\repro-log-p5-prefix.txt`）：
+
+```
+CrRendererMain invoked oom-killer ...
+Out of memory: Killed process 5023 (ocessService0:0) ... anon-rss:1583044kB ...
+E/chromium( 4183): Renderer process (5023) crash detected (code -1).
+I/ActivityManager: Process com.google.android.webview:sandboxed_process0 ... has died: fg BTOP
+E/chromium( 4183): Render process (5023) kill (OOM or update) wasn't handed by all associated webviews, killing application.
+I/ActivityManager: Process com.pocketagentdesk.teleply.dev (pid 4183) has died: fg TOP
+```
+
+确认了设计里的推测：网页视图的渲染进程被系统结束（这里是 oom-killer，渲染进程 anon-rss 约 1.5 GB），程序没有实现 `onRenderProcessGone`，Chromium 就按规矩把整个程序结束。程序是被系统结束的，没有崩溃堆栈，就是用户说的闪退。用大文件时在模拟器上是第一次打开就复现（模拟器内存紧张，比真机更容易）；复现前整页只有空白，`tile_manager.cc` 一直在报 `tile memory limits exceeded`。
+
+#### P5 怎么改的
+
+- 程序里每一个网页视图的 `WebViewClient` 都实现 `onRenderProcessGone`，返回 `true`，把网页视图从父容器摘下来并销毁，当前页换成失败页：`PreviewUi.kt` 的两处（HTML 页面、Word/Excel 页面）和 `CodeViewer.kt` 一处。HTML 和代码页的失败页是同一段说明加「用其他应用打开」（代码页没有控制器，只说明）。
+- `OfficePreview` 不再收 `ByteArray`：改成 `OfficePreview(file, bytes, path, failed, modifier)`，`shouldInterceptRequest` 拿到 `file` 时用 `FileInputStream(path)` 开一个新的流交给网页（CSV 的文本仍用内存里的字节，它本来就是读出来的文字）。
+- `WorkspaceController.file()`：有缓存且文件有版本号时只把缓存的路径放进 `WorkspaceState.previewFile`，`preview` 保持 `null`；没有版本号、没法按版本缓存的老电脑才退回下载字节（这时仍受下面门槛约束，超过门槛的字节马上丢掉）。旧代码里「缓存写了就整份读回内存」那一行删掉了。
+- 大小门槛：打开前只读压缩包中央目录，不解压正文（`zipEntrySizes`，文件和内存字节两种都有）。`word/document.xml` 解开后超过 8 MB、Excel 的 `xl/worksheets/*.xml` 合计超过 8 MB，或者文件本身超过 15 MB，就不在手机里画；`OfficePreviewLimit` 从 30 MB 改成 15 MB。**不画时先走 1.0.11 的电脑转 PDF**：列表或 meta 里有 `preview == "pdf"`（页面数据里 `pdf: true`）就照旧调 `convert(...)` 显示电脑转的 PDF，文件超过 15 MB 时连原文件都不下载；电脑不提供这条路，才显示失败页，说明「文件太大，手机里不直接显示。」docx-preview/SheetJS 自己报失败（标题 `teleply:failed`）或渲染进程被结束时同样先试电脑的 PDF（`officeFailed`），转换失败或没有提供才落到失败页，说明用默认的「文件太大或太复杂，手机里画不出来。文件本身没有问题。」或电脑给的原因。
+- Word/Excel 失败页（`WorkspaceUi.kt` 的 `OfficeFailedPage`）：第 4.3 节的大号图标、文件名、标题「手机上显示不了这份文件」、说明，按钮「看 PDF 版」「用其他应用打开」「保存到文件」。看 PDF 版只在文件来自某条回答时找：从 `chat/files` 里找扩展名 pdf、名字去掉扩展名相同（不分大小写）的那个文件，找到才显示按钮；从电脑文件浏览打开的文件不找。
+- 离开页面时销毁网页视图：Word/Excel 和 HTML 原来有，`CodeViewer.kt` 原来没有，补上了。
+
+#### P4 怎么改的
+
+- 新文件 `FileTypeIcon.kt`：`FileTypeMark(label, color)` 的纯函数表和 `FileTypeIcon(name, size)`。图形用 Compose 代码画（Canvas 画一页纸，右上角折角用浅一档的颜色，中间白色粗体短字），不用图片素材、不用任何商标图形，深色模式同一套颜色；字多于 3 个时字号缩小。第 4.3 节每一行都照表实现，其他扩展名用大写、最多 4 个字符，没有扩展名就空着。
+- 接入：`ChatUi.kt` 的 `FileStripCard`/`FileStripThumb`（非图片文件、以及还没有缩略图的图片，34dp）；`ComposerUi.kt` 的附件 `Tile`（非图片附件，18dp）；`WorkspaceUi.kt` 的「不直接显示」那一屏（72dp）和 P5 的失败页（88dp）；「对话文件」和「电脑文件」列表的文件行（22dp，文件夹仍是文件夹图标）。
+- SVG：核对过，文件条里 `thumb` 为真的 SVG 本来就走 `FileStripThumb` 显示缩略图（`FileRef.picture = thumb && (view=="image"||view=="svg")`），没有缩略图时现在显示 SVG 图标；演示里的「标志.svg」确认有缩略图。
+- 列表行没有改 `Components.kt` 的 `CardRow`（不在 6.3 的清单里），而是在 `WorkspaceUi.kt` 里加了一个本地 `FileListRow`，外观照 `CardRow`，只把第一个图标换成类型图标。多了一小段重复的布局代码。
+
+#### 改了哪些文件
+
+- 代码（P5）：`PreviewUi.kt`（两处网页视图的 `onRenderProcessGone`、`OfficePreview` 改成流式读、失败页文字）、`CodeViewer.kt`（`onRenderProcessGone`、离开时销毁网页视图）、`WorkspaceController.kt`（大小门槛、`zipEntrySizes`/`officeTooLarge`、`siblingPdf`、`officeFailed` 和 `file()` 的取字节方式）、`WorkspaceUi.kt`（Word/Excel 失败页 `OfficeFailedPage`、网页视图停止页 `WebViewGonePage`、文件页接上流式来源）、`FixtureApi.kt`（演示的大 Word 和同名 PDF）、新建 `FileTypeIcon.kt`（P5 的失败页要用）。
+- 代码（P4）：`ChatUi.kt`（只文件条和文件块）、`ComposerUi.kt`（只附件图标）、`WorkspaceUi.kt`（「不直接显示」一屏、文件列表行）。
+- 测试：新建 `FileTypeIconTest.kt`、`OfficeLimitsTest.kt`，改 `WorkspaceControllerTest.kt`。
+- 文档：本节（`docs/handoff-1126-fixes.md`）。
+- 没改：版本号、`Models.kt`、`Components.kt`、`assets/office` 下的网页和脚本。为了不碰 6.3 清单之外的 `Components.kt`，列表行没有改 `CardRow`，而是在 `WorkspaceUi.kt` 里加了本地 `FileListRow`（外观照 `CardRow`，只换第一个图标）。
+
+#### 测试和模拟器验证
+
+- 开工基线：`testDebugUnitTest` 345 个测试，0 失败（31 个测试类）。
+- 最后：`testDebugUnitTest` 357 个测试，0 失败（33 个测试类）；`assembleDebug` 通过。新增测试：图标表每一行（`FileTypeIconTest`）、大小门槛和压缩包目录读取、演示的大 Word 确实超过门槛（`OfficeLimitsTest`）、控制器层的几件事——超过 15 MB 且有 `pdf: true` 时不下载原文件、直接走电脑的 PDF；正文超过 8 MB 且有 `pdf: true` 时走电脑的 PDF、没有时显示失败页；手机画失败且有 `pdf: true` 时走电脑的 PDF、转换失败显示失败页；docx-preview 失败且没有 PDF 时显示失败页并带同名 PDF；有缓存时从缓存路径流式读而不把整份文件放进状态（`WorkspaceControllerTest`）。
+- 模拟器（同一个 debug 包）：大 Word 连续打开 5 次（每次返回再打开），程序始终是同一个进程（pid 未变），5 次都是失败页，logcat 里没有 `Render process`/`oom-killer`/`tile memory` 行（`verify-log-p5-postfix.txt`），此时也没有任何 WebView 渲染进程（`ps -A | grep -c sandboxed` 为 0）。小的 Word「发布说明.docx」和 Excel「预算表.xlsx」照常显示。失败页的「看 PDF 版」能打开同名的「大文档.pdf」。
+- 截图在工作区 `F:\Android-Dev\work\20261101-island-duplicates\20261126-and-files\`：`shot-03-fixed-bigword-1.png`（大 Word 失败页）、`shot-04-same-named-pdf.png`（看 PDF 版打开的 PDF）、`shot-09-bigword-fifth-open.png`（第五次打开仍是失败页）、`shot-07-small-word-drawn.png`（小 Word）、`shot-08-small-excel-drawn.png`（小 Excel）、`shot-10-answer-file-strip-icons.png`（回答文件条的类型图标）、`shot-06-conversation-files-icons.png`（对话文件列表的类型图标）、`shot-11-composer-attachment-icon.png`（输入框附件的 CSV 图标）。
+
+#### 没做什么、要看的
+
+- 没有改版本号，没有推送、合并、打包、签名、上传；没有连真手机，没有读真实对话记录，没有调用真实电脑端；所有演示内容都是编造的。
+- 失败页的「看 PDF 版」按设计只在回答里找同名 PDF；它和 1.0.11 的「电脑转 PDF」（`preview: "pdf"`）是两条路：后者先走，转换失败才落到失败页，失败页上还能试同名 PDF。
+- 超过 8 MB 正文的 Word/Excel，为了判断正文大小仍要把文件取到手机上一次（只读压缩包目录）；超过 15 MB 的才完全不下载。这一点和「不把整份文件放进界面状态」不冲突，取来的文件在缓存里，页面读的是它的流。
+- 没有版本号的 Word/Excel（老电脑）仍然要把字节读到内存里才能画，这时没有可流式读的缓存文件；门槛（正文 8 MB、文件 15 MB）保证这份字节不会更大，超过门槛的会立即丢掉。真机上如果有大量这种老电脑文件，值得再看是否要给「无版本」的缓存另找键。
+- 第 4.3 节表里的字和颜色是逐行照抄的，但图标样式（折角大小、字号）是我定的，若要和 iPhone 像素级一致，合并后可以对一下截图（iPhone 那一份在线二）。
+- 演示的大 Word 是运行时生成的（列表里显示 405.9 KB，解开正文约 17 MB），所以仓库里没有大文件；每次启动示例第一次打开它要多花一两秒生成。
+- `WorkspaceUi.kt` 同时被 P5 和 P4 用到：P5 的失败页要用第 4.3 节的图标，所以 `FileTypeIcon.kt` 和图标表测试先随 P5 提交，其余接入在 P4 的提交里。
 
 ### 10.5 线五 电脑
 
-结论：第 7.1 节 1-7 条和第 7.2 节都做完了，相关测试 297 个全过；全量 pytest 除「这台机器没装 Playwright 浏览器」造成的失败外没有别的失败。
-
-**做了什么**
-
-P6（第 7.1 节）：
-1. 改成按卡片数：`chats.Desktop._claude_attachment_cards` 给每个「Remove …」按钮找最近的、同时包含这张卡片预览的祖先，按 RuntimeId 归并；找不到时按屏幕位置归并（中点横竖都相差不超过 24 px 算同一张，`CLAUDE_CARD_NEAR`）。一张卡片两个按钮算 1 张；两张卡片即使预览同名（剪贴板图都叫 `image.png`）也算 2 张。原来的规矩保留：看得见的 Remove image/attachment/file 算，看不见但预览在同一块里的也算。
-2. 贴一张后最多等 20 秒（`CLAUDE_ATTACH_WAIT`），数到想要的张数后再保持 0.6 秒（`CLAUDE_ATTACH_SETTLE`）不变才算成功；等的过程只按过一次 Ctrl+V。等的时候输入框或附件区正好在重画，这一轮不计数，继续等。
-3. 数到比第 N 张多就立刻停下不发送，报「电脑上 Claude 输入框里出现了 X 张图，比要发的多，尚未发送」。
-4. 失败后收回（`_claude_take_back`）：每张卡片按一次「Remove」，`SetValue('')` 清空字，等 3 秒（`CLAUDE_ATTACH_RECALL_WAIT`）再数一次，晚到的卡片也删掉；日志 `Claude attachment recall removed=… late=… cleared=…` 只有数字。发送路径在第一次贴图之后失败（`InputNotSubmitted` / `SendNotSubmitted` / 界面异常）都会调用它；贴图之前的拒绝（比如框里本来就有别人的附件）不动框里的东西。
-5. `Claude attachment probe` 那行加了每个 Remove 按钮的类别（image / attachment / file / other）、父控件类型、取整后的屏幕位置；仍然不写文件名、不写草稿。
-6. 送达记录：`agents/claude.py` 的图片发送在这条路上以「没提交」失败时，把记录改成 `rejected` 并写原因；同一个请求编号再来时 `_begin` 直接返回这条 rejected，不再答「这次请求已提交过，结果尚未确认」。插话（排队）那条路在贴图准备失败时照此处理。
-7. 没有对真实运行的 Claude 桌面做任何操作（不贴图、不打字、不读界面树）；测试全部用假界面树、假剪贴板、假时钟。
-
-P1（第 7.2、8.1 节）：
-- `codex_control.record_missing(path, rid)`：用只读连接查送达记录文件里有没有这个请求编号（任何对话都算）。文件不存在、打不开、没有 deliveries 表都返回 None（照旧只回答 `unknown`）。读表放在 `_db()` 建表之前，所以被清空成空文件的情况不会被当成「没有记录」。
-- `codex_control.receipt`、`codex_apptools.receipt`：记录文件在、能读、里面没有这个编号时多给 `missing: true`，`state` 仍是 `unknown`；其余照旧。
-- `deepseek_control.receipt`：DeepSeek 的记录表在服务启动时就建好，没有行就回 `{"state": "unknown", "missing": true}`。
-- `agents/claude.py` 的 `http_receipt` 把 `missing` 一起带给手机；`agents/codex.py`、`agents/deepseek.py` 原样转发，自动带上。
-- `agents/base.py` 的 `http_receipt`（Antigravity 走这条）没有送达记录文件可查（它按对话记录判断），属于「记录文件不存在」，保持只回 `{"state": "unknown"}`，没有改。
-- 内部用 `receipt(...)["state"] != "unknown"` 判断的地方（`new_conversations.py`、`agents/deepseek.py` 等）行为不变。
-
-**审后补的两处（第 7.1 节第 6 条、超时）**
-1. Claude 的三条发送路都写送达记录了，纯文字也一样：空闲时的桌面发送（`chat_send_with_references`）、Claude 正在干活时交给遥应排队（`_hook_queue_send`）、插话（`claude_control.send_steer`）。每条都是先 `_begin`（同一个编号已有结果就直接返回那个结果），成功后 `_finish`，确定什么都没提交时 `reject_delivery`（`SendNotSubmitted` / `InputNotSubmitted`、输入框里有别人的字、排队编号冲突），说不清有没有按下的（回车间结果未确认、接口超时）保持 `dispatching` 不动。插话原来内存里的 `steer_submissions` 去重保留。插话要拿到记录，`ClaudeAgent.on_server_init` 把 `server.codex` 挂到 `Controller.deliveries` 上；测试里直接构造的 Controller 没有它时不写记录。这样纯文字发送核对时不再是 `missing`，同一编号重发也不会让 Claude 收到两条。
-2. 一次发送里所有图片的等待时间合计不超过 35 秒（`CLAUDE_IMAGES_WAIT`）：每张取「20 秒」和「剩下的总时间」里小的那个；总时间用完还没数对就停下、收回、报「电脑上 Claude 显示图片太慢，尚未发送」。加上其它步骤也在接口的 60 秒以内。
-
-**改了哪些文件**：`chats.py`、`codex_control.py`、`codex_apptools.py`、`deepseek_control.py`、`claude_control.py`、`agents/claude.py`、`tests/test_claude_send.py`、`tests/test_codex_delivery.py`、`tests/test_codex_apptools.py`、`tests/test_deepseek_control.py`、`tests/test_unified_routes.py`、`tests/test_no_hardcoded_agents.py`。
-
-超出第 7.3 节清单的四处，改动都很小：
-- `deepseek_control.py`：DeepSeek 的回执在这里，不在 `agents/` 里，改的是一个返回值。
-- `agents/claude.py`：除了回执，还在三条发送路上写送达记录（第 7.1 节第 6 条和审后的要求；Claude 的送达记录只在这些路上写）。
-- `claude_control.py`：`send_steer` 加 `_begin` / `_finish` / 拒绝时记 rejected，`Controller.__init__` 加一个 `deliveries=None`（审后要求）。
-- `tests/test_no_hardcoded_agents.py`：chats.py 的 `_claude_*` 属性计数 63 → 73（新加的贴图核对/收回方法也是 `_claude_*`；这个测试就是靠固定数字发现新写法的）。
-
-**测试**：
-- 相关测试（`test_action_golden`、`test_claude_send`、`test_claude_side_chat`、`test_claude_hooks`、`test_claude_control`、`test_claude_new_folder_layout`、`test_claude_new_environment`、`test_claude_next_step`、`test_codex_delivery`、`test_codex_apptools`、`test_deepseek_control`、`test_unified_routes`、`test_no_hardcoded_agents`、`test_data_folder_wipe`、`test_locked_send`、`test_new_conversations`、`test_send_accepted_at`、`test_agent_lifecycle`）：404 通过，0 失败（其中 `test_claude_send` 78 个、`test_action_golden` 1 个）。
-- 全量 `pytest`（审前那一版代码）：1567 通过，41 失败，7 跳过。41 个失败是 31 个测试项加 10 个 webkit/子项，全是这台机器没装 Playwright 浏览器（`...\ms-playwright\webkit-2359\Playwright.exe` 不存在，`BrowserType.launch` 一开始就失败），和这次改动无关；分布：`test_answer_files_preview` 3、`test_answer_files_resources` 3、`test_answer_files_web` 1、`test_dev6_navigation_links` 1 个加 1 个 webkit 子项、`test_home_startup` 3 个子项、`test_list_status_filter` 7、`test_page_parts` 2 个加 4 个 webkit 子项、`test_web_agents` 7、`test_web_antigravity` 5。已知的 3 个老失败（`test_mobile_polish` 的 snippet webkit 和 chromium、`test_relay_mobile_layout` 的 account home）也在其中。装了浏览器的机器上，全量应该只剩这 3 个。审后这一版按安排没有重跑全量。
-- golden（`tests/fixtures/action-golden.json`）：改顺序前唯一的差异是 `claude_send_with_image` 里 `codex._begin` 和 `codex._write_meta` 的先后；把 `_begin` 挪回图片标记之前（带图时和原来一样无条件 `_begin`）后，重新生成的 bundle 和仓库里的 fixture 完全一致，所以没有重新生成。纯文字发送的记录、插话的记录、回执的 `missing` 没有进 golden：golden 里那条纯文字 Claude 发送没有 `request_id`（按老客户端的路不写记录），插话和回执在 golden 里用的是假对象。
-- 另有一次 `test_claude_hooks` 的地址测试在负载重时失败（本地端口），单独重跑通过。
-- 新增的测试：一张卡片两个 Remove 按钮算 1 张、两张卡片（预览同名）算 2 张、看不见的 Remove 按预览配对算、没有可读卡片时按位置归并；卡片 8 秒后才出现也能成功且只按一次 Ctrl+V；期望 1 张来了 2 张立刻停并带那句话；一直不出现时只报数字、日志里没有文件名；收回时每张卡片按一次 Remove、清空文字、3 秒后晚到的也删、日志只有数字；一条已经贴了一张之后失败的发送会被收回且不按发送；贴图之前就拒绝的发送不动框；5 张都很慢时总耗时不超过 35 秒、收回并报「电脑上 Claude 显示图片太慢」；图片发送以「没提交」失败后记录是 `rejected`、同一请求编号再来拿到的是 rejected 而不是「已提交过」；三条发送路各有一条「先写记录、成功后回执是 accepted 且不是 missing、同编号再来返回同一结果、不再发第二次」，纯文字被拒时是 rejected（空闲桌面发送、交给遥应排队、插话各一）；回执三种情况（有记录、没记录、记录文件不存在）在 `codex_control` 和 `codex_apptools` 各测一遍，DeepSeek 的没记录/有记录也测了，Claude 的 `http_receipt` 会把 `missing` 带出去。
-
-**要我看的地方**
-1. 排队那条（`_hook_queue_send`）成功时记录是 `accepted`，不是 `queued`：消息已经交给遥应、还没交给 Claude，和原来带图排队的记法一致。手机在发送回答里已经按 `queued` 处理，核对时回 accepted 表示「电脑收到了」。
-2. 位置归并的 24 px 是估的。真实界面里 RuntimeId 都读得到，那条路只是兜底。
-3. 收回会清空输入框的字，前提是开始前框里没有别人的字和附件（已有检查）。贴图前就发现框里已有附件的那种拒绝，不清空、不删附件。
-4. 真机核对按第 7.1 节第 7 条留给审核的人在用户同意后做；这次没碰正在运行的 Claude，也没改版本号和更新说明。
-
-
+（待填）

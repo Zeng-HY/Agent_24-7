@@ -6,6 +6,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,13 +18,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.Lifecycle
@@ -39,16 +45,29 @@ import kotlinx.coroutines.withContext
 fun useTwoPane(width:Float,height:Float,fontScale:Float)=width>=840f*fontScale.coerceIn(1f,1.6f) && height>=480f
 
 class NativeApplication : android.app.Application() {
-    override fun onCreate() { super.onCreate(); Diagnostics.load(this); prewarmGlass() }
+    override fun onCreate() { super.onCreate(); CrashRecord.install(this); Diagnostics.load(this); prewarmGlass() }
     val database by lazy { Room.databaseBuilder(this,ReadingDatabase::class.java,"reading.db").addMigrations(CHAT_MIGRATION,INTERACTION_MIGRATION).build() }
     val store by lazy { NativeReaderStore(SettingsStore(this),database.positions()) }
     val vault by lazy { SecureCookieVault(this) }
     val watch by lazy { WatchManager(this,store) { origin -> RelayApi(origin,vault) } }
+    /** 遥应通知 (安卓 1.0.10, design-2 §3.3): the switch, the registration and the one connection. */
+    val push by lazy { PushController(this,{ origin -> RelayApi(origin,vault) },BuildConfig.VERSION_NAME) }
     val updater by lazy { AppUpdater(this) }
 }
+/** A notification tapped: which computer, app and conversation to open once this phone's account is known (design-2 §3.4.1). */
+data class PushOpen(val device:String,val app:String,val chat:String)
 class MainActivity : ComponentActivity() {
     private var watchToken by mutableStateOf<String?>(null)
-    override fun onNewIntent(intent:android.content.Intent) { super.onNewIntent(intent);setIntent(intent);watchToken=intent.getStringExtra(WatchManager.EXTRA) }
+    private var pushOpen by mutableStateOf<PushOpen?>(null)
+    override fun onStart() { super.onStart(); CrashRecord.note("回到前台") }
+    override fun onStop() { CrashRecord.note("进入后台"); super.onStop() }
+    private fun readPush(intent:android.content.Intent?) {
+        val device=intent?.getStringExtra(PushExtraDevice).orEmpty()
+        val app=intent?.getStringExtra(PushExtraApp).orEmpty()
+        val chat=intent?.getStringExtra(PushExtraChat).orEmpty()
+        pushOpen=if(device.isNotBlank() && chat.isNotBlank() && app.isNotBlank()) PushOpen(device,app,chat) else null
+    }
+    override fun onNewIntent(intent:android.content.Intent) { super.onNewIntent(intent);setIntent(intent);watchToken=intent.getStringExtra(WatchManager.EXTRA);readPush(intent) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -56,19 +75,34 @@ class MainActivity : ComponentActivity() {
         val store=graph.store
         val vault=graph.vault
         watchToken=intent.getStringExtra(WatchManager.EXTRA)
+        readPush(intent)
+        // The switch is on: make sure the connection is running (the service is idempotent; a reboot starts it too).
+        runCatching { graph.push.ensureRunning() }
         setContent {
             val vm:ReaderViewModel=viewModel(factory=object:ViewModelProvider.Factory {
                 // 10-31: off the old default service (its IP) once, before the saved one is read (moveService); a deleted
                 // account takes its background check with it.
-                @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = ReaderViewModel(store,prepare={ withContext(Dispatchers.IO) { moveService(store,vault) { from,to -> graph.watch.moved(from,to) } } },accountDeleted={ graph.watch.disable() }) { origin -> RelayApi(origin,vault) } as T
+                @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = (ReaderViewModel(store,prepare={ withContext(Dispatchers.IO) { moveService(store,vault) { from,to -> graph.watch.moved(from,to);graph.push.moved(from,to) }
+                    clearOldSends(SettingsStore(graph),graph.database.positions())
+                } },accountDeleted={ graph.watch.disable() }) { origin -> RelayApi(origin,vault) }).also { it.pushSignedOut={ graph.push.signedOut() } } as T
             })
             val state by vm.state.collectAsStateWithLifecycle()
+            // The app keeps answer thumbs and originals under its cache (§7); clearing on sign-out uses the same place.
+            SideEffect { vm.mediaDir=cacheDir;vm.workspace.mediaDir=cacheDir }
             LaunchedEffect(watchToken,state.busy,state.account) {
                 val token=watchToken
                 if(token!=null && !state.busy && state.account!=null) {
                     watchToken=null;intent.removeExtra(WatchManager.EXTRA)
                     graph.watch.resolve(token)?.let { vm.openNotification(it) }
                 }
+            }
+            LaunchedEffect(pushOpen,state.busy,state.account) {
+                val target=pushOpen ?: return@LaunchedEffect
+                if(state.busy || state.account==null) return@LaunchedEffect
+                pushOpen=null;intent.removeExtra(PushExtraDevice);intent.removeExtra(PushExtraApp);intent.removeExtra(PushExtraChat)
+                // Only a computer still on this account opens its conversation (design-2 §3.4.1).
+                if(isValidAgentId(target.app) && state.account!!.devices.any { it.id==target.device })
+                    vm.openNotification(WatchTarget(state.origin,ChatKey(state.scope,target.device,target.chat,target.app),"push"))
             }
             val dark=state.theme=="dark" || state.theme=="system" && isSystemInDarkTheme()
             SideEffect {
@@ -77,8 +111,29 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars=!dark
                 }
             }
-            TeleplyTheme(state.theme,state.dynamic) { ReaderApp(state,vm) }
+            TeleplyTheme(state.theme,state.dynamic) { ReaderApp(state,vm, guidance = true); StartupCrashDialog() }
         }
+    }
+}
+
+private fun copyCrash(context: android.content.Context, report: ExitReport) {
+    context.getSystemService(android.content.ClipboardManager::class.java)
+        .setPrimaryClip(android.content.ClipData.newPlainText("退出记录", report.body))
+    android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+}
+
+@Composable private fun StartupCrashDialog() {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<ExitReport?>(null) }
+    LaunchedEffect(Unit) {
+        pending = withContext(Dispatchers.IO) { runCatching { CrashRecord.pending() }.getOrNull() }
+    }
+    pending?.let { report ->
+        val dismiss = { CrashRecord.markSeen(report); pending = null }
+        AlertDialog(onDismissRequest = dismiss, title = { Text("遥应上次意外退出了") },
+            text = { Text("可以把退出记录复制下来发给开发者，帮我们找原因。记录里没有你的对话内容。") },
+            confirmButton = { TextButton(onClick = { copyCrash(context, report); dismiss() }) { Text("复制记录") } },
+            dismissButton = { TextButton(onClick = dismiss) { Text("不用了") } })
     }
 }
 
@@ -86,11 +141,32 @@ class MainActivity : ComponentActivity() {
  * The whole app (spec 4): glass menus over everything, in-window sheets, the sidebar drawer, and one page per screen.
  * Wide windows (840dp and 480dp high) show the list and the conversation side by side (spec 6.7).
  */
-@Composable fun ReaderApp(s:ReaderState,vm:ReaderViewModel) {
-    // A file an answer links to opens its page (Markdown fileLink, 10-27); any other link goes to the system as before.
+@Composable fun ReaderApp(s:ReaderState,vm:ReaderViewModel, guidance: Boolean = false) {
+    // A file an answer links to opens its page (Markdown fileLink, 10-27); a newer computer's entry opens its own page
+    // directly, and a grey note's dialog shows its whole reason (§6.1, 6.4); any other link goes to the system.
     val system=LocalUriHandler.current
-    val links=remember(system,vm) { object:UriHandler { override fun openUri(uri:String) { val path=fileLinkPath(uri);if(path!=null) vm.workspace.openLinkedFile(path) else system.openUri(uri) } } }
-    CompositionLocalProvider(LocalUriHandler provides links) { ReaderScreens(s,vm) }
+    val context=LocalContext.current
+    val caches=remember(context) { context.cacheDir }
+    val links=remember(system,vm) { object:UriHandler { override fun openUri(uri:String) {
+        val note=whyLinkNote(uri)
+        if(note!=null) { vm.showAnswerNote(note);return }
+        val item=itemLinkFile(uri)
+        if(item!=null) { vm.workspace.openAnswerFile(item);return }
+        val path=fileLinkPath(uri)
+        if(path!=null) vm.workspace.openLinkedFile(path) else system.openUri(uri)
+    } } }
+    // Pictures in an answer come from the workspace's reader into this phone's cache (§6.1, §7).
+    val thumbs: suspend (FileRef,Int) -> android.graphics.Bitmap? = remember(vm,caches) { { file,width -> vm.workspace.answerThumb(caches,file,width) } }
+    val note by vm.answerNote.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalGuidance provides guidance, LocalUriHandler provides links, LocalAnswerThumb provides thumbs, LocalAgentCatalog provides s.catalog) { ReaderScreens(s,vm) }
+    note?.let { n ->
+        AlertDialog(
+            onDismissRequest=vm::dismissAnswerNote,
+            confirmButton={ TextButton(onClick=vm::dismissAnswerNote) { Text("知道了") } },
+            title={ Text("这个文件为什么打不开") },
+            text={ Text(n.full) },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -102,6 +178,10 @@ class MainActivity : ComponentActivity() {
     val owner=LocalLifecycleOwner.current
     val fontScale=LocalDensity.current.fontScale
     DisposableEffect(s.scope,s.origin) { onDispose { clearMarkdownCache() } }
+    LaunchedEffect(s.screen, s.app, s.chat?.id) {
+        if (s.screen == Screen.Reading && s.chat != null && isValidAgentId(s.app))
+            CrashRecord.note("打开对话 ${s.app}")
+    }
     DisposableEffect(owner,s.screen,s.scope,s.app,s.device?.id,s.chat?.id,s.expired,s.fixture) {
         fun syncLifecycle() {
             val active=owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -117,6 +197,41 @@ class MainActivity : ComponentActivity() {
         owner.lifecycle.addObserver(observer)
         syncLifecycle()
         onDispose { owner.lifecycle.removeObserver(observer);vm.live(false);graph?.watch?.foreground=null }
+    }
+    val prefs = guidePrefs(LocalContext.current)
+    val guidance = LocalGuidance.current
+    var replay by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var finished by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var create by androidx.compose.runtime.saveable.rememberSaveable(s.origin) { mutableStateOf(false) }
+    val selection = selectionPreference(s)
+    LaunchedEffect(s.device?.id, selection, s.fixture, s.screen) {
+        if (!s.fixture && s.screen in listOf(Screen.Chats, Screen.Reading) && s.device != null)
+            prefs.edit().putBoolean(selection, true).apply()
+    }
+    LaunchedEffect(s.account, s.fixture) {
+        if (s.account != null || s.fixture) create = false
+        if (!s.fixture && s.account != null) prefs.edit().putBoolean("signedIn", true).apply()
+    }
+    val automatic = guidance && !finished && s.screen == Screen.Login && !s.busy && !s.fixture && !s.expired &&
+        needsIntro(prefs.getBoolean("intro", false), prefs.getBoolean("signedIn", false) || s.scope.isNotBlank())
+    fun finish() {
+        prefs.edit().putBoolean("intro", true).apply()
+        finished = true
+        replay = false
+    }
+    if (automatic || replay) {
+        fun account(register: Boolean) {
+            finish()
+            if (s.fixture || s.account != null) vm.showLogin()
+            else if (s.screen == Screen.Settings) vm.back()
+            create = register
+        }
+        GuideIntro(::finish, { account(true) }, { account(false) }, {
+            finish()
+            vm.fixture()
+            vm.login("fixture", "fixture")
+        })
+        return
     }
     MenuHost(Modifier.fillMaxSize()) {
         SheetHost {
@@ -146,11 +261,17 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 ) {
-                    Box(Modifier.fillMaxSize().background(p.page)) {
+                    Column(Modifier.fillMaxSize().background(p.page)) {
+                        if (s.fixture && s.screen == Screen.Chats) {
+                            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("这是示例，装好电脑端就能连你自己的电脑", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                TextButton(vm::showLogin) { Text("去登录") }
+                            }
+                        }
                         when(s.screen) {
                             Screen.Launch -> LaunchPage()
                             Screen.Service -> ServiceScreen(s,vm)
-                            Screen.Login -> LoginPage(s,vm)
+                            Screen.Login -> LoginPage(s,vm,create)
                             Screen.Devices -> DevicesPage(s,vm)
                             Screen.Chats -> savedPages.SaveableStateProvider("list/${s.scope}/${s.device?.id}") { ChatListScreen(s,vm,openMenu) }
                             Screen.Reading -> if(twoPane) {
@@ -160,11 +281,14 @@ class MainActivity : ComponentActivity() {
                                     Box(Modifier.weight(1f).fillMaxHeight()) { ChatScreen(s,vm,null) }
                                 }
                             } else ChatScreen(s,vm,vm::back)
-                            Screen.Settings -> SettingsScreen(s,vm)
+                            Screen.Settings -> SettingsScreen(s,vm) { replay = true }
                             Screen.Developer -> DeveloperScreen(s,vm)
                         }
                     }
                 }
+            }
+            if (guidance && s.screen == Screen.Chats && !s.fixture && graph != null && s.device != null) {
+                NoticeIntro(s, graph)
             }
             WorkspacePanes(vm)
             PendingNewSheet(s,vm)
@@ -187,7 +311,7 @@ class MainActivity : ComponentActivity() {
         val key=ws.key ?: return@LaunchedEffect
         if(key.app==target.app && key.chat=="@new" && ws.ready) {
             target.restore?.let { vm.workspace.restoreNew(it) }
-            if(target.folder.isNotBlank() || target.projectless) vm.workspace.chooseFolder(target.folder,target.projectless && target.app!="deepseek")
+            if(target.folder.isNotBlank() || target.projectless) vm.workspace.chooseFolder(target.folder,target.projectless && s.catalog.can(target.app) { it.newProjectless })
             if(target.text.isNotBlank()) {
                 val draft=runCatching { org.json.JSONObject(vm.workspace.state.value.saved).string("first_message") }.getOrDefault("")
                 vm.workspace.edit("first_message",if(draft.isBlank()) target.text else draft.trimEnd()+"\n"+target.text)
@@ -224,10 +348,27 @@ class MainActivity : ComponentActivity() {
     })
 }
 
+@Composable
+fun FailureNote(s: ReaderState, vm: ReaderViewModel, retry: Boolean = true) {
+    val error = s.error ?: return
+    val summary = when {
+        error.contains("离线") -> "电脑离线了，去电脑上打开遥应后重试。"
+        error.contains("HTTP") || s.errorDetail?.startsWith("HTTP 5") == true -> "连接失败，请检查网络后重试。"
+        else -> error
+    }
+    NoteBar(summary, NoteTone.Error, action = if (retry) "重试" else null, actionEnabled = !s.busy, onAction = vm::retry)
+    val detail = s.errorDetail ?: error
+    if (detail.isNotBlank() && detail != summary) {
+        var expanded by remember(error, detail) { mutableStateOf(false) }
+        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起详情" else "详细信息") }
+        if (expanded) Text(detail, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 @Composable private fun ColumnScope.ScreenNotes(s:ReaderState,vm:ReaderViewModel) {
     ProgressLine(s.busy)
-    if(s.fixture && s.screen!=Screen.Service) NoteBar("本地示例 · 固定数据 · 未连接真实服务",NoteTone.Info)
-    s.error?.let { NoteBar(it,NoteTone.Error,action=if(s.screen in listOf(Screen.Devices,Screen.Chats,Screen.Reading)) "重试" else null,actionEnabled=!s.busy,onAction=vm::retry) }
+    if(s.fixture && s.screen!=Screen.Service) NoteBar("示例模式，未连接电脑",NoteTone.Info)
+    FailureNote(s, vm, retry = s.screen in listOf(Screen.Devices, Screen.Chats, Screen.Reading))
 }
 
 /**
@@ -248,87 +389,254 @@ class MainActivity : ComponentActivity() {
 /** 隐私政策 (设置 → 关于遥应): the page the web account page's footer links to. */
 const val PrivacyPolicyUrl = "https://pocketagentdesk.com/privacy"
 
+private enum class SettingsSubPage { Account, Display, Appearance, Notify, Voice, About }
+
+private fun themeLabel(theme: String) = when (theme) {
+    "light" -> "浅色"
+    "dark" -> "深色"
+    else -> "跟随系统"
+}
+
 /**
- * Settings page (spec 4.6). Only what users set (0.9): conversations, appearance, notifications, voice, the account and
- * about; the service address, the local demo and diagnostics are under 开发者选项 at the bottom.
+ * Settings page: grouped in standard app hierarchy (Account & Computers → Conversations & Usage →
+ * Preferences → Help & About → Sign Out). Developer options stay hidden until unlocked via
+ * tapping the version 5 times in 关于遥应 (or in debug / demo / custom-server builds).
  */
-@Composable private fun SettingsScreen(s:ReaderState,vm:ReaderViewModel) {
-    val context=LocalContext.current
+@Composable private fun SettingsScreen(s: ReaderState, vm: ReaderViewModel, replay: () -> Unit) {
+    val context = LocalContext.current
+    val graph = context.applicationContext as? NativeApplication
+    val p = LocalTeleply.current
+    var subPage by remember { mutableStateOf<SettingsSubPage?>(null) }
     var archived by remember { mutableStateOf(false) }
     var usage by remember { mutableStateOf(false) }
     var licences by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    PageFrame("设置",null,vm::back) {
-        if(s.device!=null) {
-            SectionLabel("对话")
-            CardSection { CardRow("已归档对话",{ archived=true },chevron=true) }
-            SectionLabel("用量")
-            CardSection { CardRow("Codex 和 Claude 的用量",{ usage=true },chevron=true) }
-        }
-        SectionLabel("外观")
-        SegmentedChoice(listOf("system" to "跟随系统","light" to "浅色","dark" to "深色"),s.theme,{ vm.appearance(it,false) })
-        if(s.device!=null) PlatformSettings(s,vm)
-        if(s.account!=null) {
-            SectionLabel("账号")
+    var devUnlocked by remember { mutableStateOf(developerUnlocked(context)) }
+    var versionTaps by remember { mutableIntStateOf(0) }
+    var versionHint by remember { mutableStateOf<String?>(null) }
+    val pushEnabled = if (!s.fixture && graph != null) {
+        graph.push.channel.enabled.collectAsStateWithLifecycle().value
+    } else null
+    val showDeveloper = devUnlocked || BuildConfig.DEBUG || s.fixture || s.origin.removeSuffix("/") != DefaultOrigin
+
+    BackHandler(subPage != null) {
+        subPage = null
+        versionTaps = 0
+        versionHint = null
+    }
+
+    when (subPage) {
+        null -> PageFrame("设置", null, vm::back) {
+            if (s.account != null) {
+                CardSection {
+                    CardRow("账号", { subPage = SettingsSubPage.Account }, detail = s.account.email.ifBlank { null }, chevron = true)
+                    CardDivider()
+                    CardRow("我的电脑", vm::computers, detail = s.device?.label, chevron = true)
+                }
+            }
+            if (s.device != null) {
+                CardSection {
+                    CardRow("已归档对话", { archived = true }, chevron = true)
+                    CardDivider()
+                    CardRow(s.catalog.usageTitle(), { usage = true }, chevron = true)
+                    CardDivider()
+                    CardRow("对话显示", { subPage = SettingsSubPage.Display }, chevron = true)
+                }
+            }
             CardSection {
-                CardRow("我的电脑",vm::computers,chevron=true)
-                if(!s.fixture) { CardDivider();CardRow("退出登录",vm::logout,danger=true);CardDivider();CardRow("删除账号",{ deleting=true },danger=true) }
+                CardRow("外观", { subPage = SettingsSubPage.Appearance }, value = themeLabel(s.theme), chevron = true)
+                if (s.device != null) {
+                    CardDivider()
+                    CardRow(
+                        "通知",
+                        { subPage = SettingsSubPage.Notify },
+                        value = pushEnabled?.let { if (it) "已开启" else "未开启" },
+                        chevron = true,
+                    )
+                    CardDivider()
+                    CardRow("语音输入", { subPage = SettingsSubPage.Voice }, chevron = true)
+                }
+            }
+            CardSection {
+                CardRow("新手指引", {
+                    val prefs = guidePrefs(context)
+                    prefs.edit().apply { prefs.all.keys.filter { it.startsWith("tip.") }.forEach { remove(it) } }.apply()
+                    replay()
+                }, chevron = true)
+                CardDivider()
+                CardRow(
+                    "关于遥应",
+                    { versionTaps = 0; versionHint = null; subPage = SettingsSubPage.About },
+                    value = BuildConfig.VERSION_NAME.substringBefore('-'),
+                    chevron = true,
+                )
+            }
+            if (showDeveloper) {
+                CardSection {
+                    CardRow("开发者选项", vm::developer, chevron = true)
+                }
+            }
+            if (s.account != null && !s.fixture) {
+                CardSection {
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                            .background(if (pressed) p.groupPressed else Color.Transparent)
+                            .clickable(interaction, indication = null, role = Role.Button, onClick = vm::logout)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("退出登录", style = MaterialTheme.typography.bodyLarge, color = p.error, textAlign = TextAlign.Center)
+                    }
+                }
             }
         }
-        SectionLabel("关于遥应")
-        val updater=rememberUpdater()
-        CardSection {
-            CardRow(if(updater?.enabled==false) "遥应 开发版" else "遥应",null,value=BuildConfig.VERSION_NAME.substringBefore('-'))
-            CardDivider()
-            CardRow("检查更新",{ updater?.check(manual=true) },detail=if(updater?.enabled==false) "开发版不检查更新" else "每天自动看一次，有新版本时提示",chevron=updater?.enabled==true,enabled=updater?.enabled==true)
-            CardDivider()
-            // In the phone's browser, as 登录's 忘记密码？ and 创建账号.
-            CardRow("隐私政策",{ openInBrowser(context,PrivacyPolicyUrl) },chevron=true)
-            CardDivider()
-            CardRow("开源组件",{ licences=true },chevron=true)
+        SettingsSubPage.Account -> PageFrame("账号管理", null, { subPage = null }) {
+            CardSection {
+                CardRow("邮箱", null, detail = s.account?.email.orEmpty())
+            }
+            if (!s.fixture) {
+                CardSection {
+                    CardRow("删除账号", { deleting = true }, danger = true)
+                }
+            }
         }
-        CardSection { CardRow("开发者选项",vm::developer,chevron=true) }
+        SettingsSubPage.Display -> PageFrame("对话显示", null, { subPage = null }) {
+            DisplaySettingsContent(vm, s)
+        }
+        SettingsSubPage.Appearance -> PageFrame("外观", null, { subPage = null }) {
+            val choices = listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色")
+            CardSection {
+                choices.forEachIndexed { index, (value, label) ->
+                    if (index > 0) CardDivider()
+                    val selected = s.theme == value
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                            .background(if (pressed) p.groupPressed else Color.Transparent)
+                            .clickable(interaction, indication = null, role = Role.RadioButton) { vm.appearance(value, false) }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = p.text)
+                        if (selected) Icon(TeleplyIcons.Check, contentDescription = "已选", tint = p.accent, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+        SettingsSubPage.Notify -> PageFrame("通知", null, { subPage = null }) {
+            PushSettings(s, vm, graph)
+        }
+        SettingsSubPage.Voice -> PageFrame("语音输入", null, { subPage = null }) {
+            VoiceSettings(vm, s)
+        }
+        SettingsSubPage.About -> PageFrame("关于遥应", null, { subPage = null; versionTaps = 0; versionHint = null }) {
+            val updater = rememberUpdater()
+            val versionValue = BuildConfig.VERSION_NAME.substringBefore('-') + if (updater?.enabled == false) " 开发版" else ""
+            CardSection {
+                CardRow("版本", {
+                    val next = versionTaps + 1
+                    if (next >= 5) {
+                        versionTaps = 0
+                        val target = !devUnlocked
+                        devUnlocked = target
+                        setDeveloperUnlocked(context, target)
+                        versionHint = if (target) "已开启开发者选项" else "已隐藏开发者选项"
+                    } else {
+                        versionTaps = next
+                        versionHint = if (next >= 3) "再点 ${5 - next} 次${if (devUnlocked) "隐藏" else "开启"}开发者选项" else null
+                    }
+                }, value = versionValue)
+            }
+            versionHint?.let { Text(it, style = MaterialTheme.typography.note, color = p.muted) }
+            CardSection {
+                CardRow(
+                    "检查更新",
+                    { updater?.check(manual = true) },
+                    detail = if (updater?.enabled == false) "开发版不检查更新" else null,
+                    chevron = updater?.enabled == true,
+                    enabled = updater?.enabled == true,
+                )
+                CardDivider()
+                CardRow("隐私政策", { openInBrowser(context, PrivacyPolicyUrl) }, chevron = true)
+                CardDivider()
+                CardRow("开源组件", { licences = true }, chevron = true)
+            }
+        }
     }
-    if(archived) ArchivedSheet(vm) { archived=false }
-    if(usage) UsageSheet(vm) { usage=false }
-    if(deleting) DeleteAccountSheet(s,vm) { deleting=false }
-    if(licences) TeleplySheet("开源组件",{ licences=false }) {
-        Text("液态玻璃移植自 Kyant0/AndroidLiquidGlass（Backdrop，Apache-2.0）；CommonMark Java 0.24.0（BSD-2-Clause）；AndroidX、Kotlin、OkHttp（Apache-2.0）；Word 和 Excel 文件用 docx-preview 0.4.1（Apache-2.0）、JSZip 3.10.2（MIT）、SheetJS 社区版 0.20.3（Apache-2.0）在手机上显示；Claude、DeepSeek 图形来自 Simple Icons（CC0），Codex 图形来自 SVG Logos（CC0）；这些标志归各自公司所有。",style=MaterialTheme.typography.bodyMedium,color=LocalTeleply.current.text)
+
+    if (archived) ArchivedSheet(vm) { archived = false }
+    if (usage) UsageSheet(vm) { usage = false }
+    if (deleting) DeleteAccountSheet(s, vm) { deleting = false }
+    if (licences) TeleplySheet("开源组件", { licences = false }) {
+        Text("液态玻璃移植自 Kyant0/AndroidLiquidGlass（Backdrop，Apache-2.0）；CommonMark Java 0.24.0（BSD-2-Clause）；AndroidX、Kotlin、OkHttp（Apache-2.0）；Word 和 Excel 文件用 docx-preview 0.4.1（Apache-2.0）、JSZip 3.10.2（MIT）、SheetJS 社区版 0.20.3（Apache-2.0）在手机上显示；Claude、DeepSeek 图形来自 Simple Icons（CC0），Codex 图形来自 SVG Logos（CC0）；这些标志归各自公司所有。", style = MaterialTheme.typography.bodyMedium, color = LocalTeleply.current.text)
     }
 }
 
 /**
- * 开发者选项 (0.9, user decision): for building and looking into problems, out of users' way. Where the app connects
- * (服务地址), the local demo with fixed data, 诊断测速, and what this build is.
+ * 开发者选项: for building and looking into problems, hidden from regular users.
  */
-@Composable private fun DeveloperScreen(s:ReaderState,vm:ReaderViewModel) {
-    val p=LocalTeleply.current
-    PageFrame("开发者选项",null,vm::back) {
-        Text("给开发和排查问题用，平常用不到。",style=MaterialTheme.typography.note,color=p.muted)
+@Composable private fun DeveloperScreen(s: ReaderState, vm: ReaderViewModel) {
+    val p = LocalTeleply.current
+    val context = LocalContext.current
+    val lastExit by CrashRecord.latest.collectAsStateWithLifecycle()
+    var showExit by remember { mutableStateOf(false) }
+    val canHide = developerUnlocked(context) && !BuildConfig.DEBUG && !s.fixture && s.origin.removeSuffix("/") == DefaultOrigin
+    PageFrame("开发者选项", null, vm::back) {
         SectionLabel("服务")
         CardSection {
-            CardRow("服务地址",vm::serviceSettings,detail=if(s.fixture) "本地示例" else s.origin.removePrefix("https://").removeSuffix("/"),chevron=true)
-            if(s.serverVersion.isNotBlank()) { CardDivider();CardRow("服务版本",null,value=s.serverVersion) }
+            CardRow("服务地址", vm::serviceSettings, detail = if (s.fixture) "本地示例" else s.origin.removePrefix("https://").removeSuffix("/"), chevron = true)
+            if (s.serverVersion.isNotBlank()) { CardDivider(); CardRow("服务版本", null, value = s.serverVersion) }
         }
-        SectionLabel("本地示例")
+        SectionLabel("示例")
         CardSection {
-            if(s.fixture) CardRow("正在使用本地示例",null,detail="固定数据，不连接真实服务")
-            else CardRow("打开本地示例",vm::fixture,detail="固定数据，不连接真实服务",chevron=true)
+            if (s.fixture) CardRow("本地示例", null, detail = "固定数据，不连接真实服务", value = "使用中")
+            else CardRow("本地示例", vm::fixture, detail = "固定数据，不连接真实服务", chevron = true)
         }
-        // 0.9.1: how fast the demo computer answers, to see the app on a slow or broken connection.
-        if(s.fixture) vm.fixtureWorld?.let { world ->
+        if (s.fixture) vm.fixtureWorld?.let { world ->
             var network by remember(world) { mutableStateOf(world.network) }
-            Text("示例网络",style=MaterialTheme.typography.note,color=p.muted)
-            SegmentedChoice(FixtureNetwork.entries.map { it to it.label },network,{ network=it;world.network=it })
+            Text("示例网络", style = MaterialTheme.typography.note, color = p.muted)
+            SegmentedChoice(FixtureNetwork.entries.map { it to it.label }, network, { network = it; world.network = it })
         }
-        SectionLabel("诊断测速")
-        DiagnosticsSettings(vm,s)
-        SectionLabel("这个版本")
+        SectionLabel("诊断")
+        DiagnosticsSettings(vm, s)
         CardSection {
-            CardRow("版本",null,value=BuildConfig.VERSION_NAME)
-            CardDivider()
-            CardRow("包名",null,value=BuildConfig.APPLICATION_ID)
+            CardRow(
+                "上次意外退出的记录",
+                { showExit = true },
+                detail = lastExit?.summary ?: "没有记录",
+                chevron = lastExit != null,
+                enabled = lastExit != null,
+            )
+            if (BuildConfig.DEBUG) {
+                CardDivider()
+                CardRow("模拟一次闪退（测试用）", {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post { throw IllegalStateException("测试闪退") }
+                })
+            }
         }
-        Text("新版本从 GitHub 发布页下载，核对签名后交给系统安装。",style=MaterialTheme.typography.note,color=p.muted)
+        SectionLabel("构建信息")
+        CardSection {
+            CardRow("版本", null, value = BuildConfig.VERSION_NAME)
+            CardDivider()
+            CardRow("包名", null, value = BuildConfig.APPLICATION_ID)
+        }
+        Text("新版本从 GitHub 发布页下载，核对签名后交给系统安装。", style = MaterialTheme.typography.note, color = p.muted)
+        if (canHide) {
+            CardSection {
+                CardRow("隐藏开发者选项", { setDeveloperUnlocked(context, false); vm.back() })
+            }
+        }
+    }
+    if (showExit) lastExit?.let { report ->
+        AlertDialog(
+            onDismissRequest = { showExit = false },
+            title = { Text("上次意外退出的记录") },
+            text = { Text(report.body, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = { copyCrash(context, report) }) { Text("复制记录") } },
+            dismissButton = { TextButton(onClick = { showExit = false }) { Text("关闭") } },
+        )
     }
 }

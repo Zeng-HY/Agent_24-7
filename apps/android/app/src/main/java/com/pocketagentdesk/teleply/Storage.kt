@@ -17,14 +17,18 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.settings by preferencesDataStore("native_settings")
-data class Preferences(val origin: String = "", val theme: String = "system", val dynamic: Boolean = false, val scope: String = "", val device: String = "", val chat: String = "", val title: String = "", val app:String="codex")
+data class Preferences(val origin: String = "", val theme: String = "system", val dynamic: Boolean = false, val scope: String = "", val device: String = "", val chat: String = "", val title: String = "", val app:String="codex", val groupDelegated:Boolean=false)
 class SettingsStore(private val context: Context) {
-    val flow = context.settings.data.map { p -> Preferences(p[stringPreferencesKey("origin")] ?: "", p[stringPreferencesKey("theme")] ?: "system", p[booleanPreferencesKey("dynamic")] ?: false, p[stringPreferencesKey("scope")] ?: "", p[stringPreferencesKey("device")] ?: "", p[stringPreferencesKey("chat")] ?: "", p[stringPreferencesKey("title")] ?: "",p[stringPreferencesKey("app")] ?: "codex") }
+    val flow = context.settings.data.map { p -> Preferences(p[stringPreferencesKey("origin")] ?: "", p[stringPreferencesKey("theme")] ?: "system", p[booleanPreferencesKey("dynamic")] ?: false, p[stringPreferencesKey("scope")] ?: "", p[stringPreferencesKey("device")] ?: "", p[stringPreferencesKey("chat")] ?: "", p[stringPreferencesKey("title")] ?: "",p[stringPreferencesKey("app")] ?: "codex", p[booleanPreferencesKey("group_delegated")] ?: false) }
+    suspend fun groupDelegated(enabled:Boolean) { context.settings.edit { it[booleanPreferencesKey("group_delegated")] = enabled } }
     suspend fun source(app:String) { context.settings.edit { it[stringPreferencesKey("app")]=app;it.remove(stringPreferencesKey("chat"));it.remove(stringPreferencesKey("title")) } }
     suspend fun origin(value: String) { context.settings.edit { p -> p[stringPreferencesKey("origin")] = value; listOf("scope","device","chat","title","app").forEach { p.remove(stringPreferencesKey(it)) } } }
     suspend fun appearance(theme: String, dynamic: Boolean) { context.settings.edit { it[stringPreferencesKey("theme")] = theme; it[booleanPreferencesKey("dynamic")] = dynamic } }
     suspend fun selection(scope: String, device: String, chat: String = "", title: String = "") { context.settings.edit { p -> mapOf("scope" to scope,"device" to device,"chat" to chat).forEach { (k,v) -> p[stringPreferencesKey(k)] = v }; p.remove(stringPreferencesKey("title")) } }
     /** 10-31 ([moveService]): whether the move off the old default ran; then that it did, with only the address changed. */
+    private val oldSendsCleared = booleanPreferencesKey("old_sends_cleared")
+    suspend fun oldSendsCleared() = context.settings.data.first()[oldSendsCleared] == true
+    suspend fun markOldSendsCleared() { context.settings.edit { it[oldSendsCleared] = true } }
     suspend fun serviceMoved() = context.settings.data.first()[booleanPreferencesKey("service_moved")] == true
     suspend fun serviceMoved(origin: String?) { context.settings.edit { p -> if (origin != null) p[stringPreferencesKey("origin")] = origin; p[booleanPreferencesKey("service_moved")] = true } }
 }
@@ -88,7 +92,21 @@ data class Submission(val request:String,val scope:String,val device:String,val 
 data class ReadingPosition(val scope: String, val device: String, val app: String = "codex", val chat: String, val message: String, val offset: Int)
 @Entity(tableName="interaction_draft",primaryKeys=["scope","device","app","chat","kind"])
 data class InteractionDraft(val scope:String,val device:String,val app:String,val chat:String,val kind:String,val value:String)
+private val oldSendLabels = listOf("送达状态待确认", "提交中", MissingLabel, "未接收")
+private const val OneHourMillis = 3_600_000L
+
+internal fun shouldRemoveOldSend(record: Submission, now: Long) =
+    record.action == "send" && record.label in oldSendLabels && record.created < now - OneHourMillis
+
+internal suspend fun clearOldSends(settings: SettingsStore, dao: ReadingDao, now: Long = System.currentTimeMillis()) {
+    if (settings.oldSendsCleared()) return
+    dao.removeOldSends(oldSendLabels, now - OneHourMillis, RemovedLabel)
+    settings.markOldSendsCleared()
+}
+
 @Dao interface ReadingDao {
+    @Query("UPDATE chat_submission SET label=:removed WHERE action='send' AND label IN (:labels) AND created < :cutoff")
+    suspend fun removeOldSends(labels: List<String>, cutoff: Long, removed: String)
     @Query("SELECT value FROM interaction_draft WHERE scope=:scope AND device=:device AND app=:app AND chat=:chat AND kind=:kind") suspend fun detail(scope:String,device:String,app:String,chat:String,kind:String):String?
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun detail(value:InteractionDraft)
     @Query("SELECT * FROM chat_draft WHERE scope=:scope AND device=:device AND app=:app AND chat=:chat") suspend fun draft(scope:String,device:String,chat:String,app:String="codex"):ChatDraft?

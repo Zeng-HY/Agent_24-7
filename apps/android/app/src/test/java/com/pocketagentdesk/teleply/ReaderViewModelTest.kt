@@ -7,7 +7,11 @@ import org.junit.Assert.*
 
 class TestStore(var prefs:Preferences=Preferences()):ReaderStore {
     /** Whether the move off the old default (10-31, moveService) ran. */
+    private val drafts = mutableMapOf<ChatKey, String>()
+    override suspend fun draft(key: ChatKey) = drafts[key].orEmpty()
+    override suspend fun draft(key: ChatKey, text: String) { drafts[key] = text }
     var moved=false
+    override suspend fun groupDelegated(enabled:Boolean) { prefs=prefs.copy(groupDelegated=enabled) }
     override suspend fun preferences()=prefs
     override suspend fun setOrigin(origin:String) { prefs=Preferences(origin=origin) }
     override suspend fun appearance(theme:String,dynamic:Boolean) { prefs=prefs.copy(theme=theme,dynamic=dynamic) }
@@ -64,6 +68,31 @@ class ReaderViewModelTest {
     private suspend fun TestScope.ready(api:TestApi=TestApi(),store:TestStore=TestStore(),accountDeleted:()->Unit={}):ReaderViewModel {
         val vm=ReaderViewModel(store,accountDeleted=accountDeleted) { api };advanceUntilIdle();vm.connect("https://example.invalid");advanceUntilIdle();vm.login("fixture","test");advanceUntilIdle();vm.select(api.a);advanceUntilIdle();return vm
     }
+    @Test fun forkOpensChildOnceAndRestoresOnlyUnsentPrompt() = runTest(dispatcher) {
+        for (sent in listOf(true, false)) {
+            val calls = mutableListOf<String>()
+            val api = object : TestApi() {
+                override suspend fun agents(device: String) = listOf(AgentInfo("codex", caps = AgentCapabilities(list = true, read = true, fork = true)))
+                override suspend fun fork(device: String, app: String, body: org.json.JSONObject): org.json.JSONObject {
+                    calls += body.getString("request_id")
+                    return org.json.JSONObject().put("ok", true).put("id", "child").put("prompt_sent", sent).put("prompt_error", "首条发送失败")
+                }
+            }
+            val vm = ready(api)
+            vm.open(Chat("parent", "主对话", app = "codex"))
+            advanceUntilIdle()
+            vm.fork("same-request", "问题")
+            vm.fork("same-request", "问题")
+            advanceUntilIdle()
+            assertEquals(listOf("same-request"), calls)
+            assertEquals("child", vm.state.value.chat?.id)
+            assertEquals(if (sent) null else "首条发送失败", vm.state.value.notice)
+            vm.live(false)
+            advanceUntilIdle()
+            assertEquals(if (sent) "" else "问题", vm.composer.state.value.draft)
+        }
+    }
+
     @Test fun paginationUsesIdsAndKeepsEqualTextMessages()=runTest(dispatcher) {
         val vm=ready();vm.open(vm.state.value.chats.first());advanceUntilIdle();vm.older();advanceUntilIdle()
         assertEquals(listOf("m1","m2","m3"),vm.state.value.messages.map { it.id });assertEquals("updated",vm.state.value.messages[1].text)

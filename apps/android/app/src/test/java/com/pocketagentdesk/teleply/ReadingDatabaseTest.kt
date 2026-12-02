@@ -11,6 +11,36 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35],application=android.app.Application::class)
 class ReadingDatabaseTest {
+    @Test fun clearsOnlyOldBannerSendsAcrossChatsOnce() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = SettingsStore(context)
+        val now = 10_000_000L
+        val db = Room.inMemoryDatabaseBuilder(context, ReadingDatabase::class.java).build()
+        try {
+            val dao = db.positions()
+            val labels = listOf("送达状态待确认", "提交中", MissingLabel, "未接收", "已接收", "已排队", "已送达")
+            val cases = mutableListOf<Pair<Submission, Boolean>>()
+            for ((index, label) in labels.withIndex()) {
+                val old = Submission("old$index", "scope", "device", "app$index", "chat$index",
+                    "text", "send", "", "{}", label, now - 7_200_000)
+                cases += old to (index < 4)
+                cases += old.copy(request = "recent$index", created = now - 1_800_000) to false
+                cases += old.copy(request = "boundary$index", created = now - 3_600_000) to false
+                cases += old.copy(request = "stop$index", action = "stop") to false
+            }
+            for ((record, remove) in cases) {
+                assertEquals(remove, shouldRemoveOldSend(record, now))
+                dao.submission(record)
+            }
+            clearOldSends(settings, dao, now)
+            clearOldSends(SettingsStore(context), dao, now + 7_200_000)
+            for ((record, remove) in cases) {
+                val actual = dao.submissions(record.scope, record.device, record.chat, record.app).single { it.request == record.request }
+                assertEquals(if (remove) record.copy(label = RemovedLabel) else record, actual)
+            }
+        } finally { db.close() }
+    }
+
     @Test fun migratesV1WithoutLosingAnchorAndPersistsIsolatedDrafts()=runBlocking {
         val context=ApplicationProvider.getApplicationContext<Context>()
         // Short: Windows paths stop at 260 characters, and the test temp folder and package name take most of them.

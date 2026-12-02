@@ -263,7 +263,8 @@ abstract class ReaderUiScenarios {
     @Test fun usageShowsBothAppsAndOneResetGoesThroughAConfirmation() {
         launch();fixtureList();compose.runOnIdle { vm.settings() }
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Settings && !vm.state.value.busy }
-        compose.onNodeWithText("Codex 和 Claude 的用量").performScrollTo().performClick()
+        compose.onNode(hasText("用量") and hasClickAction()).performScrollTo().performClick()
+        compose.onNodeWithText("各助手的用量").assertExists()
         compose.waitUntil(10000) { compose.onAllNodesWithText("已用 84%",substring=true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("可用重置：1 次").assertExists()
         compose.onNodeWithText("已用 35%",substring=true).performScrollTo().assertExists()
@@ -361,9 +362,25 @@ abstract class ReaderUiScenarios {
         compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(24f,height-24f)) }
         compose.onNodeWithText("来自会话记录",substring=true).assertDoesNotExist()
         compose.onNodeWithContentDescription("对话菜单").performClick()
+        compose.onNodeWithText("从这里另开对话").assertExists()
+        compose.onNodeWithText("查看相关对话", substring=true).assertDoesNotExist()
         compose.onNodeWithText("会话状态").performClick()
         compose.onNodeWithText("来自会话记录",substring=true).assertExists()
     }
+    @Test fun relatedChatsLinkChildAndParent() {
+        launch(); fixtureList()
+        compose.runOnIdle { vm.open(vm.state.value.chats.first { it.id == "plan-demo" }) }
+        compose.waitUntil(10000) { vm.state.value.chat?.id == "plan-demo" && !vm.state.value.busy }
+        compose.onNodeWithContentDescription("对话菜单").performClick()
+        compose.onNodeWithText("查看相关对话（2）").performClick()
+        compose.onNodeWithText("另一种方案").performClick()
+        compose.waitUntil(10000) { vm.state.value.chat?.id == "fixture-fork" && !vm.state.value.busy }
+        compose.onNodeWithContentDescription("对话菜单").performClick()
+        compose.onNodeWithText("查看相关对话（1）").performClick()
+        compose.onNodeWithText("回到主对话").performClick()
+        compose.waitUntil(10000) { vm.state.value.chat?.id == "plan-demo" && !vm.state.value.busy }
+    }
+
     @Test fun htmlShowsAsPageWithItsSourceBeside() {
         launch();fixtureList();compose.onNodeWithText("原生阅读示例").performClick()
         compose.waitUntil(10000) { vm.workspace.state.value.ready && !vm.state.value.busy }
@@ -486,7 +503,11 @@ abstract class ReaderUiScenarios {
         compose.runOnIdle { vm.settings() }
         compose.onNodeWithText("已归档对话").performScrollTo().performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("恢复 Codex 计划示例").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。",substring=true).assertExists()
+        compose.onNodeWithText("Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。",substring=true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("选中删除 Codex 计划示例").performClick()
+        compose.onNodeWithText("删除（1）").performScrollTo().performClick()
+        compose.onNodeWithText("删除后在电脑上也找不回来。").assertExists()
+        compose.onNodeWithText("取消").performClick()
         compose.onNodeWithContentDescription("恢复 Codex 计划示例").performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithText("已恢复，回到对话列表里了").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { org.junit.Assert.assertFalse("codex:plan-demo" in vm.state.value.hidden) }
@@ -504,22 +525,72 @@ abstract class ReaderUiScenarios {
         listRow("检查日志").performClick()
         compose.waitUntil(10000) { vm.state.value.chat?.id=="deepseek-demo" && !vm.state.value.busy }
     }
-    /** Notifications and voice on 设置; 诊断测速 under its 开发者选项 (0.9). */
+    /** 设置 → 通知: native push switch, background keep-alive, system settings, and Codex automations; no ntfy or test push. */
+    @Test fun pushNotificationsGroupShowsInTheDemo() {
+        launch();fixtureList();compose.runOnIdle { vm.settings() }
+        compose.onNodeWithText("通知").performScrollTo().performClick()
+        val switch = hasText("推送通知") and isToggleable()
+        compose.waitUntil(10000) { compose.onAllNodes(switch).fetchSemanticsNodes().isNotEmpty() && !vm.state.value.busy }
+        compose.onNode(switch).performScrollTo().assertIsOff().performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("本地示例 · 不连接中转").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(switch).assertIsOn()
+        compose.onNodeWithText("本地示例不连接真实服务。").assertExists()
+        // Legacy test/self-hosted options are gone: no 试推一条, no ntfy, no 后台会话检查.
+        compose.onNodeWithText("试推一条").assertDoesNotExist()
+        compose.onNodeWithText("ntfy 通知").assertDoesNotExist()
+        compose.onNodeWithText("用 ntfy 收（经 Tailscale）").assertDoesNotExist()
+        compose.onNodeWithText("后台会话检查").assertDoesNotExist()
+        compose.onNodeWithText("后台运行设置").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("系统通知设置").performScrollTo().assertHasClickAction()
+        // Codex 定时任务 comes from the computer: three choices, the picked one is marked.
+        compose.onNodeWithText("Codex 定时任务").performScrollTo().assertExists()
+        compose.onNodeWithText("跟 Codex 一样").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("只推失败的").performScrollTo().assertExists()
+        compose.onNodeWithText("不推").performScrollTo().assertExists()
+        compose.onNodeWithText("跟 Codex 一样：Codex 在电脑上提醒的才推；任务在 Codex 里设了『只在失败时通知』的，成功不推。").assertExists()
+        compose.onNodeWithText("只推失败的").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("只推失败的").assertIsSelected()
+    }
+    /** 复核 2026-11-24: the computer may answer automations as an object with mode; the group still shows. */
+    @Test fun codexAutomationObjectAnswerIsShownAndSelected() {
+        val reads=java.util.concurrent.atomic.AtomicInteger()
+        val api=demoNotifyAnswer(org.json.JSONObject().put("mode","failed"),reads)
+        launch(api={ api });fixtureList();compose.runOnIdle { vm.settings() }
+        compose.onNodeWithText("通知").performScrollTo().performClick()
+        compose.waitUntil(10000) { reads.get()>0 && !vm.state.value.busy }
+        compose.onNodeWithText("Codex 定时任务").performScrollTo().assertExists()
+        compose.onNodeWithText("只推失败的").performScrollTo().assertIsSelected()
+    }
+    /** 复核 2026-11-24: an older computer has no automations key at all, so the whole group stays away. */
+    @Test fun codexAutomationMissingKeyHidesTheGroup() {
+        val reads=java.util.concurrent.atomic.AtomicInteger()
+        val api=demoNotifyAnswer(null,reads)
+        launch(api={ api });fixtureList();compose.runOnIdle { vm.settings() }
+        compose.onNodeWithText("通知").performScrollTo().performClick()
+        compose.waitUntil(10000) { reads.get()>0 && !vm.state.value.busy }
+        compose.waitForIdle()
+        compose.onNodeWithText("Codex 定时任务").assertDoesNotExist()
+    }
+    /** Subpages under 设置 (语音输入, 关于遥应) and 诊断测速 under 开发者选项; ntfy and server are gone from Settings. */
     @Test fun ntfyAndVoiceInSettingsAndDiagnosticsUnderDeveloper() {
         launch();fixtureList();compose.runOnIdle { vm.settings() }
-        // One switch (10-28): on, with whether the phone listens under it; no test button, no words.
-        compose.waitUntil(10000) { compose.onAllNodesWithText("ntfy 通知").fetchSemanticsNodes().isNotEmpty() && !vm.state.value.busy }
-        compose.waitUntil(10000) { runCatching { compose.onNodeWithText("ntfy 通知").assertIsEnabled() }.isSuccess }
-        compose.onNodeWithText("ntfy 通知").performScrollTo().assertIsOff().performClick()
-        compose.waitUntil(10000) { compose.onAllNodesWithText("手机连着").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("ntfy 通知").assertIsOn()
+        compose.onNodeWithText("ntfy 通知").assertDoesNotExist()
+        compose.onNodeWithText("服务器").assertDoesNotExist()
         compose.onNodeWithText("试推一条").assertDoesNotExist()
-        compose.onNodeWithText("主题").assertExists()
-        compose.onNodeWithText("录音后自动整理").performScrollTo().assertIsOn()
         compose.onNodeWithText("显示操作耗时").assertDoesNotExist()
-        // The demo has no account to delete; 隐私政策 is there all the same (not tapped here: it opens the browser).
         compose.onNodeWithText("删除账号").assertDoesNotExist()
+        // 语音输入 subpage
+        compose.onNodeWithText("语音输入").performScrollTo().performClick()
+        compose.onNodeWithText("录音后自动整理").performScrollTo().assertIsOn()
+        compose.onNodeWithText("语音词典").performScrollTo().assertHasClickAction()
+        compose.onNodeWithContentDescription("返回").performClick()
+        // 关于遥应 subpage
+        compose.onNodeWithText("关于遥应").performScrollTo().performClick()
         compose.onNodeWithText("隐私政策").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("开源组件").performScrollTo().assertHasClickAction()
+        compose.onNodeWithContentDescription("返回").performClick()
+        // 开发者选项
         compose.onNodeWithText("开发者选项").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Developer }
         compose.onNodeWithText("显示操作耗时").performScrollTo().performClick()
@@ -550,13 +621,15 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithText("退出登录").performClick()
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Login && vm.state.value.account==null && !vm.state.value.busy }
     }
-    /** 删除账号 (设置 → 账号): one sheet asks for the password; turned down it says why and stays; done, 登录 says 账号已删除. */
+    /** 删除账号 (设置 → 账号): inside 账号管理 subpage, away from 退出登录; one sheet asks for the password. */
     @Test fun deletingTheAccountAsksForThePasswordOnOneSheet() {
         launch();compose.waitUntil(10000) { vm.state.value.screen==Screen.Login && !vm.state.value.busy }
         // Signed in to a service (the demo's, not the demo itself, which has no account to delete).
         compose.runOnIdle { vm.login("测试账号","测试密码") }
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Devices && !vm.state.value.busy }
         compose.runOnIdle { vm.settings() }
+        compose.onNodeWithText("删除账号").assertDoesNotExist()
+        compose.onNodeWithText("账号").performScrollTo().performClick()
         compose.onNodeWithText("删除账号").performScrollTo().performClick()
         compose.onNodeWithText("删除账号？").assertIsDisplayed()
         compose.onNodeWithText("账号、关联的邮箱、绑定的电脑和通知设置都会删除，不能恢复。电脑上的文件和对话不受影响。").assertIsDisplayed()
@@ -679,6 +752,22 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithTag("composer").assertTextContains("")
         compose.onNodeWithText("批准",substring=false).assertDoesNotExist()
     }
+    /**
+     * 11-27 S5/S2: the demo conversation where Codex runs a command and a steer waits. The waiting line, the kill
+     * button, its confirmation, the success line, and the button going once the command is gone.
+     */
+    @Test fun steerWaitDemoShowsWaitingLineAndEndsTheCommand() {
+        launch();fixtureList();openChat("插话等待示例","steer-wait-demo")
+        compose.waitUntil(10000) { vm.composer.state.value.control.running && vm.composer.state.value.submissions.any { it.label=="已接收" } }
+        compose.onNodeWithText("等 Codex 做完这一步再插进去",substring=true).assertExists()
+        compose.onNodeWithContentDescription("发送（插话）").assertExists()
+        compose.onNodeWithContentDescription("结束这条命令，马上插话").assertExists().performClick()
+        compose.onNodeWithText("Codex 正在跑的这条命令会被结束，它的结果作废；你的话会马上交给 Codex。").assertExists()
+        compose.onNodeWithText("结束命令").performClick()
+        compose.waitUntil(10000) { vm.composer.state.value.killNote.isNotBlank() }
+        compose.onNodeWithText("已结束命令，正在插话…").assertExists()
+        compose.onNodeWithContentDescription("结束这条命令，马上插话").assertDoesNotExist()
+    }
     @get:Rule val compose=createComposeRule()
     protected lateinit var vm:ReaderViewModel
     protected lateinit var androidView:android.view.View
@@ -701,6 +790,18 @@ abstract class ReaderUiScenarios {
         // New conversations are looked at again at once here: the JVM run's main clock does not move by itself.
         vm.jobs.pause={}
     }
+    /** A demo API whose `GET notify` carries [automations] (a string, an object, or null to leave the key out). */
+    protected fun demoNotifyAnswer(automations:Any?,reads:java.util.concurrent.atomic.AtomicInteger):ReadApi {
+        val base=FixtureApi()
+        return object:ReadApi by base {
+            override fun forSource(app:String):ReadApi=this
+            override suspend fun detail(device:String,route:String,query:Map<String,String?>,body:org.json.JSONObject?):org.json.JSONObject {
+                val result=base.detail(device,route,query,body)
+                if(route=="notify") { reads.incrementAndGet();if(automations==null) result.remove("automations") else result.put("automations",automations) }
+                return result
+            }
+        }
+    }
     /** A row of the list, scrolled into view first: the list composes only the rows on screen. */
     protected fun listRow(text:String):SemanticsNodeInteraction {
         compose.onNodeWithTag("chat-list").performScrollToNode(hasText(text))
@@ -715,7 +816,7 @@ abstract class ReaderUiScenarios {
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Login && !vm.state.value.busy }
         compose.onNodeWithContentDescription("设置").performClick()
         compose.onNodeWithText("开发者选项").performScrollTo().performClick()
-        compose.onNodeWithText("打开本地示例").performScrollTo().performClick()
+        compose.onNodeWithText("本地示例").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.state.value.fixture && vm.state.value.screen==Screen.Login }
     }
     protected fun fixtureList(computer:String="测试电脑 A") {
@@ -787,7 +888,7 @@ abstract class ReaderUiScenarios {
     @Test fun fixtureNavigationPaginationAndBack() {
         launch();fixtureList()
         listRow("加载更多对话").performClick()
-        compose.waitUntil(10000) { !vm.state.value.busy && vm.state.value.chats.size==11 }
+        compose.waitUntil(10000) { !vm.state.value.busy && vm.state.value.chats.size==15 }
         listRow("原生阅读示例").performClick()
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Reading && !vm.state.value.busy }
         compose.onNodeWithContentDescription("返回").assertHasClickAction().performClick()
@@ -796,7 +897,7 @@ abstract class ReaderUiScenarios {
     }
     @Test fun sourceChipsFilterTheMixedList() {
         launch();fixtureList()
-        compose.runOnIdle { org.junit.Assert.assertEquals(setOf("codex","claude","deepseek"),vm.state.value.chats.map { it.app }.toSet()) }
+        compose.runOnIdle { org.junit.Assert.assertEquals(setOf("codex","claude","deepseek","testing"),vm.state.value.chats.map { it.app }.toSet()) }
         compose.onNode(hasText("Claude") and isSelectable()).performClick()
         compose.waitUntil(10000) { !vm.state.value.busy && vm.state.value.listSource=="claude" }
         compose.runOnIdle { org.junit.Assert.assertTrue(vm.state.value.chats.isNotEmpty() && vm.state.value.chats.all { it.app=="claude" }) }
@@ -806,7 +907,7 @@ abstract class ReaderUiScenarios {
         compose.waitUntil(10000) { !vm.state.value.busy && vm.state.value.listStatus=="running" }
         compose.onNodeWithText("没有找到对话").assertIsDisplayed()
         compose.onNodeWithText("清除筛选").performClick()
-        compose.waitUntil(10000) { !vm.state.value.busy && vm.state.value.listSource=="all" && vm.state.value.listStatus=="all" && vm.state.value.chats.size==10 }
+        compose.waitUntil(10000) { !vm.state.value.busy && vm.state.value.listSource=="all" && vm.state.value.listStatus=="all" && vm.state.value.chats.size==14 }
     }
     /** 11-02: 已结束 asked for done, which the computer refuses: 状态筛选无效 instead of the rows. */
     @Test fun theEndedStateShowsTheFinishedRows() {
@@ -824,13 +925,15 @@ abstract class ReaderUiScenarios {
         // not there but under its 开发者选项, and 返回 comes back the same way.
         compose.onNodeWithText("服务地址").assertDoesNotExist()
         compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("外观").performScrollTo().performClick()
         compose.onNodeWithText("跟随系统").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("深色").performScrollTo().assertHasClickAction()
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithText("服务地址").assertDoesNotExist()
-        compose.onNodeWithText("打开本地示例").assertDoesNotExist()
+        compose.onNodeWithText("本地示例").assertDoesNotExist()
         compose.onNodeWithText("开发者选项").performScrollTo().performClick()
         compose.onNodeWithText("服务地址").performScrollTo().assertHasClickAction()
-        compose.onNodeWithText("打开本地示例").performScrollTo().assertHasClickAction()
+        compose.onNodeWithText("本地示例").performScrollTo().assertHasClickAction()
         compose.onNodeWithContentDescription("返回").performClick()
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Settings }
         compose.onNodeWithContentDescription("返回").performClick()
@@ -846,7 +949,10 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithTag("chat-search").performTextInput("error")
         compose.onNodeWithTag("chat-search").performImeAction()
         compose.waitUntil(10000) { vm.state.value.error!=null }
-        compose.onNodeWithText("电脑已离线，请稍后刷新电脑列表。").assertIsDisplayed()
+        compose.onNodeWithText("电脑离线了，去电脑上打开遥应后重试。").assertIsDisplayed()
+        compose.onNodeWithText("HTTP 503").assertDoesNotExist()
+        compose.onNodeWithText("详细信息").performClick()
+        compose.onNodeWithText("HTTP 503").assertIsDisplayed()
         compose.onNodeWithText("重试").assertHasClickAction()
     }
     @Test fun loadingIsAnnouncedAndCommandsAreAbsent() {
@@ -861,5 +967,37 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithText("发送",substring=false).assertDoesNotExist()
         compose.onNodeWithText("批准",substring=false).assertDoesNotExist()
         compose.onNodeWithText("新建会话",substring=false).assertDoesNotExist()
+    }
+    @Test fun fakeHelperAppearsInDemoChipsAndOpensWithoutError() {
+        launch();fixtureList()
+        val helperName=vm.state.value.catalog.name("testing")
+        chip(helperName).assertExists().performClick()
+        compose.waitUntil(10000) { !vm.state.value.busy && vm.state.value.listSource=="testing" }
+        listRow("测试对话 A").performClick()
+        compose.waitUntil(10000) { vm.state.value.screen==Screen.Reading && !vm.state.value.busy && vm.state.value.app=="testing" }
+        compose.onNodeWithText("正在跑").assertExists()
+        compose.onNodeWithTag("composer").assertExists()
+    }
+    @Test fun unknownAssistantRendersWithGenericStyleAndReadOnlyComposer() {
+        val dev=Computer("a".repeat(32),"测试电脑 A",true)
+        val unknownChat=Chat("u1","未知助手对话","项目","只读内容","idle","mystery_bot")
+        compose.setContent {
+            val model=remember { ReaderViewModel(UiMemoryStore()) { FixtureApi() } }
+            TeleplyTheme {
+                ReaderApp(
+                    ReaderState(
+                        screen=Screen.Chats,
+                        device=dev,
+                        app="mystery_bot",
+                        chats=listOf(unknownChat),
+                        sources=SourceInfo(dev.id,listOf("codex","mystery_bot")),
+                        catalog=AgentCatalogSnapshot.Builtin,
+                    ),
+                    model,
+                )
+            }
+        }
+        compose.onNodeWithText("未知助手对话").assertIsDisplayed()
+        chip("mystery_bot").assertExists()
     }
 }

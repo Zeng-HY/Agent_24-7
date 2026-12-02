@@ -106,11 +106,12 @@ val LocalSheetHost = staticCompositionLocalOf<SheetHostState?> { null }
 @Composable
 fun SheetHost(content: @Composable () -> Unit) {
     val state = remember { SheetHostState() }
-    val glass = LocalGlassMode.current != GlassMode.Solid
+    val mode = LocalGlassMode.current
+    val glass = mode != GlassMode.Solid && previewCount.value == 0
     val record = rememberLayerBackdrop()
     val glassOpen = state.entries.any { it.style == SheetStyle.Glass }
     val open = state.entries.any { it.wanted }
-    CompositionLocalProvider(LocalSheetHost provides state) {
+    CompositionLocalProvider(LocalSheetHost provides state, LocalBackdropRecording provides (LocalBackdropRecording.current || (glass && glassOpen))) {
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier.fillMaxSize()
@@ -120,7 +121,12 @@ fun SheetHost(content: @Composable () -> Unit) {
             ) { content() }
             val top = state.entries.lastOrNull { it.wanted }
             CompositionLocalProvider(LocalGlassBackdrop provides if (glass) record else null) {
-                state.entries.toList().forEach { entry -> key(entry.id) { SheetLayer(state, entry, entry === top) } }
+                state.entries.toList().forEach { entry -> key(entry.id) {
+                    CompositionLocalProvider(
+                        LocalGlassMode provides if (!glass && entry.style == SheetStyle.Glass) GlassMode.Solid else mode,
+                        LocalSheetSettled provides (entry.wanted && entry.visible.currentState && entry.visible.isIdle),
+                    ) { SheetLayer(state, entry, entry === top) }
+                } }
             }
         }
     }

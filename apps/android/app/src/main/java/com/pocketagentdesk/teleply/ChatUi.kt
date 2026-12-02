@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -83,6 +84,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -97,6 +99,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -140,7 +144,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
     val currentMessages by rememberUpdatedState(s.messages)
     val raw = remember(chat.control.raw) { runCatching { JSONObject(chat.control.raw) }.getOrDefault(JSONObject()) }
     val saved = remember(workspace.saved) { runCatching { JSONObject(workspace.saved) }.getOrDefault(JSONObject()) }
-    val cards = remember(raw, s.app) { pendingCards(s.app, raw) }
+    val cards = remember(raw, s.app, s.catalog) { pendingCards(s.app, raw, s.catalog) }
     // 11-16: sends whose bubble the record does not show yet (the page's own 提交中 copy).
     val outbox = remember(chat.submissions, s.messages) {
         chat.submissions.filter { it.action == "send" && it.label == "提交中" && s.messages.none { m -> m.request == it.request } }
@@ -262,7 +266,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
     // conversation on the iPhone). The few rows that act on the state (next step, task, Codex plan) read it themselves.
     val rows = remember(s.messages) { timelineRows(s.messages) }
     val receipts = remember(chat.submissions) { chat.submissions.filter { it.request.isNotBlank() }.associateBy({ it.request }, { it.label }) }
-    val plan = remember(raw, s.app) { if (s.app == "codex") codexPlan(raw) else null }
+    val plan = remember(raw, s.app, s.catalog) { if (s.catalog.cardLayout(s.app) == "codex.v1") codexPlan(raw) else null }
     val planRow = remember(plan, s.messages) { plan?.let { found -> s.messages.firstOrNull { codexPlanIs(found, it) }?.id } }
     val rawState = rememberUpdatedState(raw)
     val live = remember(chatState, workspaceState, rawState) { TimelineLive(chatState, workspaceState, rawState) }
@@ -281,14 +285,14 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                 item(key = "history-tools") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         if (s.older) PillButton("加载更早消息", loadOlder, enabled = !s.busy, style = PillStyle.Text)
-                        if (s.newer) InfoNote("这里是历史位置，后面还有更新的消息。", Modifier.padding(vertical = 8.dp))
+                        if (s.newer) InfoNote("下方还有更新的消息。", Modifier.padding(vertical = 8.dp))
                         if (!s.busy && s.messages.isEmpty() && !newPage && handoff == null) Text("暂无消息", style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(24.dp))
                     }
                 }
                 // A new conversation (0.8, web): its first message with where it stands, until the record has it.
                 if (newPage) item(key = "new-first") {
                     Reading {
-                        if (job == null) InfoNote("这个创建请求已经处理过了，请从对话列表打开。", Modifier.padding(vertical = 16.dp))
+                        if (job == null) InfoNote("请回到对话列表查看结果。", Modifier.padding(vertical = 16.dp))
                         else NewFirstMessage(job.text, newJobInline(job), job.problem) { vm.openJob(job) }
                     }
                 }
@@ -309,7 +313,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                 item(key = "interactions") {
                     Reading {
                         Column(Modifier.fillMaxWidth().padding(top = if (cards.isEmpty()) 0.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            InlineCards(s.app, raw, saved, vm, workspace)
+                            InlineCards(s.app, s.catalog, raw, saved, vm, workspace)
                         }
                     }
                 }
@@ -324,9 +328,15 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
         overlay = {
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
                 ChatTopBar(s, vm, chat, raw, onBack, sheets)
+                s.chat?.takeIf { it.parent.isNotBlank() && branchLabel(it.kind).isNotEmpty() }?.let { branch ->
+                    CardRow("${branchLabel(branch.kind)} · 来自「${branch.parentTitle.ifBlank { branch.parent }}」›", {
+                        vm.open(Chat(branch.parent, branch.parentTitle, app = branch.parentApp.ifBlank { s.app }))
+                    })
+                }
+                NoticeToast(s.notice, { vm.notice(null) })
                 ProgressLine(s.busy)
-                if (s.fixture) NoteBar("本地示例 · 固定数据 · 未连接真实服务", NoteTone.Info)
-                s.error?.let { NoteBar(it, NoteTone.Error, action = "重试", actionEnabled = !s.busy, onAction = vm::retry) }
+                if (s.fixture) NoteBar("示例模式，未连接电脑", NoteTone.Info)
+                FailureNote(s, vm)
                 if (chat.connection.contains("中断") || chat.connection.contains("失效")) NoteBar(chat.connection, NoteTone.Connection)
             }
             Column(
@@ -394,6 +404,8 @@ private fun Reading(content: @Composable () -> Unit) {
 /** Sheets and pages the conversation page can open. */
 @Stable
 class ChatSheets {
+    var fork by mutableStateOf(false)
+    var branches by mutableStateOf(false)
     var search by mutableStateOf(false)
     var pending by mutableStateOf(false)
     var prompts by mutableStateOf(false)
@@ -413,7 +425,7 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
     val more = remember { MenuAnchor() }
     val runtime = runtimeOf(s, raw)
     val percent = runtime?.takeIf { it.string("context_state") == "available" && it.has("percent") }?.optDouble("percent")?.let { Math.round(it).toInt() }
-    val meta = listOf(s.chat?.folder.orEmpty().ifBlank { JSONObject(s.runtime.ifBlank { "{}" }).string("folder") }, sourceName(s.app)).filter { it.isNotBlank() }.joinToString(" · ")
+    val meta = listOf(s.chat?.folder.orEmpty().ifBlank { JSONObject(s.runtime.ifBlank { "{}" }).string("folder") }, sourceName(s.app, s.catalog)).filter { it.isNotBlank() }.joinToString(" · ")
     Row(
         Modifier.fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -427,11 +439,13 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
         }
         // A new conversation's page has nothing to stop and no menu yet (web .new-provisional).
         if (isNewPage(s.chat)) return@Row
-        val claudeStop = raw.string("stop_token")
-        val canStop = chat.control.running && (s.app != "claude" || claudeStop.isNotBlank())
+        val stopToken = raw.string("stop_token")
+        val usesDesktopStop = s.catalog.cardLayout(s.app) == "claude.v1"
+        // 此刻能力（第二批设计 A1）：钩子没信任、助手没运行时不显示停止。
+        val canStop = s.catalog.capsAt(s.app, raw).stop && chat.control.running && (!usesDesktopStop || stopToken.isNotBlank())
         if (canStop) {
             StopPill("停止这一轮", enabled = chat.control.available && !chat.submitting, disabledReason = "暂时不能控制这个来源") {
-                if (s.app == "claude") vm.workspace.action("claude/choose", JSONObject().put("token", claudeStop), local = claudePress("stop")) else vm.composer.stop()
+                if (usesDesktopStop) vm.workspace.action("claude/choose", JSONObject().put("token", stopToken), local = claudePress("stop")) else vm.composer.stop()
             }
             Spacer(Modifier.width(8.dp))
         }
@@ -449,10 +463,16 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
 @Composable
 private fun MenuScope.ChatMenu(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, sheets: ChatSheets, onRuntime: () -> Unit) {
     val unconfirmed = chat.submissions.count { it.label in listOf("提交中", "送达状态待确认") }
-    MenuRow("电脑上打开", { vm.workspace.openOnComputer() }, icon = TeleplyIcons.Open)
+    if (s.catalog.can(s.app) { it.open }) MenuRow("电脑上打开", { vm.workspace.openOnComputer() }, icon = TeleplyIcons.Open)
+    if (s.catalog.capsAt(s.app, JSONObject(chat.control.raw)).fork && s.chat?.kind != "subagent")
+        MenuRow("从这里另开对话", { sheets.fork = true }, icon = TeleplyIcons.Open)
+    s.chat?.let { chat ->
+        val count = chat.branches.size + (if (chat.parent.isNotBlank()) 1 else 0)
+        if (count > 0) MenuRow("查看相关对话（$count）", { sheets.branches = true }, icon = TeleplyIcons.Info)
+    }
     MenuRow("会话状态", onRuntime, icon = TeleplyIcons.Info)
-    if (s.app != "deepseek") MenuRow("用量", { sheets.usage = true }, icon = TeleplyIcons.Clock)
-    MenuRow("查找消息", { sheets.search = true }, icon = TeleplyIcons.Search)
+    if (s.catalog.can(s.app) { it.usage }) MenuRow("用量", { sheets.usage = true }, icon = TeleplyIcons.Clock)
+    if (s.catalog.can(s.app) { it.search }) MenuRow("查找消息", { sheets.search = true }, icon = TeleplyIcons.Search)
     MenuRow("对话文件", { vm.workspace.panel("files") }, icon = TeleplyIcons.File)
     MenuRow("常用提示语", { sheets.prompts = true }, icon = TeleplyIcons.Text)
     if (unconfirmed > 0) MenuRow("待核对发送记录", { sheets.pending = true }, icon = TeleplyIcons.Clock, count = unconfirmed)
@@ -497,7 +517,7 @@ private fun MenuScope.WatchRow(s: ReaderState) {
 fun runtimeOf(s: ReaderState, raw: JSONObject): JSONObject? {
     // Claude's model and context come from the desktop (raw.runtime); the others from the session record (page meta).
     val fromControl = raw.optJSONObject("runtime")
-    if (s.app == "claude" && fromControl != null) return fromControl
+    if (s.catalog.cardLayout(s.app) == "claude.v1" && fromControl != null) return fromControl
     return runCatching { JSONObject(s.runtime.ifBlank { "{}" }).optJSONObject("runtime") }.getOrNull() ?: fromControl
 }
 
@@ -674,7 +694,7 @@ fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, 
                 }
             }
         }
-        if (receipt != null) Text(receipt, style = MaterialTheme.typography.bodySmall, color = if (receipt == "送达状态待确认") p.amber else p.muted, modifier = Modifier.padding(top = 4.dp, end = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        if (receipt != null) Text(receipt, style = MaterialTheme.typography.bodySmall, color = if (receipt == "送达状态待确认" || receipt == MissingLabel) p.amber else p.muted, modifier = Modifier.padding(top = 4.dp, end = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
@@ -758,7 +778,13 @@ private fun AnswerBlock(message: Message, busy: Boolean, vm: ReaderViewModel, me
             .semantics { customActions = listOf(CustomAccessibilityAction("更多操作") { openMenu(null); true }) },
     ) {
         OriginLabel(message)
-        Markdown(message.text, Modifier.fillMaxWidth())
+        // The answer's pictures, in its order, for the viewer a tap opens (§6.2).
+        val pictures = remember(message) { messagePictures(message) }
+        CompositionLocalProvider(LocalAnswerPicture provides { picture -> vm.workspace.openPictures(pictures, pictures.indexOfFirst { it.id == picture.id }) }) {
+            Markdown(message.text, Modifier.fillMaxWidth(), files = message.files, notes = message.fileNotes)
+            // The files this answer names that are not drawn where it put them (§6.1): a card each, at most 8.
+            AnswerFileStrip(message)
+        }
         // A conversation the reply made (web remote.html renderAssistantText): a button each under the text.
         remember(message.text) { createdThreads(message.text) }.forEach { thread ->
             if (thread.ready) ThreadLink(enabled = !busy) { vm.openCreated(thread.id) }
@@ -767,6 +793,64 @@ private fun AnswerBlock(message: Message, busy: Boolean, vm: ReaderViewModel, me
         if(message.kind=="deliverables") PillButton("查看成果文件",{ vm.workspace.panel("files");vm.workspace.refresh("files",message.id) },style=PillStyle.Text,leading=TeleplyIcons.File)
         if (message.truncated) PillButton(expandLabel(message), { vm.expand(message) }, enabled = !busy, style = PillStyle.Text)
     }
+}
+
+/**
+ * The files an answer names, under its words (§6.1): those it did not draw in place, from link, citation, presented or
+ * tool, by `id` deduplicated. Image and SVG cards show a small thumb; the rest a type mark, the name and the size,
+ * with 已更新 / 已删除 when the computer says so. At most 8; 还有 N 个 shows the rest.
+ */
+@Composable
+private fun AnswerFileStrip(message: Message) {
+    val p = LocalTeleply.current
+    val drawn = remember(message.text, message.files) { drawnPictureIds(message) }
+    val all = remember(message, drawn) { stripFiles(message, drawn) }
+    if (all.isEmpty()) return
+    var expanded by remember(message.id) { mutableStateOf(false) }
+    val shown = if (expanded) all else all.take(FileStripMax)
+    val extra = stripExtra(all)
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        shown.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { file -> FileStripCard(file) } }
+        }
+        if (extra > 0 && !expanded) {
+            Text("还有 $extra 个", style = MaterialTheme.typography.note, color = p.accent,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button) { expanded = true }.padding(vertical = 4.dp, horizontal = 2.dp))
+        }
+    }
+}
+
+@Composable
+private fun FileStripCard(file: FileRef) {
+    val p = LocalTeleply.current
+    val uri = LocalUriHandler.current
+    val opener = LocalAnswerPicture.current
+    val mark = when (file.state) { "updated" -> " · 已更新"; "missing" -> " · 已删除"; else -> "" }
+    Column(
+        Modifier.width(74.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { if (file.picture && opener != null) opener(file) else uri.openUri(itemLink(file)) }
+            .semantics { contentDescription = "打开 ${file.name.ifBlank { "文件" }}" }.padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(p.panel), contentAlignment = Alignment.Center) {
+            if (file.picture) FileStripThumb(file)
+            else FileTypeIcon(file.name, 34.dp)
+        }
+        Text(file.name.ifBlank { "文件" }, style = MaterialTheme.typography.labelSmall, color = p.text, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 3.dp))
+        if (file.size > 0 || mark.isNotBlank()) {
+            Text(fileSize(file.size) + mark, style = MaterialTheme.typography.labelSmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The strip's small thumb (§6.3: 320), grey with the type mark until it comes; no retry here, the page has one. */
+@Composable
+private fun FileStripThumb(file: FileRef) {
+    val loader = LocalAnswerThumb.current
+    val image by produceState<android.graphics.Bitmap?>(null, file.id, file.version) { value = loader?.invoke(file, 320) }
+    val bitmap = image
+    if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    else FileTypeIcon(file.name, 34.dp)
 }
 
 /** 打开新建对话 under a Codex reply (web .thread-link): as wide as the reply, the selected fill and ink, the chat mark first. */
@@ -836,8 +920,8 @@ fun claudeTakesOther(prompt: JSONObject): Boolean = prompt.optJSONObject("other"
 /** The computer's 下一题 and 提交, by the names it gives them (claude_hooks.py NAV), drawn strong as on the web. */
 private val ClaudeGoOn = setOf("Next", "Submit")
 
-fun pendingCards(app: String, raw: JSONObject): List<PendingCard> = when (app) {
-    "claude" -> {
+fun pendingCards(app: String, raw: JSONObject, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin): List<PendingCard> = when (catalog.cardLayout(app)) {
+    "claude.v1" -> {
         val prompt = raw.optJSONObject("prompt")
         when {
             prompt != null && claudeAsks(raw) -> listOf(PendingCard("choice", prompt.string("title"), prompt.string("progress")))
@@ -845,7 +929,7 @@ fun pendingCards(app: String, raw: JSONObject): List<PendingCard> = when (app) {
             else -> emptyList()
         }
     }
-    "deepseek" -> {
+    "deepseek.v1" -> {
         val approvals = raw.rows("interactions") { it }.filter { it.string("event") == "approval/request" }
         val questions = raw.rows("questions") { it } + raw.rows("interactions") { it }.filter { it.string("event") == "user-questions/request" }.mapNotNull { it.optJSONObject("request") }
         val total = approvals.size + questions.distinctBy { it.string("callId") }.size
@@ -855,7 +939,7 @@ fun pendingCards(app: String, raw: JSONObject): List<PendingCard> = when (app) {
             else -> listOf(PendingCard("question", questions.first().rows("questions") { it }.firstOrNull()?.string("question").orEmpty().ifBlank { "有问题要回答" }, count = total))
         }
     }
-    else -> raw.rows("questions") { it }.filter { it.string("status") == "pending" }.map { card ->
+    "codex.v1" -> raw.rows("questions") { it }.filter { it.string("status") == "pending" }.map { card ->
         // 11-16: Codex's approval requests come as their own card, with 允许一次 and 拒绝.
         if (card.string("kind") == "approval") {
             PendingCard("approval", if (!card.optBoolean("answerable")) "Codex 在电脑上等你处理" else if (card.string("approval_type") == "file") "Codex 想改文件" else "Codex 想运行命令")
@@ -863,14 +947,22 @@ fun pendingCards(app: String, raw: JSONObject): List<PendingCard> = when (app) {
             PendingCard("question", card.rows("questions") { it }.firstOrNull()?.string("question").orEmpty().ifBlank { "Codex 有问题要问你" })
         }
     }
+    else -> if (!catalog.can(app) { it.approve || it.answer }) emptyList() else raw.rows("questions") { it }.filter { it.string("status") == "pending" }.map { card ->
+        // A3：有 title 时横条用 title；按钮能不能点交给卡片按此刻能力判断。
+        val title = card.string("title").ifBlank { "" }
+        if (card.string("kind") == "approval") PendingCard("approval", title.ifBlank { "${catalog.name(app)} 等你批准" })
+        else PendingCard("question", title.ifBlank { card.rows("questions") { it }.firstOrNull()?.string("question").orEmpty().ifBlank { "${catalog.name(app)} 有问题要问你" } })
+    }
 }
 
 @Composable
-private fun InlineCards(app: String, raw: JSONObject, saved: JSONObject, vm: ReaderViewModel, ws: WorkspaceState) {
-    when (app) {
-        "claude" -> ClaudeCards(raw, vm, ws)
-        "deepseek" -> DeepSeekCards(raw, saved, vm, ws)
-        else -> CodexCards(raw, saved, vm, ws)
+private fun InlineCards(app: String, catalog: AgentCatalogSnapshot, raw: JSONObject, saved: JSONObject, vm: ReaderViewModel, ws: WorkspaceState) {
+    when (catalog.cardLayout(app)) {
+        "claude.v1" -> ClaudeCards(raw, vm, ws)
+        "deepseek.v1" -> DeepSeekCards(raw, saved, vm, ws)
+        "codex.v1" -> CodexCards(raw, saved, vm, ws)
+        // 通用布局：按设计第三节的批准 / 提问卡片（第二批 A3）。
+        else -> GenericCards(app, catalog, raw, vm, ws)
     }
 }
 
@@ -1017,8 +1109,145 @@ private fun CodexApprovalCard(card: JSONObject, saved: JSONObject, vm: ReaderVie
                 PillButton("拒绝", { send("decline") }, enabled = !ws.busy, modifier = Modifier.weight(1f))
                 PillButton("允许一次", { send("accept") }, style = PillStyle.Primary, enabled = !ws.busy, modifier = Modifier.weight(1f))
             }
-            Text("只放行这一次；以后同样的操作还会再问。", style = MaterialTheme.typography.bodySmall, color = p.muted)
+            Text("仅允许本次操作，下次仍需批准。", style = MaterialTheme.typography.bodySmall, color = p.muted)
         }
+    }
+}
+
+/**
+ * 通用布局助手的批准 / 提问卡片（第二批设计第三节与 A3）：控制态里每一张 pending 的卡片画一张。
+ * 批准卡每个选项一个按钮，点一下就提交；单题、单选、不能自己写的提问卡点选项直接提交；其余把题目都列出来，
+ * 填完点「提交」。答复走统一地址 POST /api/agents/<id>/answer（RelayApi 的 answer 分支）。
+ */
+@Composable
+private fun GenericCards(app: String, catalog: AgentCatalogSnapshot, raw: JSONObject, vm: ReaderViewModel, ws: WorkspaceState) {
+    raw.rows("questions") { it }
+        .filter { it.string("status") == "pending" && it.rows("questions") { q -> q }.isNotEmpty() }
+        .forEach { card ->
+            key(card.string("id"), card.string("answer_revision")) {
+                GenericCard(app, catalog, raw, card, vm, ws)
+            }
+        }
+}
+
+@Composable
+private fun GenericCard(app: String, catalog: AgentCatalogSnapshot, raw: JSONObject, card: JSONObject, vm: ReaderViewModel, ws: WorkspaceState) {
+    val p = LocalTeleply.current
+    val c = vm.workspace
+    val approval = card.string("kind") == "approval"
+    // 能不能答按此刻能力（A1/A3）：批准看 approve、提问看 answer；过时的卡片也灰掉。
+    val live = catalog.capsAt(app, raw)
+    val expires = card.optLong("expires_at")
+    val why = when {
+        !(if (approval) live.approve else live.answer) ->
+            catalog.noteAt(app, raw, if (approval) "approve" else "answer").ifBlank { "请在电脑上处理" }
+        expires > 0 && System.currentTimeMillis() > expires -> "已过时，请在电脑上处理"
+        else -> ""
+    }
+    val questions = card.rows("questions") { it }
+    val cardID = card.string("id")
+    var answers by remember(cardID, card.string("answer_revision")) { mutableStateOf(JSONObject()) }
+    var expanded by remember(cardID) { mutableStateOf(false) }
+    fun picked(id: String): List<String> = answers.optJSONArray(id)
+        ?.let { a -> (0 until a.length()).mapNotNull { a.optString(it, "").takeIf(String::isNotBlank) } }
+        .orEmpty()
+    fun put(id: String, labels: List<String>) { answers = JSONObject(answers.toString()).put(id, JSONArray(labels)) }
+    fun answered(q: JSONObject) = picked(q.string("id")).isNotEmpty()
+    val sent = pendingRoute(JSONObject(ws.saved), "generic/answer")
+        ?.let { it.optJSONObject("body")?.string("question_id") == cardID && it.string("status") == "done" } == true
+    val send: () -> Unit = {
+        val body = JSONObject().put("question_id", cardID).put("answers", JSONObject(answers.toString()))
+        if (card.string("answer_revision").isNotBlank()) body.put("answer_revision", card.string("answer_revision"))
+        c.action("generic/answer", body, card)
+    }
+    val title = card.string("title").ifBlank {
+        questions.firstOrNull()?.string("header").orEmpty()
+            .ifBlank { catalog.name(app) + if (approval) " 等你批准" else " 有问题要问你" }
+    }
+    val onlyQuestion = questions.firstOrNull()
+    val direct = !approval && questions.size == 1 && onlyQuestion != null &&
+        !onlyQuestion.optBoolean("isMultiple") && !onlyQuestion.optBoolean("isOther") && !onlyQuestion.optBoolean("isSecret")
+    QuestionCard {
+        CardTitle(title)
+        val detail = card.string("detail")
+        if (detail.isNotBlank()) {
+            val lines = detail.lines().size
+            Text(
+                detail, style = MaterialTheme.typography.process, color = p.text, fontFamily = FontFamily.Monospace,
+                maxLines = if (expanded) Int.MAX_VALUE else 12, overflow = TextOverflow.Ellipsis,
+            )
+            if (lines > 12 && !expanded) PillButton("展开全部 $lines 行", { expanded = true }, style = PillStyle.Text, minHeight = 36.dp)
+        }
+        questions.forEach { q ->
+            val id = q.string("id")
+            val options = q.rows("options") { it }
+            if (q.string("header").isNotBlank() && q.string("header") != q.string("question") && q.string("header") != title) {
+                Text(q.string("header"), style = MaterialTheme.typography.note, color = p.muted)
+            }
+            if (q.string("question").isNotBlank()) Text(q.string("question"), style = MaterialTheme.typography.card, color = p.text, fontWeight = FontWeight.Medium)
+            val selected = picked(id)
+            if (approval) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    options.filter { it.string("label").isNotBlank() }.forEachIndexed { index, option ->
+                        val label = option.string("label")
+                        PillButton(
+                            label,
+                            { put(id, listOf(label)); send() },
+                            style = if (index == 0) PillStyle.Primary else PillStyle.Secondary,
+                            enabled = !ws.busy && why.isBlank(),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            } else {
+                options.filter { it.string("label").isNotBlank() }.forEach { option ->
+                    val label = option.string("label")
+                    OptionCard(
+                        label, option.string("description"), label in selected,
+                        enabled = !ws.busy && why.isBlank(),
+                        multiple = q.optBoolean("isMultiple"),
+                        description = "选择$label",
+                    ) { checked ->
+                        if (direct) {
+                            // 只有一题、单选、不能自己写时，点选项直接提交。
+                            put(id, listOf(label))
+                            send()
+                        } else {
+                            val now = picked(id)
+                            put(id, if (q.optBoolean("isMultiple")) (if (checked) now + label else now - label) else listOf(label))
+                        }
+                    }
+                }
+                if (q.optBoolean("isOther") || q.optBoolean("isSecret")) {
+                    val secret = q.optBoolean("isSecret")
+                    // 自己的字：写了就顶掉已点的选项（和网页一样）；密码题不存盘，只留在这一次的界面里。
+                    val own = selected.filter { value -> options.none { it.string("label") == value } }.joinToString("\n")
+                    TeleplyTextField(
+                        own,
+                        { text -> put(id, listOfNotNull(text.takeIf(String::isNotBlank))) },
+                        "自行填写",
+                        singleLine = false,
+                        minLines = 1,
+                        maxLines = 4,
+                        enabled = !ws.busy && why.isBlank(),
+                        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                    )
+                }
+            }
+        }
+        if (!approval && !direct) {
+            val ready = questions.isNotEmpty() && questions.all { answered(it) }
+            PillButton(
+                if (ws.busy) "提交中…" else "提交",
+                { send() },
+                style = PillStyle.Primary,
+                enabled = !ws.busy && why.isBlank() && ready,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (sent && ws.result.isNotBlank()) CardStatus(ws.result)
+        if (why.isNotBlank()) Text(why, style = MaterialTheme.typography.note, color = p.muted)
+        ws.error?.let { Text(it, style = MaterialTheme.typography.note, color = p.error) }
     }
 }
 
@@ -1082,7 +1311,7 @@ private fun DeepSeekCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewMode
                 PillButton("拒绝", { c.action("deepseek/approval", JSONObject().put("event_id", event.string("eventId")).put("choice", "rejected")) }, enabled = !ws.busy, modifier = Modifier.weight(1f))
                 PillButton("仅允许本次", { c.action("deepseek/approval", JSONObject().put("event_id", event.string("eventId")).put("choice", "allowed-once")) }, style = PillStyle.Primary, enabled = !ws.busy, modifier = Modifier.weight(1f))
             }
-            Text("只放行这一次；以后同样的操作还会再问。", style = MaterialTheme.typography.bodySmall, color = p.muted)
+            Text("仅允许本次操作，下次仍需批准。", style = MaterialTheme.typography.bodySmall, color = p.muted)
         }
     }
     val events = raw.rows("interactions") { it }.filter { it.string("event") == "user-questions/request" }
@@ -1126,6 +1355,33 @@ private fun DeepSeekCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewMode
 
 @Composable
 private fun ChatSheetsHost(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, sheets: ChatSheets) {
+    if (sheets.branches) TeleplySheet("相关对话", { sheets.branches = false }) {
+        s.chat?.takeIf { it.parent.isNotBlank() }?.let { child ->
+            CardRow("回到主对话", { sheets.branches = false; vm.open(Chat(child.parent, child.parentTitle, app = child.parentApp.ifBlank { s.app })) }, detail = child.parentTitle)
+        }
+        s.chat?.branches?.forEach { branch ->
+            CardRow(branch.title, { sheets.branches = false; vm.open(branch.copy(app = branch.app.ifBlank { s.app }, parentTitle = s.chat.title)) },
+                detail = listOf(branchLabel(branch.kind), statusLabel(branch.status), branch.step).filter(String::isNotBlank).joinToString(" · "))
+        }
+    }
+    if (sheets.fork) {
+        val requestId = rememberSaveable { java.util.UUID.randomUUID().toString() }
+        var prompt by rememberSaveable { mutableStateOf("") }
+        TeleplySheet("从这里另开对话", { if (!s.busy) sheets.fork = false }) {
+            Text("带着当前进度另开一条对话，不打断主对话。")
+            val destination = VoiceDestination(ChatKey(s.scope, s.device?.id.orEmpty(), requestId, s.app),
+                s.chat?.title.orEmpty(), s.chat?.folder.orEmpty())
+            DraftVoiceField(vm, destination, !s.busy, { prompt }, { prompt = it },
+                field = { TeleplyTextField(prompt, { prompt = it }, "问题（可选）", enabled = !s.busy) }) { recording ->
+                if (!recording) {
+                    Spacer(Modifier.weight(1f))
+                    PillButton(if (prompt.isBlank()) "另开对话" else "另开并发送", { vm.fork(requestId, prompt.trim()) },
+                        enabled = !s.busy && s.catalog.capsAt(s.app, raw).fork, style = PillStyle.Primary)
+                }
+            }
+            s.error?.let { Text(it) }
+        }
+    }
     if (sheets.search) SearchSheet(s, vm) { sheets.search = false }
     if (sheets.pending) PendingSheet(chat, vm) { sheets.pending = false }
     if (sheets.prompts) PromptLibrarySheet(vm) { sheets.prompts = false }
@@ -1180,7 +1436,7 @@ private fun MenuScope.RuntimePanel(vm: ReaderViewModel) {
         }
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val effort = runtime.string("effort")
-            RuntimeTile("模型", modelLabel(s.app, raw, runtime.string("model")), null, Modifier.weight(1f))
+            RuntimeTile("模型", modelLabel(s.app, raw, runtime.string("model"), s.catalog), null, Modifier.weight(1f))
             RuntimeTile("推理强度", if (effort.isBlank()) "暂无" else effortName(effort), effort.takeIf { effortName(it) != it }, Modifier.weight(1f))
         }
         val seconds = maxOf(runtime.optLong("model_time"), runtime.optLong("usage_time"))
@@ -1191,7 +1447,7 @@ private fun MenuScope.RuntimePanel(vm: ReaderViewModel) {
             ago.endsWith("前") -> "${ago}更新"
             else -> "$ago 更新"
         }
-        val footer = listOfNotNull(if (s.app == "claude") "来自电脑上的 Claude" else "来自会话记录", fresh, if (percent != null) "比例是估算值" else null).joinToString(" · ")
+        val footer = listOfNotNull(if (s.catalog.cardLayout(s.app) == "claude.v1") "来自电脑上的 Claude" else "来自会话记录", fresh, if (percent != null) "比例是估算值" else null).joinToString(" · ")
         Text(footer, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, modifier = Modifier.padding(top = 12.dp))
     }
 }
@@ -1203,8 +1459,8 @@ private fun contextText(state: String) = when (state) {
 }
 
 /** The model's display name: Claude's desktop label, Codex's catalog name, otherwise the id. */
-private fun modelLabel(app: String, raw: JSONObject, id: String): String {
-    if (app == "claude") raw.string("model_label").takeIf { it.isNotBlank() }?.let { return it }
+private fun modelLabel(app: String, raw: JSONObject, id: String, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin): String {
+    if (catalog.cardLayout(app) == "claude.v1") raw.string("model_label").takeIf { it.isNotBlank() }?.let { return it }
     val named = raw.optJSONObject("catalog")?.rows("models") { it }?.firstOrNull { it.string("id") == id }?.string("name")
     return named?.ifBlank { null } ?: id.ifBlank { "暂无" }
 }
@@ -1233,7 +1489,7 @@ private fun SearchSheet(s: ReaderState, vm: ReaderViewModel, onDismiss: () -> Un
             else CardSection {
                 s.hits.forEachIndexed { index, hit ->
                     if (index > 0) CardDivider()
-                    CardRow(hit.text, { onDismiss(); vm.jump(hit) }, detail = if (hit.role == "user") "你" else sourceName(s.app))
+                    CardRow(hit.text, { onDismiss(); vm.jump(hit) }, detail = if (hit.role == "user") "你" else sourceName(s.app, s.catalog))
                 }
             }
             if (s.hitMore) PillButton("更多结果", { vm.searchHistory(s.searchQuery, true) }, enabled = !s.busy, style = PillStyle.Text)
@@ -1241,22 +1497,40 @@ private fun SearchSheet(s: ReaderState, vm: ReaderViewModel, onDismiss: () -> Un
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PendingSheet(chat: ComposerState, vm: ReaderViewModel, onDismiss: () -> Unit) {
     val p = LocalTeleply.current
-    val rows = chat.submissions.filter { it.label in listOf("提交中", "送达状态待确认", "已接收", "已排队") }
+    val rows = chat.submissions.filter { it.label in listOf("提交中", "送达状态待确认", "已接收", "已排队", MissingLabel) }
     TeleplySheet("待核对发送记录", onDismiss, trailing = "${rows.size} 条") {
-        InfoNote("这些消息的结果还没确认。核对只读取回执，不会重新发送。")
+        InfoNote("核对电脑是否收到消息，不会重发。")
+        if (chat.checkNote.isNotBlank()) Text(chat.checkNote, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (rows.isEmpty()) Text("没有待核对的记录", style = MaterialTheme.typography.note, color = p.muted)
         rows.forEach { record ->
+            val missing = record.label == MissingLabel
+            val checking = chat.checking == record.request
+            val unknown = !missing && record.label == "送达状态待确认" &&
+                runCatching { JSONObject(record.body).optBoolean(ReceiptUnknownKey) }.getOrDefault(false)
+            var confirming by remember(record.request) { mutableStateOf(false) }
             QuestionCard {
-                Text(record.label, style = MaterialTheme.typography.labelLarge, color = if (record.label == "送达状态待确认") p.amber else p.text)
+                Text(record.label, style = MaterialTheme.typography.labelLarge, color = if (record.label == "送达状态待确认" || missing) p.amber else p.text)
                 Text(record.text, style = MaterialTheme.typography.card, color = p.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton("核对状态", { vm.composer.check(record) }, enabled = !chat.submitting)
-                    if (record.action == "send") PillButton("恢复提交快照", { vm.composer.restore(record) }, enabled = chat.draft.isBlank() && !chat.submitting, style = PillStyle.Text)
+                if (unknown) Text("电脑查不到这条的记录，可能没收到。", style = MaterialTheme.typography.note, color = p.muted)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(if (checking) "核对中…" else "核对状态", { vm.composer.check(record) }, enabled = !chat.submitting && !checking)
+                    if (missing) PillButton("重发", { vm.composer.resend(record) }, enabled = !chat.submitting && chat.control.available, style = PillStyle.Text)
+                    if (missing || unknown) PillButton("恢复草稿", { vm.composer.restoreAndRemove(record) }, enabled = chat.draft.isBlank() && !chat.submitting, style = PillStyle.Text)
+                    if (!missing && !unknown && record.action == "send") {
+                        PillButton("恢复提交快照", { vm.composer.restore(record) }, enabled = chat.draft.isBlank() && !chat.submitting, style = PillStyle.Text)
+                    }
+                    if (missing) PillButton("移除", { vm.composer.dismiss(record) }, enabled = !chat.submitting, style = PillStyle.Text)
+                    if (!missing && record.label == "送达状态待确认") PillButton("移除", { confirming = true }, enabled = !chat.submitting, style = PillStyle.Text)
+                }
+                if (!chat.draft.isBlank() && (missing || unknown)) {
+                    Text("输入框里有字，先清空才能恢复", style = MaterialTheme.typography.note, color = p.muted)
                 }
             }
+            if (confirming) RemovePendingDialog(onConfirm = { confirming = false; vm.composer.dismiss(record) }, onDismiss = { confirming = false })
         }
     }
 }
@@ -1266,7 +1540,7 @@ private fun PendingSheet(chat: ComposerState, vm: ReaderViewModel, onDismiss: ()
 private fun SelectTextSheet(message: Message, onDismiss: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     TeleplySheet("选择文字", onDismiss) {
-        Markdown(message.text, Modifier.fillMaxWidth(), selectable = true, reader = true)
+        Markdown(message.text, Modifier.fillMaxWidth(), selectable = true, reader = true, files = message.files, notes = message.fileNotes)
         PillButton("复制全部", { clipboard.setText(AnnotatedString(message.text)); onDismiss() }, style = PillStyle.Primary, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -1294,7 +1568,7 @@ private fun PromptLibrarySheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var removing by remember { mutableStateOf<Int?>(null) }
     TeleplySheet("常用提示语", onDismiss) {
-        if (items.isEmpty() && editing == null) Text("还没有提示语。点下面的按钮加一条，以后可以一点插入草稿。", style = MaterialTheme.typography.note, color = p.muted)
+        if (items.isEmpty() && editing == null) Text("添加后，写消息时可直接插入提示语。", style = MaterialTheme.typography.note, color = p.muted)
         if (editing == null) {
             items.forEachIndexed { index, (title, body) ->
                 QuestionCard {

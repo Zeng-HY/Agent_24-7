@@ -3,13 +3,22 @@ package com.pocketagentdesk.teleply
 import android.content.Context
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -46,7 +55,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 fun operationLabel(value:String)=when(value) { "pending" -> "待回答";"answered" -> "已回答";"draft" -> "草稿";"submitting","creating","dispatching" -> "正在提交，结果可核对";"unconfirmed","unknown" -> "结果待确认";"accepted" -> "已接收";"failed" -> "失败";"current" -> "当前版本";"updated" -> "文件已更新";"missing" -> "文件缺失";else -> value }
-fun sourceName(app:String)=when(app) { "codex" -> "Codex";"claude" -> "Claude";"deepseek" -> "DeepSeek";else -> app }
+fun sourceName(app:String,catalog:AgentCatalogSnapshot=AgentCatalogSnapshot.Builtin)=catalog.name(app)
 fun JSONObject.strings(name:String)=optJSONArray(name)?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
 
 /**
@@ -71,6 +80,7 @@ fun JSONObject.strings(name:String)=optJSONArray(name)?.let { a -> (0 until a.le
         "remote" -> TeleplySheet("从电脑选择文件",back) { PaneStatus(s,j,c);RemotePane(k,data,c) }
         "files" -> TeleplySheet("对话文件",c::close) { PaneStatus(s,j,c);FilesPane(data,c) }
         "file" -> DetailPage(data.string("name").ifBlank { "文件" },fileBack(data,c)) { FilePage(vm,k,data,s) }
+        "picture" -> DetailPage("看图",c::close) { PictureViewerPage(vm,data) }
         "diff" -> DetailPage("本轮差异",c::close) { DiffPage(data,c,s) }
         else -> LaunchedEffect(pane) { c.close() }
     }
@@ -98,13 +108,13 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
  */
 @Composable private fun NewChatSheet(vm:ReaderViewModel,s:WorkspaceState,reader:ReaderState) {
     val c=vm.workspace
+    val catalog=reader.catalog
     val target=reader.pendingNew
     val k=s.key
     val app=target?.app ?: k?.app ?: reader.app
-    // Only the apps this computer has (0.9.1), as read when it was entered: nothing is read here while the sheet moves,
-    // and while they are not known the sheet offers the source it opened with, not all three.
-    val known=reader.knownApps()
-    val apps=known ?: listOf(app)
+    // Only the apps this computer has and can start new chats for (0.9.1 / §6.1), as read when it was entered.
+    val known=reader.newableApps()
+    val apps=known?.takeIf { it.isNotEmpty() } ?: listOf(app)
     val ready=k!=null && k.chat=="@new" && k.app==app && s.ready && s.pane=="new"
     // A source the computer turns out not to have (chosen on another computer, or gone there): its first app instead,
     // with the words typed so far.
@@ -120,7 +130,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
         // While another source binds, the sheet keeps its shape with the carried text and nothing to press.
         val j=remember(s.saved,ready,target) { if(ready) JSONObject(s.saved) else JSONObject().put("first_message",target?.text.orEmpty()) }
         val data=remember(s.newData,ready) { if(ready) JSONObject(s.newData) else JSONObject() }
-        if(apps.size>1) SegmentedChoice(apps.map { it to sourceName(it) },app,{ next ->
+        if(apps.size>1) SegmentedChoice(apps.map { it to sourceName(it,catalog) },app,{ next ->
             if(next!=app && ready) {
                 val text=j.string("first_message")
                 if(text.isNotBlank()) c.edit("first_message","")
@@ -129,18 +139,19 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
         })
         if(known==null) {
             val failed=reader.sources.failed!=null && !reader.sources.loading
-            Text(if(failed) "读不到这台电脑上有哪些应用，先用 ${sourceName(app)}。点这里重试" else "正在读取这台电脑上的应用，先用 ${sourceName(app)}",style=MaterialTheme.typography.note,
+            Text(if(failed) "读不到这台电脑上有哪些应用，先用 ${sourceName(app,catalog)}。点这里重试" else "正在读取这台电脑上的应用，先用 ${sourceName(app,catalog)}",style=MaterialTheme.typography.note,
                 color=if(failed) LocalTeleply.current.accent else LocalTeleply.current.muted,
                 modifier=if(failed) Modifier.clip(RoundedCornerShape(8.dp)).clickable(role=Role.Button,onClick=vm::retrySources) else Modifier)
         }
         // A first message under way no longer holds the sheet (0.8, web 10-16): it is followed on its own page.
         if(ready) { s.error?.let { Text(it,style=MaterialTheme.typography.note,color=LocalTeleply.current.error) } }
-        NewChat(vm,app,data,j,s,ready,reader.fixture)
+        NewChat(vm,app,catalog,data,j,s,ready,reader.fixture)
     }
 }
 
-@Composable private fun ColumnScope.NewChat(vm:ReaderViewModel,app:String,data:JSONObject,j:JSONObject,s:WorkspaceState,ready:Boolean,fixture:Boolean) {
+@Composable private fun ColumnScope.NewChat(vm:ReaderViewModel,app:String,catalog:AgentCatalogSnapshot,data:JSONObject,j:JSONObject,s:WorkspaceState,ready:Boolean,fixture:Boolean) {
     val c=vm.workspace;val p=LocalTeleply.current;val context=LocalContext.current
+    val info=catalog.info(app);val caps=info.caps;val layout=info.ui.cardLayout
     var note by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf<JSONObject?>(null) }
     val pickers=rememberAttachPickers(vm) { note=it }
@@ -150,32 +161,34 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     LaunchedEffect(folders,ready) { if(ready && folder.isBlank() && !projectless && folders.isNotEmpty()) c.chooseFolder(folders.first().string("path"),false) }
     val extras=j.rows("uploads") { it }.size+j.rows("references") { it }.size
     val uploading=j.rows("uploads") { it }.any { it.string("status")!="ready" }
-    val canCreate=ready && !s.busy && (j.string("first_message").isNotBlank() || extras>0) && !uploading && (app!="deepseek" || folder.isNotBlank())
-    NewComposer(vm,app,j,ready,s.busy,pickers,canCreate) { if(!fixture) rememberFolder(context,app,folder);c.create() }
+    val canCreate=ready && !s.busy && (j.string("first_message").isNotBlank() || extras>0) && !uploading && (caps.newProjectless || folder.isNotBlank())
+    NewComposer(vm,app,catalog,j,ready,s.busy,pickers,canCreate) { if(!fixture) rememberFolder(context,app,folder);c.create() }
     if(note.isNotBlank()) Text(note,style=MaterialTheme.typography.note,color=p.muted)
     s.newNote?.let { Text(it,style=MaterialTheme.typography.note,color=p.muted) }
     Column(Modifier.fillMaxWidth()) {
         val current=folders.find { it.string("path")==folder }
         val folderName=when {
-            folder.isBlank() && app!="deepseek" -> "无项目"
+            folder.isBlank() && caps.newProjectless -> "无项目"
             current!=null -> current.string("name").ifBlank { folder }
             folder.isNotBlank() -> folder.substringAfterLast('/').substringAfterLast('\\')
             else -> "选择工作区"
         }
         val folderDetail=when {
-            folder.isBlank() && app!="deepseek" -> "不放进任何项目"
+            folder.isBlank() && caps.newProjectless -> "不放进任何项目"
             folder.isNotBlank() -> folder
-            data.has("folders") -> "DeepSeek 的工作区"
+            data.has("folders") -> "${sourceName(app,catalog)} 的工作区"
             else -> "读取电脑上的项目…"
         }
-        NewChoiceRow(if(folder.isBlank() && app!="deepseek") TeleplyIcons.Loose else TeleplyIcons.Project,folderName,folderDetail,"项目",ready,"项目文件夹",420.dp,scrolls=false) { FolderMenu(vm) }
-        val models=data.json("models").rows("models") { it }
-        val modelId=j.string("new_model");val effortId=j.string("new_effort")
-        val model=models.find { it.string("id")==modelId }
-        val effortLabel=model?.rows("efforts") { it }?.find { it.string("id")==effortId }?.let { e -> if(app=="codex") effortName(e.string("id")) else e.string("label") }
-        val modelName=if(modelId.isBlank()) "默认模型" else (model?.string("label")?.ifBlank { null } ?: j.string("new_model_label").ifBlank { modelId })+(effortLabel?.let { " · $it" } ?: "")
-        NewChoiceRow(TeleplyIcons.Spark,modelName,if(modelId.isBlank()) "跟电脑当前设置走" else "新对话用这个模型","模型与推理强度",ready,"模型与推理强度",480.dp,scrolls=false) { NewModelMenu(vm) }
-        if(app=="deepseek") {
+        NewChoiceRow(if(folder.isBlank() && caps.newProjectless) TeleplyIcons.Loose else TeleplyIcons.Project,folderName,folderDetail,"项目",ready,"项目文件夹",420.dp,scrolls=false) { FolderMenu(vm) }
+        if("model" in caps.settings || "effort" in caps.settings) {
+            val models=data.json("models").rows("models") { it }
+            val modelId=j.string("new_model");val effortId=j.string("new_effort")
+            val model=models.find { it.string("id")==modelId }
+            val effortLabel=model?.rows("efforts") { it }?.find { it.string("id")==effortId }?.let { e -> if(layout=="codex.v1") effortName(e.string("id")) else e.string("label") }
+            val modelName=if(modelId.isBlank()) "默认模型" else (model?.string("label")?.ifBlank { null } ?: j.string("new_model_label").ifBlank { modelId })+(effortLabel?.let { " · $it" } ?: "")
+            NewChoiceRow(TeleplyIcons.Spark,modelName,if(modelId.isBlank()) "跟电脑当前设置走" else "新对话用这个模型","模型与推理强度",ready,"模型与推理强度",480.dp,scrolls=false) { NewModelMenu(vm) }
+        }
+        if(caps.newPermission) {
             val options=data.json("permissions").rows("options") { it }
             val chosen=options.find { it.string("value")==j.string("new_permission") && j.string("new_permission").isNotBlank() }
             NewChoiceRow(TeleplyIcons.Settings,chosen?.string("name") ?: j.string("new_permission_name").ifBlank { "默认权限" },"首条消息发送前设置并核对","权限",ready,"权限",420.dp) { NewPermissionMenu(vm) { confirm=it } }
@@ -185,28 +198,40 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
 }
 
 /** The first message (web .new-composer): attachment tiles, the text, then ＋ and the round 创建并发送 button. */
-@Composable private fun NewComposer(vm:ReaderViewModel,app:String,j:JSONObject,ready:Boolean,busy:Boolean,pickers:AttachPickers,canCreate:Boolean,onCreate:()->Unit) {
+@Composable private fun NewComposer(vm:ReaderViewModel,app:String,catalog:AgentCatalogSnapshot,j:JSONObject,ready:Boolean,busy:Boolean,pickers:AttachPickers,canCreate:Boolean,onCreate:()->Unit) {
     val p=LocalTeleply.current;val menus=LocalMenuHost.current;val plus=remember { MenuAnchor() }
+    val caps=catalog.info(app).caps
     val shape=RoundedCornerShape(20.dp)
     val text=j.string("first_message")
     val maxField=(LocalConfiguration.current.screenHeightDp*0.28f).dp
     Column(Modifier.fillMaxWidth().clip(shape).background(p.card).border(1.dp,p.line,shape).padding(start=6.dp,end=6.dp,top=6.dp,bottom=4.dp)) {
         Attachments(j,vm)
-        Box(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)) {
-            if(text.isEmpty()) Text("想做什么？",style=MaterialTheme.typography.bodyLarge,color=p.muted)
-            BasicTextField(
-                text,
-                { vm.workspace.edit("first_message",it) },
-                Modifier.fillMaxWidth().heightIn(min=48.dp,max=maxField).testTag("new-message").semantics { contentDescription="首条消息" },
-                enabled=ready,
-                textStyle=MaterialTheme.typography.bodyLarge.copy(color=p.text),
-                cursorBrush=SolidColor(p.accent),
-            )
-        }
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            TeleplyIconButton(TeleplyIcons.Plus,"添加附件或引用",{
-                menus?.show(MenuRequest(plus.bounds,MenuPlacement.BelowStart,"添加附件或引用",width=240.dp) { AttachMenu(app,ready,pickers,vm) })
-            },modifier=Modifier.menuAnchor(plus),style=IconButtonStyle.Plain,tint=p.muted,enabled=ready)
+        val key = vm.workspace.state.value.key ?: ChatKey("", "", "@new", app)
+        DraftVoiceField(vm, VoiceDestination(key.copy(app = app), "新建对话", j.string("folder")), ready && !busy,
+            read = { JSONObject(vm.workspace.state.value.saved).string("first_message") },
+            write = { value ->
+                val current = vm.workspace.state.value
+                if (current.key == key && current.pane == "new") vm.workspace.edit("first_message", value)
+            },
+            field = {
+                Box(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp)) {
+                    if(text.isEmpty()) Text("想做什么？",style=MaterialTheme.typography.bodyLarge,color=p.muted)
+                    BasicTextField(
+                        text,
+                        { vm.workspace.edit("first_message",it) },
+                        Modifier.fillMaxWidth().heightIn(min=48.dp,max=maxField).testTag("new-message").semantics { contentDescription="首条消息" },
+                        enabled=ready,
+                        textStyle=MaterialTheme.typography.bodyLarge.copy(color=p.text),
+                        cursorBrush=SolidColor(p.accent),
+                    )
+                }
+            }) { recording ->
+            if (recording) return@DraftVoiceField
+            if(caps.attachments || caps.slashCommands) {
+                TeleplyIconButton(TeleplyIcons.Plus,"添加附件或引用",{
+                    menus?.show(MenuRequest(plus.bounds,MenuPlacement.BelowStart,"添加附件或引用",width=240.dp) { AttachMenu(app,ready,pickers,vm,catalog) })
+                },modifier=Modifier.menuAnchor(plus),style=IconButtonStyle.Plain,tint=p.muted,enabled=ready)
+            }
             Spacer(Modifier.weight(1f))
             SendButton("创建并发送",canCreate,busy,onCreate)
         }
@@ -247,6 +272,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
 @Composable private fun MenuScope.FolderMenu(vm:ReaderViewModel) {
     val ws by vm.workspace.state.collectAsStateWithLifecycle()
     val k=ws.key ?: return
+    val catalog=LocalAgentCatalog.current;val caps=catalog.info(k.app).caps;val layout=catalog.cardLayout(k.app)
     val c=vm.workspace;val context=LocalContext.current
     // The list of last time at once; the computer's comes in behind and replaces it (0.8: it used to read first).
     LaunchedEffect(Unit) { c.loadNewFolders() }
@@ -258,8 +284,13 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     Column(Modifier.fillMaxWidth()) {
         if(folders.size>8) MenuSearch(query,{ query=it },"搜索项目名称或路径")
         Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState())) {
-            if(k.app!="deepseek" && (query.isBlank() || "无项目".contains(query.trim()))) {
-                MenuRow("无项目",{ c.chooseFolder("",true) },detail=if(k.app=="claude") "Claude 不选文件夹，电脑上显示 No folder" else "在「文档\\Codex」下新建一个文件夹",trailing=if(projectless) MenuTrailing.Checked else MenuTrailing.None)
+            if(caps.newProjectless && (query.isBlank() || "无项目".contains(query.trim()))) {
+                val detail=when(layout) {
+                    "claude.v1" -> "Claude 不选文件夹，电脑上显示 No folder"
+                    "codex.v1" -> "在「文档\\Codex」下新建一个文件夹"
+                    else -> "不放进任何项目"
+                }
+                MenuRow("无项目",{ c.chooseFolder("",true) },detail=detail,trailing=if(projectless) MenuTrailing.Checked else MenuTrailing.None)
             }
             val words=query.trim()
             val hits=folders.filter { f -> words.isBlank() || (f.string("name")+" "+f.string("path")+" "+f.strings("sources").joinToString(" ")).contains(words,ignoreCase=true) }
@@ -270,7 +301,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
             when {
                 !data.has("folders") -> MenuLoading("首次读取电脑上的项目…")
                 hits.isEmpty() && words.isNotBlank() -> MenuHint("没有匹配的项目文件夹")
-                folders.isEmpty() -> MenuHint(if(k.app=="deepseek") "电脑上的 DeepSeek 还没有工作区" else "电脑上还没有项目文件夹")
+                folders.isEmpty() -> MenuHint(if(!caps.newProjectless) "电脑上的 ${sourceName(k.app,catalog)} 还没有工作区" else "电脑上还没有项目文件夹")
             }
         }
     }
@@ -280,6 +311,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
 @Composable private fun MenuScope.NewModelMenu(vm:ReaderViewModel) {
     val ws by vm.workspace.state.collectAsStateWithLifecycle()
     val k=ws.key ?: return
+    val layout=LocalAgentCatalog.current.cardLayout(k.app)
     val c=vm.workspace
     // The models of last time at once; the computer's list (from what its menus showed before) comes in behind.
     LaunchedEffect(Unit) { c.loadNewModels() }
@@ -289,7 +321,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val models=options.rows("models") { it }
     val modelId=j.string("new_model")
     val model=models.find { it.string("id")==modelId }
-    val efforts=model?.rows("efforts") { it }.orEmpty().map { e -> e.string("id") to if(k.app=="codex") effortName(e.string("id")) else e.string("label").ifBlank { e.string("id") } }
+    val efforts=model?.rows("efforts") { it }.orEmpty().map { e -> e.string("id") to if(layout=="codex.v1") effortName(e.string("id")) else e.string("label").ifBlank { e.string("id") } }
     ChoiceList(if(efforts.isEmpty()) emptyList() else listOf("" to "默认")+efforts,j.string("new_effort"),true,{ e -> c.edit("new_effort",e) }) {
         MenuRow("默认（电脑当前设置）",{ c.edit("new_model","");c.edit("new_model_label","");c.edit("new_effort","") },trailing=if(modelId.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
         models.forEach { m ->
@@ -307,12 +339,14 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
 /** DeepSeek 权限 menu for the new conversation; options that need it are confirmed first. */
 @Composable private fun MenuScope.NewPermissionMenu(vm:ReaderViewModel,onConfirm:(JSONObject)->Unit) {
     val ws by vm.workspace.state.collectAsStateWithLifecycle()
+    val catalog=LocalAgentCatalog.current
+    val appName=ws.key?.let { sourceName(it.app,catalog) } ?: "DeepSeek"
     val c=vm.workspace
     LaunchedEffect(Unit) { c.loadNewPermissions() }
     val data=remember(ws.newData) { runCatching { JSONObject(ws.newData) }.getOrDefault(JSONObject()) }
     val j=remember(ws.saved) { runCatching { JSONObject(ws.saved) }.getOrDefault(JSONObject()) }
     val current=j.string("new_permission")
-    MenuRow("默认权限",{ c.setNewPermission(JSONObject()) },detail="用 DeepSeek 当前的设置",trailing=if(current.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
+    MenuRow("默认权限",{ c.setNewPermission(JSONObject()) },detail="用 $appName 当前的设置",trailing=if(current.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
     data.json("permissions").rows("options") { it }.forEach { option ->
         val on=current==option.string("value")
         MenuRow(option.string("name"),{ if(!on) { if(option.optBoolean("confirm")) onConfirm(option) else c.setNewPermission(option) } },detail=option.string("description").ifBlank { null },trailing=if(on) MenuTrailing.Checked else MenuTrailing.None)
@@ -381,7 +415,8 @@ private fun recentFirst(context:Context,app:String,folders:List<JSONObject>):Lis
         items.forEachIndexed { index,row ->
             if(index>0) CardDivider()
             val file=row.string("kind")=="file"
-            CardRow(row.string("name"),{ if(file) { c.computerFile(row) } else c.refresh("remote",row.string("path")) },icon=if(file) TeleplyIcons.File else TeleplyIcons.Folder,chevron=!file)
+            if(file) FileListRow(row.string("name"),{ c.computerFile(row) })
+            else CardRow(row.string("name"),{ c.refresh("remote",row.string("path")) },icon=TeleplyIcons.Folder,chevron=true)
         }
     }
     if(data.optBoolean("has_more")) PillButton("下一页",{ c.refresh("remote",data.string("path"),data.string("next_offset")) },style=PillStyle.Text)
@@ -395,8 +430,29 @@ private fun recentFirst(context:Context,app:String,folders:List<JSONObject>):Lis
     else CardSection {
         items.forEachIndexed { index,f ->
             if(index>0) CardDivider()
-            CardRow(f.string("name"),{ c.file(f) },detail="${operationLabel(f.string("state"))} · ${f.optLong("size")} 字节",icon=TeleplyIcons.File,chevron=true,enabled=f.string("state")!="missing")
+            FileListRow(f.string("name"),{ c.file(f) },detail="${operationLabel(f.string("state"))} · ${f.optLong("size")} 字节",enabled=f.string("state")!="missing")
         }
+    }
+}
+
+/** One file in a list (11-26 design §4.2): its type's own icon first; a folder keeps the folder icon (see the callers). */
+@Composable private fun FileListRow(title:String,onClick:()->Unit,detail:String?=null,enabled:Boolean=true) {
+    val p=LocalTeleply.current
+    val interaction=remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        Modifier.fillMaxWidth().heightIn(min=52.dp)
+            .background(if(pressed) p.groupPressed else androidx.compose.ui.graphics.Color.Transparent)
+            .then(if(enabled) Modifier.clickable(interaction,indication=null,role=Role.Button,onClick=onClick) else Modifier)
+            .padding(horizontal=16.dp,vertical=10.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp),
+    ) {
+        FileTypeIcon(title,22.dp)
+        Column(Modifier.weight(1f)) {
+            Text(title,style=MaterialTheme.typography.bodyLarge,color=p.text.copy(alpha=if(enabled) 1f else 0.45f))
+            if(!detail.isNullOrBlank()) Text(detail,style=MaterialTheme.typography.bodySmall,color=p.muted)
+        }
+        Icon(TeleplyIcons.ChevronRight,contentDescription=null,tint=p.muted,modifier=Modifier.size(18.dp))
     }
 }
 
@@ -425,52 +481,78 @@ private fun recentFirst(context:Context,app:String,folders:List<JSONObject>):Lis
     // How the file shows: "phone", Word or Excel drawn here from the file itself (10-28), a CSV or TSV as a table
     // (11-16); "pdf", the PDF the computer's Office makes (PowerPoint, the old .doc and .ppt; 10-27); "failed", neither.
     val shown=data.string("preview");val kind=data.string("kind");val bytes=s.preview
+    val keptFile=s.previewFile?.let { java.io.File(it) }
     val meta=data.optJSONObject("meta") ?: JSONObject()
     val ready=!s.busy && s.error==null
     val table=sheet!=null && shown=="phone" && bytes!=null && !asSource
-    val fill=s.converting || table || (sheet==null && bytes!=null && (shown=="phone" || shown=="pdf" || kind=="pdf" || kind=="image")) || (html && rendered && s.result.isNotBlank())
+    // A Word or Excel file drawn here (11-26: from the kept original, streamed, not from a ByteArray) or its failure page.
+    val phoneReady=shown=="phone" && (bytes!=null || keptFile!=null)
+    val officeFailed=shown=="failed" && phoneOffice(name)!=null && sheet==null && !asSource
+    val shownPicture=kind=="image" && (keptFile!=null || bytes!=null)
+    val shownPdf=(kind=="pdf" || shown=="pdf") && (keptFile!=null || bytes!=null)
+    val codeView=data.string("view") in setOf("code","text") && s.result.isNotBlank()
+    val mediaView=data.string("view") in setOf("audio","video")
+    val archiveView=data.string("view")=="archive" && zipFile(name)
+    val preview = filePreviewBranch(
+        table, sheet != null, asSource, html && rendered && s.result.isNotBlank(),
+        s.converting, codeView, mediaView, archiveView, officeFailed, phoneReady, shownPdf, shownPicture,
+    )
+    val fill = preview != FilePreviewBranch.Inline
     val menus=LocalMenuHost.current;val more=remember { MenuAnchor() }
-    PageFrame(name,null,fileBack(data,c),fill=fill,actions={
-        CapsuleToolbar(Modifier.menuAnchor(more)) {
-            TeleplyIconButton(TeleplyIcons.More,"文件菜单",{
-                menus?.show(MenuRequest(more.bounds,MenuPlacement.BelowEnd,"文件菜单") {
-                    if((html || markdown) && s.result.isNotBlank()) MenuRow(if(rendered) "查看源码" else if(html) "查看页面" else "阅读视图",{ rendered=!rendered },icon=TeleplyIcons.Text)
-                    if(sheet!=null && shown=="phone" && bytes!=null && s.result.isNotBlank()) MenuRow(if(asSource) "表格视图" else "查看原文",{ asSource=!asSource },icon=TeleplyIcons.Text)
-                    MenuRow("保存到手机",{ pickerKey=k;saving=JSONObject(s.data);save.launch(name) },icon=TeleplyIcons.Save,enabled=ready && !s.savingFile)
-                    MenuRow("系统分享",{ c.shareFile(context,JSONObject(s.data),false) },icon=TeleplyIcons.Share,enabled=ready && !s.savingFile)
-                    MenuRow("用其他应用打开",{ c.shareFile(context,JSONObject(s.data),true) },icon=TeleplyIcons.Open,enabled=ready && !s.savingFile)
-                    data.optJSONObject("reference")?.let { ref -> MenuRow("添加到消息",{ c.addReference(ref);if(k.chat=="@new") c.panel("new") else c.close() },icon=TeleplyIcons.Plus,enabled=!s.savingFile) }
-                    MenuDivider()
-                    MenuHint(listOf(operationLabel(meta.string("state")),if(meta.has("size")) fileSize(meta.optLong("size")) else "").filter { it.isNotBlank() }.joinToString(" · "))
-                })
-            },style=IconButtonStyle.Plain)
-        }
-    }) {
-        if(fill) {
-            ProgressLine(s.busy,p.line)
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    s.converting -> Row(Modifier.align(Alignment.Center).semantics { liveRegion=LiveRegionMode.Polite },verticalAlignment=Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp),color=p.accent,strokeWidth=2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("正在用电脑上的 Office 转成 PDF…",style=MaterialTheme.typography.note,color=p.muted)
-                    }
-                    bytes!=null && shown=="phone" -> OfficePreview(bytes,data,c::officeFailed,Modifier.fillMaxSize())
-                    bytes!=null && (shown=="pdf" || kind=="pdf") -> PdfPages(bytes)
-                    bytes!=null && kind=="image" -> PicturePreview(bytes)
-                    else -> HtmlPreview(s.result,data,vm,Modifier.fillMaxSize())
-                }
+    CompositionLocalProvider(LocalGlassMode provides if (preview.web) GlassMode.Solid else LocalGlassMode.current) {
+        PageFrame(name,null,fileBack(data,c),fill=fill,actions={
+            CapsuleToolbar(Modifier.menuAnchor(more)) {
+                TeleplyIconButton(TeleplyIcons.More,"文件菜单",{
+                    menus?.show(MenuRequest(more.bounds,MenuPlacement.BelowEnd,"文件菜单") {
+                        if((html || markdown) && s.result.isNotBlank()) MenuRow(if(rendered) "查看源码" else if(html) "查看页面" else "阅读视图",{ rendered=!rendered },icon=TeleplyIcons.Text)
+                        if(sheet!=null && shown=="phone" && bytes!=null && s.result.isNotBlank()) MenuRow(if(asSource) "表格视图" else "查看原文",{ asSource=!asSource },icon=TeleplyIcons.Text)
+                        MenuRow("保存到手机",{ pickerKey=k;saving=JSONObject(s.data);save.launch(name) },icon=TeleplyIcons.Save,enabled=ready && !s.savingFile)
+                        MenuRow("系统分享",{ c.shareFile(context,JSONObject(s.data),false) },icon=TeleplyIcons.Share,enabled=ready && !s.savingFile)
+                        MenuRow("用其他应用打开",{ c.shareFile(context,JSONObject(s.data),true) },icon=TeleplyIcons.Open,enabled=ready && !s.savingFile)
+                        data.optJSONObject("reference")?.let { ref -> MenuRow("添加到消息",{ c.addReference(ref);if(k.chat=="@new") c.panel("new") else c.close() },icon=TeleplyIcons.Plus,enabled=!s.savingFile) }
+                        MenuDivider()
+                        MenuHint(listOf(operationLabel(meta.string("state")),if(meta.has("size")) fileSize(meta.optLong("size")) else "").filter { it.isNotBlank() }.joinToString(" · "))
+                    })
+                },style=IconButtonStyle.Plain)
             }
-            FileStatus(s,c,context,data,Modifier.padding(horizontal=16.dp,vertical=8.dp))
-        } else {
-            ProgressLine(s.busy,p.line)
-            s.error?.let { Text(it,style=MaterialTheme.typography.note,color=p.error) }
-            if(s.result.isNotBlank()) {
-                if(sheet!=null && shown=="failed") Text(s.previewNote.ifBlank { "表格显示不了，下面是原文" },style=MaterialTheme.typography.note,color=p.muted)
-                if(markdown && rendered) Markdown(s.result,Modifier.fillMaxWidth(),reader=true)
-                else CodePanel(name,s.result,"复制文件内容")
-            } else if(ready) UnshownFile(data,s,c,context)
-            FileStatus(s,c,context,data)
+        }) {
+            if(fill) {
+                ProgressLine(s.busy,p.line)
+                if(table && data.optBoolean("rowsTruncated")) Text("只显示了前 5000 行",style=MaterialTheme.typography.note,color=p.muted,modifier=Modifier.padding(horizontal=16.dp,vertical=4.dp))
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (preview) {
+                        FilePreviewBranch.Converting -> Row(Modifier.align(Alignment.Center).semantics { liveRegion=LiveRegionMode.Polite },verticalAlignment=Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(16.dp),color=p.accent,strokeWidth=2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在用电脑上的 Office 转成 PDF…",style=MaterialTheme.typography.note,color=p.muted)
+                        }
+                        FilePreviewBranch.Code -> CodeView(s.result,data,p.dark,Modifier.fillMaxSize())
+                        FilePreviewBranch.Media -> MediaPage(vm,data)
+                        FilePreviewBranch.Archive -> ZipPage(data)
+                        FilePreviewBranch.OfficeFailed -> OfficeFailedPage(data,s,{ pdf -> c.file(pdf) },{ c.shareFile(context,JSONObject(s.data),true) },{ pickerKey=k;saving=JSONObject(s.data);save.launch(name) },ready && !s.savingFile)
+                        FilePreviewBranch.Office -> OfficePreview(data,if(keptFile!=null) null else bytes,keptFile?.path,c::officeFailed,Modifier.fillMaxSize())
+                        FilePreviewBranch.Pdf -> if (keptFile != null) PdfPages(keptFile) else PdfPages(requireNotNull(bytes))
+                        FilePreviewBranch.Picture -> if (keptFile != null) PicturePreview(keptFile) else PicturePreview(requireNotNull(bytes))
+                        FilePreviewBranch.Inline -> Unit
+                        FilePreviewBranch.Html -> HtmlPreview(s.result,data,vm,Modifier.fillMaxSize())
+                    }
+                }
+                FileStatus(s,c,context,data,Modifier.padding(horizontal=16.dp,vertical=8.dp))
+            } else {
+                ProgressLine(s.busy,p.line)
+                s.error?.let { Text(it,style=MaterialTheme.typography.note,color=p.error) }
+                if(s.result.isNotBlank()) {
+                    if(sheet!=null && shown=="failed") Text(s.previewNote.ifBlank { "表格显示不了，下面是原文" },style=MaterialTheme.typography.note,color=p.muted)
+                    if(markdown && rendered && data.string("view")=="markdown") {
+                        // A newer computer's Markdown: relative pictures come through /api/file/resource (§5.6).
+                        CompositionLocalProvider(LocalMarkdownResource provides { path -> vm.workspace.previewResource(data,path) }) {
+                            Markdown(s.result,Modifier.fillMaxWidth(),reader=true)
+                        }
+                    } else if(markdown && rendered) Markdown(s.result,Modifier.fillMaxWidth(),reader=true)
+                    else CodePanel(name,s.result,"复制文件内容")
+                } else if(ready) UnshownFile(data,s,c,context)
+                FileStatus(s,c,context,data)
+            }
         }
     }
 }
@@ -487,12 +569,48 @@ fun fileSize(bytes:Long):String = when {
     val p=LocalTeleply.current
     val size=data.optJSONObject("meta")?.optLong("size") ?: 0L
     val why=s.previewNote.ifBlank { s.transfer.takeIf { !s.savingFile && s.savedUri==null && it.startsWith("预览未能加载") }
-        ?: if(size>PreviewLimit) "超过 20MB，不直接显示" else if(data.string("kind")=="text") "文件是空的" else "手机上看不了这类文件" }
+        ?: if(data.string("kind")=="image" && size>PicturePreviewLimit) "这张图超过 30MB，不直接显示" else if(data.string("kind")=="pdf" && size>PdfPreviewLimit) "这个 PDF 超过 100MB，不直接显示" else if(size>PreviewLimit) "超过 20MB，不直接显示" else if(data.string("kind")=="text") "文件是空的" else "手机上看不了这类文件" }
     Column(Modifier.fillMaxWidth().padding(top=72.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        Icon(TeleplyIcons.File,contentDescription=null,tint=p.muted,modifier=Modifier.size(48.dp))
+        FileTypeIcon(data.string("name"), 72.dp)
         Text(data.string("name").ifBlank { "文件" },style=MaterialTheme.typography.bodyLarge,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         Text("${fileSize(size)} · $why",style=MaterialTheme.typography.note,color=p.muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         PillButton("用其他应用打开",{ c.shareFile(context,JSONObject(s.data),true) },enabled=!s.busy && !s.savingFile,style=PillStyle.Primary,leading=TeleplyIcons.Open)
+    }
+}
+
+/**
+ * A Word or Excel file the phone does not draw (11-26, design §6.1): too big for this phone, or docx-preview/SheetJS
+ * could not draw it, or the web view's renderer was ended. The file itself is fine: the page offers the same-named PDF
+ * from the answer ([pdf]), another app, and saving. The icon and the name are the file's own.
+ */
+@Composable private fun OfficeFailedPage(data:JSONObject,s:WorkspaceState,onPdf:((JSONObject)->Unit)?,onOpen:()->Unit,onSave:()->Unit,saveEnabled:Boolean) {
+    val p=LocalTeleply.current
+    val name=data.string("name").ifBlank { "文件" }
+    val pdf=data.optJSONObject("pdf_file")
+    Column(Modifier.fillMaxSize().padding(horizontal=24.dp,vertical=32.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+        FileTypeIcon(name, 88.dp)
+        Text(name,style=MaterialTheme.typography.bodyLarge,color=p.text,textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.padding(top=16.dp))
+        Text("手机上显示不了这份文件",style=MaterialTheme.typography.titleMedium,color=p.text,textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.padding(top=12.dp))
+        Text(s.previewNote.ifBlank { "文件太大或太复杂，手机里画不出来。文件本身没有问题。" },style=MaterialTheme.typography.note,color=p.muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.padding(top=8.dp))
+        Column(Modifier.padding(top=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            if(pdf!=null) PillButton("看 PDF 版",{ onPdf?.invoke(pdf) },enabled=onPdf!=null,style=PillStyle.Primary,leading=TeleplyIcons.File)
+            PillButton("用其他应用打开",onOpen,enabled=!s.busy && !s.savingFile,style=if(pdf==null) PillStyle.Primary else PillStyle.Secondary,leading=TeleplyIcons.Open)
+            PillButton("保存到文件",onSave,enabled=saveEnabled,style=PillStyle.Text,leading=TeleplyIcons.Save)
+        }
+    }
+}
+
+/**
+ * A web view whose renderer process the system ended (11-26): the page says so in words, and when it can, offers the
+ * file to another app instead of the dead view. The same words for an HTML page and a code page.
+ */
+@Composable fun WebViewGonePage(name:String,text:String,modifier:Modifier=Modifier,onOpen:(()->Unit)?=null) {
+    val p=LocalTeleply.current
+    Column(modifier.fillMaxSize().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+        if(name.isNotBlank()) FileTypeIcon(name,72.dp)
+        Text("手机上显示不了这一页",style=MaterialTheme.typography.titleMedium,color=p.text,modifier=Modifier.padding(top=16.dp))
+        Text(text,style=MaterialTheme.typography.note,color=p.muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.padding(top=8.dp))
+        if(onOpen!=null) PillButton("用其他应用打开",onOpen,modifier=Modifier.padding(top=16.dp),style=PillStyle.Primary,leading=TeleplyIcons.Open)
     }
 }
 
@@ -509,7 +627,7 @@ fun fileSize(bytes:Long):String = when {
 }
 
 /** One open PDF for [PdfPages]: how many pages, and one page drawn at a time (PdfRenderer opens one page at a time). */
-private class OpenPdf(private val file:java.io.File,private val renderer:android.graphics.pdf.PdfRenderer):java.io.Closeable {
+private class OpenPdf(private val renderer:android.graphics.pdf.PdfRenderer):java.io.Closeable {
     val count=renderer.pageCount
     private var closed=false
     /** Page [index], [width] pixels wide on white; null once the page has gone. */
@@ -521,36 +639,79 @@ private class OpenPdf(private val file:java.io.File,private val renderer:android
             }
         }
     }
-    override fun close() = synchronized(this) { if(!closed) { closed=true;runCatching { renderer.close() };file.delete() } }
+    override fun close() = synchronized(this) { if(!closed) { closed=true;runCatching { renderer.close() } } }
     companion object {
-        fun open(folder:java.io.File,bytes:ByteArray):OpenPdf {
-            val file=java.io.File.createTempFile("preview-",".pdf",folder)
-            try { file.writeBytes(bytes);return OpenPdf(file,android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY))) }
-            catch(e:Throwable) { file.delete();throw e }
-        }
+        /** A PDF already kept on this phone (§7), opened where it lies; closing the page leaves the file. */
+        fun open(file:java.io.File):OpenPdf =
+            OpenPdf(android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY)))
     }
 }
 
 /**
  * A PDF's pages one under another on grey, each as wide as the screen, drawn as it comes into view (WeChat, 10-28; was
- * one page at a time with 上一页 and 下一页). The open file goes with the page.
+ * one page at a time with 上一页 and 下一页). A pinch zooms 1–3× (§6.2): while the fingers are down the page is drawn
+ * enlarged, and when they stop the visible pages are drawn again at the new scale (at most 4096 px wide), so they stay
+ * sharp; pages not on screen keep the enlarged old drawing until they come back.
  */
-@Composable private fun PdfPages(bytes:ByteArray) {
-    val context=LocalContext.current;val p=LocalTeleply.current
-    var pdf by remember(bytes) { mutableStateOf<OpenPdf?>(null) }
-    var failed by remember(bytes) { mutableStateOf(false) }
-    LaunchedEffect(bytes) {
-        val opened=withContext(Dispatchers.IO+kotlinx.coroutines.NonCancellable) { runCatching { OpenPdf.open(context.cacheDir,bytes) }.getOrNull() }
+@Composable private fun PdfPages(file:java.io.File) {
+    val p=LocalTeleply.current
+    var pdf by remember(file) { mutableStateOf<OpenPdf?>(null) }
+    var failed by remember(file) { mutableStateOf(false) }
+    LaunchedEffect(file) {
+        val opened=withContext(Dispatchers.IO+kotlinx.coroutines.NonCancellable) { runCatching { OpenPdf.open(file) }.getOrNull() }
         if(opened==null) { failed=true;return@LaunchedEffect }
         pdf=opened
         try { kotlinx.coroutines.awaitCancellation() } finally { pdf=null;opened.close() }
     }
+    var zoom by remember(file) { mutableFloatStateOf(1f) }
+    var renderZoom by remember(file) { mutableFloatStateOf(1f) }
+    var pan by remember(file) { mutableStateOf(Offset.Zero) }
+    // The page is shown scaled at once; once the fingers stop, the visible pages are drawn again at that scale.
+    LaunchedEffect(zoom) { kotlinx.coroutines.delay(300);renderZoom=zoom }
     val open=pdf
     if(failed) Text("无法原生预览，可保存后使用系统应用打开。",style=MaterialTheme.typography.note,color=p.muted,modifier=Modifier.padding(16.dp))
     else if(open!=null) BoxWithConstraints(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(if(p.dark) 0xFF2C2C2E else 0xFFE9E9EC))) {
-        val width=constraints.maxWidth.coerceIn(1,1440)
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            items(open.count) { index -> PdfPage(open,index,width) }
+        val base=constraints.maxWidth.coerceIn(1,1440)
+        val density=LocalDensity.current
+        val maxX=with(density) { (constraints.maxWidth*(zoom-1f))/2f }
+        val maxY=with(density) { (constraints.maxHeight*(zoom-1f))/2f }
+        val zoomNow by rememberUpdatedState(zoom)
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(open) { pdfViewerGestures({ zoomNow }, { next -> zoom=next }, { moved -> pan += moved }) }
+                .graphicsLayer {
+                    scaleX=zoom;scaleY=zoom
+                    translationX=pan.x.coerceIn(-maxX,maxX);translationY=pan.y.coerceIn(-maxY,maxY)
+                },
+        ) {
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),userScrollEnabled=zoom<=1.01f) {
+                items(open.count) { index -> PdfPage(open,index,(base*renderZoom).toInt().coerceIn(1,4096)) }
+            }
+        }
+    }
+}
+
+/** A PDF's pinch (§6.2): two fingers zoom and pan; one finger pans only while enlarged, so the pages still scroll at 1×. */
+private suspend fun PointerInputScope.pdfViewerGestures(zoom:()->Float,onZoom:(Float)->Unit,onPan:(Offset)->Unit) {
+    awaitEachGesture {
+        var scale=zoom()
+        awaitFirstDown(requireUnconsumed=false)
+        while(true) {
+            val event=awaitPointerEvent()
+            if(event.changes.size>=2) {
+                val factor=event.calculateZoom();val moved=event.calculatePan()
+                if(factor!=1f || moved!=Offset.Zero) {
+                    scale=pdfZoomBy(scale,factor);onZoom(scale);onPan(moved)
+                    event.changes.forEach { it.consume() }
+                }
+            } else if(scale>1.01f) {
+                val change=event.changes.firstOrNull()
+                if(change!=null) {
+                    val moved=change.positionChange()
+                    if(moved!=Offset.Zero) { onPan(moved);change.consume() }
+                }
+            }
+            if(event.changes.none { it.pressed }) break
         }
     }
 }
@@ -559,24 +720,41 @@ private class OpenPdf(private val file:java.io.File,private val renderer:android
     var drawn by remember(pdf,index,width) { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(pdf,index,width) { drawn=withContext(Dispatchers.IO) { runCatching { pdf.draw(index,width) }.getOrNull() } }
     val page=drawn
-    if(page!=null) Image(page.asImageBitmap(),contentDescription="第 ${index+1} 页，共 ${pdf.count} 页",modifier=Modifier.fillMaxWidth().aspectRatio(page.width.toFloat()/page.height))
-    else Box(Modifier.fillMaxWidth().aspectRatio(0.707f).background(androidx.compose.ui.graphics.Color.White))
+    Box(Modifier.fillMaxWidth()) {
+        if(page!=null) Image(page.asImageBitmap(),contentDescription="第 ${index+1} 页，共 ${pdf.count} 页",modifier=Modifier.fillMaxWidth().aspectRatio(page.width.toFloat()/page.height))
+        else Box(Modifier.fillMaxWidth().aspectRatio(0.707f).background(androidx.compose.ui.graphics.Color.White))
+        // 页码 (§6.2): which page of the file this is.
+        androidx.compose.material3.Text("${index+1}",style=MaterialTheme.typography.labelSmall,color=androidx.compose.ui.graphics.Color(0xFF6B6B70),
+            modifier=Modifier.align(Alignment.TopEnd).padding(6.dp).background(androidx.compose.ui.graphics.Color.White.copy(alpha=0.85f),RoundedCornerShape(4.dp)).padding(horizontal=4.dp,vertical=1.dp))
+    }
 }
 
-/** A picture fitted to the page, at most 2048 px on its longer side. */
+/** Kept-file first; a PDF still in memory (a plain JVM, or a cache that could not be written) goes through a temp file. */
+@Composable private fun PdfPages(bytes:ByteArray) {
+    val context=LocalContext.current
+    val file=remember(bytes) { runCatching { java.io.File.createTempFile("preview-",".pdf",context.cacheDir).apply { writeBytes(bytes);deleteOnExit() } }.getOrNull() }
+    if(file!=null) PdfPages(file) else Text("无法原生预览，可保存后使用系统应用打开。",style=MaterialTheme.typography.note,color=LocalTeleply.current.muted,modifier=Modifier.padding(16.dp))
+}
+
+/** A picture already in memory (a plain JVM test, or a cache that could not be written), at most 2048 px. */
 @Composable private fun PicturePreview(bytes:ByteArray) {
-    var bitmap by remember(bytes) { mutableStateOf<android.graphics.Bitmap?>(null) };var failed by remember(bytes) { mutableStateOf(false) }
-    LaunchedEffect(bytes) {
-        val decoded=withContext(Dispatchers.IO) { runCatching {
-            val info=android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds=true };android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,info)
-            require(info.outWidth>0 && info.outHeight>0)
-            android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,android.graphics.BitmapFactory.Options().apply { inSampleSize=maxOf(1,maxOf(info.outWidth,info.outHeight)/2048) })
-        }.getOrNull() }
-        if(decoded==null) failed=true else bitmap=decoded
+    val bitmap=remember(bytes) { runCatching { decodeThumb(bytes,2048) }.getOrNull() }
+    Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+        if(bitmap!=null) Image(bitmap.asImageBitmap(),contentDescription="文件预览",modifier=Modifier.fillMaxSize(),contentScale=androidx.compose.ui.layout.ContentScale.Fit)
+        else Text("无法原生预览，可保存后使用系统应用打开。",style=MaterialTheme.typography.note,color=LocalTeleply.current.muted)
+    }
+}
+
+/** A picture fitted to the page, at most 2048 px on its longer side, decoded from the phone's kept original. */
+@Composable private fun PicturePreview(file:java.io.File) {
+    var done by remember(file) { mutableStateOf(false) }
+    val bitmap by produceState<android.graphics.Bitmap?>(null,file) {
+        value=withContext(Dispatchers.IO) { runCatching { decodePictureFile(file,2048) }.getOrNull() }
+        done=true
     }
     Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
         bitmap?.let { Image(it.asImageBitmap(),contentDescription="文件预览",modifier=Modifier.fillMaxSize(),contentScale=androidx.compose.ui.layout.ContentScale.Fit) }
-        if(failed) Text("无法原生预览，可保存后使用系统应用打开。",style=MaterialTheme.typography.note,color=LocalTeleply.current.muted)
+        if(done && bitmap==null) Text("无法原生预览，可保存后使用系统应用打开。",style=MaterialTheme.typography.note,color=LocalTeleply.current.muted)
     }
 }
 

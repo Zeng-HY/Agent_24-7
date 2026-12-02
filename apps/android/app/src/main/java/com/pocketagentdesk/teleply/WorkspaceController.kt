@@ -18,7 +18,7 @@ import org.json.JSONObject
  * [newData] is what the new-conversation sheet lists (folders, models, permissions): what this phone had first, the
  * computer's lists when they come (0.8, web new-chat-ui.js); [newNote] a line under the sheet when a list did not come.
  */
-data class WorkspaceState(val key:ChatKey?=null,val ready:Boolean=false,val pane:String?=null,val busy:Boolean=false,val error:String?=null,val data:String="{}",val saved:String="{}",val result:String="",val preview:ByteArray?=null,val transfer:String="",val savingFile:Boolean=false,val savedUri:String?=null,val choices:String="{}",val choicesBusy:Boolean=false,val choicesError:String?=null,val cards:Map<String,String> = emptyMap(),val newData:String="{}",val newNote:String?=null,
+data class WorkspaceState(val key:ChatKey?=null,val ready:Boolean=false,val pane:String?=null,val busy:Boolean=false,val error:String?=null,val data:String="{}",val saved:String="{}",val result:String="",val preview:ByteArray?=null,val previewFile:String?=null,val transfer:String="",val savingFile:Boolean=false,val savedUri:String?=null,val choices:String="{}",val choicesBusy:Boolean=false,val choicesError:String?=null,val cards:Map<String,String> = emptyMap(),val newData:String="{}",val newNote:String?=null,
                           /** 核对上次操作 reading the computer: the button waits; nothing else does. */
                           val checking:Boolean=false,
                           /** A file being turned into PDF on the computer (PowerPoint, the old .doc and .ppt), and why there is no preview ([previewNote]). */
@@ -35,6 +35,16 @@ const val ClaudePressLife=120_000L
 
 /** The most a picture, PDF, Word or Excel file drawn on a file's page may be, the computer's PDF of an Office file too. */
 const val PreviewLimit=20L*1024*1024
+/** §5.8: a picture's original may be this large in the viewer (past it the 2048 thumb is shown). */
+const val PicturePreviewLimit=30L*1024*1024
+/** §5.8: a PDF may be this large and still open on its page, kept on disk rather than in memory. */
+const val PdfPreviewLimit=100L*1024*1024
+/** §5.8: a Word or Excel file may be this large to be drawn by the phone's own pages. */
+const val OfficePreviewLimit=15L*1024*1024
+/** 11-26: and its body (word/document.xml, or Excel's worksheets) may be this large: past it the page says so instead. */
+const val OfficeBodyLimit=8L*1024*1024
+/** 11-26: what the failure page says for a file the phone will not draw (design §6.1). */
+const val OfficeTooLargeNote="文件太大，手机里不直接显示。"
 
 /** Why the computer's Office gave no PDF: in its own words when it gave some (10-27). */
 fun pdfFailure(e:Exception):String = when(e) {
@@ -64,6 +74,8 @@ fun claudePressFound(pending:JSONObject,state:Control):String {
 class WorkspaceController(private val scope:CoroutineScope,private val store:ReaderStore) {
     private val mutable=MutableStateFlow(WorkspaceState());val state=mutable.asStateFlow()
     private var api:ReadApi?=null;private var key:ChatKey?=null;private var fixture=false
+    /** Where this phone keeps answer thumbs and originals (§7); set by the app, absent in tests. */
+    var mediaDir:java.io.File?=null
     private var saveJob:Job?=null
     private var generation=0;private var read:Job?=null;private var choiceRead:Job?=null
     private val mutex=Mutex();private val demo=mutableMapOf<ChatKey,String>()
@@ -85,6 +97,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     var created:(NewJob)->Unit = {}
     /** A first message 0.7 left under way in the sheet: followed as a job, without opening it. */
     var adopted:(NewJob)->Unit = {}
+    /** Active computer's assistant manifest snapshot (plan §6.1). */
+    var catalog:()->AgentCatalogSnapshot = { AgentCatalogSnapshot.Builtin }
     private fun launchSafe(block:suspend ()->Unit):Job {
         val owner=key
         return scope.launch { try { block() } catch(e:CancellationException) { throw e } catch(e:Exception) { owner?.let { k -> update(k) { it.copy(ready=false,busy=false,error=e.message ?: "本地保存失败，操作已暂停") } } } }
@@ -112,7 +126,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 // The sheet's lists of last time, so it opens with them (0.8); the computer's come in behind.
                 val kept=if(next.chat=="@new" && lists[next]==null && !synthetic) store.detail(next,"new_lists")?.let { runCatching { JSONObject(it) }.getOrNull() } else null
                 // Claude's model lists of last time, this conversation's and the computer's latest, for the model menu.
-                if(next.app=="claude" && !synthetic) listOf(catalogKey(next) to next,lastCatalogKey(next) to lastCatalog(next)).forEach { (name,owner) ->
+                if(catalog().cardLayout(next.app)=="claude.v1" && !synthetic) listOf(catalogKey(next) to next,lastCatalogKey(next) to lastCatalog(next)).forEach { (name,owner) ->
                     if(catalogs[name]==null) store.detail(owner,"claude_catalog")?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { catalogs[name]=it }
                 }
                 if(g==generation) { cache[next]=j.toString();kept?.let { lists[next]=it };update(next) { it.copy(saved=j.toString(),ready=true,newData=(lists[next] ?: JSONObject()).toString()) } }
@@ -138,10 +152,10 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         launchSafe { try { mutex.withLock { if(synthetic) demo[k]=j.toString() else store.detail(k,"workspace",j.toString()) } } catch(_:Exception) { update(k) { it.copy(ready=false,error="交互草稿保存失败") } } }
     }
     /** A file page keeps the file's text in [WorkspaceState.result]: it goes with the page, not into the status line. */
-    fun close() { saveJob?.cancel();read?.cancel();generation++;mutable.update { it.copy(pane=null,data="{}",preview=null,busy=false,error=null,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") } }
+    fun close() { saveJob?.cancel();read?.cancel();generation++;mutable.update { it.copy(pane=null,data="{}",preview=null,previewFile=null,busy=false,error=null,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") } }
     fun panel(name:String) {
         saveJob?.cancel();read?.cancel();generation++
-        mutable.update { it.copy(pane=name,data="{}",busy=false,error=null,preview=null,newNote=if(name=="new") null else it.newNote,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") }
+        mutable.update { it.copy(pane=name,data="{}",busy=false,error=null,preview=null,previewFile=null,newNote=if(name=="new") null else it.newNote,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") }
         if(name=="new") openNew() else refresh(name)
     }
     /**
@@ -205,7 +219,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      */
     fun loadChoices(fresh:Boolean=false,model:String="") {
         val k=key ?: return;val service=api ?: return
-        if(k.app=="codex") return
+        val layout=catalog().cardLayout(k.app)
+        if(layout!="claude.v1" && layout!="deepseek.v1") return
         choiceRead?.cancel()
         val synthetic=fixture
         val shown=remembered(k,model).apply { if(fresh) put("refreshing",true) }
@@ -213,11 +228,11 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         choiceRead=launchSafe {
             try {
                 val data=JSONObject(shown.toString()).apply { remove("refreshing") }
-                if(k.app=="claude") {
+                if(layout=="claude.v1") {
                     val catalog=service.detail(k.device,"claude/catalog",body=JSONObject().put("id",k.chat).put("fresh",fresh))
                     keepCatalog(k,catalog,synthetic);data.put("source_catalog",catalog)
                 }
-                if(k.app=="deepseek") {
+                if(layout=="deepseek.v1") {
                     val models=service.detail(k.device,"deepseek/models");catalogs["deepseek-models|${k.device}"]=models
                     val permissions=service.detail(k.device,"deepseek/permissions",mapOf("app" to k.app,"id" to k.chat));catalogs["deepseek-permissions|${k.device}|${k.chat}"]=permissions
                     data.put("source_catalog",models).put("permissions",permissions)
@@ -232,7 +247,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private fun lastCatalog(k:ChatKey)=ChatKey(k.scope,k.device,"@catalog","claude")
     /** What the menus showed last (web savedCatalog): this conversation's, or the latest on the same model, its picks unknown. */
     private fun remembered(k:ChatKey,model:String):JSONObject = JSONObject().apply {
-        if(k.app=="claude") {
+        val layout=catalog().cardLayout(k.app)
+        if(layout=="claude.v1") {
             val own=catalogs[catalogKey(k)]
             val last=catalogs[lastCatalogKey(k)]?.takeIf { own==null && model.isNotBlank() && it.string("model_id")==model }
             when {
@@ -244,7 +260,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 })
             }
         }
-        if(k.app=="deepseek") {
+        if(layout=="deepseek.v1") {
             catalogs["deepseek-models|${k.device}"]?.let { put("source_catalog",it) }
             catalogs["deepseek-permissions|${k.device}|${k.chat}"]?.let { put("permissions",it) }
         }
@@ -260,7 +276,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      */
     fun claudeSetting(kind:String,name:String,value:Any?=null,expected:String="") {
         val k=key ?: return;val service=api ?: return
-        if(k.app!="claude" || state.value.busy || !active.add(k)) return
+        if(catalog().cardLayout(k.app)!="claude.v1" || state.value.busy || !active.add(k)) return
         val synthetic=fixture
         update(k) { it.copy(busy=true,error=null,result="") }
         launchSafe {
@@ -283,7 +299,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     /** Leaves no menu open on the computer once the phone's model menu closed (web claude-ui.js closeMenu). */
     fun closeClaudeMenu() {
         val k=key ?: return;val service=api ?: return
-        if(k.app!="claude" || k.chat=="@new") return
+        if(catalog().cardLayout(k.app)!="claude.v1" || k.chat=="@new") return
         scope.launch { try { service.detail(k.device,"claude/close-menu",body=JSONObject().put("id",k.chat)) } catch(e:CancellationException) { throw e } catch(_:Exception) { } }
     }
     fun addReference(reference:JSONObject) {
@@ -347,14 +363,14 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
             val temp=java.io.File.createTempFile("selected-",".upload",context.cacheDir)
             try {
                 val name=withContext(Dispatchers.IO) { context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "文件" }
+                val params=catalog().params(k.app)
                 val before=saved(k);val uploads=before.rows("uploads") { it }
-                require(!image || uploads.count { it.optBoolean("image") }<5) { "最多5张图片" }
+                require(!image || uploads.count { it.optBoolean("image") }<params.maxImages) { "最多${params.maxImages}张图片" }
                 persist(k,before.put("uploads",JSONArray(uploads+JSONObject().put("local",local).put("name",name).put("image",image).put("status","uploading"))),synthetic)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { input ->
-                        val limit=if(image) 20L*1024*1024 else 100L*1024*1024
                         temp.outputStream().use { out -> val buffer=ByteArray(65536);var count=0L
-                            while(true) { currentCoroutineContext().ensureActive();val n=input.read(buffer);if(n<0) break;count+=n;require(count<=limit) { "文件超过上传上限" };out.write(buffer,0,n) }
+                            while(true) { currentCoroutineContext().ensureActive();val n=input.read(buffer);if(n<0) break;count+=n;checkUploadSize(count, image, params.maxImageBytes.toLong());out.write(buffer,0,n) }
                         }
                     } ?: error("无法读取所选文件，请重新选择")
                 }
@@ -400,14 +416,15 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 val references=extras.optJSONArray("references") ?: JSONArray()
                 val images=j.rows("uploads") { it }.filter { it.optBoolean("image") }.mapNotNull { it.optJSONObject("meta") }
                 require(text.isNotBlank() || images.isNotEmpty() || references.length()>0) { "请输入首条消息" }
-                // No folder is 无项目, as the sheet shows it; DeepSeek always needs one of its workspaces.
-                val folder=j.string("folder");val projectless=k.app!="deepseek" && (j.string("projectless")=="1" || folder.isBlank())
-                require(folder.isNotBlank() || projectless) { "DeepSeek 要选一个工作区" }
+                // No folder is 无项目, as the sheet shows it; sources without new_projectless need a workspace.
+                val snap=catalog();val caps=snap.info(k.app).caps
+                val folder=j.string("folder");val projectless=caps.newProjectless && (j.string("projectless")=="1" || folder.isBlank())
+                require(folder.isNotBlank() || projectless) { "${snap.name(k.app)} 要选一个工作区" }
                 val body=JSONObject().put("request_id",rid).put("app",k.app).put("folder",if(projectless) "" else folder).put("text",text)
                     .put("attachments",extras.optJSONArray("attachments") ?: JSONArray()).put("references",references)
                 if(projectless) body.put("projectless",true)
                 val model=j.string("new_model");if(model.isNotBlank()) body.put("settings",JSONObject().put("model",model).put("effort",j.string("new_effort").ifBlank { null } ?: JSONObject.NULL))
-                if(k.app=="deepseek" && j.string("new_permission").isNotBlank()) body.put("permission",j.string("new_permission")).put("permission_confirmed",j.optBoolean("permission_confirmed"))
+                if(caps.newPermission && j.string("new_permission").isNotBlank()) body.put("permission",j.string("new_permission")).put("permission_confirmed",j.optBoolean("permission_confirmed"))
                 val name=JSONObject(state.value.newData).optJSONObject("folders")?.rows("items") { it }?.find { it.string("path")==folder }?.string("name")
                 val job=NewJob(rid,k.app,if(projectless) "" else folder,projectless,if(projectless) "" else name?.ifBlank { null } ?: folder.substringAfterLast('/').substringAfterLast('\\'),text,
                     references=references.toString(),images=JSONArray(images).toString(),body=body.toString(),pending=JSONObject().put("state","creating").put("message","正在创建对话…").toString())
@@ -466,7 +483,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
             var checked=false
             try {
                 val result=when(pending.string("route")) {
-                    "codex/answer" -> {
+                    // 通用布局的答复（第二批 A3）和 Codex 一样有自己的回执。
+                    "codex/answer", "generic/answer" -> {
                         val receipt=service.receipt(k.device,k.chat,pending.getJSONObject("body").getString("request_id"))
                         if(receipt.string("state") in listOf("accepted","rejected")) settle(k,pending,"receipt")
                         "回答回执：${receipt.string("state")}"
@@ -507,7 +525,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      * settled quietly and its line goes (10-27: 「上次操作的结果还没确认」 stayed for ever). Nothing is sent again.
      */
     fun claudeStateRead(k:ChatKey) {
-        if(!valid(k) || k.app!="claude" || !state.value.ready || state.value.checking || k in active) return
+        if(!valid(k) || catalog().cardLayout(k.app)!="claude.v1" || !state.value.ready || state.value.checking || k in active) return
         val pending=saved(k).optJSONObject("pending_action")?.takeIf { it.string("route")=="claude/choose" && it.string("status")=="unknown" } ?: return
         val at=pending.optLong("at")
         if(at>0 && System.currentTimeMillis()-at<ClaudePressLife) return
@@ -550,7 +568,11 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 fun kept(status:String)=JSONObject().put("route",route).put("body",payload).put("status",status).put("at",at).apply { if(local!=null) put("local",JSONObject(local.toString())) }
                 persist(k,next.put("pending_action",kept("unknown")),synthetic)
                 posted=true
-                val result=if(route=="codex/answer") service.command(k.device,"answer",payload) else service.detail(k.device,route,body=payload)
+                val result=when {
+                    route=="codex/answer" || route=="generic/answer" -> service.command(k.device,"answer",payload)
+                    route=="claude/choose" && local?.string("what")=="stop" -> service.command(k.device,"stop",payload)
+                    else -> service.detail(k.device,route,body=payload)
+                }
                 persist(k,saved(k).put("pending_action",kept("done")),synthetic)
                 update(k) { it.copy(result=result.string("text").ifBlank { "操作已返回，请刷新核对实际状态" }) }
                 if(state.value.pane!=null) refresh(state.value.pane.orEmpty())
@@ -577,7 +599,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      */
     fun claudeButton(card:String,route:String,body:JSONObject,label:String) {
         val k=key ?: return;val service=api ?: return
-        if(k.app!="claude" || route !in setOf("claude/next","claude/task") || state.value.pressing) return
+        if(catalog().cardLayout(k.app)!="claude.v1" || route !in setOf("claude/next","claude/task") || state.value.pressing) return
         update(k) { it.copy(cards=it.cards+(card to "pressing:$label"),error=null) }
         launchSafe {
             try {
@@ -665,6 +687,94 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) { if(whole) update(k) { it.copy(error=if(e is ServiceFailure && e.status==404) "电脑上已经没有这张图片了" else e.message ?: "没取到这张图片，请稍后再试") };null }
     }
+    /**
+     * A file the answer listed with it (`files`, §5.1) opens its page directly, carrying that very entry: no read of
+     * the conversation's whole file list first, and the page goes back to the conversation. The page still reads the
+     * file's meta and bytes as before.
+     */
+    fun openAnswerFile(file: FileRef) {
+        if (file.id.isBlank()) return
+        file(file.toJson().put("linked", true))
+    }
+    /**
+     * A picture in an answer (§6.1): the computer's thumb at [width] (320 for a strip, 640 or 1280 in the text, 2048 or
+     * 4096 for the viewer), kept on this phone by (computer, file id, `v`, width) (§7). Null when it cannot be had; the
+     * page offers 重试.
+     */
+    suspend fun answerThumb(caches:java.io.File, file:FileRef, width:Int):android.graphics.Bitmap? {
+        val k=key ?: return null;val service=api ?: return null
+        if(file.id.isBlank()) return null
+        val bucket=when { width<=320 -> 320; width<=640 -> 640; width<=1280 -> 1280; width<=2048 -> 2048; else -> 4096 }
+        val version=file.stableVersion()
+        val cache=ThumbCache(java.io.File(caches,ThumbCacheFolder),ThumbCacheLimit)
+        val kept=if(version!=null) withContext(Dispatchers.IO) { cache.read(k.device,file.id,version,bucket) } else null
+        val bytes=kept ?: try {
+            val fetched=service.thumb(k.device,k.chat,file.id,bucket,version.orEmpty())
+            // No version means no safe cache key: the computer is asked every time (an older computer).
+            if(version!=null) withContext(Dispatchers.IO) { cache.write(k.device,file.id,version,bucket,fetched) }
+            fetched
+        } catch(e:CancellationException) { throw e }
+        catch(_:Exception) { return null }
+        return withContext(Dispatchers.IO) { decodeThumb(bytes,bucket) }
+    }
+    /**
+     * The original of a file the answer listed, kept under `answer-files` per computer (§7): the same file is not
+     * downloaded twice for its page, the viewer, saving or sharing. Null when this phone has no cache or the fetch fails.
+     */
+    suspend fun cachedAnswerFile(file:FileRef):java.io.File? {
+        val k=key ?: return null;val service=api ?: return null;val dir=mediaDir ?: return null
+        if(file.id.isBlank()) return null
+        // No `v` and no size+modified: nothing to tell one version from the next, so nothing is kept.
+        val version=file.stableVersion() ?: return null
+        val cache=FileCache(java.io.File(dir,FileCacheFolder),FileCacheLimit)
+        val ext=FileCache.safeExt(file.name)
+        cache.read(k.device,file.id,version,ext)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            cache.writeStream(k.device,file.id,version,ext) { output -> service.downloadTo(k.device,k.chat,file.id,output) }
+        }
+    }
+    /** The kept original of an open file, when there is one already: saving and sharing then copy it, no second fetch. */
+    fun cachedFileFor(file:JSONObject):java.io.File? {
+        val k=key ?: return null;val dir=mediaDir ?: return null
+        val id=file.string("id");if(id.isBlank()) return null
+        val meta=file.optJSONObject("meta") ?: JSONObject()
+        val version=fileVersion(file.string("v"), file.optLong("size").takeIf { it>0 } ?: meta.optLong("size"), file.optLong("modified").takeIf { it>0 } ?: meta.optLong("modified")) ?: return null
+        return FileCache(java.io.File(dir,FileCacheFolder),FileCacheLimit).read(k.device,id,version,FileCache.safeExt(file.string("name")))
+    }
+    /** The pictures of one answer, in the order it shows them, in the viewer (§6.2): a full-screen page of its own. */
+    fun openPictures(files:List<FileRef>, index:Int) {
+        val k=key ?: return
+        val pictures=files.filter { it.picture }
+        if(pictures.isEmpty()) return
+        val items=JSONArray(pictures.map { it.toJson() })
+        update(k) { it.copy(pane="picture",busy=false,error=null,data=JSONObject().put("items",items).put("index",index.coerceIn(0,pictures.lastIndex)).toString(),result="",transfer="",savedUri=null,preview=null,previewFile=null) }
+    }
+    /** The address and headers for MediaPlayer/VideoView to stream a file (§6.2); null when it cannot be played. */
+    suspend fun mediaSource(file:FileRef):MediaSource? {
+        val k=key ?: return null;val service=api ?: return null
+        // The local demo has no stream of its own: its made-up clip is played from a file on this phone.
+        if(service is FixtureApi) {
+            val dir=mediaDir
+            if(dir!=null) {
+                val bytes=runCatching { withContext(Dispatchers.IO) { service.download(k.device,k.chat,file.id) } }.getOrNull()
+                if(bytes!=null && bytes.isNotEmpty()) {
+                    val kept=java.io.File(dir,"fixture-${file.id}.${FileCache.safeExt(file.name)}")
+                    withContext(Dispatchers.IO) { kept.writeBytes(bytes) }
+                    return MediaSource(android.net.Uri.fromFile(kept).toString(), emptyMap())
+                }
+            }
+        }
+        return try { service.mediaSource(k.device,k.chat,file.id,file.version) }
+        catch(e:CancellationException) { throw e }
+        catch(_:Exception) { null }
+    }
+    /** A zip's listing (§5.7); null when the computer cannot read it. */
+    suspend fun zipListing(file:FileRef):JSONObject? {
+        val k=key ?: return null;val service=api ?: return null
+        return try { service.fileZip(k.device,k.chat,file.id) }
+        catch(e:CancellationException) { throw e }
+        catch(_:Exception) { null }
+    }
     fun cancelSave() { saveJob?.cancel() }
     fun openSaved(context:Context,uri:String,name:String) {
         try { context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(Uri.parse(uri),shareMime(name)).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION),"打开已保存的文件")) }
@@ -675,63 +785,196 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      * (user 10-28: "Word 和 Excel 在手机上直接显示"; [phoneOffice], "preview": "phone"). A CSV or TSV is drawn as a table
      * from the file itself too, whatever kind the computer gives it (11-16), its bytes read here as UTF-8 or GB18030
      * ([decodeCsvText]) because the computer's text preview knows only UTF-8 and UTF-16. PowerPoint, the old .doc and
-     * .ppt, and a Word or Excel file over 20 MB show as the PDF the computer's Office makes when it offers one
-     * ("preview": "pdf" in the list or meta, 10-27; kept as "pdf": true). 保存到手机, 系统分享 and 用其他应用打开 take
-     * the file itself, and work while the PDF is being made.
+     * .ppt show as the PDF the computer's Office makes when it offers one ("preview": "pdf" in the list or meta, 10-27;
+     * kept as "pdf": true). 保存到手机, 系统分享 and 用其他应用打开 take the file itself, and work while the PDF is made.
+     *
+     * 11-26: a Word or Excel file is no longer read whole into the page's state. Its kept copy on this phone is what the
+     * page streams from ([WorkspaceState.previewFile]); only a plain JVM without a cache still gets bytes. A file whose
+     * body is too big (or that is too big itself) is shown as the computer's PDF when it offers one (1.0.11 kept), and
+     * only without it as the failure page, which can still offer the answer's same-named PDF.
      */
     fun file(file:JSONObject) {
         val k=key ?: return;val service=api ?: return;saveJob?.cancel();read?.cancel();val g=++generation
-        update(k) { it.copy(pane="file",busy=true,data=file.toString(),error=null,preview=null,result="",transfer="",savedUri=null,savingFile=false,converting=false,previewNote="") }
+        update(k) { it.copy(pane="file",busy=true,data=file.toString(),error=null,preview=null,previewFile=null,result="",transfer="",savedUri=null,savingFile=false,converting=false,previewNote="") }
         read=launchSafe { try {
             val q=mapOf("app" to k.app,"id" to k.chat,"file" to file.getString("id"))
             val meta=service.detail(k.device,"file/meta",q)
             val kind=meta.string("kind")
             val name=file.string("name").ifBlank { meta.string("name") }
             val size=meta.optLong("size")
+            val version=file.string("v").ifBlank { meta.string("v") }
+            // New limits (§5.8) when the app's cache is here; a plain JVM (tests) keeps 1.0.10's 20 MB.
+            val cached = mediaDir!=null
+            val pictureLimit = if(cached) PicturePreviewLimit else PreviewLimit
+            val pdfLimit = if(cached) PdfPreviewLimit else PreviewLimit
             // A CSV or TSV is read here as text, whatever the computer calls it; it never goes through a PDF.
             val sheet=sheetKind(name)
+            // The page that draws a Word or Excel file here (11-26: a CSV has a table page, not this one).
+            val page=phoneOffice(name)?.takeIf { sheet==null }
             val pdf=kind=="download" && sheet==null && (meta.string("preview")=="pdf" || file.string("preview")=="pdf")
-            val phone=phoneOffice(name)!=null && size<=PreviewLimit && (kind=="download" || sheet!=null)
+            val phone=phoneOffice(name)!=null && (kind=="download" || sheet!=null)
             val data=JSONObject(file.toString()).put("kind",kind).put("name",name).put("meta",meta).apply {
                 remove("preview");remove("pdf")
                 if(pdf) put("pdf",true)
                 if(phone) put("preview","phone") else if(pdf) put("preview","pdf")
+                if(version.isNotBlank()) put("v",version)
+            }
+            fun recordRoute(route: String) {
+                if (g != generation) return
+                val extension = fileExtension(name).takeIf { it.matches(Regex("[a-z0-9]{1,12}")) } ?: "未知"
+                CrashRecord.note("文件 .$extension ${size / 1024} KB $route")
             }
             if(pdf && !phone) {
+                recordRoute("pdf")
                 // The page and its buttons at once; the PDF when Office on the computer has made it (5-30 s the first time).
                 if(g==generation) update(k) { it.copy(data=data.toString(),busy=false,converting=true) }
-                convert(k,service,file.getString("id"),g)
+                convert(k,service,FileRef(id=file.getString("id"),name=name,version=version,size=size,modified=meta.optLong("modified")),g)
                 return@launchSafe
             }
-            var text="";var bytes:ByteArray?=null;var note="";var unshown=""
+            // A zip lists what is inside (§5.7); audio and video stream from the file route themselves (§6.2).
+            if(data.string("view")=="archive" && zipFile(name)) {
+                recordRoute("下载")
+                val zipped=zipListing(FileRef(id=file.getString("id"),name=name,version=version,size=size))
+                val why=if(zipped!=null) { data.put("zip",zipped.toString());"" } else "这个压缩包读不了，可以保存后用其他应用打开。"
+                if(g==generation) update(k) { it.copy(data=data.toString(),busy=false,previewNote=why) }
+                return@launchSafe
+            }
+            if(data.string("view") in setOf("audio","video")) {
+                recordRoute("下载")
+                if(g==generation) update(k) { it.copy(data=data.toString(),busy=false) }
+                return@launchSafe
+            }
+            var text="";var bytes:ByteArray?=null;var keptFile:String?=null;var note="";var unshown=""
+            val newComputer=data.string("view").isNotBlank()
             try {
                 if(sheet!=null) {
-                    if(size<=PreviewLimit) try {
+                    // A newer computer's CSV/TSV comes already decoded by it (§5.4); an older one is read here as before.
+                    if(csvSource(newComputer)==CsvSource.TEXT && size<=5L*1024*1024) {
+                        val reply=service.detail(k.device,"file/text",q)
+                        text=reply.string("text")
+                        val (limited,more)=limitCsvRows(text)
+                        if(more) { text=limited;data.put("rowsTruncated",true) }
+                        if(text.isNotBlank()) { bytes=text.toByteArray(Charsets.UTF_8);data.put("sheet",sheet) }
+                    } else if(size<=PreviewLimit) try {
                         text=decodeCsvText(service.download(k.device,k.chat,file.getString("id")))
                         // The table page reads UTF-8, as the phone's own text (3.3); the page is told the separator.
                         if(text.isNotBlank()) { bytes=text.toByteArray(Charsets.UTF_8);data.put("sheet",sheet) }
                     } catch(e:CharacterCodingException) { unshown="手机上显示不了这个文件，可保存后使用系统应用打开。" }
                 } else {
-                    if(kind=="text") text=service.detail(k.device,"file/text",q).string("text")
-                    if((phone || kind in listOf("image","pdf")) && size<=PreviewLimit) bytes=service.download(k.device,k.chat,file.getString("id"))
+                    if(kind=="text") {
+                        val reply=service.detail(k.device,"file/text",q)
+                        text=reply.string("text")
+                        if(newComputer) {
+                            data.put("truncated",reply.optBoolean("truncated"))
+                            if(reply.optLong("total_size")>0) data.put("total_size",reply.optLong("total_size"))
+                            if(data.string("lang").isBlank() && reply.string("lang").isNotBlank()) data.put("lang",reply.string("lang"))
+                            if(data.optInt("line")<=0 && reply.optInt("line")>0) data.put("line",reply.optInt("line"))
+                            if(reply.string("encoding").isNotBlank()) data.put("encoding",reply.string("encoding"))
+                        }
+                    }
+                    // Pictures, PDFs and Word/Excel are kept on disk (§7), not read whole into memory first.
+                    val picture=kind=="image" && (size<=0 || size<=pictureLimit)
+                    val document=(kind=="pdf" || pdf) && (size<=0 || size<=pdfLimit)
+                    // 11-26: a Word or Excel file past the file limit is not fetched at all; the failure page says so.
+                    val overLimit=page!=null && size>OfficePreviewLimit
+                    if(!overLimit && (picture || document || phone)) {
+                        val ref=FileRef(id=file.getString("id"),name=name,version=version,size=size,modified=meta.optLong("modified"))
+                        // With the app's cache, the file goes to disk; a plain JVM (tests) keeps the old in-memory way.
+                        if(cached) {
+                            val kept=cachedAnswerFile(ref)
+                            // The file stays on disk and is streamed from there (11-26): a Word or Excel file is never
+                            // read back into the page. A computer that gives no version to keep it by (or a cache that
+                            // could not be written) leaves no file to stream, so its bytes are read as before — the
+                            // size limits below keep that bounded, and a file past them is dropped at once.
+                            if(kept!=null) keptFile=kept.path
+                            else if(size<=PreviewLimit) bytes=service.download(k.device,k.chat,file.getString("id"))
+                            else if(page!=null) note="预览未能加载，仍可尝试保存原文件。"
+                        } else if(size<=PreviewLimit) bytes=service.download(k.device,k.chat,file.getString("id"))
+                    }
                 }
             } catch(e:CancellationException) { throw e } catch(_:Exception) { note="预览未能加载，仍可尝试保存原文件。" }
             // A CSV that could not be read, or is empty, says why instead of showing an empty table.
             if(sheet!=null && bytes==null) data.put("preview","failed")
-            if(g==generation) update(k) { it.copy(data=data.toString(),result=text,preview=bytes,busy=false,transfer=note,previewNote=unshown) }
+            // 11-26: a Word or Excel file is drawn only when its body (word/document.xml, Excel's worksheets) and the
+            // file itself are small enough. Only the zip's directory is read for that, never its body. Past the limit
+            // the computer's Office can still turn it into a PDF (1.0.11, kept: for many computers that shows the whole
+            // file); only without that does the failure page say the phone cannot draw it.
+            if(page!=null) {
+                val stored=keptFile?.let { java.io.File(it) }
+                val total=when { size>0 -> size; stored!=null -> stored.length(); bytes!=null -> bytes!!.size.toLong(); else -> 0L }
+                if(total>OfficePreviewLimit) unshown=OfficeTooLargeNote
+                else if(stored!=null || bytes!=null) officeTooLarge(page,total,if(stored!=null) zipEntrySizes(stored) else zipEntrySizes(bytes!!))?.let { unshown=it }
+                if(unshown.isNotBlank() && pdf) {
+                    // Not fetched at all when the file itself is past the limit; the computer's PDF is shown instead.
+                    recordRoute("pdf")
+                    data.put("preview","pdf")
+                    if(g==generation) update(k) { it.copy(data=data.toString(),busy=false,converting=true,preview=null,previewFile=null,previewNote="",transfer=note) }
+                    convert(k,service,FileRef(id=file.getString("id"),name=name,version=version,size=size,modified=meta.optLong("modified")),g)
+                    return@launchSafe
+                }
+                if(unshown.isNotBlank()) {
+                    data.put("preview","failed")
+                    bytes=null
+                    // The same-named PDF the answer listed, when there is one (design §4.1 third point).
+                    if(file.optBoolean("linked")) siblingPdf(k,service,name)?.let { data.put("pdf_file",it) }
+                }
+            }
+            recordRoute(when {
+                data.string("preview") in setOf("phone", "pdf", "failed") -> data.string("preview")
+                kind == "image" -> "图片"
+                kind == "text" || kind == "pdf" -> kind
+                else -> "下载"
+            })
+            if(g==generation) update(k) { it.copy(data=data.toString(),result=text,preview=bytes,previewFile=keptFile,busy=false,transfer=note,previewNote=unshown) }
         } catch(e:CancellationException) { throw e } catch(e:Exception) { if(g==generation) update(k) { it.copy(error=e.message,busy=false,converting=false) } } }
     }
-    /** The computer's PDF of a file for the page of generation [g]; the computer's words when it gives none. */
-    private suspend fun convert(k:ChatKey,service:ReadApi,id:String,g:Int) {
-        val pdf=try { service.filePdf(k.device,k.chat,id,PreviewLimit) }
-            catch(e:CancellationException) { throw e }
-            catch(e:Exception) { if(g==generation) update(k) { it.copy(converting=false,previewNote=pdfFailure(e)) };null }
-        if(pdf!=null && g==generation) update(k) { it.copy(converting=false,preview=pdf) }
+    /**
+     * A PDF the answer lists beside a file of the same name (11-26, design §4.1 third point), for the failure page's
+     * 看 PDF 版: the conversation's file list, matched by name without its extension, in any case. Null when there is
+     * none, or the list cannot be read; a file opened from the computer's browser has no answer, so none is looked for.
+     */
+    private suspend fun siblingPdf(k:ChatKey,service:ReadApi,name:String):JSONObject? {
+        val stem=name.substringBeforeLast('.',"").trim()
+        if(stem.isBlank()) return null
+        val listed=runCatching {
+            listing?.takeIf { it.first==k }?.second ?: service.detail(k.device,"chat/files",mapOf("app" to k.app,"id" to k.chat)).also { listing=k to it }
+        }.getOrNull() ?: return null
+        return listed.rows("items") { it }.firstOrNull { item ->
+            item.string("id").isNotBlank() && item.string("state")!="missing" && fileExtension(item.string("name"))=="pdf" &&
+                item.string("name").substringBeforeLast('.',"").equals(stem,ignoreCase=true)
+        }
     }
     /**
-     * The phone could not draw the open Word or Excel file (a damaged or protected one), or the table of a CSV or TSV:
-     * the computer's PDF when it offers one, as before 10-28; a CSV has none, so its source is shown instead (11-16).
-     * Once per page; the buttons keep taking the file itself.
+     * The computer's PDF of a file for the page of generation [g]; kept on disk like any other original (§7). 11-26: a
+     * Word or Excel file whose conversion fails gives the failure page (and the answer's same-named PDF, if listed);
+     * anything else keeps saying why there is no preview.
+     */
+    private suspend fun convert(k:ChatKey,service:ReadApi,file:FileRef,g:Int) {
+        var note=""
+        val pdf=try { service.filePdf(k.device,k.chat,file.id,if(mediaDir!=null) PdfPreviewLimit else PreviewLimit) }
+            catch(e:CancellationException) { throw e }
+            catch(e:Exception) { note=pdfFailure(e);null }
+        if(pdf==null) {
+            if(g!=generation) return
+            val data=JSONObject(state.value.data)
+            val page=data.string("name").let { phoneOffice(it)!=null && sheetKind(it)==null }
+            if(!page) { update(k) { it.copy(converting=false,previewNote=note) };return }
+            if(data.optBoolean("linked")) siblingPdf(k,service,data.string("name"))?.let { data.put("pdf_file",it) }
+            update(k) { it.copy(converting=false,preview=null,previewFile=null,data=data.put("preview","failed").toString(),previewNote=note) }
+            return
+        }
+        val dir=mediaDir
+        val kept=if(dir==null) null else withContext(Dispatchers.IO) {
+            FileCache(java.io.File(dir,FileCacheFolder),FileCacheLimit).writeStream(k.device,file.id,file.stableVersion() ?: "pdf","pdf") { it.write(pdf) }
+        }
+        if(g==generation) update(k) { it.copy(converting=false,preview=if(kept==null) pdf else null,previewFile=kept?.path) }
+    }
+    /**
+     * The phone could not draw the open Word or Excel file (a damaged or protected one, or the web view's renderer was
+     * ended), or the table of a CSV or TSV. 11-26: the computer's own PDF comes first (1.0.11: the computer's Office can
+     * often show the whole file), and only when it does not offer one, or the conversion fails, the failure page
+     * (design §6.1), which offers the same-named PDF from the answer when there is one. A CSV has no PDF: its source,
+     * already read, is shown instead (11-16). Once per page; saving and sharing still take the file itself.
      */
     fun officeFailed() {
         val k=key ?: return;val service=api ?: return;val s=state.value;val g=generation
@@ -739,12 +982,22 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         if(s.pane!="file" || data.string("preview")!="phone") return
         // A CSV or TSV is read here and the computer has no PDF of it: show the source that is already here.
         if(data.string("sheet").isNotBlank() || sheetKind(data.string("name"))!=null) {
-            update(k) { it.copy(preview=null,data=data.put("preview","failed").toString(),previewNote="表格显示不了，下面是原文") }
+            update(k) { it.copy(preview=null,previewFile=null,data=data.put("preview","failed").toString(),previewNote="表格显示不了，下面是原文") }
             return
         }
-        if(!data.optBoolean("pdf")) { update(k) { it.copy(preview=null,data=data.put("preview","failed").toString(),previewNote="手机上显示不了这个文件，可保存后使用系统应用打开。") };return }
-        update(k) { it.copy(preview=null,data=data.put("preview","pdf").toString(),converting=true,previewNote="") }
-        read=launchSafe { convert(k,service,data.getString("id"),g) }
+        if(data.optBoolean("pdf")) {
+            // 1.0.11 kept: the computer's Office turns it into a PDF; a conversion that fails lands on the failure page.
+            update(k) { it.copy(preview=null,previewFile=null,data=data.put("preview","pdf").toString(),converting=true,previewNote="") }
+            read=launchSafe { convert(k,service,FileRef(id=data.getString("id"),name=data.string("name"),version=data.string("v")),g) }
+            return
+        }
+        update(k) { it.copy(preview=null,previewFile=null,data=data.put("preview","failed").toString(),previewNote="") }
+        // The same-named PDF the answer listed, when it came from an answer: found after the page says it failed.
+        if(!data.optBoolean("linked")) return
+        read=launchSafe {
+            val pdf=siblingPdf(k,service,data.string("name")) ?: return@launchSafe
+            if(g==generation) update(k) { it.copy(data=JSONObject(it.data).put("pdf_file",pdf).toString()) }
+        }
     }
     @Volatile private var listing:Pair<ChatKey,JSONObject>?=null
     /**
@@ -754,6 +1007,15 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     suspend fun previewResource(file:JSONObject,path:String):ByteArray? {
         val k=key ?: return null;val service=api ?: return null
         if(path.isBlank() || file.string("path").isBlank()) return null
+        val id=file.string("id")
+        // A newer computer checks and reads the file beside the page itself (§5.6); an older one still goes through the
+        // conversation's file list below.
+        if(file.string("view").isNotBlank() && id.isNotBlank()) {
+            try { return service.fileResource(k.device,k.chat,id,path) }
+            catch(e:CancellationException) { throw e }
+            catch(e:ServiceFailure) { if(e.status!=404) return null }
+            catch(_:Exception) { return null }
+        }
         val items=(listing?.takeIf { it.first==k }?.second ?: service.detail(k.device,"chat/files",mapOf("app" to k.app,"id" to k.chat)).also { listing=k to it }).rows("items") { it }
         val target=normalizePath(path)
         val match=items.find { it.string("id").isNotBlank() && it.string("path").isNotBlank() && normalizePath(it.string("path"))==target } ?: return null
@@ -769,12 +1031,13 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val k=key ?: return;val service=api ?: return;val g=generation
         if(saveJob?.isActive==true) return
         update(k) { it.copy(savingFile=true,transfer="正在保存…",savedUri=null) }
+        val kept=cachedFileFor(file)
         saveJob=scope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri,"w")?.use { output ->
                         var count=0L;var last=-1L
-                        val size=file.optJSONObject("meta")?.optLong("size") ?: file.optLong("size")
+                        val size=kept?.length()?.takeIf { it>0 } ?: file.optJSONObject("meta")?.optLong("size") ?: file.optLong("size")
                         val guarded=object:java.io.FilterOutputStream(output) {
                             override fun write(buffer:ByteArray,offset:Int,length:Int) {
                                 require(state.value.key==k && g==generation) { "会话已切换，保存已停止" }
@@ -783,7 +1046,12 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                                 if(percent!=last) { last=percent;update(k) { it.copy(transfer=if(size>0) "正在保存 $percent%" else "已接收 $percent MB") } }
                             }
                         }
-                        service.downloadTo(k.device,k.chat,file.getString("id"),guarded)
+                        // A kept original is copied, not fetched a second time (§7).
+                        if(kept!=null) kept.inputStream().use { input ->
+                            val buffer=ByteArray(65536)
+                            while(true) { val n=input.read(buffer);if(n<0) break;guarded.write(buffer,0,n) }
+                        }
+                        else service.downloadTo(k.device,k.chat,file.getString("id"),guarded)
                         require(size<0 || count==size) { "文件接收不完整，请重试" }
                     } ?: error("无法保存到所选位置")
                 }
@@ -802,10 +1070,11 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val k=key ?: return;val service=api ?: return;val g=generation
         if(state.value.busy) return
         update(k) { it.copy(busy=true,error=null) }
+        val kept=cachedFileFor(file)
         val job=launchSafe {
             try {
-                val cached=PlatformFiles.prepare(context,service,k,file.getString("id"),file.string("name")) { state.value.key==k && generation==g }
-                if(valid(k) && generation==g) { PlatformFiles.launch(context,cached,open);update(k) { it.copy(result="已打开系统选择器，请在所选应用中确认后续操作。") } }
+                val shared=PlatformFiles.prepare(context,service,k,file.getString("id"),file.string("name"),{ state.value.key==k && generation==g },kept)
+                if(valid(k) && generation==g) { PlatformFiles.launch(context,shared,open);update(k) { it.copy(result="已打开系统选择器，请在所选应用中确认后续操作。") } }
             } catch(e:Exception) { update(k) { it.copy(error=e.message ?: "没有可用的接收应用") } }
             finally { update(k) { it.copy(busy=false) } }
         };jobs+=job
@@ -813,3 +1082,52 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
 }
 
 fun actionIdentity(route:String,body:JSONObject)=route+":"+(listOf("question_id","event_id","call_id","token","tool_id","title").firstNotNullOfOrNull { body.string(it).ifBlank { null } } ?: body.string("kind"))
+
+/**
+ * A zip's entries and their uncompressed sizes, read from its central directory: what is left of the file is not
+ * decompressed, so a huge Word or Excel file can be judged before it is drawn (11-26). Empty for something that is
+ * not a readable zip (the page then tries, and its own failure page says it could not).
+ */
+fun zipEntrySizes(file:java.io.File):Map<String,Long> = runCatching {
+    java.util.zip.ZipFile(file).use { zip ->
+        zip.entries().asSequence().filter { !it.isDirectory }.associate { it.name to it.size.coerceAtLeast(0) }
+    }
+}.getOrDefault(emptyMap())
+
+/** [zipEntrySizes] for a zip held in memory (a plain JVM without the phone's cache): its central directory, too. */
+fun zipEntrySizes(zip:ByteArray):Map<String,Long> {
+    fun u16(at:Int)= (zip[at].toInt() and 0xff) or ((zip[at+1].toInt() and 0xff) shl 8)
+    fun u32(at:Int)= u16(at).toLong() or (u16(at+2).toLong() shl 16)
+    var end=-1
+    // The end of the central directory is the last 22 bytes, plus a comment of at most 64 KB.
+    for(at in maxOf(0,zip.size-22-65535)..zip.size-22) if(u32(at)==0x06054b50L) { end=at;break }
+    if(end<0) return emptyMap()
+    var at=u32(end+16).toInt()
+    val sizes=mutableMapOf<String,Long>()
+    repeat(u16(end+10)) {
+        if(at<0 || at+46>zip.size || u32(at)!=0x02014b50L) return sizes
+        val size=u32(at+24)
+        val nameLength=u16(at+28);val extra=u16(at+30);val comment=u16(at+32)
+        if(at+46+nameLength>zip.size) return sizes
+        val name=String(zip,at+46,nameLength,Charsets.UTF_8)
+        // 0xFFFFFFFF means the real size is in a zip64 extra field: too big to draw either way.
+        if(!name.endsWith("/")) sizes[name]=if(size==0xFFFFFFFFL) Long.MAX_VALUE else size
+        at+=46+nameLength+extra+comment
+    }
+    return sizes
+}
+
+/**
+ * Why the phone does not draw a Word or Excel file (11-26, design §6.1), or null when it may: the file is past
+ * [OfficePreviewLimit], or its body is past [OfficeBodyLimit] — word/document.xml for Word, the worksheets' XML added up
+ * for Excel. [entries] is [zipEntrySizes] of the file, read before anything is drawn.
+ */
+fun officeTooLarge(page:String,size:Long,entries:Map<String,Long>):String? {
+    if(size>OfficePreviewLimit) return OfficeTooLargeNote
+    val body=when(page) {
+        "word" -> entries["word/document.xml"] ?: 0L
+        "sheet" -> entries.entries.sumOf { (name,bytes) -> if(name.startsWith("xl/worksheets/") && name.endsWith(".xml")) bytes else 0L }
+        else -> 0L
+    }
+    return if(body>OfficeBodyLimit) OfficeTooLargeNote else null
+}

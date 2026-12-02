@@ -126,17 +126,14 @@ fun agoLabel(ms: Long, now: Long = System.currentTimeMillis()): String {
     }
 }
 
-/** Source badge colours: each app's own brand colour (web .badge). */
-fun badgeColor(app: String) = when (app) {
-    "claude" -> Color(0xFFD97757)
-    "deepseek" -> Color(0xFF4D6BFE)
-    else -> Color(0xFF111111)
-}
+/** Source badge colours: each app's own brand colour from [catalog], neutral grey for unknown (plan §6.1). */
+fun badgeColor(app: String, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin): Color = catalog.badgeColor(app)
 
 @Composable
-fun SourceBadge(app: String) {
-    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(badgeColor(app)).padding(horizontal = 6.dp, vertical = 2.dp)) {
-        Text(sourceName(app), style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = Color.White)
+fun SourceBadge(app: String, compact: Boolean = false) {
+    val catalog = LocalAgentCatalog.current
+    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(badgeColor(app, catalog)).padding(horizontal = if(compact) 3.dp else 6.dp, vertical = if(compact) 1.dp else 2.dp)) {
+        Text(sourceName(app, catalog), style = MaterialTheme.typography.labelSmall.copy(fontSize = if(compact) 9.sp else 11.sp, fontWeight = FontWeight.SemiBold), color = Color.White)
     }
 }
 
@@ -185,8 +182,8 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
                 ListTopBar(s, vm, onMenu)
                 ProgressLine(s.busy)
-                if (s.fixture) NoteBar("本地示例 · 固定数据 · 未连接真实服务", NoteTone.Info)
-                s.error?.let { NoteBar(it, NoteTone.Error, action = "重试", actionEnabled = !s.busy, onAction = vm::retry) }
+                if (s.fixture) NoteBar("示例模式，未连接电脑", NoteTone.Info)
+                FailureNote(s, vm)
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottom + 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 NoticeToast(s.notice, { vm.notice(null) })
@@ -242,8 +239,8 @@ private fun ListTopBar(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit) 
                     .padding(vertical = 2.dp),
             )
         }
-        // A computer with none of the apps has nothing to start a conversation in; a list being read does not hold it.
-        val noApps = s.knownApps()?.isEmpty() == true
+        // A computer with none of the apps (or none that can start a new chat) has nothing to start a conversation in.
+        val noApps = s.newableApps()?.isEmpty() == true
         TeleplyIconButton(TeleplyIcons.New, "新建对话", { vm.startNew(if (s.listSource == "all") s.app else s.listSource) }, enabled = s.device != null && !noApps,
             disabledReason = if (noApps) "这台电脑上没有找到可用的桌面应用" else null)
     }
@@ -260,7 +257,7 @@ private fun SourceChips(s: ReaderState, vm: ReaderViewModel) {
     val menus = LocalMenuHost.current
     val anchor = remember { MenuAnchor() }
     val known = s.knownApps()
-    val options = listOf("all" to "全部") + (known ?: listOf(s.listSource).filter { it != "all" }).map { it to sourceName(it) }
+    val options = listOf("all" to "全部") + (known ?: listOf(s.listSource).filter { it != "all" }).map { it to sourceName(it, s.catalog) }
     val scroll = rememberScrollState()
     // Where each chip sits in the row: the chosen one is scrolled fully into view, clear of the faded edge, also when it
     // was only partly showing. Only this row scrolls; the list around it never moves for it.
@@ -369,10 +366,11 @@ private fun MenuScope.ListDisplayMenu(s: ReaderState, vm: ReaderViewModel) {
     var page by remember { mutableStateOf<String?>(null) }
     val groups = listOf("none" to "不分组", "project" to "按项目", "app" to "按来源应用")
     val sorts = listOf("updated" to "最近活动", "created" to "创建时间")
-    val states = ListStates
+    val allowedStatuses = if (s.listSource == "all") null else s.catalog.info(s.listSource).caps.statuses.toSet()
+    val states = if (allowedStatuses == null) ListStates else ListStates.filter { (v, _) -> v == "all" || v in allowedStatuses }
     // The same apps as the chips (0.9.1): this computer's, or while not known only a filter already chosen.
     val known = s.knownApps()
-    val sources = listOf("all" to "全部应用") + (known ?: listOf(s.listSource).filter { it != "all" }).map { it to sourceName(it) }
+    val sources = listOf("all" to "全部应用") + (known ?: listOf(s.listSource).filter { it != "all" }).map { it to sourceName(it, s.catalog) }
     fun label(options: List<Pair<String, String>>, value: String) = options.firstOrNull { it.first == value }?.second ?: value
     when (page) {
         null -> {
@@ -434,8 +432,23 @@ private fun SearchLine(value: String, onValue: (String) -> Unit, onSearch: () ->
     }
 }
 
-/** Sources whose conversations can be archived from the list (web: Codex, DeepSeek, and Claude where the computer has it). */
-private val Archivable = setOf("codex", "claude", "deepseek")
+internal data class TreeRow(val parent: Chat, val depth: Int, val child: Chat? = null, val remaining: Int = 0)
+
+internal fun childRows(root: Chat, folds: Set<String>, extra: Map<String,List<Chat>>): List<TreeRow> = buildList {
+    fun visit(node: Chat, depth: Int) {
+        if (depth > 3 || node.childCount == 0) return
+        val key = chatKey(node)
+        if (depth > 1 || !node.group) add(TreeRow(node, depth))
+        if (key !in folds) return
+        val children = (node.children + extra[key].orEmpty()).distinctBy(::chatKey)
+        for (child in children) {
+            add(TreeRow(node, depth, child))
+            visit(child, depth + 1)
+        }
+        if (node.childCount > children.size) add(TreeRow(node, depth, remaining = node.childCount - children.size))
+    }
+    visit(root, 1)
+}
 
 private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: String, clearQuery: () -> Unit, folds: Set<String>, toggleFold: (String) -> Unit, swipe: SwipeState) {
     if (s.chats.isEmpty()) {
@@ -444,7 +457,7 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
     }
     val groupName: (Chat) -> String = when (s.listGroup) {
         "project" -> { c -> c.folder.ifBlank { "未分组" } }
-        "app" -> { c -> sourceName(c.app) }
+        "app" -> { c -> sourceName(c.app, s.catalog) }
         else -> { _ -> "" }
     }
     val rows = if (s.listGroup == "none") s.chats else s.chats.sortedBy(groupName)
@@ -462,28 +475,31 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
             when {
                 // 未分组的会话: a row that only folds its sessions.
                 chat.group -> ChatRow(chat, first = index == 0, enabled = !s.busy, open = open, modifier = Modifier.animateItem()) { toggleFold(key) }
-                // A search hit that is a child: it says whose it is, and a subagent opens the conversation that shows its card.
+                // A search hit can be a child displayed at the top level.
                 chat.kind.isNotBlank() -> ChatRow(chat, first = index == 0, enabled = !s.busy, modifier = Modifier.animateItem()) { vm.openChild(chat, null) }
                 else -> Box(Modifier.animateItem()) {
-                    SwipeArchive(key, swipe, chat.status == "running", !s.busy && chat.app in Archivable, { vm.archive(chat) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
+                    SwipeArchive(key, swipe, chat.status == "running", !s.busy && s.catalog.can(chat.app) { it.archive }, { vm.archive(chat) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
                         ChatRow(chat, first = index == 0, enabled = !s.busy) { vm.open(chat) }
                     }
                 }
             }
         }
-        if (chat.childCount > 0 && !chat.group) item(key = "fold:$key") {
-            FoldRow(open, chat.childCount, chat.childRunning, Modifier.animateItem()) { toggleFold(key) }
-        }
-        if (open && chat.childCount > 0) {
-            val kids = (chat.children + s.moreKids[key].orEmpty()).distinctBy { it.id }
-            kids.forEach { child -> item(key = "child:$key:${child.id}") { ChildRow(child, enabled = !s.busy, modifier = Modifier.animateItem()) { vm.openChild(child, chat) } } }
-            if (chat.childCount > kids.size) item(key = "more:$key") {
-                Text(
-                    "再显示 ${minOf(50, chat.childCount - kids.size)} 个（共 ${chat.childCount} 个）",
-                    style = MaterialTheme.typography.note,
-                    color = LocalTeleply.current.accent,
-                    modifier = Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { vm.moreChildren(chat) }.padding(start = 24.dp, top = 6.dp, bottom = 14.dp),
-                )
+        for (row in childRows(chat, folds, s.moreKids)) {
+            val parentKey = chatKey(row.parent)
+            val child = row.child
+            val indent = (12 * (row.depth - 1)).dp
+            when {
+                child != null -> item(key = "child:$parentKey:${chatKey(child)}") {
+                    ChildRow(child, row.parent, row.depth, !s.busy, Modifier.animateItem(), { vm.unlinkDelegated(child) }) { vm.openChild(child, row.parent) }
+                }
+                row.remaining > 0 -> item(key = "more:$parentKey") {
+                    Text("再显示 ${minOf(50,row.remaining)} 个（共 ${row.parent.childCount} 个）", style = MaterialTheme.typography.note,
+                        color = LocalTeleply.current.accent, modifier = Modifier.animateItem().clickable(role = Role.Button) { vm.moreChildren(row.parent) }
+                            .padding(start = 24.dp + indent, top = 6.dp, bottom = 14.dp))
+                }
+                else -> item(key = "fold:$parentKey") {
+                    FoldRow(parentKey in folds, row.parent.childCount, row.parent.childRunning, Modifier.animateItem().padding(start = indent)) { toggleFold(parentKey) }
+                }
             }
         }
     }
@@ -518,6 +534,7 @@ fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selecte
                 val ago = agoLabel(chat.updated)
                 if (ago.isNotEmpty()) Text(ago, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1)
             }
+            if (first && chat.updated > 0) GuideTip("time", "右边的时间表示距离这条对话上次更新过了多久。")
             Row(Modifier.padding(top = 6.dp)) {
                 val status = statusLabel(chat.status)
                 Text(
@@ -528,10 +545,12 @@ fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selecte
                 )
                 val detail = when {
                     chat.group -> " · ${chat.childCount} 个" + if (chat.childRunning > 0) "，${chat.childRunning} 个运行中" else ""
+                    branchLabel(chat.kind).isNotEmpty() -> " · ${branchLabel(chat.kind)}"
                     chat.kind == "subagent" -> " · 子智能体"
+                    chat.kind == "delegated" -> " · 跨助手任务"
                     chat.folder.isNotBlank() -> " · ${chat.folder}"
                     else -> ""
-                } + if (chat.kind.isNotBlank()) (if (chat.parentTitle.isNotBlank()) " · 属于「${chat.parentTitle}」" else " · 未分组") else ""
+                } + if (chat.delegatedFromTitle.isNotBlank()) " · 由「${chat.delegatedFromTitle}」指挥" else if (chat.kind.isNotBlank()) (if (chat.parentTitle.isNotBlank()) " · 属于「${chat.parentTitle}」" else " · 未分组") else ""
                 if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.note, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (chat.preview.isNotBlank()) Text(chat.preview, style = MaterialTheme.typography.bodyMedium, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
@@ -555,7 +574,7 @@ private fun FoldRow(open: Boolean, count: Int, running: Int, modifier: Modifier 
 
 /** A child under its conversation (web .conv-child): a line on the left, its title, state and time. */
 @Composable
-private fun ChildRow(chat: Chat, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun ChildRow(chat: Chat, parent: Chat, depth: Int, enabled: Boolean, modifier: Modifier, unlink: () -> Unit, onClick: () -> Unit) {
     val p = LocalTeleply.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -564,16 +583,22 @@ private fun ChildRow(chat: Chat, enabled: Boolean, modifier: Modifier = Modifier
             .background(if (pressed) p.pressed else Color.Transparent)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
     ) {
-        Box(Modifier.padding(start = 11.dp, top = 8.dp, bottom = 8.dp).width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(p.line))
+        Box(Modifier.padding(start = (11 + 12 * (depth - 1)).dp, top = 8.dp, bottom = 8.dp).width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(p.line.copy(alpha = p.line.alpha / depth)))
         Column(Modifier.weight(1f).padding(start = 11.dp, end = 4.dp, top = 9.dp, bottom = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (chat.app != parent.app) { SourceBadge(chat.app, compact = true); Spacer(Modifier.width(4.dp)) }
                 Text(chat.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 val ago = agoLabel(chat.updated)
                 if (ago.isNotEmpty()) Text(ago, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                if (chat.kind == "delegated") {
+                    Text("移出", style = MaterialTheme.typography.note, color = p.accent,
+                        modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = unlink).padding(horizontal = 8.dp, vertical = 4.dp))
+                }
             }
             Row(Modifier.padding(top = 2.dp)) {
                 Text(statusLabel(chat.status), style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = when (chat.status) { "running" -> p.success; "waiting" -> p.askGo; "failed" -> p.error; else -> p.muted })
-                if (chat.kind == "subagent") Text(" · 子智能体", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
+                if (branchLabel(chat.kind).isNotEmpty()) Text(" · ${branchLabel(chat.kind)}", style = MaterialTheme.typography.bodySmall, color = p.muted)
+                if (chat.kind in listOf("subagent","delegated")) Text(if(chat.kind == "subagent") " · 子智能体" else " · 跨助手任务", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
             }
         }
     }
@@ -588,7 +613,7 @@ private fun EmptyList(s: ReaderState, vm: ReaderViewModel, searching: Boolean, c
     if (s.knownApps()?.isEmpty() == true) {
         Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("这台电脑上没有找到桌面应用", style = MaterialTheme.typography.titleMedium, color = p.text)
-            Text("没找到 Codex、Claude 或 DeepSeek 桌面版。装好后点重试；也可以在电脑的 remote_config.json 里用 \"apps\" 指定。", style = MaterialTheme.typography.note, color = p.muted)
+            Text("在电脑上安装 Codex、Claude 或 DeepSeek 桌面版，再点「重试」。", style = MaterialTheme.typography.note, color = p.muted)
             PillButton("重试", vm::retrySources)
         }
         return
@@ -596,7 +621,7 @@ private fun EmptyList(s: ReaderState, vm: ReaderViewModel, searching: Boolean, c
     Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(if (s.error == null) "没有找到对话" else "暂时无法读取对话", style = MaterialTheme.typography.titleMedium, color = p.text)
         val conditions = buildList {
-            if (s.listSource != "all") add("来源：${sourceName(s.listSource)}")
+            if (s.listSource != "all") add("来源：${sourceName(s.listSource, s.catalog)}")
             if (s.listStatus != "all") add("状态：" + ListStates.toMap()[s.listStatus].orEmpty())
             if (searching) add("搜索：${s.query}")
         }

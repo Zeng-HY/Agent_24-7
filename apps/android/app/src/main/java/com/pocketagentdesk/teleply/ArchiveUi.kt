@@ -252,6 +252,7 @@ fun NoticeToast(text: String?, onDone: () -> Unit, modifier: Modifier = Modifier
 @Composable
 fun ArchivedSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
     val p = LocalTeleply.current
+    val catalog = LocalAgentCatalog.current
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var picked by remember { mutableStateOf(setOf<String>()) }
@@ -266,16 +267,9 @@ fun ArchivedSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
     LaunchedEffect(Unit) { load() }
     val items = data?.rows("items") { it }.orEmpty()
     val deletable = data?.let { d -> d.optJSONArray("deletable")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } }.orEmpty()
-    val apps = data?.optJSONArray("apps")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
     val canDelete = items.filter { it.optBoolean("can_delete") && it.string("app") in deletable }
     TeleplySheet("已归档对话", onDismiss) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = p.accent, trackColor = p.line)
-        val explain = listOfNotNull(
-            "Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。".takeIf { "codex" in apps },
-            "DeepSeek 没有删除对话的功能，只能恢复。".takeIf { "deepseek" in apps },
-            "Claude 可以归档和恢复，需电脑解锁；有工作副本的会话请在电脑上归档。暂不支持删除。".takeIf { "claude" in apps },
-        ).joinToString("")
-        if (explain.isNotBlank()) Text(explain, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted)
         note?.let { Text(it, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val d = data
         when {
@@ -286,7 +280,7 @@ fun ArchivedSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                 var app = ""
                 CardSectionOrNothing(items.isNotEmpty()) {
                     items.forEachIndexed { index, v ->
-                        if (v.string("app") != app) { app = v.string("app"); Text(sourceName(app), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = p.muted, modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp)) }
+                        if (v.string("app") != app) { app = v.string("app"); Text(sourceName(app, catalog), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = p.muted, modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp)) }
                         else if (index > 0) CardDivider()
                         val k = v.string("app") + ":" + v.string("id")
                         val can = v.optBoolean("can_delete") && v.string("app") in deletable
@@ -294,7 +288,7 @@ fun ArchivedSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                             busy = true
                             scope.launch {
                                 try { vm.deviceCall("chat/unarchive", body = JSONObject().put("app", v.string("app")).put("id", v.string("id"))); note = "已恢复，回到对话列表里了"; vm.restored(v.string("app"), v.string("id")) }
-                                catch (e: Exception) { note = (if (v.string("app") == "claude") "Claude：" else "没恢复：") + (e.message ?: "") }
+                                catch (e: Exception) { note = "没恢复：" + (e.message ?: "") }
                                 busy = false; load()
                             }
                         }
@@ -339,7 +333,7 @@ private fun ArchivedRow(v: JSONObject, picked: Boolean, canPick: Boolean, enable
     val p = LocalTeleply.current
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 6.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         val title = v.string("title").ifBlank { "未命名对话" }
-        Box(
+        if (canPick) Box(
             Modifier.size(44.dp).clip(CircleShape)
                 .then(if (canPick) Modifier.clickable(role = Role.Checkbox, onClickLabel = if (picked) "不删除" else "选中删除", onClick = onPick) else Modifier)
                 .semantics { contentDescription = (if (picked) "不删除 " else "选中删除 ") + title; stateDescription = if (picked) "已选中" else "未选中" }
@@ -358,7 +352,11 @@ private fun ArchivedRow(v: JSONObject, picked: Boolean, canPick: Boolean, enable
             val line = listOf(v.string("folder"), when_).filter { it.isNotBlank() }.joinToString(" · ")
             if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
-        PillButton("恢复", onRestore, enabled = enabled, minHeight = 36.dp, description = "恢复 $title")
+        val catalog = LocalAgentCatalog.current
+        if (v.optBoolean("can_restore", catalog.info(v.string("app")).caps.restore)) {
+            if (catalog.cardLayout(v.string("app")) == "claude.v1") Text("先解锁电脑", style = MaterialTheme.typography.note, color = p.muted)
+            PillButton("恢复", onRestore, enabled = enabled, minHeight = 36.dp, description = "恢复 $title")
+        }
     }
 }
 

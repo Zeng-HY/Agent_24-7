@@ -63,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -107,6 +108,22 @@ fun placeDictation(existing: String, text: String, start: Int, end: Int = start)
     return VoicePlacement(before.length + sep.length, text, text, before + sep + text + after)
 }
 
+/** A sheet owns its draft. Only the still-recognisable span may be tidied or undone. */
+class VoiceDraftTarget(val read: () -> String, private val write: (String) -> Unit) {
+    fun insert(text: String, start: Int, end: Int): VoicePlacement =
+        placeDictation(read(), text, start, end).also { write(it.draft) }
+
+    fun replace(placed: VoicePlacement, text: String): VoicePlacement? {
+        val draft = read()
+        if (!draft.startsWith(placed.text, placed.at)) return null
+        val next = draft.replaceRange(placed.at, placed.at + placed.text.length, text)
+        write(next)
+        return placed.copy(text = text, draft = next)
+    }
+}
+
+data class VoiceDestination(val key: ChatKey, val title: String, val folder: String)
+
 /** 16-bit little-endian mono PCM, as the computer's recogniser takes it. */
 fun pcmBytes(samples: ShortArray): ByteArray = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN).apply { asShortBuffer().put(samples) }.array()
 
@@ -138,7 +155,7 @@ data class VoicePill(val text: String, val action: String? = null, val run: (() 
  * of it goes to its cloud recogniser instead. Nothing is ever sent by itself, and no audio is kept on the phone.
  */
 @Stable
-class PcVoice internal constructor(private val vm: ReaderViewModel, private val context: Context, private val scope: CoroutineScope) {
+class PcVoice internal constructor(private val vm: ReaderViewModel, private val context: Context, private val scope: CoroutineScope, private val target: VoiceDraftTarget? = null) {
     var mode by mutableStateOf(VoiceMode.Idle); private set
     var heard by mutableStateOf(""); private set
     var partial by mutableStateOf(""); private set
@@ -171,11 +188,14 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
         mode = VoiceMode.Press; heard = ""; partial = ""; seconds = 0; levels.clear(); cancelArmed = false; pill = null
         // The computer starts listening while the phone does; without it, the cloud gets the whole recording at the end.
         scope.launch {
-            try {
-                val j = vm.voiceCall("voice/stream/start", mapOf("tidy" to if (voiceTidy(context)) "1" else "0"))
-                s.sid = j.string("sid").ifBlank { null }
-                if (s.sid == null) s.local = false else if (session === s) send(s) else cancelOnComputer(s)
-            } catch (e: CancellationException) { throw e } catch (_: Exception) { s.local = false }
+            // Even if the sheet closes during start, receive its sid and release it on the same computer.
+            withContext(kotlinx.coroutines.NonCancellable) {
+                try {
+                    val j = vm.voiceCall("voice/stream/start", mapOf("tidy" to if (voiceTidy(context)) "1" else "0"))
+                    s.sid = j.string("sid").ifBlank { null }
+                    if (s.sid == null) s.local = false else if (session === s && !s.stopping) send(s) else cancelOnComputer(s)
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { s.local = false }
+            }
         }
         s.capture = scope.launch(Dispatchers.IO) { capture(s) }
     }
@@ -251,12 +271,13 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
                 var tidied = false
                 if (s.local && s.sid != null) s.sender?.join()
                 if (s.local && s.sid != null) {
-                    text = vm.voiceCall("voice/stream/end", mapOf("sid" to s.sid)).string("text").trim()
+                    text = VoiceTranscript.parse(vm.voiceCall("voice/stream/end", mapOf("sid" to s.sid))).text
                 } else {
                     source = "cloud"
                     val j = vm.voiceCall("voice", query(s), wavBytes(s.recording()), "audio/wav")
-                    text = j.string("text").trim(); raw = j.string("raw").trim(); tidied = j.optBoolean("tidied")
+                    text = VoiceTranscript.parse(j).text; raw = j.string("raw").trim(); tidied = j.optBoolean("tidied")
                 }
+                if (session !== s) return@launch
                 end()
                 if (text.isBlank()) {
                     pill = if (source == "local") VoicePill("没听清", "换云端识别", { cloudAgain(s) }, hideAfter = 7000) else VoicePill("没听清", hideAfter = 4000)
@@ -278,12 +299,12 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
     }
     private fun drop(s: Session) { s.stopping = true; s.capture?.cancel(); s.sender?.cancel(); end(); session = null }
     private fun end() { mode = VoiceMode.Idle; heard = ""; partial = ""; levels.clear(); cancelArmed = false }
-    private fun cancelOnComputer(s: Session) { val sid = s.sid ?: return; scope.launch { runCatching { vm.voiceCall("voice/stream/cancel", mapOf("sid" to sid)) } } }
+    private fun cancelOnComputer(s: Session) { s.sid?.let { vm.cancelVoice(s.chat, it) } }
     private fun query(s: Session) = mapOf("tidy" to if (voiceTidy(context)) "1" else "0", "app" to s.app, "title" to s.title.take(120), "folder" to s.folder.take(120))
 
     private fun place(s: Session, text: String, raw: String, tidied: Boolean, source: String) {
         val composer = vm.composer
-        if (composer.state.value.key != s.chat) {
+        if (target == null && composer.state.value.key != s.chat) {
             pill = VoicePill("对话已经换了", "填到这里", {
                 val now = composer.state.value
                 now.key?.let { composer.insertVoice(it, text, now.draft.length, now.draft.length) }
@@ -291,7 +312,7 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
             }, hideAfter = 12000)
             return
         }
-        val placed = composer.insertVoice(s.chat, text, s.start, s.end) ?: return
+        val placed = target?.insert(text, s.start, s.end) ?: composer.insertVoice(s.chat, text, s.start, s.end) ?: return
         if (source == "cloud") { if (tidied && raw.isNotBlank() && raw != text) tidiedPill(s.chat, placed.copy(raw = raw)) else pill = null; return }
         if (voiceTidy(context)) tidyIn(s, placed)
     }
@@ -299,21 +320,24 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
         pill = VoicePill("整理中…")
         scope.launch {
             try {
-                val draft = vm.composer.state.value.draft
-                val existing = draft.substring(max(0, placed.at - 400), placed.at.coerceAtMost(draft.length))
+                val draft = target?.read?.invoke() ?: vm.composer.state.value.draft
+                val existing = draft.take(placed.at).takeLast(400)
                 val j = vm.deviceCall("voice/tidy", body = JSONObject().put("text", placed.raw).put("app", s.app).put("title", s.title).put("folder", s.folder).put("existing", existing))
-                val text = j.string("text").trim()
-                if (active) return@launch  // a new recording is on screen; this text stays as it is
+                val text = VoiceTranscript.parse(j).text
+                if (active || session !== s) return@launch  // a new recording is on screen; this text stays as it is
                 if (text.isBlank() || text == placed.text) { pill = null; return@launch }
-                val swapped = vm.composer.swapVoice(s.chat, placed, text)
+                val swapped = replace(s.chat, placed, text)
                 if (swapped == null) { pill = null; return@launch }  // already being edited
                 tidiedPill(s.chat, swapped.copy(raw = placed.raw))
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (!active) pill = VoicePill("整理没成功，保留原话", error = true, hideAfter = 3500) }
         }
     }
+    private fun replace(key: ChatKey, placed: VoicePlacement, text: String): VoicePlacement? =
+        if (target != null) target.replace(placed, text) else vm.composer.swapVoice(key, placed, text)
+
     private fun tidiedPill(chat: ChatKey, placed: VoicePlacement) {
-        pill = VoicePill("已整理", "撤销", { vm.composer.swapVoice(chat, placed, placed.raw); pill = null }, hideAfter = 5000)
+        pill = VoicePill("已整理", "撤销", { replace(chat, placed, placed.raw); pill = null }, hideAfter = 5000)
     }
     /** The phone still has the recording: the computer's cloud recogniser tries it. */
     private fun cloudAgain(s: Session) {
@@ -323,12 +347,12 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
         scope.launch {
             try {
                 val j = vm.voiceCall("voice", query(s), wavBytes(s.recording()), "audio/wav")
-                val text = j.string("text").trim()
+                val text = VoiceTranscript.parse(j).text
                 if (text.isBlank()) { pill = VoicePill("云端也没听清", hideAfter = 4000); return@launch }
                 val composer = vm.composer
                 val now = composer.state.value
                 val key = now.key
-                val placed = if (key == s.chat) composer.insertVoice(key, text, now.draft.length, now.draft.length) else null
+                val placed = if (target != null) target.read().length.let { target.insert(text, it, it) } else if (key == s.chat) composer.insertVoice(key, text, now.draft.length, now.draft.length) else null
                 if (placed == null) { pill = VoicePill("对话已经换了", hideAfter = 4000); return@launch }
                 val raw = j.string("raw").trim()
                 if (j.optBoolean("tidied") && raw.isNotBlank() && raw != text) tidiedPill(s.chat, placed.copy(raw = raw)) else pill = null
@@ -358,10 +382,50 @@ class PcVoice internal constructor(private val vm: ReaderViewModel, private val 
 }
 
 @Composable
-fun rememberPcVoice(vm: ReaderViewModel): PcVoice {
+fun rememberPcVoice(vm: ReaderViewModel, target: VoiceDraftTarget? = null): PcVoice {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    return remember(vm) { PcVoice(vm, context, scope) }
+    val voice = remember(vm, target) { PcVoice(vm, context, scope, target) }
+    voice.pill?.let { pill ->
+        LaunchedEffect(pill.serial) {
+            if (pill.hideAfter > 0) { delay(pill.hideAfter); if (voice.pill == pill) voice.pill = null }
+        }
+    }
+    return voice
+}
+
+@Composable
+internal fun VoicePillRow(pill: VoicePill) {
+    val p = LocalTeleply.current
+    // Voice says what it is doing, with the one thing that can be done about it (web .voice-pill).
+    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(pill.text, style = MaterialTheme.typography.note, color = if (pill.error) p.error else p.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        if (pill.action != null && pill.run != null) PillButton(pill.action, pill.run, style = PillStyle.Text, minHeight = 32.dp)
+    }
+}
+
+/** Both sheets use the same recording controls; their existing buttons stay in the same row. */
+@Composable
+internal fun DraftVoiceField(
+    vm: ReaderViewModel, destination: VoiceDestination, enabled: Boolean,
+    read: () -> String, write: (String) -> Unit,
+    field: @Composable () -> Unit,
+    actions: @Composable androidx.compose.foundation.layout.RowScope.(Boolean) -> Unit,
+) = androidx.compose.runtime.key(destination.key) {
+    val reader by vm.state.collectAsStateWithLifecycle()
+    val currentRead by rememberUpdatedState(read)
+    val currentWrite by rememberUpdatedState(write)
+    val target = remember { VoiceDraftTarget({ currentRead() }, { currentWrite(it) }) }
+    val voice = rememberPcVoice(vm, target)
+    voice.pill?.let { VoicePillRow(it) }
+    if (voice.active) VoiceLive(voice) else field()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (voice.active) VoiceBar(voice, Modifier.weight(1f))
+        MicButton(vm, voice, reader, { currentRead().length.let { it to it } }, destination, enabled) {
+            voice.pill = VoicePill(it, error = true, hideAfter = 6000)
+        }
+        actions(voice.active)
+    }
 }
 
 /** What has been heard so far, in the card in place of the text box (web .rec-text): settled words, then the guess. */
@@ -411,24 +475,25 @@ fun VoiceBar(voice: PcVoice, modifier: Modifier = Modifier) {
  * phone's own recogniser ([SystemMicButton]).
  */
 @Composable
-fun MicButton(vm: ReaderViewModel, voice: PcVoice, s: ReaderState, selection: () -> Pair<Int, Int>, onNote: (String) -> Unit) {
+fun MicButton(vm: ReaderViewModel, voice: PcVoice, s: ReaderState, selection: () -> Pair<Int, Int>, destination: VoiceDestination? = null, ready: Boolean = true, onNote: (String) -> Unit) {
     val p = LocalTeleply.current
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
     val chat by vm.composer.state.collectAsStateWithLifecycle()
-    val key = chat.key ?: return
+    val key = destination?.key ?: chat.key ?: return
     var computer by remember(s.device?.id) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(s.device?.id) { computer = runCatching { vm.voiceAvailable() }.getOrDefault(true) }
+    if (destination != null && computer != true) return
     if (computer == false) { SystemMicButton(vm.composer, onNote); return }
     val where by rememberUpdatedState(selection)
-    val start: () -> Unit = {
+    val start by rememberUpdatedState<() -> Unit> {
         val (a, b) = where()
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        voice.begin(key, s.app, s.chat?.title.orEmpty(), s.chat?.folder.orEmpty(), a, b)
+        voice.begin(key, key.app, destination?.title ?: s.chat?.title.orEmpty(), destination?.folder ?: s.chat?.folder.orEmpty(), a, b)
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && vm.composer.state.value.key == key) { start(); voice.toTap() }
+        if (granted && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && ready && (destination != null || vm.composer.state.value.key == key)) { start(); voice.toTap() }
         else if (!granted) onNote("没有麦克风权限：到系统设置 → 应用 → 遥应 → 权限里打开麦克风；可以继续打字。")
     }
     fun permitted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -438,7 +503,7 @@ fun MicButton(vm: ReaderViewModel, voice: PcVoice, s: ReaderState, selection: ()
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer); if (voice.active) voice.cancel() }
     }
-    val enabled = chat.ready && computer != null
+    val enabled = (if (destination != null) ready else chat.ready) && computer != null
     val mode = voice.mode
     val label = when (mode) { VoiceMode.Idle -> "语音输入"; VoiceMode.Recording -> "完成，把文字放进输入框"; VoiceMode.Finishing -> "正在出字"; else -> "松开放进输入框" }
     val (fill, ink) = when (mode) {

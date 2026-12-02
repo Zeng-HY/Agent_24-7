@@ -130,6 +130,7 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
     @Test fun privacyPolicyOpensInTheBrowser() {
         launch();compose.waitUntil(10000) { vm.state.value.screen==Screen.Login && !vm.state.value.busy }
         compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("关于遥应").performScrollTo().performClick()
         compose.onNodeWithText("隐私政策").performScrollTo().performClick()
         val opened=org.robolectric.Shadows.shadowOf(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
         org.junit.Assert.assertEquals(android.content.Intent.ACTION_VIEW,opened.action)
@@ -145,6 +146,121 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
         compose.onNode(hasText("登录") and hasClickAction()).assertIsNotEnabled()
         compose.onNodeWithText("服务地址").assertDoesNotExist()
         capture("08-native-login-jvm")
+    }
+    /** 第二批 A3：通用布局的助手在时间线里画批准卡和提问卡，点按钮后按统一地址答复，请求体正确。 */
+    @Test fun genericCardsAnswerThroughTheUnifiedRoute() {
+        launch();fixtureList();openChat("测试对话 B","test-waiting")
+        compose.waitUntil(10000) { vm.composer.state.value.control.raw.contains("approval-7") }
+        compose.onNodeWithTag("messages").performScrollToKey("interactions")
+        // 横条用卡片的 title（A3），卡片里也有同一句。
+        compose.onNodeWithContentDescription("测试助手想运行命令，去处理").assertExists()
+        compose.onAllNodesWithText("测试助手想运行命令").onFirst().assertExists()
+        compose.onNodeWithText("npm test",substring=true).assertExists()
+        compose.onNodeWithText("允许一次").performScrollTo().performClick()
+        compose.waitUntil(10000) { vm.fixtureWorld!!.testingAnswers.size==1 }
+        val approval=vm.fixtureWorld!!.testingAnswers.first()
+        org.junit.Assert.assertEquals("approval-7",approval.string("question_id"))
+        org.junit.Assert.assertEquals("[\"允许一次\"]",approval.getJSONObject("answers").getJSONArray("decision").toString())
+        org.junit.Assert.assertFalse(approval.has("answer_revision"))   // 空的原样不带
+        compose.waitUntil(10000) { !vm.composer.state.value.control.raw.contains("approval-7") }
+        // 提问卡：两题，第一题单选带手写、第二题多选；选完点「提交」。
+        compose.onNodeWithTag("messages").performScrollToKey("interactions")
+        compose.onNodeWithText("选方案").assertExists()
+        compose.onNodeWithContentDescription("选择方案 A").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("选择a.py").performScrollTo().performClick()
+        compose.onNodeWithText("提交").performScrollTo().performClick()
+        compose.waitUntil(10000) { vm.fixtureWorld!!.testingAnswers.size==2 }
+        val question=vm.fixtureWorld!!.testingAnswers[1]
+        org.junit.Assert.assertEquals("question-8",question.string("question_id"))
+        org.junit.Assert.assertEquals("rev-1",question.string("answer_revision"))
+        org.junit.Assert.assertEquals("[\"方案 A\"]",question.getJSONObject("answers").getJSONArray("plan").toString())
+        org.junit.Assert.assertEquals("[\"a.py\"]",question.getJSONObject("answers").getJSONArray("files").toString())
+    }
+    /** 第二批 A3：此刻不能批准时按钮灰掉，原因写在卡片里。 */
+    @Test fun aGenericApprovalThatCannotHappenNowIsGreyedWithTheReason() {
+        launch();fixtureList()
+        vm.fixtureWorld!!.testingApproveBlocked="这台电脑的测试助手暂时不能批准"
+        openChat("测试对话 B","test-waiting")
+        compose.waitUntil(10000) { vm.composer.state.value.control.raw.contains("approval-7") }
+        compose.onNodeWithTag("messages").performScrollToKey("interactions")
+        compose.onNodeWithText("允许一次").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("这台电脑的测试助手暂时不能批准").assertExists()
+    }
+    /** 第二批 A2：控制态里有 capabilities_now 时，Codex 输入区的模式按钮只看此刻 settings。 */
+    @Test fun codexModeChipFollowsCapabilitiesNow() {
+        launch();fixtureList()
+        vm.fixtureWorld!!.codexCapsNow=org.json.JSONObject("""{"settings":["model","effort"],"send_modes":["send","steer","queue"]}""")
+        openChat("原生阅读示例","demo")
+        compose.waitUntil(10000) { vm.composer.state.value.control.available }
+        compose.onNodeWithContentDescription("模式：普通执行").assertDoesNotExist()
+        compose.onNodeWithContentDescription("模型：测试模型 · 中").assertExists()
+        // 没有 capabilities_now 的老电脑：模式按钮照旧（Codex 布局）。
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.waitUntil(10000) { vm.state.value.screen==Screen.Chats && !vm.state.value.busy }
+        vm.fixtureWorld!!.codexCapsNow=null
+        openChat("原生阅读示例","demo")
+        compose.waitUntil(10000) { vm.composer.state.value.control.available }
+        compose.onNodeWithContentDescription("模式：普通执行").assertExists()
+    }
+
+    /**
+     * 11-29 注册开关：登录下面那一行分开三种状态。读不到时是「重新检查是否开放注册」，不是「暂未开放注册」；点了再读，
+     * 服务器说开着就出现「创建账号」「忘记密码？」；服务器明确说 false 才是「暂未开放注册」。
+     */
+    @Test fun emptyComputerListShowsBindingStepsAndRefresh() {
+        var reads = 0
+        val relay = object : ReadApi by FixtureApi() {
+            override fun forSource(app: String): ReadApi = this
+            override suspend fun account(): Account {
+                reads++
+                return Account(emptyList(), "test@example.invalid")
+            }
+        }
+        launch(api = { relay })
+        compose.waitUntil(10000) { vm.state.value.screen == Screen.Devices && !vm.state.value.busy }
+        compose.onNodeWithText("1. 在电脑上安装并打开遥应").assertExists()
+        compose.onNodeWithText("2. 用同一个账号登录").assertExists()
+        compose.onNodeWithText("3. 点「绑定这台电脑」").assertExists()
+        val before = reads
+        compose.onNodeWithText("刷新").performClick()
+        compose.waitUntil(10000) { reads > before }
+    }
+
+    @Test fun signupLineTellsUnknownApartFromNotOpen() {
+        val relay = object : ReadApi by FixtureApi() {
+            /** What /account/config says about sign-ups; null is an address that does not answer. */
+            var email: Boolean? = null
+            override fun forSource(app: String): ReadApi = this
+            override suspend fun accountConfig(): org.json.JSONObject {
+                val said = email ?: throw java.io.IOException("network unreachable")
+                return org.json.JSONObject().put("version", "test").put("email_enabled", said)
+            }
+            // Not signed in: the app stops on 登录.
+            override suspend fun account(): Account = throw ServiceFailure(401)
+        }
+        launch(api = { relay })
+        compose.waitUntil(10000) { vm.state.value.screen == Screen.Login && !vm.state.value.busy }
+        // 读不成：还不知道，给一个可以再查一次的按钮，不说「暂未开放注册」；启动那句「连不上服务器」还挂着。
+        compose.waitUntil(10000) { vm.state.value.emailSignup == EmailSignup.Unknown && !vm.state.value.emailSignupReading }
+        compose.onNodeWithText("暂未开放注册").assertDoesNotExist()
+        compose.onNodeWithText("重新检查是否开放注册").assertExists()
+        compose.onNodeWithText("连不上服务器，请检查网络后重试。").assertExists()
+        compose.onNodeWithText("network unreachable").assertDoesNotExist()
+        compose.onNodeWithText("详细信息").performClick()
+        compose.onNodeWithText("network unreachable").assertExists()
+        // 点一下，这次读通了：服务器说开着，「创建账号」出来，那句自相矛盾的「连不上服务器」跟着走（11-29 复审）。
+        relay.email = true
+        compose.onNodeWithText("重新检查是否开放注册").performClick()
+        compose.waitUntil(10000) { vm.state.value.emailSignup == EmailSignup.Open }
+        compose.onNodeWithText("创建账号").assertExists()
+        compose.onNodeWithText("忘记密码？").assertExists()
+        compose.onNodeWithText("连不上服务器，请检查网络后重试。").assertDoesNotExist()
+        // 服务器明确说 false：才写「暂未开放注册」。
+        relay.email = false
+        compose.runOnIdle { vm.checkSignup() }
+        compose.waitUntil(10000) { vm.state.value.emailSignup == EmailSignup.Closed }
+        compose.onNodeWithText("暂未开放注册").assertExists()
+        compose.onNodeWithText("重新检查是否开放注册").assertDoesNotExist()
     }
 
 }
