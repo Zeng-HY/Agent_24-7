@@ -69,10 +69,11 @@ extension AppModel {
     func mergeFirstPage(_ g: Int? = nil) async throws {
         guard let device else { return }
         let revision = groupingRevision
+        let grouped = groupDelegated
         let asked = (listSource, query, listSort, listStatus)
-        let page = try await client.chatList(device: device.id, app: asked.0, query: asked.1, sort: asked.2, status: asked.3, groupDelegated: groupDelegated)
+        let page = try await client.chatList(device: device.id, app: asked.0, query: asked.1, sort: asked.2, status: asked.3, groupDelegated: grouped)
         if let g, !current(g) { return }
-        guard revision == groupingRevision, self.device?.id == device.id, (listSource, query, listSort, listStatus) == asked else { return }
+        guard revision == groupingRevision, grouped == groupDelegated, self.device?.id == device.id, (listSource, query, listSort, listStatus) == asked else { return }
         let fresh = Set(page.items.map(rowKey))
         // 11-02: in a list of one state the first page speaks for every row up to its last. One of those it leaves out has
         // left that state (运行中: it ended). Kept, nothing would read it again: it said 运行中, its timer ticking, hours
@@ -80,7 +81,7 @@ extension AppModel {
         let end = page.hasMore ? page.items.last : nil
         let kept = chats.filter { row in
             guard !fresh.contains(rowKey(row)) else { return false }
-            if asked.3 == "all" { return true }
+            if asked.3 == "all" && !grouped { return true }
             return end.map { sortsAfter(row, $0, sort: asked.2) } ?? false
         }
         let beyond = !kept.isEmpty

@@ -148,13 +148,13 @@ public final class AppModel {
     public internal(set) var drafts: [String: String] = [:]
     /// The bar under the list after a swipe: 对话已归档 with 撤销 (AppModel+Archive).
     public internal(set) var undo: ArchiveUndo?
-    let groupingDefaults: UserDefaults
+    @ObservationIgnored let groupingDefaults: UserDefaults
     public internal(set) var groupDelegated: Bool
     public internal(set) var delegationInfer: Bool?
     public internal(set) var delegationInferBusy = false
     public internal(set) var delegationError: String?
-    var groupingRevision = 0
-    var delegationRevision = 0
+    @ObservationIgnored var groupingRevision = 0
+    @ObservationIgnored var delegationRevision = 0
     public internal(set) var moreKids: [String: [Chat]] = [:]
     public internal(set) var sources = SourceInfo()
     public internal(set) var tree: JSONValue = [:]

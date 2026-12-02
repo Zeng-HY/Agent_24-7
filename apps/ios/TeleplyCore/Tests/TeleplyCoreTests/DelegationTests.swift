@@ -60,6 +60,31 @@ struct DelegationTests {
         #expect(moreDepths == [3])
     }
 
+    @MainActor @Test func groupedPollRemovesFormerTopLevelChildAndKeepsLaterPage() async throws {
+        let suite = "delegation-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "teleply.groupDelegated")
+
+        let world = DemoWorld()
+        let device = DemoData.computerA
+        world.state.withLock { _ = $0.unlinkedDevices.insert(device) }
+        let model = makeApp(world: world, groupingDefaults: defaults)
+        await AppModelTests().signedInOnA(model)
+        model.moreChats()
+        await model.settle()
+        let child = try #require(model.chats.first { $0.id == "deepseek-demo" })
+        let older = try #require(model.chats.first { $0.id == "older" })
+
+        world.state.withLock { _ = $0.unlinkedDevices.remove(device) }
+        try await model.mergeFirstPage()
+
+        let parent = try #require(model.chats.first { $0.id == "demo" })
+        #expect(parent.children.contains { rowKey($0) == rowKey(child) })
+        #expect(!model.chats.contains { rowKey($0) == rowKey(child) })
+        #expect(model.chats.contains(older))
+    }
+
     @MainActor @Test func preferenceSettingsAndUnlinkRoundTrip() async throws {
         let suite = "delegation-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
