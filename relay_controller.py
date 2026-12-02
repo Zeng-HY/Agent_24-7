@@ -584,9 +584,20 @@ def smoke():
             for page,step,selector in [('settings',0,'#settingsView'), *[('status',n,f'[data-step="{n}"]') for n in range(1,6)], ('update',0,'#updateView')]:
                 c.page,c.step=page,step
                 shell.sync()
-                state=dict(page=page,step=step,name='Fixture',agents=[],updateTitle='更新',updateSummary='亮点',updateDetails='完整说明')
+                agents=[dict(id='codex',found=True,pending=True,ready=False)] if step==3 else []
+                state=dict(page=page,step=step,name='Fixture',agents=agents,updateTitle='更新',updateSummary='亮点',updateDetails='完整说明')
                 evaluate(shell.local,'window.render('+json.dumps(state)+')')
                 assert evaluate(shell.local,'!document.querySelector('+json.dumps(selector)+').hidden')
+                if step in (1,3):
+                    vdead = time.monotonic() + 5
+                    while time.monotonic() < vdead:
+                        loaded_clip = evaluate(shell.local, f'document.querySelector(\'[data-step="{step}"] video\').dataset.loaded')
+                        if loaded_clip == '1':
+                            break
+                        time.sleep(.05)
+                    assert evaluate(shell.local, f'document.querySelector(\'[data-step="{step}"] video\').dataset.loaded') == '1'
+                    assert evaluate(shell.local, f'document.querySelector(\'[data-step="{step}"] video\').currentSrc.startsWith("blob:")')
+                    assert evaluate(shell.local, f'document.querySelector(\'[data-step="{step}"] video\').error === null')
             assert evaluate(shell.local,"document.getElementById('highlightList').textContent")=='亮点'
             assert evaluate(shell.local,"document.getElementById('updateFullNotes').textContent")=='完整说明'
             assert evaluate(shell.local,"document.getElementById('updateDetails').open") is False

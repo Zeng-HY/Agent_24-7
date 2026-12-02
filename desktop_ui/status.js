@@ -6,9 +6,37 @@ document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (button) location.href = 'agentremote-action://' + button.dataset.action;
 });
+const clipUrls = new Map();
+function loadClip(video) {
+  const name = video.dataset.clip;
+  if (!name || video.dataset.loading === '1' || video.dataset.loaded === '1') return;
+  if (clipUrls.has(name)) {
+    video.src = clipUrls.get(name);
+    video.dataset.loaded = '1';
+    video.play().catch(() => {});
+    return;
+  }
+  video.dataset.loading = '1';
+  fetch('clips/' + name + '.webm')
+    .then(res => {
+      if (!res.ok) throw new Error(String(res.status));
+      return res.arrayBuffer();
+    })
+    .then(buf => {
+      const url = URL.createObjectURL(new Blob([buf], { type: 'video/webm' }));
+      clipUrls.set(name, url);
+      video.src = url;
+      video.dataset.loaded = '1';
+      video.play().catch(() => {});
+    })
+    .catch(() => { video.classList.remove('ready'); })
+    .finally(() => { video.dataset.loading = '0'; });
+}
 for (const video of document.querySelectorAll('video')) {
-  video.onplaying = () => { video.hidden = false; };
-  video.onerror = () => { video.hidden = true; };
+  const show = () => { if (video.videoWidth > 0) video.classList.add('ready'); };
+  video.onloadeddata = show;
+  video.onplaying = show;
+  video.onerror = () => { video.classList.remove('ready'); };
 }
 function renderAgents(rows, step) {
   agentCard.replaceChildren();
@@ -36,7 +64,10 @@ window.render = s => {
   for (const panel of document.querySelectorAll('[data-step]')) {
     panel.hidden = Number(panel.dataset.step) !== step;
     const video = panel.querySelector('video');
-    if (!panel.hidden && video && !video.hasAttribute('src')) video.src = 'clips/' + video.dataset.clip + '.webm';
+    if (!panel.hidden && video) {
+      loadClip(video);
+      if (video.dataset.loaded === '1') video.play().catch(() => {});
+    }
   }
   byId('name').textContent = s.name;
   const hero = document.querySelector('.hero-card');

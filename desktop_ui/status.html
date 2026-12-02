@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>遥应</title>
 <link rel="stylesheet" href="tokens.css">
 <style>
@@ -582,6 +582,15 @@ body {
   object-fit: cover;
 }
 
+.preview video {
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.preview video.ready {
+  opacity: 1;
+}
+
 .steps-list {
   margin: 14px 0 0;
   padding: 0;
@@ -929,7 +938,7 @@ progress {
           <path d="m160 68 7 7 13-16"/>
         </g>
       </svg>
-      <video data-clip="approve-demo" autoplay loop muted playsinline hidden></video>
+      <video data-clip="approve-demo" autoplay loop muted playsinline></video>
     </div>
     <h2 class="guide-title">电脑上的 AI 助手，手机接着用</h2>
     <div class="actions">
@@ -961,7 +970,7 @@ progress {
             <circle cx="141" cy="96" r="6.5"/>
           </g>
         </svg>
-        <video data-clip="codex-hooks" autoplay loop muted playsinline hidden></video>
+        <video data-clip="codex-hooks" autoplay loop muted playsinline></video>
       </div>
       <ol class="steps-list">
         <li><span class="step-num">1</span><span>打开 Codex → 设置 → Hooks</span></li>

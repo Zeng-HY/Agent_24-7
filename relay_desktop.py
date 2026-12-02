@@ -377,7 +377,7 @@ def main():
             clr.AddReference(str(dll))
             from AgentRemoteChrome import FramelessHost
             assert FramelessHost and relay_shell.TOPBAR_WIN_ACTIONS.isdisjoint(relay_controller.ACTIONS)
-            for asset in ('status.html','tokens.css','topbar.html','qr-download.svg','status.js'):
+            for asset in ('status.html','tokens.css','topbar.html','qr-download.svg','status.js','clips/approve-demo.webm','clips/codex-hooks.webm'):
                 assert (ASSETS/'desktop_ui'/asset).is_file()
             assert relay_updates.metadata()['build']>=1
             return 0
