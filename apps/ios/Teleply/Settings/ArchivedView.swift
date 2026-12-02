@@ -16,21 +16,10 @@ struct ArchivedView: View {
     var body: some View {
         let items = data?["items"].array ?? []
         let deletable = Set((data?["deletable"].array ?? []).map { $0.string() })
-        let apps = (data?["apps"].array ?? []).map { $0.string() }
         let canDelete = items.filter { $0["can_delete"].bool() && deletable.contains($0["app"].string()) }
         List {
             Section {
                 if busy { ProgressView().frame(maxWidth: .infinity) }
-                let explain = [
-                    apps.contains("codex") ? L("Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。") : "",
-                    apps.contains("deepseek") ? L("DeepSeek 没有删除对话的功能，只能恢复。") : "",
-                    apps.contains("claude") ? L("Claude 可以归档和恢复，需电脑解锁；有工作副本的会话请在电脑上归档。暂不支持删除。") : "",
-                ].filter { !$0.isEmpty }.joined(separator: " ")
-                if !explain.isEmpty {
-                    Text(explain)
-                        .captionFont()
-                        .foregroundStyle(Palette.muted)
-                }
                 if let note {
                     Text(L(note))
                         .noteFont()
@@ -201,6 +190,9 @@ private struct ArchivedRow: View {
                     .scaledFont(15, .medium, relativeTo: .callout)
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
+                if row["app"].string() == "claude" {
+                    Text("恢复前请解锁电脑").captionFont().foregroundStyle(Palette.muted)
+                }
                 let archived = row["archived_at"].int64()
                 let updated = row["updated"].int64()
                 let when = archived > 0 ? LF("归档于 %@", Labels.ago(stamp(archived))) : updated > 0 ? LF("最后活动 %@", Labels.ago(stamp(updated))) : ""

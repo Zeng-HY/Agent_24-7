@@ -160,3 +160,18 @@ struct NoticeToast: View {
         .animation(.easeOut(duration: 0.2), value: text)
     }
 }
+
+struct FailureDetails: View {
+    let error: String
+
+    var body: some View {
+        DisclosureGroup("详细信息") {
+            Text(L(error))
+                .noteFont()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.footnote)
+        .padding(.horizontal)
+        .id(error)
+    }
+}

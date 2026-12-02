@@ -98,7 +98,9 @@ struct ChatListView: View {
                 NoteBar(text: note, tone: .info, action: "显示全部", actionEnabled: !model.listPageBusy) { model.listDisplay(status: "all") }
             }
             if let error = failure {
-                NoteBar(text: error, tone: .error, action: "重试", actionEnabled: !model.listPageBusy, onAction: model.retryList)
+                let offline = model.device?.connectable == false || error.contains("离线") || error.localizedCaseInsensitiveContains("offline")
+                NoteBar(text: offline ? "电脑离线，请在电脑上打开遥应。" : "暂时无法读取对话，请检查网络后重试。", tone: .error, action: "重试", actionEnabled: !model.listPageBusy, onAction: model.retryList)
+                FailureDetails(error: error)
             }
         }
     }
@@ -108,8 +110,8 @@ struct ChatListView: View {
     @ViewBuilder
     private var rows: some View {
         if model.chats.isEmpty {
-            if !model.listPageBusy {
-                EmptyList(model: model, failure: failure, searching: !query.trimmingCharacters(in: .whitespaces).isEmpty) {
+            if !model.listPageBusy && failure == nil {
+                EmptyList(model: model, searching: !query.trimmingCharacters(in: .whitespaces).isEmpty) {
                     query = ""
                     model.clearListFilters()
                 }
@@ -305,7 +307,7 @@ private struct ListTitle: View {
     private var selection: Binding<String> {
         Binding(get: { model.device?.id ?? "" }, set: { id in
             guard id != model.device?.id, let device = model.account?.devices.first(where: { $0.id == id }) else { return }
-            if device.connectable { model.select(device) } else { model.notice = "电脑已离线，请稍后刷新。" }
+            if device.connectable { model.select(device) } else { model.notice = "电脑离线，请在电脑上打开遥应。" }
         })
     }
 }
@@ -562,8 +564,6 @@ private struct UndoBar: View {
 /// says so with 重试 instead.
 private struct EmptyList: View {
     let model: AppModel
-    /// The list's failure, if any (beside a conversation it is the list's own).
-    let failure: String?
     let searching: Bool
     let clear: () -> Void
 
@@ -580,7 +580,7 @@ private struct EmptyList: View {
                 Button("重试", action: model.retrySources)
                     .buttonStyle(PillStyle())
             } else {
-                Text(L(failure == nil ? "没有找到对话" : "暂时无法读取对话"))
+                Text("没有找到对话")
                     .headingFont()
                     .foregroundStyle(Palette.ink)
                 if !conditions.isEmpty {

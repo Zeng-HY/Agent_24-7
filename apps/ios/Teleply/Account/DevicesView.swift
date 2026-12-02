@@ -32,7 +32,6 @@ struct DevicesView: View {
     @State private var removing: Computer?
     @State private var connecting: String?
     @Environment(\.scenePhase) private var scenePhase
-    @State private var waiting = false
     @State private var attempted = false
 
     var body: some View {
@@ -86,8 +85,9 @@ struct DevicesView: View {
                     }
                 }
                 .padding(.top, 20)
-                if !model.fixture && (waiting || devices.isEmpty) && model.account != nil {
-                    BindingChecklist(complete: Onboarding.bound(devices))
+                if !model.fixture && devices.isEmpty && model.account != nil {
+                    BindingChecklist(refresh: model.showComputers)
+                        .disabled(model.busy)
                 }
                 AccountMessage(text: model.error ?? model.forms.said, error: model.error != nil)
             }
@@ -99,7 +99,6 @@ struct DevicesView: View {
         }
         .background(AccountPalette.page.ignoresSafeArea())
         .onChange(of: devices, initial: true) {
-            if devices.isEmpty && model.account != nil { waiting = true }
             // Once multiple computers have been listed, a remaining one cannot be a first binding.
             if devices.count > 1 { DeviceSelectionHistory.record(model) }
         }
@@ -153,18 +152,19 @@ private struct AutoEntry: Equatable {
 
 private struct BindingChecklist: View {
     static let website = URL(string: "https://pocketagentdesk.com")!
-    let complete: Bool
+    let refresh: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("在电脑上装遥应", systemImage: "1.circle")
+            Label("在电脑上安装并打开遥应", systemImage: "1.circle")
             Text(verbatim: Self.website.host() ?? "").font(.title2.bold())
             HStack(spacing: 24) {
                 Button("复制") { UIPasteboard.general.url = Self.website }
                 ShareLink(item: Self.website) { Label("分享", systemImage: "square.and.arrow.up") }
             }
-            Label("在电脑端用同一个账号登录，点「绑定这台电脑」", systemImage: "2.circle")
-            Label("等电脑出现", systemImage: complete ? "checkmark.circle.fill" : "3.circle")
+            Label("用同一个账号登录", systemImage: "2.circle")
+            Label("点「绑定这台电脑」", systemImage: "3.circle")
+            Button("刷新", action: refresh)
         }
         .padding().frame(maxWidth: .infinity, alignment: .leading)
         .background(AccountPalette.soft, in: RoundedRectangle(cornerRadius: 22))

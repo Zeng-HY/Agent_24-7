@@ -1243,6 +1243,16 @@
         }
       }
     },
+    "从这里另开对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start a new conversation from here"
+          }
+        }
+      }
+    },
     "代码": {
       "localizations": {
         "en": {
@@ -1925,6 +1935,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Create fork"
+          }
+        }
+      }
+    },
+    "创建对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create conversation"
           }
         }
       }
@@ -2755,6 +2775,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Install Codex, Claude, or DeepSeek on your computer, then tap Retry."
+          }
+        }
+      }
+    },
+    "在电脑上安装并打开遥应": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install and open Teleply on your computer"
           }
         }
       }
@@ -4653,6 +4683,16 @@
         }
       }
     },
+    "恢复前请解锁电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock your computer before restoring."
+          }
+        }
+      }
+    },
     "恢复提交快照": {
       "localizations": {
         "en": {
@@ -6039,6 +6079,16 @@
         }
       }
     },
+    "暂时无法读取对话，请检查网络后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load conversations. Check your network and try again."
+          }
+        }
+      }
+    },
     "暂时读不到电脑上的分组，可稍后再打开侧栏。": {
       "localizations": {
         "en": {
@@ -6745,6 +6795,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "View Source"
+          }
+        }
+      }
+    },
+    "查看相关对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View related conversations"
           }
         }
       }
@@ -7867,6 +7927,16 @@
         }
       }
     },
+    "点「绑定这台电脑」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click “Bind this computer”"
+          }
+        }
+      }
+    },
     "点加号就能加图片。": {
       "localizations": {
         "en": {
@@ -7993,6 +8063,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Send this message again with the same request id"
+          }
+        }
+      }
+    },
+    "用同一个账号登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with the same account"
           }
         }
       }
@@ -8327,6 +8407,16 @@
         }
       }
     },
+    "电脑离线，请在电脑上打开遥应。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your computer is offline. Open Teleply on your computer."
+          }
+        }
+      }
+    },
     "电脑端更新后可以用表单添加": {
       "localizations": {
         "en": {
@@ -8403,6 +8493,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign In"
+          }
+        }
+      }
+    },
+    "登录后，到「我的电脑」绑定电脑。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After signing in, go to My Computers to bind your computer."
           }
         }
       }
@@ -9603,6 +9703,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This turn has ended"
+          }
+        }
+      }
+    },
+    "详细信息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details"
           }
         }
       }
@@ -10845,6 +10955,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Connection lost. Reconnecting…"
+          }
+        }
+      }
+    },
+    "连接失败，请检查网络。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t connect. Check your network."
           }
         }
       }

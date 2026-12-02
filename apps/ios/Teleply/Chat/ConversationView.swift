@@ -515,10 +515,10 @@ private struct ConversationMenu: View {
             }
             Menu {
                 if model.canFork {
-                    Button(L("分叉提问")) { forkShown = true }
+                    Button(L("从这里另开对话")) { forkShown = true }
                 }
-                if model.chat?.branches.isEmpty == false {
-                    Button(L("侧边与分叉")) { branchesShown = true }
+                if model.chat?.branches.isEmpty == false || model.chat?.parent.isEmpty == false {
+                    Button(L("查看相关对话")) { branchesShown = true }
                 }
                 // The three keep their menu exactly; a new one usually opens no desktop window and has no 用量
                 // (handoff 3.4).
@@ -565,9 +565,10 @@ private struct ConversationMenu: View {
         .sheet(isPresented: $branchesShown) {
             NavigationStack {
                 List {
-                    if model.canFork {
-                        NavigationLink(L("分叉提问")) {
-                            ForkQuestionSheet(model: model, finished: { branchesShown = false })
+                    if model.chat?.parent.isEmpty == false {
+                        Button(L("返回主对话")) {
+                            branchesShown = false
+                            model.openParent()
                         }
                     }
                     ForEach(model.chat?.branches ?? []) { child in
@@ -582,7 +583,7 @@ private struct ConversationMenu: View {
                         }
                     }
                 }
-                .navigationTitle(L("侧边与分叉"))
+                .navigationTitle(L("查看相关对话"))
             }
         }
         .popover(isPresented: $runtimeShown) {

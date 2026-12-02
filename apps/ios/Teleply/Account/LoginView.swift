@@ -109,12 +109,16 @@ struct LoginView: View {
             links
                 .padding(.top, 16)
                 .rise(5, key: formKey)
-            AccountMessage(
-                text: model.error ?? model.forms.said ?? (model.expired && mode == .login ? "登录已失效，请重新登录；回到原来的位置。" : nil),
-                error: model.error != nil,
-                action: offline ? "重试" : nil,
-                onAction: model.retry
-            )
+            if let error = model.error, offline || error == Hints.text("连接失败，请检查网络和服务地址后重试。") {
+                AccountMessage(text: "连接失败，请检查网络。", error: true,
+                               action: offline ? "重试" : nil, onAction: model.retry)
+                FailureDetails(error: error)
+            } else {
+                AccountMessage(
+                    text: model.error ?? model.forms.said ?? (model.expired && mode == .login ? "登录已失效，请重新登录；回到原来的位置。" : nil),
+                    error: model.error != nil
+                )
+            }
         }
     }
 
