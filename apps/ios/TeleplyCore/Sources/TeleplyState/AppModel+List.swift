@@ -334,7 +334,7 @@ extension AppModel {
     /// What the composer says while a new assistant cannot take a message now (its app closed, say); nil when it can.
     public func sendBlockedNote(_ app: String? = nil) -> String? {
         let id = app ?? self.app
-        guard isGeneric(id), capabilities(id).sendModes.isEmpty else { return nil }
+        guard !offersSend(id) else { return nil }
         let note = capabilityNote("send", app: id)
         return note.isEmpty ? "这个对话现在不能从手机发消息，请在电脑上处理" : note
     }
@@ -359,7 +359,10 @@ extension AppModel {
     /// Whether the composer may send at all: a new assistant needs a send mode now; the three never asked.
     public func offersSend(_ app: String? = nil) -> Bool {
         let id = app ?? self.app
-        return isGeneric(id) ? !capabilities(id).sendModes.isEmpty : true
+        if id == "claude", chat?.kind == "side_chat",
+           conversation.key?.chat != chat?.id || !conversation.control.capabilitiesNow.has("send_modes") { return false }
+        if conversation.key?.app == id, conversation.control.sendDisabled { return false }
+        return !isGeneric(id) || !capabilities(id).sendModes.isEmpty
     }
 
     /// ＋ and its menu: the three always had it; a new one needs `attachments`.

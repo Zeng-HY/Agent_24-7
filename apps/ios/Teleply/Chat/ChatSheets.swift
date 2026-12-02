@@ -431,3 +431,37 @@ private struct SelectableText: UIViewRepresentable {
         ])
     }
 }
+
+struct ForkQuestionSheet: View {
+    let model: AppModel
+    var finished: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @State private var requestID = UUID()
+    @State private var prompt = ""
+    @State private var submitting = false
+    @State private var failure = ""
+
+    var body: some View {
+        Form {
+            Section(L("分叉提问")) {
+                TextField(L("首条消息（可选）"), text: $prompt, axis: .vertical)
+                if !failure.isEmpty { Text(L(failure)).foregroundStyle(Palette.danger) }
+                Button(L("创建分叉")) {
+                    guard !submitting else { return }
+                    submitting = true
+                    Task {
+                        do {
+                            try await model.forkChat(prompt: prompt, requestID: requestID)
+                            if let finished { finished() } else { dismiss() }
+                        } catch {
+                            failure = describe(error)
+                            submitting = false
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(submitting)
+        .interactiveDismissDisabled(submitting)
+    }
+}

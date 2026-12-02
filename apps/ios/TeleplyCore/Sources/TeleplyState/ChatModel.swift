@@ -315,7 +315,14 @@ public final class ChatModel {
             guard t == token else { return }
             onFrame(frame, key)
             if connection != "实时连接正常" { connection = "实时连接正常" }
-            if let incoming = frame.control {
+            if var incoming = frame.control {
+                // Stream frames can omit the capability table supplied by the last state read.
+                if !incoming.raw.has("capabilities_now"), control.raw.has("capabilities_now") {
+                    var fields = incoming.raw.object
+                    fields["capabilities_now"] = control.capabilitiesNow
+                    if !incoming.raw.has("capability_notes") { fields["capability_notes"] = control.capabilityNotes }
+                    incoming.raw = .object(fields)
+                }
                 take(incoming, key)
                 // A stop waiting on its turn, or a queued send that left the queue: its receipt says what happened.
                 for record in submissions where record.action == "stop" && record.label.contains("等待")
@@ -432,6 +439,11 @@ public final class ChatModel {
             await previous?.value
             await store?.setDraft(pending.key, pending.text)
         }
+    }
+
+    func keepForkDraft(_ text: String, for target: ChatKey) async {
+        memory[target] = text
+        if !synthetic { await store?.setDraft(target, text) }
     }
 
     /// Replaces the draft and pushes it into the text field (常用提示语).
@@ -643,6 +655,11 @@ public final class ChatModel {
 
     func submit(_ action: String, queue: Bool = false, message: String = "", promote: Bool = false, plan: String? = nil) {
         guard let key, let client else { return }
+        if action == "send", control.sendDisabled {
+            let note = control.note("send")
+            error = note.isEmpty ? "这个对话现在不能从手机发消息，请在电脑上处理" : note
+            return
+        }
         let planned = plan != nil
         // A new assistant's send modes come from this conversation's own state (`capabilities_now` is the whole set,
         // docs §八); only a computer that does not send it falls back to the manifest. Reading the process-wide
@@ -1101,7 +1118,7 @@ public final class ChatModel {
     public func resend(_ record: Submission) {
         guard let key, let client, key == record.key, record.action == "send",
               record.label == missingLabel else { return }
-        guard foreground, ready, !inFlight.contains(key), control.available || sendsWhileAway(key.app) else { return }
+        guard !control.sendDisabled, foreground, ready, !inFlight.contains(key), control.available || sendsWhileAway(key.app) else { return }
         let stored = jsonValue(record.body)
         // The copy's own request id must be the body's: that id is what the computer de-duplicates by.
         guard stored["request_id"].string() == record.request else { return }
@@ -1167,7 +1184,7 @@ public final class ChatModel {
         let old = jsonValue(record.body)
         let box = old[SendNote.desktopDraft].string()
         guard key.app == "claude", key == record.key, !box.isEmpty, record.label == "未接收" else { return }
-        guard foreground, ready, control.available, !inFlight.contains(key) else { return }
+        guard !control.sendDisabled, foreground, ready, control.available, !inFlight.contains(key) else { return }
         inFlight.insert(key)
         let rid = newID()
         var body = old.object

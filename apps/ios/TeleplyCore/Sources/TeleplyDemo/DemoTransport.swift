@@ -108,6 +108,7 @@ public struct DemoTransport: RelayFileTransport {
         case "send": reply = world.testingSend(body)
         case "stop": reply = world.testingStop(body)
         case "answer": reply = world.testingAnswer(body)
+        case "fork": reply = world.testingFork(body)
         case "create": reply = world.testingCreate(body)
         default: return Self.notFound
         }
@@ -261,7 +262,8 @@ public struct DemoTransport: RelayFileTransport {
                 let embedded = root?["children"].array ?? []
                 kids = embedded + ((root?["child_count"].int() ?? 0) > embedded.count ? [readableDemoChild] : [])
             } else {
-                kids = chat == "deepseek-demo" ? DemoData.deepseekChildren : []
+                let branches = world.firstPage().first { $0["app"].string() == app && $0["id"].string() == chat }?["branches"].array ?? []
+                kids = (chat == "deepseek-demo" ? DemoData.deepseekChildren : []) + branches
             }
             return Self.json(["items": .array(Array(kids.dropFirst(offset).prefix(50))), "total": .number(Double(kids.count)), "offset": .number(Double(offset))])
         case "/api/status":
@@ -513,13 +515,23 @@ public struct DemoTransport: RelayFileTransport {
     }
 
     func history(app: String, chat: String, before: String?) -> RelayResponse {
-        let title = world.firstPage().first { $0["id"].string() == chat }?["title"].string() ?? "固定对话"
+        let rows = world.firstPage()
+        let row = rows.first { $0["id"].string() == chat && $0["app"].string() == app }
+        let title = row?["title"].string() ?? "固定对话"
         var page: [String: JSONValue] = ["app": .string(app), "id": .string(chat), "title": .string(title),
                                          "folder": .string(world.site?.project ?? (app == "deepseek" ? "固定测试项目" : "测试项目")), "runtime": DemoData.runtime(app)]
+        if let row {
+            for key in ["parent", "kind", "branches", "branch_count"] where row.has(key) { page[key] = row[key] }
+            if row.has("parent") {
+                page["parent_title"] = rows.first { $0["id"] == row["parent"] && $0["app"] == row["app"] }?["title"]
+            }
+        }
         if let site = world.site, world.createdText(chat) == nil {
             page["messages"] = .array(site.messages(chat: chat))
         } else if chat == "performance" {
             page["messages"] = .array(DemoData.performance)
+        } else if page["kind"] == "fork", world.createdText(chat)?.isEmpty == true {
+            page["messages"] = []
         } else if let text = world.createdText(chat) {
             page["messages"] = [DemoData.message(chat + "-1", "user", text.isEmpty ? "请查看这些图片或引用。" : text),
                                 DemoData.message(chat + "-2", "assistant", "本地示例：收到，这是固定的回复。")]

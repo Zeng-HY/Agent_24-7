@@ -165,7 +165,16 @@ struct ConversationView: View {
         .overlay(alignment: .top) { if probing { probeLine } }
         .onAppear { probe("appear") }
         .onDisappear { probe("gone") }
-        .safeAreaBar(edge: .top) { notes(control: control) }
+        .safeAreaBar(edge: .top) {
+            VStack(alignment: .leading) {
+                if let chat = model.chat, chat.branchLabel != nil, !chat.parent.isEmpty {
+                    Button(chat.parentTitle.isEmpty ? L("返回主对话") : LF("返回主对话 · %@", chat.parentTitle)) {
+                        model.openParent()
+                    }
+                }
+                notes(control: control)
+            }
+        }
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 0) {
                 newMessagesPill
@@ -316,6 +325,9 @@ struct ConversationView: View {
             DelayedProgressLine(busy: model.busy)
             if model.fixture && !LaunchOptions.storeShots {
                 NoteBar(text: "本地示例 · 固定数据 · 未连接真实服务", tone: .info)
+            }
+            if let note = model.forkPromptNote, !model.conversation.draft.isEmpty {
+                NoteBar(text: L(note), tone: .error)
             }
             if let error = model.error {
                 NoteBar(text: error, tone: .error, action: "重试", actionEnabled: !model.busy, onAction: model.retry)
@@ -486,6 +498,8 @@ private struct ProbeGeometry: Equatable {
 /// messages (the ⋯ of a long DeepSeek conversation answered slowly, 10-27).
 private struct ConversationMenu: View {
     let model: AppModel
+    @State private var forkShown = false
+    @State private var branchesShown = false
     @State private var runtimeShown = false
     @State private var searchShown = false
     @State private var pendingShown = false
@@ -500,6 +514,12 @@ private struct ConversationMenu: View {
                 ContextRing(percent: percent) { runtimeShown = true }
             }
             Menu {
+                if model.canFork {
+                    Button(L("分叉提问")) { forkShown = true }
+                }
+                if model.chat?.branches.isEmpty == false {
+                    Button(L("侧边与分叉")) { branchesShown = true }
+                }
                 // The three keep their menu exactly; a new one usually opens no desktop window and has no 用量
                 // (handoff 3.4).
                 if model.offersOpenOnComputer() {
@@ -540,6 +560,30 @@ private struct ConversationMenu: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(Text("对话菜单"))
+        }
+        .sheet(isPresented: $forkShown) { ForkQuestionSheet(model: model) }
+        .sheet(isPresented: $branchesShown) {
+            NavigationStack {
+                List {
+                    if model.canFork {
+                        NavigationLink(L("分叉提问")) {
+                            ForkQuestionSheet(model: model, finished: { branchesShown = false })
+                        }
+                    }
+                    ForEach(model.chat?.branches ?? []) { child in
+                        Button {
+                            branchesShown = false
+                            model.openChild(child, parent: model.chat)
+                        } label: {
+                            HStack {
+                                Text(L(child.branchLabel ?? "子会话")).font(.caption)
+                                Text(child.title)
+                            }
+                        }
+                    }
+                }
+                .navigationTitle(L("侧边与分叉"))
+            }
         }
         .popover(isPresented: $runtimeShown) {
             RuntimePanel(app: model.app, control: control.raw, runtime: runtime)

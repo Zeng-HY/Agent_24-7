@@ -118,7 +118,7 @@ private struct RecoveryBar: View {
             // The same request id and the same request body go again; the computer de-duplicates by both.
             Button("重发") { chat.resend(record) }
                 .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .disabled(chat.submitting || !(chat.control.available || sendsWhileAway(record.app)))
+                .disabled(chat.control.sendDisabled || chat.submitting || !(chat.control.available || sendsWhileAway(record.app)))
                 .accessibilityLabel(Text("用原来的请求编号重发这条消息"))
             Button("恢复草稿") { chat.restoreAndRemove(record) }
                 .buttonStyle(PillStyle(kind: .text, minHeight: 36))
@@ -344,7 +344,7 @@ struct ComposerCard: View {
         let words = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let extras = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
         // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
-        let reachable = (chat.control.available && model.offersSend(app)) || sendsWhileAway(app)
+        let reachable = model.offersSend(app) && (chat.control.available || sendsWhileAway(app))
         let canSend = chat.ready && reachable && !chat.submitting && (!words.isEmpty || extras) && words.count <= 20_000
         // A new conversation's page: words only, sent once the conversation exists; no files or chips yet.
         let newPage = isNewPage(chat.key?.chat)

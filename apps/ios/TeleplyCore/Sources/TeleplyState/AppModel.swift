@@ -164,6 +164,7 @@ public final class AppModel {
     public internal(set) var catalog = AgentCatalogSnapshot.builtin
 
     // Reading (AppModel+Reading)
+    public internal(set) var forkPromptNote: String?
     public internal(set) var chat: Chat?
     public internal(set) var messages: [Message] = []
     public internal(set) var cursor: String?
@@ -482,6 +483,7 @@ public final class AppModel {
     }
 
     func clearReading() {
+        forkPromptNote = nil
         chat = nil
         messages = []
         wholeMessages = [:]

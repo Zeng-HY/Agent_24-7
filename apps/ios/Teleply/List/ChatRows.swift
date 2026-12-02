@@ -116,6 +116,8 @@ struct ChatRow: View {
         if chat.group {
             text = LF(" · %lld 个", chat.childCount)
                 + (chat.childRunning > 0 ? LF("，%lld 个运行中", chat.childRunning) : "")
+        } else if let label = chat.branchLabel {
+            text = " · " + L(label)
         } else if chat.kind == "subagent" {
             text = L(" · 子智能体")
         } else if chat.kind == "delegated" {
@@ -225,6 +227,7 @@ struct ChildRow: View {
                     Text(Labels.status(chat.status))
                         .captionFont()
                         .foregroundStyle(chat.status == "unknown" || chat.status.isEmpty ? Palette.muted : statusColor(chat.status))
+                    if let label = chat.branchLabel { Text(" · " + L(label)).captionFont() }
                     if chat.kind == "subagent" || chat.kind == "delegated" {
                         Text(L(chat.kind == "subagent" ? " · 子智能体" : " · 跨助手任务"))
                             .captionFont()

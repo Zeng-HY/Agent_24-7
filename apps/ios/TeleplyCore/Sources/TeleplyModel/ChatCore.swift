@@ -84,6 +84,10 @@ public struct Queued: Sendable, Equatable {
 extension Control {
     public var capabilitiesNow: JSONValue { raw["capabilities_now"] }
 
+    public var sendDisabled: Bool {
+        capabilitiesNow.has("send_modes") && capabilitiesNow["send_modes"].array.isEmpty
+    }
+
     public var capabilityNotes: JSONValue { raw["capability_notes"] }
 
     /// The manifest's capabilities as they apply to this conversation now: narrowed by `capabilities_now` when the

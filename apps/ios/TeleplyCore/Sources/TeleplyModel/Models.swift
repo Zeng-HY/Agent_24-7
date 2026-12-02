@@ -28,7 +28,7 @@ public struct Account: Sendable, Equatable {
 /// [updated] and [created] are milliseconds. A row may carry [children] that fold under it (DeepSeek subagents, one-shot sessions
 /// a script started from it), [childCount] in all; a [group] row (DeepSeek's 未分组的会话) only folds and opens
 /// nothing. A child row has a [kind] ("subagent" or another) and its [parent].
-public struct Chat: Sendable, Equatable, Identifiable {
+public struct Chat: Sendable, Hashable, Identifiable {
     public let id: String
     public var title: String
     public var folder: String = ""
@@ -44,6 +44,17 @@ public struct Chat: Sendable, Equatable, Identifiable {
     public var parentApp: String = ""
     public var delegatedFromTitle: String = ""
     public var parentTitle: String = ""
+    public var branches: [Chat] = []
+    public var branchCount = 0
+    public var branchLabel: String? {
+        switch kind {
+        case "fork": return "分叉"
+        case "side_chat": return "侧边"
+        case "side_session": return "子会话"
+        default: return nil
+        }
+    }
+
     public var children: [Chat] = []
     public var childCount: Int = 0
     public var childRunning: Int = 0
@@ -168,6 +179,8 @@ public func parseChat(_ json: JSONValue) throws -> Chat {
     chat.parentApp = json["parent_app"].string()
     chat.delegatedFromTitle = json["delegated_from"]["title"].string()
     chat.parentTitle = json["parent_title"].string()
+    chat.branches = try json["branches"].array.map(parseChat)
+    chat.branchCount = max(chat.branches.count, json["branch_count"].int())
     chat.children = try json["children"].array.map(parseChat)
     chat.childCount = json["child_count"].int()
     chat.childRunning = json["child_running"].int()

@@ -299,6 +299,10 @@ public struct RelayClient: Sendable {
                             deadline: TimeInterval(catalog.info(agent).params.sendTimeoutS)))
     }
 
+    public func agentFork(device: String, agent: String, body: JSONValue) async throws -> JSONValue {
+        try await json(post(Self.devicePath(device, try Self.agentPath(agent, "fork")), json: body, deadline: 65))
+    }
+
     public func agentStop(device: String, agent: String, body: JSONValue) async throws -> JSONValue {
         try await json(post(Self.devicePath(device, try Self.agentPath(agent, "stop")), json: body))
     }
@@ -368,7 +372,7 @@ public struct RelayClient: Sendable {
                                       query: [("app", app), ("id", chat), ("n", "60"), ("before", before), ("around", around), ("lite", "1")]))
         guard page["id"].string() == chat, page["app"].string() == app else { throw ReadFailure("对话身份不匹配") }
         var meta: [String: JSONValue] = [:]
-        for key in ["title", "folder", "cwd", "status", "runtime", "turn_started", "turn_ended", "turn_status", "step"]
+        for key in ["title", "folder", "cwd", "status", "runtime", "turn_started", "turn_ended", "turn_status", "step", "parent", "parent_title", "kind", "branches", "branch_count"]
             where page.has(key) { meta[key] = page[key] }
         return Page(items: try page["messages"].array.map(parseMessage), cursor: Self.cursor(page), hasMore: page["has_more"].bool(),
                     hasNewer: page["has_newer"].bool(), reset: page["reset"].bool(), meta: .object(meta))
@@ -395,11 +399,15 @@ public struct RelayClient: Sendable {
     /// 3.4) answers from its own address, within the timeout its manifest allows.
     public func control(device: String, app: String, chat: String, fresh: Bool = true,
                         catalog: AgentCatalogSnapshot = .current) async throws -> Control {
-        guard catalog.isLegacy(app) else {
-            return parseControl(try await agentState(device: device, agent: app, chat: chat, fresh: fresh, catalog: catalog))
-        }
-        var state = try await json(get(Self.devicePath(device, "/api/\(app)/state"), query: [("id", chat), ("fresh", fresh ? "1" : nil)],
+        let info = catalog.info(app)
+        var state: JSONValue
+        if !info.legacy || info.declaresFork || info.caps.fork {
+            state = try await agentState(device: device, agent: app, chat: chat, fresh: fresh, catalog: catalog)
+        } else {
+            state = try await json(get(Self.devicePath(device, "/api/\(app)/state"),
+                                       query: [("id", chat), ("fresh", fresh ? "1" : nil)],
                                        deadline: app == "claude" ? 20 : Self.defaultDeadline))
+        }
         if app == "deepseek", case .object(var fields) = state {
             fields["queue_available"] = true
             state = .object(fields)
