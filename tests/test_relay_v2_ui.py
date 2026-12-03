@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from relay_identity import Identity
-from relay_service import Service
+from relay_service import COOKIE, Service
 
 
 class Mail:
@@ -82,6 +82,8 @@ class UI(unittest.TestCase):
                     page.evaluate("document.documentElement.style.fontSize='' ")
                     page.locator('#menuButton').click();page.get_by_role('button',name='退出登录',exact=True).click()
                     page.locator('#auth').wait_for(state='visible')
+                    self.assertEqual(page.locator('#name').input_value(),'alice')
+                    self.assertEqual(page.locator('#password').input_value(),'')
                     page.set_viewport_size({'width':320,'height':568})
                     self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),320)
                     page.screenshot(path=str(shots/'login-320.png'),full_page=True)
@@ -131,10 +133,11 @@ class UI(unittest.TestCase):
                     page.locator('#code').wait_for(state='visible')
                     self.assertEqual(page.locator('#title').inner_text(),'重置密码')
                     page.locator('#code').fill(mail.sent[-1][3]);page.locator('#password').fill('typed-password-changed');page.locator('#submit').click()
-                    page.locator('#signed').wait_for(state='visible')
+                    page.locator('#forgot').wait_for(state='visible')
+                    self.assertEqual(page.locator('#title').inner_text(),'登录')
+                    self.assertFalse(any(c['name']==COOKIE for c in page.context.cookies()))
                     self.assertTrue(store.login('typed@example.test','typed-password-changed'))
                     mail.ready=False  # no mail on the server: no way in that cannot work
-                    page.locator('#menuButton').click();page.get_by_role('button',name='退出登录',exact=True).click()
                     page.reload();page.locator('#closed').wait_for(state='visible')
                     self.assertEqual((page.locator('#closed').inner_text(),page.locator('#mode').is_visible(),page.locator('#forgot').is_visible()),('暂未开放注册',False,False))
                     self.assertEqual(errors,[])
@@ -183,6 +186,8 @@ class UI(unittest.TestCase):
                     page.get_by_text('当前密码错误',exact=True).wait_for()
                     page.locator('#dialog-password').fill('password-for-alice');page.locator('#confirm').click()
                     page.locator('#auth').wait_for(state='visible');page.get_by_text('账号已删除',exact=True).wait_for()
+                    self.assertIsNone(page.evaluate("localStorage.getItem('ar-last-account')"))
+                    self.assertEqual(page.locator('#name').input_value(),'')
                     self.assertIsNone(store.user('alice'))
                     self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),320)
                     self.assertEqual(errors,[])

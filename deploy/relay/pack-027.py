@@ -3,6 +3,11 @@
     python deploy/relay/pack-027.py
 """
 from pathlib import Path
+import argparse
+from datetime import datetime, timezone
+import json
+import subprocess
+import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,7 +21,25 @@ SITE = ['index.html', 'privacy.html', 'support.html', 'site.css']
 ICONS = ['favicon.svg', 'favicon-dark.svg', 'apple-touch-icon.png']
 
 
-def main():
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    for flag in ('--allow-branch', '--allow-dirty', '--skip-tests'):
+        parser.add_argument(flag, action='store_true')
+    args = parser.parse_args(argv)
+    branch = git('rev-parse', '--abbrev-ref', 'HEAD')
+    if branch != 'main' and not args.allow_branch:
+        raise SystemExit('打包需要 main 分支')
+    if not args.allow_dirty and git('status', '--porcelain', '--untracked-files=no'):
+        raise SystemExit('请先提交工作区改动')
+    build = dict(branch=branch, commit=git('rev-parse', 'HEAD'),
+                 built_at=datetime.now(timezone.utc).isoformat())
+    if not args.skip_tests:
+        tests = sorted((ROOT/'tests').glob('test_relay_*.py')) + [ROOT/'tests/test_voice_service.py']
+        subprocess.run([sys.executable, '-m', 'pytest', *tests], cwd=ROOT, check=True)
     # the ICP number, the operator and the contact address go on public pages: never ship a blank one
     for path in [ROOT / 'relay_account.html', *(ROOT / 'deploy' / 'site' / name for name in SITE)]:
         if '待填' in path.read_text(encoding='utf-8'):
@@ -24,6 +47,7 @@ def main():
     out = ROOT / 'dist' / 'agent-relay-0.27.0-dev.zip'
     out.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('build-info.json', json.dumps(build))
         for name in SITE:
             z.write(ROOT / 'deploy' / 'site' / name, 'site/' + name)
         for name in ICONS:

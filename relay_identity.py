@@ -154,7 +154,8 @@ class Identity(Accounts):
             db.execute('DELETE FROM sessions WHERE owner=?',(row['owner'],))
             db.execute('DELETE FROM grants WHERE owner=?',(row['owner'],))
             db.execute('DELETE FROM email_grants WHERE owner=?',(row['owner'],))
-            db.execute('DELETE FROM push_phones WHERE owner=?',(row['owner'],))
+            for table in ('push_phones','push_activities','push_conversations','push_start'):
+                db.execute(f'DELETE FROM {table} WHERE owner=?',(row['owner'],))
         else:
             if encoded is not None: raise ValueError('无效请求')
             if db.execute('SELECT 1 FROM account_emails WHERE email=?',(row['email'],)).fetchone():
@@ -175,6 +176,7 @@ class Identity(Accounts):
         """A session for an account whose email was just proven on this page (its six digits)."""
         token=secrets.token_urlsafe(32)
         with self.connect() as db:
+            db.execute('DELETE FROM sessions WHERE expires<=?', (time.time(),))
             db.execute('INSERT INTO sessions VALUES (?,?,?)',(digest(token),owner,time.time()+TTL))
         return token
 
