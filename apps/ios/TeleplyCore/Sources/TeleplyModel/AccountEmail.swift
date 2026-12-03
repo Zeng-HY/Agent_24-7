@@ -44,7 +44,7 @@ extension RelayClient {
 
     /// 验证: the six digits make the account and sign it in.
     public func verify(email: String, pin: String) async throws {
-        try keepSignIn(try await send(accountPost("/account/verify", ["email": email, "pin": pin])))
+        _ = try await send(accountPost("/account/verify", ["email": email, "pin": pin]))
     }
 
     /// 发送验证码 on 忘记密码, and its 重新发送: six digits to [email] when it has an account (the answer is the same
@@ -56,11 +56,20 @@ extension RelayClient {
     /// 保存密码: the six digits and the new password. The relay ends the account's other sign-ins and its phones'
     /// notifications, and signs this one in.
     public func reset(email: String, pin: String, password: String) async throws {
-        try keepSignIn(try await send(accountPost("/account/reset", ["email": email, "pin": pin, "password": password])))
+        _ = try await send(accountPost("/account/reset", ["email": email, "pin": pin, "password": password]))
     }
 
     /// 删除账号, asked again with the password: the account and all the relay keeps for it go (sign-ins, email, its
     /// computers' access, the phones and islands its notices went to). The sign-in here goes with it.
+    public func changePassword(old: String, password: String) async throws {
+        _ = try await json(accountPost("/account/password", ["old": old, "password": password]))
+        try vault?.write(origin.key, nil)
+    }
+
+    public func linkEmail(email: String, old: String) async throws {
+        _ = try await json(accountPost("/account/link-email", ["email": email, "old": old]))
+    }
+
     public func deleteAccount(password: String) async throws {
         _ = try await json(accountPost("/account/delete", ["password": password]))
         try? vault?.write(origin.key, nil)

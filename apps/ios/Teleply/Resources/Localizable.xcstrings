@@ -1073,6 +1073,16 @@
         }
       }
     },
+    "两次输入的新密码不一致。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The new passwords do not match."
+          }
+        }
+      }
+    },
     "个": {
       "localizations": {
         "en": {
@@ -1353,6 +1363,16 @@
         }
       }
     },
+    "使用帮助": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Help"
+          }
+        }
+      }
+    },
     "侧边": {
       "localizations": {
         "zh-Hans": {
@@ -1421,6 +1441,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Save Password"
+          }
+        }
+      }
+    },
+    "修改后，所有已登录的设备都需要用新密码重新登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After changing your password, sign in again on all devices with the new password."
+          }
+        }
+      }
+    },
+    "修改密码": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Password"
           }
         }
       }
@@ -1641,6 +1681,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Turn Off Test Island"
+          }
+        }
+      }
+    },
+    "关联邮箱": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link Email"
           }
         }
       }
@@ -2315,6 +2365,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Feedback"
+          }
+        }
+      }
+    },
+    "反馈问题": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report a Problem"
+          }
+        }
+      }
+    },
+    "发一条测试通知": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send a Test Notification"
           }
         }
       }
@@ -3327,6 +3397,16 @@
         }
       }
     },
+    "密码已更新，请用新密码登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password updated. Sign in with your new password."
+          }
+        }
+      }
+    },
     "密码（至少 12 位）": {
       "localizations": {
         "en": {
@@ -3813,6 +3893,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Copied"
+          }
+        }
+      }
+    },
+    "已复制脱敏诊断信息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy-safe diagnostics copied"
           }
         }
       }
@@ -4343,6 +4433,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open Source Components"
+          }
+        }
+      }
+    },
+    "异常": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error"
           }
         }
       }
@@ -5713,6 +5813,26 @@
         }
       }
     },
+    "新密码": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Password"
+          }
+        }
+      }
+    },
+    "新密码至少需要 12 个字符。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use at least 12 characters for the new password."
+          }
+        }
+      }
+    },
     "新密码（至少 12 位）": {
       "localizations": {
         "en": {
@@ -6159,6 +6279,16 @@
         }
       }
     },
+    "更换邮箱": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Email"
+          }
+        }
+      }
+    },
     "更新": {
       "localizations": {
         "en": {
@@ -6325,6 +6455,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Server"
+          }
+        }
+      }
+    },
+    "服务器未登记这台设备。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is not registered with the server."
           }
         }
       }
@@ -8663,6 +8803,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Change to “%lld”?"
+          }
+        }
+      }
+    },
+    "确认新密码": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm New Password"
           }
         }
       }
@@ -11029,6 +11179,16 @@
         }
       }
     },
+    "退出后这台手机将不再收到通知。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After signing out, this phone will no longer receive notifications."
+          }
+        }
+      }
+    },
     "退出录屏演示": {
       "localizations": {
         "en": {
@@ -11045,6 +11205,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign Out"
+          }
+        }
+      }
+    },
+    "退出登录？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign out?"
           }
         }
       }
@@ -11139,6 +11309,16 @@
         }
       }
     },
+    "通知登记失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notification registration failed"
+          }
+        }
+      }
+    },
     "遥应": {
       "localizations": {
         "en": {
@@ -11219,6 +11399,16 @@
         }
       }
     },
+    "邮件联系": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contact by Email"
+          }
+        }
+      }
+    },
     "邮箱": {
       "localizations": {
         "en": {
@@ -11295,6 +11485,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Check Sign-Up Availability Again"
+          }
+        }
+      }
+    },
+    "重新登记": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry Registration"
           }
         }
       }
@@ -11665,6 +11865,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Code sent."
+          }
+        }
+      }
+    },
+    "验证邮件已发送，请查收邮件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verification email sent. Check your inbox."
           }
         }
       }

@@ -136,6 +136,7 @@ extension AppModel {
             }
             return false
         }
+        groupingDefaults.removeObject(forKey: "teleply.account." + origin.key)
         pushForget()
         let gone = scope
         cancelWork()
@@ -153,6 +154,30 @@ extension AppModel {
         // or after it and is dropped.
         await services.store.forget(scope: gone)
         return true
+    }
+
+    public func changePassword(old: String, password: String) async throws {
+        let generation = clientGeneration
+        try AccountInput.newPassword(password)
+        try await client.changePassword(old: old, password: password)
+        guard generation == clientGeneration else { return }
+        if let email = account?.email, !email.isEmpty {
+            groupingDefaults.set(email, forKey: "teleply.account." + origin.key)
+        }
+        pushForget()
+        cancelWork()
+        AnswerCaches.clearAll(caches: WorkspaceModel.cachesRoot)
+        clearAll()
+        scope = ""
+        screen = .login
+        forms.said = "密码已更新，请用新密码登录"
+        live()
+        await persistSelection(scope: "", device: "")
+        await islandEndAllHere()
+    }
+
+    public func linkEmail(email: String, old: String) async throws {
+        try await client.linkEmail(email: AccountInput.email(email), old: old)
     }
 
     private func codeSent(to email: String, next: AccountForms.Mode, said: String) {

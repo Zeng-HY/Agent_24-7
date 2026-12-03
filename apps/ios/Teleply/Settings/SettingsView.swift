@@ -9,6 +9,7 @@ import UIKit
 /// Preferences → Help & About → Sign Out). Developer options stay hidden until unlocked by tapping the
 /// version 5 times in 关于遥应 (or in debug / demo / custom-server builds).
 struct SettingsView: View {
+    @State private var confirmingLogout = false
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -85,7 +86,10 @@ struct SettingsView: View {
                         NavigationLink {
                             NotifySettingsView(model: model)
                         } label: {
-                            LabeledContent("通知", value: notifySummary)
+                            LabeledContent("通知") {
+                                if model.pushWanted && model.push.syncError != nil { Text("异常").foregroundStyle(.red) }
+                                else { Text(notifySummary) }
+                            }
                         }
                         NavigationLink("语音输入") { VoiceSettingsView(model: model) }
                     }
@@ -101,7 +105,7 @@ struct SettingsView: View {
                         NavigationLink("新手指引") { GuideSettings(model: model) }
                     }
                     NavigationLink {
-                        AboutSettingsView(devUnlocked: $devUnlocked)
+                        AboutSettingsView(model: model, devUnlocked: $devUnlocked)
                     } label: {
                         LabeledContent("关于遥应", value: AppVersion.short)
                     }
@@ -118,8 +122,7 @@ struct SettingsView: View {
                 if model.account != nil && !model.fixture {
                     Section {
                         Button("退出登录", role: .destructive) {
-                            dismiss()
-                            model.logout()
+                            confirmingLogout = true
                         }
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
@@ -153,9 +156,14 @@ struct SettingsView: View {
             }
         }
         .tint(Palette.accent)
+        .alert("退出登录？", isPresented: $confirmingLogout) {
+            Button("取消", role: .cancel) {}
+            Button("退出登录", role: .destructive) { dismiss(); model.logout() }
+        } message: { Text("退出后这台手机将不再收到通知。") }
         .presentationBackground(Palette.page)
         // A new service starts over like a fresh launch (spec 4.6): the sheet makes way for it.
         .onChange(of: model.origin) { dismiss() }
+        .onChange(of: model.screen) { if model.screen == .login { dismiss() } }
     }
 }
 
@@ -175,7 +183,15 @@ private struct AccountSettingsView: View {
     var body: some View {
         List {
             Section {
-                LabeledContent("邮箱", value: model.account?.email ?? "")
+                if model.fixture { LabeledContent("邮箱", value: model.account?.email ?? "") }
+                else {
+                    NavigationLink {
+                        AccountUpdateView(model: model, changingPassword: false)
+                    } label: {
+                        LabeledContent("邮箱", value: (model.account?.email ?? "").isEmpty ? L("关联邮箱") : (model.account?.email ?? ""))
+                    }
+                    NavigationLink("修改密码") { AccountUpdateView(model: model, changingPassword: true) }
+                }
             }
             .listRowBackground(Palette.controlFill)
             if !model.fixture {
@@ -193,6 +209,49 @@ private struct AccountSettingsView: View {
 }
 
 /// 设置 → 对话显示: cross-assistant child conversation grouping switches.
+private struct AccountUpdateView: View {
+    let model: AppModel
+    let changingPassword: Bool
+    @State private var old = ""
+    @State private var new = ""
+    @State private var confirmation = ""
+    @State private var email = ""
+    @State private var working = false
+    @State private var result: String?
+
+    var body: some View {
+        Form {
+            SecureField("当前密码", text: $old).textContentType(.password)
+            if changingPassword {
+                SecureField("新密码", text: $new).textContentType(.newPassword)
+                SecureField("确认新密码", text: $confirmation).textContentType(.newPassword)
+                if new.count < 12 { Text("新密码至少需要 12 个字符。") }
+                else if new != confirmation { Text("两次输入的新密码不一致。") }
+            } else {
+                TextField("邮箱", text: $email).textContentType(.emailAddress)
+                    .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            Button("提交") {
+                working = true
+                Task {
+                    defer { working = false }
+                    do {
+                        if changingPassword { try await model.changePassword(old: old, password: new) }
+                        else {
+                            try await model.linkEmail(email: email, old: old)
+                            old = ""
+                            result = L("验证邮件已发送，请查收邮件")
+                        }
+                    } catch { result = L(describe(error)) }
+                }
+            }.disabled(working || old.isEmpty || (changingPassword ? new.count < 12 || new != confirmation : email.isEmpty))
+            if let result { Text(result) }
+            if changingPassword { Text("修改后，所有已登录的设备都需要用新密码重新登录") }
+        }
+        .navigationTitle(changingPassword ? L("修改密码") : (model.account?.email.isEmpty == false ? L("更换邮箱") : L("关联邮箱")))
+    }
+}
+
 private struct DisplaySettingsView: View {
     let model: AppModel
 
@@ -260,6 +319,22 @@ private struct AppearanceSettingsView: View {
 
 /// 设置 → 关于遥应: version (tap 5 times to toggle Developer Options), privacy policy, open-source licences.
 private struct AboutSettingsView: View {
+    let model: AppModel
+    @State private var feedback = false
+    private let support = URL(string: "https://pocketagentdesk.com/support")!
+
+    private func copyDiagnostics() {
+        let version = model.serverVersion
+        let safeVersion = version.range(of: #"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(-dev\.[0-9]{1,5})?$"#, options: .regularExpression) != nil ? version : "unknown"
+        let category = model.push.syncError != nil ? "push registration" : (model.error == nil ? "none" : "request failed")
+        UIPasteboard.general.string = [
+            "Teleply " + AppVersion.short, "iOS " + UIDevice.current.systemVersion, UIDevice.current.model,
+            "Relay " + safeVersion + (model.origin == .default ? " (official)" : " (custom)"),
+            "Push " + String(describing: model.push.phase), "Error: " + category
+        ].joined(separator: "\n")
+        feedback = true
+    }
+
     @Binding var devUnlocked: Bool
     @State private var taps = 0
     @State private var hint: String?
@@ -295,6 +370,12 @@ private struct AboutSettingsView: View {
             .listRowBackground(Palette.controlFill)
             Section {
                 // Inside the app, not in Safari (App Review).
+                Button("使用帮助") { InAppBrowser.open(support) }
+                Button("反馈问题") { copyDiagnostics() }
+                    .confirmationDialog("已复制脱敏诊断信息", isPresented: $feedback, titleVisibility: .visible) {
+                        Button("使用帮助") { InAppBrowser.open(support) }
+                        Button("邮件联系") { UIApplication.shared.open(URL(string: "mailto:390116927@qq.com")!) }
+                    }
                 Button("隐私政策") { InAppBrowser.open(SettingsView.privacyPolicy) }
                     .foregroundStyle(Palette.ink)
                 NavigationLink("开源组件") { LicencesView() }

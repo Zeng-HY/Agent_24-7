@@ -14,9 +14,17 @@ struct NotifySettingsView: View {
         let push = model.push
         List {
             Section {
-                Toggle("推送通知", isOn: Binding(get: { push.phase == .on }, set: { switchTo($0) }))
+                Toggle("推送通知", isOn: Binding(get: { push.phase == .on || (model.pushWanted && push.syncError != nil) }, set: { switchTo($0) }))
                     .tint(.green)
                     .disabled(push.working || push.phase == .checking || push.phase == .unavailable)
+                if model.pushWanted, let failure = push.syncError {
+                    Text(L("通知登记失败") + "：" + L(failure)).foregroundStyle(.red)
+                    Button("重新登记") { Task { await model.pushTurnOn() } }.disabled(push.working)
+                }
+                if push.phase == .on {
+                    Button("发一条测试通知") { Task { await model.testNotification() } }.disabled(push.working)
+                    if push.working { ProgressView() }
+                }
                 Toggle("灵动岛", isOn: Binding(get: { model.island.wanted }, set: { on in
                     Task { await model.islandSetWanted(on) }
                 }))

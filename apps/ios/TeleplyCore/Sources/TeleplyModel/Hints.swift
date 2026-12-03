@@ -7,6 +7,9 @@ public enum Hints {
     nonisolated(unsafe) public static var language = "zh-Hans"
 
     private static let english: [String: String] = [
+        "服务器出错了，请稍后再试": "Something went wrong on the server. Please try again later.",
+        "服务器出错了，请稍后再试。": "Something went wrong on the server. Please try again later.",
+        "操作太频繁，请稍后再试。": "Too many requests. Please try again later.",
         "已接收": "Received",
         "已送达": "Delivered",
         "已排队": "Queued",

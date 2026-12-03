@@ -167,6 +167,18 @@ public struct RelayClient: Sendable {
         guard response.body.count <= Self.jsonLimit else { throw RelayError.tooLarge }
         if response.status == 401 { try? vault?.write(origin.key, nil) }
         guard (200..<300).contains(response.status) else { throw ServiceFailure(status: response.status, body: response.body) }
+        let path = request.url.path
+        if ["/account/login", "/account/verify", "/account/reset"].contains(path) {
+            try keepSignIn(response)
+        } else if !["/account/logout", "/account/password", "/account/delete"].contains(path),
+                  let header = response.headers["set-cookie"],
+                  let cookie = SessionCookie.fromSetCookie(header, now: now()), let expiry = cookie.expires {
+            // A late response must not restore a signed-out session or shorten a newer renewal.
+            let previous = try vault?.read(origin.key)
+            guard previous.map({ "\(SessionCookie.name)=\($0.value)" }) == request.headers["Cookie"],
+                  previous?.expires.map({ $0 <= expiry }) ?? true else { return response }
+            try vault?.write(origin.key, cookie)
+        }
         return response
     }
 
@@ -184,7 +196,7 @@ public struct RelayClient: Sendable {
 
     /// POST /account/login; keeps the relay's `__Host-ar_account` from the answer. The password is not kept.
     public func login(name: String, password: String) async throws {
-        try keepSignIn(try await send(accountPost("/account/login", ["name": name, "password": password])))
+        _ = try await send(accountPost("/account/login", ["name": name, "password": password]))
     }
 
     /// The relay reads an account request only as a JSON object of strings, of at most 8 KB (relay_service.data).
@@ -739,11 +751,17 @@ public struct ServiceFailure: Error, Sendable, Equatable {
     public var message: String {
         let english = Labels.english
         if status == 401 { return english ? "Your session has expired. Sign in again; your reading position is saved." : "登录已失效，请重新登录；当前阅读位置已保留。" }
-        if (status == 409 && code == "device_offline") || status == 503 { return english ? "The computer is offline. Refresh the computer list later." : "电脑已离线，请稍后刷新电脑列表。" }
+        if (status == 409 && code == "device_offline") { return english ? "The computer is offline. Refresh the computer list later." : "电脑已离线，请稍后刷新电脑列表。" }
         if status == 403 { return english ? "The service refused access. Check the service address or the account’s permissions." : "服务拒绝访问，请核对服务地址或账号权限。" }
         if status == 404 { return english ? "That record or computer is no longer available. Refresh the list." : "记录或电脑已不可用，请刷新列表。" }
         if (300...399).contains(status) { return english ? "The service redirected. Enter the correct HTTPS service address in Settings." : "服务返回了跳转，请在设置中填写正确的 HTTPS 服务地址。" }
         let shown = String(detail.prefix(500))
+        if shown.isEmpty && (500...599).contains(status) {
+            return english ? "Something went wrong on the server. Please try again later." : "服务器出错了，请稍后再试。"
+        }
+        if shown.isEmpty && status == 429 {
+            return english ? "Too many requests. Please try again later." : "操作太频繁，请稍后再试。"
+        }
         return shown.isEmpty ? (english ? "Request failed (HTTP \(status)). Check and try again." : "请求失败（HTTP \(status)），请核对后重试。") : shown
     }
 }

@@ -21,6 +21,10 @@ extension AppModel {
         }
         do {
             let state = try await client.pushState(token: push.token)
+            if services.push.wanted() && !state.registered && push.syncError == nil {
+                push.syncError = "服务器未登记这台设备。"
+            }
+            if state.registered { push.syncError = nil }
             push.phase = !state.available ? .unavailable
                 : state.registered && services.push.wanted() && permission == .allowed ? .on : .off
         } catch {
@@ -35,6 +39,7 @@ extension AppModel {
     public func pushTurnOn() async {
         guard !push.working else { return }
         push.working = true
+        push.lastAttempt = clock()
         defer { push.working = false }
         push.note = nil
         var permission = await services.push.permission()
@@ -45,10 +50,11 @@ extension AppModel {
             return
         }
         services.push.setWanted(true)
-        guard let token = await pushTokenNow() else { return }
+        guard let token = await pushTokenNow() else { push.syncError = push.note; return }
         do {
             try await client.pushRegister(token: token, environment: services.push.environment, label: services.push.label,
                                           version: services.push.version, language: IslandWords.language)
+            push.syncError = nil
             push.phase = .on
         } catch {
             pushFailed(error)
@@ -64,6 +70,7 @@ extension AppModel {
         push.note = nil
         do {
             if let token = push.token { try await client.pushUnregister(token: token) }
+            push.syncError = nil
             services.push.setWanted(false)
             push.phase = .off
         } catch {
@@ -80,18 +87,48 @@ extension AppModel {
     /// iOS gave no token: said where 打开 waits for one.
     public func pushTokenFailed(_ text: String) {
         push.tokenFailure = text.isEmpty ? "iOS 没有给出推送令牌" : text
+        if pushWanted { push.syncError = push.tokenFailure; push.lastAttempt = clock() }
     }
 
     /// Signed in (at launch or 登录) with 遥应通知 wanted: the account gets this phone again. The service keeps one row
     /// per token, so this is quiet and harmless; one that fails is tried at the next launch.
     public func pushSync() {
         guard services.push.wanted(), let token = push.token, account != nil, !expired, !fixture else { return }
-        let client = client, platform = services.push
-        Task { [weak self] in
-            guard (try? await client.pushRegister(token: token, environment: platform.environment, label: platform.label,
-                                                  version: platform.version, language: IslandWords.language)) != nil else { return }
-            if self?.push.phase != .denied { self?.push.phase = .on }
+        guard !push.working else { return }
+        push.working = true
+        push.lastAttempt = clock()
+        let client = client, platform = services.push, generation = clientGeneration
+        Task {
+            defer { push.working = false }
+            do {
+                try await client.pushRegister(token: token, environment: platform.environment, label: platform.label,
+                                              version: platform.version, language: IslandWords.language)
+                guard generation == clientGeneration, platform.wanted() else { return }
+                push.syncError = nil
+                push.note = nil
+                if push.phase != .denied { push.phase = .on }
+            } catch {
+                guard generation == clientGeneration, platform.wanted() else { return }
+                pushFailed(error)
+            }
         }
+    }
+
+    public var pushWanted: Bool { services.push.wanted() }
+
+    public func retryPushOnForeground() {
+        guard pushWanted, push.syncError != nil, !push.working, account != nil, !fixture,
+              clock().timeIntervalSince(push.lastAttempt ?? .distantPast) > 60 else { return }
+        push.lastAttempt = clock()
+        Task { await pushTurnOn() }
+    }
+
+    public func testNotification() async {
+        guard !push.working, let token = push.token else { return }
+        push.working = true
+        defer { push.working = false }
+        do { push.note = try await client.pushTest(token: token) }
+        catch { push.note = describe(error) }
     }
 
     /// The token, asked of iOS when this launch has none yet; nil after 15 s or when iOS says why not.
@@ -113,7 +150,8 @@ extension AppModel {
 
     func pushFailed(_ error: any Error) {
         if let failure = error as? ServiceFailure, failure.code == "push_unavailable" { push.phase = .unavailable }
-        push.note = describe(error)
+        push.syncError = describe(error)
+        push.note = push.syncError
     }
 
     /// 退出登录: the service forgets this phone for the account first, while the sign-in still works.
@@ -126,7 +164,8 @@ extension AppModel {
     /// This phone's own half of signing out: 遥应通知 is no longer wanted here. After 删除账号 it is all there is to do:
     /// the relay deleted the account's phones and islands with it, and has no sign-in left to ask with.
     func pushForget() {
-        guard services.push.wanted() else { return }
+        push.syncError = nil
+        push.note = nil
         services.push.setWanted(false)
         push.phase = .off
     }

@@ -58,6 +58,7 @@ struct LoginView: View {
             if digits != code { code = digits } else if digits != model.forms.code { model.enterCode(digits) }
         }
         // 注册开没开 is asked again when this page comes up and its answer is unknown or ten minutes old (design 11-29).
+        .onChange(of: model.origin.key, initial: true) { name = model.rememberedAccount }
         .onAppear { model.signupPageShown() }
         .onDisappear { password = "" }
     }
@@ -221,7 +222,6 @@ struct LoginView: View {
         let typed = password
         switch mode {
         case .login:
-            password = ""
             model.login(name: name, password: typed)
         case .register: model.register(email: name, password: typed)
         case .verify: model.verify()

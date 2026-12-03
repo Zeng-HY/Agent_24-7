@@ -626,6 +626,10 @@ public final class AppModel {
     }
 
     /// 登录 with the account name or email and the password; the password is used once and not kept.
+    public var rememberedAccount: String {
+        fixture ? "" : groupingDefaults.string(forKey: "teleply.account." + origin.key) ?? ""
+    }
+
     public func login(name: String, password: String) {
         operation { [weak self] g in try await self?.signIn(g, name: name, password: password) }
     }
@@ -635,7 +639,8 @@ public final class AppModel {
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, !password.isEmpty else { throw ReadFailure("请输入账号与密码。") }
             try await client.login(name: name, password: password)
-            try await signedIn(g)
+            guard current(g) else { return }
+            try await signedIn(g, identifier: name)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -647,7 +652,7 @@ public final class AppModel {
 
     /// The relay gave a sign-in (登录, or 验证 and 保存密码 with the emailed code): back where the app was when the same
     /// account came back after its sign-in ran out, otherwise 我的电脑.
-    func signedIn(_ g: Int) async throws {
+    func signedIn(_ g: Int, identifier: String? = nil) async throws {
         let account = try await client.account()
         guard current(g) else { return }
         if account.plan == "pro", !fixture {
@@ -655,6 +660,7 @@ public final class AppModel {
             guard current(g) else { return }
             voiceEnabled = config?.voiceEnabled ?? false
         }
+        if !fixture { groupingDefaults.set(identifier ?? forms.email, forKey: "teleply.account." + origin.key) }
         forms.reset()
         // A computer id belongs to exactly one account: the same computer means the same account came back.
         let previousDevice = device, previousChat = chat

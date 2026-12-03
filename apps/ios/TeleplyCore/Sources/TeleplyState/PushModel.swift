@@ -59,6 +59,8 @@ public final class PushModel {
     /// 打开、试推 or 关掉 under way.
     public internal(set) var working = false
     /// What the last of them came to, said under the group.
+    public internal(set) var syncError: String?
+    public internal(set) var lastAttempt: Date?
     public var note: String?
     /// The push token iOS gave this launch (hex), once it came.
     public internal(set) var token: String?

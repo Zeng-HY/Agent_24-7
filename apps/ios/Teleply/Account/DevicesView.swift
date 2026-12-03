@@ -26,6 +26,7 @@ enum DeviceSelectionHistory {
 /// with 在线 or 离线, 连接 and ⋯ (重命名, 移除). The heading's ⋯ has 刷新, 设置 and 退出登录. Read again every 15 s
 /// while shown (the model does that).
 struct DevicesView: View {
+    @State private var confirmingLogout = false
     let model: AppModel
     @Environment(Chrome.self) private var chrome
     @State private var renaming: Computer?
@@ -61,7 +62,7 @@ struct DevicesView: View {
                         Button("刷新", systemImage: "arrow.clockwise") { model.showComputers() }
                         Button("设置", systemImage: "gearshape") { chrome.settings = true }
                         Section {
-                            Button("退出登录", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { model.logout() }
+                            Button("退出登录", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmingLogout = true }
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -119,6 +120,10 @@ struct DevicesView: View {
         .sheet(item: $renaming) { device in
             RenameSheet(device: device) { label in model.renameDevice(device, label: label) }
         }
+        .alert("退出登录？", isPresented: $confirmingLogout) {
+            Button("取消", role: .cancel) {}
+            Button("退出登录", role: .destructive) { model.logout() }
+        } message: { Text("退出后这台手机将不再收到通知。") }
         .alert("移除这台电脑？", isPresented: removingShown, presenting: removing) { device in
             Button("取消", role: .cancel) {}
             Button("移除", role: .destructive) { model.removeDevice(device) }
