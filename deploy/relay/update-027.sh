@@ -8,7 +8,7 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")"
 target=/opt/agent-relay-027
 test -f "$target/relay_service.py" || { echo '还没装 0.27：先运行 stage-027.sh'; exit 1; }
-files=(windows-version.json static/theme.js static/theme.css static/favicon.svg static/favicon-dark.svg static/favicon.ico static/icon-maskable-512.png static/apple-touch-icon.png relay_service.py relay_identity.py relay_accounts.py relay_mail.py relay_transport.py relay_pages.py relay_push.py relay_routing.js relay_account.html relay_account.css relay_account.js requirements-relay.txt)
+files=(windows-version.json static/theme.js static/theme.css static/favicon.svg static/favicon-dark.svg static/favicon.ico static/icon-maskable-512.png static/apple-touch-icon.png relay_service.py relay_identity.py relay_accounts.py relay_mail.py relay_transport.py relay_pages.py relay_push.py relay_routing.js relay_voice.py relay_admin.py voice-admin.py relay_account.html relay_account.css relay_account.js requirements-relay.txt)
 for file in "${files[@]}"; do test -f "$file" || { echo "包里缺 $file"; exit 1; }; done
 if ! cmp -s requirements-relay.txt "$target/requirements-relay.txt"; then
     PIP_CONFIG_FILE=/dev/null PIP_EXTRA_INDEX_URL='' PIP_TRUSTED_HOST='' "$target/.venv/bin/python" -m pip install --disable-pip-version-check --index-url https://pypi.org/simple -r requirements-relay.txt ||

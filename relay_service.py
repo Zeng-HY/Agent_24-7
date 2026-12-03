@@ -16,6 +16,7 @@ from relay_mail import Mailer
 from relay_push import Push, from_env as push_sender
 from relay_transport import TunnelHub, MAX_BODY, REQUEST_HEADERS, RESPONSE_HEADERS
 from relay_pages import scoped_page, device_error_page
+from relay_voice import RelayVoice
 
 COOKIE='__Host-ar_account'
 HERE=Path(__file__).resolve().parent
@@ -53,6 +54,7 @@ class Service:
         self.legacy_origin=legacy_origin
         if legacy_origin:https_origin(legacy_origin)
         self.store=store
+        self.voice=RelayVoice(store)
         self.mailer=mailer or Mailer(origin)
         self.hub=TunnelHub(store)
         # 遥应's own notifications (relay_push.py): off until the server has an APNs key (configure-push.py)
@@ -140,7 +142,7 @@ class Service:
             origin=request.headers.get('Origin')
             if origin is not None and origin!=here: raise web.HTTPForbidden()
             if request.headers.get('Sec-Fetch-Site')=='cross-site': raise web.HTTPForbidden()
-            if request.method=='POST' and origin!=here: raise web.HTTPForbidden()
+            if request.method=='POST' and origin!=here and request.path!='/voice/usage': raise web.HTTPForbidden()
             if request.method not in ('GET','HEAD','POST'): raise web.HTTPMethodNotAllowed(request.method,['GET','HEAD','POST'])
             if request.method!='POST' and (request.content_length or request.headers.get('Transfer-Encoding')):raise web.HTTPBadRequest()
             if request.content_length is not None and request.content_length>MAX_BODY: raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY,actual_size=request.content_length)
@@ -203,6 +205,8 @@ class Service:
 
     async def route(self, request):
         path=request.path
+        if path=='/push/android' and request.method=='GET':  # an Android phone's own connection (relay_push.py, 1.2)
+            return await self.push.android_ws(request)
         token=request.cookies.get(COOKIE,'')
         theme_files = {'theme.js': 'application/javascript', 'theme.css': 'text/css', 'favicon.svg': 'image/svg+xml', 'favicon-dark.svg': 'image/svg+xml', 'favicon.ico': 'image/x-icon', 'icon-maskable-512.png': 'image/png', 'apple-touch-icon.png': 'image/png'}
         if path.startswith('/account/') and path[9:] in theme_files and request.method in ('GET','HEAD'):
@@ -215,7 +219,11 @@ class Service:
                 'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"})
             return response
         if path=='/account/config':
-            return web.json_response({'email_enabled':self.mailer.ready,'version':json.loads((HERE/'windows-version.json').read_text())['version']})
+            return web.json_response({'email_enabled':self.mailer.ready,'version':json.loads((HERE/'windows-version.json').read_text())['version'],**self.voice.config()})
+        if path=='/voice/usage' and request.method=='POST':
+            return await self.voice.report(request)
+        if path=='/account/voice-pass' and request.method=='POST':
+            return self.voice.issue(token)
         if path.startswith('/device-auth/'):
             return await self.device_auth(request,token)
         if path.startswith('/account/'):
@@ -253,7 +261,7 @@ class Service:
                 row=self.store.device(token,d['id'])
                 online=d['id'] in self.hub.connections
                 d.update(connectable=await self.connectable(row),online=online,legacy=bool(row['port']),transport='wss' if online else 'legacy' if row['port'] else 'offline',url='/d/'+d['id']+'/')
-            return web.json_response({'devices':devices,'email':self.store.profile(token),'usage':self.store.usage_for(token)})
+            return web.json_response({'devices':devices,'email':self.store.profile(token),'usage':self.store.usage_for(token),**self.voice.state(self.store.owner(token))})
         if request.method!='POST': raise web.HTTPMethodNotAllowed(request.method,['POST'])
         data=await self.data(request)
         self.store.rate('ip:'+digest(self.source(request)),120,60)
@@ -304,7 +312,8 @@ class Service:
                 return web.json_response({'error':'电脑已离线，请等待上线后再连接','code':'device_offline'},status=409,headers={'Cache-Control':'no-store'})
             result['url']='/d/'+ident+'/'
         elif action.startswith('push/'):  # 遥应通知 on this phone (relay_push.py)
-            if action!='push/state' and not self.push.available:
+            # An Android phone needs no APNs key: its own connection carries its notices (design-2 1.1).
+            if action!='push/state' and not self.push.available and not self.push.for_android(action[5:],data):
                 return web.json_response({'error':'服务器还没开通遥应通知','code':'push_unavailable'},status=409,headers={'Cache-Control':'no-store'})
             result=await self.push.account(action[5:],token,data)
         else: raise web.HTTPNotFound()

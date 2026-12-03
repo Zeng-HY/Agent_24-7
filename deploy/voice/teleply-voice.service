@@ -1,0 +1,22 @@
+[Unit]
+Description=Teleply voice service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=teleply-voice
+Group=teleply-voice
+Environment=AR_DATA_DIR=/var/lib/teleply-voice
+EnvironmentFile=/etc/teleply-voice/env
+ExecStart=/opt/teleply-voice/venv/bin/python /opt/teleply-voice/voice_service.py --port 8790 --state /var/lib/teleply-voice --issuers /etc/teleply-voice/issuers.json
+Restart=always
+RestartSec=2
+TimeoutStopSec=12
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/teleply-voice
+
+[Install]
+WantedBy=multi-user.target

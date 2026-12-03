@@ -30,7 +30,7 @@ import secrets
 import time
 from urllib.parse import quote
 
-from aiohttp import web
+from aiohttp import web, WSMsgType
 
 from relay_transport import Refused
 
@@ -41,8 +41,9 @@ TOPIC = 'com.pocketagentdesk.teleply'
 # developer portal lists themes by Bundle ID, so the topic is the app's plus Apple's suffix; 阶段零 proves it.
 ISLAND_TOPIC = TOPIC + '.push-type.liveactivity'
 HOSTS = {'production': 'api.push.apple.com', 'development': 'api.sandbox.push.apple.com'}
-PLATFORMS = ('ios',)        # an Android channel (Huawei, FCM) would add its own name and sender here
-APPS = {'codex': 'Codex', 'claude': 'Claude', 'deepseek': 'DeepSeek'}
+PLATFORMS = ('ios', 'android')  # android: the phone's own WebSocket to this relay (design-2 1.2), no Apple involved
+LEGACY_APPS = {'codex': 'Codex', 'claude': 'Claude', 'deepseek': 'DeepSeek'}
+APP_ID = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
 LANGS = ('zh-Hans', 'en')
 WORDS = {'done': '有个对话好了', 'failed': '有个对话出错停了', 'waiting': '有个对话在等你处理'}
 ISLAND_STATES = ('working', 'waiting', 'done', 'failed', 'offline', 'limited')
@@ -71,6 +72,12 @@ PHONES = 10                 # an account's phones; the one not seen for longest 
 PER_CHAT = 60               # seconds between two notices of one kind for one conversation
 PER_HOUR = 30               # notices an account gets in an hour
 RING_GAP = 10               # seconds in which an account's events make one sound only (user 10-28)
+ANDROID_IDLE = 420          # seconds without a word from an Android phone before the relay closes its connection (1.2)
+ANDROID_WRITE = 10          # seconds to hand one frame to a phone; a stuck write cuts it off (2.2: never Apple's queue)
+ANDROID_KEEP = 300          # notices kept per phone so a reconnect can replay them (1.3 item 2)
+ANDROID_KEEP_AGE = 12 * 3600  # ...and for how long
+ANDROID_ENDED = 2 * 60      # a done or failed conversation this recent is still in hello's list (1.3 item 1)
+ANDROID_FRAME = 16384       # an Android phone sends pings and nothing else
 NOTICE_CATEGORY = 'teleply.conversation'   # the app registers it: its group summary reads 还有 N 个对话
 SWEEP = 10                  # seconds between looks at which computers to listen to (user 10-28: faster islands)
 TOKEN_AGE = 50 * 60         # a provider token is used this long (APNs: renewed after 20 to 60 minutes)
@@ -124,9 +131,45 @@ def chat_tail(chat):
     return '…' + str(chat)[-6:]
 
 
+def _span(seconds):
+    """'45 秒', '12 分钟', '2 小时 5 分钟' for an Android connection's log line (relay_transport.span's words)."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f'{seconds} 秒'
+    if seconds < 3600:
+        return f'{seconds // 60} 分钟'
+    hours, rest = divmod(seconds // 60, 60)
+    return f'{hours} 小时' if rest == 0 else f'{hours} 小时 {rest} 分钟'
+
+
 def language_of(value):
     """The two languages 0.6.5 sends; anything else reads English."""
     return 'en' if str(value or '').lower().startswith('en') else 'zh-Hans'
+
+
+def automation_of(event):
+    """The event's automation flag as the computer sent it (design-2 2.4), or None when it said nothing about it."""
+    return event.get('automation') if isinstance(event, dict) and 'automation' in event else None
+
+
+def _parse_protocol(value, default=1):
+    """Client protocol version from a register body or push event; missing or invalid values fall back to default."""
+    if value is None or value == '':
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number >= 1 else default
+
+
+def _clean_meta(value, limit):
+    """Normalize optional assistant metadata (name/color/icon) from a computer event."""
+    if isinstance(value, dict):
+        value = value.get('path') or value.get('key') or ''
+    if not isinstance(value, str):
+        return ''
+    return value.strip()[:limit]
 
 
 def english(value):
@@ -180,11 +223,48 @@ def alert_text(raw, language='zh-Hans'):
     return raw
 
 
-def notice_title(title, app, label):
+def valid_app(app):
+    """Whether app matches the assistant id format (^[a-z][a-z0-9_-]{0,31}$)."""
+    return isinstance(app, str) and bool(APP_ID.fullmatch(app))
+
+
+def app_name(app, payload=None):
+    """Display name for an assistant: event/stored app_name, then legacy fallback, then the id itself."""
+    name = ''
+    if payload is not None:
+        if isinstance(payload, dict):
+            raw = payload.get('app_name')
+        elif hasattr(payload, 'keys'):
+            raw = payload['app_name'] if 'app_name' in payload.keys() else None
+        else:
+            raw = None
+        if isinstance(raw, str):
+            name = raw.strip()
+    return name or LEGACY_APPS.get(app) or (app if isinstance(app, str) else '')
+
+
+def app_label(app, label, payload=None):
+    """'Assistant · Computer', or just Computer when app is empty (e.g. a computer-wide island)."""
+    name = app_name(app, payload)
+    return f'{name} · {label}' if name else label
+
+
+def teleply_payload(device, app, chat, meta=None):
+    """Notification 'teleply' payload: keeps d/a/c unchanged and adds optional n/k/m only when non-empty."""
+    data = {'d': device, 'a': app, 'c': chat}
+    if isinstance(meta, dict):
+        for source_key, wire_key, limit in (('app_name', 'n', 60), ('app_color', 'k', 32), ('app_icon', 'm', 120)):
+            value = _clean_meta(meta.get(source_key), limit)
+            if value:
+                data[wire_key] = value
+    return data
+
+
+def notice_title(title, app, label, payload=None):
     """A notice's first line: the conversation's title, or the fallback when the computer has none (user 10-28)."""
     title = (title or '').strip()
     if title in ('', '（无标题）'):
-        return f'{APPS.get(app, "")} · {label}'
+        return app_label(app, label, payload)
     return title
 
 
@@ -259,6 +339,172 @@ def from_env(env=None):
         return None
 
 
+class AndroidLink:
+    """One Android phone's WebSocket (design-2 1.2), and the moment it last said anything."""
+
+    def __init__(self, phone, ws):
+        self.phone, self.ws = phone, ws
+        self.transport = None           # request.transport: a stuck connection is cut with abort(), never with close()
+        self.lock = asyncio.Lock()      # one frame at a time: the sweeps and the events both write here
+        self.started = self.last = time.monotonic()
+        self.closed = False
+        self.why = ''                   # why it ended, so android_ws' one log line says the truth
+
+
+class Android:
+    """The Android phones' own channel (design-2 1.2-1.3): their connections, one buffer of notices per phone, and
+    the boot id and sequence number every frame carries. The relay never pings; a phone pings every 180 s, so it wakes
+    once every three minutes, and 420 s of silence ends the connection."""
+
+    def __init__(self, push):
+        self.push = push
+        self.links = {}     # push_phones.id -> AndroidLink (one connection per phone)
+        self.buffers = {}   # push_phones.id -> [(seq, when, message)]: notices a reconnect may replay
+        self.online = {}    # account -> the computers online at the last sweep (2.6)
+        self.boot = secrets.token_hex(4)
+        self.seq = 0
+
+    def frame(self, name, **fields):
+        """One frame: each carries its type, this process's sequence number and this boot's id (1.3)."""
+        self.seq += 1
+        message = {'type': name, 'seq': self.seq, 'boot': self.boot}
+        message.update(fields)
+        return message
+
+    async def write(self, link, message):
+        """Hand one frame to one phone, but never wait on it forever: ANDROID_WRITE covers the whole thing, taking the
+        lock and sending. A phone that cannot take it is cut off here, so the computers' events and the iPhone's
+        notices never queue behind a half-dead connection (design-2 2.2)."""
+        if link.closed:
+            return False
+
+        async def send():
+            async with link.lock:
+                await link.ws.send_json(message)
+
+        try:
+            await asyncio.wait_for(send(), ANDROID_WRITE)
+            return True
+        except asyncio.TimeoutError:
+            self.abort(link, f'写给手机的这一帧 {ANDROID_WRITE:g} 秒没发出去')
+            return False
+        except (ConnectionError, RuntimeError):
+            return False
+
+    def abort(self, link, why):
+        """Take a stuck phone's connection out of the table and cut it: not await close(), which can hang as well."""
+        link.closed = True
+        link.why = why
+        if self.links.get(link.phone['id']) is link:
+            self.links.pop(link.phone['id'], None)
+        transport = link.transport
+        if transport is not None and not transport.is_closing():
+            transport.abort()
+
+    def links_of(self, owner):
+        return [link for link in list(self.links.values()) if link.phone['owner'] == owner]
+
+    def phones(self, owner):
+        with self.push.store.connect() as db:
+            return [dict(r) for r in db.execute(
+                'SELECT * FROM push_phones WHERE owner=? AND platform="android" ORDER BY refreshed', (owner,))]
+
+    def hello(self, phone):
+        """The whole picture at once (1.3 item 1): the account's computers and its running conversations."""
+        now = self.push.clock()
+        with self.push.store.connect() as db:
+            computers = [dict(r) for r in db.execute(
+                'SELECT id,label FROM devices WHERE owner=? AND revoked=0 ORDER BY label', (phone['owner'],))]
+            conversations = [dict(r) for r in db.execute(
+                'SELECT c.device,c.app,c.chat,c.title,c.state,c.since,c.turn,c.ended,c.step,d.label '
+                'FROM push_conversations c JOIN devices d ON d.id=c.device '
+                'WHERE c.owner=? AND d.revoked=0 AND (c.state IN ("working","waiting") '
+                'OR (c.state IN ("done","failed") AND c.ended>=?)) ORDER BY c.refreshed DESC',
+                (phone['owner'], int(now) - ANDROID_ENDED))]
+        return self.frame('hello', computers=[
+            {'device': row['id'], 'label': row['label'], 'online': self.push.heard(row['id'], now)}
+            for row in computers], conversations=[
+            {'device': row['device'], 'label': row['label'], 'app': row['app'], 'chat': row['chat'],
+             'title': row['title'] or '', 'state': row['state'], 'since': int(row['since'] or 0),
+             'turn': int(row['turn'] or 0), 'ended': int(row['ended'] or 0), 'step': row['step'] or ''}
+            for row in conversations])
+
+    def remember(self, phone, message, now):
+        """Keep a notice for a phone that is away (12 hours, 300 at most), for the reconnect's since (1.3 item 2)."""
+        kept = [(seq, when, item) for seq, when, item in self.buffers.get(phone['id'], [])
+                if now - when <= ANDROID_KEEP_AGE]
+        kept.append((message['seq'], now, message))
+        self.buffers[phone['id']] = kept[-ANDROID_KEEP:]
+
+    def replay(self, phone, since):
+        """The notices this phone missed, while the relay's boot is the one the phone remembers (1.3 item 2)."""
+        boot, _, seq = str(since or '').partition(':')
+        if boot != self.boot:
+            return []
+        try:
+            last = int(seq) if seq else 0
+        except ValueError:
+            return []
+        return [item for number, _, item in self.buffers.get(phone['id'], []) if number > last]
+
+    async def conversation(self, owner, device, app, chat, automation=None):
+        """2.4: one conversation's current row to every connected Android phone of its account."""
+        links = self.links_of(owner)
+        if not links:
+            return False
+        with self.push.store.connect() as db:
+            row = db.execute('SELECT c.*, d.label FROM push_conversations c JOIN devices d ON d.id=c.device '
+                             'WHERE c.device=? AND c.app=? AND c.chat=? AND d.revoked=0',
+                             (device, app, chat)).fetchone()
+        if not row:
+            return False
+        message = self.frame('conversation', device=device, label=row['label'], app=app, chat=chat,
+                             title=row['title'] or '', state=row['state'], since=int(row['since'] or 0),
+                             turn=int(row['turn'] or 0), ended=int(row['ended'] or 0), step=row['step'] or '')
+        if automation is not None:
+            message['automation'] = automation
+        for link in links:
+            await self.write(link, message)
+        return True
+
+    async def notice(self, owner, device, app, chat, kind, title, subtitle, turn, now, ended, loud, automation=None,
+                     phones=None):
+        """2.3: a notice to every registered Android phone of the account, its body in that phone's own language; a
+        phone that is away gets it in its buffer for the reconnect's since."""
+        phones = self.phones(owner) if phones is None else phones
+        for phone in phones:
+            message = self.frame('notice', device=device, app=app, chat=chat, kind=kind, title=title,
+                                 subtitle=subtitle, body=notice_body(kind, turn, now, ended,
+                                                                     language_of(phone['language'])),
+                                 loud=bool(loud))
+            if automation is not None:
+                message['automation'] = automation
+            self.remember(phone, message, now)
+            for link in self.links_of(owner):
+                if link.phone['id'] == phone['id']:
+                    await self.write(link, message)
+        return bool(phones)
+
+    async def computer(self, owner, device, label, online):
+        """2.6: a computer went online or offline, as the sweep found it (at most ten seconds late)."""
+        message = self.frame('computer', device=device, label=label, online=bool(online))
+        for link in self.links_of(owner):
+            await self.write(link, message)
+
+    async def test(self, phone):
+        """1.3 item 6: one test notice to this phone, if it is connected; nothing goes through Apple."""
+        links = [link for link in self.links_of(phone['owner']) if link.phone['id'] == phone['id']]
+        if not links:
+            return False
+        lang = language_of(phone['language'])
+        message = self.frame('test', title='Teleply' if english(lang) else '遥应',
+                             body='Test notification. Notifications are working.' if english(lang)
+                             else '试推一条：通知是好的')
+        for link in links:
+            await self.write(link, message)
+        return True
+
+
 class Push:
     """The phones' registry, the streams from the computers and the sending (module docstring)."""
 
@@ -273,6 +519,9 @@ class Push:
         self.sent = {}              # (computer, app, conversation, kind) -> when its last notice went
         self.hours = {}             # account -> when its notices of the last hour went
         self.rang = {}              # account -> when something last made a sound (RING_GAP)
+        self.android_sent = {}      # (device, app, chat, kind) -> when its last Android notice went (2.3, counted apart)
+        self.android_hours = {}     # account -> when its Android notices of the last hour went (2.3)
+        self.android_rang = {}      # account -> when an Android notice last made a sound (2.3)
         self.starts = {}            # (computer, app, conversation) -> when the turn began, for a remote start
         self.away = {}              # computer -> when it was first missed, for 断开了
         self.seen = set()           # computers seen connected since this relay started
@@ -287,10 +536,80 @@ class Push:
         self.step_last = {}         # (device, app, chat) -> when its last progress push went (STEP_GAP)
         self.pending = {}           # island id -> the latest content waiting for its 10-second turn
         self.sent_content = {}      # island id -> canonical content last sent, to skip unchanged snapshots
+        self.android = Android(self)   # the Android phones' own connections (design-2 1.2)
         self.pump_task = None
         self.pump_lock = None       # made in start(), on the service's loop
         self.task = None
         self.woken = None           # made in start(), on the service's own loop (Python 3.9 ties it at creation)
+        self._ensure_tables()
+
+    def _ensure_tables(self):
+        """Additive tables for client protocol and assistant metadata. Existing tables keep their exact columns so
+        rolling back to an earlier relay_push.py never breaks INSERT INTO push_phones VALUES (...)."""
+        if self.store is None:
+            return
+        with self.store.connect() as db:
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS push_phone_protocol(
+                    token TEXT PRIMARY KEY,
+                    protocol INTEGER NOT NULL DEFAULT 1
+                );
+                CREATE TABLE IF NOT EXISTS push_agent_meta(
+                    app TEXT PRIMARY KEY,
+                    name TEXT,
+                    color TEXT,
+                    icon TEXT
+                );
+            ''')
+
+    def protocol_of(self, phone):
+        """Protocol version reported by this phone (1 for older apps that do not send it)."""
+        if isinstance(phone, dict) and 'protocol' in phone and phone['protocol'] is not None:
+            return _parse_protocol(phone['protocol'], 1)
+        token = phone.get('token', '') if isinstance(phone, dict) else str(phone or '')
+        if not token:
+            return 1
+        with self.store.connect() as db:
+            row = db.execute('SELECT protocol FROM push_phone_protocol WHERE token=?', (token,)).fetchone()
+        return _parse_protocol(row['protocol'], 1) if row else 1
+
+    def remember_meta(self, app, payload, db=None):
+        """Store optional assistant display metadata from an event or snapshot item."""
+        if not app or not isinstance(payload, dict):
+            return
+        name = _clean_meta(payload.get('app_name'), 60)
+        color = _clean_meta(payload.get('app_color'), 32)
+        icon = _clean_meta(payload.get('app_icon'), 120)
+        if not (name or color or icon):
+            return
+        sql = ('INSERT INTO push_agent_meta(app,name,color,icon) VALUES (?,?,?,?) '
+               'ON CONFLICT(app) DO UPDATE SET '
+               'name=CASE WHEN excluded.name!="" THEN excluded.name ELSE push_agent_meta.name END,'
+               'color=CASE WHEN excluded.color!="" THEN excluded.color ELSE push_agent_meta.color END,'
+               'icon=CASE WHEN excluded.icon!="" THEN excluded.icon ELSE push_agent_meta.icon END')
+        if db is not None:
+            db.execute(sql, (app, name, color, icon))
+            return
+        with self.store.connect() as conn:
+            conn.execute(sql, (app, name, color, icon))
+
+    def agent_meta(self, app, payload=None):
+        """Merged assistant metadata (stored + current event payload), containing only non-empty fields."""
+        result = {}
+        if app:
+            with self.store.connect() as db:
+                row = db.execute('SELECT name,color,icon FROM push_agent_meta WHERE app=?', (app,)).fetchone()
+            if row:
+                for col, key in (('name', 'app_name'), ('color', 'app_color'), ('icon', 'app_icon')):
+                    val = _clean_meta(row[col], 120)
+                    if val:
+                        result[key] = val
+        if isinstance(payload, dict):
+            for key, limit in (('app_name', 60), ('app_color', 32), ('app_icon', 120)):
+                val = _clean_meta(payload.get(key), limit)
+                if val:
+                    result[key] = val
+        return result
 
     @property
     def available(self):
@@ -306,16 +625,22 @@ class Push:
             given = data.get('token', '').strip().lower()
             with self.store.connect() as db:
                 phones = db.execute('SELECT count(*) FROM push_phones WHERE owner=?', (owner,)).fetchone()[0]
-                mine = bool(given) and db.execute('SELECT 1 FROM push_phones WHERE owner=? AND token=?',
-                                                  (owner, given)).fetchone() is not None
-            return {'available': self.available, 'registered': mine, 'phones': phones}
+                mine = db.execute('SELECT platform FROM push_phones WHERE owner=? AND token=?',
+                                  (owner, given)).fetchone() if given else None
+            # An Android phone can get notices from a relay without an APNs key (design-2 1.1).
+            return {'available': self.available or bool(mine and mine['platform'] == 'android'),
+                    'registered': mine is not None, 'phones': phones}
         if action == 'register':
             self.register(owner, data)
             self.wake()
+            await self.start()  # an Android phone starts the sweeps on a relay without an APNs key
             return {'ok': True}
         if action == 'unregister':
+            phone_token = data.get('token', '').strip().lower()
             with self.store.connect() as db:
-                db.execute('DELETE FROM push_phones WHERE owner=? AND token=?', (owner, data.get('token', '').strip().lower()))
+                removed = db.execute('DELETE FROM push_phones WHERE owner=? AND token=?', (owner, phone_token)).rowcount
+                if removed:
+                    db.execute('DELETE FROM push_phone_protocol WHERE token=?', (phone_token,))
             return {'ok': True}
         if action == 'test':
             if not data.get('token', '').strip():
@@ -333,15 +658,24 @@ class Push:
 
     def register(self, owner, data):
         token = data.get('token', '').strip().lower()
-        platform, environment = data.get('platform', 'ios'), data.get('environment', 'production')
-        label, version = data.get('label', '').strip()[:40] or 'iPhone', data.get('version', '').strip()[:20]
+        platform = str(data.get('platform', 'ios')).strip().lower() or 'ios'
+        label, version = data.get('label', '').strip()[:40], data.get('version', '').strip()[:20]
         language = language_of(data.get('language'))
+        protocol = _parse_protocol(data.get('protocol'), 1)
         if not TOKEN.fullmatch(token):
             raise ValueError('推送令牌无效')
         if platform not in PLATFORMS:
             raise ValueError('这种手机还不能收遥应通知')
-        if environment not in HOSTS:
-            raise ValueError('推送环境无效')
+        if platform == 'android':  # its own connection carries the notices: no APNs host, no Apple key (1.1)
+            environment = str(data.get('environment', 'relay')).strip() or 'relay'
+            if environment != 'relay':
+                raise ValueError('推送环境无效')
+            label = label or 'Android'
+        else:
+            environment = data.get('environment', 'production')
+            if environment not in HOSTS:
+                raise ValueError('推送环境无效')
+            label = label or 'iPhone'
         now = self.clock()
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -349,12 +683,28 @@ class Push:
             if row:  # the same phone again, or signed in to another account now: it follows the sign-in
                 db.execute('UPDATE push_phones SET owner=?,platform=?,environment=?,label=?,version=?,refreshed=?,'
                            'language=? WHERE id=?', (owner, platform, environment, label, version, now, language, row['id']))
-                return
-            stale = db.execute('SELECT id FROM push_phones WHERE owner=? ORDER BY refreshed DESC LIMIT -1 OFFSET ?',
-                               (owner, PHONES - 1)).fetchall()
-            db.executemany('DELETE FROM push_phones WHERE id=?', [(r['id'],) for r in stale])
-            db.execute('INSERT INTO push_phones VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                       (secrets.token_hex(16), owner, platform, environment, token, label, version, now, now, '', language))
+            else:
+                stale = db.execute('SELECT id,token FROM push_phones WHERE owner=? ORDER BY refreshed DESC LIMIT -1 OFFSET ?',
+                                   (owner, PHONES - 1)).fetchall()
+                db.executemany('DELETE FROM push_phones WHERE id=?', [(r['id'],) for r in stale])
+                db.executemany('DELETE FROM push_phone_protocol WHERE token=?', [(r['token'],) for r in stale])
+                db.execute('INSERT INTO push_phones VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                           (secrets.token_hex(16), owner, platform, environment, token, label, version, now, now, '', language))
+            db.execute('INSERT INTO push_phone_protocol(token,protocol) VALUES (?,?) '
+                       'ON CONFLICT(token) DO UPDATE SET protocol=excluded.protocol', (token, protocol))
+
+    def for_android(self, action, data):
+        """Whether this push request belongs to an Android phone, which needs no APNs key (design-2 1.1)."""
+        if action == 'register':
+            return str(data.get('platform', 'ios')).strip().lower() == 'android'
+        if action in ('unregister', 'test'):
+            token = str(data.get('token', '')).strip().lower()
+            if not token:
+                return False
+            with self.store.connect() as db:
+                return db.execute('SELECT 1 FROM push_phones WHERE token=? AND platform="android"',
+                                  (token,)).fetchone() is not None
+        return False
 
     async def test(self, owner, token):
         with self.store.connect() as db:
@@ -365,6 +715,13 @@ class Push:
                                    (owner,)).fetchone()
         if not phone:
             raise ValueError('这部手机还没登记遥应通知，请重新打开')
+        if phone['platform'] == 'android':
+            if not await self.android.test(dict(phone)):
+                raise ValueError('这部手机现在没连着中转，稍后再试')
+            return {'ok': True, 'text': 'Sent. Check your notifications.'
+                    if english(language_of(phone['language'])) else '刚推了一条，看看通知'}
+        if phone['platform'] != 'ios':  # never hand anything but an iPhone to APNs (design-2 2.2)
+            raise ValueError('这种手机还不能收遥应通知')
         lang = language_of(phone['language'])
         payload = {'aps': {'alert': {'title': 'Teleply' if english(lang) else '遥应',
                                      'body': 'Test notification. Notifications are working.' if english(lang)
@@ -395,7 +752,7 @@ class Push:
         if not re.fullmatch(r'[0-9a-f]{32}', device):
             raise ValueError('电脑标识无效')
         computer_island = not app and not chat  # 0.6.3: the island of a whole computer
-        if not computer_island and (app not in APPS or not isinstance(chat, str) or not 0 < len(chat) <= 200):
+        if not computer_island and (not valid_app(app) or not isinstance(chat, str) or not 0 < len(chat) <= 200):
             raise ValueError('岛的内容无效')
         if environment not in HOSTS:
             raise ValueError('推送环境无效')
@@ -481,10 +838,11 @@ class Push:
             raise ValueError('先在这部手机上开一个岛，再点这个。')
         now = int(self.clock())
         lang = language_of(row['language'] if 'language' in row.keys() else 'zh-Hans')
+        meta = self.agent_meta(row['app']) if row['app'] else None
         payload = {'aps': {'timestamp': now, 'event': 'update',
                            'content-state': island_state('done', now, row['turn'] or now, ended=now),
                            'relevance-score': 10,
-                           'alert': {'title': f'{APPS[row["app"]]} · {row["label"]}',
+                           'alert': {'title': app_label(row['app'], row['label'], meta),
                                      'body': 'Done' if english(lang) else '好了', 'sound': 'default'}}}
         status, reason = await self.send_island(dict(row), payload)
         if status == 200:
@@ -500,6 +858,8 @@ class Push:
 
     async def send_live(self, environment, token, payload, priority=10, expires=None):
         """One Live Activity push to Apple, tried once more after a hiccup; no database row of its own."""
+        if self.sender is None:  # a relay without an APNs key still sweeps for Android; nothing to send here
+            return 0, 'push off'
         expires = self.clock() + 600 if expires is None else expires
         status, reason = 0, ''
         for attempt in (1, 2):
@@ -533,11 +893,16 @@ class Push:
     # -- listening to the computers
 
     async def start(self, app=None):
-        if self.available and self.task is None:
+        if self.task is None and (self.available or self.has_android()):
             self.woken = asyncio.Event()
             self.pump_lock = asyncio.Lock()
             self.task = asyncio.create_task(self.sweep())
             self.pump_task = asyncio.create_task(self.island_loop())
+
+    def has_android(self):
+        """Whether an Android phone is registered: its channel runs without an APNs key (design-2 2.1)."""
+        with self.store.connect() as db:
+            return db.execute('SELECT 1 FROM push_phones WHERE platform="android" LIMIT 1').fetchone() is not None
 
     async def stop(self, app=None):
         tasks = [t for t in [self.task, self.pump_task, *self.watchers.values()] if t]
@@ -545,8 +910,97 @@ class Push:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self.task, self.pump_task, self.watchers = None, None, {}
+        for ident in list(self.android.links):  # no phone keeps a connection to a relay that is going away
+            await self.android_close(ident, 1001, '中转在关闭')
         if self.sender is not None and hasattr(self.sender, 'close'):
             await self.sender.close()
+
+    # -- an Android phone's own connection (design-2 1.2-1.3)
+
+    async def android_ws(self, request):
+        """GET /push/android: the phone's secret, hashed, is a row's token; then hello, the since replay and pings."""
+        value = request.headers.get('Authorization', '')
+        secret = value[7:] if value.startswith('Bearer ') else ''
+        fingerprint = hashlib.sha256(secret.encode()).hexdigest() if secret else ''
+        with self.store.connect() as db:
+            phone = db.execute('SELECT * FROM push_phones WHERE token=? AND platform="android"',
+                               (fingerprint,)).fetchone()
+        if not phone:
+            raise web.HTTPUnauthorized()
+        phone = dict(phone)
+        await self.android_close(phone['id'], 1000, '同一部手机又连了一条新的')  # one connection per phone (1.2)
+        ws = web.WebSocketResponse(autoping=False, max_msg_size=ANDROID_FRAME, compress=False)
+        await ws.prepare(request)
+        link = AndroidLink(phone, ws)
+        link.transport = request.transport
+        self.android.links[phone['id']] = link
+        log.info('push: android 连上（账号 %s）', chat_tail(phone['owner']))
+        why = '手机断开了连接'
+        try:
+            await self.android.write(link, self.android.hello(phone))
+            missed = self.android.replay(phone, request.query.get('since', ''))
+            for index, message in enumerate(missed):
+                if index < len(missed) - 1:  # a replay rings once, at its end (review: one sound, not one per notice)
+                    message = {**message, 'loud': False}  # a copy: the buffer keeps what really happened
+                if not await self.android.write(link, message):
+                    break
+            if missed:
+                log.info('push: android 补发 %s 条', len(missed))
+            why = await self.android_read(link)
+        finally:
+            if self.android.links.get(phone['id']) is link:
+                self.android.links.pop(phone['id'], None)
+            link.closed = True
+            try:
+                await asyncio.wait_for(ws.close(code=1000), ANDROID_WRITE)
+            except asyncio.TimeoutError:  # a close that hangs is a dead connection: cut it (never await it)
+                self.android.abort(link, link.why or why)
+            except (ConnectionError, RuntimeError):  # already closed by android_close: nothing more to do
+                pass
+            log.info('push: android 断开（账号 %s，连了 %s，%s）', chat_tail(phone['owner']),
+                     _span(time.monotonic() - link.started), link.why or why)
+        return ws  # the response was prepared above; the guard middleware needs it back
+
+    async def android_read(self, link):
+        """Wait for the phone's pings; ANDROID_IDLE seconds of silence closes the connection (1.2)."""
+        while True:
+            left = ANDROID_IDLE - (time.monotonic() - link.last)
+            try:
+                message = await asyncio.wait_for(link.ws.receive(), max(left, 0.01))
+            except asyncio.TimeoutError:
+                return f'{ANDROID_IDLE} 秒没收到手机的 ping'
+            if message.type == WSMsgType.PING:  # answered by hand (autoping=False): 1.2
+                link.last = time.monotonic()
+                try:
+                    async with link.lock:
+                        await link.ws.pong(message.data)
+                except (ConnectionError, RuntimeError):
+                    return '回 pong 时连接断了'
+            elif message.type == WSMsgType.PONG:
+                link.last = time.monotonic()
+            elif message.type == WSMsgType.TEXT:
+                # 1.3: the phone sends no business messages; a word from it only says the connection is alive
+                link.last = time.monotonic()
+            elif message.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED):
+                return '手机断开了连接'
+            elif message.type == WSMsgType.ERROR:
+                return '连接出错'
+
+    async def android_close(self, ident, code, reason):
+        """Close one phone's connection: a new one from the same phone replaces it (1.2). Bounded like a write, because
+        a half-dead phone's close can hang too; the reason is kept for that connection's own log line."""
+        link = self.android.links.pop(ident, None)
+        if link is None:
+            return False
+        link.closed = True
+        link.why = reason
+        try:
+            await asyncio.wait_for(link.ws.close(code=code, message=reason.encode('utf-8')[:120]), ANDROID_WRITE)
+        except asyncio.TimeoutError:  # close can hang like a write: cut it, the reason is already kept
+            self.android.abort(link, reason)
+        except (ConnectionError, RuntimeError):
+            pass
+        return True
 
     def wake(self):
         """A phone was added: look at once instead of within SWEEP seconds."""
@@ -557,6 +1011,7 @@ class Push:
         while True:
             try:
                 self.look()
+                await self.sweep_android()
                 await self.sweep_islands()
             except Exception as exc:  # the database busy for a moment: the next look tries again
                 log.warning('push: %s', type(exc).__name__)
@@ -661,7 +1116,7 @@ class Push:
         if kind == 'snapshot':  # 0.6.4: what a restarted relay missed
             await self.snapshot(device, event)
             return
-        if kind not in (*WORDS, 'running', 'step') or app not in APPS or not isinstance(chat, str) or not 0 < len(chat) <= 200:
+        if kind not in (*WORDS, 'running', 'step') or not valid_app(app) or not isinstance(chat, str) or not 0 < len(chat) <= 200:
             return
         now = self.clock()
         self.last_event[device] = now  # an event just came from this computer: its stream is alive
@@ -678,9 +1133,15 @@ class Push:
                 legacy = db.execute('SELECT a.*, d.label FROM push_activities a JOIN devices d ON d.id=a.device '
                                     'WHERE a.device=? AND a.app=? AND a.chat=? ORDER BY a.refreshed DESC LIMIT 1',
                                     (device, app, chat)).fetchone()
-            phones = [dict(r) for r in db.execute('SELECT * FROM push_phones WHERE owner=?', (computer['owner'],))] if computer else []
+            phones = [dict(r) for r in db.execute(
+                'SELECT p.*, COALESCE(pp.protocol, 1) AS protocol FROM push_phones p '
+                'LEFT JOIN push_phone_protocol pp ON pp.token=p.token WHERE p.owner=? AND p.platform="ios"',
+                (computer['owner'],))] if computer else []
         if not fresh or not computer:
             return
+        self.remember_meta(app, event)
+        meta = self.agent_meta(app, event)
+        min_protocol = _parse_protocol(event.get('min_protocol'), default=1 if app in LEGACY_APPS else 2)
         owner, conv = computer['owner'], (device, app, chat)
         aged = self._aged(event, now)  # read back after a break: only the island changes, no banner or sound
         quiet = bool(event.get('quiet')) or aged  # the phone has this conversation open: no banner, but the island still changes
@@ -693,6 +1154,7 @@ class Push:
                 return
             self.step_last[conv] = now
             since, turn, started, ended, source = self.remember_step(owner, device, app, chat, action, title, now)
+            await self.android.conversation(owner, device, app, chat, automation=automation_of(event))  # 2.4
             if islands:
                 agg = self.aggregate(device, now)
                 for row in islands:
@@ -705,11 +1167,13 @@ class Push:
                 self.decided(kind, app, chat, '岛静默', f'动作变成 {action}', started=started, ended=now, source=source)
             return
         state, since, turn, started, ended, source = self.remember(owner, device, app, chat, kind, event, title, now)
+        await self.android_event(owner, device, app, chat, kind, event, now, turn, ended, title, computer['label'],
+                                 quiet, aged, meta)  # 2.3-2.4: the Android phones' conversation and notice
         if islands:  # 0.6.3: one island for the whole computer, its counts and list built from every conversation
             if kind in ('done', 'failed') and not aged:
                 # The record goes in at once (user 10-28): the island can stay up for the computer's other work.
                 await self.notice(owner, device, app, chat, kind, computer['label'], phones, now, turn, title,
-                                  loud=False, force=True, ended=ended)
+                                  loud=False, force=True, ended=ended, min_protocol=min_protocol, meta=meta)
             if kind == 'running':
                 self.starts[conv] = {'since': since, 'title': title}
             loud = self.may_pop(owner, conv, kind, now) and not quiet
@@ -721,7 +1185,7 @@ class Push:
                     return
                 loud2 = self.may_ring(owner, now)
                 went, why = await self.notice(owner, device, app, chat, kind, computer['label'], phones, now, turn,
-                                              title, loud2, ended=ended)
+                                              title, loud2, ended=ended, min_protocol=min_protocol, meta=meta)
                 if went and loud2:
                     self.rang[owner] = now
                 self.decided(kind, app, chat, ('通知响' if loud2 else '通知静默') if went else '不发',
@@ -733,7 +1197,7 @@ class Push:
                                                   priority=10 if state_change else 5, force=state_change,
                                                   working=agg['working'], waiting=agg['waiting'], peers=agg['peers'],
                                                   step=agg.get('step'), ended=agg.get('ended'), more=agg.get('more'),
-                                                  alert_title=notice_title(title, app, computer['label']),
+                                                  alert_title=notice_title(title, app, computer['label'], meta),
                                                   alert_body=notice_body(kind, turn, now, ended),
                                                   fallback=fallback_notice if not quiet else None)
                 took = status in ('sent', 'queued', 'same') or took
@@ -743,7 +1207,7 @@ class Push:
             if not took and kind != 'running' and not quiet:  # every island's token is dead: the notice is the only word
                 loud = self.may_ring(owner, now)
                 went, why = await self.notice(owner, device, app, chat, kind, computer['label'], phones, now, turn,
-                                              title, loud, ended=ended)
+                                              title, loud, ended=ended, min_protocol=min_protocol, meta=meta)
                 if went and loud:
                     self.rang[owner] = now
                 self.decided(kind, app, chat, ('通知响' if loud else '通知静默') if went else '不发',
@@ -791,7 +1255,7 @@ class Push:
             return
         loud = self.may_ring(owner, now)
         went, why = await self.notice(owner, device, app, chat, kind, computer['label'], phones, now, turn, title, loud,
-                                      ended=ended)
+                                      ended=ended, min_protocol=min_protocol, meta=meta)
         if went and loud:
             self.rang[owner] = now
         self.decided(kind, app, chat, ('通知响' if loud else '通知静默') if went else '不发', fallback + why,
@@ -882,6 +1346,7 @@ class Push:
         now = self.clock()
         self.snapshots[device] = now  # the computer's own word on what it is doing, after a break (11-01)
         self.last_event[device] = now  # a snapshot is an event too: the stream is alive
+        gone = []  # conversations this snapshot took as over: their Android cards must go too (2.4)
         with self.store.connect() as db:
             computer = db.execute('SELECT owner,label FROM devices WHERE id=? AND revoked=0', (device,)).fetchone()
             if not computer:
@@ -896,8 +1361,9 @@ class Push:
                     continue
                 app, chat = item.get('app'), item.get('chat')
                 state = item.get('state')
-                if app not in APPS or not isinstance(chat, str) or not 0 < len(chat) <= 200 or state not in ('working', 'waiting'):
+                if not valid_app(app) or not isinstance(chat, str) or not 0 < len(chat) <= 200 or state not in ('working', 'waiting'):
                     continue
+                self.remember_meta(app, item, db=db)
                 started = self._moment(item.get('started'), item.get('since') or now)
                 since = started if state == 'working' else int(now)
                 step = str(item.get('step') or '')
@@ -937,6 +1403,7 @@ class Push:
                     db.execute('UPDATE push_conversations SET state="gone",refreshed=?,step="" '
                                'WHERE device=? AND app=? AND chat=?', (now, device, *key))
                     self.snapshot_misses.pop((device, *key), None)
+                    gone.append(key)
                     log.info('push: snapshot %s：%s %s 不在电脑的清单里，算结束（原来%s）', chat_tail(device), key[0],
                              chat_tail(key[1]), '等你' if row['state'] == 'waiting' else '在干活')
                 else:
@@ -944,6 +1411,8 @@ class Push:
             for conv in list(self.snapshot_misses):
                 if conv[0] == device and (conv[1], conv[2]) in seen:
                     self.snapshot_misses.pop(conv, None)
+        for app, chat in gone:
+            await self.android.conversation(owner, device, app, chat)  # 2.4: state gone takes the card away
         if islands:
             agg = self.aggregate(device, now)
             for row in islands:
@@ -1037,14 +1506,74 @@ class Push:
         log.info('push: %s %s %s -> %s (%s; %s; 开始 %s)', kind, app, chat_tail(chat), route, why, timing,
                  source or '不知道')
 
+    async def android_event(self, owner, device, app, chat, kind, event, now, turn, ended, title, label, quiet, aged,
+                            meta=None):
+        """design-2 2.3/2.4: what an Android phone hears of one event. The conversation always goes (the lock screen
+        card); a notice follows the iPhone's own rules, with this account's Android notices counted apart."""
+        automation = automation_of(event)
+        await self.android.conversation(owner, device, app, chat, automation=automation)
+        if quiet or aged or kind not in WORDS:  # 2.3: fresh, not quiet, done/failed/waiting
+            return False
+        phones = self.android.phones(owner)  # also the ones that are away: their buffers are filled below
+        if not phones:
+            return False
+        key = (device, app, chat, kind)
+        if now - self.android_sent.get(key, -PER_CHAT) < PER_CHAT:
+            return False
+        hour = [t for t in self.android_hours.get(owner, []) if now - t < 3600]
+        if len(hour) >= PER_HOUR:
+            self.android_hours[owner] = hour
+            return False
+        self.android_hours[owner] = hour + [now]
+        self.android_sent = {k: t for k, t in self.android_sent.items() if now - t < PER_CHAT}
+        self.android_sent[key] = now
+        meta = self.agent_meta(app, meta)
+        loud = owner not in self.android_rang or now - self.android_rang[owner] >= RING_GAP
+        went = await self.android.notice(owner, device, app, chat, kind, notice_title(title, app, label, meta),
+                                         app_label(app, label, meta), turn, now, ended, loud, automation, phones)
+        if went and loud:
+            self.android_rang[owner] = now
+        return went
+
+    async def sweep_android(self):
+        """design-2 2.6: which of an account's computers are online, said when it changes; a phone whose row is gone
+        (a new password) loses its connection too, as an iPhone's row would be dropped."""
+        now = self.clock()
+        with self.store.connect() as db:
+            owners = {r[0] for r in db.execute("SELECT DISTINCT owner FROM push_phones WHERE platform='android'")}
+            owned = {r['id']: (r['owner'], r['label']) for r in db.execute(
+                'SELECT id,owner,label FROM devices WHERE revoked=0')}
+            known = {r[0] for r in db.execute('SELECT id FROM push_phones')}
+        for ident in list(self.android.links):
+            if ident not in known:
+                await self.android_close(ident, 1000, '这部手机已经不在账号里了')
+        for owner in owners:
+            online = {device for device, (who, _) in owned.items()
+                      if who == owner and device in self.hub.connections and self.heard(device, now)}
+            before = self.android.online.get(owner)
+            self.android.online[owner] = online
+            if before is None:
+                continue  # the phone's hello just said which computers are online
+            for device in before - online:
+                await self.android.computer(owner, device, owned.get(device, (owner, ''))[1], False)
+            for device in online - before:
+                await self.android.computer(owner, device, owned[device][1], True)
+        for owner in list(self.android.online):
+            if owner not in owners:
+                self.android.online.pop(owner, None)
+
     async def notice(self, owner, device, app, chat, kind, label, phones, now, turn=0, title='', loud=True, force=False,
-                     ended=0):
+                     ended=0, min_protocol=1, meta=None):
         """A normal notification on the lock screen: the conversation's title over 模型 · 电脑 over the state (user
         10-28), one stack per computer and one row per conversation. Only for a conversation without a working island,
         and never while the phone shows it. [force] is the computer island's record, which skips the per-chat hold.
         Says whether it went, and why it did not or why it was silent."""
+        phones = [phone for phone in phones if phone.get('platform', 'ios') == 'ios']  # APNs knows iPhones only (2.2)
         if not phones:
             return False, '这个账号没有登记的手机'
+        eligible = [phone for phone in phones if self.protocol_of(phone) >= min_protocol]
+        if not eligible:
+            return False, '登记的手机协议版本太低，不推这个助手'
         if not force and now - self.sent.get((device, app, chat, kind), -PER_CHAT) < PER_CHAT:
             return False, '同一对话同一种事一分钟内已经发过'
         hour = [t for t in self.hours.get(owner, []) if now - t < 3600]
@@ -1055,18 +1584,22 @@ class Push:
             self.hours[owner] = hour + [now]
         self.sent = {k: t for k, t in self.sent.items() if now - t < PER_CHAT}
         self.sent[(device, app, chat, kind)] = now
-        fallback = f'{APPS[app]} · {label}'
+        meta = self.agent_meta(app, meta)
+        fallback = app_label(app, label, meta)
         collapse = notice_collapse(device, app, chat)
+        teleply = teleply_payload(device, app, chat, meta)
         for phone in phones:
+            if self.protocol_of(phone) < min_protocol:
+                continue
             lang = language_of(phone.get('language'))
-            aps = {'alert': {'title': notice_title(title, app, label), 'subtitle': fallback,
+            aps = {'alert': {'title': notice_title(title, app, label, meta), 'subtitle': fallback,
                              'body': notice_body(kind, turn, now, ended, lang)},
                    'thread-id': notice_thread(device), 'category': NOTICE_CATEGORY}
             if loud:
                 aps['sound'] = 'default'
             else:
                 aps['interruption-level'] = 'passive'
-            payload = {'aps': aps, 'teleply': {'d': device, 'a': app, 'c': chat}}
+            payload = {'aps': aps, 'teleply': dict(teleply)}
             await self.send(phone, payload, collapse, now + KEEP[kind], priority=10 if loud else 5)
         return True, '第一件，响一次' if loud else f'{RING_GAP} 秒内刚响过，静默进通知中心'
 
@@ -1109,7 +1642,8 @@ class Push:
                                step=step, ended=ended or None, more=more)
         alert_payload = None
         if alert:
-            alert_payload = {'title': alert_title or f'{APPS[row["app"]]} · {row["label"]}',
+            meta = self.agent_meta(row['app']) if row.get('app') else None
+            alert_payload = {'title': alert_title or app_label(row['app'], row['label'], meta),
                              'body': alert_body or {'waiting': '有个对话在等你处理', 'done': '有个对话好了',
                                                     'failed': '有个对话出错停了'}.get(state, '有个对话好了'),
                              'sound': 'default'}
@@ -1224,6 +1758,7 @@ class Push:
         content = island_state(agg['state'], agg['since'], agg['turn'], peers=agg['peers'],
                                working=agg['working'], waiting=agg['waiting'], step=agg.get('step'),
                                ended=agg.get('ended') or None, more=agg.get('more'))
+        meta = self.agent_meta(app)
         sent = False
         for start in starts:
             lang = language_of(start.get('language'))
@@ -1232,7 +1767,7 @@ class Push:
                                               'computer': computer['label'], 'title': ''},
                                'content-state': content,
                                # Apple wants an alert to start an island from afar; it carries no sound (user 10-28).
-                               'alert': {'title': notice_title(title, app, computer['label']),
+                               'alert': {'title': notice_title(title, app, computer['label'], meta),
                                          'body': 'Work started' if english(lang) else '开始干活了'},
                                'input-push-token': 1}}
             status, reason = await self.send_live(start['environment'], start['token'], payload, priority=10)
@@ -1409,7 +1944,11 @@ class Push:
             if row['app']:  # a 0.6.2 phone's island for one conversation: its record is left now
                 if await self.end_island(row, int(now)):
                     with self.store.connect() as db:
-                        phones = [dict(r) for r in db.execute('SELECT * FROM push_phones WHERE owner=?', (row['owner'],))]
+                        phones = [dict(r) for r in db.execute(
+                            'SELECT p.*, COALESCE(pp.protocol, 1) AS protocol FROM push_phones p '
+                            'LEFT JOIN push_phone_protocol pp ON pp.token=p.token '
+                            'WHERE p.owner=? AND p.platform="ios"',
+                            (row['owner'],))]
                     recorded = await self.record_notice(row, phones, int(now))
                     with self.store.connect() as db:
                         db.execute('DELETE FROM push_activities WHERE id=?', (row['id'],))
@@ -1423,25 +1962,39 @@ class Push:
     async def record_notice(self, row, phones, now):
         """The record a finished island leaves: a silent notice in the notification centre, with the same stack and
         row as any other notice of that conversation. It never makes a sound or a banner."""
+        phones = [phone for phone in phones if phone.get('platform', 'ios') == 'ios']  # APNs knows iPhones only (2.2)
         if not phones:
             return False
         app, chat, label = row['app'], row['chat'], row['label']
-        fallback = f'{APPS[app]} · {label}'
+        min_protocol = 1 if app in LEGACY_APPS else 2
+        eligible = [phone for phone in phones if self.protocol_of(phone) >= min_protocol]
+        if not eligible:
+            return False
+        meta = self.agent_meta(app)
+        fallback = app_label(app, label, meta)
         collapse = notice_collapse(row['device'], app, chat)
+        teleply = teleply_payload(row['device'], app, chat, meta)
         for phone in phones:
+            if self.protocol_of(phone) < min_protocol:
+                continue
             lang = language_of(phone.get('language'))
-            aps = {'alert': {'title': notice_title(row.get('title', ''), app, label), 'subtitle': fallback,
+            aps = {'alert': {'title': notice_title(row.get('title', ''), app, label, meta), 'subtitle': fallback,
                              'body': notice_body(row['state'], row['turn'], row['since'] or now, row['since'] or now,
                                                  lang)},
                    'thread-id': notice_thread(row['device']), 'category': NOTICE_CATEGORY,
                    'interruption-level': 'passive'}
-            payload = {'aps': aps, 'teleply': {'d': row['device'], 'a': app, 'c': chat}}
+            payload = {'aps': aps, 'teleply': dict(teleply)}
             await self.send(phone, payload, collapse, now + KEEP.get(row['state'], 86400), priority=5)
         return True
 
     async def send(self, phone, payload, collapse, expires, priority=10):
         """To one phone, once more after a moment when Apple or the network had a hiccup. A token Apple says is
-        dead is dropped. Priority 5 for a silent notice (user 10-28)."""
+        dead is dropped. Priority 5 for a silent notice (user 10-28). Only ever an iPhone's (design-2 2.2)."""
+        if self.sender is None:
+            return 0, 'push off'
+        if phone.get('platform', 'ios') != 'ios':  # Apple would refuse an Android phone's fingerprint (2.2)
+            log.warning('push: %s -> 不发给苹果（这一行不是 iPhone）', short(phone.get('token', '')))
+            return 0, 'not an iPhone'
         for attempt in (1, 2):
             try:
                 status, reason = await self.sender.send(phone['environment'], phone['token'], payload, collapse, expires,
@@ -1456,6 +2009,7 @@ class Push:
         with self.store.connect() as db:
             if gone:
                 db.execute('DELETE FROM push_phones WHERE id=?', (phone['id'],))
+                db.execute('DELETE FROM push_phone_protocol WHERE token=?', (phone['token'],))
             else:
                 result = time.strftime('%m-%d %H:%M', time.localtime(self.clock())) + (' ok' if status == 200 else f' {status} {reason}'.rstrip())
                 db.execute('UPDATE push_phones SET result=? WHERE id=?', (result, phone['id']))
