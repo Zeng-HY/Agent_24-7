@@ -36,8 +36,8 @@ def association(path):
         if re.fullmatch('[A-Z0-9]{10}', team):
             return {'webcredentials': {'apps': [team + '.' + package]}}
     else:
-        prints = [s.strip().upper() for s in os.getenv('AR_ANDROID_SHA256', '').split(',')]
-        if all(re.fullmatch('(?:[A-F0-9]{2}:){31}[A-F0-9]{2}', s) for s in prints):
+        prints = [s.strip().upper() for s in os.getenv('AR_ANDROID_SHA256', '').split(',') if s.strip()]
+        if prints and all(re.fullmatch('(?:[A-F0-9]{2}:){31}[A-F0-9]{2}', s) for s in prints):
             return [{'relation': ['delegate_permission/common.handle_all_urls',
                                   'delegate_permission/common.get_login_creds'],
                      'target': {'namespace': 'android_app', 'package_name': package,
@@ -174,8 +174,8 @@ class Service:
             response=await handler(request)
             if not response.prepared:
                 token = request.cookies.get(COOKIE)
-                if (token and COOKIE not in response.cookies and
-                        request.path not in ('/account/logout', '/account/password', '/account/delete') and
+                if (token and 200 <= response.status < 300 and COOKIE not in response.cookies and
+                        request.path not in ('/account/logout', '/account/password', '/account/delete', '/account/reset') and
                         self.store.renew_session(token)):
                     response.set_cookie(COOKIE, token, path='/', secure=True, httponly=True,
                                         samesite='Strict', max_age=TTL)
@@ -333,9 +333,10 @@ class Service:
             if data.get('pin'):session=self.store.start_session(await self.costly(request,self.store.consume_pin,data.get('email',''),'signup',data['pin']))
             else:await self.costly(request,self.store.consume_email,data.get('code',''))
         elif action=='reset':
-            session=''
-            if data.get('pin'):await self.costly(request,self.store.consume_pin,data.get('email',''),'reset',data['pin'],data.get('password',''))
-            else:await self.costly(request,self.store.reset_compatible,data.get('code',''),data.get('password',''))
+            if data.get('pin'):session=self.store.start_session(await self.costly(request,self.store.consume_pin,data.get('email',''),'reset',data['pin'],data.get('password','')))
+            else:
+                await self.costly(request,self.store.reset_compatible,data.get('code',''),data.get('password',''))
+                session=''
         elif action=='delete':  # 删除账号, asked for again with the password; nothing of the account is kept
             for ident in await self.costly(request,self.store.delete_account,token,data.get('password','')):
                 await self.hub.disconnect(ident,'账号被删除')

@@ -33,7 +33,7 @@ def main(argv=None):
     branch = git('rev-parse', '--abbrev-ref', 'HEAD')
     if branch != 'main' and not args.allow_branch:
         raise SystemExit('打包需要 main 分支')
-    if not args.allow_dirty and git('status', '--porcelain'):
+    if not args.allow_dirty and git('status', '--porcelain', '--untracked-files=no'):
         raise SystemExit('请先提交工作区改动')
     build = dict(branch=branch, commit=git('rev-parse', 'HEAD'),
                  built_at=datetime.now(timezone.utc).isoformat())

@@ -72,6 +72,20 @@ class Requests(unittest.IsolatedAsyncioTestCase):
     async def test_delete(self):
         await self.revoke('delete', {'password':'initial-password'})
 
+    async def test_pin_reset_still_starts_session(self):
+        owner = self.store.owner(self.token)
+        with self.store.connect() as db:
+            db.execute('INSERT INTO account_emails VALUES (?,?)', (owner, 'alice@example.com'))
+        code = self.store.email_grant('reset', 'alice@example.com')
+        response = await self.client.post('/account/reset', headers={'Host':'relay.test', 'Origin':'https://relay.test'},
+                                          json={'email':'alice@example.com', 'pin':code.pin, 'password':'brand-new-password'})
+        self.assertEqual(response.status, 200)
+        new_cookie = response.cookies[COOKIE]
+        self.assertTrue(new_cookie.value)
+        self.assertEqual(new_cookie['max-age'], str(TTL))
+        self.assertTrue(self.store.valid(new_cookie.value))
+        self.assertFalse(self.store.valid(self.token))
+
     async def test_unexpected(self):
         with patch.object(self.store, 'profile', side_effect=RuntimeError('private details')), self.assertLogs(level='ERROR'):
             response = await self.client.get('/account/state', headers=self.headers)
