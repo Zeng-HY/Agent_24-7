@@ -49,7 +49,6 @@ struct LoginView: View {
                     .padding(.top, 4)
             }
         }
-        .onChange(of: model.origin) { name = "" }
         // A password belongs to its form; the code follows the model, which empties it after a refusal or a resend.
         .onChange(of: model.forms.mode) { password = "" }
         .onChange(of: model.forms.code) { if code != model.forms.code { code = model.forms.code } }
@@ -58,6 +57,7 @@ struct LoginView: View {
             if digits != code { code = digits } else if digits != model.forms.code { model.enterCode(digits) }
         }
         // 注册开没开 is asked again when this page comes up and its answer is unknown or ten minutes old (design 11-29).
+        .onChange(of: model.origin.key, initial: true) { name = model.rememberedAccount }
         .onAppear { model.signupPageShown() }
         .onDisappear { password = "" }
     }
@@ -221,7 +221,6 @@ struct LoginView: View {
         let typed = password
         switch mode {
         case .login:
-            password = ""
             model.login(name: name, password: typed)
         case .register: model.register(email: name, password: typed)
         case .verify: model.verify()

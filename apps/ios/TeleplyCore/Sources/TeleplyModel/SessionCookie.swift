@@ -34,7 +34,8 @@ public struct SessionCookie: Sendable, Equatable, Codable {
             var expires: Date?
             for attribute in parts.dropFirst() {
                 let pieces = attribute.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                switch pieces[0].lowercased() {
+                guard let key = pieces.first else { continue }
+                switch key.lowercased() {
                 case "secure": secure = true
                 case "httponly": httpOnly = true
                 case "path": path = pieces.count > 1 ? pieces[1] : ""
@@ -45,7 +46,10 @@ public struct SessionCookie: Sendable, Equatable, Codable {
                 }
             }
             guard secure, httpOnly, !domain, path == "/", !value.isEmpty else { return nil }
-            if let maxAge { expires = now.addingTimeInterval(maxAge) }
+            if let maxAge {
+                guard maxAge.isFinite else { return nil }
+                expires = now.addingTimeInterval(maxAge)
+            }
             if let expires, expires <= now { return nil }
             return SessionCookie(value: value, expires: expires)
         }

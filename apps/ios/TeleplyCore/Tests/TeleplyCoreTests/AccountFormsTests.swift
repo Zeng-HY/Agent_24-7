@@ -220,7 +220,8 @@ struct AccountFlowTests {
              push: any PushPlatform = NoPush(), island: any IslandPlatform = NoIsland()) -> AppModel {
         let clock = clock
         return AppModel(services: AppServices(store: store, vault: vault, transport: relay, demo: { DemoTransport() }, pacer: IdlePacer(),
-                                              newScope: { "scope-1" }, now: { clock.now }, push: push, island: island))
+                                              newScope: { "scope-1" }, now: { clock.now }, push: push, island: island),
+                        groupingDefaults: UserDefaults(suiteName: UUID().uuidString)!)
     }
 
     /// Waits for 重新发送, which runs beside the page's own work.
@@ -403,7 +404,9 @@ struct AccountFlowTests {
         #expect(model.forms.deleteError == "请在 60 秒后重试")
         relay.state.withLock { $0.wait = 0 }
         let before = await relay.log.items.count
+        #expect(model.rememberedAccount == "账号")
         #expect(await model.deleteAccount(password: "fixture-password"))
+        #expect(model.rememberedAccount.isEmpty)
         #expect(model.screen == .login && model.account == nil && model.device == nil && !model.expired && model.scope.isEmpty)
         #expect(model.forms.said == "账号已删除" && model.forms.deleteError == nil && model.error == nil)
         #expect(try vault.read(ServiceOrigin.default.key) == nil)

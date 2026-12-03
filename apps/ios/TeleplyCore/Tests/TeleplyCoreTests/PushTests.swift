@@ -209,6 +209,26 @@ struct PushFlowTests {
         #expect(tokens(world).isEmpty)
     }
 
+    @Test func failedSyncKeepsIntentAndRetriesAfterCooldown() async {
+        let world = DemoWorld(), platform = FakePush()
+        world.state.withLock { $0.pushAvailable = false }
+        platform.on = true
+        platform.allowed = .allowed
+        let model = await signedIn(world, push: platform)
+        model.pushToken(token)
+        for _ in 0..<100 where model.push.working { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.push.syncError != nil && platform.on)
+        world.state.withLock { $0.pushAvailable = true }
+        model.retryPushOnForeground()
+        await Task.yield()
+        #expect(tokens(world).isEmpty)
+        model.push.lastAttempt = .distantPast
+        model.retryPushOnForeground()
+        for _ in 0..<100 where model.push.syncError != nil { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.push.syncError == nil && model.push.phase == .on)
+        #expect(tokens(world) == [token])
+    }
+
     @Test func aTokenAtLaunchIsKeptForTheAccountWhileWanted() async {
         let world = DemoWorld(), push = FakePush()
         push.on = true

@@ -117,6 +117,7 @@ struct RootView: View {
             switch scenePhase {
             case .active:
                 model.setForeground(true)
+                model.retryPushOnForeground()
                 Task { await launchIsland() }
             case .background: model.setForeground(false)
             default: break

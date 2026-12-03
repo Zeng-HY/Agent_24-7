@@ -51,6 +51,8 @@ targets:
       path: Teleply/Resources/Teleply.entitlements
       properties:
         aps-environment: production
+        com.apple.developer.associated-domains:
+          - webcredentials:app.pocketagentdesk.com
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketagentdesk.teleply

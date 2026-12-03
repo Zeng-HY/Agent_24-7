@@ -42,12 +42,36 @@ struct RelayClientTests {
     @Test func failureMessagesMatchAndroid() {
         #expect(ServiceFailure(status: 401).message == "登录已失效，请重新登录；当前阅读位置已保留。")
         #expect(ServiceFailure(status: 409, code: "device_offline").message == "电脑已离线，请稍后刷新电脑列表。")
-        #expect(ServiceFailure(status: 503).message == "电脑已离线，请稍后刷新电脑列表。")
+        #expect(ServiceFailure(status: 503).message == "服务器出错了，请稍后再试。")
         #expect(ServiceFailure(status: 403).message == "服务拒绝访问，请核对服务地址或账号权限。")
         #expect(ServiceFailure(status: 404).message == "记录或电脑已不可用，请刷新列表。")
         #expect(ServiceFailure(status: 302).message == "服务返回了跳转，请在设置中填写正确的 HTTPS 服务地址。")
         #expect(ServiceFailure(status: 500, detail: "电脑上的服务出错").message == "电脑上的服务出错")
-        #expect(ServiceFailure(status: 500).message == "请求失败（HTTP 500），请核对后重试。")
+        #expect(ServiceFailure(status: 500).message == "服务器出错了，请稍后再试。")
+        #expect(ServiceFailure(status: 429).message == "操作太频繁，请稍后再试。")
+        #expect(ServiceFailure(status: 422).message == "请求失败（HTTP 422），请核对后重试。")
+    }
+
+    @Test func ordinaryResponseRenewsTheCookie() async throws {
+        let vault = MemoryCookieVault()
+        let client = RelayClient(origin: .default, transport: RecordingTransport { _ in
+            RelayResponse(status: 204, headers: ["set-cookie": "__Host-ar_account=new; Secure; HttpOnly; Path=/; Max-Age=3600"])
+        }, vault: vault)
+        try vault.write(client.origin.key, SessionCookie(value: "old", expires: nil))
+        _ = try await client.send(client.get("/account/config"))
+        #expect(try vault.read(client.origin.key)?.value == "new")
+        #expect(try vault.read(client.origin.key)?.expires != nil)
+    }
+
+    @Test func accountEditsSendExpectedFields() async throws {
+        let transport = RecordingTransport { _ in .json("{}") }
+        let client = RelayClient(origin: .default, transport: transport)
+        try await client.linkEmail(email: "a@example.com", old: "old")
+        try await client.changePassword(old: "old", password: "changed")
+        let requests = await transport.log.items
+        #expect(requests.map(\.url.path) == ["/account/link-email", "/account/password"])
+        #expect(try JSONValue.parse(try #require(requests[0].body)) == ["email": "a@example.com", "old": "old"])
+        #expect(try JSONValue.parse(try #require(requests[1].body)) == ["old": "old", "password": "changed"])
     }
 
     @Test func refusesOversizedOrUnreadableAnswers() async {
