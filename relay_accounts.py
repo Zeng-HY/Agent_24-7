@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 PASSWORD_LOCK = threading.Lock()  # Bound scrypt memory use on the 2 GiB server.
-TTL = 7 * 86400
+TTL = 30 * 86400
 
 
 def digest(value):
@@ -166,6 +166,7 @@ class Accounts:
             current = db.execute('SELECT password FROM users WHERE id=?', (row['id'],)).fetchone()
             if current['password'] != encoded:
                 raise ValueError('密码已变化，请重新登录')
+            db.execute('DELETE FROM sessions WHERE expires<=?', (time.time(),))
             db.execute('INSERT INTO sessions VALUES (?,?,?)', (digest(token), row['id'], time.time()+TTL))
         return token
 
@@ -176,6 +177,20 @@ class Accounts:
             row = db.execute('SELECT owner FROM sessions WHERE hash=? AND expires>?',
                              (digest(token), time.time())).fetchone()
             return row['owner'] if row else None
+
+    def renew_session(self, token):
+        now = time.time()
+        key = digest(token)
+        cutoff = now + TTL - 86400
+        with self.connect() as db:
+            row = db.execute('SELECT expires FROM sessions WHERE hash=?', (key,)).fetchone()
+            if not row or not now < row['expires'] < cutoff:
+                return False
+            updated = db.execute('UPDATE sessions SET expires=? WHERE hash=? AND expires>? AND expires<?',
+                                 (now + TTL, key, now, cutoff)).rowcount
+            if updated:
+                db.execute('DELETE FROM sessions WHERE expires<=?', (now,))
+            return bool(updated)
 
     def valid(self, token):
         return self.owner(token) is not None

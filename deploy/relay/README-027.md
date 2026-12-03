@@ -83,6 +83,8 @@ sudo python3 /home/admin/agent-relay-027-new/switch-domain.py
 
 ## 更新服务器
 
+默认要求当前分支为 main、工作区干净，并在生成压缩包前通过中转测试。请使用已安装测试依赖的 Python。应急时可分别用 `--allow-branch`、`--allow-dirty`、`--skip-tests` 跳过对应检查。
+
 在电脑的源码目录运行 `python deploy/relay/pack-027.py`，把生成的 `dist/agent-relay-0.27.0-dev.zip` 上传到 `/home/admin/`，然后：
 
 ```bash
@@ -142,3 +144,15 @@ Windows 更新版本由根目录 `windows-version.json` 维护。递增 build；
 ## 0.27.0-dev.3 新标志
 
 程序、安装包、窗口和任务栏换成新标志：黑色圆角方块里一个白色 A，横杠换成一个点，即「已连接」前面的那个点。托盘里的点只在这台电脑连上时亮，未连上时变暗，鼠标停留显示当前状态。手机网页的主屏幕图标同时更换；已添加到 iPhone 主屏幕的需删除后重新添加。全部图标由 `brand/make_icons.py` 生成，安卓和 iOS App 图标在下次构建时生效。
+
+### 手机域名验证
+
+执行 `sudo systemctl edit agent-relay-027.service` 创建 systemd drop-in，填写以下内容。Team ID 为十位大写字母或数字。Android 请填写正式应用签名证书的 SHA-256 指纹（冒号分隔的 32 组十六进制字节）。多个指纹以逗号分隔。
+
+```ini
+[Service]
+Environment="AR_APPLE_TEAM_ID=ABCDE12345"
+Environment="AR_ANDROID_SHA256=<正式证书指纹>"
+```
+
+替换示例后保存，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart agent-relay-027.service`。通过应用域名的 `/.well-known/apple-app-site-association` 和 `/.well-known/assetlinks.json` 检查结果。相应变量缺失或无效时返回 404。

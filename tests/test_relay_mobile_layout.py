@@ -1,4 +1,4 @@
-"""WebKit layout checks for the account home and relay connection panel."""
+"""WebKit layout checks for the account home and relay device menu."""
 import json,sys,unittest
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -9,7 +9,7 @@ from relay_pages import scoped_page
 
 
 class MobileLayout(unittest.TestCase):
-    def test_account_home_and_connection_panel(self):
+    def test_account_home_and_device_menu(self):
         shots=ROOT/'attachments/qa-mobile-layout';shots.mkdir(parents=True,exist_ok=True)
         with sync_playwright() as pw:
             browser=pw.webkit.launch();page=browser.new_page(viewport={'width':390,'height':844},reduced_motion='reduce')
@@ -31,22 +31,21 @@ class MobileLayout(unittest.TestCase):
                 self.assertGreaterEqual(brand.evaluate('n=>parseFloat(getComputedStyle(n).fontSize)'),24)
                 self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
             page.set_viewport_size({'width':390,'height':844});page.screenshot(path=str(shots/'home.png'))
-            # Use a scoped device page: the routing injection must style its own dialog.
+            # A scoped device page links directly to the account picker.
             source=b'<html><head><meta charset="utf-8"></head><body><aside id="navSheet"><div class="box"></div></aside></body></html>'
-            page.unroute_all();page.route('https://relay.test/**',lambda r:r.fulfill(body=scoped_page(source,'a'*32),content_type='text/html'))
+            page.unroute_all();page.route('https://relay.test/**',lambda r:r.fulfill(body=scoped_page(source,'a'*32),content_type='text/html; charset=utf-8'))
             page.goto('https://relay.test/d/'+'a'*32+'/')
-            trigger=page.get_by_role('button',name='连接设置',exact=True)
+            account=page.get_by_role('button',name='账号与电脑',exact=True)
+            refresh=page.get_by_role('button',name='刷新',exact=True)
             for width,height in [(390,844),(320,568),(844,390)]:
-                page.set_viewport_size({'width':width,'height':height});trigger.click()
-                panel=page.locator('dialog');panel.wait_for(state='visible');r=panel.bounding_box()
-                self.assertGreaterEqual(r['x'],0);self.assertLessEqual(r['x']+r['width'],width)
-                self.assertGreaterEqual(r['y'],0);self.assertLessEqual(r['y']+r['height'],height)
-                self.assertEqual(panel.evaluate('n=>getComputedStyle(n).borderRadius'),'26px')
-                page.keyboard.press('Escape');page.locator('dialog').wait_for(state='detached')
-                self.assertTrue(trigger.evaluate('n=>n===document.activeElement'))
-            page.set_viewport_size({'width':390,'height':844});trigger.click();page.screenshot(path=str(shots/'connection.png'))
-            page.get_by_role('button',name='完成',exact=True).click();page.locator('dialog').wait_for(state='detached')
-            trigger.click();page.mouse.click(1,1);page.locator('dialog').wait_for(state='detached')
+                page.set_viewport_size({'width':width,'height':height})
+                for button in (account, refresh):
+                    button.wait_for(state='visible')
+                    rect=button.bounding_box()
+                    self.assertGreaterEqual(rect['x'],0)
+                    self.assertLessEqual(rect['x']+rect['width'],width)
+            account.click()
+            page.wait_for_url('https://relay.test/account?choose=1')
             self.assertEqual(errors,[]);browser.close()
 
 
