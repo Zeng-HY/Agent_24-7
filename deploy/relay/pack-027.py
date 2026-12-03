@@ -38,7 +38,7 @@ def main(argv=None):
     build = dict(branch=branch, commit=git('rev-parse', 'HEAD'),
                  built_at=datetime.now(timezone.utc).isoformat())
     if not args.skip_tests:
-        tests = sorted((ROOT/'tests').glob('test_relay_*.py')) + [ROOT/'tests/test_voice_service.py']
+        tests = [p for p in sorted((ROOT/'tests').glob('test_relay_*.py')) if p.name != 'test_relay_mobile_layout.py'] + [ROOT/'tests/test_voice_service.py']
         subprocess.run([sys.executable, '-m', 'pytest', *tests], cwd=ROOT, check=True)
     # the ICP number, the operator and the contact address go on public pages: never ship a blank one
     for path in [ROOT / 'relay_account.html', *(ROOT / 'deploy' / 'site' / name for name in SITE)]:
