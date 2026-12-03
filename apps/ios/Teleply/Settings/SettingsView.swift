@@ -225,8 +225,8 @@ private struct AccountUpdateView: View {
             if changingPassword {
                 SecureField("新密码", text: $new).textContentType(.newPassword)
                 SecureField("确认新密码", text: $confirmation).textContentType(.newPassword)
-                if new.count < 12 { Text("新密码至少需要 12 个字符。") }
-                else if new != confirmation { Text("两次输入的新密码不一致。") }
+                if !new.isEmpty && new.count < 12 { Text("新密码至少需要 12 个字符。").foregroundStyle(Palette.danger) }
+                else if !confirmation.isEmpty && new != confirmation { Text("两次输入的新密码不一致。").foregroundStyle(Palette.danger) }
             } else {
                 TextField("邮箱", text: $email).textContentType(.emailAddress)
                     .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -246,7 +246,7 @@ private struct AccountUpdateView: View {
                 }
             }.disabled(working || old.isEmpty || (changingPassword ? new.count < 12 || new != confirmation : email.isEmpty))
             if let result { Text(result) }
-            if changingPassword { Text("修改后，所有已登录的设备都需要用新密码重新登录") }
+            if changingPassword { Text("修改后，所有已登录的设备都需要用新密码重新登录").foregroundStyle(Palette.muted) }
         }
         .navigationTitle(changingPassword ? L("修改密码") : (model.account?.email.isEmpty == false ? L("更换邮箱") : L("关联邮箱")))
     }
@@ -371,7 +371,9 @@ private struct AboutSettingsView: View {
             Section {
                 // Inside the app, not in Safari (App Review).
                 Button("使用帮助") { InAppBrowser.open(support) }
+                    .foregroundStyle(Palette.ink)
                 Button("反馈问题") { copyDiagnostics() }
+                    .foregroundStyle(Palette.ink)
                     .confirmationDialog("已复制脱敏诊断信息", isPresented: $feedback, titleVisibility: .visible) {
                         Button("使用帮助") { InAppBrowser.open(support) }
                         Button("邮件联系") { UIApplication.shared.open(URL(string: "mailto:390116927@qq.com")!) }

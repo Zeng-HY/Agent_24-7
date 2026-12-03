@@ -660,7 +660,8 @@ public final class AppModel {
             guard current(g) else { return }
             voiceEnabled = config?.voiceEnabled ?? false
         }
-        if !fixture { groupingDefaults.set(identifier ?? forms.email, forKey: "teleply.account." + origin.key) }
+        let remembered = (identifier ?? (forms.email.isEmpty ? account.email : forms.email)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !fixture && !remembered.isEmpty { groupingDefaults.set(remembered, forKey: "teleply.account." + origin.key) }
         forms.reset()
         // A computer id belongs to exactly one account: the same computer means the same account came back.
         let previousDevice = device, previousChat = chat

@@ -49,7 +49,6 @@ struct LoginView: View {
                     .padding(.top, 4)
             }
         }
-        .onChange(of: model.origin) { name = "" }
         // A password belongs to its form; the code follows the model, which empties it after a refusal or a resend.
         .onChange(of: model.forms.mode) { password = "" }
         .onChange(of: model.forms.code) { if code != model.forms.code { code = model.forms.code } }
