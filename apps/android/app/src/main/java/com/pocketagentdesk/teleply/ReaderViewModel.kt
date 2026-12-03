@@ -386,8 +386,15 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         begin(g)
     }
     /** 退出登录 (web account menu): the service forgets the sign-in, this phone its cookie and where it was. */
+    private suspend fun rememberIfMissing(s: ReaderState): ReaderState {
+        if (s.fixture || s.rememberedLogin.isNotBlank()) return s
+        val email = s.account?.email?.trim().orEmpty()
+        if (email.isBlank()) return s
+        store.rememberLogin(s.origin, email)
+        return s.copy(rememberedLogin = email)
+    }
     fun changePassword(old: String, password: String) = operation { g ->
-        val s = state.value
+        val s = rememberIfMissing(state.value)
         requireNotNull(api).changePassword(old, password)
         runCatching { pushSignedOut() }
         signedOut(g, s, "密码已更新，请用新密码登录")
@@ -398,7 +405,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     }
     fun logout() = operation { g ->
         pendingNotification=null
-        val s=state.value
+        val s=rememberIfMissing(state.value)
         // 遥应通知 first, while the sign-in still lets the relay forget this phone (design-2 §1.1).
         runCatching { pushSignedOut() }
         try { api?.logout() } catch (e: CancellationException) { throw e } catch (_: Exception) { /* the cookie is gone here either way */ }
