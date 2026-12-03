@@ -15,6 +15,46 @@ import org.junit.Assert.*
 import java.util.concurrent.TimeUnit
 
 class RelayApiTest {
+    @Test fun renewsOnlyOnEligibleResponses() = runTest {
+        val key = server.url("/").toString()
+        val writes = mutableListOf<String?>()
+        val recording = object : CookieVault by vault {
+            override fun write(origin: String, cookie: String?) {
+                writes += cookie
+                vault.write(origin, cookie)
+            }
+        }
+        val api = RelayApi(key, recording, client)
+        fun reply(value: String) = server.enqueue(MockResponse().setBody("{}").addHeader("Set-Cookie",
+            "__Host-ar_account=$value; Path=/; Secure; HttpOnly; Max-Age=3600"))
+        reply("renewed")
+        api.accountConfig()
+        assertTrue(vault.read(key).orEmpty().contains("=renewed;"))
+        reply("")
+        api.accountConfig()
+        assertTrue(vault.read(key).orEmpty().contains("=renewed;"))
+        for (route in listOf("logout", "password", "delete")) {
+            reply("forbidden")
+            when (route) {
+                "logout" -> api.logout()
+                "password" -> api.changePassword("old", "new-password")
+                else -> api.deleteAccount("old")
+            }
+            assertNull(vault.read(key))
+            assertFalse(writes.any { it?.contains("=forbidden;") == true })
+        }
+    }
+
+    @Test fun serviceAndPushMessages() {
+        assertEquals("服务器出错了，请稍后再试。", ServiceFailure(503).message)
+        assertEquals("操作太频繁，请稍后再试。", ServiceFailure(429).message)
+        assertEquals("请求失败（HTTP 400），请核对后重试。", ServiceFailure(400).message)
+        for (phase in listOf(PushPhase.NeedsRenew, PushPhase.Error)) {
+            assertEquals("异常", pushSummary(true, PushStatus(true, phase)))
+            assertEquals("未开启", pushSummary(false, PushStatus(false, phase)))
+        }
+    }
+
     @Test fun forkUsesSinglePostAndExplainsMissingRoute() = runTest {
         val body = JSONObject().put("id", "parent").put("prompt", "问题").put("request_id", "fixed").put("environment", "same-directory")
         response("""{"ok":true,"id":"child","prompt_sent":true}""")

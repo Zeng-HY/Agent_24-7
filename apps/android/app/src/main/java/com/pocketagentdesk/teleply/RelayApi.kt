@@ -91,6 +91,8 @@ interface ReadApi {
     suspend fun renameDevice(device: String, label: String) { error("当前服务不支持重命名电脑") }
     suspend fun revokeDevice(device: String) { error("当前服务不支持移除电脑") }
     /** 删除账号 (web account menu): the password again; the account, its email, computers and notices go for good. */
+    suspend fun changePassword(old: String, password: String) { error("当前服务不支持此操作") }
+    suspend fun linkEmail(email: String, old: String) { error("当前服务不支持此操作") }
     suspend fun deleteAccount(password: String) { error("当前服务不支持删除账号") }
     /** 遥应通知's phone registration (design-2 §1.1), with this phone's sign-in cookie; [token] is sha256 of its key. */
     suspend fun pushRegister(token: String, label: String, version: String, language: String): JSONObject = throw ServiceFailure(404, detail = "这个服务还没有安卓通知")
@@ -176,13 +178,19 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
                             val error=runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
                             throw ServiceFailure(r.code,error.string("code"),error.string("error"),error.optBoolean("not_submitted"),error.string("draft"), r.header("Retry-After")?.toIntOrNull()?.coerceIn(0, 900) ?: 0)
                         }
-                        val json = JSONObject(raw)
-                        if (path in setOf("/account/login", "/account/verify", "/account/reset")) {
-                            val cookie = Cookie.parseAll(root, r.headers).firstOrNull { it.name == "__Host-ar_account" && it.secure && it.httpOnly && it.hostOnly && it.path == "/" }
-                                ?: throw IOException("登录响应缺少有效的账号凭据")
-                            vault.write(key, cookie.toString())
+                        if (path !in setOf("/account/logout", "/account/password", "/account/delete")) {
+                            val cookie = Cookie.parseAll(root, r.headers).firstOrNull { it.name == "__Host-ar_account" && it.secure && it.httpOnly && it.hostOnly && it.path == "/" && it.value.isNotBlank() && it.expiresAt > System.currentTimeMillis() }
+                            if (cookie != null) synchronized(vault) {
+                                // An earlier account's in-flight request must not restore its cookie after sign-out.
+                                val sent = call.request().header("Cookie")
+                                val current = vault.read(key)?.let { Cookie.parse(root, it) }
+                                val currentHeader = current?.let { "${it.name}=${it.value}" }
+                                if (sent == currentHeader || path in setOf("/account/login", "/account/verify", "/account/reset"))
+                                    vault.write(key, cookie.toString())
+                            }
+                            else if (path in setOf("/account/login", "/account/verify", "/account/reset")) throw IOException("登录响应缺少有效的账号凭据")
                         }
-                        if (continuation.isActive) continuation.resume(json)
+                        if (continuation.isActive) continuation.resume(JSONObject(raw))
                     } } catch (e: Exception) { if (continuation.isActive) continuation.resumeWithException(e) }
                 }
             })
@@ -194,6 +202,8 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
     override suspend fun renameDevice(device: String, label: String) { devicePath(device, ""); request("/account/rename", body = JSONObject().put("id", device).put("label", label)) }
     override suspend fun revokeDevice(device: String) { devicePath(device, ""); request("/account/revoke", body = JSONObject().put("id", device)) }
     /** Done, the service has ended every sign-in of the account: the cookie here goes too, as for 退出登录. */
+    override suspend fun changePassword(old: String, password: String) { request("/account/password", body = JSONObject().put("old", old).put("password", password)); vault.write(key, null) }
+    override suspend fun linkEmail(email: String, old: String) { request("/account/link-email", body = JSONObject().put("email", email).put("old", old)) }
     override suspend fun deleteAccount(password: String) { request("/account/delete", body = JSONObject().put("password", password)); vault.write(key, null) }
     // 遥应通知's phone registration (design-2 §1.1). The relay stores only the fingerprint; `platform` tells its records
     // this is not an APNs token, so its iPhone paths never see it.

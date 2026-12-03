@@ -353,7 +353,6 @@ fun FailureNote(s: ReaderState, vm: ReaderViewModel, retry: Boolean = true) {
     val error = s.error ?: return
     val summary = when {
         error.contains("离线") -> "电脑离线了，去电脑上打开遥应后重试。"
-        error.contains("HTTP") || s.errorDetail?.startsWith("HTTP 5") == true -> "连接失败，请检查网络后重试。"
         else -> error
     }
     NoteBar(summary, NoteTone.Error, action = if (retry) "重试" else null, actionEnabled = !s.busy, onAction = vm::retry)
@@ -410,6 +409,9 @@ private fun themeLabel(theme: String) = when (theme) {
     var archived by remember { mutableStateOf(false) }
     var usage by remember { mutableStateOf(false) }
     var licences by remember { mutableStateOf(false) }
+    val logout = rememberLogout(vm)
+    var form by remember { mutableStateOf<String?>(null) }
+    var sent by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var devUnlocked by remember { mutableStateOf(developerUnlocked(context)) }
     var versionTaps by remember { mutableIntStateOf(0) }
@@ -417,6 +419,8 @@ private fun themeLabel(theme: String) = when (theme) {
     val pushEnabled = if (!s.fixture && graph != null) {
         graph.push.channel.enabled.collectAsStateWithLifecycle().value
     } else null
+    val pushStatus by PushRuntime.status.collectAsStateWithLifecycle()
+    val pushSummary = pushEnabled?.let { pushSummary(it, pushStatus) }
     val showDeveloper = devUnlocked || BuildConfig.DEBUG || s.fixture || s.origin.removeSuffix("/") != DefaultOrigin
 
     BackHandler(subPage != null) {
@@ -450,7 +454,7 @@ private fun themeLabel(theme: String) = when (theme) {
                     CardRow(
                         "通知",
                         { subPage = SettingsSubPage.Notify },
-                        value = pushEnabled?.let { if (it) "已开启" else "未开启" },
+                        value = pushSummary, danger = pushSummary == "异常",
                         chevron = true,
                     )
                     CardDivider()
@@ -483,7 +487,7 @@ private fun themeLabel(theme: String) = when (theme) {
                     Box(
                         Modifier.fillMaxWidth().heightIn(min = 52.dp)
                             .background(if (pressed) p.groupPressed else Color.Transparent)
-                            .clickable(interaction, indication = null, role = Role.Button, onClick = vm::logout)
+                            .clickable(interaction, indication = null, role = Role.Button, onClick = logout)
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -494,8 +498,16 @@ private fun themeLabel(theme: String) = when (theme) {
         }
         SettingsSubPage.Account -> PageFrame("账号管理", null, { subPage = null }) {
             CardSection {
-                CardRow("邮箱", null, detail = s.account?.email.orEmpty())
+                val emailAction = if (s.account?.email.isNullOrBlank()) "关联邮箱" else "更换邮箱"
+                CardRow("邮箱", if (s.fixture) null else ({ vm.clearAccountMessage(); sent = false; form = emailAction }),
+                    detail = s.account?.email.orEmpty(), value = emailAction.takeUnless { s.fixture })
+                if (!s.fixture) {
+                    CardDivider()
+                    CardRow("修改密码", { vm.clearAccountMessage(); form = "修改密码" }, chevron = true)
+                }
             }
+            if (sent) Text("验证邮件已发送，请查收邮件", style = MaterialTheme.typography.note, color = p.muted)
+            form?.let { AccountEditForm(it, s, vm, { form = null }, { sent = true; form = null }) }
             if (!s.fixture) {
                 CardSection {
                     CardRow("删除账号", { deleting = true }, danger = true)
@@ -559,6 +571,23 @@ private fun themeLabel(theme: String) = when (theme) {
                     chevron = updater?.enabled == true,
                     enabled = updater?.enabled == true,
                 )
+                CardDivider()
+                CardRow("使用帮助", { openInBrowser(context, "https://pocketagentdesk.com/support") }, chevron = true)
+                CardDivider()
+                var copied by remember { mutableStateOf(false) }
+                CardRow("反馈问题", { copied = false; form = "反馈问题" }, chevron = true)
+                if (form == "反馈问题") TeleplySheet("反馈问题", { form = null }) {
+                    CardRow("复制诊断摘要", {
+                        val version = s.serverVersion.takeIf { Regex("[0-9]{1,3}(?:\\.[0-9]{1,3}){1,2}(?:-dev\\.[0-9]{1,5})?").matches(it) } ?: "未知"
+                        val summary = "App ${BuildConfig.VERSION_NAME}\nAndroid ${android.os.Build.VERSION.RELEASE}\n设备 ${android.os.Build.MODEL}\n中转 $version\n通知 ${pushSummary ?: "未知"}\n最近 HTTP 错误码 ${s.lastHttpStatus ?: "无"}"
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("遥应诊断摘要", summary))
+                        copied = true
+                    })
+                    if (copied) Text("已复制脱敏诊断摘要", style = MaterialTheme.typography.note, color = p.muted)
+                    CardRow("使用帮助", { openInBrowser(context, "https://pocketagentdesk.com/support") })
+                    CardRow("联系邮箱", { openInBrowser(context, "mailto:390116927@qq.com") }, detail = "390116927@qq.com")
+                }
                 CardDivider()
                 CardRow("隐私政策", { openInBrowser(context, PrivacyPolicyUrl) }, chevron = true)
                 CardDivider()

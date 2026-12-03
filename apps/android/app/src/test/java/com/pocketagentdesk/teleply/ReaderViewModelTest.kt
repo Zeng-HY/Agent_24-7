@@ -7,6 +7,9 @@ import org.junit.Assert.*
 
 class TestStore(var prefs:Preferences=Preferences()):ReaderStore {
     /** Whether the move off the old default (10-31, moveService) ran. */
+    private val names = mutableMapOf<String,String>()
+    override suspend fun remembered(origin: String) = names[origin].orEmpty()
+    override suspend fun rememberLogin(origin: String, name: String?) { if (name == null) names.remove(origin) else names[origin] = name }
     private val drafts = mutableMapOf<ChatKey, String>()
     override suspend fun draft(key: ChatKey) = drafts[key].orEmpty()
     override suspend fun draft(key: ChatKey, text: String) { drafts[key] = text }
@@ -233,6 +236,24 @@ class ReaderViewModelTest {
     }
 
     /** 删除账号: turned down, the service's words go to the dialog and nothing changes; done, it ends as 退出登录 does. */
+    @Test fun logoutRemembersLoginAndDeletionForgetsIt() = runTest(dispatcher) {
+        val store = TestStore()
+        val vm = ready(TestApi(), store)
+        vm.login("person", "test")
+        advanceUntilIdle()
+        vm.logout()
+        advanceUntilIdle()
+        val origin = vm.state.value.origin
+        assertEquals("person", vm.state.value.rememberedLogin)
+        assertEquals("person", store.remembered(origin))
+        vm.login("person", "test")
+        advanceUntilIdle()
+        vm.deleteAccount("test") {}
+        advanceUntilIdle()
+        assertEquals("", vm.state.value.rememberedLogin)
+        assertEquals("", store.remembered(origin))
+    }
+
     @Test fun deletingTheAccountSignsOutAsLogoutDoesAndSaysSo()=runTest(dispatcher) {
         var gone=0
         val api=TestApi();val store=TestStore();val vm=ready(api,store) { gone++ };vm.open(vm.state.value.chats.first());advanceUntilIdle()
@@ -250,7 +271,7 @@ class ReaderViewModelTest {
         // The same phone after 退出登录: 登录 on the same service, nothing of the account or of where it was.
         val other=TestApi();val otherStore=TestStore();val out=ready(other,otherStore) { gone++ };out.open(out.state.value.chats.first());advanceUntilIdle()
         out.logout();advanceUntilIdle();assertEquals(1,gone)
-        assertEquals(out.state.value,vm.state.value.copy(accountNote=null));assertEquals(Screen.Login,vm.state.value.screen);assertNull(vm.state.value.account)
+        assertEquals(out.state.value,vm.state.value.copy(accountNote=null, rememberedLogin=out.state.value.rememberedLogin));assertEquals(Screen.Login,vm.state.value.screen);assertNull(vm.state.value.account)
         assertEquals(otherStore.prefs.copy(scope=""),store.prefs.copy(scope=""))
     }
     @Test fun aSignInThatRanOutGoesToLoginInsteadOfDeleting()=runTest(dispatcher) {

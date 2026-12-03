@@ -45,6 +45,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalAutofillManager
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -143,6 +146,7 @@ fun AccountField(
     password: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
+    purpose: ContentType? = if (password) ContentType.Password else null,
     onDone: () -> Unit = {},
 ) {
     val c = accountColors()
@@ -175,7 +179,7 @@ fun AccountField(
             value,
             onValue,
             Modifier.fillMaxSize().padding(start = 18.dp, end = if (password) 72.dp else 18.dp, top = 25.dp, bottom = 9.dp)
-                .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
+                .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label; purpose?.let { contentType = it } },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = c.ink),
             cursorBrush = SolidColor(c.ink),
@@ -254,15 +258,16 @@ fun LoginPage(s: ReaderState, vm: ReaderViewModel, create: Boolean = false) {
             if (s.emailSignup == EmailSignup.Open) form = EmailAction.Register
         }
     }
-    var name by rememberSaveable(s.origin) { mutableStateOf("") }
-    var password by remember { mutableStateOf("") } // never saved
+    val autofill = LocalAutofillManager.current
+    var name by rememberSaveable(s.origin, s.rememberedLogin) { mutableStateOf(s.rememberedLogin) }
+    var password by remember(s.origin) { mutableStateOf("") } // never saved
     DisposableEffect(Unit) { onDispose { password = "" } }
     form?.let { action ->
         EmailForm(s, vm, action, name, { name = it }, { vm.clearAccountMessage(); form = it })
         return
     }
     val ready = s.fixture || name.isNotBlank() && password.isNotBlank()
-    val submit = { if (ready && !s.busy) { val typed = password; password = ""; vm.login(if (s.fixture) "fixture" else name, if (s.fixture) "fixture" else typed) } }
+    val submit = { if (ready && !s.busy) { vm.login(if (s.fixture) "fixture" else name, if (s.fixture) "fixture" else password) { autofill?.commit() } } }
     BoxWithConstraints(Modifier.fillMaxSize().background(c.page)) {
         val top = max(48.dp, maxHeight * 0.11f)
         Column(
@@ -279,7 +284,7 @@ fun LoginPage(s: ReaderState, vm: ReaderViewModel, create: Boolean = false) {
                 if (s.fixture) {
                     Rise(2, key = s.fixture) { Text("示例无需真实账号或密码。", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 24.sp), color = c.muted) }
                 } else {
-                    Rise(2) { AccountField(name, { name = it }, "邮箱或账号", keyboardType = KeyboardType.Email) }
+                    Rise(2) { AccountField(name, { name = it }, "邮箱或账号", purpose = ContentType.Username + ContentType.EmailAddress, keyboardType = KeyboardType.Email) }
                     Spacer(Modifier.height(12.dp))
                     Rise(3) { AccountField(password, { password = it }, "密码", password = true, imeAction = ImeAction.Go, onDone = submit) }
                 }
@@ -359,9 +364,9 @@ private fun EmailForm(s: ReaderState, vm: ReaderViewModel, action: EmailAction, 
             AccountField(code, {
                 code = it.filter { digit -> digit in '0'..'9' }.take(6)
                 if (verify && code.length == 6) submit()
-            }, "验证码", keyboardType = KeyboardType.Number)
-        } else AccountField(email, { if (!s.busy) setEmail(it) }, "邮箱", keyboardType = KeyboardType.Email)
-        if (needsPassword) AccountField(password, { password = it }, if (reset) "新密码（至少 12 位）" else "密码（至少 12 位）", password = true)
+            }, "验证码", purpose = ContentType.SmsOtpCode, keyboardType = KeyboardType.Number)
+        } else AccountField(email, { if (!s.busy) setEmail(it) }, "邮箱", purpose = ContentType.EmailAddress, keyboardType = KeyboardType.Email)
+        if (needsPassword) AccountField(password, { password = it }, if (reset) "新密码（至少 12 位）" else "密码（至少 12 位）", purpose = ContentType.NewPassword, password = true)
         AccountButton(when (action) {
             EmailAction.Verify -> "验证"
             EmailAction.Reset -> "保存密码"
@@ -409,7 +414,41 @@ fun DeleteAccountSheet(s: ReaderState, vm: ReaderViewModel, onDismiss: () -> Uni
  * 移除). The heading's ⋯ has 刷新, 设置 and 退出登录. Read again every 15 s while shown.
  */
 @Composable
+fun AccountEditForm(title: String, s: ReaderState, vm: ReaderViewModel, close: () -> Unit, sent: () -> Unit) {
+    var old by remember { mutableStateOf("") }
+    var value by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    val changing = title == "修改密码"
+    TeleplySheet(title, close) {
+        AccountField(old, { old = it }, "当前密码", password = true)
+        if (changing) {
+            AccountField(value, { value = it }, "新密码（至少 12 位）", password = true, purpose = ContentType.NewPassword)
+            AccountField(confirm, { confirm = it }, "确认新密码", password = true, purpose = ContentType.NewPassword)
+            if (value.isNotEmpty() && value.length < 12) Text("新密码至少需要 12 位")
+            if (confirm.isNotEmpty() && confirm != value) Text("两次输入的密码不一致")
+        } else AccountField(value, { value = it }, "邮箱", keyboardType = KeyboardType.Email, purpose = ContentType.EmailAddress)
+        s.error?.let { Text(it, color = LocalTeleply.current.error) }
+        PillButton("提交", { if (changing) vm.changePassword(old, value) else vm.linkEmail(value, old, sent) },
+            enabled = !s.busy && old.isNotEmpty() && if (changing) value.length >= 12 && confirm == value else value.isNotBlank())
+        if (changing) Text("修改后，所有已登录的设备都需要用新密码重新登录")
+    }
+}
+
+@Composable
+fun rememberLogout(vm: ReaderViewModel): () -> Unit {
+    var confirm by remember { mutableStateOf(false) }
+    if (confirm) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirm = false }, title = { Text("退出登录？") },
+        text = { Text("退出后这台手机将不再收到通知。") },
+        confirmButton = { androidx.compose.material3.TextButton({ confirm = false; vm.logout() }) { Text("退出登录") } },
+        dismissButton = { androidx.compose.material3.TextButton({ confirm = false }) { Text("取消") } },
+    )
+    return { confirm = true }
+}
+
+@Composable
 fun DevicesPage(s: ReaderState, vm: ReaderViewModel) {
+    val logout = rememberLogout(vm)
     val c = accountColors()
     val menus = LocalMenuHost.current
     val head = remember { MenuAnchor() }
@@ -453,7 +492,7 @@ fun DevicesPage(s: ReaderState, vm: ReaderViewModel) {
                         menus?.show(MenuRequest(head.bounds, MenuPlacement.BelowEnd, "账号菜单", width = 240.dp) {
                             MenuRow("刷新", vm::computers, icon = TeleplyIcons.Refresh)
                             MenuRow("设置", vm::settings, icon = TeleplyIcons.Settings)
-                            MenuRow("退出登录", vm::logout, icon = TeleplyIcons.Logout, danger = true)
+                            MenuRow("退出登录", logout, icon = TeleplyIcons.Logout, danger = true)
                         })
                     }, modifier = Modifier.menuAnchor(head), style = IconButtonStyle.Plain, tint = c.ink)
                 }

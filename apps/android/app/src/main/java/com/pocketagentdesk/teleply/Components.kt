@@ -534,7 +534,7 @@ fun CardRow(title: String, onClick: (() -> Unit)?, detail: String? = null, value
             Text(title, style = MaterialTheme.typography.bodyLarge, color = (if (danger) p.error else p.text).copy(alpha = if (enabled) 1f else 0.45f))
             if (!detail.isNullOrBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = p.muted)
         }
-        if (!value.isNullOrBlank()) Text(value, style = MaterialTheme.typography.bodyMedium, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!value.isNullOrBlank()) Text(value, style = MaterialTheme.typography.bodyMedium, color = if (danger) p.error else p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (chevron) Icon(TeleplyIcons.ChevronRight, contentDescription = null, tint = p.muted, modifier = Modifier.size(18.dp))
     }
 }
