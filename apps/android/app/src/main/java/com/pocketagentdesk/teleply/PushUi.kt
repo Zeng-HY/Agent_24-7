@@ -72,6 +72,7 @@ private fun RealPushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeA
         status.enabled -> pushStatusText(status)
         else -> "正在连接…"
     }
+    var testSent by remember { mutableStateOf(false) }
     val enablePush = rememberEnablePush(s.origin, graph, { busy = it }, { failure = it })
     CardSection {
         SwitchRow("推送通知", enabled, enabled = !busy, detail = detail) { want ->
@@ -88,8 +89,24 @@ private fun RealPushSettings(s: ReaderState, vm: ReaderViewModel, graph: NativeA
         CardDivider()
         CardRow("系统通知设置", { openNotificationSettings(context) }, chevron = true)
     }
+    if (failure != null || pushSummary(enabled, status) == "异常") {
+        Text(failure ?: "通知登记或连接失败，请重新登记。", color = p.error)
+        CardRow("重新登记", { testSent = false; enablePush() }, enabled = !busy)
+    }
+    if (enabled) CardRow("发一条测试通知", {
+        busy = true
+        testSent = false
+        failure = null
+        scope.launch {
+            try { graph.push.channel.test(); testSent = true }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { failure = pushFailureText(e) }
+            finally { busy = false }
+        }
+    }, enabled = !busy)
+    if (testSent) Text("测试通知已发出")
     Text("「后台连接」通知可长按关闭，不影响接收提醒。", style = MaterialTheme.typography.note, color = p.muted)
-    failure?.let { Text(it, style = MaterialTheme.typography.note, color = p.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+
     CodexAutomationSettings(s, vm)
     if (background) PushBackgroundSheet { background = false }
 }
@@ -106,6 +123,7 @@ private fun rememberEnablePush(origin: String, graph: NativeApplication, setBusy
     val scope = rememberCoroutineScope()
     var background by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     fun start() {
+        val wasEnabled = graph.push.channel.enabled.value
         setBusy(true)
         failed(null)
         scope.launch {
@@ -116,7 +134,8 @@ private fun rememberEnablePush(origin: String, graph: NativeApplication, setBusy
                 throw e
             } catch (e: Exception) {
                 failed(pushFailureText(e))
-                runCatching { graph.push.channel.disable() }
+                if (!wasEnabled) runCatching { graph.push.channel.disable() }
+                else PushRuntime.set(PushStatus(true, PushPhase.Error, reason = pushFailureText(e)))
             } finally { setBusy(false) }
         }
     }

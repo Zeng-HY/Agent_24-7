@@ -193,9 +193,11 @@ fun expandLabel(message: Message) = if (message.length > 0) "展开全文（${me
  */
 class ServiceFailure(val status: Int, val code: String = "",val detail:String="",val notSubmitted:Boolean=false,val draft:String="", val retryAfter: Int = 0) : Exception(when {
     status == 401 -> "登录已失效，请重新登录；当前阅读位置已保留。"
-    status == 409 && code == "device_offline" || status == 503 -> "电脑已离线，请稍后刷新电脑列表。"
+    status == 409 && code == "device_offline" -> "电脑已离线，请稍后刷新电脑列表。"
     status == 403 -> "服务拒绝访问，请核对服务地址或账号权限。"
     status == 404 -> "记录或电脑已不可用，请刷新列表。"
     status in 300..399 -> "服务返回了跳转，请在设置中填写正确的 HTTPS 服务地址。"
+    detail.isBlank() && status in 500..599 -> "服务器出错了，请稍后再试。"
+    detail.isBlank() && status == 429 -> "操作太频繁，请稍后再试。"
     else -> detail.take(500).ifBlank { "请求失败（HTTP $status），请核对后重试。" }
 })

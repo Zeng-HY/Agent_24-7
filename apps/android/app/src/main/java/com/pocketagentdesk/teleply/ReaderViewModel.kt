@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.*
  * messages); the table that held them stays in the database as it was, so nothing stored before is lost or misread.
  */
 interface ReaderStore {
+    suspend fun remembered(origin: String): String = ""
+    suspend fun rememberLogin(origin: String, name: String?) {}
     suspend fun source(app:String) {}
     suspend fun detail(key:ChatKey,kind:String):String? = null
     suspend fun detail(key:ChatKey,kind:String,value:String) {}
@@ -34,6 +36,8 @@ interface ReaderStore {
     suspend fun serviceMoved(origin: String?) {}
 }
 class NativeReaderStore(private val settings: SettingsStore, private val dao: ReadingDao) : ReaderStore {
+    override suspend fun remembered(origin: String) = settings.remembered(origin)
+    override suspend fun rememberLogin(origin: String, name: String?) = settings.rememberLogin(origin, name)
     override suspend fun source(app:String)=settings.source(app)
     override suspend fun detail(key:ChatKey,kind:String)=dao.detail(key.scope,key.device,key.app,key.chat,kind)
     override suspend fun detail(key:ChatKey,kind:String,value:String)=dao.detail(InteractionDraft(key.scope,key.device,key.app,key.chat,kind,value))
@@ -65,6 +69,8 @@ data class ReaderState(
     /** Where 更改服务地址 goes back to; whether the server lets people register and reset passwords by email. */
     val serviceReturn: Screen = Screen.Login, val emailSignup: EmailSignup = EmailSignup.Unknown,
     /** A read of `/account/config` under way: 登录 says 正在确认是否开放注册… while nobody knows yet (11-29). */
+    val lastHttpStatus: Int? = null,
+    val rememberedLogin: String = "",
     val emailSignupReading: Boolean = false,
     val app:String="codex", val origin: String = "", val scope: String = "", val device: Computer? = null,
     val account: Account? = null, val chats: List<Chat> = emptyList(), val query: String = "",
@@ -219,7 +225,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         currentCoroutineContext().ensureActive()
         store.source(key.app)
         val known=if(s.sources.device==device.id) s.sources.apps else cachedSources(s.scope,device.id)
-        commit(g) { ReaderState(groupDelegated=s.groupDelegated, origin=s.origin,scope=s.scope,app=key.app,account=account,device=device,screen=Screen.Chats,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,busy=true,
+        commit(g) { ReaderState(rememberedLogin=s.rememberedLogin,groupDelegated=s.groupDelegated, origin=s.origin,scope=s.scope,app=key.app,account=account,device=device,screen=Screen.Chats,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,busy=true,
             sources=SourceInfo(device.id,known,loading=true,cached=known!=null),catalog=agentCatalog.forDevice(device.id)) }
         service.select(device.id)
         loadCatalog(device.id)
@@ -290,7 +296,8 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         signupJob?.cancel(); signupSerial++; signupAt = 0L
         val p = store.preferences(); pendingRestore = p
         val origin = p.origin.ifBlank { defaultOrigin }
-        commit(g) { ReaderState(groupDelegated=p.groupDelegated, app=p.app, origin=origin, scope=p.scope, theme=p.theme, dynamic=p.dynamic, screen=if(origin.isBlank()) Screen.Service else Screen.Launch, busy=true) }
+        val remembered = if (origin.isNotBlank()) store.remembered(origin) else ""
+        commit(g) { ReaderState(rememberedLogin=remembered,groupDelegated=p.groupDelegated, app=p.app, origin=origin, scope=p.scope, theme=p.theme, dynamic=p.dynamic, screen=if(origin.isBlank()) Screen.Service else Screen.Launch, busy=true) }
         if (origin.isNotBlank()) { api?.close(); api = apiFactory(origin).forSource(p.app); restore(g) }
     }
     private fun commit(g: Int, update: (ReaderState) -> ReaderState) { if (g == generation) mutable.update(update) }
@@ -312,6 +319,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                     else -> "连接失败，请检查网络和服务地址后重试。"
                 }
                 commit(g) { s -> s.copy(
+                    lastHttpStatus = (e as? ServiceFailure)?.status ?: s.lastHttpStatus,
                     error = message, errorDetail = failureDetail(e),
                     screen = if (expired) Screen.Login else s.screen, expired = s.expired || expired,
                 ) }
@@ -378,6 +386,16 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         begin(g)
     }
     /** 退出登录 (web account menu): the service forgets the sign-in, this phone its cookie and where it was. */
+    fun changePassword(old: String, password: String) = operation { g ->
+        val s = state.value
+        requireNotNull(api).changePassword(old, password)
+        runCatching { pushSignedOut() }
+        signedOut(g, s, "密码已更新，请用新密码登录")
+    }
+    fun linkEmail(email: String, old: String, sent: () -> Unit) = operation {
+        requireNotNull(api).linkEmail(email.trim(), old)
+        sent()
+    }
     fun logout() = operation { g ->
         pendingNotification=null
         val s=state.value
@@ -405,16 +423,17 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             return@operation
         }
         // Gone for good, whatever happens to this page next.
+        if (!s.fixture) store.rememberLogin(s.origin, null)
         runCatching { accountDeleted() }
         // 遥应通知's registration goes with the account (the relay already dropped its phones).
         runCatching { pushSignedOut() }
-        signedOut(g,s,"账号已删除")
+        signedOut(g,s.copy(rememberedLogin=""),"账号已删除")
     }
     /** What 退出登录 leaves: 登录 on the same service, nothing of the account or of where it was; [note] under the form. */
     private suspend fun signedOut(g:Int,s:ReaderState,note:String?=null) {
         mediaDir?.let { AnswerCaches.clearAll(it) }
         persistSelection(s.scope,"","","")
-        commit(g) { ReaderState(groupDelegated=s.groupDelegated, app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailSignup=s.emailSignup,fixture=s.fixture,accountNote=note) }
+        commit(g) { ReaderState(rememberedLogin=s.rememberedLogin, groupDelegated=s.groupDelegated, app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailSignup=s.emailSignup,fixture=s.fixture,accountNote=note) }
     }
     /** 重命名 a computer (web device menu); the list is read again. */
     fun renameDevice(device: Computer, label: String) = operation { g ->
@@ -460,14 +479,20 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         api?.close()
         api = apiFactory(origin).forSource(prefs.app)
         val previous = state.value
-        commit(g) { ReaderState(app = prefs.app, origin = origin, theme = prefs.theme, dynamic = prefs.dynamic,
+        val remembered = if (origin.isBlank()) "" else store.remembered(origin)
+        commit(g) { ReaderState(rememberedLogin = remembered, app = prefs.app, origin = origin, theme = prefs.theme, dynamic = prefs.dynamic,
             screen = Screen.Login, emailSignup = if (previous.origin == origin) previous.emailSignup else EmailSignup.Unknown) }
         checkSignup()
     }
-    fun login(name: String, password: String) = operation { g ->
+    fun login(name: String, password: String, accepted: () -> Unit = {}) = operation { g ->
         require(name.isNotBlank() && password.isNotBlank()) { "请输入账号与密码。" }
         val service = requireNotNull(api)
         service.login(name.trim(),password)
+        if (!state.value.fixture) {
+            accepted()
+            store.rememberLogin(state.value.origin, name.trim())
+            commit(g) { it.copy(rememberedLogin=name.trim()) }
+        }
         finishSignIn(g, service)
     }
 
@@ -505,7 +530,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                 if(previous.chat!=null) readChat(g,previous.chat) else loadChats(g)
             }
         } else {
-            commit(g) { ReaderState(groupDelegated=previous.groupDelegated, app=previous.app,origin=previous.origin,scope=scope,account=account,screen=Screen.Devices,theme=previous.theme,dynamic=previous.dynamic,serverVersion=previous.serverVersion,emailSignup=previous.emailSignup,busy=true,fixture=previous.fixture) }
+            commit(g) { ReaderState(rememberedLogin=previous.rememberedLogin, groupDelegated=previous.groupDelegated, app=previous.app,origin=previous.origin,scope=scope,account=account,screen=Screen.Devices,theme=previous.theme,dynamic=previous.dynamic,serverVersion=previous.serverVersion,emailSignup=previous.emailSignup,busy=true,fixture=previous.fixture) }
         }
         persistSelection(scope,if(sameOwner) previous.device!!.id else "",if(sameOwner) previous.chat?.id.orEmpty() else "",if(sameOwner) previous.chat?.title.orEmpty() else "")
         val destination=pendingNotification

@@ -71,6 +71,12 @@ object PushRuntime {
 }
 
 /** 「在接收 · 2 台电脑在线」「连不上中转，正在重试」「需要重新打开」 (design-2 §3.5). */
+fun pushSummary(enabled: Boolean, status: PushStatus) = when {
+    !enabled -> "未开启"
+    status.phase in setOf(PushPhase.NeedsRenew, PushPhase.Error) -> "异常"
+    else -> "已开启"
+}
+
 fun pushStatusText(status: PushStatus): String = when {
     !status.enabled -> "未开启"
     status.phase == PushPhase.NeedsRenew -> "需要重新打开"

@@ -619,6 +619,8 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithText("离线电脑").assertDoesNotExist()
         compose.onNodeWithContentDescription("账号菜单").performClick()
         compose.onNodeWithText("退出登录").performClick()
+        compose.onNodeWithText("退出后这台手机将不再收到通知。").assertIsDisplayed()
+        compose.onAllNodesWithText("退出登录").filterToOne(hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(10000) { vm.state.value.screen==Screen.Login && vm.state.value.account==null && !vm.state.value.busy }
     }
     /** 删除账号 (设置 → 账号): inside 账号管理 subpage, away from 退出登录; one sheet asks for the password. */
@@ -949,7 +951,7 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithTag("chat-search").performTextInput("error")
         compose.onNodeWithTag("chat-search").performImeAction()
         compose.waitUntil(10000) { vm.state.value.error!=null }
-        compose.onNodeWithText("电脑离线了，去电脑上打开遥应后重试。").assertIsDisplayed()
+        compose.onNodeWithText("服务器出错了，请稍后再试。").assertIsDisplayed()
         compose.onNodeWithText("HTTP 503").assertDoesNotExist()
         compose.onNodeWithText("详细信息").performClick()
         compose.onNodeWithText("HTTP 503").assertIsDisplayed()
