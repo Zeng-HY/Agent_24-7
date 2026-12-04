@@ -266,8 +266,8 @@ extension WorkspaceModel {
     }
 
     /// DeepSeek's 权限 for a new conversation; an empty option is 默认权限.
-    public func setNewPermission(_ option: JSONValue) {
-        guard let key, ready else { return }
+    public func setNewPermission(_ option: JSONValue, confirmed: Bool = false) {
+        guard let key, ready, !option["confirm"].bool() || confirmed else { return }
         var next = current(key).object
         next["new_permission"] = .string(option["value"].string())
         next["new_permission_name"] = .string(option["name"].string())

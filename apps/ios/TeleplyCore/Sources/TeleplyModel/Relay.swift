@@ -343,6 +343,14 @@ public struct RelayClient: Sendable {
     }
 
     /// The projects and models a new conversation of this assistant may start on (GET /api/agents/<id>/options).
+    public func agentChoices(device: String, agent: String, chat: String) async throws -> JSONValue {
+        try await json(get(Self.devicePath(device, try Self.agentPath(agent, "choices")), query: [("id", chat)]))
+    }
+
+    public func agentChoose(device: String, agent: String, body: JSONValue) async throws -> JSONValue {
+        try await json(post(Self.devicePath(device, try Self.agentPath(agent, "choose")), json: body))
+    }
+
     public func agentOptions(device: String, agent: String) async throws -> JSONValue {
         try await json(get(Self.devicePath(device, try Self.agentPath(agent, "options"))))
     }

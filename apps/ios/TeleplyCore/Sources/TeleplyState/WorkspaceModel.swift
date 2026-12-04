@@ -221,6 +221,50 @@ public final class WorkspaceModel {
             self.saved = stored
             self.newData = self.lists[next] ?? [:]
             self.ready = true
+            self.loadAgentChoices()
+        }
+    }
+
+    func loadAgentChoices() {
+        guard let key, let client, key.chat != "@new", !catalog.isLegacy(key.app),
+              catalog.caps(key.app).settings.contains(where: { ["model", "permission"].contains($0) }) else { return }
+        let g = generation
+        choiceRead = Task {
+            do {
+                let reply = try await client.agentChoices(device: key.device, agent: key.app, chat: key.chat)
+                guard generation == g else { return }
+                choices = reply
+            } catch {
+                guard generation == g else { return }
+                choices = [:]
+                if (error as? ServiceFailure)?.status != 404 { self.error = describe(error) }
+            }
+        }
+    }
+
+    public func chooseAgent(_ kind: String, value: String, effort: String = "", confirmed: Bool = false) {
+        guard let key, let client, ready, !busy, !catalog.isLegacy(key.app),
+              catalog.caps(key.app).settings.contains(kind), choices[kind].isObject else { return }
+        if kind == "permission", !confirmed,
+           choices[kind]["options"].array.contains(where: { $0["value"].string() == value && $0["confirm"].bool() }) { return }
+        var body: [String: JSONValue] = ["id": .string(key.chat), "kind": .string(kind),
+                                         "value": .string(value), "confirmed": .bool(confirmed)]
+        if !effort.isEmpty { body["effort"] = .string(effort) }
+        busy = true
+        error = nil
+        let g = generation
+        work = Task {
+            defer { if generation == g { busy = false } }
+            do {
+                let reply = try await client.agentChoose(device: key.device, agent: key.app, body: .object(body))
+                guard generation == g else { return }
+                choices = reply["choices"]
+                result = reply["message"].string()
+            } catch {
+                guard generation == g else { return }
+                if (error as? ServiceFailure)?.status == 404 { choices = [:] }
+                else { self.error = describe(error) }
+            }
         }
     }
 
@@ -459,7 +503,9 @@ public final class WorkspaceModel {
         work = Task { [weak self] in
             var again = false
             do {
-                var body: [String: JSONValue] = ["id": .string(key.chat), "kind": .string(kind), "name": .string(name), "value": value]
+                if kind == "permission", !confirmed,
+           choices[kind]["options"].array.contains(where: { $0["value"].string() == value && $0["confirm"].bool() }) { return }
+        var body: [String: JSONValue] = ["id": .string(key.chat), "kind": .string(kind), "name": .string(name), "value": value]
                 if !expected.isEmpty { body["expected_model"] = .string(expected) }
                 let reply = try await client.detail(device: key.device, route: "claude/setting", body: .object(body))
                 guard let self else { return }

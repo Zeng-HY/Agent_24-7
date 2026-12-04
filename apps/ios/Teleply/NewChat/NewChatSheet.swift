@@ -115,7 +115,7 @@ struct NewChatSheet: View {
         }
         .alert(confirmTitle, isPresented: confirmShown, presenting: confirming) { option in
             Button("取消", role: .cancel) {}
-            Button("确认选择此权限") { workspace.setNewPermission(option) }
+            Button("确认选择此权限") { workspace.setNewPermission(option, confirmed: true) }
         } message: { option in
             Text(option["description"].string())
         }
