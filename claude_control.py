@@ -65,6 +65,27 @@ def mode_word(name):
     return (name or '').split()[0].lower() if (name or '').strip() else ''
 
 
+MODE_DESCRIPTIONS = {
+    "plan": "先出计划，确认后再改",
+    "manual": "每次改动前都先问你",
+    "ask": "每次改动前都先问你",
+    "auto": "自己做，遇到看起来不安全的操作才停下来问",
+}
+
+
+def new_permissions(modes):
+    options = {}
+    for mode in modes:
+        name = mode.get("name") if isinstance(mode, dict) else None
+        if not isinstance(name, str) or not MODE_CHOICES.match(name):
+            continue
+        value = mode_word(name)
+        if value in MODE_DESCRIPTIONS:
+            options[value] = dict(value=value, name=value.title(), description=MODE_DESCRIPTIONS[value], confirm=value == "auto")
+    return {"options": list(options.values()), "default_label": "跟电脑上 Claude 的设置",
+            "note": "" if options else "在任一 Claude 对话里打开一次模式菜单就有了"}
+
+
 def load_modes(path):
     """The mode choices last read from the desktop menu, or [] when none were kept since Auto was allowed."""
     try:data=json.loads(path.read_text(encoding='utf-8'))
@@ -934,7 +955,8 @@ class Controller:
         """Models and effort steps for a new conversation, from what the PC's menus showed before. Effort is the slider's
         steps; a step whose name was never read on a model takes the name another model gave that step."""
         lists=[v for v in self.catalogs.values() if isinstance(v,dict) and v.get('model')]
-        if not lists:return {'models':[],'note':'还没从电脑读到 Claude 的模型列表：在任一 Claude 对话里打开一次模型面板就有了'}
+        permissions=new_permissions(self.modes)
+        if not lists:return {'permissions':permissions,'models':[],'note':'还没从电脑读到 Claude 的模型列表：在任一 Claude 对话里打开一次模型面板就有了'}
         maps={k:v for k,v in self.catalogs.items() if k.startswith('labels:') and isinstance(v,dict) and v}
         widest=max(maps.items(),key=lambda kv:len(kv[1]),default=(None,{}))
         def steps(key):
@@ -949,23 +971,40 @@ class Controller:
             own=maps.get(key,{});base=key or widest[0]
             efforts=[{'id':v,'label':own.get(str(v)) or widest[1].get(str(v)) or f'第 {v+1} 档'} for v in (steps(base) if base else [])]
             models.append({'id':name,'label':name,'model_id':model_id,'efforts':efforts,'default_effort':None})
-        return {'models':models,'note':''}
+        return {'models':models,'note':'','permissions':permissions}
     def _shows(self,hwnd,name,seconds=4):
         """The new-session page's buttons come to include one named name (the model button after a pick)."""
         deadline=time.monotonic()+seconds
         while True:
             try:
-                if any((model_label(c.Name)==model_label(name) if name.startswith('Model: ') and (c.Name or '').startswith('Model: ') else (c.Name or '')==name) for c in self._buttons(self._new_page(hwnd)[2])):return True
+                if isinstance(name,tuple):
+                    modes=[c.Name for c in self._buttons(self._new_page(hwnd)[2])
+                           if (c.Name in MODE_BUTTONS or (c.Name or '').startswith('Permissions: ')) and self._own(c)]
+                    if len(modes)==1 and modes[0] in name:return True
+                elif any((model_label(c.Name)==model_label(name) if name.startswith('Model: ') and (c.Name or '').startswith('Model: ') else (c.Name or '')==name) for c in self._buttons(self._new_page(hwnd)[2])):return True
             except COMError:pass
             if time.monotonic()>=deadline:return False
             time.sleep(.25)
-    def apply_new(self,hwnd,model=None,effort=None):
+    def apply_new(self,hwnd,model=None,effort=None,permission=None):
         """On Claude's page for a new session, before its first message is written: the model, then the effort step the
         phone picked. Raises InputNotSubmitted when the page does not end up showing them: a first message on another
         model than the one picked is worse than one not sent yet (the phone keeps the draft and can send again)."""
         item={'id':'__new__','model_id':None}
         try:
             self._dismiss_popup(item,self._new_page(hwnd));self.menu_context=None
+            if permission:
+                if permission not in MODE_DESCRIPTIONS:
+                    raise chats.InputNotSubmitted('Claude 新建页不支持所选权限，首条消息未发送')
+                options=self._again(self._menu,item,'mode',self._new_page(hwnd))
+                hits=[(c,v) for c,v in options if MODE_CHOICES.match(v['name']) and mode_word(v['name'])==permission]
+                try:
+                    if len(hits)!=1:raise chats.InputNotSubmitted('Claude 新建页没有唯一的所选权限，首条消息未发送')
+                    if not hits[0][1]['selected']:self._invoke(hits[0][0])
+                finally:
+                    self._dismiss_popup(item,self._new_page(hwnd));self.menu_context=None
+                labels=[name for name in MODE_BUTTONS if mode_word(name)==permission]
+                if not self._shows(hwnd,tuple(labels+['Permissions: '+name for name in labels])):
+                    raise chats.InputNotSubmitted('Claude 新建页权限切换尚未核对，首条消息未发送')
             if model:
                 options=self._again(self._menu,item,'model',self._new_page(hwnd))
                 hits=[(c,v) for c,v in options if model_label(v['name'])==model_label(model)]

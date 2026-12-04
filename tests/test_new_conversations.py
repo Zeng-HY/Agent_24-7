@@ -77,6 +77,24 @@ class NewTests(unittest.TestCase):
         args,timeout=captured[0];args[6](1234)  # the prepare step new_claude runs once its page is ready
         claude.apply_new.assert_called_once_with(1234,'Sonnet 5.5',2);self.assertEqual(timeout,70)
         self.assertEqual(self.service._read(body['request_id'])[0],'failed')  # not sent: the phone may send again
+    def test_claude_permission_only_submission(self):
+        claude = self.service.claude = Mock()
+        claude.new_options.return_value = {"permissions": {"options": [{"value": "auto"}]}}
+        body = {**self.body(), "app": "claude"}
+        with patch("new_conversations.threading.Thread"), patch("new_conversations.chats.claude_sessions", return_value=[]):
+            for value, confirmed in (("auto", False), ("auto", "true"), ("plan", True), ("bypass", True)):
+                with self.assertRaises(chats.InputNotSubmitted):
+                    self.service.submit({**body, "permission": value, "permission_confirmed": confirmed})
+                self.assertEqual(self.service._read(body["request_id"])[0], "draft")
+            self.service.submit({**body, "permission": "auto", "permission_confirmed": True})
+        def desktop_run(fn, *args, timeout):
+            args[6](123)
+            raise chats.InputNotSubmitted("测试结束")
+        self.service.desktop.run.side_effect = desktop_run
+        with patch("new_conversations.chats.require_send_desktop"):
+            self.service._run(body["request_id"])
+        claude.apply_new.assert_called_once_with(123, None, None, "auto")
+
     def test_server_restart_never_replays_creation(self):
         body=self.body()
         with patch('new_conversations.threading.Thread'):self.service.submit(body)

@@ -95,6 +95,31 @@ class Tests(unittest.TestCase):
         c._shows=lambda *a,**k:False
         with self.assertRaises(chats.InputNotSubmitted):c.apply_new(7,'Sonnet 5.5',None)  # the page did not switch
 
+    def test_new_permissions_use_observed_safe_modes_and_verify_the_button(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, patch("claude_control.DATA", Path(tmp)):
+            c = Controller(Desktop())
+            self.assertEqual(c.new_options()["permissions"]["options"], [])
+            names = ["Plan", "Manual", "Ask permissions", "Auto Recommended", "Bypass", "Skip all approvals"]
+            c.modes = [{"name": name} for name in names]
+            options = c.new_options()["permissions"]["options"]
+            self.assertEqual([(o["value"], o["confirm"]) for o in options],
+                             [("plan", False), ("manual", False), ("ask", False), ("auto", True)])
+            c._new_page = lambda hwnd: (hwnd, "root", "doc")
+            c._dismiss_popup = lambda *a: None
+            c._menu = lambda *a: [(name, {"name": name, "selected": False}) for name in names]
+            clicked = []
+            c._invoke = clicked.append
+            c._buttons = lambda doc: [SimpleNamespace(Name="Permissions: Auto")]
+            c.apply_new(1, permission="auto")
+            self.assertEqual(clicked, ["Auto Recommended"])
+            with patch.object(c, "_shows", return_value=False), self.assertRaises(chats.InputNotSubmitted):
+                c.apply_new(1, permission="plan")
+            for value in ("bypass", "skip", "Bypass", "Skip all approvals"):
+                with self.assertRaises(chats.InputNotSubmitted):
+                    c.apply_new(1, permission=value)
+            self.assertEqual(clicked, ["Auto Recommended", "Plan"])
+
     def test_combined_model_effort_and_preset_labels(self):
         from claude_control import model_label,effort_label
         self.assertEqual(model_label('Model: Opus 5.5 High'),'Opus 5.5')
