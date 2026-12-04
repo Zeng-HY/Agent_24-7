@@ -82,9 +82,14 @@ QUOTA_MINUTES = {"5h": 300, "weekly": 10080}
 QUOTA_ORDER = {"5h": 0, "weekly": 1}  # within a group, as in Codex's: the five hours, then the week
 
 # New conversations (the same defaults ag.py uses).
-MODEL = "gemini-4-neon-high"
-TURBO = "AGENT_PERMISSION_PRESET_TURBO"
-TURBO_MARK = "permission_preset:" + TURBO
+LIVE_MODEL_SWITCH = True
+_MODEL_CACHE = {}
+PRESETS = {
+    "turbo": ("AGENT_PERMISSION_PRESET_TURBO", "全自动", "运行命令、改文件都不问你"),
+    "auto": ("AGENT_PERMISSION_PRESET_AUTO", "自动（有风险时问你）", "有风险的操作先确认"),
+    "review": ("AGENT_PERMISSION_PRESET_REQUEST_REVIEW", "先问你再做", "操作前请求确认"),
+}
+
 WARM_UP = "只回复两个字：好的。不要做别的，不要运行任何命令。"
 NEW_WAIT_SECONDS = 120.0
 NEW_POLL_SECONDS = 3.0
@@ -185,6 +190,7 @@ def reset() -> None:
         _FULL_CACHE.clear()
         _HUB_CACHE.update(at=0.0, data=None)
         _USAGE_CACHE.update(at=0.0, data=None)
+        _MODEL_CACHE.clear()
         _WAITING_CACHE.clear()
         _SENT.clear()
         _CREATED.clear()
@@ -1237,21 +1243,74 @@ def _annotations_path(conv_id: str) -> Path:
     return _root() / "annotations" / f"{conv_id}.pbtxt"
 
 
-def _turbo_stored(conv_id: str) -> bool:
-    """Whether this conversation's own annotation already names the turbo preset (ag.py's turbo_stored)."""
+def _model_catalog():
+    with _LOCK:
+        if _MODEL_CACHE and time.monotonic() < _MODEL_CACHE["expires"]:
+            return _MODEL_CACHE["result"]
     try:
-        return TURBO_MARK in _annotations_path(conv_id).read_text(encoding="utf-8")
-    except OSError:
-        return False
+        reply = _rpc("GetCascadeModelConfigData", {})
+        configs = reply.get("response", reply)["clientModelConfigs"]
+        available = _rpc("GetAvailableModels", {})["response"]["models"]
+        by_enum = {item["model"]: (key, item) for key, item in available.items() if item.get("model")}
+        groups, variants = {}, {}
+        for config in configs:
+            enum = config.get("modelOrAlias", {}).get("model")
+            if enum not in by_enum:
+                continue
+            full, item = by_enum[enum]
+            label = config.get("label") or item.get("displayName") or full
+            base, _, effort = full.rpartition("-")
+            if effort not in ("low", "medium", "high", "xhigh") or not base:
+                base, effort = full, ""
+            match = re.search(r"\s*\(([^()]+)\)$", label) if effort else None
+            row = groups.setdefault(base, {"id": base, "label": label[:match.start()] if match else label,
+                                           "efforts": [], "default_effort": None})
+            if (base, effort) in variants:
+                continue
+            variants[base, effort] = (full, enum)
+            if effort:
+                row["efforts"].append({"id": effort, "label": match[1] if match else effort.title()})
+                if row["default_effort"] != "high":
+                    row["default_effort"] = effort
+        result = list(groups.values()), variants, ""
+    except (ControlError, TypeError, KeyError, AttributeError) as exc:
+        return [], {}, f"读不到模型列表：{exc}"
+    with _LOCK:
+        _MODEL_CACHE.update(result=result, expires=time.monotonic() + 60)
+    return result
 
 
-def _set_turbo(conv_id: str) -> None:
-    """Turn this conversation's full-auto on; it applies from the next message."""
+def _variant(settings):
+    models, variants, note = _model_catalog()
+    if not isinstance(settings, dict) or not isinstance(settings.get("model"), str):
+        raise ControlError("模型设置无效", 400)
+    model = settings.get("model")
+    row = next((row for row in models if row["id"] == model), None)
+    effort = settings.get("effort") or (row and row["default_effort"]) or ""
+    variant = variants.get((model, effort)) if isinstance(effort, str) else None
+    if not variant:
+        raise ControlError(note or "模型或档位已变化，请重新选择", 400)
+    return variant
+
+
+def _permissions():
+    return [{"value": key, "name": name, "description": description, "confirm": key == "turbo"}
+            for key, (_, name, description) in PRESETS.items()]
+
+
+def _set_permission(conv_id, permission):
     _rpc("UpdateConversationAnnotations", {
-        "cascadeId": str(conv_id),
-        "annotations": {"permissionPreset": TURBO},
+        "cascadeId": conv_id, "annotations": {"permissionPreset": PRESETS[permission][0]},
         "mergeAnnotations": True,
     }, timeout=ANSWER_TIMEOUT)
+
+
+def _first_permission(conv_id, permission):
+    if permission:
+        try:
+            _set_permission(conv_id, permission)
+        except ControlError as exc:
+            raise ControlError("权限没设上，首条消息未发送", exc.status) from exc
 
 
 def _file_uri_path(uri) -> str:
@@ -1433,7 +1492,9 @@ class AntigravityAgent(Agent):
                 "stop": True,
                 "new": True,
                 "attachments": True,
-                "settings": [],
+                "settings": ["model", "permission"],
+                "new_permission_options": True,
+                "new_attachments": True,
                 "skills": False,
                 "waiting": True,
                 "approve": True,
@@ -1684,7 +1745,7 @@ class AntigravityAgent(Agent):
         """Send the user's words through the app's own SendUserCascadeMessage (not agentapi send-message).
 
         Only pictures that http_send checked and re-encoded reach this method; a `media` field in the phone's
-        own request is never used. Full auto is turned on first, and a running turn takes the message on its next invocation.
+        own request is never used. A running turn takes the message on its next invocation.
         """
         conv_id = str(payload.get("id") or "").strip()
         text = str(payload.get("text") or "")
@@ -1745,20 +1806,12 @@ class AntigravityAgent(Agent):
             # below returns; send() writes the accepted or queued result then.
             with closing(_delivery_db()) as db, db:
                 db.execute("UPDATE requests SET offset=?,strategy=? WHERE rid=?", (len(before), strategy, rid))
-        warning = ""
-        if not _turbo_stored(str(item["id"])):
-            try:
-                _set_turbo(str(item["id"]))
-            except ControlError as exc:
-                # A changed app must not make sending impossible: say so and send anyway.
-                _log_once("全自动没有打开", str(exc))
-                warning = "；全自动没打开，命令可能要你在手机上批准"
         _send_user_message(str(item["id"]), text, media=media, strategy=strategy)
         with _LOCK:
             _SENT[str(item["id"])] = {"at": time.time(), "count": len(before), "text": text}
         return {"ok": True, "accepted": True, "pressed": False, "offset": 0,
                 "request_id": rid,
-                "text": note + warning,
+                "text": note,
                 "delivery_state": state,
                 "accepted_at": int(time.time() * 1000)}
 
@@ -1846,14 +1899,30 @@ class AntigravityAgent(Agent):
         return rows
 
     def new_options(self, svc) -> dict:
-        """Projects for the picker; the model is fixed, so there is nothing to choose."""
         projects = _projects()
-        return {"models": [], "note": f"新建对话固定用 {MODEL}，手机上不用选模型",
+        models, _, note = _model_catalog()
+        default = "跟电脑上的设置"
+        try:
+            reply = _rpc("GetPermissionSettings", {})
+            preset = reply.get("response", reply).get("globalPreset")
+            for value, name, _ in PRESETS.values():
+                if value == preset:
+                    default += f"（现在是：{name}）"
+        except (ControlError, AttributeError):
+            pass
+        return {"models": models, "note": note, "default_model_label": "跟电脑上 Antigravity 的设置",
+                "permissions": {"options": _permissions(), "default_label": default, "note": ""},
                 "projects": projects,
                 "default_project": projects[0]["id"] if projects else ""}
 
+    def http_create(self, handler, body):
+        if getattr(handler.server, "new_chats", None) is None:
+            handler._json({"error": "新建对话服务未就绪", "not_submitted": True}, 409)
+            return
+        super().http_create(handler, body)
+
     def create(self, payload: dict) -> dict:
-        """Create a conversation with the fixed warm-up, wait until idle, turn full auto on, then send."""
+        """Text-only entry point. HTTP creation requires the shared service for draft attachments and references."""
         request_id = str(payload.get("request_id") or "")
         text = str(payload.get("text") or "").strip()
         if not text:
@@ -1864,6 +1933,11 @@ class AntigravityAgent(Agent):
             raise ControlError("新建对话暂不支持带图片，请建好后再发", 400)
         if payload.get("references"):
             raise ControlError("新建对话暂不支持引用，请先建好对话再发", 400)
+        settings = payload.get("settings")
+        model_args = ["--model=" + _variant(settings)[0]] if settings else []
+        permission = payload.get("permission")
+        if permission:
+            self.validate_new_permission(permission, payload.get("permission_confirmed"))
         data = _hub(0)
         if data is None:
             raise ControlError(NOT_OPEN, 409)
@@ -1875,7 +1949,7 @@ class AntigravityAgent(Agent):
             raise ControlError("这个文件夹不属于任何 Antigravity 项目，请重新选择", 400)
         first_line = next((line.strip() for line in text.splitlines() if line.strip()), text)
         title = _one_line(first_line, 40) or TITLE_FALLBACK
-        answer = _agentapi(["new-conversation", f"--model={MODEL}", f"--title={title}", WARM_UP],
+        answer = _agentapi(["new-conversation", *model_args, f"--title={title}", WARM_UP],
                            data, timeout=SEND_TIMEOUT, project=project["id"])
         response = answer.get("response") if isinstance(answer.get("response"), dict) else {}
         created = response.get("newConversation") if isinstance(response.get("newConversation"), dict) else {}
@@ -1883,17 +1957,12 @@ class AntigravityAgent(Agent):
         if not conv_id:
             raise ControlError("Antigravity 没给出新对话的编号，请到电脑上看看", 502)
         self._wait_warm_up(conv_id)
-        warning = ""
-        try:
-            _set_turbo(conv_id)
-        except ControlError as exc:
-            _log_once("全自动没有打开", str(exc))
-            warning = "；全自动没打开，命令可能要你在手机上批准"
+        _first_permission(conv_id, permission)
         _send_user_message(conv_id, text)
         shown_folder = folder or (project["folders"][0] if project["folders"] else "")
         result = {"request_id": request_id, "state": "accepted", "app": self.id, "id": conv_id,
                   "title": title, "folder": Path(shown_folder).name if shown_folder else "",
-                  "message": "Antigravity 已建好对话" + warning}
+                  "message": "Antigravity 已建好对话"}
         if request_id:
             with _LOCK:
                 _CREATED[request_id] = dict(result)
@@ -1943,21 +2012,50 @@ class AntigravityAgent(Agent):
         return any(message.get("role") == "user" and _same_start(message.get("text"), text)
                    for message in _records(_transcript_path(conv_id)))
 
-    def validate_new_references(self, refs: list) -> None:
+    def validate_new_permission(self, permission, confirmed):
         import chats
-        if refs:
-            raise chats.ChatError("新建 Antigravity 对话暂不支持引用，请建好后再发")
+        if not isinstance(permission, str) or permission not in PRESETS:
+            raise chats.ChatError("权限选项已变化，请重新选择")
+        if permission == "turbo" and confirmed is not True:
+            raise chats.ChatError("全自动权限需要先确认")
 
-    def prepare_new_submission(self, svc, rid: str, data: dict, body: dict) -> None:
+    def validate_new_references(self, refs):
         import chats
-        if data.get("attachments"):
-            raise chats.ChatError("新建 Antigravity 对话暂不支持带图片，请建好后再发")
-        if data.get("references"):
-            raise chats.ChatError("新建 Antigravity 对话暂不支持引用，请建好后再发")
+        if not isinstance(refs, list) or any(not isinstance(r, dict) or r.get("kind") not in
+                                              ("chat", "file", "folder") for r in refs):
+            raise chats.ChatError("Antigravity 不能用技能，只能引用对话、附文件")
+
+    def prepare_new_submission(self, svc, rid, data, body):
+        import chats
+        if body.get("permission"):
+            data["permission"] = body["permission"]
+        self._new_media(svc, rid, data)
+
+    @staticmethod
+    def _new_media(svc, rid, data):
+        import chats
+        media, total = [], 0
+        for ident in data.get("attachments", []):
+            try:
+                image = svc.bridge.attachment(ident)
+                if image.get("thread") not in ("new:" + rid, data.get("id") or "new:" + rid):
+                    raise chats.ChatError("图片归属不一致")
+                item, size = send_picture(image)
+            except ControlError as exc:
+                raise chats.ChatError(str(exc)) from exc
+            media.append(item)
+            total += size
+        if total > SEND_PICTURE_TOTAL_LIMIT:
+            raise chats.ChatError("图片合计太大，这条没有发出去")
+        return media
 
     def run_new(self, svc, rid: str, data: dict, trace) -> None:
-        """The shared new-conversation worker: warm-up, wait for its answer, full auto, then the real words."""
+        """Warm up the selected model, apply an explicit permission, then send the compiled message."""
         import chats
+        try:
+            media = self._new_media(svc, rid, data)
+        except Exception as exc:
+            raise chats.SendNotSubmitted(f"图片未就绪，首条消息未发送：{exc}") from exc
         text = str(data.get("compiled") or data.get("text") or "").strip()
         if not text:
             raise chats.SendNotSubmitted("没有要发的第一句话，尚未创建对话")
@@ -1975,7 +2073,9 @@ class AntigravityAgent(Agent):
             title = _one_line(first_line, 40) or TITLE_FALLBACK
             trace.phase("antigravity_create", "在 Antigravity 里建对话")
             try:
-                answer = _agentapi(["new-conversation", f"--model={MODEL}", f"--title={title}", WARM_UP],
+                settings = data.get("settings")
+                model_args = ["--model=" + _variant(settings)[0]] if settings else []
+                answer = _agentapi(["new-conversation", *model_args, f"--title={title}", WARM_UP],
                                    app, timeout=SEND_TIMEOUT, project=project["id"])
             except ControlError as exc:
                 if "超时" in str(exc):
@@ -1989,18 +2089,20 @@ class AntigravityAgent(Agent):
             data.update(id=conv_id, title=title)
             svc._save(rid, "prepared", data, {"message": "对话已建好，正在准备…"})
         trace.phase("antigravity_warm_up", "等预热这一轮答完")
-        self._wait_warm_up(conv_id)
-        warning = ""
-        if not _turbo_stored(conv_id):
-            try:
-                _set_turbo(conv_id)
-            except ControlError as exc:
-                _log_once("全自动没有打开", str(exc))
-                warning = "；全自动没打开，命令可能要你在手机上批准"
+        try:
+            self._wait_warm_up(conv_id)
+        except ControlError as exc:
+            raise chats.SendNotSubmitted(str(exc)) from exc
+        try:
+            _first_permission(conv_id, data.get("permission"))
+        except ControlError as exc:
+            raise chats.SendNotSubmitted(str(exc)) from exc
+        if media:
+            svc._bind(rid, data)
         trace.phase("antigravity_dispatch", "发出第一句话")
         svc._save(rid, "dispatching", data, {"message": "正在发出第一句话…"})
-        _send_user_message(conv_id, text)
-        data["accepted_message"] = "首条消息已送达" + warning
+        _send_user_message(conv_id, text, media)
+        data["accepted_message"] = "首条消息已送达"
 
     def handle_new_error(self, svc, rid: str, state: str, data: dict, trace, exc: Exception) -> tuple[bool, bool]:
         import chats
