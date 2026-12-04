@@ -28,7 +28,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from app_paths import DATA
+from app_paths import DATA, open_uri
 import chats
 import codex_control
 import composer_commands
@@ -504,7 +504,7 @@ class AppToolsClient:
         log: Callable[[str], None] | None = None,
     ) -> None:
         self._transport_factory = transport_factory or (lambda path, timeout: WindowsPipeTransport(path, timeout))
-        self._opener = opener or os.startfile
+        self._opener = opener or getattr(os, "startfile", None) or open_uri
         self._sleep = sleep_fn
         self._wake_delay = wake_delay
         self.log = log

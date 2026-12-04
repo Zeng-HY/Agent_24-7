@@ -1178,6 +1178,7 @@ class CodexAgent(Agent):
             data["folder"] = svc._projectless_folder()
 
     def run_new(self, svc, rid: str, data: dict, trace) -> None:
+        import app_paths
         import codex_apptools
         import new_conversations
         route = codex_apptools.current_route()
@@ -1188,7 +1189,7 @@ class CodexAgent(Agent):
         svc._save(rid, "prepared", data, {"message": "正在连接桌面端的新对话…"})
         trace.phase("desktop_open", "在桌面打开新对话")
         if route == "apptools":
-            new_conversations.os.startfile("codex://threads/" + data["id"])
+            app_paths.open_uri("codex://threads/" + data["id"], getattr(new_conversations.os, "startfile", None))
             apptools = self._apptools_for(svc.bridge)
             trace.phase("desktop_owner", "等待新版 Codex 接管对话")
             deadline = new_conversations.time.monotonic() + new_conversations.TAKEOVER_SECONDS
@@ -1205,7 +1206,7 @@ class CodexAgent(Agent):
                         )
                     if now >= reopen:
                         trace.phase("desktop_reopen", "再次在桌面打开新对话")
-                        new_conversations.os.startfile("codex://threads/" + data["id"])
+                        app_paths.open_uri("codex://threads/" + data["id"], getattr(new_conversations.os, "startfile", None))
                         reopen = now + new_conversations.REOPEN_SECONDS
                     new_conversations.time.sleep(0.5)
             settings = {}
@@ -1238,7 +1239,7 @@ class CodexAgent(Agent):
                 data["accepted_message"] = str(answer["text"])
             return
         new_conversations.chats.require_send_desktop()
-        new_conversations.os.startfile("codex://threads/" + data["id"])
+        app_paths.open_uri("codex://threads/" + data["id"], getattr(new_conversations.os, "startfile", None))
         trace.phase("desktop_owner", "等待桌面接管对话")
         deadline = new_conversations.time.monotonic() + new_conversations.TAKEOVER_SECONDS
         reopen = new_conversations.time.monotonic() + new_conversations.REOPEN_SECONDS
@@ -1256,7 +1257,7 @@ class CodexAgent(Agent):
                 if now >= reopen:
                     trace.phase("desktop_reopen", "再次在桌面打开新对话")
                     new_conversations.chats.require_send_desktop()
-                    new_conversations.os.startfile("codex://threads/" + data["id"])
+                    app_paths.open_uri("codex://threads/" + data["id"], getattr(new_conversations.os, "startfile", None))
                     reopen = now + new_conversations.REOPEN_SECONDS
                 new_conversations.time.sleep(0.5)
         settings = svc._desktop_settings(data, snapshot, trace)
@@ -1328,7 +1329,8 @@ class CodexAgent(Agent):
 
     def desktop_open(self, desktop, item: dict) -> None:
         import os
-        os.startfile(f"codex://threads/{item['id']}")
+        import app_paths
+        app_paths.open_uri(f"codex://threads/{item['id']}", getattr(os, "startfile", None))
         desktop._front(chats.CODEX_PROCESS, 6.0)
 
     def resolve_aliases(self, server, tid: str, ids: list[str]) -> dict:

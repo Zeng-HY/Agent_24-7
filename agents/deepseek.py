@@ -522,11 +522,12 @@ class DeepSeekAgent(Agent):
             self._run_deepseek(handler, lambda bridge: bridge.answer(body))
 
     def http_open(self, handler, body: dict) -> None:
+        import app_paths
         import deepseek_control
         import remote
         try:
             handler.server.deepseek.find(body.get("id"))
-            remote.os.startfile("dsh://open")
+            app_paths.open_uri("dsh://open", getattr(remote.os, "startfile", None))
             handler._json({"ok": True, "text": "已打开 DeepSeek；请在电脑侧选择对应对话"})
         except (deepseek_control.DeepSeekError, OSError) as exc:
             handler._json({"error": str(exc)}, 400)

@@ -32,6 +32,17 @@ assert machines.APPDATA == support
 assert deepseek_control.desktop_profile() == support / '@deepseek-ai/dsh-desktop'
 assert relay_updates.ALIYUN.endswith('/macos/')
 assert registry.get('claude').build_manifest()['capabilities']['send_modes'] == []
+import tempfile, json
+if hasattr(os, 'startfile'):
+    delattr(os, 'startfile')
+tmp = tempfile.mkdtemp()
+os.environ['AR_DATA_DIR'] = tmp
+Path(tmp, 'remote_config.json').write_text(json.dumps({'bind':'127.0.0.1','port':0,'token':'tok','name':'test-mac','voice':False,'roots':[tmp]}))
+remote.DATA = Path(tmp); remote.CONFIG_FILE = Path(tmp)/'remote_config.json'; remote.LOG_DIR = Path(tmp)/'logs'
+import relay_device
+relay_device.private_directory = lambda p: p.mkdir(parents=True, exist_ok=True)
+remote.Server.serve_forever = lambda self: None
+assert remote.main([]) == 0
 """
         subprocess.run([sys.executable, '-c', script], cwd=Path(__file__).resolve().parents[1],
                        check=True, timeout=30)

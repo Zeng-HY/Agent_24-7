@@ -48,6 +48,7 @@ if sys.platform == "win32":
 else:
     class COMError(Exception):
         pass
+import app_paths
 import pc_clock
 
 HOME = Path.home()
@@ -2503,7 +2504,7 @@ class Desktop:
         # Claude ignores a link identical to the one before it ("second-instance: suppressing duplicate
         # argv" in its main.log), so a second try with the same link changed nothing; a random tail makes
         # every link new and the session address is unaffected.
-        os.startfile(f"claude://claude.ai/epitaxy/{item['id']}?r={secrets.token_hex(3)}")
+        app_paths.open_uri(f"claude://claude.ai/epitaxy/{item['id']}?r={secrets.token_hex(3)}", getattr(os, "startfile", None))
         hwnd = self._front(CLAUDE_PROCESS, 8.0)
         if not hwnd:
             raise SendNotSubmitted("电脑上 Claude 没开，尚未发送")
@@ -2657,7 +2658,7 @@ class Desktop:
         url = f"codex://threads/{item['id']}?prompt=" + (encoded if direct else quote(PLACEHOLDER, safe=""))
         old = app_window(CODEX_PROCESS)
         before = picture_mark(old) if old else None
-        os.startfile(url)
+        app_paths.open_uri(url, getattr(os, "startfile", None))
         hwnd = self._front(CODEX_PROCESS, 8.0)
         if not hwnd:
             raise ChatError("电脑上 Codex 没开，或者没能打开它的窗口")
@@ -2976,7 +2977,7 @@ class Desktop:
             url += "&path=" + quote(folder, safe="")
         old = app_window(CODEX_PROCESS)
         before = picture_mark(old) if old else None
-        os.startfile(url)
+        app_paths.open_uri(url, getattr(os, "startfile", None))
         hwnd = self._front(CODEX_PROCESS, 8.0)
         if not hwnd:
             raise ChatError("电脑上 Codex 没开，或者没能打开它的窗口")
@@ -3131,12 +3132,12 @@ class Desktop:
                 paths={str(Path(v.get('origin') or v['cwd']).resolve()) for v in claude_sessions(1000000) if Path(v.get('origin') or v['cwd']).name==expected}
                 buttons=self._find(root,'ButtonControl','New session in '+expected)
                 if paths=={str(Path(folder).resolve())} and len(buttons)==1:buttons[0].GetInvokePattern().Invoke()
-                else:os.startfile('claude://code/new?folder='+quote(folder,safe=''))
+                else:app_paths.open_uri('claude://code/new?folder='+quote(folder,safe=''), getattr(os, "startfile", None))
             elif not any(n=='Local' or n.startswith('Environment: ') for n in names(root)):
                 # the sidebar's New (in the app, no second Claude.exe); the code/new link if it is not there
                 buttons=self._find(root,'ButtonControl','New')  # 0.02 s; walking the window for it took 0.47 s (10-12)
                 if len(buttons)==1:buttons[0].GetInvokePattern().Invoke()
-                else:os.startfile('claude://code/new?r='+secrets.token_hex(3))
+                else:app_paths.open_uri('claude://code/new?r='+secrets.token_hex(3), getattr(os, "startfile", None))
             hwnd=self._front(CLAUDE_PROCESS,8)
             if not hwnd:raise InputNotSubmitted('Claude 尚未打开，首条消息未发送')
             root=self._need_auto().ControlFromHandle(hwnd)

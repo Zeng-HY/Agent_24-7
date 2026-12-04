@@ -1,6 +1,7 @@
 """Program assets are immutable; frozen builds write only to per-user data."""
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 ASSETS=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
@@ -18,3 +19,13 @@ def command(mode):
     if getattr(sys,'frozen',False): return [sys.executable,mode]
     if sys.platform == 'darwin': return [sys.executable,str(ASSETS/'relay_desktop.py'),mode]
     return [str(ASSETS/'.venv/Scripts/pythonw.exe'),str(ASSETS/'relay_desktop.py'),mode]
+
+
+def open_uri(target, opener=None):
+    fn = opener or getattr(os, 'startfile', None)
+    if fn is not None:
+        return fn(target)
+    if sys.platform == 'darwin':
+        subprocess.Popen(['/usr/bin/open', str(target)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return None
+    raise OSError('当前系统不支持打开该链接')
