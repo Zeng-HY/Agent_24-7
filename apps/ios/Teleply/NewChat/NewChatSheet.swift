@@ -28,7 +28,8 @@ enum RecentFolders {
 /// 新建对话 (spec 4.4; web new-chat-ui.js; Android NewChatSheet): a sheet at middle height, glass on iOS 26, that
 /// fits one screen. The source, the first message with ＋ and 创建并发送, then one row each for 项目 and 模型与推理强度
 /// (DeepSeek also 权限); a row opens its menu where it is. Nothing here waits on the computer: the lists of last
-/// time show and the computer's come in behind. The server takes no mode for a new conversation, so plan mode is
+/// time show and the computer's come in behind, read as the sheet opens (an open menu does not redraw when a list
+/// arrives). The server takes no mode for a new conversation, so plan mode is
 /// chosen in the conversation afterwards.
 struct NewChatSheet: View {
     let model: AppModel

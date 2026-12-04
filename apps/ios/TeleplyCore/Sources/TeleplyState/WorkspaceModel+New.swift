@@ -40,11 +40,17 @@ extension WorkspaceModel {
 
     /// 新建对话 opens at once (0.8, web openNewSheet): the folders and models of last time are there already, the
     /// computer's folder list comes in behind and replaces them, and the draft's request id is asked for meanwhile.
-    /// Models and DeepSeek's permissions are read when their menu opens. Nothing here shows a progress bar.
+    /// The model list and DeepSeek's permissions come in behind as well (12-04), not only when their menu opens: a
+    /// menu that is already open on iOS does not redraw, so a list first asked for at that moment showed
+    /// 「首次读取电脑上的模型…」 until the menu was opened again. The computer answers both from what it has, so asking
+    /// early costs little. Their menus still ask again when they open. Nothing here shows a progress bar.
     func openNew() {
         guard let key, let client, key.chat == "@new" else { return }
         if catalog.isLegacy(key.app) {
             loadNewFolders()
+            let caps = catalog.caps(key.app)
+            if caps.settings.contains("model") { loadNewModels() }
+            if caps.newPermission { loadNewPermissions() }
         } else {
             loadAgentOptions()
         }

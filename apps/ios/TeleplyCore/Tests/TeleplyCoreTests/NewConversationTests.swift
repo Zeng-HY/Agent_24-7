@@ -133,6 +133,19 @@ struct NewConversationTests {
         await openSheet(other, app: "claude")
         #expect(other.workspace.key?.app == "codex")
     }
+
+    /// The model list (and DeepSeek's permissions) are read as the sheet opens, before any menu is opened: an open
+    /// iOS menu does not redraw, so a list first asked for by the menu showed 「首次读取电脑上的模型…」 (12-04).
+    @Test func theSheetReadsTheModelsAndPermissionsAsItOpens() async {
+        let model = await demoList()
+        await openSheet(model, app: "codex")
+        #expect(model.workspace.newData["models"]["models"].array.first?["id"].string() == "fixture-model")
+        #expect(!model.workspace.newData.has("permissions"))
+        let other = await demoList()
+        await openSheet(other, app: "deepseek")
+        #expect(other.workspace.newData["models"]["models"].array.first?["id"].string() == "fixture-model")
+        #expect(other.workspace.newData.has("permissions"))
+    }
 }
 
 extension AppModel {
