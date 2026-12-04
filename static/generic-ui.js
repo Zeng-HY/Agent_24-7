@@ -262,7 +262,8 @@
         select.setAttribute('aria-label', title);
         select.append(new Option(title + ' · ' + item.current_label, ''));
         const rows = [];
-        if (kind === 'model' && item.current) rows.push({name:'跟电脑设置',value:''});
+        // A conversation with its own model or permission can go back to the computer's setting (value '').
+        if (item.current) rows.push({name:'跟电脑设置',value:''});
         for (const opt of item.options || []) {
           if (kind === 'permission') rows.push(opt);
           else if (opt.efforts?.length) {

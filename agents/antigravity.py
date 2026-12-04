@@ -82,13 +82,19 @@ QUOTA_MINUTES = {"5h": 300, "weekly": 10080}
 QUOTA_ORDER = {"5h": 0, "weekly": 1}  # within a group, as in Codex's: the five hours, then the week
 
 # New conversations (the same defaults ag.py uses).
-LIVE_MODEL_SWITCH = True
+# 12-04 live check: SendUserCascadeMessage's configOverrides.model did not change the model of the answer (nor of the
+# next one), so a conversation keeps the model it was made with; the phone offers a model for new conversations only.
+LIVE_MODEL_SWITCH = False
 _MODEL_CACHE = {}
+# 12-04 live check (UpdateConversationAnnotations, from the next message): asked to run `echo`, TURBO ran it at once
+# while AUTO, DEFAULT and REQUEST_REVIEW all waited for approval; asked to write a file in the project, AUTO and
+# REQUEST_REVIEW wrote it without asking. So two levels that really differ. A conversation with no preset of its own
+# (none set, or set back to UNSPECIFIED) follows the computer's global preset.
 PRESETS = {
     "turbo": ("AGENT_PERMISSION_PRESET_TURBO", "全自动", "运行命令、改文件都不问你"),
-    "auto": ("AGENT_PERMISSION_PRESET_AUTO", "自动（有风险时问你）", "有风险的操作先确认"),
-    "review": ("AGENT_PERMISSION_PRESET_REQUEST_REVIEW", "先问你再做", "操作前请求确认"),
+    "auto": ("AGENT_PERMISSION_PRESET_AUTO", "运行命令前问你", "改项目里的文件不问，运行命令前先问你"),
 }
+UNSPECIFIED = "AGENT_PERMISSION_PRESET_UNSPECIFIED"
 
 WARM_UP = "只回复两个字：好的。不要做别的，不要运行任何命令。"
 NEW_WAIT_SECONDS = 120.0
@@ -1305,10 +1311,23 @@ def _permissions():
 
 
 def _set_permission(conv_id, permission):
+    """A preset for this conversation from its next message; "" puts it back on the computer's own setting."""
     _rpc("UpdateConversationAnnotations", {
-        "cascadeId": conv_id, "annotations": {"permissionPreset": PRESETS[permission][0]},
+        "cascadeId": conv_id, "annotations": {"permissionPreset": PRESETS[permission][0] if permission else UNSPECIFIED},
         "mergeAnnotations": True,
     }, timeout=ANSWER_TIMEOUT)
+
+
+def _default_permission_label() -> str:
+    """跟电脑上的设置, with the computer's global preset named when it is one the phone knows."""
+    label = "跟电脑上的设置"
+    try:
+        reply = _rpc("GetPermissionSettings", {})
+        preset = reply.get("response", reply).get("globalPreset")
+    except (ControlError, AttributeError):
+        return label
+    name = next((name for value, name, _ in PRESETS.values() if value == preset), "")
+    return label + (f"（现在是：{name}）" if name else "")
 
 
 def _first_permission(conv_id, permission):
@@ -1907,17 +1926,10 @@ class AntigravityAgent(Agent):
     def new_options(self, svc) -> dict:
         projects = _projects()
         models, _, note = _model_catalog()
-        default = "跟电脑上的设置"
-        try:
-            reply = _rpc("GetPermissionSettings", {})
-            preset = reply.get("response", reply).get("globalPreset")
-            for value, name, _ in PRESETS.values():
-                if value == preset:
-                    default += f"（现在是：{name}）"
-        except (ControlError, AttributeError):
-            pass
-        return {"models": models, "note": note, "default_model_label": "跟电脑上 Antigravity 的设置",
-                "permissions": {"options": _permissions(), "default_label": default, "note": ""},
+        # 12-04 live check: with no model named, agentapi picked gemini-4-hydrogen-tiered-high, which is not in the
+        # app's own model menu: so the default is Antigravity's own choice, not "the computer's setting".
+        return {"models": models, "note": note, "default_model_label": "默认（Antigravity 自己定）",
+                "permissions": {"options": _permissions(), "default_label": _default_permission_label(), "note": ""},
                 "projects": projects,
                 "default_project": projects[0]["id"] if projects else ""}
 
@@ -2036,7 +2048,7 @@ class AntigravityAgent(Agent):
         except FileNotFoundError:
             pass
         choices = {"applies": "next_message", "note": "", "permission": {
-            "current": current, "current_label": PRESETS[current][1] if current else "跟电脑设置",
+            "current": current, "current_label": PRESETS[current][1] if current else _default_permission_label(),
             "options": _permissions()}}
         if LIVE_MODEL_SWITCH:
             models, variants, choices["note"] = _model_catalog()
@@ -2071,9 +2083,11 @@ class AntigravityAgent(Agent):
             tid = self._choice_target(body.get("id", ""))
             kind, value = body.get("kind"), body.get("value")
             if kind == "permission":
-                self.validate_new_permission(value, body.get("confirmed"))
+                # "" is the phone's 默认 row: the conversation goes back to the computer's own setting.
+                if value != "":
+                    self.validate_new_permission(value, body.get("confirmed"))
                 _set_permission(tid, value)
-                label = PRESETS[value][1]
+                label = PRESETS[value][1] if value else _default_permission_label()
             elif kind == "model" and LIVE_MODEL_SWITCH and isinstance(value, str):
                 effort = body.get("effort")
                 with closing(_delivery_db()) as db, db:
@@ -2235,7 +2249,13 @@ class AntigravityAgent(Agent):
             if len(raw) != size:
                 raise ControlError("图片上传不完整，没有发给 Antigravity", 400)
             if q.get("draft"):
-                raise ControlError("新建对话暂不支持带图片", 400)
+                # A new conversation's first-message picture (new_attachments): the shared draft store, as the base
+                # class does; run_new re-encodes it before anything is sent.
+                new_chats = getattr(handler.server, "new_chats", None)
+                if new_chats is None:
+                    raise ControlError("新建对话服务未就绪", 409)
+                handler._json(new_chats.upload(q["draft"], q.get("name", "图片"), raw))
+                return
             handler._json(self._upload_for_chat(handler, q.get("id", ""), q.get("name", "图片"), raw))
         except ControlError as exc:
             handler._json({"error": str(exc)}, exc.status)

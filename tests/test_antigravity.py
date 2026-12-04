@@ -1538,7 +1538,7 @@ class NewWorkerTests(ControlBase):
         hub = self.hub()
         hub.fail = "UpdateConversationAnnotations"
         self.agentapi(stdout=json.dumps({"response":{"newConversation":{"conversationId":"new-1"}}}))
-        rid = self.submit(permission="review")
+        rid = self.submit(permission="auto")
         self.service._run(rid)
         status = self.service.status(rid)
         self.assertTrue(status["not_submitted"])
@@ -1567,14 +1567,28 @@ class LiveChoiceTests(Base):
         self.rpc = self.enterContext(patch.object(antigravity,"_rpc",
             side_effect=lambda method, body, **kw: replies.get(method, {})))
 
+    def test_without_a_live_model_switch_only_the_permission_is_offered(self):
+        # 12-04 live check: configOverrides.model did not change the answering model, so it is off by default.
+        self.assertFalse(antigravity.LIVE_MODEL_SWITCH)
+        self.agent.http_get(self.handler, "choices")
+        code, choices = self.handler.sent[-1]
+        self.assertEqual(code, 200)
+        self.assertNotIn("model", choices)
+        self.assertEqual([o["value"] for o in choices["permission"]["options"]], ["turbo", "auto"])
+        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": "sample", "effort": "high"})
+        self.assertEqual(self.handler.sent[-1][0], 400)
+        antigravity._send_user_message("a", "测试")
+        self.assertNotIn("configOverrides", self.rpc.call_args.args[1])
+
     def test_recorded_and_persisted_choices_apply_only_to_the_selected_chat(self):
+        self.enterContext(patch.object(antigravity, "LIVE_MODEL_SWITCH", True))
         self.agent.http_get(self.handler, "choices")
         code, choices = self.handler.sent[-1]
         annotation = antigravity._annotations_path("a")
         annotation.parent.mkdir(exist_ok=True, parents=True)
-        annotation.write_text("permission_preset: AGENT_PERMISSION_PRESET_REQUEST_REVIEW", encoding="utf-8")
+        annotation.write_text("permission_preset: AGENT_PERMISSION_PRESET_AUTO", encoding="utf-8")
         self.agent.http_get(self.handler, "choices")
-        self.assertEqual(self.handler.sent[-1][1]["permission"]["current"], "review")
+        self.assertEqual(self.handler.sent[-1][1]["permission"]["current"], "auto")
         self.assertEqual((code,choices["model"]["effort"]), (200,"low"))
         self.agent.http_post(self.handler,"choose", {"id":"a","kind":"model","value":"sample","effort":"high"})
         self.assertEqual(self.handler.sent[-1][1]["choices"]["model"]["current"], "sample")
@@ -1583,11 +1597,15 @@ class LiveChoiceTests(Base):
         self.assertEqual(self.rpc.call_args.args[1]["configOverrides"], {"model":"A"})
         antigravity._send_user_message("b","测试")
         self.assertNotIn("configOverrides",self.rpc.call_args.args[1])
-        with patch.object(antigravity,"LIVE_MODEL_SWITCH",False):
-            self.agent.http_get(self.handler,"choices")
-            self.assertNotIn("model",self.handler.sent[-1][1])
-            antigravity._send_user_message("a","测试")
-            self.assertNotIn("configOverrides",self.rpc.call_args.args[1])
+
+    def test_the_default_row_puts_the_conversation_back_on_the_computers_setting(self):
+        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "permission", "value": ""})
+        code, reply = self.handler.sent[-1]
+        self.assertEqual(code, 200)
+        body = self.rpc.call_args_list[[c.args[0] for c in self.rpc.call_args_list].index("UpdateConversationAnnotations")].args[1]
+        self.assertEqual(body["annotations"]["permissionPreset"], antigravity.UNSPECIFIED)
+        self.assertEqual(reply["choices"]["permission"]["current"], "")
+        self.assertIn("跟电脑上的设置", reply["message"])
 
     def test_invalid_choices_confirmation_and_unavailable_targets(self):
         for kind,value,effort in [("model","missing",""),("model","sample","invalid"),
@@ -1600,8 +1618,11 @@ class LiveChoiceTests(Base):
             self.agent.http_get(self.handler,"choices")
             self.assertEqual(self.handler.sent[-1][0],409)
         with patch.object(antigravity,"_is_child",return_value=True):
-            self.agent.http_post(self.handler,"choose",dict(id="a",kind="permission",value="review"))
+            self.agent.http_post(self.handler,"choose",dict(id="a",kind="permission",value="auto"))
             self.assertEqual(self.handler.sent[-1][0],409)
+        # The request-review preset behaved like auto in the 12-04 live check and is not offered.
+        self.agent.http_post(self.handler,"choose",dict(id="a",kind="permission",value="review"))
+        self.assertEqual(self.handler.sent[-1][0],400)
 
 
 class PictureTests(ControlBase):
@@ -1632,6 +1653,19 @@ class PictureTests(ControlBase):
         antigravity.AGENT().http_upload(handler)
         self.assertEqual(handler.sent[-1][0], 200)
         self.assertEqual((handler.sent[-1][1]["width"], handler.sent[-1][1]["height"]), (4, 6))
+
+    def test_a_first_message_picture_goes_to_the_shared_draft_store(self):
+        # new_attachments: the phone uploads with draft=<request id> before the conversation exists.
+        raw = fake.picture("PNG", 4, 6)
+        handler = FakeUploadHandler(self.codex, raw=raw, draft=True)
+        calls = []
+        handler.server.new_chats = SimpleNamespace(upload=lambda rid, name, data: calls.append((rid, name, len(data))) or {"id": "d1"})
+        antigravity.AGENT().http_upload(handler)
+        self.assertEqual(handler.sent[-1], (200, {"id": "d1"}))
+        self.assertEqual(calls, [("1", "图.png", len(raw))])
+        handler = FakeUploadHandler(self.codex, raw=raw, draft=True)
+        antigravity.AGENT().http_upload(handler)
+        self.assertEqual(handler.sent[-1][0], 409)
 
     def test_a_good_png_and_jpeg_are_stored_as_png(self):
         for fmt in ("PNG", "JPEG"):
