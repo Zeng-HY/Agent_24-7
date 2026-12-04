@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+private final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -23,7 +23,7 @@ final class BackendRunner {
     private(set) var exitCode: Int32?
     private let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
 
-    private func launch(script: String, arguments: [String], finished: @escaping @MainActor (Process) -> Void) throws -> Process {
+    private func launch(script: String, arguments: [String], finished: @escaping @MainActor (Int32, Int32) -> Void) throws -> Process {
         let root = Bundle.main.resourceURL!
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -44,11 +44,18 @@ final class BackendRunner {
         process.currentDirectoryURL = data
         process.standardError = handle
         process.standardOutput = handle
-        process.terminationHandler = { process in
-            let code = process.terminationStatus
-            try? handle.write(contentsOf: Data("backend exit: \(code)\n".utf8))
-            try? handle.close()
-            Task { @MainActor in finished(process) }
+        let logURL = log
+        process.terminationHandler = { ended in
+            let pid = ended.processIdentifier
+            let code = ended.terminationStatus
+            Task { @MainActor in
+                if let out = try? FileHandle(forWritingTo: logURL) {
+                    defer { try? out.close() }
+                    _ = try? out.seekToEnd()
+                    try? out.write(contentsOf: Data("backend exit: \(code)\n".utf8))
+                }
+                finished(pid, code)
+            }
         }
         try process.run()
         return process
@@ -58,18 +65,18 @@ final class BackendRunner {
         guard !running else { return }
         let modeURL = Bundle.main.resourceURL!.appendingPathComponent("backend/mode")
         let mode = try String(contentsOf: modeURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        child = try launch(script: "relay_desktop.py", arguments: [mode]) { [weak self] process in
-            if self?.child === process { self?.exitCode = process.terminationStatus }
+        child = try launch(script: "relay_desktop.py", arguments: [mode]) { [weak self] pid, code in
+            if self?.child?.processIdentifier == pid { self?.exitCode = code }
         }
         exitCode = nil
     }
 
     func rebind(completion: @escaping @MainActor (Bool) -> Void) throws {
         guard binding == nil else { return }
-        binding = try launch(script: "mac_rebind.py", arguments: []) { [weak self] process in
-            guard self?.binding === process else { return }
+        binding = try launch(script: "mac_rebind.py", arguments: []) { [weak self] pid, code in
+            guard self?.binding?.processIdentifier == pid else { return }
             self?.binding = nil
-            completion(process.terminationStatus == 0)
+            completion(code == 0)
         }
     }
 

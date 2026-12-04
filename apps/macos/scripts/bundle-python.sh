@@ -7,8 +7,8 @@ mkdir -p generated/backend build
 # uv-managed CPython is a relocatable python-build-standalone install. Do not copy a Homebrew venv.
 command -v uv >/dev/null || brew install uv
 export UV_PYTHON_INSTALL_DIR="$mac/build/managed"
-uv python install 3.12.12
-interpreter=$(uv python find --managed-python 3.12.12)
+uv python install 3.12
+interpreter=$(uv python find --managed-python 3.12)
 prefix=$("$interpreter" -I -c 'import sys; print(sys.base_prefix)')
 rsync -a --delete "$prefix/" generated/python/
 python="$mac/generated/python/bin/python3"

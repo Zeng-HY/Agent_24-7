@@ -2,6 +2,7 @@ import Foundation
 import WebKit
 import MacCore
 
+@MainActor
 final class LocalPage: NSObject, WKURLSchemeHandler {
     static let start = URL(string: "teleply://desktop/status.html")!
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {

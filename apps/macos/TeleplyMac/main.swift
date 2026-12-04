@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGUSR1, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-        source.setEventHandler { NSApp.terminate(nil) }
+        source.setEventHandler { Task { @MainActor in NSApp.terminate(nil) } }
         source.resume()
         terminationSignal = source
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
