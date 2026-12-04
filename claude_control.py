@@ -73,17 +73,25 @@ MODE_DESCRIPTIONS = {
 }
 
 
+# Claude's mode menu as read on the new-session page on 12-04 (Auto, Manual, Plan, in that order). Offered until the
+# phone has read the menu itself: a pick is still made and checked on the page (apply_new), so a Claude whose menu
+# lacks one of them only turns that pick away, with the first message not sent.
+FALLBACK_MODES = [{"name": "Auto"}, {"name": "Manual"}, {"name": "Plan"}]
+
+
 def new_permissions(modes):
-    options = {}
-    for mode in modes:
-        name = mode.get("name") if isinstance(mode, dict) else None
-        if not isinstance(name, str) or not MODE_CHOICES.match(name):
-            continue
-        value = mode_word(name)
-        if value in MODE_DESCRIPTIONS:
-            options[value] = dict(value=value, name=value.title(), description=MODE_DESCRIPTIONS[value], confirm=value == "auto")
-    return {"options": list(options.values()), "default_label": "跟电脑上 Claude 的设置",
-            "note": "" if options else "在任一 Claude 对话里打开一次模式菜单就有了"}
+    def options_from(rows):
+        found = {}
+        for mode in rows:
+            name = mode.get("name") if isinstance(mode, dict) else None
+            if not isinstance(name, str) or not MODE_CHOICES.match(name):
+                continue
+            value = mode_word(name)
+            if value in MODE_DESCRIPTIONS:
+                found[value] = dict(value=value, name=value.title(), description=MODE_DESCRIPTIONS[value], confirm=value == "auto")
+        return list(found.values())
+    options = options_from(modes or []) or options_from(FALLBACK_MODES)
+    return {"options": options, "default_label": "跟电脑上 Claude 的设置", "note": ""}
 
 
 def load_modes(path):

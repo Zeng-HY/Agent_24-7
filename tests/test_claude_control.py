@@ -99,7 +99,11 @@ class Tests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp, patch("claude_control.DATA", Path(tmp)):
             c = Controller(Desktop())
-            self.assertEqual(c.new_options()["permissions"]["options"], [])
+            # Nothing read from the menu yet: the 12-04 menu (Auto, Manual, Plan), still checked on the page when picked.
+            fallback = c.new_options()["permissions"]
+            self.assertEqual([(o["value"], o["confirm"]) for o in fallback["options"]],
+                             [("auto", True), ("manual", False), ("plan", False)])
+            self.assertEqual(fallback["note"], "")
             names = ["Plan", "Manual", "Ask permissions", "Auto Recommended", "Bypass", "Skip all approvals"]
             c.modes = [{"name": name} for name in names]
             options = c.new_options()["permissions"]["options"]
