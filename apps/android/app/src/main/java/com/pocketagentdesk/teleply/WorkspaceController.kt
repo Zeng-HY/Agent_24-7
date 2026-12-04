@@ -251,6 +251,38 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
             catch(e:Exception) { update(k) { it.copy(choicesError=e.message ?: "读不到电脑上的选项",choicesBusy=false) } }
         }
     }
+    fun loadAgentChoices() {
+        val k = key ?: return
+        val service = api ?: return
+        choiceRead?.cancel()
+        choiceRead = launchSafe {
+            try {
+                val choices = service.detail(k.device, "agent/choices", mapOf("app" to k.app, "id" to k.chat))
+                update(k) { it.copy(choices = choices.toString()) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                update(k) { it.copy(choices = "{}", result = if (e is ServiceFailure && e.status == 404) "" else e.message.orEmpty()) }
+            }
+        }
+    }
+
+    fun chooseAgentSetting(kind: String, value: String, effort: String? = null, confirmed: Boolean = false) {
+        val k = key ?: return
+        val service = api ?: return
+        if (state.value.busy) return
+        val body = JSONObject().put("id", k.chat).put("kind", kind).put("value", value)
+            .put("confirmed", confirmed).put("effort", effort)
+        update(k) { it.copy(busy = true) }
+        launchSafe {
+            try {
+                val reply = service.detail(k.device, "agent/choose", mapOf("app" to k.app), body)
+                update(k) { it.copy(busy = false, choices = reply.getJSONObject("choices").toString(), result = reply.string("message")) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                update(k) { it.copy(busy = false, result = e.message.orEmpty(), choices = if (e is ServiceFailure && e.status == 404) "{}" else it.choices) }
+            }
+        }
+    }
     private fun catalogKey(k:ChatKey)="claude|${k.scope}|${k.device}|${k.chat}"
     private fun lastCatalogKey(k:ChatKey)="claude-last|${k.scope}|${k.device}"
     private fun lastCatalog(k:ChatKey)=ChatKey(k.scope,k.device,"@catalog","claude")
