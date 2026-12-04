@@ -1,3 +1,4 @@
+import StoreKit
 import SwiftUI
 import TeleplyModel
 import TeleplyState
@@ -11,6 +12,8 @@ struct RootView: View {
     let model: AppModel
     @State private var chrome = Chrome()
     @Environment(\.scenePhase) private var scenePhase
+    /// The App Store's own rating prompt (12-04, ReviewPrompt): Apple decides whether it shows.
+    @Environment(\.requestReview) private var requestReview
     /// 调试用: show the app as if the window were narrow (a developer switch, or the screenshot tour's launch
     /// argument `-TeleplyForceNarrow`). Always false in a release build.
     @AppStorage("TeleplyForceNarrow") private var forceNarrowSetting = false
@@ -140,6 +143,17 @@ struct RootView: View {
         // A tapped notification waits for the launch or a sign-in (AppModel+Push); signed in, the account gets
         // this phone's 遥应通知 again when it is wanted.
         .onChange(of: model.busy) { model.resumeNotification() }
+        // Three replies or approvals got through (ReviewPrompt): a moment later, so the status line that says so is
+        // read first, the App Store is asked once for this version. Never in the demo, the tours or a recording.
+        .onChange(of: model.review.due) { _, due in
+            guard due, !LaunchOptions.skipsGuidance else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                guard model.review.due, scenePhase == .active else { return }
+                requestReview()
+                model.review.shown()
+            }
+        }
         .onChange(of: model.screen) { before, _ in
             model.resumeNotification()
             if before == .launch || before == .login { model.pushSync() }

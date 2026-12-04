@@ -103,6 +103,10 @@ public final class WorkspaceModel {
 
     /// After an action reached the source, so the conversation reads its state again.
     @ObservationIgnored public var changed: () -> Void = {}
+    /// An approval or an answer the computer took (12-04: counts towards the App Store rating prompt).
+    @ObservationIgnored public var answered: () -> Void = {}
+    /// The actions that answer the assistant (approvals, questions, Claude's own choices), not settings.
+    static let answerRoutes: Set<String> = ["codex/answer", "claude/choose", "deepseek/approval", "deepseek/answer", "generic/answer"]
     /// A state the computer sent back with an action (Claude settings), shown at once.
     @ObservationIgnored public var stateRead: (ChatKey, JSONValue) -> Void = { _, _ in }
 
@@ -590,6 +594,7 @@ public final class WorkspaceModel {
                 let text = reply["text"].string()
                 if self.key == key { self.result = text.isEmpty ? "操作已返回，请刷新核对实际状态" : text }
                 self.changed()
+                if Self.answerRoutes.contains(route) { self.answered() }
             } catch {
                 // Turned away by the computer (4xx: answered elsewhere, expired, changed): nothing happened there, so
                 // it is not left to be checked.
