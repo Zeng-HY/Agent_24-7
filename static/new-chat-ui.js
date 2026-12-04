@@ -10,8 +10,8 @@
   const btnId=app=>LEGACY_BTN_ID[app]||('newAgent_'+app);
   const newApps=()=>Agents.list().filter(a=>Agents.can(a.id,'new')).map(a=>a.id);
   const canProjectless=app=>Agents.can(app,'new_projectless');
-  const canPermission=app=>Agents.can(app,'new_permission');
-  const hasSkills=app=>Agents.cardLayout(app)!=='deepseek.v1';
+  const canPermission=app=>Agents.can(app,'new_permission')||Agents.can(app,'new_permission_options');
+  const hasSkills=app=>Agents.isLegacy(app)?Agents.cardLayout(app)!=='deepseek.v1':Agents.can(app,'skills');
   const SPARK='<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.8 4.7 4.7 1.8-4.7 1.8-1.8 4.7-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>';
   let d;try{d={...empty(),...JSON.parse(localStorage.getItem(key)||'{}')};}catch{d=empty();}
   // files attached (10-20, files-ui.js) are references too: {kind:'file'|'folder', path, …}; one from the phone still going
@@ -72,13 +72,26 @@
   panel('newAddMenu','添加','<button class="menu-row" id="newCamera">拍照</button><button class="menu-row" id="newPhoto">从相册选择</button><button class="menu-row" id="newPhoneFiles">手机上的文件</button><button class="menu-row" id="newPcFiles">电脑上的文件</button><button class="menu-row" id="newChatRef">引用对话</button><button class="menu-row" id="newSkillRef">使用技能</button>',true);
   panel('newModelSheet','模型与推理强度','<div id="newModelRows" role="radiogroup" aria-label="模型"></div><div class="setting-heading" id="newEffortHead">推理强度</div><div id="newEffortRows" class="effort-choices" role="radiogroup" aria-label="推理强度"></div><p id="newModelNote" class="settings-notice"></p><button class="big" id="newModelDone">好了</button>');
   panel('newPermissionSheet','新对话权限','<div id="newPermissionRows"></div>');
+  let confirmedChoice=null;
   $('newPermissionChoice').onclick=async()=>{
-    openSheet('newPermissionSheet');const rows=$('newPermissionRows');rows.textContent='读取 DeepSeek 权限选项…';
-    try{const result=await api('/api/deepseek/permissions');if(d.app!=='deepseek')return;rows.replaceChildren();
-      for(const option of [{value:'',name:'默认权限',description:'沿用 DeepSeek 新会话的默认权限'},...result.options]){
+    const app=d.app;
+    openSheet('newPermissionSheet');const rows=$('newPermissionRows');rows.textContent='读取权限选项…';
+    try{
+      const result=Agents.can(app,'new_permission_options')?(await readOptions(app)).permissions:await api('/api/deepseek/permissions');
+      if(d.app!==app)return;
+      rows.replaceChildren();
+      if(result?.note)rows.append(el('p','hint',result.note));
+      for(const option of [{value:'',name:result?.default_label||'默认权限'},...(result?.options||[])]){
         const button=el('button','new-pick-row',option.name);button.append(el('small','',option.description||''));
         button.setAttribute('aria-selected',String((d.permission?.value||'')===option.value));
-        button.onclick=()=>{d.permission=option.value?option:null;save();paint();closeSheet('newPermissionSheet');};rows.append(button);
+        button.onclick=async()=>{
+          if(Agents.can(app,'new_permission_options')&&option.confirm){
+            if(!await askConfirm('新对话使用「'+option.name+'」？'+(option.description||''))||d.app!==app)return;
+            confirmedChoice=option;
+          }else confirmedChoice=null;
+          d.permission=option.value?option:null;save();paint();closeSheet('newPermissionSheet');
+        };
+        rows.append(button);
       }
     }catch(error){rows.textContent='读不到权限选项：'+error.message;}
   };
@@ -102,16 +115,24 @@
   // ---- the new conversation's model and effort (10-14)
   function chosen(){return (d.settings||{})[d.app]||null;}
   function setPick(v){d.settings={...(d.settings||{}),[d.app]:v};save();paintModels();paint();}
+  async function readOptions(app){
+    const path=Agents.isLegacy(app)?'/api/chat/new/options?app='+encodeURIComponent(app):'/api/agents/'+encodeURIComponent(app)+'/options';
+    return modelOptions[app]=await api(path);
+  }
+  function refreshDefaults(){
+    const app=d.app;
+    if(Agents.can(app,'new_permission_options'))readOptions(app).then(()=>{if(app===d.app)paint();}).catch(()=>{});
+  }
   async function openModels(){
     openSheet('newModelSheet');paintModels();const app=d.app;
-    try{modelOptions[app]=await api(Agents.isLegacy(app)?'/api/chat/new/options?app='+encodeURIComponent(app):'/api/agents/'+encodeURIComponent(app)+'/options');}catch(e){modelOptions[app]={models:[],note:'读不到模型列表：'+e.message};}
+    try{await readOptions(app);}catch(e){modelOptions[app]={models:[],note:'读不到模型列表：'+e.message};}
     if(app===d.app)paintModels();
   }
   function paintModels(){
     const opts=modelOptions[d.app],pick=chosen(),rows=$('newModelRows'),efforts=$('newEffortRows');rows.replaceChildren();efforts.replaceChildren();
     const row=(label,sub,on,pickIt)=>{const b=el('button','model-list-row'),text=el('span','',label);b.type='button';b.setAttribute('role','radio');b.setAttribute('aria-checked',String(on));if(sub)text.append(el('small','',sub));b.append(text);b.onclick=pickIt;return b;};
     const defaultDesc={claude:'Claude 桌面端当前的模型和强度',deepseek:'DeepSeek 的默认模型和强度',codex:'Codex 当前的默认设置'}[d.app]||(Agents.name(d.app)+' 当前的默认设置');
-    rows.append(row('默认',defaultDesc,!pick,()=>setPick(null)));
+    rows.append(row(opts?.default_model_label||'默认',defaultDesc,!pick,()=>setPick(null)));
     const models=opts?.models||[],model=models.find(m=>m.id===pick?.model);
     for(const m of models)rows.append(row(m.label,'',pick?.model===m.id,()=>{if(pick?.model!==m.id)setPick({model:m.id,modelLabel:m.label,effort:null,effortLabel:''});}));
     if(!opts)rows.append(el('p','hint','读取电脑上的模型列表…'));
@@ -119,7 +140,7 @@
     $('newEffortHead').hidden=efforts.hidden=!model?.efforts?.length;
     for(const e of model?.efforts||[]){const label=d.app==='codex'?(EFFORT[e.id]||e.label):e.label,b=el('button','',label);b.type='button';b.setAttribute('role','radio');b.setAttribute('aria-checked',String(pick.effort===e.id));
       b.onclick=()=>setPick({...pick,effort:pick.effort===e.id?null:e.id,effortLabel:pick.effort===e.id?'':label});efforts.append(b);}
-    $('newModelNote').textContent=opts?.note||(model&&pick.effort==null&&model.efforts?.length?'推理强度不选，就用'+({codex:'电脑上的档位（这个模型没有时用它的默认档）',deepseek:'这个模型的默认档'}[d.app]||'Claude 新建页当前的档位')+'。':'');
+    $('newModelNote').textContent=opts?.note||(model&&pick.effort==null&&model.efforts?.length?'推理强度不选，就用'+({codex:'电脑上的档位（这个模型没有时用它的默认档）',deepseek:'这个模型的默认档'}[d.app]||(d.app==='claude'?'Claude 新建页当前的档位':'这个模型的默认档'))+'。':'');
   }
   function shown(id){return overlays.some(v=>v.id===id);}
   function progressText(p){
@@ -191,19 +212,22 @@
   }
   async function ensureDraft(){if(d.request_id)return d.request_id;if(!opening)opening=api('/api/chat/new/draft',{}).then(v=>{d.request_id=v.request_id;save();return v.request_id;}).finally(()=>opening=null);return opening;}
   function paint(){
-    $('newPermissionChoice').hidden=!canPermission(d.app);$('newPermissionName').textContent=d.permission?.name||'默认权限';
+    $('newPermissionChoice').hidden=!canPermission(d.app);$('newPermissionName').textContent=d.permission?.name||modelOptions[d.app]?.permissions?.default_label||'默认权限';
     $('newModelChoice').hidden=!Agents.settings(d.app).includes('model');
     for(const [app,b] of appButtons)b.setAttribute('aria-checked',String(d.app===app));
     const apps=box.querySelector('.new-apps');apps.hidden=[...apps.children].filter(b=>!b.hidden).length<2;  // one app: nothing to pick
+    const allowsAttachments=Agents.isLegacy(d.app)||Agents.can(d.app,'new_attachments');
+    const unsupportedAttachments=!allowsAttachments&&(d.images.length||d.references.length);
+    $('newAdd').hidden=!allowsAttachments;
     const skills=hasSkills(d.app);
     $('newSkillRef').style.display=skills?'':'none';
     $('newCaption').hidden=true;
     $('newText').placeholder='想做什么？';
     $('newAdd').setAttribute('aria-label',skills?'添加照片、文件、技能或对话':'添加照片、文件或对话');
     const folder=folders.find(v=>v.path===d.folder);$('newFolderName').textContent=d.projectless?'无项目':d.label||folder?.name||(d.folder?d.folder.split(/[\\/]/).pop():'选择项目文件夹');$('newFolderPath').textContent=d.projectless?'不放进任何项目':d.folder||'电脑端的项目与对话目录';
-    const pick=chosen();$('newModelName').textContent=pick?pick.modelLabel+(pick.effortLabel?' · '+pick.effortLabel:''):'默认模型';
+    const pick=chosen();$('newModelName').textContent=pick?pick.modelLabel+(pick.effortLabel?' · '+pick.effortLabel:''):modelOptions[d.app]?.default_model_label||'默认模型';
     $('newModelDetail').textContent=pick?'新对话用这个模型；点这里换':'跟电脑当前设置走；点这里选';
-    $('newBtn').disabled=starting||composing||uploading>0||d.images.some(v=>!v.meta)||d.references.some(v=>isFile(v)&&v.status)||!(d.folder||d.projectless)||(!d.text.trim()&&!d.images.length&&!d.references.length);
+    $('newBtn').disabled=unsupportedAttachments||starting||composing||uploading>0||d.images.some(v=>!v.meta)||d.references.some(v=>isFile(v)&&v.status)||!(d.folder||d.projectless)||(!d.text.trim()&&!d.images.length&&!d.references.length);
     $('newRefs').replaceChildren();$('newRefs').hidden=!d.references.length;
     for(const r of d.references){
       const drop=()=>{d.references=d.references.filter(v=>v!==r);window.filesUI?.discard(r);save();paint();};
@@ -212,7 +236,7 @@
     $('newImages').replaceChildren();$('newImages').hidden=!d.images.length;
     for(const v of d.images){const tile=el('div','attachment-tile'),img=el('img'),remove=el('button','remove-image');img.src=v.meta?.thumbnail||v.url||'';img.alt=v.name;remove.innerHTML='<span>×</span>';remove.setAttribute('aria-label','移除 '+v.name);remove.onclick=()=>{d.images=d.images.filter(i=>i!==v);fileStore('delete',v.localId).catch(()=>{});if(v.url)URL.revokeObjectURL(v.url);save();paint();};tile.append(img,remove,el('small','',v.meta?'待发送':v.uploading?'上传中…':'未上传'));
       if(v.error){const err=el('div','new-upload-error',v.error),retry=el('button','retry-image','重试上传');retry.onclick=()=>upload(v);tile.append(err,retry);} $('newImages').append(tile);}
-    $('newStatus').textContent=d.app==='claude'?(pick?'':'使用 Claude 桌面端当前设置。')+'新文件夹可能需要在电脑上确认信任。':pick?'创建后还可以在输入区调整。':'使用 '+Agents.name(d.app)+' 当前默认设置；创建后可在输入区调整。';
+    $('newStatus').textContent=unsupportedAttachments?'这个助手新建时不能带附件，请移除后发送。':d.app==='claude'?(pick?'':'使用 Claude 桌面端当前设置。')+'新文件夹可能需要在电脑上确认信任。':pick?'创建后还可以在输入区调整。':'使用 '+Agents.name(d.app)+' 当前默认设置；创建后可在输入区调整。';
     renderProgress();
   }
   async function upload(v){if(v.uploading)return;v.uploading=true;v.error='';uploading++;paint();try{const rid=await ensureDraft();
@@ -229,7 +253,7 @@
   function openPicker(kind){if(kind!=='folder'&&!d.folder&&!d.projectless){toast('先选择项目文件夹',true);kind='folder';}trigger=null;pickerKind=kind;offset=0;$('newPicker').querySelector('b').textContent=kind==='folder'?'项目文件夹':kind==='skill'?'使用技能':'引用对话';$('newSearch').value='';openSheet('newPicker');loadPicker();}
   let debounce;async function suggestions(){if(composing)return;const n=$('newText'),end=n.selectionStart,m=n.value.slice(0,end).match(/(?:^|\s)([@$])([^\s@$\n]{0,60})$/u),seq=++searchSeq;if(!m||end!==n.selectionEnd||!(d.folder||d.projectless)||(m[1]==='$'&&!hasSkills(d.app))){$('newSuggestions').hidden=true;trigger=null;return;}const token={start:end-m[1].length-m[2].length,end,text:m[1]+m[2]};try{const r=await api('/api/chat/new/references?'+new URLSearchParams({app:d.app,folder:d.folder,projectless:d.projectless?'1':'',kind:m[1]==='@'?'chat':'skill',query:m[2]}));if(seq!==searchSeq||composing)return;trigger=token;const list=$('newSuggestions');list.replaceChildren();for(const v of r.items.slice(0,8)){const b=pickRow(v,v.kind);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>chooseRef(v);list.append(b);}list.hidden=false;if(!r.items.length)list.textContent='没有匹配项';}catch(e){if(seq===searchSeq){$('newSuggestions').textContent=e.message;$('newSuggestions').hidden=false;}}}
   $('newText').value=d.text;$('newText').addEventListener('input',e=>{d.text=e.target.value;save();grow();paint();clearTimeout(debounce);if(!e.isComposing)debounce=setTimeout(suggestions,180);});$('newText').addEventListener('compositionstart',()=>{composing=true;searchSeq++;$('newSuggestions').hidden=true;paint();});$('newText').addEventListener('compositionend',()=>{composing=false;d.text=$('newText').value;save();paint();suggestions();});$('newText').addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing&&!composing){e.preventDefault();send();}});
-  for(const [app,b] of appButtons)b.onclick=()=>{if(d.app===app)return;const was=d.app;d.app=app;d.references=d.references.filter(v=>v.kind!=='skill');if(!canProjectless(app))d.projectless=false;searchSeq++;$('newSuggestions').hidden=true;save();paint();
+  for(const [app,b] of appButtons)b.onclick=()=>{if(d.app===app)return;const was=d.app;d.app=app;d.permission=null;refreshDefaults();d.references=d.references.filter(v=>v.kind!=='skill');if(!canProjectless(app))d.projectless=false;searchSeq++;$('newSuggestions').hidden=true;save();paint();
     loadFolders();};
   async function loadFolders(){
     const app=d.app;
@@ -277,7 +301,7 @@
     const clock=performance.now();starting=true;paint();let rid;
     let permissionConfirmed=false;
     if(canPermission(d.app)&&d.permission?.confirm){
-      permissionConfirmed=await askConfirm('新对话使用「'+d.permission.name+'」？'+(d.permission.description||''));
+      permissionConfirmed=d.permission===confirmedChoice||await askConfirm('新对话使用「'+d.permission.name+'」？'+(d.permission.description||''));
       if(!permissionConfirmed){starting=false;paint();return;}
     }
     try{rid=await ensureDraft();}catch(e){starting=false;paint();$('newStatus').textContent='还没发出，草稿还在：'+e.message;return;}
@@ -285,7 +309,7 @@
     // the draft becomes a job, and the sheet takes a fresh draft at once (10-16)
     const j=jobOf(d,{state:'creating',message:'正在创建对话…'},permissionConfirmed);j.clientTiming={draft_ms:performance.now()-clock};clocks[rid]=clock;jobs.push(j);saveJobs();
     for(const v of d.images)if(v.url)URL.revokeObjectURL(v.url);  // the files stay in the browser's store, the job's now
-    d=fresh(d);save();$('newText').value='';$('newSuggestions').hidden=true;trigger=null;searchSeq++;grow();
+    confirmedChoice=null;d=fresh(d);save();$('newText').value='';$('newSuggestions').hidden=true;trigger=null;searchSeq++;grow();
     document.activeElement?.blur();openPreview(j);paint();
     sending.add(rid);const sent=performance.now();
     try{j.pending=await api(Agents.isLegacy(j.app)?'/api/chat/new':'/api/agents/'+encodeURIComponent(j.app)+'/create',j.body);}catch(e){j.pending={state:e.notSubmitted?'failed':'unconfirmed',message:e.message||'提交结果未确认，请核对'};}
@@ -305,7 +329,7 @@
     const wasPreview=currentJob()===j;drop(j,true);if(sheetJob===j)sheetJob=null;
     d={...fresh(j),settings:d.settings||{},text:j.text,references:j.references,images:j.images.map(v=>({...v,meta:null,uploading:false,error:''}))};save();$('newText').value=d.text;
     closeSheet('newJobSheet');if(wasPreview)closeConv(true);
-    openSheet('newSheet');paint();grow();for(const v of d.images)await upload(v);
+    openSheet('newSheet');paint();refreshDefaults();grow();for(const v of d.images)await upload(v);
   }
   async function remove(j){  // the phone stops following it; nothing on the computer changes
     const s=j.pending?.state;
@@ -322,8 +346,9 @@
     // place {app, folder, projectless, name}: a project's ＋ in the sidebar. A job under way no longer holds the sheet (10-16).
     if(!appButtons.size){toast('这台电脑上没找到 Codex、Claude 或 DeepSeek Harness 桌面版',true);return;}
     if(place){const folder=place.projectless?'':place.folder||'';if(d.app!==place.app||d.folder!==folder||d.projectless!==!!place.projectless){d.references=d.references.filter(v=>v.kind!=='skill');searchSeq++;$('newSuggestions').hidden=true;}
+      if(appButtons.has(place.app)&&d.app!==place.app)d.permission=null;
       d.app=appButtons.has(place.app)?place.app:d.app;d.folder=folder;d.projectless=!!place.projectless&&canProjectless(d.app);d.label=d.projectless?'':place.name||'';save();}
-    openSheet('newSheet');paint();
+    openSheet('newSheet');paint();refreshDefaults();
     ensureDraft().catch(()=>{});
     await loadFolders();};
   for(const id of ['newPickerResults','newSuggestions'])$(id).addEventListener('keydown',e=>{if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;const rows=[...$(id).querySelectorAll('button')];if(!rows.length)return;e.preventDefault();const index=rows.indexOf(document.activeElement);rows[e.key==='Home'?0:e.key==='End'?rows.length-1:(index+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length].focus();});

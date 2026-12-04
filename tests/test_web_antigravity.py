@@ -149,6 +149,19 @@ class WebAntigravityTests(unittest.TestCase):
             return js({"items": items})
         if path == "/api/chat/new/draft":
             return js(self.new_chats.create_draft())
+        if path == "/api/agents/antigravity/options":
+            return js({"models": [], "note":"", "default_model_label":"跟电脑上的模型设置",
+                       "permissions":{"options":antigravity._permissions(), "default_label":"跟电脑上的权限设置",
+                                      "note":""}})
+        if path == "/api/agents/antigravity/choices":
+            return js({"model":{"current":"","current_label":"跟电脑设置","effort":None,"options":[]},
+                       "permission":{"current":"","current_label":"跟电脑设置","options":antigravity._permissions()},
+                       "applies":"next_message","note":""})
+        if path == "/api/agents/antigravity/choose":
+            self.last_choice = json.loads(request.post_data or "{}")
+            return js({"ok":True,"message":"已换成全自动，下一条消息起生效","choices":{
+                "permission":{"current":"turbo","current_label":"全自动","options":antigravity._permissions()},
+                "applies":"next_message","note":""}})
         if path == "/api/agents/antigravity/create":
             body = json.loads(request.post_data or "{}")
             self.last_create = body
@@ -233,6 +246,12 @@ class WebAntigravityTests(unittest.TestCase):
             self.assertFalse(page.evaluate("document.getElementById('genericComposerTools').hidden"))
             self.assertTrue(page.evaluate("document.querySelector('.cv-top button[aria-label=\"停止当前轮\"]').hidden"))
 
+            permission = page.get_by_role("combobox", name="权限")
+            permission.select_option(label="全自动")
+            page.locator("#confirmSheet").get_by_text("确定", exact=True).click()
+            page.wait_for_function("document.querySelector('select[aria-label=权限]')?.options[0].text.includes('全自动')")
+            self.assertEqual(self.last_choice, {"id":"a","kind":"permission","value":"turbo","confirmed":True})
+
             page.locator("#cvText").fill("手机发来的消息")
             page.locator("#cvBtn").click()
             page.wait_for_function("document.getElementById('cvMsgs').textContent.includes('手机发来的消息')")
@@ -264,6 +283,11 @@ class WebAntigravityTests(unittest.TestCase):
             page.locator('#newSheet [data-app="antigravity"]').click()
             page.wait_for_function("document.getElementById('newFolderName').textContent === 'Personal'")
             self.assertEqual(self.folder_queries[-1], "antigravity")
+            page.wait_for_function("document.querySelector('#newModelName').textContent === '跟电脑上的模型设置'")
+            self.assertTrue(page.locator("#newAdd").is_visible())
+            page.locator("#newPermissionChoice").click()
+            page.locator("#newPermissionRows button").filter(has_text="全自动").click()
+            page.locator("#confirmSheet").get_by_text("确定", exact=True).click()
             page.fill("#newText", "新对话第一句")
             page.locator("#newBtn").click()
             for _ in range(50):
@@ -271,6 +295,8 @@ class WebAntigravityTests(unittest.TestCase):
                     break
                 page.wait_for_timeout(100)
             self.assertEqual(self.last_create["folder"], str(self.personal))
+            self.assertEqual(self.last_create["permission"], "turbo")
+            self.assertIs(self.last_create["permission_confirmed"], True)
             status = self.new_chats.status(self.last_create["request_id"])
             self.assertEqual((status["state"], status["id"]), ("accepted", "new-1"))
             self.assertEqual(self.runner.calls[0]["args"][-1], antigravity.WARM_UP)
@@ -280,6 +306,7 @@ class WebAntigravityTests(unittest.TestCase):
         for _engine, browser in self.engines():
             self.build_scene(status="CASCADE_RUN_STATUS_RUNNING")
             page, errors = self.page_for(browser)
+            page.route(ORIGIN + "/api/agents/antigravity/choices?*", lambda route: route.fulfill(status=404))
             page.locator('#convList .conv[data-key="antigravity:a"]').click()
             page.wait_for_function("document.getElementById('cvMsgs').textContent.includes('看完了，没有问题。')")
             page.wait_for_function("document.getElementById('cvMeta').textContent.includes('运行中')")
@@ -287,6 +314,7 @@ class WebAntigravityTests(unittest.TestCase):
             page.locator("#cvText").fill("现在能发吗")
             page.locator("#cvBtn").click()
             page.wait_for_function("document.getElementById('cvMsgs').textContent.includes('现在能发吗')")
+            self.assertEqual(page.get_by_role("combobox", name="权限").count(), 0)
             self.assertEqual(self.sent[-1]["text"], "现在能发吗")
             self.assertEqual(self.runner.calls, [])
             body = self.hub.calls("SendUserCascadeMessage")[-1]["body"]
