@@ -1,0 +1,38 @@
+name: TeleplyMac
+options:
+  developmentLanguage: zh-Hans
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  MacCore:
+    path: MacCore
+targets:
+  TeleplyMac:
+    type: application
+    platform: macOS
+    dependencies:
+      - package: MacCore
+    sources:
+      - TeleplyMac
+      - path: ../../desktop_ui
+        type: folder
+      - path: generated/python
+        type: folder
+      - path: generated/backend
+        type: folder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketagentdesk.teleply.mac
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+schemes:
+  TeleplyMac:
+    build:
+      targets:
+        TeleplyMac: all
