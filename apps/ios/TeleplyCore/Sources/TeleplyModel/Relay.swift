@@ -559,8 +559,7 @@ public struct RelayClient: Sendable {
     public func upload(device: String, app: String, chat: String, draft: Bool, name: String, file: URL, size: Int64, image: Bool,
                        catalog: AgentCatalogSnapshot = .current) async throws -> JSONValue {
         guard size > 0 else { throw ReadFailure("文件是空的，没有上传") }
-        guard catalog.isLegacy(app) else {
-            guard image else { throw ReadFailure("这个助手只能发图片") }
+        if !catalog.isLegacy(app), image {
             return try await agentUpload(device: device, agent: app, chat: chat, draft: draft, name: name, file: file,
                                          size: size, catalog: catalog)
         }

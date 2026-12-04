@@ -189,8 +189,9 @@ extension WorkspaceModel {
                 let saved = self.current(key)
                 let extras = try self.sendExtras()
                 let text = saved["first_message"].string().trimmingCharacters(in: .whitespacesAndNewlines)
-                let references = extras["references"]
-                let images = saved["uploads"].array.filter { $0["image"].bool() && $0["meta"].isObject }.map { $0["meta"] }
+                let allowsExtras = self.catalog.isLegacy(key.app) || self.catalog.caps(key.app).newAttachments
+                let references: JSONValue = allowsExtras ? extras["references"] : []
+                let images = allowsExtras ? saved["uploads"].array.filter { $0["image"].bool() && $0["meta"].isObject }.map { $0["meta"] } : []
                 guard !text.isEmpty || !images.isEmpty || !references.array.isEmpty else { throw ReadFailure("请输入首条消息") }
                 // The fields follow the manifest (handoff 3.4): 无项目 only when it allows one (Antigravity must pick
                 // a project), 权限 only when it has one, settings only when it offers models.
@@ -205,8 +206,8 @@ extension WorkspaceModel {
                         : "DeepSeek 要选一个工作区")
                 }
                 var body: [String: JSONValue] = ["request_id": .string(rid), "app": .string(key.app), "folder": .string(projectless ? "" : folder),
-                                                 "text": .string(text), "attachments": extras["attachments"],
-                                                 "references": generic ? [] : references]
+                                                 "text": .string(text), "attachments": allowsExtras ? extras["attachments"] : [],
+                                                 "references": references]
                 if projectless { body["projectless"] = true }
                 let model = saved["new_model"].string()
                 if !model.isEmpty, caps.settings.contains("model") {
@@ -220,7 +221,7 @@ extension WorkspaceModel {
                 let name = self.newData["folders"]["items"].array.first { $0["path"].string() == folder }?["name"].string() ?? ""
                 let job = NewJob(request: rid, app: key.app, folder: projectless ? "" : folder, projectless: projectless,
                                  label: projectless ? "" : (name.isEmpty ? lastPathPart(folder) : name), text: text,
-                                 references: generic ? [] : references, images: .array(images), body: .object(body),
+                                 references: references, images: .array(images), body: .object(body),
                                  pending: ["state": "creating", "message": "正在创建对话…"], created: self.now())
                 // The sheet starts afresh: same source, project and picks; the words, files and request id go with the job.
                 var fresh = saved.object
