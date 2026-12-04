@@ -77,6 +77,66 @@ class NewTests(unittest.TestCase):
         args,timeout=captured[0];args[6](1234)  # the prepare step new_claude runs once its page is ready
         claude.apply_new.assert_called_once_with(1234,'Sonnet 5.5',2);self.assertEqual(timeout,70)
         self.assertEqual(self.service._read(body['request_id'])[0],'failed')  # not sent: the phone may send again
+    def test_claude_permission_only_submission(self):
+        claude = self.service.claude = Mock()
+        claude.new_options.return_value = {"permissions": {"options": [{"value": "auto"}]}}
+        body = {**self.body(), "app": "claude"}
+        with patch("new_conversations.threading.Thread"), patch("new_conversations.chats.claude_sessions", return_value=[]):
+            for value, confirmed in (("auto", False), ("auto", "true"), ("plan", True), ("bypass", True)):
+                with self.assertRaises(chats.InputNotSubmitted):
+                    self.service.submit({**body, "permission": value, "permission_confirmed": confirmed})
+                self.assertEqual(self.service._read(body["request_id"])[0], "draft")
+            self.service.submit({**body, "permission": "auto", "permission_confirmed": True})
+        def desktop_run(fn, *args, timeout):
+            args[6](123)
+            raise chats.InputNotSubmitted("测试结束")
+        self.service.desktop.run.side_effect = desktop_run
+        with patch("new_conversations.chats.require_send_desktop"):
+            self.service._run(body["request_id"])
+        claude.apply_new.assert_called_once_with(123, None, None, "auto")
+
+    def test_codex_permission_switch_and_thread_start(self):
+        from agents.codex import CodexAgent
+        cases = [(None, {}), ("read-only", {"sandbox": "read-only", "approvalPolicy": "on-request"}),
+                 ("workspace", {"sandbox": "workspace-write", "approvalPolicy": "on-request"}),
+                 ("full", {"sandbox": "danger-full-access", "approvalPolicy": "never"})]
+        with patch("codex_control.catalog", return_value={"models": []}):
+            self.assertNotIn("permissions", self.service.options("codex"))
+            self.assertNotIn("new_permission_options", CodexAgent().manifest()["capabilities"])
+            with self.assertRaises(chats.ChatError):
+                self.service.submit({**self.body(), "permission": "full", "permission_confirmed": True})
+            with patch("agents.codex.CODEX_NEW_PERMISSION", True):
+                caps = CodexAgent().manifest()["capabilities"]
+                self.assertTrue(caps["new_permission_options"])
+                self.assertFalse(caps["new_permission"])
+                options = self.service.options("codex")["permissions"]["options"]
+                self.assertEqual([(o["value"], o["confirm"]) for o in options],
+                                 [("read-only", False), ("workspace", False), ("full", True)])
+                for value, confirmed in (("full", False), ("full", "true"), ("unknown", True)):
+                    with self.assertRaises(chats.ChatError):
+                        self.service.submit({**self.body(), "permission": value, "permission_confirmed": confirmed})
+                for value, expected in cases:
+                    body = self.body()
+                    if value:
+                        body.update(permission=value, permission_confirmed=value == "full")
+                    with patch("new_conversations.threading.Thread"):
+                        self.service.submit(body)
+                    rid = body["request_id"]
+                    data = self.service._read(rid)[1]
+                    output = self.root / "thread.json"
+                    output.touch()
+                    thread = {"thread": {"id": "sample", "path": str(output)}}
+                    replies = [{}, thread, {}, {}]
+                    process = Mock()
+                    process.stdout = [json.dumps({"id": i, "result": reply}) for i, reply in enumerate(replies, 1)]
+                    with patch("new_conversations.codex_cli", return_value="fixture"), patch(
+                        "new_conversations.subprocess.Popen", return_value=process
+                    ):
+                        self.service._empty_codex(rid, data)
+                    calls = [json.loads(c.args[0]) for c in process.stdin.write.call_args_list]
+                    self.assertEqual([c["params"] for c in calls if c["method"] == "thread/start"],
+                                     [{"cwd": body["folder"], "ephemeral": False, "historyMode": "legacy", **expected}])
+
     def test_server_restart_never_replays_creation(self):
         body=self.body()
         with patch('new_conversations.threading.Thread'):self.service.submit(body)

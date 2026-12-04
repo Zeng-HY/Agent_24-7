@@ -791,8 +791,9 @@ class AppToolsBridgeTests(unittest.TestCase):
             self.assertEqual(st_en["capabilities_now"]["settings"], ["model", "effort"])
             self.assertEqual(
                 set(st_en["capability_notes"].keys()),
-                {"slash_commands", "mode"},
+                {"slash_commands", "mode", "permission"},
             )
+            self.assertEqual(st_en["capability_notes"]["permission"], "对话里的权限跟着电脑上 Codex 的设置走")
 
         # 3) None route (Codex not running)
         with patch.object(ca, "_list_pipes", return_value=[]):

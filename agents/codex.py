@@ -15,6 +15,34 @@ import chats
 
 from .base import Agent, NotFound, make_manifest, attach_children, paginate_children, readonly_child, root_parent
 
+CODEX_NEW_PERMISSION = False
+PERMISSION_NOTE = "对话里的权限跟着电脑上 Codex 的设置走"
+# Display name, description, sandbox, approvalPolicy.
+NEW_PERMISSIONS = {
+    "read-only": ("只读", "只允许读取文件", "read-only", "on-request"),
+    "workspace": ("可以改项目里的文件", "允许在项目内写入文件", "workspace-write", "on-request"),
+    "full": ("完全权限", "允许访问项目外的文件，运行命令时无需批准", "danger-full-access", "never"),
+}
+
+
+def thread_permission_params(data):
+    permission = data.get("permission")
+    if not permission:
+        return {}
+    validate_permission(permission, data.get("permission_confirmed"))
+    _, _, sandbox, approval = NEW_PERMISSIONS[permission]
+    return {"sandbox": sandbox, "approvalPolicy": approval}
+
+
+def validate_permission(permission, confirmed):
+    if not CODEX_NEW_PERMISSION:
+        raise chats.InputNotSubmitted("Codex 尚未开放新建权限选项")
+    if not isinstance(permission, str) or permission not in NEW_PERMISSIONS:
+        raise chats.InputNotSubmitted("Codex 权限选项已变化，请重新选择")
+    if permission == "full" and confirmed is not True:
+        raise chats.InputNotSubmitted("完全权限需要先确认")
+
+
 CODEX_STEPS = {
     "exec": "run",
     "shell": "run",
@@ -216,7 +244,7 @@ class CodexAgent(Agent):
             "statuses": ["running", "waiting", "idle", "unknown"],
         }
         sources = {"catalog": "sqlite", "transcript": "jsonl", "control": "ipc", "live": "pipe+file"}
-        return make_manifest(
+        manifest = make_manifest(
             ident="codex",
             zh="Codex",
             en="Codex",
@@ -232,10 +260,17 @@ class CodexAgent(Agent):
             sources=sources,
         )
 
+        if CODEX_NEW_PERMISSION:
+            manifest["capabilities"]["new_permission_options"] = True
+        else:
+            manifest["capabilities"].pop("new_permission_options", None)
+        return manifest
+
     def capabilities_now(self, server, conv_id: str) -> dict | None:
         if conv_id and conv_id in _subagents():
             result = readonly_child()
             result["capabilities"]["kill_command"] = False
+            result["notes"]["permission"] = PERMISSION_NOTE
             result["notes"]["kill_command"] = result["notes"]["stop"]
             return result
         import codex_apptools
@@ -251,7 +286,7 @@ class CodexAgent(Agent):
                 "send_modes": list(base_caps["send_modes"]),
                 "statuses": list(base_caps["statuses"]),
             }
-            return {"capabilities": caps, "notes": {"fork": "老版 Codex 管道不支持从手机分叉对话"}}
+            return {"capabilities": caps, "notes": {"permission": PERMISSION_NOTE, "fork": "老版 Codex 管道不支持从手机分叉对话"}}
         if route == "apptools":
             trust = codex_hooks.read_trust_status()
             hooks_trusted = trust == "enabled"
@@ -274,6 +309,7 @@ class CodexAgent(Agent):
                 "new": True,
                 "new_projectless": True,
                 "new_permission": False,
+                **({"new_permission_options": True} if CODEX_NEW_PERMISSION else {}),
                 "fork": can_fork,
                 "archive": True,
                 "restore": True,
@@ -287,6 +323,7 @@ class CodexAgent(Agent):
                 "statuses": ["running", "waiting", "idle", "unknown"],
             }
             notes = {
+                "permission": PERMISSION_NOTE,
                 "slash_commands": "新版 Codex 不能从手机压缩对话（/compact）",
                 "mode": "新版 Codex 从手机发的消息跟着电脑上当前的模式走，手机上不能切换",
             }
@@ -331,6 +368,7 @@ class CodexAgent(Agent):
         }
         reason = codex_apptools.NOT_RUNNING_REASON
         notes = {
+            "permission": PERMISSION_NOTE,
             "send": reason,
             "steer": reason,
             "queue": reason,
@@ -1103,7 +1141,7 @@ class CodexAgent(Agent):
 
     def new_options(self, svc) -> dict:
         import new_conversations
-        return {
+        result = {
             "models": [
                 {
                     "id": m["id"],
@@ -1116,7 +1154,22 @@ class CodexAgent(Agent):
             "note": "",
         }
 
+        if CODEX_NEW_PERMISSION:
+            result["permissions"] = {
+                "options": [dict(value=value, name=name, description=description, confirm=value == "full")
+                            for value, (name, description, _, _) in NEW_PERMISSIONS.items()],
+                "default_label": "跟电脑上 Codex 的设置", "note": "",
+            }
+        return result
+
+    def validate_new_permission(self, permission: str, confirmed: bool) -> None:
+        if not CODEX_NEW_PERMISSION:
+            return super().validate_new_permission(permission, confirmed)
+        validate_permission(permission, confirmed)
+
     def prepare_new_submission(self, svc, rid: str, data: dict, body: dict) -> None:
+        if permission := body.get("permission"):
+            data.update(permission=permission, permission_confirmed=body.get("permission_confirmed") is True)
         if data.get("projectless"):
             data["folder"] = svc._projectless_folder()
 

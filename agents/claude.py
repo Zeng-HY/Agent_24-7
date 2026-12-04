@@ -179,6 +179,7 @@ class ClaudeAgent(Agent):
                 "new": True,
                 "new_projectless": True,
                 "new_permission": False,
+                "new_permission_options": True,
                 "archive": True,
                 "restore": True,
                 "delete": False,
@@ -716,10 +717,25 @@ class ClaudeAgent(Agent):
     # -- new conversation hooks
 
     def new_options(self, svc) -> dict:
-        return svc.claude.new_options() if svc.claude else {"models": [], "note": "Claude 的模型列表暂时读不到"}
+        from claude_control import new_permissions
+        return svc.claude.new_options() if svc.claude else {
+            "models": [], "note": "Claude 的模型列表暂时读不到", "permissions": new_permissions([])
+        }
+
+    def validate_new_permission(self, permission: str, confirmed: bool) -> None:
+        from claude_control import MODE_DESCRIPTIONS
+        if not isinstance(permission, str) or permission not in MODE_DESCRIPTIONS:
+            raise chats.InputNotSubmitted("Claude 权限选项已变化，请重新选择")
+        if permission == "auto" and confirmed is not True:
+            raise chats.InputNotSubmitted("Claude Auto 模式需要先确认")
 
     def prepare_new_submission(self, svc, rid: str, data: dict, body: dict) -> None:
         import new_conversations
+        if permission := body.get("permission"):
+            options = self.new_options(svc)["permissions"]["options"]
+            if not any(option["value"] == permission for option in options):
+                raise chats.InputNotSubmitted("Claude 权限选项已变化，请重新选择")
+            data.update(permission=permission, permission_confirmed=body.get("permission_confirmed") is True)
         data["known_ids"] = [v["id"] for v in new_conversations.chats.claude_sessions(1000000, pending=True)]
 
     def run_new(self, svc, rid: str, data: dict, trace) -> None:
@@ -732,8 +748,16 @@ class ClaudeAgent(Agent):
 
         name = Path(data["folder"]).name.casefold()
         unique = bool(data["folder"]) and sum(Path(v["path"]).name.casefold() == name for v in svc.folders()) == 1
-        chosen = data.get("settings")
-        prepare = (lambda hwnd: svc.claude.apply_new(hwnd, chosen["model"], chosen.get("effort"))) if chosen and svc.claude else None
+        chosen = data.get("settings") or {}
+        permission = data.get("permission")
+        def prepare_page(hwnd):
+            if svc.claude is None:
+                raise chats.InputNotSubmitted("Claude 新建页无法核对设置，首条消息未发送")
+            if permission:
+                svc.claude.apply_new(hwnd, chosen.get("model"), chosen.get("effort"), permission)
+            else:
+                svc.claude.apply_new(hwnd, chosen["model"], chosen.get("effort"))
+        prepare = prepare_page if chosen or permission else None
         trace.phase("desktop_queue", "等待桌面操作")
         extra = (prepare,) if prepare else ()
         svc.desktop.run(
