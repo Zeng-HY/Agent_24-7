@@ -1555,6 +1555,55 @@ def model_replies():
             "GetAvailableModels":{"response":{"models":{**available,"hidden":{"model":"H"}}}}}
 
 
+class LiveChoiceTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.build([fake.row("a"), fake.row("b")], transcripts={"a":[
+            fake.record(1, "PLANNER_RESPONSE","MODEL",model="B")]})
+        self.agent = antigravity.AGENT()
+        self.handler = FakeUploadHandler(None, tid="a")
+        self.enterContext(patch.object(antigravity, "_hub", return_value={"fake":True}))
+        replies = model_replies()
+        self.rpc = self.enterContext(patch.object(antigravity,"_rpc",
+            side_effect=lambda method, body, **kw: replies.get(method, {})))
+
+    def test_recorded_and_persisted_choices_apply_only_to_the_selected_chat(self):
+        self.agent.http_get(self.handler, "choices")
+        code, choices = self.handler.sent[-1]
+        annotation = antigravity._annotations_path("a")
+        annotation.parent.mkdir(exist_ok=True, parents=True)
+        annotation.write_text("permission_preset: AGENT_PERMISSION_PRESET_REQUEST_REVIEW", encoding="utf-8")
+        self.agent.http_get(self.handler, "choices")
+        self.assertEqual(self.handler.sent[-1][1]["permission"]["current"], "review")
+        self.assertEqual((code,choices["model"]["effort"]), (200,"low"))
+        self.agent.http_post(self.handler,"choose", {"id":"a","kind":"model","value":"sample","effort":"high"})
+        self.assertEqual(self.handler.sent[-1][1]["choices"]["model"]["current"], "sample")
+        antigravity.reset()
+        antigravity._send_user_message("a","测试")
+        self.assertEqual(self.rpc.call_args.args[1]["configOverrides"], {"model":"A"})
+        antigravity._send_user_message("b","测试")
+        self.assertNotIn("configOverrides",self.rpc.call_args.args[1])
+        with patch.object(antigravity,"LIVE_MODEL_SWITCH",False):
+            self.agent.http_get(self.handler,"choices")
+            self.assertNotIn("model",self.handler.sent[-1][1])
+            antigravity._send_user_message("a","测试")
+            self.assertNotIn("configOverrides",self.rpc.call_args.args[1])
+
+    def test_invalid_choices_confirmation_and_unavailable_targets(self):
+        for kind,value,effort in [("model","missing",""),("model","sample","invalid"),
+                                  ("permission","turbo",""),("permission","missing","")]:
+            self.agent.http_post(self.handler,"choose",dict(id="a",kind=kind,value=value,effort=effort))
+            self.assertEqual(self.handler.sent[-1][0],400)
+        self.agent.http_post(self.handler,"choose",dict(id="a",kind="permission",value="turbo",confirmed=True))
+        self.assertEqual(self.handler.sent[-1][1]["choices"]["permission"]["current"],"turbo")
+        with patch.object(antigravity,"_hub",return_value=None):
+            self.agent.http_get(self.handler,"choices")
+            self.assertEqual(self.handler.sent[-1][0],409)
+        with patch.object(antigravity,"_is_child",return_value=True):
+            self.agent.http_post(self.handler,"choose",dict(id="a",kind="permission",value="review"))
+            self.assertEqual(self.handler.sent[-1][0],409)
+
+
 class PictureTests(ControlBase):
     def setUp(self) -> None:
         super().setUp()

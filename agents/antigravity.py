@@ -1197,6 +1197,7 @@ def _delivery_db():
         offset INTEGER, sent REAL NOT NULL, strategy TEXT, state TEXT NOT NULL,
         result TEXT NOT NULL, status INTEGER NOT NULL DEFAULT 200, seen INTEGER NOT NULL DEFAULT 0
     )""")
+    db.execute("CREATE TABLE IF NOT EXISTS model_choices (tid TEXT PRIMARY KEY, model TEXT, effort TEXT, enum TEXT)")
     return db
 
 
@@ -1232,6 +1233,11 @@ def _log_delivery(state):
 def _send_user_message(conv_id: str, text: str, media: list[dict] | None = None, strategy: str = "direct") -> dict:
     """The app's own send path: recorded as the user's real message, delivered on the next invocation of a running turn."""
     body: dict = {"cascadeId": str(conv_id), "items": [{"text": str(text)}]}
+    if LIVE_MODEL_SWITCH:
+        with closing(_delivery_db()) as db:
+            row = db.execute("SELECT enum FROM model_choices WHERE tid=?", (conv_id,)).fetchone()
+        if row:
+            body["configOverrides"] = {"model": row["enum"]}
     if media:
         body["media"] = list(media)
     if strategy != "direct":
@@ -2011,6 +2017,86 @@ class AntigravityAgent(Agent):
     def _message_seen(self, conv_id: str, text: str) -> bool:
         return any(message.get("role") == "user" and _same_start(message.get("text"), text)
                    for message in _records(_transcript_path(conv_id)))
+
+    def _choice_target(self, tid):
+        item = self.find(tid)
+        if _is_child(item):
+            raise ControlError(readonly_child()["notes"]["settings"], 409)
+        if _hub(0) is None:
+            raise ControlError(NOT_OPEN, 409)
+        return item["id"]
+
+    def _choices(self, tid):
+        current = ""
+        try:
+            annotation = _annotations_path(tid).read_text("utf-8")
+            for key, (enum, _, _) in PRESETS.items():
+                if re.search(r'permission_preset:\s*' + enum + r'\b', annotation):
+                    current = key
+        except FileNotFoundError:
+            pass
+        choices = {"applies": "next_message", "note": "", "permission": {
+            "current": current, "current_label": PRESETS[current][1] if current else "跟电脑设置",
+            "options": _permissions()}}
+        if LIVE_MODEL_SWITCH:
+            models, variants, choices["note"] = _model_catalog()
+            with closing(_delivery_db()) as db:
+                picked = db.execute("SELECT model, effort FROM model_choices WHERE tid=?", (tid,)).fetchone()
+            model, effort = tuple(picked) if picked else ("", "")
+            if not picked:
+                for raw in reversed(_tail_lines(_transcript_path(tid))):
+                    try:
+                        record = json.loads(raw)
+                    except (ValueError, UnicodeError):
+                        continue
+                    enum = record.get("model") if isinstance(record, dict) else None
+                    if enum:
+                        model, effort = next((pair for pair, ids in variants.items() if enum in ids), ("", ""))
+                        break
+            label = next((row["label"] for row in models if row["id"] == model), model or "跟电脑设置")
+            choices["model"] = {"current": model, "effort": effort or None,
+                                "current_label": label + (f" ({effort.title()})" if effort else ""),
+                                "options": models}
+        return choices
+
+    def http_choices(self, handler):
+        try:
+            tid = self._choice_target(handler._query().get("id", ""))
+            handler._json(self._choices(tid))
+        except Exception as exc:
+            self._http_error(handler, exc)
+
+    def http_choose(self, handler, body):
+        try:
+            tid = self._choice_target(body.get("id", ""))
+            kind, value = body.get("kind"), body.get("value")
+            if kind == "permission":
+                self.validate_new_permission(value, body.get("confirmed"))
+                _set_permission(tid, value)
+                label = PRESETS[value][1]
+            elif kind == "model" and LIVE_MODEL_SWITCH and isinstance(value, str):
+                effort = body.get("effort")
+                with closing(_delivery_db()) as db, db:
+                    if value:
+                        full, enum = _variant({"model": value, "effort": effort})
+                        effort = full[len(value)+1:]
+                        db.execute("INSERT OR REPLACE INTO model_choices VALUES (?,?,?,?)",
+                                   (tid, value, effort, enum))
+                    else:
+                        db.execute("DELETE FROM model_choices WHERE tid=?", (tid,))
+                label = value or "跟电脑设置"
+            else:
+                raise ControlError("设置选项无效", 400)
+            choices = self._choices(tid)
+            if kind == "permission":
+                choices[kind].update(current=value, current_label=label)
+            handler._json({"ok": True, "message": f"已换成 {label}，下一条消息起生效", "choices": choices})
+        except Exception as exc:
+            import chats
+            if isinstance(exc, chats.ChatError):
+                handler._json({"error": str(exc)}, 400)
+            else:
+                self._http_error(handler, exc)
 
     def validate_new_permission(self, permission, confirmed):
         import chats
