@@ -167,7 +167,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val k=key ?: return;val service=api ?: return
         if(k.chat!="@new") return
         loadNewFolders()
-        if (catalog().info(k.app).caps.newPermissionOptions || !catalog().info(k.app).legacy) loadNewModels()
+        val info = catalog().info(k.app)
+        if (info.caps.newPermissionOptions || (!info.legacy && "model" in info.caps.settings)) loadNewModels()
         launchSafe { try { ensureNewId(k,service) } catch(e:CancellationException) { throw e } catch(_:Exception) { /* asked again on 创建并发送 */ } }
     }
     fun loadNewFolders() = loadNewList("folders") { k,service -> service.detail(k.device,"chat/folders",mapOf("app" to k.app)) }

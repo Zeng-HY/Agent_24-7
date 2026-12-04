@@ -153,7 +153,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val c=vm.workspace;val p=LocalTeleply.current;val context=LocalContext.current
     val info=catalog.info(app);val caps=info.caps;val layout=info.ui.cardLayout
     var note by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf<JSONObject?>(null) }
+    var confirm by remember(s.key) { mutableStateOf<JSONObject?>(null) }
     val pickers=rememberAttachPickers(vm) { note=it }
     val folders=remember(data,app) { recentFirst(context,app,data.json("folders").rows("items") { it }) }
     val folder=j.string("folder");val projectless=j.string("projectless")=="1"
@@ -352,7 +352,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
         MenuRow(option.string("name"),{ if(!on) { if(option.optBoolean("confirm")) onConfirm(option) else c.setNewPermission(option) } },detail=option.string("description").ifBlank { null },trailing=if(on) MenuTrailing.Checked else MenuTrailing.None)
     }
     data.json("permissions").string("note").takeIf { it.isNotBlank() }?.let { MenuHint(it) }
-    if(!data.has("permissions") && !data.has("models")) MenuLoading("首次读取电脑上的权限…")
+    if(!data.has("permissions") && (ws.key?.app == "deepseek" || !data.has("models"))) MenuLoading("首次读取电脑上的权限…")
 }
 
 private const val RecentKey="new_folders_"
