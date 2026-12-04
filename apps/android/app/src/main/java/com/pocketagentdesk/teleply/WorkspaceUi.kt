@@ -185,13 +185,13 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
             val modelId=j.string("new_model");val effortId=j.string("new_effort")
             val model=models.find { it.string("id")==modelId }
             val effortLabel=model?.rows("efforts") { it }?.find { it.string("id")==effortId }?.let { e -> if(layout=="codex.v1") effortName(e.string("id")) else e.string("label") }
-            val modelName=if(modelId.isBlank()) "默认模型" else (model?.string("label")?.ifBlank { null } ?: j.string("new_model_label").ifBlank { modelId })+(effortLabel?.let { " · $it" } ?: "")
+            val modelName=if(modelId.isBlank()) data.json("models").string("default_model_label").ifBlank { "默认模型" } else (model?.string("label")?.ifBlank { null } ?: j.string("new_model_label").ifBlank { modelId })+(effortLabel?.let { " · $it" } ?: "")
             NewChoiceRow(TeleplyIcons.Spark,modelName,if(modelId.isBlank()) "跟电脑当前设置走" else "新对话用这个模型","模型与推理强度",ready,"模型与推理强度",480.dp,scrolls=false) { NewModelMenu(vm) }
         }
-        if(caps.newPermission) {
+        if(catalog.allowsNewPermission(app)) {
             val options=data.json("permissions").rows("options") { it }
             val chosen=options.find { it.string("value")==j.string("new_permission") && j.string("new_permission").isNotBlank() }
-            NewChoiceRow(TeleplyIcons.Settings,chosen?.string("name") ?: j.string("new_permission_name").ifBlank { "默认权限" },"首条消息发送前设置并核对","权限",ready,"权限",420.dp) { NewPermissionMenu(vm) { confirm=it } }
+            NewChoiceRow(TeleplyIcons.Settings,chosen?.string("name") ?: j.string("new_permission_name").ifBlank { data.json("permissions").string("default_label").ifBlank { "默认权限" } },"首条消息发送前设置并核对","权限",ready,"权限",420.dp) { NewPermissionMenu(vm) { confirm=it } }
         }
     }
     confirm?.let { option -> AlertDialog(onDismissRequest={confirm=null},title={Text("确认改成「${option.string("name")}」？")},text={Text(option.string("description"))},confirmButton={TextButton(onClick={confirm=null;c.setNewPermission(option)}) { Text("确认选择此权限") }},dismissButton={TextButton(onClick={confirm=null}) { Text("取消") }}) }
@@ -227,7 +227,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
                 }
             }) { recording ->
             if (recording) return@DraftVoiceField
-            if(caps.attachments || caps.slashCommands) {
+            if(catalog.allowsNewAttachments(app)) {
                 TeleplyIconButton(TeleplyIcons.Plus,"添加附件或引用",{
                     menus?.show(MenuRequest(plus.bounds,MenuPlacement.BelowStart,"添加附件或引用",width=240.dp) { AttachMenu(app,ready,pickers,vm,catalog) })
                 },modifier=Modifier.menuAnchor(plus),style=IconButtonStyle.Plain,tint=p.muted,enabled=ready)
@@ -323,7 +323,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val model=models.find { it.string("id")==modelId }
     val efforts=model?.rows("efforts") { it }.orEmpty().map { e -> e.string("id") to if(layout=="codex.v1") effortName(e.string("id")) else e.string("label").ifBlank { e.string("id") } }
     ChoiceList(if(efforts.isEmpty()) emptyList() else listOf("" to "默认")+efforts,j.string("new_effort"),true,{ e -> c.edit("new_effort",e) }) {
-        MenuRow("默认（电脑当前设置）",{ c.edit("new_model","");c.edit("new_model_label","");c.edit("new_effort","") },trailing=if(modelId.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
+        MenuRow(options.string("default_model_label").ifBlank { "默认（电脑当前设置）" },{ c.edit("new_model","");c.edit("new_model_label","");c.edit("new_effort","") },trailing=if(modelId.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
         models.forEach { m ->
             val id=m.string("id")
             MenuRow(m.string("label").ifBlank { id },{ if(id!=modelId) { c.edit("new_model",id);c.edit("new_model_label",m.string("label").ifBlank { id });c.edit("new_effort","") } },trailing=if(id==modelId) MenuTrailing.Checked else MenuTrailing.None)
@@ -346,12 +346,13 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val data=remember(ws.newData) { runCatching { JSONObject(ws.newData) }.getOrDefault(JSONObject()) }
     val j=remember(ws.saved) { runCatching { JSONObject(ws.saved) }.getOrDefault(JSONObject()) }
     val current=j.string("new_permission")
-    MenuRow("默认权限",{ c.setNewPermission(JSONObject()) },detail="用 $appName 当前的设置",trailing=if(current.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
+    MenuRow(data.json("permissions").string("default_label").ifBlank { "默认权限" },{ c.setNewPermission(JSONObject()) },detail="用 $appName 当前的设置",trailing=if(current.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
     data.json("permissions").rows("options") { it }.forEach { option ->
         val on=current==option.string("value")
         MenuRow(option.string("name"),{ if(!on) { if(option.optBoolean("confirm")) onConfirm(option) else c.setNewPermission(option) } },detail=option.string("description").ifBlank { null },trailing=if(on) MenuTrailing.Checked else MenuTrailing.None)
     }
-    if(!data.has("permissions")) MenuLoading("首次读取电脑上的权限…")
+    data.json("permissions").string("note").takeIf { it.isNotBlank() }?.let { MenuHint(it) }
+    if(!data.has("permissions") && !data.has("models")) MenuLoading("首次读取电脑上的权限…")
 }
 
 private const val RecentKey="new_folders_"

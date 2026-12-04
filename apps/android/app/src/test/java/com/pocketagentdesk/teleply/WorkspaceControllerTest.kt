@@ -626,12 +626,12 @@ class WorkspaceControllerTest {
         val strict=FixtureWorld.TESTING_AGENT.copy(
             id="strict_bot",
             name=AgentName("严格助手","Strict Bot"),
-            caps=FixtureWorld.TESTING_AGENT.caps.copy(newProjectless=false,newPermission=true),
+            caps=FixtureWorld.TESTING_AGENT.caps.copy(newProjectless=false,newPermissionOptions=true),
         )
         val flexible=FixtureWorld.TESTING_AGENT.copy(
             id="flex_bot",
             name=AgentName("自由助手","Flex Bot"),
-            caps=FixtureWorld.TESTING_AGENT.caps.copy(newProjectless=true,newPermission=false),
+            caps=FixtureWorld.TESTING_AGENT.caps.copy(newProjectless=true,newPermissionOptions=false),
         )
         val snapshot=AgentCatalogSnapshot.fromServer(AgentCatalogSnapshot.BuiltinAgents+strict+flexible)
         val made=mutableListOf<NewJob>()
