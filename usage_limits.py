@@ -25,6 +25,7 @@ tests and the hand-off's checks only ever ask the real Codex to read.
 """
 from __future__ import annotations
 
+import sys
 import json
 import re
 import sqlite3
@@ -35,7 +36,8 @@ from pathlib import Path
 
 import archives
 import chats
-import win32gui
+if sys.platform == "win32":
+    import win32gui
 from app_paths import DATA
 
 # One at a time: a live read and a reset share the Codex app-server's login on this computer. Re-entrant, because
