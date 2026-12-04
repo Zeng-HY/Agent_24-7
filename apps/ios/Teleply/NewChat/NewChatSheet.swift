@@ -395,7 +395,7 @@ private struct NewComposer: View {
                 }
             }
             HStack(spacing: 4) {
-                AttachButton(model: model, app: app, enabled: ready)
+                AttachButton(model: model, app: app, enabled: ready, onNew: true)
                 Spacer(minLength: 0)
                 Button {
                     guard canCreate else { return }

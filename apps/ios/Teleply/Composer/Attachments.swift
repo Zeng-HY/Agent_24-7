@@ -34,6 +34,7 @@ struct AttachButton: View {
     let model: AppModel
     let app: String
     let enabled: Bool
+    var onNew = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var photosShown = false
     @State private var filesShown = false
@@ -43,7 +44,6 @@ struct AttachButton: View {
     var body: some View {
         let workspace = model.workspace
         let generic = model.isGeneric(app)
-        let onNew = workspace.key?.chat == "@new"
         let mostImages = model.catalog.info(app).params.maxImages
         Group {
             if generic && onNew && !model.catalog.caps(app).newAttachments {
