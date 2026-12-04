@@ -980,6 +980,51 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithText("正在跑").assertExists()
         compose.onNodeWithTag("composer").assertExists()
     }
+    @Test fun genericPermissionRequiresConfirmationAndUpdatesChip() {
+        launch(); fixtureList()
+        chip(vm.state.value.catalog.name("testing")).performClick()
+        listRow("测试对话 A").performClick()
+        compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.choices).has("permission") }
+        compose.onNodeWithContentDescription("权限：电脑权限").performClick()
+        compose.onNodeWithText("示例自动").performClick()
+        compose.onNodeWithText("确认选择此权限").performClick()
+        compose.onNodeWithContentDescription("权限：示例自动").assertExists()
+        compose.onNodeWithContentDescription("模型：电脑模型").performClick()
+        compose.onNodeWithText("示例模型 · 中").performClick()
+        compose.onNodeWithContentDescription("模型：示例模型 · 中").assertExists()
+        vm.fixtureWorld!!.choices404 = true
+        compose.onNodeWithContentDescription("权限：示例自动").performClick()
+        compose.onNodeWithText("示例自动").performClick()
+        compose.onNodeWithText("确认选择此权限").performClick()
+        compose.onNodeWithContentDescription("模型：示例模型 · 中").assertDoesNotExist()
+        compose.onNodeWithContentDescription("权限：示例自动").assertDoesNotExist()
+    }
+
+    @Test fun genericNewPermissionAndAttachments() {
+        launch(); fixtureList()
+        compose.runOnIdle { vm.startNew("testing") }
+        compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.newData).has("permissions") }
+        compose.onNode(hasContentDescription("权限：跟电脑的示例权限设置", substring=true)).performClick()
+        compose.onNodeWithText("示例自动").performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNode(hasContentDescription("权限：跟电脑的示例权限设置", substring=true)).performClick()
+        compose.onNodeWithText("示例自动").performClick()
+        compose.onNodeWithText("确认选择此权限").performClick()
+        compose.onNode(hasContentDescription("权限：示例自动", substring=true)).assertExists()
+        compose.onNodeWithContentDescription("添加附件或引用").performClick()
+        compose.onNodeWithText("引用对话").assertExists()
+    }
+
+    @Test fun genericMissingChoicesHidesChips() {
+        launch(); fixtureList()
+        vm.fixtureWorld!!.choices404 = true
+        chip(vm.state.value.catalog.name("testing")).performClick()
+        listRow("测试对话 A").performClick()
+        compose.waitUntil(10000) { vm.workspace.state.value.ready && vm.state.value.screen == Screen.Reading }
+        compose.onNode(hasContentDescription("权限：", substring=true)).assertDoesNotExist()
+        compose.onNode(hasContentDescription("模型：", substring=true)).assertDoesNotExist()
+    }
+
     @Test fun unknownAssistantRendersWithGenericStyleAndReadOnlyComposer() {
         val dev=Computer("a".repeat(32),"测试电脑 A",true)
         val unknownChat=Chat("u1","未知助手对话","项目","只读内容","idle","mystery_bot")

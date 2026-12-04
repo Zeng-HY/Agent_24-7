@@ -44,6 +44,13 @@ data class AgentCatalogSnapshot(
     fun usageTitle(expandedTitle: String = "用量"): String =
         if (agents.any { !it.legacy && it.caps.usage }) expandedTitle else "Codex 和 Claude 的用量"
 
+    fun allowsNewPermission(id: String): Boolean =
+        if (id == "deepseek") info(id).caps.newPermission else info(id).caps.newPermissionOptions
+
+    fun allowsNewAttachments(id: String): Boolean = info(id).let {
+        if (it.legacy) it.caps.attachments || it.caps.slashCommands else it.caps.newAttachments
+    }
+
     fun sendModes(id: String): List<String> = info(id).caps.sendModes
 
     fun params(id: String): AgentParams = info(id).params

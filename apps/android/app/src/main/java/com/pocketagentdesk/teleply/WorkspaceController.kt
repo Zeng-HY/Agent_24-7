@@ -167,12 +167,19 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val k=key ?: return;val service=api ?: return
         if(k.chat!="@new") return
         loadNewFolders()
+        val info = catalog().info(k.app)
+        if (info.caps.newPermissionOptions || (!info.legacy && "model" in info.caps.settings)) loadNewModels()
         launchSafe { try { ensureNewId(k,service) } catch(e:CancellationException) { throw e } catch(_:Exception) { /* asked again on 创建并发送 */ } }
     }
     fun loadNewFolders() = loadNewList("folders") { k,service -> service.detail(k.device,"chat/folders",mapOf("app" to k.app)) }
     /** The models a new conversation may start on; the computer answers from what its menus showed before (cheap). */
     fun loadNewModels() = loadNewList("models") { k,service -> service.detail(k.device,"chat/new/options",mapOf("app" to k.app)) }
-    fun loadNewPermissions() = loadNewList("permissions") { k,service -> service.detail(k.device,"deepseek/permissions") }
+    fun loadNewPermissions() {
+        val app = key?.app ?: return
+        if (!catalog().allowsNewPermission(app)) return
+        if (app == "deepseek") loadNewList("permissions") { k, service -> service.detail(k.device, "deepseek/permissions") }
+        else loadNewModels()
+    }
     private fun loadNewList(name:String,read:suspend (ChatKey,ReadApi)->JSONObject) {
         val k=key ?: return;val service=api ?: return
         if(k.chat!="@new" || newReads[name]?.isActive==true) return
@@ -182,6 +189,9 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 val value=read(k,service)
                 if(!valid(k)) return@launchSafe
                 val next=JSONObject((lists[k] ?: JSONObject()).toString()).put(name,value)
+                if (name == "models" && k.app != "deepseek") {
+                    next.put("permissions", value.optJSONObject("permissions"))
+                }
                 lists[k]=next
                 update(k) { it.copy(newData=next.toString(),newNote=if(name=="folders") null else it.newNote) }
                 if(!synthetic) mutex.withLock { store.detail(k,"new_lists",next.toString()) }
@@ -240,6 +250,38 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 update(k) { it.copy(choices=data.toString(),choicesBusy=false) }
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { update(k) { it.copy(choicesError=e.message ?: "读不到电脑上的选项",choicesBusy=false) } }
+        }
+    }
+    fun loadAgentChoices() {
+        val k = key ?: return
+        val service = api ?: return
+        choiceRead?.cancel()
+        choiceRead = launchSafe {
+            try {
+                val choices = service.detail(k.device, "agent/choices", mapOf("app" to k.app, "id" to k.chat))
+                update(k) { it.copy(choices = choices.toString()) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                update(k) { it.copy(choices = "{}", result = if (e is ServiceFailure && e.status == 404) "" else e.message.orEmpty()) }
+            }
+        }
+    }
+
+    fun chooseAgentSetting(kind: String, value: String, effort: String? = null, confirmed: Boolean = false) {
+        val k = key ?: return
+        val service = api ?: return
+        if (state.value.busy) return
+        val body = JSONObject().put("id", k.chat).put("kind", kind).put("value", value)
+            .put("confirmed", confirmed).put("effort", effort)
+        update(k) { it.copy(busy = true) }
+        launchSafe {
+            try {
+                val reply = service.detail(k.device, "agent/choose", mapOf("app" to k.app), body)
+                update(k) { it.copy(busy = false, choices = reply.getJSONObject("choices").toString(), result = reply.string("message")) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                update(k) { it.copy(busy = false, result = e.message.orEmpty(), choices = if (e is ServiceFailure && e.status == 404) "{}" else it.choices) }
+            }
         }
     }
     private fun catalogKey(k:ChatKey)="claude|${k.scope}|${k.device}|${k.chat}"
@@ -411,20 +453,20 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         launchSafe {
             try {
                 val rid=ensureNewId(k,service);val j=saved(k);require(valid(k)) { "来源已切换，未提交" }
-                val extras=sendExtras()
+                val snap=catalog();val caps=snap.info(k.app).caps
+                val extras=if (snap.allowsNewAttachments(k.app)) sendExtras() else JSONObject()
                 val text=j.string("first_message").trim()
                 val references=extras.optJSONArray("references") ?: JSONArray()
-                val images=j.rows("uploads") { it }.filter { it.optBoolean("image") }.mapNotNull { it.optJSONObject("meta") }
+                val images=if (!snap.allowsNewAttachments(k.app)) emptyList() else j.rows("uploads") { it }.filter { it.optBoolean("image") }.mapNotNull { it.optJSONObject("meta") }
                 require(text.isNotBlank() || images.isNotEmpty() || references.length()>0) { "请输入首条消息" }
                 // No folder is 无项目, as the sheet shows it; sources without new_projectless need a workspace.
-                val snap=catalog();val caps=snap.info(k.app).caps
                 val folder=j.string("folder");val projectless=caps.newProjectless && (j.string("projectless")=="1" || folder.isBlank())
                 require(folder.isNotBlank() || projectless) { "${snap.name(k.app)} 要选一个工作区" }
                 val body=JSONObject().put("request_id",rid).put("app",k.app).put("folder",if(projectless) "" else folder).put("text",text)
                     .put("attachments",extras.optJSONArray("attachments") ?: JSONArray()).put("references",references)
                 if(projectless) body.put("projectless",true)
                 val model=j.string("new_model");if(model.isNotBlank()) body.put("settings",JSONObject().put("model",model).put("effort",j.string("new_effort").ifBlank { null } ?: JSONObject.NULL))
-                if(caps.newPermission && j.string("new_permission").isNotBlank()) body.put("permission",j.string("new_permission")).put("permission_confirmed",j.optBoolean("permission_confirmed"))
+                if(snap.allowsNewPermission(k.app) && j.string("new_permission").isNotBlank()) body.put("permission",j.string("new_permission")).put("permission_confirmed",j.optBoolean("permission_confirmed"))
                 val name=JSONObject(state.value.newData).optJSONObject("folders")?.rows("items") { it }?.find { it.string("path")==folder }?.string("name")
                 val job=NewJob(rid,k.app,if(projectless) "" else folder,projectless,if(projectless) "" else name?.ifBlank { null } ?: folder.substringAfterLast('/').substringAfterLast('\\'),text,
                     references=references.toString(),images=JSONArray(images).toString(),body=body.toString(),pending=JSONObject().put("state","creating").put("message","正在创建对话…").toString())

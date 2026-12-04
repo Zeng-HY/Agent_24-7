@@ -425,7 +425,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     val modeAnchor = remember { MenuAnchor() }
     val sendAnchor = remember { MenuAnchor() }
     var note by remember(chat.key) { mutableStateOf("") }
-    var confirm by remember { mutableStateOf<JSONObject?>(null) }
+    var confirm by remember(ws.key) { mutableStateOf<JSONObject?>(null) }
     val pickers = rememberAttachPickers(vm) { note = it }
     val voice = rememberPcVoice(vm)
     val hasExtras = saved.rows("uploads") { it }.isNotEmpty() || saved.rows("references") { it }.isNotEmpty()
@@ -514,7 +514,24 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
                 }, modifier = Modifier.menuAnchor(plus), style = IconButtonStyle.Plain, tint = p.muted, enabled = ws.ready)
             }
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (chipAway(s.app, raw, s.catalog)) {
+                if (!info.legacy) {
+                    val kinds = live.settings.filter { it == "model" || it == "permission" }
+                    LaunchedEffect(ws.key, ws.ready, kinds) {
+                        if (ws.ready && ws.key == chat.key && kinds.isNotEmpty()) vm.workspace.loadAgentChoices()
+                    }
+                    val choices = remember(ws.choices) { json(ws.choices) }
+                    kinds.forEach { kind ->
+                        val choice = choices.optJSONObject(kind) ?: return@forEach
+                        val title = if (kind == "model") "模型" else "权限"
+                        val label = choice.string("current_label").ifBlank { title }
+                        val anchor = if (kind == "model") modelAnchor else modeAnchor
+                        ComposerChip(label, {
+                            menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, title, width = 300.dp) {
+                                AgentChoiceMenu(kind, choice, vm.workspace) { confirm = it }
+                            })
+                        }, narrow, description = "$title：$label", modifier = Modifier.menuAnchor(anchor), enabled = !readOnly && !ws.busy)
+                    }
+                } else if (chipAway(s.app, raw, s.catalog)) {
                     // Not open on the computer: the chip opens it there, as its menus would act on another conversation
                     // (web codex-ui.js, claude-ui.js "away"); the mode chip waits until then.
                     if (caps.open) ComposerChip("电脑上打开", vm.workspace::openOnComputer, narrow, description = "电脑上打开这个对话", away = true, enabled = !ws.busy)
@@ -553,11 +570,38 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
             confirmButton = {
                 TextButton(onClick = {
                     confirm = null
-                    vm.workspace.action("deepseek/permission", JSONObject().put("preset", option.string("value")).put("confirmed", true))
+                    if (!info.legacy) vm.workspace.chooseAgentSetting("permission", option.string("value"), confirmed = true)
+                    else vm.workspace.action("deepseek/permission", JSONObject().put("preset", option.string("value")).put("confirmed", true))
                 }) { Text("确认选择此权限") }
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
         )
+    }
+}
+
+@Composable
+private fun MenuScope.AgentChoiceMenu(kind: String, choice: JSONObject, controller: WorkspaceController, confirm: (JSONObject) -> Unit) {
+    val current = choice.string("current")
+    // A conversation with its own model or permission can go back to the computer's setting (value "", as iOS and web).
+    if (current.isNotBlank()) MenuRow("跟电脑设置", { controller.chooseAgentSetting(kind, "") })
+    for (option in choice.rows("options") { it }) {
+        if (kind == "permission") {
+            val value = option.string("value")
+            MenuRow(option.string("name"), {
+                if (option.optBoolean("confirm")) confirm(option) else controller.chooseAgentSetting(kind, value)
+            }, detail = option.string("description"), trailing = if (current == value) MenuTrailing.Checked else MenuTrailing.None)
+        } else {
+            val id = option.string("id")
+            val label = option.string("label").ifBlank { id }
+            val efforts = option.rows("efforts") { it }
+            if (efforts.isEmpty()) MenuRow(label, { controller.chooseAgentSetting(kind, id) },
+                trailing = if (current == id) MenuTrailing.Checked else MenuTrailing.None)
+            for (effort in efforts) {
+                val level = effort.string("id")
+                MenuRow("$label · ${effort.string("label")}", { controller.chooseAgentSetting(kind, id, level) },
+                    trailing = if (current == id && choice.string("effort") == level) MenuTrailing.Checked else MenuTrailing.None)
+            }
+        }
     }
 }
 
