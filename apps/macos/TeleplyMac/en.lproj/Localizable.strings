@@ -1,0 +1,13 @@
+"open" = "Open Status Window";
+"report" = "Export Diagnostics";
+"login" = "Launch at Login";
+"rebind" = "Rebind This Mac";
+"quit" = "Quit";
+"access" = "Open Accessibility Settings";
+"online" = "Local service ready";
+"starting" = "Waiting for local service";
+"offline" = "Local service offline";
+"granted" = "Accessibility access granted";
+"missing" = "Accessibility access required";
+"bindFailed" = "Binding did not finish. Check the backend log.";
+"retry" = "Restart Local Service";

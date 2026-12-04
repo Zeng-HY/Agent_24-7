@@ -68,3 +68,29 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: false
+  macos-check:
+    name: Teleply macOS build, tests and status window
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 26.2
+    scripts:
+      - name: Build and verify the menu bar app
+        script: bash apps/macos/scripts/ci-check.sh
+    artifacts:
+      - apps/macos/build/shots.zip
+      - apps/macos/build/logs/*
+  macos-release:
+    name: Teleply macOS signed and notarized disk image
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: 26.2
+      groups:
+        - macos_release
+    scripts:
+      - name: Sign, notarize and staple
+        script: bash apps/macos/scripts/ci-release.sh
+    artifacts:
+      - apps/macos/build/TeleplyMac.dmg
+      - apps/macos/build/logs/*
