@@ -71,6 +71,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
             _ = try await web.callAsyncJavaScript("""
                 window.render(model);
                 const main = document.getElementById('statusView');
+                const sectionLabel = main.querySelector('.section-label');
+                const agentCard = main.querySelector('.agent-card');
+                const hasAgents = Array.isArray(model.agents) && model.agents.length > 0;
+                if (sectionLabel) {
+                    sectionLabel.textContent = agentsLabel;
+                    sectionLabel.hidden = !hasAgents;
+                }
+                if (agentCard) agentCard.hidden = !hasAgents;
                 if (!document.getElementById('macActions')) {
                     const group = document.createElement('section');
                     group.id = 'macActions';
@@ -87,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
                 const retry = document.getElementById('mainAction');
                 if (model.retryVisible) retry.textContent = retryLabel;
                 return true;
-                """, arguments: ["model": model, "actions": actions, "retryLabel": label("retry")],
+                """, arguments: ["model": model, "actions": actions, "retryLabel": label("retry"), "agentsLabel": label("agents")],
                 in: nil, contentWorld: .page)
             if let pngPath = ProcessInfo.processInfo.environment["TELEPLY_SHOT_PNG"],
                let image = try? await web.takeSnapshot(configuration: nil),

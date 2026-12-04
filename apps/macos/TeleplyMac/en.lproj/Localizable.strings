@@ -11,3 +11,4 @@
 "missing" = "Accessibility access required";
 "bindFailed" = "Binding did not finish. Check the backend log.";
 "retry" = "Restart Local Service";
+"agents" = "Assistants";

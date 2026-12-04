@@ -294,13 +294,23 @@ def backend(cfg,cancel=None):
         if sock.connect_ex(('127.0.0.1',int(cfg['port'])))==0:
             raise ValueError('端口已被其他程序占用，未启动重复服务')
     env=os.environ.copy();env['AR_DATA_DIR']=str(DATA)
-    process=subprocess.Popen(command('--serve'),cwd=DATA,env=env,stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-    for _ in range(50):
+    serve_log=DATA/'logs'/'serve.log'
+    serve_log.parent.mkdir(parents=True,exist_ok=True)
+    log_handle=serve_log.open('a',encoding='utf-8',errors='replace')
+    try:
+        process=subprocess.Popen(command('--serve'),cwd=DATA,env=env,stdin=subprocess.DEVNULL,
+            stdout=log_handle,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    finally:
+        log_handle.close()
+    for _ in range(150):
         if cancel is not None and cancel.is_set():break
         if healthy(cfg):return process
         if process.poll() is not None:break
         time.sleep(.2)
+    rc=process.poll()
+    try:tail=serve_log.read_text(encoding='utf-8',errors='replace')[-1500:].strip()
+    except OSError:tail=''
+    day_log(f'本机服务启动失败（rc={rc}）：{tail}' if tail else f'本机服务启动失败（rc={rc}）')
     if process.poll() is None:
         process.terminate()
         try:process.wait(timeout=5)

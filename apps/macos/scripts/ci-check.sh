@@ -15,12 +15,13 @@ finish() {
   wait "$pid" || true
   local backendlog="$runtime_data/backend.log"
   if [[ -f "$backendlog" ]]; then cp "$backendlog" build/logs/; fi
+  if [[ -d "$runtime_data/logs" ]]; then cp -R "$runtime_data/logs/." build/logs/ 2>/dev/null || true; fi
   (cd build && zip -qr shots.zip logs)
 }
 trap finish EXIT
 for ((n=0;n<45;n++)); do [[ -s "$ready" ]] && break; kill -0 "$pid"; sleep 1; done
 test -s "$ready"
-for ((n=0;n<30;n++)); do [[ -s "$ready.healthy" ]] && break; kill -0 "$pid"; sleep 1; done
+for ((n=0;n<45;n++)); do [[ -s "$ready.healthy" ]] && break; kill -0 "$pid"; sleep 1; done
 if [[ ! -s build/status.png ]]; then
   screencapture -x -o -l "$(cat "$ready")" build/status.png || true
 fi
