@@ -8,6 +8,28 @@ import XCTest
 /// computer, DeepSeek's result file in Quick Look; from 0.4.2 the list's red [草稿]. Each picture is a test attachment;
 /// with TEST_RUNNER_SHOTS_DIR on the xcodebuild line it is also written there.
 final class ScreenshotTour: XCTestCase {
+    @MainActor func testNewAgentPermissionRequiresConfirmation() {
+        continueAfterFailure = false
+        let app = launch(appearance: "light", extra: ["-TeleplyDemo", "-TeleplyDemoAgents"])
+        func tap(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 10))
+            element.tap()
+        }
+        tap(app.buttons["进入示例"])
+        tap(row(app, "测试电脑 A"))
+        tap(app.buttons["新建对话"].firstMatch)
+        tap(app.segmentedControls.buttons["测试助手"])
+        let original = app.buttons["权限：默认权限"].firstMatch
+        let automatic = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "全自动")).firstMatch
+        tap(original)
+        tap(automatic)
+        tap(app.alerts.buttons["取消"])
+        tap(original)
+        tap(automatic)
+        tap(app.alerts.buttons["确认选择此权限"])
+        XCTAssertTrue(app.buttons["权限：全自动"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     @MainActor func testLight() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPhone tour; the iPad has its own tests")
         try tour(variant: "light", appearance: "light")

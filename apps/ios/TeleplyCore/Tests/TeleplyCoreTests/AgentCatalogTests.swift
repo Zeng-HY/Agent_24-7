@@ -28,6 +28,8 @@ struct AgentCatalogTests {
         #expect(!agent.caps.open && !agent.caps.queue && !agent.caps.steer && !agent.caps.answer)
         #expect(!agent.caps.archive && !agent.caps.usage && !agent.caps.slashCommands && !agent.caps.delete)
         #expect(agent.caps.sendModes == ["send"] && agent.caps.settings.isEmpty)
+        #expect(!agent.caps.newPermissionOptions && !agent.caps.newAttachments)
+        #expect(!agent.caps.offersNewPermission("antigravity"))
         #expect(agent.caps.skills == nil)  // the manifest does not say: the caller keeps its own old rule
         #expect(agent.caps.statuses == ["running", "waiting", "idle", "unknown"])
         #expect(agent.params.newTimeoutS == 140 && agent.params.refreshMs == 2_500 && agent.params.maxImageBytes == 20_971_520)

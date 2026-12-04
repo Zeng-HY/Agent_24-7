@@ -123,8 +123,17 @@ struct AgentUnifiedFlowTests {
         let items = model.workspace.newData["folders"]["items"].array
         #expect(items.map { $0["path"].string() } == ["D:/fixture/测试项目"])
         #expect(items.first?["name"].string() == "测试项目")
-        #expect(model.workspace.newData["models"]["models"].array.isEmpty)
-        #expect(model.workspace.newData["models"]["note"].string().isEmpty == false)
+        let options = model.workspace.newData["models"]
+        #expect(options["models"].array.first?["id"].string() == "sample")
+        #expect(model.catalog.caps("testing").offersNewPermission("testing"))
+        #expect(model.catalog.caps("testing").newAttachments)
+        let automatic = try #require(options["permissions"]["options"].array.first)
+        model.workspace.setNewPermission(automatic)
+        #expect(model.workspace.saved["new_permission"].string().isEmpty)
+        model.workspace.setNewPermission(automatic, confirmed: true)
+        model.workspace.edit("new_model", "sample")
+        model.workspace.edit("new_effort", "high")
+        model.workspace.addReference(["kind": "chat", "id": "test-waiting"])
         model.workspace.chooseFolder("D:/fixture/测试项目", projectless: false)
         model.workspace.edit("first_message", "写一个测试")
         model.workspace.create()
@@ -132,9 +141,10 @@ struct AgentUnifiedFlowTests {
         await model.settle()
         let job = try #require(model.jobs.jobs.first)
         #expect(job.app == "testing" && job.folder == "D:/fixture/测试项目")
-        // The fields follow the manifest: no projectless, no settings, no permission, no references.
-        #expect(job.body["projectless"].isNull && job.body["settings"].isNull && job.body["permission"].isNull)
-        #expect(job.body["references"].array.isEmpty)
+        #expect(job.body["projectless"].isNull && job.body["settings"]["model"].string() == "sample")
+        #expect(job.body["settings"]["effort"].string() == "high")
+        #expect(job.body["permission"].string() == "auto" && job.body["permission_confirmed"].bool())
+        #expect(job.body["references"].array.first?["id"].string() == "test-waiting")
         for _ in 0..<6 {
             if let next = model.jobs.jobs.first {
                 if next.accepted { model.openJob(next) } else { model.jobs.check(next) }
@@ -152,6 +162,39 @@ struct AgentUnifiedFlowTests {
         model.back()
         await model.settle()
         #expect(model.chats.first?.id == "test-new-1")
+    }
+
+    @Test func agentMenusApplyToTheCurrentConversation() async throws {
+        let (model, watched) = makeModel(DemoWorld(testingAgent: true))
+        await enterA(model)
+        try await open(model, "test-waiting")
+        let workspace = model.workspace
+        await workspace.settle()
+        #expect(workspace.choices["permission"]["options"].array.first?["confirm"].bool() == true)
+        workspace.chooseAgent("permission", value: "auto")
+        #expect(!workspace.busy)
+        workspace.chooseAgent("permission", value: "auto", confirmed: true)
+        await workspace.settle()
+        #expect(workspace.choices["permission"]["current"].string() == "auto")
+        workspace.chooseAgent("model", value: "sample", effort: "high")
+        await workspace.settle()
+        #expect(workspace.choices["model"]["current_label"].string() == "示例模型（高）")
+        #expect(workspace.result == "下一条消息起生效")
+        let posts = await watched.log.items.filter { $0.url.path.hasSuffix("/testing/choose") }
+        #expect(posts.count == 2)
+        let body = try JSONValue.parse(try #require(posts.last?.body))
+        #expect(body["id"].string() == "test-waiting" && body["effort"].string() == "high")
+    }
+
+    @Test func missingChoicesLeavesBothMenusHidden() async throws {
+        let (model, watched) = makeModel(DemoWorld(testingAgent: true, testingChoicesAvailable: false))
+        await enterA(model)
+        try await open(model, "test-waiting")
+        await model.workspace.settle()
+        let paths = await watched.log.items.map(\.url.path)
+        #expect(paths.contains("/d/\(a)/api/agents/testing/choices"))
+        #expect(!model.workspace.choices["model"].isObject && !model.workspace.choices["permission"].isObject)
+        #expect(model.workspace.error == nil)
     }
 
     @Test func aPictureGoesToItsOwnUploadAddress() async throws {

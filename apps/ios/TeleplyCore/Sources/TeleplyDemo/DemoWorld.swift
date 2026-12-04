@@ -92,6 +92,7 @@ public final class DemoWorld: Sendable {
         var testingAnswered: Set<String> = []
         var testingStopped = false
         var testingSends: [String: JSONValue] = [:]
+        var testingSelections: [String: JSONValue] = [:]
         var testingCreates: [String: JSONValue] = [:]
         var testingNew = 0
         // 11-27: 插话等待示例's one command was ended by 结束这条命令，马上插话.
@@ -110,6 +111,7 @@ public final class DemoWorld: Sendable {
     }
     /// The fake `testing` helper is offered too (handoff 3.7): off by default, so the demo answers exactly as it did
     /// before the 0.9.0 work (the screenshot tour's rows and tree must match 0.8.0). `-TeleplyDemoAgents` turns it on.
+    public let testingChoicesAvailable: Bool
     public let testingAgent: Bool
     /// 文件预览示例 is listed too (file-preview design §6.1): off by default, so the screenshot tour's rows stay as they
     /// were. `-TeleplyDemoFiles` turns it on.
@@ -118,9 +120,10 @@ public final class DemoWorld: Sendable {
     /// were. `-TeleplyDemoSteer` turns it on; a test may say so itself.
     public let steerDemo: Bool
 
-    public init(site: DemoSite? = nil, store: DemoStore? = nil, testingAgent: Bool = false, filesDemo: Bool = false, steerDemo: Bool = SteerDemo.on) {
+    public init(site: DemoSite? = nil, store: DemoStore? = nil, testingAgent: Bool = false, testingChoicesAvailable: Bool = true, filesDemo: Bool = false, steerDemo: Bool = SteerDemo.on) {
         self.site = site
         self.storeSnapshot = Mutex(store)
+        self.testingChoicesAvailable = testingChoicesAvailable
         self.testingAgent = testingAgent
         self.filesDemo = filesDemo
         self.steerDemo = steerDemo
@@ -392,11 +395,42 @@ public final class DemoWorld: Sendable {
         }
     }
 
-    /// GET /api/agents/testing/options: one project, its folder, and a fixed model (nothing to pick).
+    /// GET /api/agents/testing/options: one project, a model with an effort, and a permission that needs confirmation.
     func testingOptions() -> JSONValue {
-        ["models": [], "note": "新建对话固定用测试模型，手机上不用选模型",
+        ["models": [["id": "sample", "label": "示例模型", "efforts": [["id": "high", "label": "高"]], "default_effort": "high"]],
+         "default_model_label": "默认（电脑当前设置）", "note": "",
+         "permissions": ["options": [["value": "auto", "name": "全自动", "description": "运行命令前不询问", "confirm": true]],
+                         "default_label": "默认权限", "note": ""],
          "projects": [["id": "p-testing", "name": "测试项目", "folders": ["D:/fixture/测试项目"]]],
          "default_project": "p-testing"]
+    }
+
+    func testingChoices(_ selection: JSONValue) -> JSONValue {
+        let options = testingOptions()
+        return ["model": ["current": .string(selection["model"].string()), "effort": .string(selection["effort"].string()),
+                          "current_label": selection["model"].string().isEmpty ? "默认模型" : "示例模型（高）",
+                          "options": options["models"]],
+                "permission": ["current": .string(selection["permission"].string()),
+                               "current_label": selection["permission"].string().isEmpty ? "默认权限" : "全自动",
+                               "options": options["permissions"]["options"]],
+                "applies": "next_message", "note": ""]
+    }
+
+    func testingChoose(_ body: JSONValue) -> (status: Int, reply: JSONValue) {
+        state.withLock { state in
+            let id = body["id"].string()
+            let kind = body["kind"].string()
+            let value = body["value"].string()
+            guard (kind == "permission" && (value.isEmpty || (value == "auto" && body["confirmed"].bool())))
+                    || (kind == "model" && (value.isEmpty || value == "sample")) else {
+                return (400, ["error": "权限或模型选项无效"])
+            }
+            var selected = state.testingSelections[id]?.object ?? [:]
+            selected[kind] = .string(value)
+            if kind == "model" { selected["effort"] = value.isEmpty ? "" : "high" }
+            state.testingSelections[id] = .object(selected)
+            return (200, ["ok": true, "message": "下一条消息起生效", "choices": testingChoices(.object(selected))])
+        }
     }
 
     func testingFork(_ body: JSONValue) -> (status: Int, reply: JSONValue) {
@@ -421,11 +455,11 @@ public final class DemoWorld: Sendable {
             let rid = body["request_id"].string()
             guard !rid.isEmpty else { return (400, ["error": "请求编号不对", "not_submitted": true]) }
             if let known = state.testingCreates[rid] { return (200, known) }
-            guard body["attachments"].array.isEmpty, body["references"].array.isEmpty else {
-                return (400, ["error": "新建对话只收一句话，图片和引用请建好后再发", "not_submitted": true])
+            guard body["permission"].string().isEmpty || (body["permission"].string() == "auto" && body["permission_confirmed"].bool()) else {
+                return (400, ["error": "权限或模型选项无效", "not_submitted": true])
             }
             let text = body["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return (400, ["error": "新建对话要先写一句话", "not_submitted": true]) }
+            guard !text.isEmpty || !body["attachments"].array.isEmpty || !body["references"].array.isEmpty else { return (400, ["error": "新建对话要先写一句话", "not_submitted": true]) }
             let folder = body["folder"].string()
             guard !folder.isEmpty || body["projectless"].bool() else {
                 return (400, ["error": "测试助手的新对话要选一个项目", "not_submitted": true])
@@ -1236,7 +1270,7 @@ enum DemoData {
         parse(##"{"schema":1,"id":"codex","name":{"zh":"Codex","en":"Codex"},"order":10,"color":"#1E222A","color_dark":"#EEEEEE","icon":{"kind":"builtin","key":"codex"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":false,"archive":true,"restore":true,"delete":true,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":2500,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"codex.v1","waiting_text":"等你处理"}}"##),
         parse(##"{"schema":1,"id":"claude","name":{"zh":"Claude","en":"Claude"},"order":20,"color":"#D97757","color_dark":"#D97757","icon":{"kind":"builtin","key":"claude"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":false,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":false,"archive":true,"restore":true,"delete":false,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort","permission","mode"],"send_modes":["send","steer"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":20,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":70,"refresh_ms":5000,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"claude.v1","waiting_text":"等待你处理"}}"##),
         parse(##"{"schema":1,"id":"deepseek","name":{"zh":"DeepSeek","en":"DeepSeek"},"order":30,"color":"#4D6BFE","color_dark":"#4D6BFE","icon":{"kind":"builtin","key":"deepseek"},"legacy":true,"min_protocol":1,"capabilities":{"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":false,"new_permission":true,"archive":true,"restore":true,"delete":false,"usage":false,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","permission"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":40,"send_timeout_s":60,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":2500,"max_images":5,"max_image_bytes":52428800,"max_text":20000},"ui":{"card_layout":"deepseek.v1","waiting_text":"等待你处理"}}"##),
-        parse(##"{"schema":1,"id":"testing","name":{"zh":"测试助手","en":"Test Helper"},"order":99,"color":"#7C3AED","color_dark":"#A78BFA","icon":{"kind":"builtin","key":"generic"},"legacy":false,"min_protocol":2,"capabilities":{"fork":true,"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":true,"archive":true,"restore":true,"delete":true,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","effort"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":2,"send_timeout_s":5,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":1000,"max_images":5,"max_image_bytes":20971520,"max_text":20000},"ui":{"card_layout":"generic.v1","waiting_text":"等待你处理"}}"##),
+        parse(##"{"schema":1,"id":"testing","name":{"zh":"测试助手","en":"Test Helper"},"order":99,"color":"#7C3AED","color_dark":"#A78BFA","icon":{"kind":"builtin","key":"generic"},"legacy":false,"min_protocol":2,"capabilities":{"fork":true,"list":true,"read":true,"search":true,"open":true,"stop":true,"queue":true,"steer":true,"approve":true,"answer":true,"new":true,"new_projectless":true,"new_permission":false,"new_permission_options":true,"new_attachments":true,"archive":true,"restore":true,"delete":true,"usage":true,"waiting":true,"attachments":true,"slash_commands":true,"settings":["model","permission"],"send_modes":["send","steer","queue"],"statuses":["running","waiting","idle","unknown"]},"params":{"state_timeout_s":2,"send_timeout_s":5,"open_timeout_s":45,"new_timeout_s":60,"refresh_ms":1000,"max_images":5,"max_image_bytes":20971520,"max_text":20000},"ui":{"card_layout":"generic.v1","waiting_text":"等待你处理"}}"##),
     ]
 
     static func parse(_ text: String) -> JSONValue {
@@ -1262,9 +1296,9 @@ enum DemoData {
     /// The testing helper's capabilities as its state reports them (`capabilities_now`), all of its manifest's on.
     static let testingCapsNow: JSONValue = [
         "list": true, "read": true, "search": true, "open": true, "stop": true, "queue": true, "steer": true,
-        "approve": true, "answer": true, "new": true, "new_projectless": true, "new_permission": true,
+        "approve": true, "answer": true, "new": true, "new_projectless": true, "new_permission": false, "new_permission_options": true, "new_attachments": true,
         "archive": true, "restore": true, "delete": true, "usage": true, "waiting": true, "attachments": true,
-        "slash_commands": true, "settings": ["model", "effort"], "send_modes": ["send", "steer", "queue"],
+        "slash_commands": true, "settings": ["model", "permission"], "send_modes": ["send", "steer", "queue"],
         "statuses": ["running", "waiting", "idle", "unknown"],
     ]
 
