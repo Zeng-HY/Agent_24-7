@@ -90,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
                 """, arguments: ["model": model, "actions": actions, "retryLabel": label("retry")],
                 in: nil, contentWorld: .page)
             if let pngPath = ProcessInfo.processInfo.environment["TELEPLY_SHOT_PNG"],
-               let image = try? await web.takeSnapshot(with: nil),
+               let image = try? await web.takeSnapshot(configuration: nil),
                let tiff = image.tiffRepresentation,
                let rep = NSBitmapImageRep(data: tiff),
                let png = rep.representation(using: .png, properties: [:]) {
