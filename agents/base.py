@@ -40,6 +40,8 @@ CAPABILITIES: dict[str, Any] = {
     "new": False,
     "new_projectless": False,
     "new_permission": False,
+    "new_permission_options": False,
+    "new_attachments": False,
     "fork": False,
     "archive": False,
     "restore": False,
@@ -774,8 +776,15 @@ class Agent:
     def _upload_for_chat(self, handler, tid: str, name: str, raw: bytes) -> dict:
         return self.upload(tid, name, raw)
 
+    def http_choices(self, handler):
+        handler._json({"error": "这个助手不支持对话设置"}, 404)
+
+    def http_choose(self, handler, body):
+        handler._json({"error": "这个助手不支持对话设置"}, 404)
+
     def http_get(self, handler, sub: str) -> None:
         routes = {
+            "choices": self.http_choices,
             "state": self.http_state,
             "receipt": self.http_receipt,
             "options": self.http_options,
@@ -791,6 +800,7 @@ class Agent:
 
     def http_post(self, handler, sub: str, body: dict) -> None:
         routes = {
+            "choose": self.http_choose,
             "send": self.http_send,
             "stop": self.http_stop,
             "queue": self.http_queue,

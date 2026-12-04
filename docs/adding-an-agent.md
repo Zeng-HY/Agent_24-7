@@ -317,3 +317,19 @@ Windows 打包配置 `deploy/windows/AgentRemote.spec` 使用 `collect_submodule
 本仓库为公开仓库。编写助手模块、示例文档、测试夹具和提交说明时：
 - 所有测试和示例数据一律编造（如 `example`、`测试助手`、`测试对话 A`、`C:\测试\项目`）；
 - 严禁写入真实用户的对话标题、消息内容、本地真实项目路径、个人姓名、电脑名、账号、令牌或密钥。
+
+## 新建和对话里的设置
+
+`capabilities.new_permission_options` 默认 false。开启时，助手的 options 回答提供
+`permissions: {options, default_label, note}`。每项有 `value, name, description, confirm`。
+读取失败时返回空 options，并在 note 说明原因。仅 DeepSeek 使用旧键 `new_permission`。
+新式助手用 `new_attachments`（默认 false）声明首条消息接受 attachments 和 references。
+模型选项沿用 models，可附加 default_model_label。新建请求使用 settings（model、effort）、
+permission 和 permission_confirmed。创建前校验选项，要求确认的权限只有布尔 true 才能通过。
+
+新式助手在 settings 声明 model 或 permission 后，GET /api/agents/<id>/choices?id=<对话>
+返回相应的 model / permission，各含 current、current_label、options；model 另含 effort。
+空 current 表示跟电脑设置，applies 为 next_message，note 可说明读取问题。
+POST /api/agents/<id>/choose 接收 id、kind、value、可选 effort 和 confirmed。
+成功返回 ok、message 和更新的 choices。选项或确认无效返回 400，程序未开或只读子对话返回 409。
+默认路由返回 404，客户端隐藏相应控件。

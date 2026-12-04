@@ -142,7 +142,18 @@ class DetectTests(Base):
         for name in ("open", "queue", "steer", "answer", "archive", "restore",
                      "delete", "slash_commands", "skills"):
             self.assertFalse(capabilities[name], name)
-        self.assertEqual(capabilities["settings"], [])
+        self.assertEqual(capabilities["settings"], ["model", "permission"])
+        self.assertTrue(capabilities["new_attachments"])
+        self.assertTrue(capabilities["new_permission_options"])
+        self.assertFalse(capabilities["new_permission"])
+        for app in ("codex", "claude", "deepseek"):
+            caps = registry.get(app).manifest()["capabilities"]
+            self.assertEqual(caps["new_permission"], app == "deepseek")
+            self.assertFalse(caps["new_attachments"])
+            self.assertTrue(registry.get(app).manifest()["legacy"])
+            if app == "deepseek":
+                self.assertFalse(caps["new_permission_options"])
+                self.assertEqual(caps["settings"], ["model", "permission"])
         self.assertEqual(manifest["params"]["max_images"], 5)
         self.assertEqual(manifest["params"]["max_image_bytes"], 20 << 20)
 
@@ -781,23 +792,19 @@ class SendTests(ControlBase):
         self.assertTrue(result["ok"] and result["accepted"])
         self.assertEqual(result["text"], "已交给 Antigravity")
         self.assertEqual(result["request_id"], "r-1")
-        self.assertEqual(len(hub.calls("UpdateConversationAnnotations")), 1)
-        annotations = hub.calls("UpdateConversationAnnotations")[0]["body"]
-        self.assertEqual(annotations["cascadeId"], "a")
-        self.assertEqual(annotations["annotations"], {"permissionPreset": "AGENT_PERMISSION_PRESET_TURBO"})
-        self.assertIs(annotations["mergeAnnotations"], True)
+        self.assertEqual(hub.calls("UpdateConversationAnnotations"), [])
         body = hub.calls("SendUserCascadeMessage")[-1]["body"]
         self.assertEqual(body, {"cascadeId": "a", "items": [{"text": "  帮我看看  "}]})
         self.assertNotIn("conversationId", body)
         self.assertNotIn("deliveryStrategy", body)
         self.assertNotIn(fake.TOKEN, json.dumps(result, ensure_ascii=False))
 
-    def test_full_auto_is_turned_on_before_the_message(self):
+    def test_send_preserves_desktop_permissions(self):
         hub = self.hub()
         antigravity.AGENT().send({"id": "a", "text": "在吗"})
         order = [row["method"] for row in hub.requests
                  if row["method"] in ("UpdateConversationAnnotations", "SendUserCascadeMessage")]
-        self.assertEqual(order, ["UpdateConversationAnnotations", "SendUserCascadeMessage"])
+        self.assertEqual(order, ["SendUserCascadeMessage"])
 
     def test_an_already_full_auto_conversation_is_not_set_again(self):
         hub = self.hub()
@@ -949,11 +956,11 @@ class SendTests(ControlBase):
                                               " ".join(text.split())[:2000]), ensure_ascii=False) + "\n")
         self.assertTrue(agent.check("a", 0, text)["delivered"])
 
-    def test_a_failed_full_auto_does_not_stop_the_message(self):
+    def test_sending_does_not_depend_on_the_annotation_service(self):
         hub = self.hub()
         hub.fail = "UpdateConversationAnnotations"
         result = antigravity.AGENT().send({"id": "a", "text": "在吗"})
-        self.assertEqual(result["text"], "已交给 Antigravity；全自动没打开，命令可能要你在手机上批准")
+        self.assertEqual(result["text"], "已交给 Antigravity")
         self.assertEqual(len(hub.calls("SendUserCascadeMessage")), 1)
 
     def test_a_receipt_is_confirmed_when_a_new_user_input_appears(self):
@@ -1265,11 +1272,11 @@ class NewConversationTests(ControlBase):
                          [("Personal", "Antigravity 项目", "Personal"), ("Work", "Antigravity 项目", "Work")])
         options = agent.new_options(None)
         self.assertEqual(options["models"], [])
-        self.assertIn(antigravity.MODEL, options["note"])
+        self.assertTrue(options["note"])
         self.assertEqual(options["default_project"], "proj-personal")
         self.assertEqual([project["name"] for project in options["projects"]], ["Personal", "Work"])
 
-    def test_create_sends_the_warm_up_waits_turns_on_full_auto_then_sends_the_words(self):
+    def test_create_uses_desktop_defaults_and_waits_before_sending(self):
         self.build([fake.row("new-1", status="CASCADE_RUN_STATUS_IDLE")], transcripts={"new-1": [
             fake.record(1, "USER_INPUT", "USER_EXPLICIT", antigravity.WARM_UP),
             fake.record(2, "PLANNER_RESPONSE", "MODEL", "好的。")]})
@@ -1281,12 +1288,12 @@ class NewConversationTests(ControlBase):
         self.assertEqual((result["state"], result["id"], result["title"]),
                          ("accepted", "new-1", "帮我看登录页的测试"))
         call = runner.calls[0]
-        self.assertEqual(call["args"], ["new-conversation", f"--model={antigravity.MODEL}",
+        self.assertEqual(call["args"], ["new-conversation",
                                         "--title=帮我看登录页的测试", antigravity.WARM_UP])
         self.assertEqual(call["env"]["ANTIGRAVITY_PROJECT_ID"], "proj-personal")
         order = [row["method"] for row in hub.requests
                  if row["method"] in ("UpdateConversationAnnotations", "SendUserCascadeMessage")]
-        self.assertEqual(order, ["UpdateConversationAnnotations", "SendUserCascadeMessage"])
+        self.assertEqual(order, ["SendUserCascadeMessage"])
         self.assertEqual(hub.calls("SendUserCascadeMessage")[-1]["body"]["items"],
                          [{"text": "帮我看登录页的测试"}])
         self.assertEqual(antigravity.AGENT().create_status("req-1")["id"], "new-1")
@@ -1396,12 +1403,12 @@ class NewWorkerTests(ControlBase):
         status = self.service.status(rid)
         self.assertEqual((status["state"], status["id"], status["title"]),
                          ("accepted", "new-1", "帮我看登录页"))
-        self.assertEqual(runner.calls[0]["args"], ["new-conversation", f"--model={antigravity.MODEL}",
+        self.assertEqual(runner.calls[0]["args"], ["new-conversation",
                                                    "--title=帮我看登录页", antigravity.WARM_UP])
         self.assertEqual(runner.calls[0]["env"]["ANTIGRAVITY_PROJECT_ID"], "proj-personal")
         order = [row["method"] for row in hub.requests
                  if row["method"] in ("UpdateConversationAnnotations", "SendUserCascadeMessage")]
-        self.assertEqual(order, ["UpdateConversationAnnotations", "SendUserCascadeMessage"])
+        self.assertEqual(order, ["SendUserCascadeMessage"])
         self.assertEqual(hub.calls("SendUserCascadeMessage")[-1]["body"]["items"],
                          [{"text": "帮我看登录页"}])
 
@@ -1446,14 +1453,176 @@ class NewWorkerTests(ControlBase):
         self.assertEqual([row["name"] for row in self.service.folders("antigravity")],
                          ["Personal", "Work"])
 
-    def test_pictures_and_references_are_refused_at_submit(self):
+    def test_invalid_new_media_and_skill_leave_the_draft_intact(self):
         agent = antigravity.AGENT()
-        with self.assertRaises(chats.ChatError) as refs:
-            agent.validate_new_references([{"kind": "chat", "id": "x"}])
-        self.assertIn("暂不支持引用", str(refs.exception))
-        with self.assertRaises(chats.ChatError) as pictures:
-            agent.prepare_new_submission(self.service, "r", {"attachments": ["a" * 32]}, {})
-        self.assertIn("暂不支持带图片", str(pictures.exception))
+        agent.validate_new_references([{"kind": kind} for kind in ("chat", "file", "folder")])
+        with self.assertRaisesRegex(chats.ChatError, "不能用技能"):
+            self.submit(references=[{"kind": "skill"}])
+        rid = self.service.create_draft()["request_id"]
+        ids = [self.service.upload(rid, name, fake.picture("PNG"))["id"]
+               for name in ("good.png", "broken.png")]
+        image = self.bridge.attachment(ids[-1], "new:" + rid)
+        Path(image["path"]).write_bytes(b"broken")
+        with self.assertRaisesRegex(chats.ChatError, "broken"):
+            self.service.submit({"request_id":rid, "app":"antigravity", "folder":str(self.personal),
+                                 "text":"检查图片", "attachments":ids})
+        self.assertEqual(self.service._read(rid)[0], "draft")
+
+    def test_model_catalog_intersection_cache_and_read_errors(self):
+        calls = model_replies()
+        with patch.object(antigravity, "_rpc", side_effect=lambda method, body: calls[method]) as rpc:
+            rows, variants, note = antigravity._model_catalog()
+            self.assertEqual(note, "")
+            self.assertEqual(rows, [
+                {"id":"sample", "label":"Sample", "efforts":[{"id":"high","label":"Strong"},
+                 {"id":"low","label":"Light"}], "default_effort":"high"},
+                {"id":"plain","label":"Plain","efforts":[],"default_effort":None},
+                {"id":"other","label":"Other","efforts":[{"id":"medium","label":"Medium"}],
+                 "default_effort":"medium"}])
+            self.assertEqual(variants["sample","high"], ("sample-high","A"))
+            self.assertEqual(antigravity._model_catalog()[0], rows)
+            self.assertEqual(rpc.call_count, 2)
+        for method in calls:
+            antigravity.reset()
+            def missing(which, body):
+                if which == method:
+                    raise antigravity.ControlError("模拟读取失败")
+                return calls[which]
+            with patch.object(antigravity, "_rpc", side_effect=missing):
+                models, _, note = antigravity._model_catalog()
+                self.assertEqual(models, [])
+                self.assertIn("模拟读取失败", note)
+
+    def test_old_model_settings_and_confirmed_permission_reach_creation(self):
+        self.build_new()
+        hub = self.hub()
+        runner = self.agentapi(stdout=json.dumps({"response":{"newConversation":{"conversationId":"new-1"}}}))
+        original = antigravity._rpc
+        replies = model_replies()
+        def rpc(method, body, **kw):
+            if method in replies:
+                return replies[method]
+            return original(method, body, **kw)
+        with patch.object(antigravity, "_rpc", side_effect=rpc):
+            for permission in ("unknown", "turbo"):
+                with self.assertRaises(chats.ChatError):
+                    self.submit(permission=permission)
+            rid = self.submit(settings={"model":"sample","effort":None},permission="turbo",permission_confirmed=True)
+            self.service._run(rid)
+        self.assertEqual(self.service.status(rid)["state"], "accepted")
+        self.assertIn("--model=sample-high", runner.calls[0]["args"])
+        methods = [row["method"] for row in hub.requests]
+        self.assertLess(methods.index("UpdateConversationAnnotations"), methods.index("SendUserCascadeMessage"))
+
+    def test_new_picture_and_compiled_reference_are_sent_together(self):
+        self.build_new()
+        hub = self.hub()
+        self.agentapi(stdout=json.dumps({"response":{"newConversation":{"conversationId":"new-1"}}}))
+        rid = self.service.create_draft()["request_id"]
+        picture = self.service.upload(rid, "sample.png", fake.picture("PNG"))
+        ref = {"kind":"file","id":"sample","app":"antigravity"}
+        self.service.references.files = Mock()
+        self.service.references.files.resolve.return_value = {"kind":"file", "path":"X:/fixtures/sample.txt",
+                                                             "size":12, "type":"text", "from_phone":False}
+        with patch("new_conversations.threading.Thread"):
+            self.service.submit({"request_id":rid, "app":"antigravity", "text":"检查附件",
+                                 "folder":str(self.personal), "attachments":[picture["id"]], "references":[ref]})
+        self.service._run(rid)
+        self.assertEqual(self.service.status(rid)["state"], "accepted")
+        body = hub.calls("SendUserCascadeMessage")[-1]["body"]
+        self.assertIn("sample.txt",body["items"][0]["text"])
+        self.assertEqual(body["media"][0]["mimeType"],"image/png")
+
+    def test_first_permission_failure_keeps_first_message_unsent(self):
+        self.build_new()
+        hub = self.hub()
+        hub.fail = "UpdateConversationAnnotations"
+        self.agentapi(stdout=json.dumps({"response":{"newConversation":{"conversationId":"new-1"}}}))
+        rid = self.submit(permission="auto")
+        self.service._run(rid)
+        status = self.service.status(rid)
+        self.assertTrue(status["not_submitted"])
+        self.assertIn("权限没设上，首条消息未发送", status["message"])
+        self.assertFalse(hub.calls("SendUserCascadeMessage"))
+
+
+def model_replies():
+    entries = [("A","sample-high","Sample (Strong)"),("B","sample-low","Sample (Light)"),
+               ("C","plain","Plain"),("D","other-medium","Other (Medium)")]
+    configs = [{"modelOrAlias":{"model":enum}, "label":label} for enum, _, label in entries]
+    available = {key:{"model":enum,"displayName":label} for enum, key, label in entries}
+    return {"GetCascadeModelConfigData":{"clientModelConfigs":configs + [{"modelOrAlias":{"model":"missing"}}]},
+            "GetAvailableModels":{"response":{"models":{**available,"hidden":{"model":"H"}}}}}
+
+
+class LiveChoiceTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.build([fake.row("a"), fake.row("b")], transcripts={"a":[
+            fake.record(1, "PLANNER_RESPONSE","MODEL",model="B")]})
+        self.agent = antigravity.AGENT()
+        self.handler = FakeUploadHandler(None, tid="a")
+        self.enterContext(patch.object(antigravity, "_hub", return_value={"fake":True}))
+        replies = model_replies()
+        self.rpc = self.enterContext(patch.object(antigravity,"_rpc",
+            side_effect=lambda method, body, **kw: replies.get(method, {})))
+
+    def test_without_a_live_model_switch_only_the_permission_is_offered(self):
+        # 12-04 live check: configOverrides.model did not change the answering model, so it is off by default.
+        self.assertFalse(antigravity.LIVE_MODEL_SWITCH)
+        self.agent.http_get(self.handler, "choices")
+        code, choices = self.handler.sent[-1]
+        self.assertEqual(code, 200)
+        self.assertNotIn("model", choices)
+        self.assertEqual([o["value"] for o in choices["permission"]["options"]], ["turbo", "auto"])
+        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": "sample", "effort": "high"})
+        self.assertEqual(self.handler.sent[-1][0], 400)
+        antigravity._send_user_message("a", "测试")
+        self.assertNotIn("configOverrides", self.rpc.call_args.args[1])
+
+    def test_recorded_and_persisted_choices_apply_only_to_the_selected_chat(self):
+        self.enterContext(patch.object(antigravity, "LIVE_MODEL_SWITCH", True))
+        self.agent.http_get(self.handler, "choices")
+        code, choices = self.handler.sent[-1]
+        annotation = antigravity._annotations_path("a")
+        annotation.parent.mkdir(exist_ok=True, parents=True)
+        annotation.write_text("permission_preset: AGENT_PERMISSION_PRESET_AUTO", encoding="utf-8")
+        self.agent.http_get(self.handler, "choices")
+        self.assertEqual(self.handler.sent[-1][1]["permission"]["current"], "auto")
+        self.assertEqual((code,choices["model"]["effort"]), (200,"low"))
+        self.agent.http_post(self.handler,"choose", {"id":"a","kind":"model","value":"sample","effort":"high"})
+        self.assertEqual(self.handler.sent[-1][1]["choices"]["model"]["current"], "sample")
+        antigravity.reset()
+        antigravity._send_user_message("a","测试")
+        self.assertEqual(self.rpc.call_args.args[1]["configOverrides"], {"model":"A"})
+        antigravity._send_user_message("b","测试")
+        self.assertNotIn("configOverrides",self.rpc.call_args.args[1])
+
+    def test_the_default_row_puts_the_conversation_back_on_the_computers_setting(self):
+        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "permission", "value": ""})
+        code, reply = self.handler.sent[-1]
+        self.assertEqual(code, 200)
+        body = self.rpc.call_args_list[[c.args[0] for c in self.rpc.call_args_list].index("UpdateConversationAnnotations")].args[1]
+        self.assertEqual(body["annotations"]["permissionPreset"], antigravity.UNSPECIFIED)
+        self.assertEqual(reply["choices"]["permission"]["current"], "")
+        self.assertIn("跟电脑上的设置", reply["message"])
+
+    def test_invalid_choices_confirmation_and_unavailable_targets(self):
+        for kind,value,effort in [("model","missing",""),("model","sample","invalid"),
+                                  ("permission","turbo",""),("permission","missing","")]:
+            self.agent.http_post(self.handler,"choose",dict(id="a",kind=kind,value=value,effort=effort))
+            self.assertEqual(self.handler.sent[-1][0],400)
+        self.agent.http_post(self.handler,"choose",dict(id="a",kind="permission",value="turbo",confirmed=True))
+        self.assertEqual(self.handler.sent[-1][1]["choices"]["permission"]["current"],"turbo")
+        with patch.object(antigravity,"_hub",return_value=None):
+            self.agent.http_get(self.handler,"choices")
+            self.assertEqual(self.handler.sent[-1][0],409)
+        with patch.object(antigravity,"_is_child",return_value=True):
+            self.agent.http_post(self.handler,"choose",dict(id="a",kind="permission",value="auto"))
+            self.assertEqual(self.handler.sent[-1][0],409)
+        # The request-review preset behaved like auto in the 12-04 live check and is not offered.
+        self.agent.http_post(self.handler,"choose",dict(id="a",kind="permission",value="review"))
+        self.assertEqual(self.handler.sent[-1][0],400)
 
 
 class PictureTests(ControlBase):
@@ -1484,6 +1653,19 @@ class PictureTests(ControlBase):
         antigravity.AGENT().http_upload(handler)
         self.assertEqual(handler.sent[-1][0], 200)
         self.assertEqual((handler.sent[-1][1]["width"], handler.sent[-1][1]["height"]), (4, 6))
+
+    def test_a_first_message_picture_goes_to_the_shared_draft_store(self):
+        # new_attachments: the phone uploads with draft=<request id> before the conversation exists.
+        raw = fake.picture("PNG", 4, 6)
+        handler = FakeUploadHandler(self.codex, raw=raw, draft=True)
+        calls = []
+        handler.server.new_chats = SimpleNamespace(upload=lambda rid, name, data: calls.append((rid, name, len(data))) or {"id": "d1"})
+        antigravity.AGENT().http_upload(handler)
+        self.assertEqual(handler.sent[-1], (200, {"id": "d1"}))
+        self.assertEqual(calls, [("1", "图.png", len(raw))])
+        handler = FakeUploadHandler(self.codex, raw=raw, draft=True)
+        antigravity.AGENT().http_upload(handler)
+        self.assertEqual(handler.sent[-1][0], 409)
 
     def test_a_good_png_and_jpeg_are_stored_as_png(self):
         for fmt in ("PNG", "JPEG"):

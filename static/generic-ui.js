@@ -216,10 +216,98 @@
     return wrap;
   }
 
+  let choiceKey = '', choiceBox = null, choiceGeneration = 0;
+  function clearChoices() {
+    choiceGeneration++;
+    choiceKey = '';
+    choiceBox?.remove();
+    choiceBox = null;
+  }
+
+  async function choiceRequest(path, body) {
+    const headers = {'X-Teleply-Protocol':'2'};
+    const options = {headers};
+    if (body) {
+      headers['Content-Type'] = 'application/json';
+      options.method = 'POST';
+      options.body = JSON.stringify(body);
+    }
+    const reply = await fetch(path, options);
+    if (reply.status === 404) return null;
+    if (reply.status === 401) showSessionExpired();
+    const result = await reply.json();
+    if (!reply.ok) throw new Error(result.error || '读取对话设置失败');
+    return result;
+  }
+
+  async function showChoices(me, control) {
+    const settings = control?.capabilities_now?.settings ?? Agents.settings(me.app);
+    const kinds = ['model', 'permission'].filter(kind => settings.includes(kind));
+    const key = chatKeyOf(me) + '|' + kinds.join(',');
+    if (choiceKey === key) return;
+    clearChoices();
+    choiceKey = key;
+    if (!kinds.length) return;
+    const generation = choiceGeneration;
+    const path = '/api/agents/' + encodeURIComponent(me.app);
+    function draw(choices) {
+      if (generation !== choiceGeneration) return;
+      choiceBox?.remove();
+      choiceBox = el('div', 'composer-tools');
+      for (const kind of kinds) {
+        const item = choices[kind];
+        if (!item) continue;
+        const select = el('select');
+        const title = kind === 'model' ? '模型' : '权限';
+        select.setAttribute('aria-label', title);
+        select.append(new Option(title + ' · ' + item.current_label, ''));
+        const rows = [];
+        // A conversation with its own model or permission can go back to the computer's setting (value '').
+        if (item.current) rows.push({name:'跟电脑设置',value:''});
+        for (const opt of item.options || []) {
+          if (kind === 'permission') rows.push(opt);
+          else if (opt.efforts?.length) {
+            for (const e of opt.efforts) rows.push({value:opt.id, effort:e.id, name:opt.label+' ('+e.label+')'});
+          } else rows.push({value:opt.id, name:opt.label});
+        }
+        for (const [i,row] of rows.entries()) select.append(new Option(row.name,String(i)));
+        select.onchange = async () => {
+          const row = rows[select.selectedIndex-1];
+          select.selectedIndex = 0;
+          if (!row) return;
+          if (row.confirm && !await askConfirm(row.name+'？'+(row.description||''))) return;
+          if (generation !== choiceGeneration) return;
+          choiceBox.querySelectorAll('select').forEach(node=>node.disabled=true);
+          try {
+            const result = await choiceRequest(path+'/choose',{id:me.id,kind,value:row.value,effort:row.effort,confirmed:row.confirm===true});
+            if (generation !== choiceGeneration) return;
+            if (!result) { choiceBox.remove(); return; }
+            draw(result.choices);
+            toast(result.message);
+          } catch (error) {
+            if (generation === choiceGeneration) {
+              toast(error.message,true);
+              choiceBox.querySelectorAll('select').forEach(node=>node.disabled=false);
+            }
+          }
+        };
+        choiceBox.append(select);
+      }
+      if (choiceBox.children.length) $('genericComposerTools')?.after(choiceBox);
+    }
+    try {
+      const result = await choiceRequest(path+'/choices?id='+encodeURIComponent(me.id));
+      if (result) draw(result);
+    } catch {
+      if (generation === choiceGeneration) choiceKey = '';
+    }
+  }
+
   function paint(me, control, force) {
     const box = $('cvOpts');
     if (!box || !me) return;
     if (!Agents.isGenericLayout(me.app)) { clear(); return; }
+    showChoices(me, control);
     const cards = (Array.isArray(control && control.questions) ? control.questions : [])
       .filter(c => c && c.status === 'pending' && Array.isArray(c.questions) && c.questions.length);
     if (!cards.length) { clear(); return; }
@@ -262,5 +350,5 @@
   ].join('');
   document.head.append(css);
 
-  window.genericCards = { paint, clear };
+  window.genericCards = { paint, clear() { clear(); clearChoices(); } };
 })();
