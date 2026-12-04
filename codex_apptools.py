@@ -12,6 +12,7 @@ UTF-8 JSON, max 8 MB). This module:
 """
 from __future__ import annotations
 
+import sys
 import hashlib
 import io
 import json
@@ -149,7 +150,21 @@ class AppToolsError(codex_control.ControlError):
         self.not_submitted = not_submitted
 
 
+def desktop_socket_path():
+    from app_paths import DATA
+    path = os.environ.get("AR_CODEX_DESKTOP_SOCKET")
+    if not path:
+        try:
+            cfg = json.loads((DATA / "remote_config.json").read_text(encoding="utf-8-sig"))
+            path = cfg.get("codex_desktop_socket")
+        except (OSError, ValueError):
+            return ""
+    return os.path.expanduser(path) if isinstance(path, str) else ""
+
+
 def _list_pipes() -> list[str]:
+    if sys.platform == "darwin":
+        return [LEGACY_PIPE] if desktop_socket_path() else []
     try:
         return os.listdir(PIPE_DIR)
     except OSError:

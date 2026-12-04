@@ -4,6 +4,7 @@ The installed nightly's private protocol is deliberately checked at each boundar
 Only reader-visible text, thinking and tool activity are projected; signatures and provider data stay local.
 """
 from __future__ import annotations
+import sys
 import base64, bisect, copy, hashlib, hmac, http.client, json, os, re, sqlite3, subprocess, threading, time, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,7 +15,21 @@ from deepseek_stream import public_messages,merge_row
 import composer_commands
 import pc_clock
 
-HOME = Path.home() / '.dsh'
+HARNESS_HOME = Path.home() / '.dsh'
+
+def desktop_profile():
+    import machines
+    return machines.APPDATA / '@deepseek-ai' / 'dsh-desktop'
+
+
+# Prefer the macOS app profile for workspace records. Some Harness installations
+# still keep their workspace alongside the CLI, independently of the desktop profile.
+HOME = HARNESS_HOME
+if sys.platform == 'darwin':
+    profile = desktop_profile()
+    if (profile / 'storages').is_dir() or not (HARNESS_HOME / 'storages').is_dir():
+        HOME = profile
+
 
 def workspace_meta():
     try:
@@ -99,7 +114,7 @@ def workspace_for(folder, identity=None):
 # session hangs under the conversation that started it when a script recorded that (ParentLinks); the rest is the
 # Ungrouped bucket, as on the desktop.
 
-LINKS=Path(os.environ.get('LOCALAPPDATA') or Path.home()/'AppData'/'Local')/'AgentRemote'/'deepseek-parents.jsonl'
+LINKS=DATA/'deepseek-parents.jsonl' if sys.platform == 'darwin' else Path(os.environ.get('LOCALAPPDATA') or Path.home()/'AppData'/'Local')/'AgentRemote'/'deepseek-parents.jsonl'
 SESSION_ID=re.compile(r'session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 
 
@@ -300,6 +315,20 @@ def credential_cookie(home, port):
     return 'dsh-auth-'+b64(hashlib.sha256(authority.encode()).digest())+'=v1.'+body+'.'+b64(hmac.new(secret,body.encode(),hashlib.sha256).digest())
 
 def discover():
+    if sys.platform != 'win32':
+        try:
+            pids = subprocess.check_output(['pgrep', '-u', str(os.getuid()), '-f', 'dsh-desktop-host'],
+                                           text=True, timeout=5).split()
+            if not pids or not all(pid.isdecimal() for pid in pids):
+                raise ValueError()
+            listeners = subprocess.check_output(['/usr/sbin/lsof', '-nP', '-a', '-p', ','.join(pids),
+                                                  '-iTCP', '-sTCP:LISTEN', '-Fn'], text=True, timeout=5)
+            ports = {int(port) for port in re.findall(r'^n127[.]0[.]0[.]1:(\d+)$', listeners, re.M)}
+            if len(ports) == 1:
+                return ports.pop()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        raise DeepSeekError('未找到唯一的 DeepSeek 本机服务', 503)
     # CIM avoids querying command lines of every unrelated process on this PC.
     flags=getattr(subprocess,'CREATE_NO_WINDOW',0)
     script="Get-CimInstance Win32_Process -Filter \"Name = 'DeepSeek Harness.exe'\" | Where-Object {$_.CommandLine -like '*dsh-desktop-host*'} | ForEach-Object {$_.ProcessId}"
@@ -312,7 +341,7 @@ def discover():
     return ports[0]
 
 class Client:
-    def __init__(self, home=HOME):
+    def __init__(self, home=HARNESS_HOME):
         self.home=Path(home);self.lock=threading.RLock();self.connection=None;self.checked=0
     def connection_info(self):
         # 11-16: finding the port starts PowerShell and netstat (~1.7 s). Do it when there is no connection, not

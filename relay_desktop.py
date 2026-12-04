@@ -19,7 +19,7 @@ import time
 from urllib.parse import urlsplit, quote
 from urllib.request import Request,build_opener,ProxyHandler,HTTPRedirectHandler
 from urllib.error import HTTPError
-if __name__=='__main__' and 'AR_DATA_DIR' not in os.environ:
+if __name__=='__main__' and sys.platform=='win32' and 'AR_DATA_DIR' not in os.environ:
     os.environ['AR_DATA_DIR']=str(Path(os.environ['LOCALAPPDATA'])/'AgentRemote'/'Data')
 from app_paths import ASSETS, DATA, command
 
@@ -76,10 +76,16 @@ SCRIPT_LINKS=('Teleply.lnk','Teleply Relay.lnk','Agent Remote.lnk','Agent Remote
 
 
 def startup_enabled(folder):
+    if sys.platform == 'darwin':
+        from autostart import launch_agent_enabled
+        return launch_agent_enabled()
     return any((folder/name).is_file() for name in (STARTUP_LINK,PREVIOUS_STARTUP_LINK))
 
 
 def startup(enabled, *, shell=None):
+    if sys.platform == 'darwin':
+        from autostart import set_launch_agent
+        return set_launch_agent(enabled)
     import win32com.client
     shell=shell or win32com.client.Dispatch('WScript.Shell')
     folder=Path(shell.SpecialFolders('Startup'))
@@ -144,6 +150,8 @@ def select_legacy(path):
 
 
 def detect_legacy():
+    if sys.platform == 'darwin':
+        return None
     import win32com.client
     shell=win32com.client.Dispatch('WScript.Shell')
     folder=Path(shell.SpecialFolders('Startup'))
@@ -157,12 +165,12 @@ def detect_legacy():
     return None
 
 
-def initialize():
+def initialize(*, migrate=True):
     from relay_device import private_directory
     private_directory(DATA)
     config=DATA/'remote_config.json'
     if not config.exists():
-        legacy=detect_legacy()
+        legacy=detect_legacy() if migrate else None
         if legacy and legacy.resolve()!=DATA.resolve():
             staged_config=DATA/'remote_config.migrating'
             shutil.copy2(legacy/'remote_config.json',staged_config)
@@ -202,7 +210,7 @@ def stop_legacy_backend(legacy,cfg):
     if not records or expected not in str(records[0].CommandLine).replace('/','\\').lower():
         raise ValueError('监听进程不属于选定的旧安装，未停止')
     subprocess.run(['taskkill','/F','/PID',str(pid)],check=True,stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+                   stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     for _ in range(25):
         if not autostart.occupied(port):return True
         time.sleep(.2)
@@ -258,7 +266,7 @@ def complete_migration(cfg):
             else:dest.unlink(missing_ok=True)
         if stopped:
             subprocess.Popen([str(legacy/'.venv/Scripts/pythonw.exe'),str(legacy/'autostart.py')],cwd=legacy,
-                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         raise
 
 
@@ -287,7 +295,7 @@ def backend(cfg,cancel=None):
             raise ValueError('端口已被其他程序占用，未启动重复服务')
     env=os.environ.copy();env['AR_DATA_DIR']=str(DATA)
     process=subprocess.Popen(command('--serve'),cwd=DATA,env=env,stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     for _ in range(50):
         if cancel is not None and cancel.is_set():break
         if healthy(cfg):return process
@@ -317,6 +325,79 @@ def harden_window(window,origin,local_uri=None):
     native.NavigationStarting+=navigating
 
 
+async def headless_service(instance=None):
+    from relay_agent import Agent, LinkLog
+    from relay_vault import load
+    import signal
+    cfg = initialize(migrate=False)
+    stopped = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    if sys.platform == 'darwin':
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, stopped.set)
+    child = backend(cfg)
+    agent_task = None
+    binding = None
+    last_state = 'local'
+    show_requested_at = None
+    def status(state):
+        nonlocal last_state
+        last_state = state
+        path = DATA/'backend-status.json'
+        temp = path.with_suffix('.tmp')
+        snapshot = dict(state=state, port=cfg['port'], pid=os.getpid())
+        if show_requested_at is not None:
+            snapshot['show_requested_at'] = show_requested_at
+        temp.write_text(json.dumps(snapshot), encoding='utf-8')
+        temp.replace(path)
+    def wake():
+        nonlocal show_requested_at
+        show_requested_at = time.time()
+        status(last_state)
+    listener_stop = threading.Event()
+    listener = None
+    if instance:
+        listener = threading.Thread(target=instance.listen, args=(listener_stop, lambda: loop.call_soon_threadsafe(wake)),
+                                    name='teleply-instance', daemon=True)
+        listener.start()
+    try:
+        status('local')
+        while not stopped.is_set():
+            if child and child.poll() is not None:
+                raise RuntimeError('本机服务已退出')
+            current = current_binding(load())
+            if current != binding:
+                if agent_task:
+                    agent_task.cancel()
+                    await asyncio.gather(agent_task, return_exceptions=True)
+                binding = current
+                if binding and binding.get('device'):
+                    agent = Agent(binding['origin'], binding['key'], cfg['port'], cfg['token'],
+                                  state=status, link=LinkLog(day_log))
+                    agent_task = asyncio.create_task(agent.run())
+                else:
+                    status('local')
+            try:
+                await asyncio.wait_for(stopped.wait(), 2)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        listener_stop.set()
+        if listener:
+            listener.join(1)
+        if agent_task:
+            agent_task.cancel()
+            await asyncio.gather(agent_task, return_exceptions=True)
+        if child and child.poll() is None:
+            child.terminate()
+            try: child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        status('stopped')
+    return 0
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--serve',action='store_true');parser.add_argument('--tray',action='store_true')
@@ -327,7 +408,15 @@ def main():
     parser.add_argument('--remove-agent-hooks',action='store_true')  # the uninstaller: every assistant's own cleanup (agents/*.py)
     parser.add_argument('--remove-claude-hook',action='store_true')  # old installers' uninstall step: same cleanup, per assistant
     parser.add_argument('--remove-codex-hook',action='store_true')   # old installers' uninstall step: same cleanup, per assistant
+    parser.add_argument('--backend-only',action='store_true')
     args=parser.parse_args()
+    if args.backend_only:
+        from relay_instance import Instance
+        instance = Instance()
+        try:
+            return asyncio.run(headless_service(instance)) if instance.primary else 0
+        finally:
+            instance.close()
     if args.remove_agent_hooks or args.remove_claude_hook or args.remove_codex_hook:
         from agents import registry
         ok=True

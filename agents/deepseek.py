@@ -177,9 +177,8 @@ class DeepSeekAgent(Agent):
         return True
 
     def detect(self) -> bool:
-        import machines
-
-        return (machines.APPDATA / "@deepseek-ai" / "dsh-desktop").is_dir()
+        from deepseek_control import desktop_profile
+        return desktop_profile().is_dir()
 
     # -- commands, archives
 

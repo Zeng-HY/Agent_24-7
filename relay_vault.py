@@ -1,4 +1,5 @@
 """DPAPI-bound device secret, never a user's password. Atomic private files."""
+import sys
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,11 @@ from relay_device import private_directory
 
 
 def load(path=None):
+    if sys.platform == 'darwin':
+        from keyring.backends.macOS import Keyring
+        account = str(Path(path or DATA/'device-v2.bin').resolve())
+        raw = Keyring().get_password('com.pocketagentdesk.teleply', account)
+        return json.loads(raw) if raw else None
     import win32crypt
     path=Path(path or DATA/'device-v2.bin')
     if not path.exists(): return None
@@ -16,6 +22,11 @@ def load(path=None):
 
 
 def save(value,path=None):
+    if sys.platform == 'darwin':
+        from keyring.backends.macOS import Keyring
+        account = str(Path(path or DATA/'device-v2.bin').resolve())
+        Keyring().set_password('com.pocketagentdesk.teleply', account, json.dumps(value))
+        return
     import win32crypt
     path=Path(path or DATA/'device-v2.bin')
     private_directory(path.parent)

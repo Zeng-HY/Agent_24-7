@@ -21,6 +21,7 @@ UserMessage item, Claude an enqueue record.
 
 from __future__ import annotations
 
+import sys
 import json
 import hashlib
 import os
@@ -35,21 +36,25 @@ from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
 from urllib.parse import quote, urlsplit
-from _ctypes import COMError  # what UI Automation raises through comtypes
+if sys.platform == "win32":
+    from _ctypes import COMError  # what UI Automation raises through comtypes
 
-import win32api
-import win32con
-import win32gui
-import win32process
+    import win32api
+    import win32con
+    import win32gui
+    import win32process
 
-import winctl
+    import winctl
+else:
+    class COMError(Exception):
+        pass
 import pc_clock
 
 HOME = Path.home()
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
 CLAUDE_PROJECTS = HOME / ".claude" / "projects"
-LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData" / "Local")
-APPDATA = Path(os.environ.get("APPDATA") or HOME / "AppData" / "Roaming")
+LOCALAPPDATA = HOME / "Library/Application Support" if sys.platform == "darwin" else Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData" / "Local")
+APPDATA = HOME / "Library/Application Support" if sys.platform == "darwin" else Path(os.environ.get("APPDATA") or HOME / "AppData" / "Roaming")
 
 CODEX_PROCESS = "chatgpt.exe"  # the Codex desktop app runs as ChatGPT.exe
 CLAUDE_PROCESS = "claude.exe"
@@ -277,6 +282,8 @@ class DesktopDraft(InputNotSubmitted):
 
 
 def require_send_desktop():
+    if sys.platform == 'darwin':
+        raise SendNotSubmitted('macOS 尚未支持 Claude 桌面操作')
     if not winctl.input_desktop_ready():
         raise SendNotSubmitted('电脑已锁屏或交互桌面不可用，尚未发送；解锁后可恢复草稿再发送')
 
@@ -1912,6 +1919,8 @@ def _process_of(hwnd: int) -> str:
 
 
 def app_window(process: str) -> int:
+    if sys.platform == 'darwin':
+        raise ChatError('macOS 尚未支持桌面窗口操作')
     wins = [w for w in winctl.list_windows() if w["process"].lower() == process]
     wins.sort(key=lambda w: -(w["width"] * w["height"]))
     return wins[0]["hwnd"] if wins else 0
@@ -2015,6 +2024,9 @@ class Desktop:
         self.pool.submit(lambda: None)  # start the thread now, so a missing package shows up in the status
 
     def _init(self) -> None:
+        if sys.platform == "darwin":
+            self.auto_error = "macOS 尚未支持桌面窗口操作"
+            return
         try:
             import uiautomation as auto
             from uiautomation import uiautomation as core
@@ -2026,6 +2038,8 @@ class Desktop:
             self.auto_error = str(exc).splitlines()[0][:200]
 
     def run(self, fn, *args, timeout: float = 60):
+        if sys.platform == "darwin":
+            raise ChatError("macOS 尚未支持桌面窗口操作")
         return self.pool.submit(fn, *args).result(timeout)
 
     # -- small pieces

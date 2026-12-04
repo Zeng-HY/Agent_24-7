@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from datetime import datetime
 import difflib
@@ -822,6 +823,9 @@ class CodexAgent(Agent):
             packages = machines.LOCALAPPDATA / "Packages"
             return packages.is_dir() and any(packages.glob(prefix + "_*"))
 
+        if sys.platform == "darwin":
+            from new_conversations import codex_cli
+            return bool(codex_cli() or Path("/Applications/Codex.app").is_dir())
         return package("OpenAI.Codex") or (machines.LOCALAPPDATA / "OpenAI" / "Codex").is_dir()
 
     # -- commands, references, usage, archives

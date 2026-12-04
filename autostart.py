@@ -1,11 +1,40 @@
 """Current-user login launcher. Reuse an existing service; never kill or duplicate it."""
 from __future__ import annotations
+import sys
 import ctypes,hashlib,json,os,socket,subprocess,time
 from datetime import datetime
 from pathlib import Path
 from urllib.request import Request,build_opener,ProxyHandler
 
 HERE=Path(__file__).resolve().parent
+def launch_agent_path():
+    return Path.home() / 'Library/LaunchAgents/com.pocketagentdesk.teleply.plist'
+
+
+def launch_agent_enabled():
+    return launch_agent_path().is_file()
+
+
+def set_launch_agent(enabled):
+    import plistlib
+    from tempfile import NamedTemporaryFile
+    from app_paths import command, DATA
+    path = launch_agent_path()
+    if not enabled:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    spec = dict(Label=path.stem, ProgramArguments=command('--backend-only'), RunAtLoad=True,
+                EnvironmentVariables={'AR_DATA_DIR': str(DATA)})
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+    try:
+        temp.write_bytes(plistlib.dumps(spec))
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def log(message):
     folder=HERE/'logs';folder.mkdir(exist_ok=True)
     path=folder/'startup.log'
@@ -45,6 +74,9 @@ def launch():
     log('Readiness not confirmed; no second process started. See startup-errors.log.');return 4
 
 def main():
+    if sys.platform == 'darwin':
+        from app_paths import command
+        return subprocess.call(command('--backend-only'))
     kernel=ctypes.WinDLL('kernel32',use_last_error=True)
     kernel.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_bool,ctypes.c_wchar_p];kernel.CreateMutexW.restype=ctypes.c_void_p
     kernel.CloseHandle.argtypes=[ctypes.c_void_p];kernel.ReleaseMutex.argtypes=[ctypes.c_void_p]

@@ -12,6 +12,7 @@ Hidden and system files and names starting with a dot are not listed.
 """
 from __future__ import annotations
 
+import sys
 import base64
 import mimetypes
 import ctypes
@@ -131,7 +132,7 @@ _known_lock = threading.Lock()
 
 
 def known_folder(guid: str) -> Path | None:
-    if os.name != "nt":
+    if sys.platform == "darwin" or os.name != "nt":
         return None
     try:
         from ctypes import wintypes
@@ -163,7 +164,7 @@ def known_place(guid: str, fallback: str) -> Path:
 
 def local_drives() -> list[str]:
     """C:\\, D:\\, …: fixed, removable and RAM disks that are there; network drives are left out."""
-    if os.name != "nt":
+    if sys.platform == "darwin" or os.name != "nt":
         return ["/"]
     k32 = ctypes.windll.kernel32
     mask, out = k32.GetLogicalDrives(), []

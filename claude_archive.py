@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import sys
 import json
 import re
 import time
 from pathlib import Path
 
 import chats
-import winctl
+if sys.platform == "win32":
+    import winctl
 
 
 SESSION_ID = re.compile(r"local_[0-9a-fA-F-]{36}\Z")

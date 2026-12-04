@@ -4,6 +4,7 @@ Both sources carry the same windows-update.json and windows-update.json.sig. dep
 manifest with a key that stays on the publisher's computer; the app checks that signature before it reads anything,
 then the installer's size and SHA-256. So neither source, nor whoever breaks into one, can swap the installer.
 """
+import sys
 import base64
 import hashlib
 from http.client import HTTPException
@@ -15,12 +16,13 @@ import struct
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
+PRODUCT='macos' if sys.platform == 'darwin' else 'windows'
 REPO='https://github.com/Zeng-HY/Agent_24-7/releases/download/'
 API='https://api.github.com/repos/Zeng-HY/Agent_24-7/releases?per_page=30'
 # Alibaba Cloud OSS, bucket teleply-updates in cn-guangzhou: <channel>/windows-update.json (.sig) and the installers.
-ALIYUN='https://teleply-updates.oss-cn-guangzhou.aliyuncs.com/windows/'
+ALIYUN='https://teleply-updates.oss-cn-guangzhou.aliyuncs.com/'+PRODUCT+'/'
 # The same bucket under the ICP-filed domain, once it is bound; a signed manifest may name it.
-MIRROR='https://dl.pocketagentdesk.com/windows/'
+MIRROR='https://dl.pocketagentdesk.com/'+PRODUCT+'/'
 # Public half of the manifest signing key: ECDSA P-256, X.509 SubjectPublicKeyInfo. The Android app carries the same.
 KEY='MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGQXbCb+PFAo2XvdaqpJZASVfo+YutyAFJ5yylPh6DCGGFrNx9AQPslqykjzXrGO/y4K79GsQhV/FfqPYiwEPKA=='
 # DER prefix of a P-256 SubjectPublicKeyInfo, up to the uncompressed point's 0x04.
@@ -36,7 +38,7 @@ def release_notes(data,release):
     summary=data.get('summary')
     if not summary:
         from app_paths import ASSETS
-        path=ASSETS/'windows-release-notes.json'
+        path=ASSETS/f'{PRODUCT}-release-notes.json'
         try:summary=json.loads(path.read_text(encoding='utf-8')).get(data['version'],{}).get('summary')
         except (OSError,ValueError,KeyError):summary=None
     if not isinstance(summary,list) or not 1<=len(summary)<=3 or any(not isinstance(line,str) or not line.strip() or len(line)>160 for line in summary):
@@ -48,8 +50,8 @@ def release_notes(data,release):
 
 def metadata():
     from app_paths import ASSETS
-    path=ASSETS/'windows-build.json'
-    if not path.exists():path=ASSETS/'windows-version.json'
+    path=ASSETS/f'{PRODUCT}-build.json'
+    if not path.exists():path=ASSETS/f'{PRODUCT}-version.json'
     return json.loads(path.read_text(encoding='utf-8'))
 
 
@@ -126,7 +128,15 @@ def verify_signature(data,signature,key=KEY):
     """The .sig is base64 of an ECDSA P-256 / SHA-256 signature (DER) over the manifest's exact bytes."""
     try:
         spki=base64.b64decode(key,validate=True);der=base64.b64decode(signature.strip(),validate=True)
-        ok=len(spki)==91 and spki[:27]==P256 and windows_verify(spki[27:],hashlib.sha256(data).digest(),raw_signature(der))
+        if len(spki)!=91 or spki[:27]!=P256:raise ValueError('更新公钥不正确')
+        if sys.platform!='win32':
+            from cryptography.exceptions import InvalidSignature
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.hazmat.primitives.asymmetric import ec
+            try:serialization.load_der_public_key(spki).verify(der,data,ec.ECDSA(hashes.SHA256()))
+            except InvalidSignature:raise ValueError('更新签名不正确') from None
+            return
+        ok=windows_verify(spki[27:],hashlib.sha256(data).digest(),raw_signature(der))
     except (ValueError,OSError):ok=False
     if not ok:raise ValueError('更新签名不正确')
 
@@ -139,14 +149,14 @@ def signed_manifest(raw,signature):
 def validate_manifest(data,release,current):
     """A signed manifest from Alibaba Cloud (release None) or from this GitHub release; None when it is not newer."""
     if not isinstance(data,dict) or data.get('schema')!=1:raise ValueError('更新清单格式不正确')
-    if data.get('product')!='windows':raise ValueError('更新清单不是电脑端的')
+    if data.get('product')!=PRODUCT:raise ValueError('更新清单不是电脑端的')
     version=data.get('version','');build=data.get('build')
     if not isinstance(version,str) or not re.fullmatch(r'\d+\.\d+\.\d+(?:-dev\.\d+)?',version):raise ValueError('更新版本不正确')
     if data.get('channel')!=channel({'version':version}):raise ValueError('更新清单格式不正确')
     if data['channel']=='dev' and channel(current)=='stable':return None
     if type(build) is not int or build<=current['build']:return None
     if not re.fullmatch('[0-9a-f]{40}',data.get('commit','')):raise ValueError('更新提交不正确')
-    name='AgentRemote-'+version+'-Setup.exe'
+    name=f'Teleply-{version}.dmg' if PRODUCT=='macos' else 'AgentRemote-'+version+'-Setup.exe'
     if data.get('name')!=name or not re.fullmatch('[0-9a-f]{64}',data.get('sha256','')):raise ValueError('更新文件信息不正确')
     if type(data.get('size')) is not int or not 0<data['size']<=MAX_SIZE:raise ValueError('更新文件大小不正确')
     listed=data.get('urls') if isinstance(data.get('urls'),list) else []
@@ -165,7 +175,7 @@ def validate_manifest(data,release,current):
 
 
 def check_aliyun(current):
-    url=ALIYUN+channel(current)+'/windows-update.json'
+    url=ALIYUN+channel(current)+f'/{PRODUCT}-update.json'
     return validate_manifest(signed_manifest(read_bytes(url,16384),read_bytes(url+'.sig',1024)),None,current)
 
 
@@ -174,7 +184,7 @@ def check_github(current):
     for release in read_json(API,4*1024*1024):
         if release.get('draft') or (release.get('prerelease') and channel(current)=='stable'):continue
         urls={a.get('browser_download_url') for a in release.get('assets',[])}
-        url=REPO+release['tag_name']+'/windows-update.json'
+        url=REPO+release['tag_name']+f'/{PRODUCT}-update.json'
         # Releases before dev.25 carry no signature; this build is newer than all of them anyway.
         if url not in urls or url+'.sig' not in urls:continue
         raw,signature=read_bytes(url,16384),read_bytes(url+'.sig',1024)

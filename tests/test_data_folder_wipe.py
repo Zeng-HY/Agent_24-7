@@ -179,7 +179,9 @@ class LiveStreamErrorLog(TemporaryData):
     def stream_once(self,logged):
         history=SimpleNamespace(transcript=lambda *a:({},SimpleNamespace()),conversation=lambda *a,**k:{'id':'thread','messages':[]})
         bridge=SimpleNamespace(watch=lambda *a:None,status=Mock(side_effect=RuntimeError('no such table: desktop_dismiss')))
-        with patch('live_events.select.select',return_value=([],[],[])):
+        # This test injects a legacy bridge whose status() raises; the installed desktop
+        # protocol must not switch the stream to a different bridge.
+        with patch('codex_apptools.current_route',return_value='legacy'), patch('live_events.select.select',return_value=([],[],[])):
             live_events.stream(self.handler(logged),history,bridge,None,'codex','thread')
 
     def test_a_stream_that_fails_is_written_down_once_a_minute(self):

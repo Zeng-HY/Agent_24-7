@@ -1,5 +1,7 @@
 """Durable, one-shot new chat submissions. A timeout never creates a second chat."""
 from __future__ import annotations
+import shutil
+import sys
 import hashlib,json,os,queue,re,sqlite3,subprocess,threading,time,uuid
 from pathlib import Path
 from app_paths import DATA
@@ -43,6 +45,10 @@ def codex_cli():
     An older npm runtime can replace the shared models_cache.json with a different catalog.
     Use npm only on machines without a bundled runtime.
     """
+    if sys.platform == "darwin":
+        bundled = Path("/Applications/Codex.app/Contents/Resources/codex")
+        found = str(bundled) if bundled.is_file() else shutil.which(bundled.name)
+        return Path(found) if found else None
     local=Path(os.environ.get('LOCALAPPDATA') or Path.home()/'AppData/Local')
     bundled=sorted(local.glob('OpenAI/Codex/bin/*/codex.exe'),key=lambda p:p.stat().st_mtime,reverse=True)
     if bundled:return bundled[0]
@@ -510,7 +516,7 @@ class NewConversations:
         trace=self.traces[rid];trace.phase('cli_spawn','启动创建进程')
         cli=codex_cli()
         if not cli:raise chats.InputNotSubmitted('未找到本机 Codex（命令行版或桌面版），尚未创建新对话')
-        p=subprocess.Popen([str(cli),'app-server'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,encoding='utf-8',creationflags=subprocess.CREATE_NO_WINDOW)
+        p=subprocess.Popen([str(cli),'app-server'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,encoding='utf-8',creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         messages=queue.Queue()
         def reader():
             for line in p.stdout:

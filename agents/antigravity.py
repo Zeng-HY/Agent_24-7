@@ -12,6 +12,7 @@ changed time or one bad row is read as an empty value instead of an error: the l
 
 from __future__ import annotations
 
+import sys
 import base64
 from contextlib import closing
 import ctypes
@@ -901,14 +902,15 @@ def _alive(pid: int) -> bool:
     """Whether that process is running (ag.py's rule: OpenProcess + GetExitCodeProcess == 259)."""
     if pid <= 0:
         return False
-    try:
-        kernel32 = ctypes.windll.kernel32
-    except AttributeError:  # not Windows (the service itself only runs on Windows)
+    if sys.platform != "win32":
         try:
             os.kill(pid, 0)
+        except PermissionError:
+            return True
         except OSError:
             return False
         return True
+    kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
         return False
@@ -1045,6 +1047,8 @@ def _quota_reason(exc: ControlError) -> str:
 def _language_server() -> Path:
     """Where the app puts the program that has the agentapi command."""
     import machines
+    if sys.platform == "darwin":
+        return Path("/Applications/Antigravity.app/Contents/Resources/bin/language_server")
     return (Path(machines.LOCALAPPDATA) / "Programs" / "Antigravity"
             / "resources" / "bin" / "language_server.exe")
 
@@ -1586,6 +1590,10 @@ class AntigravityAgent(Agent):
 
     def detect(self) -> bool:
         """Only its summaries database; no process, no window, no port is looked at."""
+        if sys.platform == 'darwin':
+            import machines
+            if (machines.APPDATA / 'Antigravity').is_dir() or _language_server().is_file():
+                return True
         return _db_path().is_file()
 
     # -- list

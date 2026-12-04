@@ -5,19 +5,21 @@
 #   python -m venv .venv
 #   .venv\Scripts\python.exe -m pip install -r requirements.txt
 # The microphone (voice_local.py) also needs requirements-voice.txt, the page checks in tests/ requirements-dev.txt.
-comtypes==1.4.17
+comtypes==1.4.17; sys_platform == "win32"
 pillow==12.3.0
 pillow_heif==1.8.0
-pywin32==312
+pywin32==312; sys_platform == "win32"
 segno==1.6.6
-uiautomation==2.0.29
+uiautomation==2.0.29; sys_platform == "win32"
 PyYAML==6.0.3
 websocket-client==1.9.2
 aiohttp==3.14.5
-pywebview==6.2.1
-pystray==0.19.5
+pywebview==6.2.1; sys_platform == "win32"
+pystray==0.19.5; sys_platform == "win32"
 
 markdown-it-py==4.0.0
 mdurl==0.1.2
 resvg_py==0.5.0
+cryptography==50.0.2; sys_platform != "win32"
+keyring; sys_platform == "darwin"
 pypinyin==0.55.0

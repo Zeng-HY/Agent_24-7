@@ -1,5 +1,6 @@
 """Controls on the existing Claude desktop session, with exact URL and fresh-option guards."""
 from __future__ import annotations
+import sys
 import hashlib,json,re,secrets,threading,time
 from datetime import datetime,timezone
 from pathlib import Path
@@ -7,7 +8,10 @@ from app_paths import DATA
 from urllib.parse import urlsplit
 import chats
 import pc_clock
-import winctl
+DESKTOP_ERRORS = (chats.ChatError,)
+if sys.platform == "win32":
+    import winctl
+    DESKTOP_ERRORS += (winctl.WinError,)
 try:
     from _ctypes import COMError  # what UI Automation raises through comtypes
 except ImportError:  # pragma: no cover - not Windows
@@ -1056,7 +1060,7 @@ class Controller:
                 self._dismiss_popup(item,self._new_page(hwnd));self.menu_context=None
         except COMError as exc:
             raise chats.InputNotSubmitted('Claude 新建页正好在重画，模型或推理强度没设上，首条消息未发送') from exc
-        except (chats.ChatError,winctl.WinError) as exc:
+        except DESKTOP_ERRORS as exc:
             if isinstance(exc,chats.InputNotSubmitted):raise
             raise chats.InputNotSubmitted(str(exc)+'；首条消息尚未发送') from exc
         finally:
@@ -1199,7 +1203,7 @@ class Controller:
                     raise chats.ChatError('该轮已经结束或进入下一轮，未执行停止')
                 stop_info=self.hooks.request_stop(tid)
                 clicked_window=False
-                if winctl.input_desktop_ready():
+                if sys.platform == "win32" and winctl.input_desktop_ready():
                     def try_window_stop():
                         try:
                             _,_,doc=self._document(item,False)

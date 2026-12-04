@@ -13,6 +13,7 @@ The same account is what the service lets in without the token (remote.py, 10-20
 
 from __future__ import annotations
 
+import sys
 import json
 import os
 import shutil
@@ -32,11 +33,14 @@ OWNER_SECONDS = 300         # how long the account read from Tailscale is kept
 OWNER_RETRY_SECONDS = 15    # how soon it is read again while not known (Tailscale still starting)
 
 HOME = Path.home()
-LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData" / "Local")
-APPDATA = Path(os.environ.get("APPDATA") or HOME / "AppData" / "Roaming")
+LOCALAPPDATA = HOME / "Library/Application Support" if sys.platform == "darwin" else Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData" / "Local")
+APPDATA = HOME / "Library/Application Support" if sys.platform == "darwin" else Path(os.environ.get("APPDATA") or HOME / "AppData" / "Roaming")
 
 
 def tailscale_exe() -> str:
+    if sys.platform == "darwin":
+        bundled = Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+        return shutil.which("tailscale") or (str(bundled) if bundled.is_file() else "")
     installed = Path(os.environ.get("ProgramFiles") or r"C:\Program Files") / "Tailscale" / "tailscale.exe"
     return str(installed) if installed.is_file() else (shutil.which("tailscale") or "")
 

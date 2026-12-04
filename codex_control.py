@@ -9,6 +9,9 @@ narrow methods below are exposed to the phone.
 """
 from __future__ import annotations
 
+import subprocess
+import socket
+import sys
 import copy
 import ctypes
 import ctypes.wintypes as wt
@@ -31,11 +34,12 @@ from contextlib import contextmanager
 
 import pc_clock
 
-import pywintypes
-import win32con
-import win32event
-import win32file
-import win32pipe
+if sys.platform == "win32":
+    import pywintypes
+    import win32con
+    import win32event
+    import win32file
+    import win32pipe
 
 import chats
 import codex_question_dismiss
@@ -157,14 +161,17 @@ class DesktopPipe:
         self.write_lock = threading.Lock()
         self.condition = threading.Condition()
         self.closed = False
-        self.handle = win32file.CreateFile(r"\\.\pipe\codex-ipc", win32con.GENERIC_READ | win32con.GENERIC_WRITE,
-                                          0, None, win32con.OPEN_EXISTING, win32con.FILE_FLAG_OVERLAPPED, None)
+        self.handle = self._open()
         threading.Thread(target=self._read, name="codex-follower-read", daemon=True).start()
         try:
             self.client = self.call("initialize", {"clientType": "agent-remote"})["result"]["clientId"]
         except Exception:
             self.close()
             raise
+
+    def _open(self):
+        return win32file.CreateFile(r"\\.\pipe\codex-ipc", win32con.GENERIC_READ | win32con.GENERIC_WRITE,
+                                          0, None, win32con.OPEN_EXISTING, win32con.FILE_FLAG_OVERLAPPED, None)
 
     def _send(self, value):
         raw = json.dumps(value, ensure_ascii=False).encode("utf-8")
@@ -173,31 +180,38 @@ class DesktopPipe:
         with self.write_lock:
             if self.closed:
                 raise ControlError("Codex 控制连接已断开")
-            ov = pywintypes.OVERLAPPED()
-            ov.hEvent = win32event.CreateEvent(None, True, False, None)
-            try:
-                win32file.WriteFile(self.handle, struct.pack("<I", len(raw)) + raw, ov)
-                if win32event.WaitForSingleObject(ov.hEvent, 10000) == win32event.WAIT_TIMEOUT:
-                    self.close()
-                    raise ControlError("Codex 请求传输超时，结果未确认")
-                win32file.GetOverlappedResult(self.handle, ov, True)
-            finally:
-                ov.hEvent.Close()
+            self._write_frame(struct.pack("<I", len(raw)) + raw)
+
+    def _write_frame(self, frame):
+        ov = pywintypes.OVERLAPPED()
+        ov.hEvent = win32event.CreateEvent(None, True, False, None)
+        try:
+            win32file.WriteFile(self.handle, frame, ov)
+            if win32event.WaitForSingleObject(ov.hEvent, 10000) == win32event.WAIT_TIMEOUT:
+                self.close()
+                raise ControlError("Codex 请求传输超时，结果未确认")
+            win32file.GetOverlappedResult(self.handle, ov, True)
+        finally:
+            ov.hEvent.Close()
+
+    def _recv(self):
+        ov = pywintypes.OVERLAPPED()
+        ov.hEvent = win32event.CreateEvent(None, True, False, None)
+        try:
+            _, chunk = win32file.ReadFile(self.handle, 65536, ov)
+            size = win32file.GetOverlappedResult(self.handle, ov, True)
+            return bytes(chunk[:size])
+        finally:
+            ov.hEvent.Close()
 
     def _read(self):
         buf = b""
         try:
             while not self.closed:
-                ov = pywintypes.OVERLAPPED()
-                ov.hEvent = win32event.CreateEvent(None, True, False, None)
-                try:
-                    _, chunk = win32file.ReadFile(self.handle, 65536, ov)
-                    size = win32file.GetOverlappedResult(self.handle, ov, True)
-                    if not size:
-                        break
-                    buf += bytes(chunk[:size])
-                finally:
-                    ov.hEvent.Close()
+                chunk = self._recv()
+                if not chunk:
+                    break
+                buf += chunk
                 while len(buf) >= 4:
                     size = struct.unpack("<I", buf[:4])[0]
                     if not 0 < size <= 268435456:
@@ -352,6 +366,35 @@ class DesktopPipe:
             pass
 
 
+class DesktopSocket(DesktopPipe):
+    def _open(self):
+        from codex_apptools import desktop_socket_path
+        path = desktop_socket_path()
+        if not path:
+            raise ControlError("请配置 Codex 桌面 Unix 套接字路径")
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.connect(path)
+        except BaseException:
+            client.close()
+            raise
+        return client
+
+    def _write_frame(self, frame):
+        self.handle.sendall(frame)
+
+    def _recv(self):
+        return self.handle.recv(65536)
+
+    def close(self):
+        self.closed = True
+        try:
+            self.handle.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.handle.close()
+
+
 def ordered_turns(state):
     history = (state.get("turnHistory") or {}).get("history") or {}
     values = list((history.get("entitiesByKey") or {}).values()) or state.get("turns", [])
@@ -454,6 +497,14 @@ def _codex_version_in_path(path: str) -> str:
 
 def _image_path(pid: int) -> str:
     """The whole path of a process (winctl._process_name keeps only its name)."""
+    if sys.platform == 'darwin':
+        if pid <= 0:
+            return ''
+        try:
+            return subprocess.check_output(['/bin/ps', '-ww', '-p', str(pid), '-o', 'comm='],
+                                           text=True, timeout=2).strip()
+        except (OSError, subprocess.SubprocessError):
+            return ''
     kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
@@ -476,7 +527,14 @@ def codex_version(pipe) -> str:
         return cached
     version = ""
     try:
-        pid = win32pipe.GetNamedPipeServerProcessId(pipe.handle)
+        if sys.platform == 'darwin':
+            import plistlib
+            info = Path('/Applications/Codex.app/Contents/Info.plist')
+            with info.open('rb') as stream:
+                version = str(plistlib.load(stream).get('CFBundleShortVersionString', ''))
+            pid = None
+        else:
+            pid = win32pipe.GetNamedPipeServerProcessId(pipe.handle)
         if pid:
             version = _codex_version_in_path(_image_path(pid))
     except Exception:
@@ -809,7 +867,7 @@ class Bridge:
                 if self.pipe:
                     self.pipe.close()
                 try:
-                    self.pipe = DesktopPipe()
+                    self.pipe = DesktopSocket() if sys.platform == "darwin" else DesktopPipe()
                 except Exception as exc:
                     raise ControlError("无法连接 Codex 桌面，请确认客户端已打开") from exc
             return self.pipe

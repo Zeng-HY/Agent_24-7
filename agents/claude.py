@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime
 from functools import lru_cache
 import difflib
@@ -157,7 +158,7 @@ class ClaudeAgent(Agent):
     delivery_markers = (b"enqueue", b'"user"', b'"queued_command"')
 
     def build_manifest(self) -> dict:
-        return make_manifest(
+        manifest = make_manifest(
             ident="claude",
             zh="Claude",
             en="Claude",
@@ -196,6 +197,13 @@ class ClaudeAgent(Agent):
             sources={"catalog": "json-index", "transcript": "jsonl", "control": "hook+ui-automation", "live": "file-poll"},
         )
 
+        if sys.platform == 'darwin':
+            caps = manifest['capabilities']
+            caps.update(readonly_child()['capabilities'])
+            caps.update(new=False, new_projectless=False, new_permission_options=False, usage=False)
+            manifest['sources']['control'] = 'read-only'
+        return manifest
+
     def _children(self, item):
         path = self.transcript_path(item)
         if path is None:
@@ -222,6 +230,8 @@ class ClaudeAgent(Agent):
         return kids
 
     def capabilities_now(self, server, conv_id):
+        if sys.platform == 'darwin':
+            return readonly_child("macOS 可查看 Claude 对话记录，桌面操作尚未支持")
         if _CHILD_MARK in (conv_id or ""):
             return readonly_child()
         if conv_id and _is_btw_session(conv_id):

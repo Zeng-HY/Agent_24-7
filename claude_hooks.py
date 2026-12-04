@@ -10,6 +10,9 @@ Claude Code posts hook events to http://127.0.0.1:<port>/api/claude/hook/<key> (
 """
 from __future__ import annotations
 
+import signal
+import subprocess
+import sys
 import getpass
 import json
 import os
@@ -97,6 +100,10 @@ def _step_for_tool(tool_name: str) -> str:
 
 def is_claude_code_exe(exe_path: str) -> bool:
     """Verify an executable path belongs to Claude desktop's embedded Claude Code binary."""
+    if sys.platform == 'darwin':
+        path = Path(exe_path)
+        folder = Path.home() / 'Library/Application Support/Claude/claude-code'
+        return path.name == 'claude' and path.is_relative_to(folder)
     norm = str(exe_path or "").replace("/", "\\").lower()
     return "\\claude\\claude-code\\" in norm and norm.endswith("\\claude.exe")
 
@@ -111,6 +118,19 @@ def _short_user(owner: str) -> str:
 def lookup_tcp_owner_pid(client_port: int, server_port: int) -> int:
     """Find the PID that owns the client end of a local IPv4 TCP connection to server_port via GetExtendedTcpTable."""
     if client_port <= 0 or server_port <= 0:
+        return 0
+    if sys.platform == 'darwin':
+        try:
+            lines = subprocess.check_output(['/usr/sbin/lsof','-nP','-a','-u',str(os.getuid()),
+                                             f'-iTCP:{client_port}','-Fpn'], text=True, timeout=2)
+            pid = 0
+            for line in lines.splitlines():
+                if line.startswith('p'):
+                    pid = int(line[1:])
+                elif line == f'n127.0.0.1:{client_port}->127.0.0.1:{server_port}':
+                    return pid
+        except (ValueError, OSError, subprocess.SubprocessError):
+            pass
         return 0
     try:
         import ctypes
@@ -150,6 +170,11 @@ def lookup_process_exe(pid: int) -> str:
     """Return full executable path for [pid] via QueryFullProcessImageNameW, or '' on error."""
     if pid <= 0:
         return ""
+    if sys.platform == 'darwin':
+        try:
+            return subprocess.check_output(['/bin/ps', '-ww', '-p', str(pid), '-o', 'comm='], text=True, timeout=2).strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
     try:
         import ctypes
         from ctypes import wintypes
@@ -195,6 +220,21 @@ def _default_list_processes() -> list[dict[str, Any]]:
     Never reads CommandLine: command termination relies strictly on process ancestry and start time.
     """
     out: list[dict[str, Any]] = []
+    if sys.platform == 'darwin':
+        try:
+            rows = subprocess.check_output(['/bin/ps', '-axww', '-o', 'pid=,ppid=,user=,lstart=,comm='],
+                                           env={**os.environ, 'LC_ALL':'C'}, text=True, timeout=5)
+            for line in rows.splitlines():
+                fields = line.split(None, 8)
+                if len(fields) != 9:
+                    continue
+                pid, ppid, owner, *stamp, exe = fields
+                created = time.mktime(time.strptime(' '.join(stamp), '%a %b %d %H:%M:%S %Y'))
+                out.append(dict(pid=int(pid), ppid=int(ppid), owner=owner, name=Path(exe).name,
+                                executable_path=exe, created_at=created))
+        except (ValueError, OSError, subprocess.SubprocessError):
+            return []
+        return out
     try:
         import pythoncom
         import win32com.client
@@ -249,7 +289,15 @@ def _default_list_processes() -> list[dict[str, Any]]:
 
 
 def _default_kill_process(pid: int) -> bool:
-    """Terminate one specific PID via Win32 TerminateProcess (never spawns a shell)."""
+    """Terminate one specific PID; never signal a process group."""
+    if sys.platform == 'darwin':
+        if pid <= 0:
+            return False
+        try:
+            os.kill(pid, signal.SIGTERM)
+            return True
+        except OSError:
+            return False
     try:
         import ctypes
 
@@ -299,7 +347,7 @@ def kill_session_command(
     session = by_pid.get(int(session_pid))
     if not session:
         return []
-    if str(session.get("name") or "").lower() != "claude.exe":
+    if str(session.get("name") or "").lower() != ("claude" if sys.platform == "darwin" else "claude.exe"):
         return []
     if not is_claude_code_exe(str(session.get("executable_path") or "")):
         return []
@@ -314,7 +362,7 @@ def kill_session_command(
         name = str(p.get("name") or "").lower()
         if not pid or pid == int(session_pid) or ppid != int(session_pid):
             continue
-        if name not in COMMAND_SHELLS:
+        if name not in ({'sh','bash','zsh','pwsh'} if sys.platform=='darwin' else COMMAND_SHELLS):
             continue
         owner = _short_user(str(p.get("owner") or ""))
         if not owner or owner != want_user:
@@ -345,7 +393,7 @@ def kill_session_command(
                 continue
             if ppid not in tree_set:
                 continue
-            if str(p.get("name") or "").lower() == "claude.exe":
+            if str(p.get("name") or "").lower() == ("claude" if sys.platform == "darwin" else "claude.exe"):
                 continue
             owner = _short_user(str(p.get("owner") or ""))
             if not owner or owner != want_user:
