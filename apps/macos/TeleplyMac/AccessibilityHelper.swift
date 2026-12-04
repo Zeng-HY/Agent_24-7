@@ -14,7 +14,7 @@ enum AccessibilityHelper {
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let dest = panel.url else { return }
         let report: [String: Any] = ["accessibilityTrusted": trusted, "localBackendHealthy": healthy,
-                                     "backendRunning": backend.running, "exitCode": backend.exitCode.map { NSNumber(value: $0) } as Any,
+                                     "backendRunning": backend.running, "exitCode": backend.exitCode.map { NSNumber(value: $0) } ?? NSNull(),
                                      "system": ProcessInfo.processInfo.operatingSystemVersionString]
         do { try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: dest, options: .atomic) }
         catch { NSAlert(error: error).runModal() }

@@ -27,7 +27,7 @@ for init in "$root"/*/__init__.py; do
   package="$(basename "$(dirname "$init")")"
   [[ "$package" == tests ]] || packages+=("$package")
 done
-git -C "$root" ls-files -z -- ':(top,glob)*.py' ':(top,glob)*.html' ':(top,glob)*.css' ':(top,glob)*.js' "${packages[@]}" static 'windows-version.json' 'voice_tidy_prompt.txt' |
+git -C "$root" ls-files -z -- ':(top,glob)*.py' ':(top,glob)*.html' ':(top,glob)*.css' ':(top,glob)*.js' "${packages[@]}" static 'windows-version.json' 'macos-version.json' 'voice_tidy_prompt.txt' |
   rsync -a --from0 --files-from=- "$root/" generated/backend/
 cp scripts/mac_rebind.py generated/backend/
 if grep -q -- "--backend-only" generated/backend/relay_desktop.py; then

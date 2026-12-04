@@ -340,6 +340,7 @@ async def headless_service(instance=None):
     binding = None
     last_state = 'local'
     show_requested_at = None
+    load_failed = False
     def status(state):
         nonlocal last_state
         last_state = state
@@ -365,7 +366,16 @@ async def headless_service(instance=None):
         while not stopped.is_set():
             if child and child.poll() is not None:
                 raise RuntimeError('本机服务已退出')
-            current = current_binding(load())
+            try:
+                loaded = load()
+            except Exception as exc:
+                if not load_failed:
+                    day_log(f'读取设备凭据失败（按未绑定继续）：{type(exc).__name__}')
+                    load_failed = True
+                loaded = None
+            else:
+                load_failed = False
+            current = current_binding(loaded)
             if current != binding:
                 if agent_task:
                     agent_task.cancel()

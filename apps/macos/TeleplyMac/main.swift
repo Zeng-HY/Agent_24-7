@@ -89,6 +89,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
                 return true;
                 """, arguments: ["model": model, "actions": actions, "retryLabel": label("retry")],
                 in: nil, contentWorld: .page)
+            if let pngPath = ProcessInfo.processInfo.environment["TELEPLY_SHOT_PNG"],
+               let image = try? await web.takeSnapshot(with: nil),
+               let tiff = image.tiffRepresentation,
+               let rep = NSBitmapImageRep(data: tiff),
+               let png = rep.representation(using: .png, properties: [:]) {
+                try png.write(to: URL(fileURLWithPath: pngPath), options: .atomic)
+            }
             if let path = ProcessInfo.processInfo.environment["TELEPLY_SHOT_READY"] {
                 try String(window.windowNumber).write(toFile: path, atomically: true, encoding: .utf8)
                 if healthy { try "ok".write(toFile: path + ".healthy", atomically: true, encoding: .utf8) }
