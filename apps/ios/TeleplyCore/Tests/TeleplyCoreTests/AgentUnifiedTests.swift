@@ -146,12 +146,10 @@ struct AgentUnifiedTests {
             _ = try await client.upload(device: device, app: "antigravity", chat: "c1", draft: false, name: "big.png",
                                         file: file, size: 20 * 1024 * 1024 + 1, image: true, catalog: catalog)
         }
-        // A new assistant's upload is pictures only.
-        await #expect(throws: ReadFailure("这个助手只能发图片")) {
-            _ = try await client.upload(device: device, app: "antigravity", chat: "c1", draft: false, name: "a.txt",
-                                        file: file, size: 3, image: false, catalog: catalog)
-        }
-        #expect(await transport.log.items.count == 1)
+        _ = try await client.upload(device: device, app: "antigravity", chat: "c1", draft: false, name: "a.txt",
+                                    file: file, size: 3, image: false, catalog: catalog)
+        let files = await transport.log.items
+        #expect(files.count == 2 && files.last?.url.path.hasSuffix("/api/files/upload") == true)
     }
 
     @Test func theThreeKeepTheirOwnUploadAddresses() async throws {

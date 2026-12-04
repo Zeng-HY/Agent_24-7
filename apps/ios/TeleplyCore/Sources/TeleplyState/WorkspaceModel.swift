@@ -103,6 +103,10 @@ public final class WorkspaceModel {
 
     /// After an action reached the source, so the conversation reads its state again.
     @ObservationIgnored public var changed: () -> Void = {}
+    /// An approval or an answer the computer took (12-04: counts towards the App Store rating prompt).
+    @ObservationIgnored public var answered: () -> Void = {}
+    /// The actions that answer the assistant (approvals, questions, Claude's own choices), not settings.
+    static let answerRoutes: Set<String> = ["codex/answer", "claude/choose", "deepseek/approval", "deepseek/answer", "generic/answer"]
     /// A state the computer sent back with an action (Claude settings), shown at once.
     @ObservationIgnored public var stateRead: (ChatKey, JSONValue) -> Void = { _, _ in }
 
@@ -221,6 +225,51 @@ public final class WorkspaceModel {
             self.saved = stored
             self.newData = self.lists[next] ?? [:]
             self.ready = true
+            self.loadAgentChoices()
+        }
+    }
+
+    func loadAgentChoices() {
+        guard let key, let client, key.chat != "@new", !catalog.isLegacy(key.app),
+              catalog.caps(key.app).settings.contains(where: { ["model", "permission"].contains($0) }) else { return }
+        let g = generation
+        choiceRead = Task {
+            do {
+                let reply = try await client.agentChoices(device: key.device, agent: key.app, chat: key.chat)
+                guard generation == g else { return }
+                choices = reply
+            } catch {
+                guard generation == g else { return }
+                choices = [:]
+                if (error as? ServiceFailure)?.status != 404 { self.error = describe(error) }
+            }
+        }
+    }
+
+    public func chooseAgent(_ kind: String, value: String, effort: String = "", confirmed: Bool = false) {
+        guard let key, let client, ready, !busy, !catalog.isLegacy(key.app),
+              catalog.caps(key.app).settings.contains(kind), choices[kind].isObject else { return }
+        if kind == "permission", !confirmed,
+           choices[kind]["options"].array.contains(where: { $0["value"].string() == value && $0["confirm"].bool() }) { return }
+        var body: [String: JSONValue] = ["id": .string(key.chat), "kind": .string(kind),
+                                         "value": .string(value), "confirmed": .bool(confirmed)]
+        if !effort.isEmpty { body["effort"] = .string(effort) }
+        let payload: JSONValue = .object(body)
+        busy = true
+        error = nil
+        let g = generation
+        work = Task {
+            defer { if generation == g { busy = false } }
+            do {
+                let reply = try await client.agentChoose(device: key.device, agent: key.app, body: payload)
+                guard generation == g else { return }
+                choices = reply["choices"]
+                result = reply["message"].string()
+            } catch {
+                guard generation == g else { return }
+                if (error as? ServiceFailure)?.status == 404 { choices = [:] }
+                else { self.error = describe(error) }
+            }
         }
     }
 
@@ -545,6 +594,7 @@ public final class WorkspaceModel {
                 let text = reply["text"].string()
                 if self.key == key { self.result = text.isEmpty ? "操作已返回，请刷新核对实际状态" : text }
                 self.changed()
+                if Self.answerRoutes.contains(route) { self.answered() }
             } catch {
                 // Turned away by the computer (4xx: answered elsewhere, expired, changed): nothing happened there, so
                 // it is not left to be checked.

@@ -19,18 +19,14 @@ extension WorkspaceModel {
             dropPreview(preview)
             return
         }
-        // A new assistant takes pictures only, at most `params.max_images`, each up to `params.max_image_bytes`
-        // (handoff 3.4); its new conversation has no pictures yet.
         let catalog = self.catalog
         let generic = !catalog.isLegacy(key.app)
         let params = catalog.info(key.app).params
-        if generic {
-            guard image, key.chat != "@new" else {
-                try? FileManager.default.removeItem(at: file)
-                dropPreview(preview)
-                error = image ? "这个助手的新对话还不能带图片，建好后再发" : "这个助手只能发图片"
-                return
-            }
+        if generic, key.chat == "@new", !catalog.caps(key.app).newAttachments {
+            try? FileManager.default.removeItem(at: file)
+            dropPreview(preview)
+            error = "这个助手的新对话还不能带图片，建好后再发"
+            return
         }
         let saved = current(key)
         let uploads = saved["uploads"].array
@@ -42,7 +38,7 @@ extension WorkspaceModel {
             return
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        if generic, size > Int64(params.maxImageBytes) {
+        if generic, image, size > Int64(params.maxImageBytes) {
             try? FileManager.default.removeItem(at: file)
             dropPreview(preview)
             error = String(format: NSLocalizedString("图片超过 %lldMB，传不上去", bundle: .main, comment: ""),

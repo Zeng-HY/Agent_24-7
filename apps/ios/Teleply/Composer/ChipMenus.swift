@@ -52,6 +52,63 @@ struct CheckRow: View {
     }
 }
 
+struct AgentChoiceMenus: View {
+    let workspace: WorkspaceModel
+    let settings: [String]
+    let narrow: Bool
+    @State private var confirming: JSONValue?
+
+    var body: some View {
+        ForEach(["model", "permission"], id: \.self) { kind in
+            let choice = workspace.choices[kind]
+            if settings.contains(kind), choice.isObject {
+                Menu {
+                    CheckRow(title: L("默认（电脑当前设置）"), on: choice["current"].string().isEmpty) {
+                        workspace.chooseAgent(kind, value: "")
+                    }
+                    ForEach(Array(choice["options"].array.enumerated()), id: \.offset) { _, option in
+                        if kind == "model" {
+                            let id = option["id"].string()
+                            let label = option["label"].string()
+                            let selected = id == choice["current"].string()
+                            if option["efforts"].array.isEmpty {
+                                CheckRow(title: label, on: selected) { workspace.chooseAgent(kind, value: id) }
+                            } else {
+                                Menu(label) {
+                                    ForEach(Array(option["efforts"].array.enumerated()), id: \.offset) { _, effort in
+                                        let level = effort["id"].string()
+                                        CheckRow(title: effort["label"].string(), on: selected && choice["effort"].string() == level) {
+                                            workspace.chooseAgent(kind, value: id, effort: level)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            let value = option["value"].string()
+                            CheckRow(title: option["name"].string(), detail: option["description"].string(), on: choice["current"].string() == value) {
+                                if option["confirm"].bool() { confirming = option }
+                                else { workspace.chooseAgent(kind, value: value) }
+                            }
+                        }
+                    }
+                } label: {
+                    let label = choice["current_label"].string()
+                    ChipLabel(text: label.isEmpty ? (kind == "model" ? "默认模型" : "默认权限") : label, narrow: narrow)
+                }
+                .menuOrder(.fixed)
+                .disabled(workspace.busy)
+            }
+        }
+        .alert(LF("确认改成「%@」？", confirming?["name"].string() ?? ""),
+               isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { option in
+            Button("取消", role: .cancel) {}
+            Button("确认选择此权限") { workspace.chooseAgent("permission", value: option["value"].string(), confirmed: true) }
+        } message: { option in
+            Text(option["description"].string())
+        }
+    }
+}
+
 /// The model chip's menu (spec 4.3, B17): the models with a tick on the current one, then the current model's
 /// effort steps in one row. Codex binds the choice to the next message; Claude and DeepSeek switch on the computer
 /// and the status line says how it went. Claude's and DeepSeek's lists show at once as last read and are checked

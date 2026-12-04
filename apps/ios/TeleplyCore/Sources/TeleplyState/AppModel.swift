@@ -210,6 +210,8 @@ public final class AppModel {
     public let workspace: WorkspaceModel
     /// The first messages of the computer in use under way.
     public let jobs: NewChatJobs
+    /// The App Store rating prompt's moment (12-04): three replies or approvals that got through, once a version.
+    public let review = ReviewPrompt()
     /// 遥应通知 on this phone (AppModel+Push).
     public let push = PushModel()
     /// 灵动岛 on this phone (AppModel+Island).
@@ -300,14 +302,28 @@ public final class AppModel {
         }
         workspace.created = { [weak self] job in self?.jobCreated(job) }
         conversation.draftLeft = { [weak self] key, words in self?.noteDraft(key, words) }
-        // A send the computer took: the island for that conversation starts (阶段一).
-        conversation.acknowledgedSend = { [weak self] record in self?.islandSendStarted(record) }
+        // A send the computer took: the island for that conversation starts (阶段一), and it counts towards the
+        // rating prompt (12-04), as does an approval or answer the computer accepted.
+        conversation.acknowledgedSend = { [weak self] record in
+            self?.islandSendStarted(record)
+            self?.noteSuccess()
+        }
+        workspace.answered = { [weak self] in self?.noteSuccess() }
         jobs.settle = { [weak self] job in
             guard let self, self.screen == .reading, self.chat?.id == job.preview else { return }
             self.finishJob(job)
         }
         // 0.6.2: a first message from 新建对话 is a send too, so its conversation gets an island when it is accepted.
-        jobs.accepted = { [weak self] job in self?.islandNewChatStarted(job) }
+        jobs.accepted = { [weak self] job in
+            self?.islandNewChatStarted(job)
+            self?.noteSuccess()
+        }
+    }
+
+    /// A reply or an approval got through: one step towards the rating prompt. Never in the demo or its recording.
+    func noteSuccess() {
+        guard !fixture, recording == nil else { return }
+        review.succeeded()
     }
 
     // MARK: Operations

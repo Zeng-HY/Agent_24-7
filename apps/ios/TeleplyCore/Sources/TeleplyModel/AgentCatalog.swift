@@ -74,6 +74,12 @@ public struct AgentCapabilities: Sendable, Equatable {
     public var new: Bool
     public var newProjectless: Bool
     public var newPermission: Bool
+    public var newPermissionOptions = false
+    public var newAttachments = false
+
+    public func offersNewPermission(_ app: String) -> Bool {
+        app == "deepseek" ? newPermission : newPermissionOptions
+    }
     public var archive: Bool
     public var restore: Bool
     public var delete: Bool
@@ -90,7 +96,8 @@ public struct AgentCapabilities: Sendable, Equatable {
 
     public init(list: Bool = false, read: Bool = false, search: Bool = false, open: Bool = false, stop: Bool = false,
                 queue: Bool = false, steer: Bool = false, approve: Bool = false, answer: Bool = false, new: Bool = false,
-                newProjectless: Bool = false, newPermission: Bool = false, archive: Bool = false, restore: Bool = false,
+                newProjectless: Bool = false, newPermission: Bool = false, newPermissionOptions: Bool = false,
+                newAttachments: Bool = false, archive: Bool = false, restore: Bool = false,
                 delete: Bool = false, usage: Bool = false, waiting: Bool = false, attachments: Bool = false,
                 slashCommands: Bool = false, skills: Bool? = nil, settings: [String] = [], sendModes: [String] = [],
                 statuses: [String] = ["running", "waiting", "idle", "unknown"], fork: Bool = false) {
@@ -106,6 +113,8 @@ public struct AgentCapabilities: Sendable, Equatable {
         self.new = new
         self.newProjectless = newProjectless
         self.newPermission = newPermission
+        self.newPermissionOptions = newPermissionOptions
+        self.newAttachments = newAttachments
         self.archive = archive
         self.restore = restore
         self.delete = delete
@@ -143,6 +152,8 @@ public struct AgentCapabilities: Sendable, Equatable {
         next.answer = flag("answer", answer)
         next.new = flag("new", new)
         next.newProjectless = flag("new_projectless", newProjectless)
+        next.newPermissionOptions = flag("new_permission_options", newPermissionOptions)
+        next.newAttachments = flag("new_attachments", newAttachments)
         next.newPermission = flag("new_permission", newPermission)
         next.archive = flag("archive", archive)
         next.restore = flag("restore", restore)
@@ -177,6 +188,8 @@ public struct AgentCapabilities: Sendable, Equatable {
         case "answer": return answer
         case "new": return new
         case "new_projectless": return newProjectless
+        case "new_permission_options": return newPermissionOptions
+        case "new_attachments": return newAttachments
         case "new_permission": return newPermission
         case "archive": return archive
         case "restore": return restore
@@ -342,6 +355,8 @@ public func parseAgentInfo(_ json: JSONValue) -> AgentInfo? {
             new: flag("new", false),
             newProjectless: flag("new_projectless", false),
             newPermission: flag("new_permission", false),
+            newPermissionOptions: flag("new_permission_options", false),
+            newAttachments: flag("new_attachments", false),
             archive: flag("archive", false),
             restore: flag("restore", false),
             delete: flag("delete", false),

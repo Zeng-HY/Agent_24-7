@@ -343,6 +343,14 @@ public struct RelayClient: Sendable {
     }
 
     /// The projects and models a new conversation of this assistant may start on (GET /api/agents/<id>/options).
+    public func agentChoices(device: String, agent: String, chat: String) async throws -> JSONValue {
+        try await json(get(Self.devicePath(device, try Self.agentPath(agent, "choices")), query: [("id", chat)]))
+    }
+
+    public func agentChoose(device: String, agent: String, body: JSONValue) async throws -> JSONValue {
+        try await json(post(Self.devicePath(device, try Self.agentPath(agent, "choose")), json: body))
+    }
+
     public func agentOptions(device: String, agent: String) async throws -> JSONValue {
         try await json(get(Self.devicePath(device, try Self.agentPath(agent, "options"))))
     }
@@ -559,8 +567,7 @@ public struct RelayClient: Sendable {
     public func upload(device: String, app: String, chat: String, draft: Bool, name: String, file: URL, size: Int64, image: Bool,
                        catalog: AgentCatalogSnapshot = .current) async throws -> JSONValue {
         guard size > 0 else { throw ReadFailure("文件是空的，没有上传") }
-        guard catalog.isLegacy(app) else {
-            guard image else { throw ReadFailure("这个助手只能发图片") }
+        if !catalog.isLegacy(app), image {
             return try await agentUpload(device: device, agent: app, chat: chat, draft: draft, name: name, file: file,
                                          size: size, catalog: catalog)
         }

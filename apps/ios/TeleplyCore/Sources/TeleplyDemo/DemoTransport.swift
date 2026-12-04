@@ -99,6 +99,9 @@ public struct DemoTransport: RelayFileTransport {
             switch sub {
             case "state": return Self.json(world.testingState(query["id"] ?? ""))
             case "receipt": return Self.json(world.testingReceipt(query["request_id"] ?? ""))
+            case "choices" where world.testingChoicesAvailable:
+                let selected = world.state.withLock { $0.testingSelections[query["id"] ?? ""] ?? [:] }
+                return Self.json(world.testingChoices(selected))
             case "options": return Self.json(world.testingOptions())
             case "create/state": return Self.json(world.testingCreateState(query["request_id"] ?? ""))
             default: return Self.notFound
@@ -110,6 +113,7 @@ public struct DemoTransport: RelayFileTransport {
         case "stop": reply = world.testingStop(body)
         case "answer": reply = world.testingAnswer(body)
         case "fork": reply = world.testingFork(body)
+        case "choose" where world.testingChoicesAvailable: reply = world.testingChoose(body)
         case "create": reply = world.testingCreate(body)
         default: return Self.notFound
         }
