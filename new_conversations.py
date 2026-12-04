@@ -505,6 +505,8 @@ class NewConversations:
 
     def _empty_codex(self,rid,data):
         """Create and durably name an empty thread. Exit BEFORE desktop owns any turn."""
+        from agents.codex import thread_permission_params
+        params={'cwd':data['folder'],'ephemeral':False,'historyMode':'legacy',**thread_permission_params(data)}
         trace=self.traces[rid];trace.phase('cli_spawn','启动创建进程')
         cli=codex_cli()
         if not cli:raise chats.InputNotSubmitted('未找到本机 Codex（命令行版或桌面版），尚未创建新对话')
@@ -528,7 +530,7 @@ class NewConversations:
             call(1,'initialize',{'clientInfo':{'name':'agent_remote','version':'0.15.4'},'capabilities':{'experimentalApi':True}})
             p.stdin.write('{"method":"initialized","params":{}}\n');p.stdin.flush()
             trace.phase('thread_create','创建空对话')
-            started=call(2,'thread/start',{'cwd':data['folder'],'ephemeral':False,'historyMode':'legacy'});thread=started['thread']
+            started=call(2,'thread/start',params);thread=started['thread']
             data.update(id=thread['id'],title=chats.one_line(data['text'],50),default_effort=started.get('reasoningEffort'),default_model=started.get('model'))
             self._save(rid,'creating',data,{'message':'正在保存新对话…'})
             # Required by this CLI to materialize an empty legacy rollout, not merely cosmetic.
