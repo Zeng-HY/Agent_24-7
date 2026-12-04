@@ -38,7 +38,9 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
     private fun lost() { if (world.network == FixtureNetwork.LostReply) throw java.io.IOException("本地示例：电脑做了，回复在路上丢了") }
 
     private fun reply(device: String, route: String, query: Map<String, String?>, body: JSONObject?): JSONObject = when (route) {
-        "chat/new/options" -> JSONObject("""{"models":[{"id":"fixture-model","label":"测试模型","efforts":[{"id":"medium","label":"中"}]}]}""")
+        "agent/choices" -> world.agentChoices(query["id"].orEmpty())
+        "agent/choose" -> world.choose(requireNotNull(body))
+        "chat/new/options" -> if (query["app"] == "testing") world.newOptions() else JSONObject("""{"models":[{"id":"fixture-model","label":"测试模型","efforts":[{"id":"medium","label":"中"}]}]}""")
         "chat/folders" -> world.folders(query["app"].orEmpty())
         "chat/new/draft" -> world.newDraft()
         "chat/new" -> world.createNew(body ?: JSONObject())
@@ -260,6 +262,43 @@ enum class FixtureNetwork(val label: String, val delay: Long) { Instant("立即"
 
 /** Shared state of the demo across sources: answered cards, queue, receipts, archive, notifications and voice. */
 class FixtureWorld {
+    var choices404 = false
+    private val choicesByChat = mutableMapOf<String, JSONObject>()
+
+    fun newOptions() = JSONObject("""{
+        "models":[{"id":"fixture-model","label":"示例模型","efforts":[{"id":"medium","label":"中"}],"default_effort":"medium"}],
+        "default_model_label":"跟电脑的示例模型设置","note":"","projects":[],"default_project":"",
+        "permissions":{"options":[{"value":"auto","name":"示例自动","description":"自动执行示例操作","confirm":true}],
+            "default_label":"跟电脑的示例权限设置","note":""}
+    }""")
+
+    fun agentChoices(chat: String): JSONObject {
+        if (choices404) throw ServiceFailure(404)
+        return choicesByChat.getOrPut(chat) {
+            val options = newOptions()
+            JSONObject().put("applies", "next_message").put("note", "")
+                .put("model", JSONObject().put("current", "").put("effort", "").put("current_label", "电脑模型").put("options", options.getJSONArray("models")))
+                .put("permission", JSONObject().put("current", "").put("current_label", "电脑权限").put("options", options.getJSONObject("permissions").getJSONArray("options")))
+        }
+    }
+
+    fun choose(body: JSONObject): JSONObject {
+        val choices = agentChoices(body.getString("id"))
+        val kind = body.getString("kind")
+        val entry = choices.getJSONObject(kind)
+        val value = body.getString("value")
+        val option = entry.rows("options") { it }.firstOrNull { it.string(if (kind == "model") "id" else "value") == value }
+            ?: throw ServiceFailure(400)
+        if (option.optBoolean("confirm") && !body.optBoolean("confirmed")) throw ServiceFailure(400)
+        val label = if (kind == "model") {
+            val effort = option.rows("efforts") { it }.firstOrNull { it.string("id") == body.string("effort") } ?: throw ServiceFailure(400)
+            entry.put("effort", effort.string("id"))
+            option.string("label") + " · " + effort.string("label")
+        } else option.string("name")
+        entry.put("current", value).put("current_label", label)
+        return JSONObject().put("ok", true).put("message", "已换成 $label，下一条消息起生效").put("choices", choices)
+    }
+
     val receipts = mutableMapOf<String, JSONObject>()
     @Volatile var network = FixtureNetwork.Instant
     /** The desktop apps each demo computer has (remote.py machine apps); 测试电脑 B has no Claude, like a tester's (0.9.1). */
@@ -974,10 +1013,10 @@ class FixtureWorld {
             caps = AgentCapabilities(
                 list = true, read = true, search = true, open = true,
                 stop = true, queue = true, steer = true, approve = true, answer = true,
-                new = true, newProjectless = true, newPermission = true,
+                new = true, newProjectless = true, newPermissionOptions = true, newAttachments = true,
                 archive = true, restore = true, delete = true, usage = true,
                 waiting = true, attachments = true, slashCommands = true,
-                settings = listOf("model", "effort"),
+                settings = listOf("model", "effort", "permission"),
                 sendModes = listOf("send", "steer", "queue"),
                 statuses = listOf("running", "waiting", "idle", "unknown"),
             ),

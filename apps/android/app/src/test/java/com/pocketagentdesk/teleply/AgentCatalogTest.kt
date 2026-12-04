@@ -64,6 +64,18 @@ class AgentCatalogTest {
         assertNull(parseAgentInfo(JSONObject().put("id", "Upper")))
     }
 
+    @Test fun newCapabilitiesMustBeAdvertised() {
+        val old = AgentCatalogSnapshot.fromServer(listOf(parseAgentInfo(testingJson)!!))
+        assertFalse(old.allowsNewPermission("testing"))
+        assertFalse(old.allowsNewAttachments("testing"))
+        val manifest = JSONObject(testingJson.toString())
+        manifest.getJSONObject("capabilities").put("new_permission_options", true).put("new_attachments", true)
+        val updated = AgentCatalogSnapshot.fromServer(listOf(parseAgentInfo(manifest)!!))
+        assertTrue(updated.allowsNewPermission("testing"))
+        assertTrue(updated.allowsNewAttachments("testing"))
+        assertTrue(AgentCatalogSnapshot.Builtin.allowsNewPermission("deepseek"))
+    }
+
     @Test fun builtinThreeKeepAppBrandColoursEvenWhenManifestDiffers() {
         val codexFromServer = parseAgentInfo(
             JSONObject(

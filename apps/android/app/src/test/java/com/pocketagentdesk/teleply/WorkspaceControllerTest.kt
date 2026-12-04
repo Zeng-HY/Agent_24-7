@@ -660,6 +660,45 @@ class WorkspaceControllerTest {
         assertTrue(flexBody.optBoolean("projectless"))
         assertFalse(flexBody.has("permission"))
     }
+    @Test fun genericCreationIncludesConfirmedPermissionModelAndReferences() = runTest {
+        val api = FixtureApi("testing")
+        val made = mutableListOf<NewJob>()
+        val controller = WorkspaceController(backgroundScope, WorkspaceStore()).apply {
+            catalog = { AgentCatalogSnapshot.fromServer(listOf(FixtureWorld.TESTING_AGENT)) }
+            created = { made += it }
+        }
+        controller.bind(key.copy(app="testing", chat="@new"), api, true)
+        runCurrent()
+        controller.panel("new")
+        runCurrent()
+        val data = JSONObject(controller.state.value.newData)
+        val option = data.getJSONObject("permissions").getJSONArray("options").getJSONObject(0)
+        controller.setNewPermission(option)
+        runCurrent()
+        controller.edit("new_model", "fixture-model")
+        controller.edit("new_effort", "medium")
+        controller.addReference(JSONObject().put("kind", "chat").put("id", "other"))
+        runCurrent()
+        controller.create()
+        runCurrent()
+        val body = JSONObject(made.single().body)
+        assertEquals("auto", body.getString("permission"))
+        assertTrue(body.getBoolean("permission_confirmed"))
+        assertEquals("fixture-model", body.getJSONObject("settings").getString("model"))
+        assertEquals("medium", body.getJSONObject("settings").getString("effort"))
+        assertEquals("other", body.getJSONArray("references").getJSONObject(0).getString("id"))
+    }
+
+    @Test fun deepSeekKeepsItsOwnPermissionCatalog() = runTest {
+        val controller = WorkspaceController(backgroundScope, WorkspaceStore())
+        controller.bind(key.copy(app="deepseek", chat="@new"), FixtureApi("deepseek"), true)
+        runCurrent()
+        controller.loadNewPermissions()
+        runCurrent()
+        val options = JSONObject(controller.state.value.newData).getJSONObject("permissions")
+        assertEquals(listOf("read", "workspace", "full"), options.rows("options") { it.string("value") })
+    }
+
     @Test fun unknownOrGenericAgentDoesNotQueryClaudeOrDeepSeekChoices()=runTest {
         val routes=mutableListOf<String>()
         val api=object:ReadApi by FixtureApi() {
