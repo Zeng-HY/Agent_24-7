@@ -250,13 +250,14 @@ public final class WorkspaceModel {
         var body: [String: JSONValue] = ["id": .string(key.chat), "kind": .string(kind),
                                          "value": .string(value), "confirmed": .bool(confirmed)]
         if !effort.isEmpty { body["effort"] = .string(effort) }
+        let payload: JSONValue = .object(body)
         busy = true
         error = nil
         let g = generation
         work = Task {
             defer { if generation == g { busy = false } }
             do {
-                let reply = try await client.agentChoose(device: key.device, agent: key.app, body: .object(body))
+                let reply = try await client.agentChoose(device: key.device, agent: key.app, body: payload)
                 guard generation == g else { return }
                 choices = reply["choices"]
                 result = reply["message"].string()
@@ -503,9 +504,7 @@ public final class WorkspaceModel {
         work = Task { [weak self] in
             var again = false
             do {
-                if kind == "permission", !confirmed,
-           choices[kind]["options"].array.contains(where: { $0["value"].string() == value && $0["confirm"].bool() }) { return }
-        var body: [String: JSONValue] = ["id": .string(key.chat), "kind": .string(kind), "name": .string(name), "value": value]
+                var body: [String: JSONValue] = ["id": .string(key.chat), "kind": .string(kind), "name": .string(name), "value": value]
                 if !expected.isEmpty { body["expected_model"] = .string(expected) }
                 let reply = try await client.detail(device: key.device, route: "claude/setting", body: .object(body))
                 guard let self else { return }
