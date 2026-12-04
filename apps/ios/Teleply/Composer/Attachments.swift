@@ -42,25 +42,23 @@ struct AttachButton: View {
 
     var body: some View {
         let workspace = model.workspace
-        // The three keep their menu exactly as it was; a new assistant takes pictures only, when its manifest allows
-        // attachments, and its new conversation takes none (handoff 3.4).
         let generic = model.isGeneric(app)
         let onNew = workspace.key?.chat == "@new"
         let mostImages = model.catalog.info(app).params.maxImages
         Group {
-            if generic && onNew {
+            if generic && onNew && !model.catalog.caps(app).newAttachments {
                 // Nothing to add before the conversation exists.
                 EmptyView()
             } else {
                 Menu {
-                    if model.offersAttachments(app) {
+                    if (generic && onNew) || model.offersAttachments(app) {
                         Button("拍照", systemImage: "camera") { openCamera() }
                         Button("手机照片", systemImage: "photo.on.rectangle") {
                             openedFor = workspace.key
                             photosShown = true
                         }
                     }
-                    if !generic {
+                    Group {
                         Button("手机文件", systemImage: "doc") {
                             openedFor = workspace.key
                             filesShown = true
