@@ -582,6 +582,8 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
 @Composable
 private fun MenuScope.AgentChoiceMenu(kind: String, choice: JSONObject, controller: WorkspaceController, confirm: (JSONObject) -> Unit) {
     val current = choice.string("current")
+    // A conversation with its own model or permission can go back to the computer's setting (value "", as iOS and web).
+    if (current.isNotBlank()) MenuRow("跟电脑设置", { controller.chooseAgentSetting(kind, "") })
     for (option in choice.rows("options") { it }) {
         if (kind == "permission") {
             val value = option.string("value")
