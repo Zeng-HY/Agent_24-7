@@ -372,6 +372,10 @@ def main():
             for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js'):
                 assert (ASSETS/'static'/asset).is_file()
             import relay_controller,relay_updates,relay_instance,relay_shell
+            # relay_controller loads the relay link only when it connects; 12-04 that import failed in the frozen
+            # app (it pulled in the relay server and its crypto library), so the self-test loads it as well.
+            import relay_agent
+            assert relay_agent.Agent and relay_agent.LinkLog
             dll=ASSETS/('AgentRemote.Chrome.dll' if getattr(sys,'frozen',False) else 'build/AgentRemote.Chrome.dll')
             import clr
             clr.AddReference(str(dll))

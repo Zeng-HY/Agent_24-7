@@ -50,12 +50,7 @@ def bearer(request):
     return value[7:] if value.startswith('Bearer ') else ''
 
 
-def clean_target(value):
-    p=urlsplit(value)
-    if not value.startswith('/') or value.startswith('//') or p.netloc or p.scheme or '\\' in value or '\r' in value or '\n' in value:
-        raise ValueError('无效请求地址')
-    query=urlencode([(k,v) for k,v in parse_qsl(p.query,keep_blank_values=True) if k!='t'])
-    return p.path+('?' +query if query else '')
+from relay_targets import clean_target  # noqa: E402  (also imported from here by older code)
 
 
 REASONS={400:'请求无效',401:'请先登录',403:'没有权限',404:'找不到',405:'请求无效',413:'请求过大',421:'请求无效',429:'太频繁了，稍后再试',502:'电脑连接中断，请重试',503:'暂时不可用'}

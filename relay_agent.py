@@ -9,7 +9,7 @@ from aiohttp import (ClientSession, ClientTimeout, TraceConfig, WSMsgType, Clien
                      ClientConnectorError, ConnectionTimeoutError, ServerTimeoutError, WSServerHandshakeError)
 import pc_clock
 from relay_transport import CHUNK, MAX_BODY, REQUEST_HEADERS, RESPONSE_HEADERS
-from relay_service import clean_target
+from relay_targets import clean_target  # not relay_service: the desktop must not load the relay server (12-04)
 
 
 REPORT_INTERVAL=600  # seconds between "still not connected" lines while the relay is unreachable
