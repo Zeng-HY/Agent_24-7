@@ -49,8 +49,8 @@ extension WorkspaceModel {
         if catalog.isLegacy(key.app) {
             loadNewFolders()
             let caps = catalog.caps(key.app)
-            if caps.settings.contains("model") { loadNewModels() }
-            if caps.newPermission { loadNewPermissions() }
+            if caps.settings.contains("model") || caps.newPermissionOptions { loadNewModels() }
+            if key.app == "deepseek", caps.newPermission { loadNewPermissions() }
         } else {
             loadAgentOptions()
         }
@@ -69,6 +69,7 @@ extension WorkspaceModel {
     }
 
     public func loadNewPermissions() {
+        guard key?.app == "deepseek" else { loadNewModels(); return }
         loadNewList("permissions") { key, client in try await client.detail(device: key.device, route: "deepseek/permissions") }
     }
 
@@ -212,7 +213,7 @@ extension WorkspaceModel {
                     let effort = saved["new_effort"].string()
                     body["settings"] = ["model": .string(model), "effort": effort.isEmpty ? .null : .string(effort)]
                 }
-                if caps.newPermission, !saved["new_permission"].string().isEmpty {
+                if caps.offersNewPermission(key.app), !saved["new_permission"].string().isEmpty {
                     body["permission"] = saved["new_permission"]
                     body["permission_confirmed"] = .bool(saved["permission_confirmed"].bool())
                 }

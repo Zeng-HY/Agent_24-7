@@ -85,7 +85,7 @@ struct NewChatSheet: View {
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 8)
                         }
-                        if caps.newPermission { permissionRow(saved: saved, ready: ready) }
+                        if caps.offersNewPermission(app) { permissionRow(app: app, saved: saved, ready: ready) }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -218,13 +218,14 @@ struct NewChatSheet: View {
         let chosen = models.first { $0["id"].string() == modelID }
         let efforts = chosen?["efforts"].array ?? []
         let effortLabel = efforts.first { $0["id"].string() == effortID }.map { app == "codex" ? effortName($0["id"].string()) : $0["label"].string() }
+        let defaultLabel = options["default_model_label"].string()
         let named = chosen?["label"].string() ?? ""
-        let title = modelID.isEmpty ? L("默认模型") : (named.isEmpty ? (saved["new_model_label"].string().isEmpty ? modelID : saved["new_model_label"].string()) : named)
+        let title = modelID.isEmpty ? (defaultLabel.isEmpty ? L("默认模型") : defaultLabel) : (named.isEmpty ? (saved["new_model_label"].string().isEmpty ? modelID : saved["new_model_label"].string()) : named)
             + (effortLabel.map { " · " + $0 } ?? "")
         let detail = modelID.isEmpty ? L("跟电脑当前设置走") : L("新对话用这个模型")
         Menu {
             Group {
-                CheckRow(title: L("默认（电脑当前设置）"), on: modelID.isEmpty) {
+                CheckRow(title: defaultLabel.isEmpty ? L("默认（电脑当前设置）") : defaultLabel, on: modelID.isEmpty) {
                     workspace.edit("new_model", "")
                     workspace.edit("new_model_label", "")
                     workspace.edit("new_effort", "")
@@ -272,16 +273,19 @@ struct NewChatSheet: View {
     // MARK: 权限 (DeepSeek)
 
     @ViewBuilder
-    private func permissionRow(saved: JSONValue, ready: Bool) -> some View {
+    private func permissionRow(app: String, saved: JSONValue, ready: Bool) -> some View {
         let workspace = model.workspace
         let data = ready ? workspace.newData : [:]
         let current = saved["new_permission"].string()
-        let options = data["permissions"]["options"].array
+        let permissions = app == "deepseek" ? data["permissions"] : data["models"]["permissions"]
+        let label = permissions["default_label"].string()
+        let defaultTitle = label.isEmpty || app == "deepseek" ? L("默认权限") : label
+        let options = permissions["options"].array
         let chosen = options.first { !current.isEmpty && $0["value"].string() == current }
-        let title = chosen?["name"].string() ?? (saved["new_permission_name"].string().isEmpty ? L("默认权限") : saved["new_permission_name"].string())
+        let title = chosen?["name"].string() ?? (saved["new_permission_name"].string().isEmpty ? defaultTitle : saved["new_permission_name"].string())
         Menu {
             Group {
-                CheckRow(title: L("默认权限"), detail: L("用 DeepSeek 当前的设置"), on: current.isEmpty) { workspace.setNewPermission([:]) }
+                CheckRow(title: defaultTitle, detail: app == "deepseek" ? L("用 DeepSeek 当前的设置") : nil, on: current.isEmpty) { workspace.setNewPermission([:]) }
                 ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                     let on = current == option["value"].string()
                     let description = option["description"].string()
@@ -290,7 +294,8 @@ struct NewChatSheet: View {
                         if option["confirm"].bool() { confirming = option } else { workspace.setNewPermission(option) }
                     }
                 }
-                if !data.has("permissions") { Text("首次读取电脑上的权限…") }
+                if !permissions.isObject { Text("首次读取电脑上的权限…") }
+                if app != "deepseek", !permissions["note"].string().isEmpty { Text(permissions["note"].string()) }
             }
             .onAppear { workspace.loadNewPermissions() }
         } label: {
