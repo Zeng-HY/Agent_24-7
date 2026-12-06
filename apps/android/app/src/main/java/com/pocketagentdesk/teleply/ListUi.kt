@@ -65,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -241,7 +242,7 @@ private fun ListTopBar(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit) 
         }
         // A computer with none of the apps (or none that can start a new chat) has nothing to start a conversation in.
         val noApps = s.newableApps()?.isEmpty() == true
-        TeleplyIconButton(TeleplyIcons.New, "新建对话", { vm.startNew(if (s.listSource == "all") s.app else s.listSource) }, enabled = s.device != null && !noApps,
+        TeleplyIconButton(TeleplyIcons.New, "新建对话", { vm.startNew(listSourceIDs(s.listSource).firstOrNull() ?: s.app) }, enabled = s.device != null && !noApps,
             disabledReason = if (noApps) "这台电脑上没有找到可用的桌面应用" else null)
     }
 }
@@ -257,14 +258,16 @@ private fun SourceChips(s: ReaderState, vm: ReaderViewModel) {
     val menus = LocalMenuHost.current
     val anchor = remember { MenuAnchor() }
     val known = s.knownApps()
-    val options = listOf("all" to "全部") + (known ?: listOf(s.listSource).filter { it != "all" }).map { it to sourceName(it, s.catalog) }
+    val selectedIds = listSourceIDs(s.listSource)
+    val options = listOf("all" to "全部") + (known ?: selectedIds).map { it to sourceName(it, s.catalog) }
     val scroll = rememberScrollState()
     // Where each chip sits in the row: the chosen one is scrolled fully into view, clear of the faded edge, also when it
     // was only partly showing. Only this row scrolls; the list around it never moves for it.
     val spans = remember { mutableStateMapOf<String, IntRange>() }
     val margin = with(LocalDensity.current) { 24.dp.roundToPx() }
-    LaunchedEffect(s.listSource, spans[s.listSource], scroll.viewportSize) {
-        val span = spans[s.listSource] ?: return@LaunchedEffect
+    val scrollKey = selectedIds.firstOrNull() ?: "all"
+    LaunchedEffect(scrollKey, spans[scrollKey], scroll.viewportSize) {
+        val span = spans[scrollKey] ?: return@LaunchedEffect
         val viewport = scroll.viewportSize
         if (viewport <= 0) return@LaunchedEffect
         val target = when {
@@ -281,7 +284,10 @@ private fun SourceChips(s: ReaderState, vm: ReaderViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             options.forEach { (value, label) ->
-                SourceChip(label, s.listSource == value, !s.busy, Modifier.onPlaced { spans[value] = it.positionInParent().x.toInt().let { x -> x..x + it.size.width } }) { vm.listDisplay(source = value) }
+                val selected = if (value == "all") s.listSource == "all" else value in selectedIds
+                SourceChip(label, selected, !s.busy, Modifier.onPlaced { spans[value] = it.positionInParent().x.toInt().let { x -> x..x + it.size.width } }) {
+                    vm.listDisplay(source = toggledListSource(s.listSource, value, known ?: emptyList(), s.catalog.multiList))
+                }
             }
             if (known == null && s.device != null) {
                 if (s.sources.failed != null && !s.sources.loading) SourceNote("读不到这台电脑的应用 · 重试", vm::retrySources) else SourceNote("正在读取这台电脑的应用…", null)
@@ -292,7 +298,7 @@ private fun SourceChips(s: ReaderState, vm: ReaderViewModel) {
             TeleplyIcons.More,
             "列表显示选项",
             {
-                menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowEnd, "列表显示") { ListDisplayMenu(s, vm) })
+                menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowEnd, "列表显示") { ListDisplayMenu(vm) })
             },
             modifier = Modifier.menuAnchor(anchor),
             style = IconButtonStyle.Solid,
@@ -362,22 +368,25 @@ internal val ListStates = listOf("all" to "全部", "running" to "运行中", "w
 
 /** 分组 / 排序 / 状态 / 来源, each with its current value; a row opens its options in the same menu (web). */
 @Composable
-private fun MenuScope.ListDisplayMenu(s: ReaderState, vm: ReaderViewModel) {
+private fun MenuScope.ListDisplayMenu(vm: ReaderViewModel) {
+    val s by vm.state.collectAsState()
     var page by remember { mutableStateOf<String?>(null) }
     val groups = listOf("none" to "不分组", "project" to "按项目", "app" to "按来源应用")
     val sorts = listOf("updated" to "最近活动", "created" to "创建时间")
-    val allowedStatuses = if (s.listSource == "all") null else s.catalog.info(s.listSource).caps.statuses.toSet()
+    val selectedIds = listSourceIDs(s.listSource)
+    val allowedStatuses = if (selectedIds.isEmpty()) null else selectedIds.flatMap { s.catalog.info(it).caps.statuses }.toSet()
     val states = if (allowedStatuses == null) ListStates else ListStates.filter { (v, _) -> v == "all" || v in allowedStatuses }
     // The same apps as the chips (0.9.1): this computer's, or while not known only a filter already chosen.
     val known = s.knownApps()
-    val sources = listOf("all" to "全部应用") + (known ?: listOf(s.listSource).filter { it != "all" }).map { it to sourceName(it, s.catalog) }
+    val sources = listOf("all" to "全部应用") + (known ?: selectedIds).map { it to sourceName(it, s.catalog) }
+    val sourceDetail = if (selectedIds.isEmpty()) "全部应用" else selectedIds.joinToString("、") { sourceName(it, s.catalog) }
     fun label(options: List<Pair<String, String>>, value: String) = options.firstOrNull { it.first == value }?.second ?: value
     when (page) {
         null -> {
             MenuRow("分组", { page = "group" }, detail = label(groups, s.listGroup), trailing = MenuTrailing.Chevron, dismissOnClick = false)
             MenuRow("排序", { page = "sort" }, detail = label(sorts, s.listSort), trailing = MenuTrailing.Chevron, dismissOnClick = false)
             MenuRow("状态", { page = "status" }, detail = label(states, s.listStatus), trailing = MenuTrailing.Chevron, dismissOnClick = false)
-            MenuRow("来源", { page = "source" }, detail = label(sources, s.listSource), trailing = MenuTrailing.Chevron, dismissOnClick = false)
+            MenuRow("来源", { page = "source" }, detail = sourceDetail, trailing = MenuTrailing.Chevron, dismissOnClick = false)
         }
         else -> {
             MenuRow("‹ 返回", { page = null }, dismissOnClick = false)
@@ -388,15 +397,21 @@ private fun MenuScope.ListDisplayMenu(s: ReaderState, vm: ReaderViewModel) {
                 "status" -> states to s.listStatus
                 else -> sources to s.listSource
             }
+            val multiSource = page == "source" && s.catalog.multiList
             options.forEach { (value, text) ->
+                val checked = if (multiSource) {
+                    if (value == "all") s.listSource == "all" else value in selectedIds
+                } else {
+                    value == current
+                }
                 MenuRow(text, {
                     when (page) {
                         "group" -> vm.listDisplay(group = value)
                         "sort" -> vm.listDisplay(sort = value)
                         "status" -> vm.listDisplay(status = value)
-                        else -> vm.listDisplay(source = value)
+                        else -> vm.listDisplay(source = if (s.catalog.multiList) toggledListSource(s.listSource, value, known ?: emptyList(), true) else value)
                     }
-                }, trailing = if (value == current) MenuTrailing.Checked else MenuTrailing.None)
+                }, trailing = if (checked) MenuTrailing.Checked else MenuTrailing.None, dismissOnClick = !multiSource || value == "all")
             }
             if (page == "source" && known == null) MenuHint(if (s.sources.failed != null && !s.sources.loading) "读不到这台电脑上有哪些应用，可在列表上方重试" else "正在读取这台电脑上的应用…")
         }
@@ -621,14 +636,14 @@ private fun EmptyList(s: ReaderState, vm: ReaderViewModel, searching: Boolean, c
     Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(if (s.error == null) "没有找到对话" else "暂时无法读取对话", style = MaterialTheme.typography.titleMedium, color = p.text)
         val conditions = buildList {
-            if (s.listSource != "all") add("来源：${sourceName(s.listSource, s.catalog)}")
+            if (s.listSource != "all") add("来源：" + listSourceIDs(s.listSource).joinToString("、") { sourceName(it, s.catalog) })
             if (s.listStatus != "all") add("状态：" + ListStates.toMap()[s.listStatus].orEmpty())
             if (searching) add("搜索：${s.query}")
         }
         if (conditions.isNotEmpty()) Text("当前条件：" + conditions.joinToString("，"), style = MaterialTheme.typography.note, color = p.muted)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (filtered) PillButton("清除筛选", { clearQuery(); vm.clearListFilters() })
-            if (s.device != null) PillButton("新建对话", { vm.startNew(if (s.listSource == "all") s.app else s.listSource) }, style = PillStyle.Primary)
+            if (s.device != null) PillButton("新建对话", { vm.startNew(listSourceIDs(s.listSource).firstOrNull() ?: s.app) }, style = PillStyle.Primary)
         }
     }
 }

@@ -200,8 +200,12 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         // No state poll while a tap waits on the computer (web claude-ui.js `choosing`).
         composer.pollPaused={ workspace.state.value.busy || workspace.state.value.pressing || composer.state.value.submitting }
         workspace.stateRead={ k,raw -> composer.applyState(k,raw) }
-        // Each read of Claude's state lets a press that can no longer land go quietly (10-27).
-        composer.seen={ k -> workspace.claudeStateRead(k) }
+        // Each read of Claude's state lets a press that can no longer land go quietly (10-27), and prefetches its catalog when quiet.
+        composer.seen={ k ->
+            workspace.claudeStateRead(k)
+            val raw = runCatching { JSONObject(composer.state.value.control.raw) }.getOrNull()
+            if (raw != null) workspace.prefetchClaudeCatalog(k, raw.optJSONObject("settings")?.optString("model").orEmpty(), raw.optBoolean("catalog_quiet"))
+        }
         workspace.created={ job -> jobCreated(job) }
         workspace.adopted={ job -> jobs.adopt(job) }
         jobs.settle={ job -> if(isNewPage(state.value.chat) && state.value.chat?.id==job.preview) finishJob(job) }
@@ -358,7 +362,8 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         if (device != null && device.connectable) {
             service.select(device.id)
             val known = cachedSources(scope, device.id)
-            commit(g) { it.copy(device=device,screen=Screen.Chats,sources=SourceInfo(device.id,known,loading=true,cached=known!=null),catalog=agentCatalog.forDevice(device.id)) }
+            val filter = fittedListSource(rememberedListSource(scope, device.id) ?: "all", known, agentCatalog.get(device.id)?.multiList == true)
+            commit(g) { it.copy(device=device,screen=Screen.Chats,listSource=filter,sources=SourceInfo(device.id,known,loading=true,cached=known!=null),catalog=agentCatalog.forDevice(device.id)) }
             loadCatalog(device.id)
             loadTree(true)
             if (device.id == p?.device && !p.chat.isNullOrBlank()) readChat(g, Chat(p.chat,p.title.ifBlank { "对话" })) else loadChats(g)
@@ -531,7 +536,11 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             commit(g) { it.copy(account=account,device=verified,expired=false,screen=if(it.chat != null) Screen.Reading else Screen.Chats) }
             if(previous.messages.isEmpty() && verified.connectable) {
                 service.select(verified.id)
-                if(state.value.sources.device!=verified.id) { val known=cachedSources(scope,verified.id);commit(g) { it.copy(sources=SourceInfo(verified.id,known,loading=true,cached=known!=null),catalog=agentCatalog.forDevice(verified.id)) } }
+                if(state.value.sources.device!=verified.id) {
+                    val known=cachedSources(scope,verified.id)
+                    val filter=fittedListSource(rememberedListSource(scope,verified.id) ?: "all",known,agentCatalog.get(verified.id)?.multiList == true)
+                    commit(g) { it.copy(listSource=filter,sources=SourceInfo(verified.id,known,loading=true,cached=known!=null),catalog=agentCatalog.forDevice(verified.id)) }
+                }
                 loadCatalog(verified.id)
                 if(state.value.knownApps()==null || state.value.sources.failed!=null) loadTree(true)
                 if(previous.chat!=null) readChat(g,previous.chat) else loadChats(g)
@@ -559,7 +568,13 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         // list filter on an app it is not known to have falls back to 全部 rather than an empty list.
         val same=s.sources.device==device.id
         val known=if(same) s.sources.apps else cachedSources(s.scope,device.id)
-        val filter=if(s.listSource=="all" || known?.contains(s.listSource)==true) s.listSource else "all"
+        val remembered=rememberedListSource(s.scope,device.id)
+        val multi=agentCatalog.get(device.id)?.multiList == true
+        val filter=when {
+            remembered!=null -> fittedListSource(remembered,known,multi)
+            known==null -> "all"
+            else -> fittedListSource(s.listSource,known,multi)
+        }
         // Drop old displayed content before selecting, even if the new selection fails.
         commit(g) { it.copy(device=null,chat=null,messages=emptyList(),chats=emptyList(),hits=emptyList(),anchor=null,query="",cursor=null,listCursor=null,older=false,listMore=false,tree="{}",treeError=null,runtime="{}",
             delegationInfer=null,delegationInferBusy=false,moreKids=emptyMap(),
@@ -589,6 +604,12 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val saved=try { store.detail(sourcesKey(scope,device),"sources") } catch(e:CancellationException) { throw e } catch(_:Exception) { null } ?: return null
         return saved.split(',').filter { isValidAgentId(it) }
     }
+    /** The listSource filter saved for [device] under this sign-in; null when absent, invalid, or in local demo. */
+    private suspend fun rememberedListSource(scope:String,device:String):String? {
+        if(state.value.fixture || scope.isBlank()) return null
+        val saved=try { store.detail(sourcesKey(scope,device),"listSource") } catch(e:CancellationException) { throw e } catch(_:Exception) { null } ?: return null
+        return saved.takeIf(::isValidListSource)
+    }
     /** Asks the computer again (the chips' and the sheet's 重试). */
     fun retrySources() {
         val deviceId=state.value.device?.id
@@ -603,8 +624,9 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     private fun fitSources(apps:List<String>) {
         var reread=false
         mutable.update { s ->
-            if(s.listSource=="all" || s.listSource in apps) s
-            else { reread=s.screen==Screen.Chats;s.copy(listSource="all",chats=emptyList(),listCursor=null,listMore=false) }
+            val fitted=fittedListSource(s.listSource,apps,s.catalog.multiList)
+            if(fitted==s.listSource) s
+            else { reread=s.screen==Screen.Chats;s.copy(listSource=fitted,chats=emptyList(),listCursor=null,listMore=false) }
         }
         if(reread) operation { g -> loadChats(g) }
     }
@@ -673,15 +695,24 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         mutable.update { it.copy(app=app,chat=null,messages=emptyList(),anchor=null,runtime="{}") }
         return true
     }
-    fun listDisplay(source:String=state.value.listSource,sort:String=state.value.listSort,status:String=state.value.listStatus,group:String=state.value.listGroup) = operation { g ->
-        require(source=="all" || isValidAgentId(source)) { "来源应用无效" }
-        val reload=source!=state.value.listSource || sort!=state.value.listSort || status!=state.value.listStatus
+    fun listDisplay(source:String=state.value.listSource,sort:String=state.value.listSort,status:String=state.value.listStatus,group:String=state.value.listGroup,remember:Boolean=true) = operation { g ->
+        require(isValidListSource(source)) { "来源应用无效" }
+        val s=state.value
+        val sourceChanged=source!=s.listSource
+        val reload=sourceChanged || sort!=s.listSort || status!=s.listStatus
         commit(g) { it.copy(listSource=source,listSort=sort,listStatus=status,listGroup=group,chats=if(reload) emptyList() else it.chats,listCursor=if(reload) null else it.listCursor,listMore=if(reload) false else it.listMore) }
+        if(sourceChanged && remember && !s.fixture && s.scope.isNotBlank() && s.device!=null) {
+            try { store.detail(sourcesKey(s.scope,s.device.id),"listSource",source) } catch(e:CancellationException) { throw e } catch(_:Exception) { }
+        }
         if(reload) loadChats(g)
     }
     /** 清除筛选: back to every source, newest first, every state, and no search words. */
     fun clearListFilters() = operation { g ->
+        val s=state.value
         commit(g) { it.copy(listSource="all",listSort="updated",listStatus="all",query="",chats=emptyList(),listCursor=null,listMore=false) }
+        if(!s.fixture && s.scope.isNotBlank() && s.device!=null) {
+            try { store.detail(sourcesKey(s.scope,s.device.id),"listSource","all") } catch(e:CancellationException) { throw e } catch(_:Exception) { }
+        }
         loadChats(g)
     }
     /**
@@ -922,11 +953,23 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         catalogJob=viewModelScope.launch {
             try {
                 val snap=agentCatalog.load(deviceId,service,statusVersion,force)
+                var mine=false
                 mutable.update {
                     if(Triple(it.origin,it.scope,it.device?.id)==owner) {
+                        mine=true
                         val merged=if(it.tree!="{}") runCatching { snap.withTreeNames(org.json.JSONObject(it.tree)) }.getOrDefault(snap) else snap
                         it.copy(catalog=merged)
                     } else it
+                }
+                if(mine && snap.fromServer) {
+                    val cur=state.value
+                    if(Triple(cur.origin,cur.scope,cur.device?.id)==owner) {
+                        val fitted=fittedListSource(rememberedListSource(owner.second,deviceId) ?: cur.listSource,cur.knownApps(),snap.multiList)
+                        if(fitted!=cur.listSource) {
+                            if(cur.screen==Screen.Chats) listDisplay(source=fitted,remember=false)
+                            else mutable.update { if(Triple(it.origin,it.scope,it.device?.id)==owner) it.copy(listSource=fitted,chats=emptyList(),listCursor=null,listMore=false) else it }
+                        }
+                    }
                 }
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) { /* keep cached or built-in fallback */ }

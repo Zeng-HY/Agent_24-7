@@ -88,6 +88,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     /** Lists kept on this phone (0.8): Claude's model lists by conversation, DeepSeek's by computer, the sheet's lists. */
     private val catalogs=mutableMapOf<String,JSONObject>()
     private val catalogReadAt=mutableMapOf<String,Long>()
+    private val prefetchedCatalogs=mutableSetOf<String>()
     private val DeepSeekListsFreshMs=86_400_000L
     private val ClaudeListFreshMs=600_000L
     private val NewListsFreshMs=86_400_000L
@@ -595,6 +596,16 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val at=pending.optLong("at")
         if(at>0 && System.currentTimeMillis()-at<ClaudePressLife) return
         launchSafe { settle(k,pending,"expired") }
+    }
+    /** Prefetches Claude's model catalog once per conversation per run when the computer advertises `catalog_quiet`. */
+    fun prefetchClaudeCatalog(k:ChatKey,model:String,quiet:Boolean) {
+        if(!quiet) return
+        if(catalog().cardLayout(k.app)!="claude.v1" || k.chat=="@new" || key!=k) return
+        if(state.value.choicesBusy) return
+        val ck=catalogKey(k)
+        if(ck in prefetchedCatalogs || isFresh(ck,ClaudeListFreshMs)) return
+        prefetchedCatalogs += ck
+        loadChoices(model=model)
     }
     /**
      * [pending] done, kept as the last action (the next one moves it to action_history), when it is still the one

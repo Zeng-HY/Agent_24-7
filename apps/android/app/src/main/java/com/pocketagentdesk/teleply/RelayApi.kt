@@ -51,10 +51,13 @@ fun teleplyClientTag(): String = "android/${BuildConfig.VERSION_NAME}"
 /** A media stream's address and the headers the file routes carry (Cookie, protocol, client) for MediaPlayer/VideoView. */
 data class MediaSource(val url: String, val headers: Map<String, String>)
 
+data class AgentsAnswer(val agents: List<AgentInfo>, val multiList: Boolean)
+
 interface ReadApi {
     fun forSource(app:String):ReadApi = this
     /** Assistant manifests from GET /api/agents; null when the computer does not have it (404 / legacy host). */
     suspend fun agents(device:String):List<AgentInfo>? = null
+    suspend fun agentsWithFlags(device: String): AgentsAnswer? = agents(device)?.let { AgentsAnswer(it, false) }
     suspend fun detail(device:String,route:String,query:Map<String,String?> = emptyMap(),body:JSONObject?=null):JSONObject = error("当前服务不支持此功能")
     suspend fun upload(device:String,chat:String,name:String,bytes:ByteArray,image:Boolean,draft:Boolean=false):JSONObject = error("上传不可用")
     suspend fun uploadStream(device:String,chat:String,name:String,size:Long,image:Boolean,draft:Boolean=false,open:()->java.io.InputStream):JSONObject = error("流式上传不可用")
@@ -225,13 +228,16 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         val request = Request.Builder().url(url).header("Authorization", "Bearer $secret").withProtocolHeaders().build()
         return pushClient.newWebSocket(request, listener)
     }
-    override suspend fun agents(device: String): List<AgentInfo>? = try {
-        val parsed = parseAgentsResponse(request(devicePath(device, "/api/agents")))
-        catalog.put(device, parsed)
-        parsed
+    override suspend fun agentsWithFlags(device: String): AgentsAnswer? = try {
+        val json = request(devicePath(device, "/api/agents"))
+        val parsed = parseAgentsResponse(json)
+        val multi = json.optString("list_apps") == "multi"
+        catalog.put(device, parsed, multiList = multi)
+        AgentsAnswer(parsed, multi)
     } catch (e: ServiceFailure) {
         if (e.status == 404) { catalog.put(device, null); null } else throw e
     }
+    override suspend fun agents(device: String): List<AgentInfo>? = agentsWithFlags(device)?.agents
     /** `remote.py` lines 712 & 896 return `404 {"error":"没有这个地址"}` for any unknown route (GET/POST). */
     private fun isMissingRoute404(e: ServiceFailure): Boolean = e.status == 404 && e.detail == "没有这个地址"
 
@@ -470,9 +476,10 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         Page(j.rows("items") { require(it.string("app") == app) { "来源应用不匹配" }; parseChat(it) }, j.string("next_cursor").ifBlank { null }, j.optBoolean("has_more"))
     }
     override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
-        require(app == "all" || isValidAgentId(app)) { "来源应用无效" }
+        require(isValidListSource(app)) { "来源应用无效" }
+        val allowed = listSourceIDs(app)
         return request(devicePath(device,"/api/chats"), mapOf("app" to app, "limit" to "40", "query" to query, "cursor" to cursor, "sort" to sort, "status" to status, "group_delegated" to if (groupDelegated) "1" else null)).let { j ->
-            Page(j.rows("items") { val c=parseChat(it); require(isValidAgentId(c.app) && (app=="all" || c.app==app)) { "来源应用不匹配" }; c }, j.string("next_cursor").ifBlank { null }, j.optBoolean("has_more"))
+            Page(j.rows("items") { val c=parseChat(it); require(isValidAgentId(c.app) && (app=="all" || c.app in allowed)) { "来源应用不匹配" }; c }, j.string("next_cursor").ifBlank { null }, j.optBoolean("has_more"))
         }
     }
     override suspend fun history(device: String, chat: String, before: String?, around: String?, count: Int) = request(devicePath(device,"/api/chat"), mapOf("app" to app, "id" to chat, "n" to "$count", "before" to before, "around" to around, "lite" to "1")).let { j ->
