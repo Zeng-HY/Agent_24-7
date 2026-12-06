@@ -68,3 +68,23 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: false
+  # 12-06: the dSYM of a past TestFlight build, archived again from its commit (same Xcode, same build number), to
+  # resolve MetricKit crash addresses. No publishing: nothing goes to App Store Connect.
+  ios-native-symbols:
+    name: Teleply iOS symbols of a past build
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: 27.1
+      ios_signing:
+        certificates:
+          - teleply_distribution
+        provisioning_profiles:
+          - teleply_appstore
+          - teleply_island_appstore
+    scripts:
+      - name: Archive again and resolve the crash addresses
+        script: bash apps/ios/scripts/ci-symbols.sh
+    artifacts:
+      - apps/ios/build/dsyms.zip
+      - /tmp/xcodebuild_logs/*.log
