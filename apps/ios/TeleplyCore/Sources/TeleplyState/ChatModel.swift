@@ -17,6 +17,8 @@ public enum SendNote {
     public static let claudeCheckText = "_claude_check_text"
     public static let desktopDraft = "_desktop_draft"
     public static let sendError = "_send_error"
+    public static let sendCode = "_send_code"
+    public static let imageModels = "_image_models"
     /// 11-01: when the computer took this send on its own clock (ms); Outbox.swift compares the record's time to it.
     public static let acceptedAt = acceptedAtNote
     /// 0.6.6: the command the source ran itself (Outbox.swift).
@@ -24,7 +26,7 @@ public enum SendNote {
     /// 11-26: 核对 found the computer's records know nothing and it did not say whether the request is missing (an
     /// older computer, or one that cannot read its delivery records). The copy keeps it so the bar can say so.
     public static let receiptUnknown = receiptUnknownNote
-    static let all = [claudeOffset, claudeCheckText, desktopDraft, sendError, command, acceptedAt, receiptUnknown]
+    static let all = [claudeOffset, claudeCheckText, desktopDraft, sendError, sendCode, imageModels, command, acceptedAt, receiptUnknown]
 }
 
 /// 11-26: the note in a send's body for a 核对 that found no evidence either way (see SendNote.receiptUnknown).
@@ -288,7 +290,7 @@ public final class ChatModel {
                             : Duration.milliseconds(Int64(catalog.info(key.app).params.refreshMs))
                         group.addTask { [weak self] in try await self?.poll(key, client, t, every) }
                     }
-                    group.addTask { [weak self] in try await self?.listen(key, client, t) }
+                    group.addTask { [weak self] in try await self?.listenAlways(key, client, t) }
                     // The stream ending (or failing) ends the round; polling stops with it.
                     _ = try await group.next()
                     group.cancelAll()
@@ -306,6 +308,31 @@ public final class ChatModel {
                 if let status, [401, 403, 404].contains(status) { return }
                 do { try await pacer.wait(retryDelay) } catch { return }
                 retryDelay = min(retryDelay * 2, .seconds(15))
+            }
+        }
+    }
+
+    /// Keeps the live stream reconnecting on its own: the stream drops every 10–110 s, and ending the whole run()
+    /// round would cancel any state poll in flight and grey out Send while it reconnects.
+    func listenAlways(_ key: ChatKey, _ client: RelayClient, _ t: Int) async throws {
+        var delay = Duration.seconds(1)
+        while !Task.isCancelled && t == token {
+            let opened = ContinuousClock.now
+            do {
+                try await listen(key, client, t)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let failure as ServiceFailure where [401, 403, 404].contains(failure.status) {
+                throw failure
+            } catch {
+            }
+            guard !Task.isCancelled, t == token else { return }
+            if ContinuousClock.now - opened > .seconds(30) { delay = .seconds(1) }
+            connection = "实时连接重连中"
+            try await pacer.wait(delay)
+            delay = min(delay * 2, .seconds(15))
+            for record in submissions where unsettledLabels.contains(record.label) {
+                try? await reconcile(record, client)
             }
         }
     }
@@ -862,6 +889,8 @@ public final class ChatModel {
                     var notes = jsonValue(record.body).object
                     notes[SendNote.sendError] = .string(failure.message)
                     if !failure.draft.isEmpty { notes[SendNote.desktopDraft] = .string(failure.draft) }
+                    if !failure.code.isEmpty { notes[SendNote.sendCode] = .string(failure.code) }
+                    if !failure.imageModels.array.isEmpty { notes[SendNote.imageModels] = failure.imageModels }
                     kept.body = jsonText(.object(notes))
                     kept.label = "未接收"
                 } else {
@@ -1119,6 +1148,48 @@ public final class ChatModel {
         guard let key, let client, key == record.key, record.action == "send",
               record.label == missingLabel else { return }
         guard !control.sendDisabled, foreground, ready, !inFlight.contains(key), control.available || sendsWhileAway(key.app) else { return }
+        sendAgain(record, key: key, client: client)
+    }
+
+    /// DeepSeek turned the send away because its model cannot read pictures: switch to one that does, then send the
+    /// same copy again under its original request id.
+    public func resendWithModel(_ record: Submission, provider: String, model: String) {
+        guard let key, let client, key == record.key, record.action == "send", record.label == "未接收" else { return }
+        guard jsonValue(record.body)[SendNote.sendCode].string() == "image_unsupported" else { return }
+        guard !control.sendDisabled, foreground, ready, !inFlight.contains(key), control.available else { return }
+        var settings: [String: JSONValue] = ["provider": .string(provider), "model": .string(model)]
+        let effort = control.raw["settings"]["reasoningEffort"].string()
+        if !effort.isEmpty { settings["reasoningEffort"] = .string(effort) }
+        let body: JSONValue = [
+            "id": .string(key.chat),
+            "request_id": .string(UUID().uuidString.lowercased()),
+            "settings": .object(settings),
+        ]
+        inFlight.insert(key)
+        submitting = true
+        error = nil
+        let slot = "switch:" + record.request
+        sends[slot] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await client.detail(device: key.device, route: "deepseek/model", body: body)
+            } catch {
+                self.inFlight.remove(key)
+                if self.key == key {
+                    self.submitting = false
+                    self.error = describe(error)
+                }
+                self.sends[slot] = nil
+                return
+            }
+            self.inFlight.remove(key)
+            if self.key == key { self.submitting = false }
+            self.sends[slot] = nil
+            self.sendAgain(record, key: key, client: client)
+        }
+    }
+
+    private func sendAgain(_ record: Submission, key: ChatKey, client: RelayClient) {
         let stored = jsonValue(record.body)
         // The copy's own request id must be the body's: that id is what the computer de-duplicates by.
         guard stored["request_id"].string() == record.request else { return }
@@ -1162,6 +1233,8 @@ public final class ChatModel {
                         var notes = body.object
                         notes[SendNote.sendError] = .string(failure.message)
                         if !failure.draft.isEmpty { notes[SendNote.desktopDraft] = .string(failure.draft) }
+                        if !failure.code.isEmpty { notes[SendNote.sendCode] = .string(failure.code) }
+                        if !failure.imageModels.array.isEmpty { notes[SendNote.imageModels] = failure.imageModels }
                         kept.body = jsonText(.object(notes))
                         kept.label = "未接收"
                     } else {

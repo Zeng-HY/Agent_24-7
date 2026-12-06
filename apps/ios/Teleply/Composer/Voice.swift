@@ -392,6 +392,7 @@ final class VoiceInput {
 
     private func refreshTerms(_ model: AppModel) async {
         guard model.device?.connectable == true else { return }
+        if model.voiceDictionary != nil, let at = model.termReadAt, Date().timeIntervalSince(at) < 600 { return }
         _ = try? await model.loadVoiceDictionary(deadline: 3)
     }
 

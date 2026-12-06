@@ -16,6 +16,35 @@ nonisolated func stageUpload(_ source: URL, name: String? = nil) throws -> URL {
     return target
 }
 
+/// Shrinks a large JPEG or HEIF photo to at most 2560 px on its long edge before upload; PNG, GIF and WebP stay as-is.
+nonisolated func shrunkForUpload(_ file: URL) -> URL {
+    let ext = file.pathExtension.lowercased()
+    guard ["jpg", "jpeg", "heic", "heif"].contains(ext) else { return file }
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+          let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+          max(width, height) > 2560 else { return file }
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceThumbnailMaxPixelSize: 2560,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return file }
+    let base = file.deletingPathExtension().lastPathComponent
+    let output = file.deletingLastPathComponent().appendingPathComponent("\(base)-2560.jpg")
+    guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+        return file
+    }
+    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+    guard CGImageDestinationFinalize(destination) else {
+        try? FileManager.default.removeItem(at: output)
+        return file
+    }
+    try? FileManager.default.removeItem(at: file)
+    return output
+}
+
 /// A photo from the system picker, received as its file (HEIC stays HEIC; the computer takes it).
 nonisolated struct StagedPhoto: Transferable, Sendable {
     let url: URL
@@ -159,18 +188,19 @@ struct AttachButton: View {
     /// The staged copy goes to the draft the picker was opened for, or away. A picture first gets its preview for the
     /// tile (made away from the screen: a large photo takes a moment).
     private func hand(_ file: URL, image: Bool) async {
+        let upload = image ? await Task.detached { shrunkForUpload(file) }.value : file
         guard model.workspace.key == openedFor else {
-            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
             return
         }
         var preview: String?
-        if image { preview = await Task.detached { photoPreview(of: file) }.value }
+        if image { preview = await Task.detached { photoPreview(of: upload) }.value }
         guard model.workspace.key == openedFor else {
-            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
             if let preview { try? FileManager.default.removeItem(at: WorkspaceModel.photoFolder.appendingPathComponent(preview)) }
             return
         }
-        model.workspace.importFile(file, name: file.lastPathComponent, image: image, preview: preview)
+        model.workspace.importFile(upload, name: upload.lastPathComponent, image: image, preview: preview)
     }
 }
 
@@ -218,43 +248,93 @@ struct CameraPicker: UIViewControllerRepresentable {
 struct AttachmentTiles: View {
     let workspace: WorkspaceModel
     let saved: JSONValue
+    var control: JSONValue = .null
     @State private var looking: URL?
+
+    private struct ImageWarning {
+        let currentName: String
+        let replacement: (provider: String, id: String, name: String)?
+    }
 
     var body: some View {
         let uploads = saved["uploads"].array
         let references = saved["references"].array
         if !uploads.isEmpty || !references.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(Array(uploads.enumerated()), id: \.offset) { _, row in
-                        let status = row["status"].string()
-                        let failed = status != "ready" && status != "uploading" && status != "checking"
-                        let preview = row["preview"].string().isEmpty ? nil : WorkspaceModel.photoFolder.appendingPathComponent(row["preview"].string())
-                        let statusText: String? = status == "ready" ? nil
-                            : failed ? (row["error"].string().isEmpty ? L("上传失败") : row["error"].string()) : L("上传中")
-                        Tile(symbol: row["image"].bool() ? "photo" : "doc", name: row["name"].string(),
-                             status: statusText,
-                             failed: failed, removeLabel: LF("移除附件 %@", row["name"].string()),
-                             markName: row["image"].bool() ? nil : row["name"].string(),
-                             preview: preview, look: { looking = $0 }) {
-                            workspace.removeUpload(row["local"].string())
+            VStack(alignment: .leading, spacing: 4) {
+                if let warning = deepSeekImageWarning(uploads: uploads) {
+                    HStack(spacing: 6) {
+                        Text(LF("%@ 看不了图片", warning.currentName))
+                            .captionFont()
+                            .foregroundStyle(Palette.warning)
+                            .lineLimit(2)
+                        if let target = warning.replacement {
+                            Button(LF("换成 %@", target.name)) {
+                                var settings: [String: JSONValue] = ["provider": .string(target.provider), "model": .string(target.id)]
+                                let effort = control["settings"]["reasoningEffort"].string()
+                                if !effort.isEmpty { settings["reasoningEffort"] = .string(effort) }
+                                workspace.action("deepseek/model", ["settings": .object(settings)])
+                            }
+                            .buttonStyle(PillStyle(kind: .text, minHeight: 32))
+                            .disabled(workspace.busy)
                         }
                     }
-                    ForEach(Array(references.enumerated()), id: \.offset) { _, reference in
-                        let kind = reference["kind"].string()
-                        let name = reference["name"].string().isEmpty ? reference["title"].string() : reference["name"].string()
-                        let symbol = kind == "skill" ? "wand.and.stars" : kind == "chat" ? "bubble.left" : kind == "folder" ? "folder" : "doc"
-                        Tile(symbol: symbol, name: name, status: nil, failed: false, removeLabel: LF("移除引用 %@", name),
-                             markName: symbol == "doc" ? name : nil) {
-                            workspace.removeReference(reference["id"].string())
-                        }
-                    }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 4)
                 }
-                .padding(.horizontal, 6)
-                .padding(.top, 4)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(uploads.enumerated()), id: \.offset) { _, row in
+                            let status = row["status"].string()
+                            let failed = status != "ready" && status != "uploading" && status != "checking"
+                            let preview = row["preview"].string().isEmpty ? nil : WorkspaceModel.photoFolder.appendingPathComponent(row["preview"].string())
+                            let statusText: String? = status == "ready" ? nil
+                                : failed ? (row["error"].string().isEmpty ? L("上传失败") : row["error"].string()) : L("上传中")
+                            Tile(symbol: row["image"].bool() ? "photo" : "doc", name: row["name"].string(),
+                                 status: statusText,
+                                 failed: failed, removeLabel: LF("移除附件 %@", row["name"].string()),
+                                 markName: row["image"].bool() ? nil : row["name"].string(),
+                                 preview: preview, look: { looking = $0 }) {
+                                workspace.removeUpload(row["local"].string())
+                            }
+                        }
+                        ForEach(Array(references.enumerated()), id: \.offset) { _, reference in
+                            let kind = reference["kind"].string()
+                            let name = reference["name"].string().isEmpty ? reference["title"].string() : reference["name"].string()
+                            let symbol = kind == "skill" ? "wand.and.stars" : kind == "chat" ? "bubble.left" : kind == "folder" ? "folder" : "doc"
+                            Tile(symbol: symbol, name: name, status: nil, failed: false, removeLabel: LF("移除引用 %@", name),
+                                 markName: symbol == "doc" ? name : nil) {
+                                workspace.removeReference(reference["id"].string())
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 4)
+                }
+                .quickLookPreview($looking)
             }
-            .quickLookPreview($looking)
         }
+    }
+
+    private func deepSeekImageWarning(uploads: [JSONValue]) -> ImageWarning? {
+        guard let key = workspace.key, key.app == "deepseek",
+              control["images"] == .bool(false),
+              uploads.contains(where: { $0["image"].bool() }) else { return nil }
+        let catalog = workspace.catalogs["deepseek-models|\(key.device)"] ?? .null
+        let currentId = control["settings"]["model"].string()
+        var currentName = currentId
+        var replacement: (provider: String, id: String, name: String)?
+        for group in catalog["groups"].array {
+            let provider = group["id"].string()
+            for row in group["models"].array {
+                let id = row["id"].string()
+                let name = row["name"].string().isEmpty ? id : row["name"].string()
+                if id == currentId { currentName = name }
+                if replacement == nil, row["images"] == .bool(true) {
+                    replacement = (provider, id, name)
+                }
+            }
+        }
+        return ImageWarning(currentName: currentName, replacement: replacement)
     }
 }
 

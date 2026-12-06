@@ -278,6 +278,19 @@ struct ModelMenu: View {
                     }
                 }
             }
+            Section {
+                if workspace.choices["refreshing"].bool() && workspace.choicesBusy {
+                    Text("正在电脑上重新读取…")
+                } else if let error = workspace.choicesError {
+                    Text(L(error))
+                }
+                Button {
+                    workspace.loadChoices(fresh: true)
+                } label: {
+                    Text("刷新电脑上的列表")
+                }
+                .disabled(workspace.choices["refreshing"].bool() && workspace.choicesBusy)
+            }
         }
     }
 
@@ -346,6 +359,19 @@ struct ModeMenu: View {
                                 model.workspace.action("deepseek/permission", ["preset": .string(option["value"].string()), "confirmed": false])
                             }
                         }
+                    }
+                    Section {
+                        if model.workspace.choices["refreshing"].bool() && model.workspace.choicesBusy {
+                            Text("正在电脑上重新读取…")
+                        } else if let error = model.workspace.choicesError {
+                            Text(L(error))
+                        }
+                        Button {
+                            model.workspace.loadChoices(fresh: true)
+                        } label: {
+                            Text("刷新电脑上的列表")
+                        }
+                        .disabled(model.workspace.choices["refreshing"].bool() && model.workspace.choicesBusy)
                     }
                 }
             }

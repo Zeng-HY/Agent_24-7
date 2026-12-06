@@ -737,21 +737,24 @@ public struct ServiceFailure: Error, Sendable, Equatable {
     public let notSubmitted: Bool
     public let draft: String
     public let retryAfter: Int
+    public let imageModels: JSONValue
     public private(set) var voiceResets = ""
 
-    public init(status: Int, code: String = "", detail: String = "", notSubmitted: Bool = false, draft: String = "", retryAfter: Int = 0) {
+    public init(status: Int, code: String = "", detail: String = "", notSubmitted: Bool = false, draft: String = "", retryAfter: Int = 0, imageModels: JSONValue = .null) {
         self.status = status
         self.code = code
         self.detail = detail
         self.notSubmitted = notSubmitted
         self.draft = draft
         self.retryAfter = retryAfter
+        self.imageModels = imageModels
     }
 
     public init(status: Int, body: Data) {
         let error = (try? JSONValue.parse(body)) ?? .null
         self.init(status: status, code: error["code"].string(), detail: error["error"].string(),
-                  notSubmitted: error["not_submitted"].bool(), draft: error["draft"].string(), retryAfter: max(0, error["retry_after"].int()))
+                  notSubmitted: error["not_submitted"].bool(), draft: error["draft"].string(), retryAfter: max(0, error["retry_after"].int()),
+                  imageModels: error["image_models"])
         voiceResets = error["resets"].string()
     }
 

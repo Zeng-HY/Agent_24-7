@@ -134,6 +134,7 @@ extension AppModel {
         let dictionary = VoiceDictionary(reply)
         if body != nil { termRevision += 1 }
         termCache = (owner, id, dictionary)
+        termReadAt = Date()
         return dictionary
     }
 

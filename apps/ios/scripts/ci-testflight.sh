@@ -80,3 +80,5 @@ if grep -h "nearly matches optional requirement" /tmp/xcodebuild_logs/*.log 2>/d
   fail "a delegate method does not match its protocol (warning above)"
 fi
 check_ipa "$(ls build/ios/ipa/*.ipa | head -n 1)" "$BUILD"
+archive=$(ls -d build/ios/xcarchive/*.xcarchive | head -n 1)
+(cd "$archive/dSYMs" && zip -qry "$IOS_DIR/build/dsyms.zip" .)

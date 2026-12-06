@@ -256,6 +256,7 @@ public final class AppModel {
     /// How each computer's voice goes, and when it was last asked (ms; see AppModel+Archive).
     @ObservationIgnored var voiceRoutes: [String: VoiceRouteDecision] = [:]
     var termCache: (scope: String, device: String, dictionary: VoiceDictionary)?
+    public private(set) var termReadAt: Date?
     @ObservationIgnored var termRevision = 0
 
     /// Archives under way by row; 撤销 waits for its own to finish first.

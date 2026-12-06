@@ -12098,6 +12098,66 @@
           }
         }
       }
+    },
+    "%@ 看不了图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can’t read pictures"
+          }
+        }
+      }
+    },
+    "换成 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to %@"
+          }
+        }
+      }
+    },
+    "换成 %@ 再发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send again with %@"
+          }
+        }
+      }
+    },
+    "实时连接重连中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnecting live updates…"
+          }
+        }
+      }
+    },
+    "正在交给 %@…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handing to %@…"
+          }
+        }
+      }
+    },
+    "正在交给 %@… %lld 秒": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handing to %@… %lld s"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
