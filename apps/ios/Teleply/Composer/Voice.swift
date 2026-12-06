@@ -178,6 +178,7 @@ nonisolated private final class PongBox: @unchecked Sendable {
     func answer(_ ok: Bool) { lock.withLock { value = ok } }
     var answered: Bool? { lock.withLock { value } }
 }
+
 /// AudioFile accesses its seekable memory synchronously, only inside one encoder task.
 nonisolated private final class VoiceFileBytes {
     var data = Data()
@@ -874,6 +875,10 @@ final class VoiceInput {
                         let end: JSONValue = ["type": "end", "stats": stats]
                         try await socket.send(.string(String(decoding: try end.encoded(), as: UTF8.self)))
                         guard s.connectionID == id else { return }
+                        // The server answers pings only between messages it reads; after end it is busy with the last
+                        // segments and the tidy, so the 60 s wait below takes over from the pings.
+                        s.pinger?.cancel()
+                        s.pinger = nil
                         s.deadline = Task {
                             do { try await Task.sleep(for: .seconds(60)) } catch { return }
                             if s.connectionID == id { self.failCloud(s, "offline") }
@@ -943,7 +948,8 @@ final class VoiceInput {
     }
 
     /// A stalled network (Wi‑Fi up, nothing getting through) raises no error by itself: a ping every 10 s that has no
-    /// pong 6 s later counts as a dropped connection.
+    /// pong 10 s later counts as a dropped connection. The server pongs between the messages it reads, and it stops
+    /// reading while three segments are being transcribed, which takes a few seconds; hence 10 s, not less.
     private func watchCloud(_ s: Session, socket: URLSessionWebSocketTask, id: UUID) {
         s.pinger?.cancel()
         s.pinger = Task { [weak self] in
@@ -952,7 +958,7 @@ final class VoiceInput {
                 guard s.connectionID == id else { return }
                 let pong = PongBox()
                 socket.sendPing { error in pong.answer(error == nil) }
-                do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
                 guard s.connectionID == id else { return }
                 if pong.answered != true {
                     self?.failCloud(s, "offline")
@@ -1345,6 +1351,7 @@ final class VoiceInput {
         }
         return nil
     }
+
     private func startPhone(_ s: Session, notice: Bool) {
         if SFSpeechRecognizer.authorizationStatus() == .authorized, let recognizer = phoneRecognizer() {
             s.recognizer = recognizer
@@ -1411,6 +1418,7 @@ final class VoiceInput {
         s.recognizer = recognizer
         startRecognition(s, recognizer: recognizer)
     }
+
     /// Each answer replaces only its own stretch; the stretches before a pause stay, shown as settled words.
     private func heardOnPhone(_ s: Session, generation: Int, text: String?, closes: Bool,
                               start: Double, end: Double, done: Bool, errorCode: Int) {

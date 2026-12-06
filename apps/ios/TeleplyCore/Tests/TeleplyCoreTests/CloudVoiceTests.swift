@@ -70,8 +70,8 @@ struct CloudVoiceTests {
     }
 
     @Test func phoneRecognizerFollowsProLanguage() {
-        #expect(phoneRecognizerLanguage(for: "When I try to say something the whole service seems to break down") == "en-US")
-        #expect(phoneRecognizerLanguage(for: "我说话的时候网络断了，整个服务好像就崩了") == "zh-CN")
+        #expect(phoneRecognizerLanguage(for: "Please run the tests again and tell me what failed this time") == "en-US")
+        #expect(phoneRecognizerLanguage(for: "今天下午三点开会，记得把报告发给大家看一下") == "zh-CN")
         #expect(phoneRecognizerLanguage(for: "把 Codex 和 Claude 的 settings 都改一下 then run the tests again") == nil)
         #expect(phoneRecognizerLanguage(for: "Run the tests") == nil)
         #expect(phoneRecognizerLanguage(for: "") == nil)
