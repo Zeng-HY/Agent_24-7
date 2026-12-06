@@ -285,7 +285,7 @@ private fun SourceChips(s: ReaderState, vm: ReaderViewModel) {
         ) {
             options.forEach { (value, label) ->
                 val selected = if (value == "all") s.listSource == "all" else value in selectedIds
-                SourceChip(label, selected, !s.busy, Modifier.onPlaced { spans[value] = it.positionInParent().x.toInt().let { x -> x..x + it.size.width } }) {
+                SourceChip(label, selected, !s.listLocked, Modifier.onPlaced { spans[value] = it.positionInParent().x.toInt().let { x -> x..x + it.size.width } }) {
                     vm.listDisplay(source = toggledListSource(s.listSource, value, known ?: emptyList(), s.catalog.multiList))
                 }
             }
@@ -489,12 +489,12 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
         item(key = "chat:$key") {
             when {
                 // 未分组的会话: a row that only folds its sessions.
-                chat.group -> ChatRow(chat, first = index == 0, enabled = !s.busy, open = open, modifier = Modifier.animateItem()) { toggleFold(key) }
+                chat.group -> ChatRow(chat, first = index == 0, enabled = !s.listLocked, open = open, modifier = Modifier.animateItem()) { toggleFold(key) }
                 // A search hit can be a child displayed at the top level.
-                chat.kind.isNotBlank() -> ChatRow(chat, first = index == 0, enabled = !s.busy, modifier = Modifier.animateItem()) { vm.openChild(chat, null) }
+                chat.kind.isNotBlank() -> ChatRow(chat, first = index == 0, enabled = !s.listLocked, modifier = Modifier.animateItem()) { vm.openChild(chat, null) }
                 else -> Box(Modifier.animateItem()) {
-                    SwipeArchive(key, swipe, chat.status == "running", !s.busy && s.catalog.can(chat.app) { it.archive }, { vm.archive(chat) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
-                        ChatRow(chat, first = index == 0, enabled = !s.busy) { vm.open(chat) }
+                    SwipeArchive(key, swipe, chat.status == "running", !s.listLocked && s.catalog.can(chat.app) { it.archive }, { vm.archive(chat) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
+                        ChatRow(chat, first = index == 0, enabled = !s.listLocked) { vm.open(chat) }
                     }
                 }
             }
@@ -505,7 +505,7 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
             val indent = (12 * (row.depth - 1)).dp
             when {
                 child != null -> item(key = "child:$parentKey:${chatKey(child)}") {
-                    ChildRow(child, row.parent, row.depth, !s.busy, Modifier.animateItem(), { vm.unlinkDelegated(child) }) { vm.openChild(child, row.parent) }
+                    ChildRow(child, row.parent, row.depth, !s.listLocked, Modifier.animateItem(), { vm.unlinkDelegated(child) }) { vm.openChild(child, row.parent) }
                 }
                 row.remaining > 0 -> item(key = "more:$parentKey") {
                     Text("再显示 ${minOf(50,row.remaining)} 个（共 ${row.parent.childCount} 个）", style = MaterialTheme.typography.note,
@@ -520,7 +520,7 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
     }
     if (s.listMore) item(key = "more") {
         Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
-            PillButton("加载更多对话", vm::moreChats, enabled = !s.busy)
+            PillButton("加载更多对话", vm::moreChats, enabled = !s.listLocked)
         }
     }
 }

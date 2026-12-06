@@ -89,6 +89,8 @@ data class ReaderState(
     val anchor: ReadingPosition? = null, val scrollRevision: Int = 0, val fixture: Boolean = false,
     /** Web list display (spec 4.1): source "all" or one app; sort updated / created; status all / running / waiting / done; group none / project / app. */
     val listSource: String = "all", val listSort: String = "updated", val listStatus: String = "all", val listGroup: String = "none",
+    /** The list read again after 返回 (12-06): it shows the progress line but leaves rows and chips usable (see [listLocked]). */
+    val listRefreshing: Boolean = false,
     /** Page meta of the open conversation (title, folder, status, runtime) for the context ring and 会话状态. */
     val runtime: String = "{}",
     /** Sidebar tree from /api/chat/projects (spec 4.2). */
@@ -125,6 +127,9 @@ data class SourceInfo(val device: String = "", val apps: List<String>? = null, v
 
 /** The desktop apps, in the order the web and the sidebar show them (from the active catalog's defaults). */
 val SourceOrder: List<String> get() = AgentCatalogSnapshot.Builtin.order
+
+/** The list's rows and chips wait for an action under way, except the read again after 返回 (12-06). */
+val ReaderState.listLocked: Boolean get() = busy && !listRefreshing
 
 /** What the computer in use offers; null while not known (never another computer's list). */
 fun ReaderState.knownApps(): List<String>? = sources.apps?.takeIf { device != null && sources.device == device.id }
@@ -312,7 +317,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
 
     private fun operation(block: suspend (Int) -> Unit) {
         work?.cancel(); val g = ++generation
-        mutable.update { it.copy(busy=true,error=null,errorDetail=null) }
+        mutable.update { it.copy(busy=true,listRefreshing=false,error=null,errorDetail=null) }
         work = viewModelScope.launch {
             try { block(g) }
             catch (e: CancellationException) { throw e }
@@ -1106,8 +1111,12 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         if(s.screen==Screen.Reading) {
             // Back in the list it is read again (web closeConv → loadConvs): a conversation made meanwhile shows.
             operation { g ->
-                commit(g) { it.copy(screen=Screen.Chats,chat=null,hits=emptyList(),searched=false) }; persistSelection(s.scope,s.device?.id.orEmpty(),"","")
-                if(state.value.chats.isEmpty()) loadChats(g) else try { mergeFirstPage(g) } catch(e:CancellationException) { throw e } catch(_:Exception) { }
+                // The rows stay usable while this read runs (12-06): a tap starts another action, which cancels it.
+                commit(g) { it.copy(screen=Screen.Chats,chat=null,hits=emptyList(),searched=false,listRefreshing=true) }
+                try {
+                    persistSelection(s.scope,s.device?.id.orEmpty(),"","")
+                    if(state.value.chats.isEmpty()) loadChats(g) else try { mergeFirstPage(g) } catch(e:CancellationException) { throw e } catch(_:Exception) { }
+                } finally { commit(g) { it.copy(listRefreshing=false) } }
             }
         } else if(s.screen==Screen.Chats) computers()
         else if(s.screen==Screen.Devices && s.device!=null) { work?.cancel(); generation++; mutable.update { it.copy(screen=Screen.Chats,busy=false,error=null) } }

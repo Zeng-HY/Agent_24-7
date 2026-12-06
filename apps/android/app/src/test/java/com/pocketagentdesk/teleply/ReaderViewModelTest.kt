@@ -141,6 +141,12 @@ class ReaderViewModelTest {
     @Test fun returnGoesToListAndDoesNotIssueCommands()=runTest(dispatcher) {
         val vm=ready();vm.open(vm.state.value.chats.first());advanceUntilIdle();vm.back();advanceUntilIdle();assertEquals(Screen.Chats,vm.state.value.screen);assertNull(vm.state.value.chat)
     }
+    /** 12-06: the read of the list after 返回 leaves its rows usable; only other actions lock them. */
+    @Test fun returnKeepsTheListUsableWhileItIsReadAgain()=runTest(dispatcher) {
+        assertFalse(ReaderState(busy=true,listRefreshing=true).listLocked);assertTrue(ReaderState(busy=true).listLocked)
+        val vm=ready();vm.open(vm.state.value.chats.first());advanceUntilIdle();vm.back();advanceUntilIdle()
+        assertFalse(vm.state.value.listRefreshing);assertFalse(vm.state.value.busy);assertEquals(Screen.Chats,vm.state.value.screen)
+    }
     /** 10-27 ("保持每次点开对话都在最新的地方"): every opening reads the latest page; a place is kept for the same read only. */
     @Test fun everyOpeningReadsTheLatestPageAndKeepsNoPlaceAcrossOpenings()=runTest(dispatcher) {
         val api=TestApi();val vm=ready(api);val chat=vm.state.value.chats.first()
