@@ -89,7 +89,7 @@ struct ChatListView: View {
     @ViewBuilder
     private var notes: some View {
         VStack(spacing: 0) {
-            DelayedProgressLine(busy: model.listPageBusy)
+            DelayedProgressLine(busy: model.listPageBusy || model.listRefreshing)
             if model.fixture && model.recording == nil && !LaunchOptions.storeShots {
                 NoteBar(text: "示例模式，未连接电脑", tone: .info)
             }

@@ -125,6 +125,9 @@ public final class AppModel {
     /// The sign-in ran out; the place is kept for after signing in again.
     public internal(set) var expired = false
     public internal(set) var busy = false
+    /// The list read again after 返回 (12-06): it draws the progress line but leaves the rows usable, since a tap
+    /// starts another action, which cancels it. Before, every row stayed greyed until the read was back.
+    public internal(set) var listRefreshing = false
     public var error: String?
     /// The list's own failure while it is beside a conversation (the page's [error] stays the conversation's).
     public internal(set) var listError: String?
@@ -373,6 +376,7 @@ public final class AppModel {
         listGeneration = 0
         busyLanes = []
         busy = false
+        listRefreshing = false
     }
 
     private func run(_ lane: WorkLane, _ g: Int, _ block: @escaping (Int) async throws -> Void) -> Task<Void, Never> {
@@ -913,7 +917,7 @@ public final class AppModel {
 
     /// What the list disables its rows and chips for: its own actions and page actions, or on a phone whatever is
     /// under way. A conversation loading beside it leaves the list usable.
-    public var listPageBusy: Bool { sideBySide ? listPollHeld : busy }
+    public var listPageBusy: Bool { sideBySide ? listPollHeld : busy && !listRefreshing }
 
     /// 外观: 跟随系统 / 浅色 / 深色.
     public func setAppearance(_ value: String) {
@@ -982,10 +986,12 @@ public final class AppModel {
             }
             operation(sideBySide ? .list : .page) { [weak self] g in
                 guard let self else { return }
+                defer { if self.current(g) { self.listRefreshing = false } }
                 await self.persistSelection(scope: self.scope, device: self.device?.id ?? "")
                 // Back in the list it is read again (web closeConv → loadConvs): a conversation made meanwhile shows.
                 if self.chats.isEmpty { try await self.loadChats(g) } else { try? await self.mergeFirstPage(g) }
             }
+            listRefreshing = true
         case .devices where device != nil:
             cancelWork()
             screen = .chats
