@@ -1080,6 +1080,8 @@ class ClaudeAgent(Agent):
             handler._json(self.attach_capabilities_now(handler, tid, {
                 **handler.server.claude.state(tid, q.get("fresh") == "1"),
                 "images": handler.server.codex.message_images(tid),
+                # 12-07: claude/catalog without fresh never opens the desktop's menus, so phones may read it ahead.
+                "catalog_quiet": True,
             }))
         except Exception as exc:
             handler._json({"error": str(exc)}, 400)

@@ -55,6 +55,12 @@ def model_label(name):
     return re.sub(r'\s+(?:Low|Medium|High|Extra|Max|Ultracode)(?:\s+.*)?$','',name)
 
 
+def model_name_from_id(model_id):
+    """'Opus 5.5' for claude-opus-5-5 (the form the menu names take), for a session whose model no kept list names."""
+    match=re.fullmatch(r'claude-([a-z]+)-(\d+(?:-\d+)*)',model_id or '')
+    return f"{match[1].title()} {match[2].replace('-','.')}" if match else (model_id or '')
+
+
 def effort_label(name):
     match=re.search(r'\b(Low|Medium|High|Extra|Max|Ultracode)\b',name or '')
     return match[1] if match else None
@@ -935,6 +941,8 @@ class Controller:
                         option['selected']=False
                         if option.get('range'):option['range']['value']=None
                     return copy
+                # 12-07 (user: 「不要用桌面端，因为桌面端肯定是最后的办法」): without 刷新 the desktop's menus stay shut.
+                return self._quiet_catalog(recorded)
             def run():
                 result={'model_id':recorded.get('model'),'updated_at':int(time.time()*1000),'cached':False}
                 for kind in ('model','effort','fast'):
@@ -950,6 +958,24 @@ class Controller:
             self.catalogs[tid]=result
             self._save_catalogs()
             return result
+    def _quiet_catalog(self,recorded):
+        """The model menu without opening the desktop's menus (12-07). Claude Code offers no way for another program to
+        read a desktop session's model list, so: the newest list read on this PC (the same in every session), with this
+        session's model ticked by its name; or, when none was ever read, only the model the session records. Efforts
+        and speed belong to one model, so another model's are not shown: 刷新电脑上的列表 reads them once."""
+        model_id=recorded.get('model')
+        newest=next((v for v in reversed(list(self.catalogs.values())) if isinstance(v,dict) and v.get('model')),None)
+        later='这个模型的推理强度和速度还没在电脑上读过，点「刷新电脑上的列表」读一次'
+        result={'model_id':model_id,'effort':[],'fast':[],'effort_reason':later,'fast_reason':later,
+                'updated_at':(newest or {}).get('updated_at'),'cached':True,'borrowed':True}
+        if newest:
+            result['model']=[{**row,'selected':bool(model_id) and self._model_id(row.get('name',''))==model_id}
+                             for row in json.loads(json.dumps(newest['model']))]
+        else:
+            name=self._model_name(model_id) or model_name_from_id(model_id)
+            result['model']=[{'name':name,'type':'MenuItemControl','selected':True}] if name else []
+            result['model_reason']='别的模型要先在电脑上读一次列表：点「刷新电脑上的列表」'
+        return result
     # -- a new conversation's model and effort (10-14: the new-conversation sheet had no way to pick them)
     def _model_id(self,name):
         """The model id behind a menu name: claude-<name> ('Sonnet 5.5' -> claude-sonnet-5-5, the form all four ids took on

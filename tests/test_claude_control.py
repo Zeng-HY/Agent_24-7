@@ -62,6 +62,37 @@ class Tests(unittest.TestCase):
         c=Controller(Desktop());c._document=lambda item,*a:(1,root,None)
         with patch('claude_control.winctl.press',side_effect=AssertionError('no Escape into the composer')):
             self.assertIsNone(c._dismiss_popup({'id':'s'}))
+    def test_without_refresh_the_desktop_menus_stay_shut(self):
+        # 12-07 (user: 「不要用桌面端，因为桌面端肯定是最后的办法」): only 刷新 may open Claude's menus on the PC
+        import tempfile
+        from claude_control import model_name_from_id
+        c=Controller(Desktop());c.catalog_path=Path(tempfile.mkdtemp())/'c.json';c._save_catalogs=lambda:None
+        def no_menu(*a):raise AssertionError('a desktop menu was opened')
+        c._menu=no_menu;c._dismiss_popup=no_menu
+        opus={'model_id':'claude-opus-5-5','updated_at':1,'model':[{'name':'Opus 5.5','type':'MenuItemControl','selected':True},
+              {'name':'Sonnet 5.5','type':'MenuItemControl','selected':False}],'effort':[{'name':'Max','selected':True}],'fast':[]}
+        with patch('claude_control.chats.find',return_value={'id':'s2','title':'t'}),patch('claude_control.settings',return_value={'model':'claude-sonnet-5-5'}):
+            c.catalogs={}
+            bare=c.catalog('s2')
+            c.catalogs={'s1':opus}
+            other=c.catalog('s2')
+            c.catalogs={'s1':opus,'s3':{**opus,'model_id':'claude-sonnet-5-5'}}
+            same=c.catalog('s2')
+            c.catalogs={'s2':{**opus,'model_id':'claude-sonnet-5-5'}}
+            own=c.catalog('s2')
+        # nothing read on this PC yet: only the model the session records, named as the menu names it
+        self.assertEqual(bare['model'],[{'name':'Sonnet 5.5','type':'MenuItemControl','selected':True}])
+        self.assertTrue(bare['model_reason'] and bare['borrowed'] and bare['cached'])
+        # another model's list: its rows, this session's model ticked, its efforts left for 刷新
+        self.assertEqual([(v['name'],v['selected']) for v in other['model']],[('Opus 5.5',False),('Sonnet 5.5',True)])
+        self.assertEqual((other['effort'],other['fast'],other['model_id']),([],[],'claude-sonnet-5-5'))
+        self.assertTrue(other['effort_reason'])
+        self.assertTrue(opus['model'][0]['selected'])  # the kept list itself is not changed
+        # a list on the same model, and the session's own list, are used as before
+        self.assertTrue(same['borrowed'] and same['effort'][0]['selected'] is False)
+        self.assertTrue(own['cached'] and 'borrowed' not in own and own['effort'][0]['selected'])
+        self.assertEqual((model_name_from_id('claude-fable-5-2'),model_name_from_id('claude-opus-5'),model_name_from_id('x')),
+                         ('Fable 5.2','Opus 5','x'))
     def test_new_conversation_options_from_the_menus_kept(self):
         # 10-14: steps whose name was never read on a model take the name another model gave the same step
         import tempfile
