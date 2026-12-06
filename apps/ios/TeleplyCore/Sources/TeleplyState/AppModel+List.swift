@@ -12,6 +12,13 @@ extension AppModel {
     /// Whether the computer in use supports selecting multiple assistants at once on the list.
     public var multiList: Bool { catalog.multiList }
 
+    /// [multiList] for the computer in use, true while its catalog has not been asked yet: a remembered set is kept
+    /// until the computer says it cannot list several assistants at once (12-06 review: no store read racing a tap).
+    var multiListOrUnknown: Bool {
+        guard let id = device?.id else { return multiList }
+        return agentCatalog.snapshotIfAny(for: id)?.multiList ?? true
+    }
+
     /// Where a new conversation starts: [wanted] when this computer has it, otherwise the first app it has.
     public func newApp(_ wanted: String) -> String {
         guard let apps = knownApps else { return wanted }
@@ -248,7 +255,7 @@ extension AppModel {
 
     /// The computer answered with its apps: a list filter on one it does not have is trimmed or goes back to 全部.
     func fitSources(_ apps: [String]) {
-        let fitted = fittedListSource(listSource, known: apps, multi: multiList)
+        let fitted = fittedListSource(listSource, known: apps, multi: multiListOrUnknown)
         guard fitted != listSource else { return }
         listSource = fitted
         chats = []
@@ -328,17 +335,10 @@ extension AppModel {
             let apps = treeApps(tree, catalog: snapshot)
             if sources.apps != apps { sources.apps = apps }
         }
-        if snapshot.fromServer {
-            let scope = self.scope
-            Task { [weak self] in
-                guard let self else { return }
-                let stored = await self.rememberedListSource(scope: scope, device: id)
-                guard self.device?.id == id, self.scope == scope else { return }
-                let fitted = fittedListSource(stored ?? self.listSource, known: self.knownApps, multi: snapshot.multiList)
-                if fitted != self.listSource {
-                    self.listDisplay(source: fitted, remember: false)
-                }
-            }
+        // A computer that answered without `list_apps: multi` (or with 404) lists one assistant at a time: a set kept
+        // from before is cut to its first one, not saved, so the computer gets back the set once it can list it.
+        if agentCatalog.snapshotIfAny(for: id)?.multiList == false, listSourceIDs(listSource).count > 1 {
+            listDisplay(source: fittedListSource(listSource, known: knownApps, multi: false), remember: false)
         }
     }
 

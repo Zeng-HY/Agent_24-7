@@ -635,7 +635,7 @@ public final class AppModel {
             let known = await cachedSources(scope: scope, device: found.id)
             let stored = await rememberedListSource(scope: scope, device: found.id)
             guard current(g) else { return }
-            listSource = fittedListSource(stored ?? "all", known: known, multi: agentCatalog.snapshotIfAny(for: found.id)?.multiList ?? false)
+            listSource = fittedListSource(stored ?? "all", known: known, multi: agentCatalog.snapshotIfAny(for: found.id)?.multiList ?? true)
             device = found
             screen = .chats
             sources = SourceInfo(device: found.id, apps: known, loading: true, cached: known != nil)
@@ -704,7 +704,7 @@ public final class AppModel {
                     let known = await cachedSources(scope: scope, device: verified.id)
                     let stored = await rememberedListSource(scope: scope, device: verified.id)
                     guard current(g) else { return }
-                    listSource = fittedListSource(stored ?? "all", known: known, multi: agentCatalog.snapshotIfAny(for: verified.id)?.multiList ?? false)
+                    listSource = fittedListSource(stored ?? "all", known: known, multi: agentCatalog.snapshotIfAny(for: verified.id)?.multiList ?? true)
                     sources = SourceInfo(device: verified.id, apps: known, loading: true, cached: known != nil)
                 }
                 if knownApps == nil || sources.failed != nil { loadTree(force: true) }
@@ -766,7 +766,7 @@ public final class AppModel {
             let known = same ? self.sources.apps : await self.cachedSources(scope: self.scope, device: computer.id)
             let stored = await self.rememberedListSource(scope: self.scope, device: computer.id)
             guard self.current(g) else { return }
-            let filter = fittedListSource(stored ?? self.listSource, known: known, multi: self.agentCatalog.snapshotIfAny(for: computer.id)?.multiList ?? false)
+            let filter = fittedListSource(stored ?? self.listSource, known: known, multi: self.agentCatalog.snapshotIfAny(for: computer.id)?.multiList ?? true)
             // Old content goes before selecting, even if the new selection fails.
             self.delegationRevision += 1
             self.delegationInfer = nil
