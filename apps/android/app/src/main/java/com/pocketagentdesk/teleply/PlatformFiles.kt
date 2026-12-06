@@ -59,6 +59,50 @@ fun photoPreview(context:Context,source:File):String? = runCatching {
     file.path
 }.getOrNull()
 
+/**
+ * Shrinks a large JPEG/HEIC/HEIF camera photo before upload so its longer side is 2560 px, upright as the camera held
+ * it, saved as JPEG (quality 85) beside [source]. Returns null for PNG/GIF/WebP, photos already <= 2560 px, or any
+ * decode/write failure so the original file is uploaded unchanged.
+ */
+@android.annotation.SuppressLint("ExifInterface")
+fun shrinkForUpload(context:Context,source:File,name:String):Pair<File,String>? {
+    val ext=name.substringAfterLast('.',"").lowercase()
+    if(ext !in setOf("jpg","jpeg","heic","heif")) return null
+    var outFile:File?=null
+    return runCatching {
+        val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+        BitmapFactory.decodeFile(source.path,bounds)
+        val longest=maxOf(bounds.outWidth,bounds.outHeight)
+        if(longest<=2560) return null
+        var sample=1
+        while(longest/(sample*2)>=2560) sample*=2
+        val decoded=BitmapFactory.decodeFile(source.path,BitmapFactory.Options().apply { inSampleSize=sample }) ?: return null
+        val decLongest=maxOf(decoded.width,decoded.height)
+        if(decLongest<=0) { decoded.recycle();return null }
+        val targetW=if(decoded.width>=decoded.height) 2560 else ((decoded.width.toLong()*2560L+decLongest/2)/decLongest).toInt().coerceAtLeast(1)
+        val targetH=if(decoded.height>=decoded.width) 2560 else ((decoded.height.toLong()*2560L+decLongest/2)/decLongest).toInt().coerceAtLeast(1)
+        val scaled=if(decoded.width==targetW && decoded.height==targetH) decoded else Bitmap.createScaledBitmap(decoded,targetW,targetH,true)
+        if(scaled!==decoded) decoded.recycle()
+        val turn=when(android.media.ExifInterface(source.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,android.media.ExifInterface.ORIENTATION_NORMAL)) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f;android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f;android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f;else -> 0f
+        }
+        val upright=if(turn==0f) scaled else Bitmap.createBitmap(scaled,0,0,scaled.width,scaled.height,Matrix().apply { postRotate(turn) },true)
+        if(upright!==scaled) scaled.recycle()
+        val flat=if(!upright.hasAlpha()) upright else androidx.core.graphics.createBitmap(upright.width,upright.height).also { Canvas(it).apply { drawColor(android.graphics.Color.WHITE);drawBitmap(upright,0f,0f,null) } }
+        if(flat!==upright) upright.recycle()
+        val stem=safeShareName(name).substringBeforeLast('.').ifBlank { "photo" }
+        val newName="$stem-2560.jpg"
+        val file=File(source.parentFile ?: context.cacheDir,newName)
+        outFile=file
+        try {
+            file.outputStream().use { check(flat.compress(Bitmap.CompressFormat.JPEG,85,it)) }
+        } finally {
+            flat.recycle()
+        }
+        file to newName
+    }.onFailure { outFile?.delete() }.getOrNull()
+}
+
 /** A preview drawn small for its tile, about [px] on its shorter side; null once it is gone (the system may clear caches). */
 fun photoThumbnail(path:String,px:Int):Bitmap? = runCatching {
     val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }

@@ -87,4 +87,36 @@ class PlatformAndroidTest {
         try { manager.enable(store.prefs.origin,ChatKey("owner",api.a.id,"chat"));fail() } catch(_:IllegalStateException) { }
         assertNull(manager.state.value);assertTrue(context.getSystemService(JobScheduler::class.java).allPendingJobs.isEmpty())
     }
+    @Test fun shrinkKeepsPngAndShrinksBigJpeg() {
+        val dir = File(context.cacheDir, "shrink-test-" + System.nanoTime()).apply { mkdirs() }
+        val bigJpeg = File(dir, "big.jpg")
+        val smallPng = File(dir, "shot.png")
+        var shrunkFile: File? = null
+        try {
+            val jpegBmp = android.graphics.Bitmap.createBitmap(4032, 3024, android.graphics.Bitmap.Config.ARGB_8888)
+            bigJpeg.outputStream().use { assertTrue(jpegBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)) }
+            jpegBmp.recycle()
+
+            val pngBmp = android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888)
+            smallPng.outputStream().use { assertTrue(pngBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+            pngBmp.recycle()
+
+            assertNull(shrinkForUpload(context, smallPng, "shot.png"))
+
+            val result = shrinkForUpload(context, bigJpeg, "photo.jpg")
+            assertNotNull(result)
+            shrunkFile = result!!.first
+            assertEquals("photo-2560.jpg", result.second)
+            assertEquals(dir, shrunkFile.parentFile)
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(shrunkFile.path, bounds)
+            assertEquals(2560, maxOf(bounds.outWidth, bounds.outHeight))
+            assertEquals(1920, minOf(bounds.outWidth, bounds.outHeight))
+        } finally {
+            shrunkFile?.delete()
+            bigJpeg.delete()
+            smallPng.delete()
+            dir.delete()
+        }
+    }
 }

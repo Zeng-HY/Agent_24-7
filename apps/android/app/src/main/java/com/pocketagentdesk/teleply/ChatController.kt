@@ -41,7 +41,9 @@ internal const val DesktopDraftKey="_desktop_draft"
 internal const val SendErrorKey="_send_error"
 /** 11-26: the computer answered `unknown` without `missing`; kept so the bar can add its one line of explanation. */
 internal const val ReceiptUnknownKey="_receipt_unknown"
-private val LocalKeys=listOf(ClaudeOffset,ClaudeCheckText,DesktopDraftKey,SendErrorKey,ReceiptUnknownKey)
+internal const val SendCodeKey="_send_code"
+internal const val ImageModelsKey="_image_models"
+private val LocalKeys=listOf(ClaudeOffset,ClaudeCheckText,DesktopDraftKey,SendErrorKey,ReceiptUnknownKey,SendCodeKey,ImageModelsKey)
 /** Labels of sends still to be settled, and of a send taken off the list by the user. */
 private val Unsettled=listOf("提交中","送达状态待确认","已接收","已排队",MissingLabel)
 const val RemovedLabel="已移除"
@@ -135,16 +137,51 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                                     if(foreground) pollWaitingSteer(next,service,synthetic)
                                 }
                             } else null
-                            try { service.events(next.device,next.chat).collect { frame ->
-                            if(t==token) {
-                                onFrame(frame)
-                                update(next) { it.copy(connection="实时连接正常",control=frame.control?.let { c -> mergeControl(it.control,c) } ?: it.control,revision=it.revision+if(frame.messages.isNotEmpty()) 1 else 0) }
-                                if(frame.control!=null) state.value.submissions.filter { r ->
-                                    r.action=="stop" && r.label.contains("等待") || r.label=="已排队" && r.request !in queuedWithoutEvidence && frame.control.queued.none { it.id==r.request }
-                                }.forEach { reconcile(it,service,synthetic) }
-                                retry=1000L
+                            if(synthetic) {
+                                try { service.events(next.device,next.chat).collect { frame ->
+                                if(t==token) {
+                                    onFrame(frame)
+                                    update(next) { it.copy(connection="实时连接正常",control=frame.control?.let { c -> mergeControl(it.control,c) } ?: it.control,revision=it.revision+if(frame.messages.isNotEmpty()) 1 else 0) }
+                                    if(frame.control!=null) state.value.submissions.filter { r ->
+                                        r.action=="stop" && r.label.contains("等待") || r.label=="已排队" && r.request !in queuedWithoutEvidence && frame.control.queued.none { it.id==r.request }
+                                    }.forEach { reconcile(it,service,synthetic) }
+                                    retry=1000L
+                                }
+                                } } finally { polling?.cancel();steerWatch?.cancel() }
+                            } else {
+                                var streamRetry=1000L
+                                try {
+                                    while(isActive && t==token) {
+                                        val opened=System.currentTimeMillis()
+                                        var ended=false
+                                        try {
+                                            service.events(next.device,next.chat).collect { frame ->
+                                                if(t==token) {
+                                                    onFrame(frame)
+                                                    update(next) { it.copy(connection="实时连接正常",control=frame.control?.let { c -> mergeControl(it.control,c) } ?: it.control,revision=it.revision+if(frame.messages.isNotEmpty()) 1 else 0) }
+                                                    if(frame.control!=null) state.value.submissions.filter { r ->
+                                                        r.action=="stop" && r.label.contains("等待") || r.label=="已排队" && r.request !in queuedWithoutEvidence && frame.control.queued.none { it.id==r.request }
+                                                    }.forEach { reconcile(it,service,synthetic) }
+                                                    retry=1000L
+                                                }
+                                            }
+                                            ended=true
+                                        } catch(e:CancellationException) { throw e }
+                                        catch(e:ServiceFailure) { if(e.status in listOf(401,403,404)) throw e }
+                                        catch(_:Exception) { }
+                                        if(ended || !isActive || t!=token) break
+                                        if(System.currentTimeMillis()-opened>30_000) streamRetry=1000L
+                                        update(next) { it.copy(connection="实时连接重连中") }
+                                        delay(streamRetry)
+                                        streamRetry=(streamRetry*2).coerceAtMost(15_000)
+                                        state.value.submissions.filter { it.label in Unsettled }.forEach {
+                                            try { reconcile(it,service,synthetic) }
+                                            catch(e:CancellationException) { throw e }
+                                            catch(_:Exception) { }
+                                        }
+                                    }
+                                } finally { polling?.cancel();steerWatch?.cancel() }
                             }
-                            } } finally { polling?.cancel();steerWatch?.cancel() }
                         }
                         // Fixtures with no stream do not spin forever in tests.
                         update(next) { it.copy(connection=if(synthetic) "本地固定场景" else "实时连接已结束") }
@@ -275,14 +312,40 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         val k=key ?: return;val service=api ?: return
         if(sendDisabled(k.app) || record.action!="send" || record.label!=MissingLabel) return
         if(k!=ChatKey(record.scope,record.device,record.chat,record.app) || !foreground || !state.value.ready || !state.value.control.available || !inFlight.add(k)) return
+        sendAgain(k,service,record)
+    }
+    private fun sendAgain(k:ChatKey,service:ReadApi,record:Submission) {
         val body=runCatching { JSONObject(record.body) }.getOrNull()
-        if(body==null || body.string("request_id")!=record.request) { inFlight.remove(k);return }
+        if(body==null || body.string("request_id")!=record.request) { inFlight.remove(k);update(k) { it.copy(submitting=false) };return }
         LocalKeys.forEach { body.remove(it) }
         val next=record.copy(label="提交中",body=body.toString())
         update(k) { it.copy(submitting=true,error=null) }
         val synthetic=fixture
         val binding=token
         scope.launch { dispatch(k,service,"send",body,next,synthetic,binding,draftVersions[k] ?: 0,clearDraft=false,resend=true) }
+    }
+    fun resendWithModel(record:Submission,provider:String,model:String) {
+        val k=key ?: return;val service=api ?: return
+        val old=runCatching { JSONObject(record.body) }.getOrNull() ?: return
+        if(k!=ChatKey(record.scope,record.device,record.chat,record.app) || record.action!="send" || record.label!="未接收" || old.optString(SendCodeKey)!="image_unsupported") return
+        if(sendDisabled(k.app) || !foreground || !state.value.ready || !state.value.control.available || !inFlight.add(k)) return
+        update(k) { it.copy(submitting=true,error=null) }
+        scope.launch {
+            try {
+                val effort=runCatching { JSONObject(state.value.control.raw) }.getOrDefault(JSONObject()).optJSONObject("settings")?.optString("reasoningEffort").orEmpty()
+                val settings=JSONObject().put("provider",provider).put("model",model).apply { if(effort.isNotBlank()) put("reasoningEffort",effort) }
+                service.detail(k.device,"deepseek/model",body=JSONObject().put("id",k.chat).put("request_id",UUID.randomUUID().toString()).put("settings",settings))
+            } catch(e:CancellationException) {
+                inFlight.remove(k);update(k) { it.copy(submitting=false) };throw e
+            } catch(e:Exception) {
+                inFlight.remove(k);update(k) { it.copy(submitting=false,error=e.message ?: "没换成模型") };return@launch
+            }
+            inFlight.remove(k)
+            if(key!=k || api!==service || sendDisabled(k.app) || !foreground || !state.value.ready || !state.value.control.available || !inFlight.add(k)) {
+                update(k) { it.copy(submitting=false) };return@launch
+            }
+            sendAgain(k,service,record)
+        }
     }
     fun send(queue:Boolean=false) = submit("send",queue=queue)
     /** 执行计划: Codex carries out the plan it made, in normal mode (web codex-ui.js send(planId)); the draft is left alone. */
@@ -455,7 +518,11 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         } catch(e:Exception) {
             if(began) {
                 val failure=e as? ServiceFailure
-                val kept=if(failure?.notSubmitted==true) JSONObject(record.body).put(SendErrorKey,failure.message.orEmpty()).apply { if(failure.draft.isNotBlank()) put(DesktopDraftKey,failure.draft) }.toString() else record.body
+                val kept=if(failure?.notSubmitted==true) JSONObject(record.body).put(SendErrorKey,failure.message.orEmpty()).apply {
+                    if(failure.draft.isNotBlank()) put(DesktopDraftKey,failure.draft)
+                    if(failure.code.isNotBlank()) put(SendCodeKey,failure.code)
+                    failure.imageModels?.takeIf { it.length()>0 }?.let { put(ImageModelsKey,it) }
+                }.toString() else record.body
                 save(record.copy(label=if(failure?.notSubmitted==true) "未接收" else "送达状态待确认",body=kept),synthetic)
                 // 重发: the computer's own words, e.g. 这次请求已提交过，结果尚未确认; the label is back to 待确认.
                 if(resend) failure?.detail?.takeIf { it.isNotBlank() }?.let { message -> update(k) { it.copy(error=message) } }

@@ -873,4 +873,27 @@ class RelayApiTest {
         assertTrue(api.control(device,"alive",false).available)
         assertEquals("/d/$device/api/agents/codex/state",server.takeRequest().requestUrl!!.encodedPath)
     }
+    @Test fun imageRefusalKeepsCodeAndModels()=runTest {
+        val ds=api.forSource("deepseek")
+        response("""{"error":"DeepSeek-V4-Pro 看不了图片：换成 DeepSeek-V4.1-Flash 再发，或者去掉图片","not_submitted":true,"code":"image_unsupported","model":"deepseek-v4-pro","image_models":[{"provider":"deepseek-account","model":"deepseek-flash","name":"DeepSeek-V4.1-Flash"}]}""",400)
+        val refusal=try {
+            ds.command(device,"send",JSONObject().put("id","c1").put("request_id","r1").put("text","hi"))
+            fail("expected ServiceFailure");return@runTest
+        } catch(e:ServiceFailure) { e }
+        server.takeRequest()
+        assertEquals(400,refusal.status)
+        assertEquals("image_unsupported",refusal.code)
+        assertTrue(refusal.notSubmitted)
+        assertEquals(1,refusal.imageModels!!.length())
+        assertEquals("deepseek-flash",refusal.imageModels!!.getJSONObject(0).getString("model"))
+
+        response("""{"error":"参数有误","not_submitted":true}""",400)
+        val plain=try {
+            ds.command(device,"send",JSONObject().put("id","c1").put("request_id","r2").put("text","hi"))
+            fail("expected ServiceFailure");return@runTest
+        } catch(e:ServiceFailure) { e }
+        server.takeRequest()
+        assertEquals(400,plain.status)
+        assertNull(plain.imageModels)
+    }
 }

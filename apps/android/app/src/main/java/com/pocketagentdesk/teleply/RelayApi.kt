@@ -176,7 +176,7 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
                         if (!r.isSuccessful) {
                             if (r.code == 401) vault.write(key, null)
                             val error=runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
-                            throw ServiceFailure(r.code,error.string("code"),error.string("error"),error.optBoolean("not_submitted"),error.string("draft"), r.header("Retry-After")?.toIntOrNull()?.coerceIn(0, 900) ?: 0)
+                            throw ServiceFailure(r.code,error.string("code"),error.string("error"),error.optBoolean("not_submitted"),error.string("draft"), r.header("Retry-After")?.toIntOrNull()?.coerceIn(0, 900) ?: 0, imageModels = error.optJSONArray("image_models"))
                         }
                         if (path !in setOf("/account/logout", "/account/password", "/account/delete")) {
                             val cookie = Cookie.parseAll(root, r.headers).firstOrNull { it.name == "__Host-ar_account" && it.secure && it.httpOnly && it.hostOnly && it.path == "/" && it.value.isNotBlank() && it.expiresAt > System.currentTimeMillis() }

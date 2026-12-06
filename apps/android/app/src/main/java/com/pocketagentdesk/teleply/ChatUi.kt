@@ -321,7 +321,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                     Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) { PillButton("回到最新", { reading = reading.opened(true); vm.latest() }, enabled = !s.busy) }
                 }
                 if (outbox.isNotEmpty()) item(key = "outbox") {
-                    Reading { Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { outbox.forEach { UserBubble(it.text, receipt = it.label, sending = true) } } }
+                    Reading { Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { outbox.forEach { UserBubble(it.text, receipt = it.label, sending = true, sendingSince = it.created, agentName = s.catalog.info(it.app).displayName()) } } }
                 }
             }
         },
@@ -658,6 +658,7 @@ private class Anchor { var coordinates: LayoutCoordinates? = null }
 @Composable
 fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, menus: MenuHostState? = null, sheets: ChatSheets? = null,
                pictures: List<SentPicture> = emptyList(), message: Message? = null, expand: (() -> Unit)? = null, busy: Boolean = false,
+               sendingSince: Long? = null, agentName: String = "",
                load: suspend (SentPicture, Boolean) -> String? = { _, _ -> null }) {
     val p = LocalTeleply.current
     val haptic = LocalHapticFeedback.current
@@ -681,7 +682,6 @@ fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, 
                     .then(if (p.dark) Modifier.border(1.dp, p.bubbleEdge, TeleplyShape.Bubble) else Modifier)
                     .then(if (menus != null) Modifier.pointerInput(text) { detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); openMenu(it) }) } else Modifier)
                     .semantics { if (menus != null) customActions = listOf(CustomAccessibilityAction("更多操作") { openMenu(null); true }) }
-                    .graphicsLayer { alpha = if (sending) 0.6f else 1f }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 CompositionLocalProvider(LocalContentColor provides p.onBubble) {
@@ -694,7 +694,14 @@ fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, 
                 }
             }
         }
-        if (receipt != null) Text(receipt, style = MaterialTheme.typography.bodySmall, color = if (receipt == "送达状态待确认" || receipt == MissingLabel) p.amber else p.muted, modifier = Modifier.padding(top = 4.dp, end = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        val receiptText = if (sending && receipt == "提交中" && sendingSince != null) {
+            val now by produceState(initialValue = System.currentTimeMillis(), sendingSince) {
+                while (true) { value = System.currentTimeMillis(); delay(1000) }
+            }
+            val seconds = sendingSeconds(sendingSince, now)
+            if (seconds < 2) "正在交给 ${agentName}…" else "正在交给 ${agentName}… ${seconds} 秒"
+        } else receipt
+        if (receiptText != null) Text(receiptText, style = MaterialTheme.typography.bodySmall, color = if (receipt == "送达状态待确认" || receipt == MissingLabel) p.amber else p.muted, modifier = Modifier.padding(top = 4.dp, end = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
