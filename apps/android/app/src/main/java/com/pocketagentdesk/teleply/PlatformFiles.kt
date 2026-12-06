@@ -92,7 +92,9 @@ fun shrinkForUpload(context:Context,source:File,name:String):Pair<File,String>? 
         if(flat!==upright) upright.recycle()
         val stem=safeShareName(name).substringBeforeLast('.').ifBlank { "photo" }
         val newName="$stem-2560.jpg"
-        val file=File(source.parentFile ?: context.cacheDir,newName)
+        // Review 12-06: a file of its own for each upload (two photos picked at once may share a name); only the
+        // name the computer is given is "<stem>-2560.jpg".
+        val file=File.createTempFile("shrunk-",".jpg",source.parentFile ?: context.cacheDir)
         outFile=file
         try {
             file.outputStream().use { check(flat.compress(Bitmap.CompressFormat.JPEG,85,it)) }
