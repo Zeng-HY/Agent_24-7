@@ -21,6 +21,36 @@
         }
       }
     },
+    "没连上 Pro 转写，录音还在": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach Pro transcription. Your recording is kept."
+          }
+        }
+      }
+    },
+    "网络断了，正在重连，录音还在": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection lost. Reconnecting — your recording is safe."
+          }
+        }
+      }
+    },
+    "网络断了，网络回来就接着转写…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection lost. Transcription will continue when you’re back online…"
+          }
+        }
+      }
+    },
     "运行命令前不询问": {
       "localizations": {
         "en": {
