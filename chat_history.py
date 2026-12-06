@@ -305,6 +305,16 @@ class Transcript:
             w=weigh(rows[i]);held+=w-weights[i];weights[i]=w
         self.held=held
 
+APP_ID=re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
+
+def _wanted_apps(app)->set|None:
+    text=str(app or '').strip()
+    if not text or text=='all':return None
+    parts=text.split(',')
+    if len(parts)>8 or any(not part or not APP_ID.fullmatch(part) for part in parts):
+        raise HistoryError('来源无效')
+    return set(parts)
+
 class History:
     def __init__(self,roots=None,secret='',warm=None,delegations=None):
         self.delegations=delegations
@@ -450,14 +460,17 @@ class History:
         """One page of conversations. `apps` (when given) is the assistants this client can read: they are left
         out before the page and its total are counted, so an old phone's page is not shortened by ones it cannot see."""
         limit=max(5,min(100,limit));query=query.strip().casefold()[:200]
+        wanted=_wanted_apps(app)
         found,stray=self._load()
         if apps is not None:
             allowed={str(app) for app in apps}
             found=[v for v in found if v.get('app') in allowed]
             stray=[v for v in stray if v.get('app') in allowed]
+        if wanted is not None:
+            stray=[v for v in stray if v.get('app') in wanted]
         if status not in ('all','running','waiting','idle'):raise HistoryError('状态筛选无效')
         grouped=group_delegated and self.delegations is not None
-        filter_before_tree=grouped and app=='all' and not query and status!='all'
+        filter_before_tree=grouped and wanted is None and not query and status!='all'
         if grouped:
             import delegations
             if filter_before_tree:
@@ -467,24 +480,24 @@ class History:
                 found=[v for v in found if v.get('status')==status]
                 stray=[v for v in stray if v.get('status')==status]
             forest=self.delegations.build_tree(found)
-            if app=='all' or query:
+            if wanted is None or query:
                 found=list(delegations.walk(forest)) if query else forest
             else:
                 labels={delegations.key(v): {'app':v['parent_app'],'id':v['parent'],'title':v['parent_title']}
                         for v in delegations.walk(forest) if v.get('kind')=='delegated'}
                 found=[v|{'delegated_from':labels[delegations.key(v)],'parent_title':labels[delegations.key(v)]['title']}
                        if delegations.key(v) in labels else v for v in found]
-        items=[v for v in found if app=='all' or v['app']==app]
+        items=[v for v in found if wanted is None or v['app'] in wanted]
         if query:
             # a search looks through children and the Ungrouped bucket too; a hit is a row of its own
             if not grouped:items += [c | {'parent_title': v['title']} for v in items for c in v.get('children', [])]
-            items += [v for v in stray if app == 'all' or v['app'] == app]
+            items += [v for v in stray if wanted is None or v['app'] in wanted]
             from agents import registry
             preview_apps={a.id for a in registry.load() if getattr(a,'search_in_preview',False)}
             items=[v for v in items if query in (v['title']+' '+(v.get('folder') or '')+' '+v['id']
                                                  +(' '+(v.get('preview') or '') if v['app'] in preview_apps else '')).casefold()]
             items.sort(key=lambda v:(-v['updated'],v['app'],v['id']))
-        elif stray and (app=='all' or app==stray[0]['app']):
+        elif stray:
             items=sorted(items+[self.bucket(stray)],key=lambda v:(-v['updated'],v['app'],v['id']))
         if sort not in ('updated','created'):raise HistoryError('排序无效')
         if status!='all' and not filter_before_tree:

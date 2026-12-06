@@ -661,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
             if self._client_protocol() < 2:
                 self._json({"error": "这个地址需要新版客户端"}, 404)
                 return
-            self._json({"schema": 1, "protocol": 2,
+            self._json({"schema": 1, "protocol": 2, "list_apps": "multi",
                         "agents": agent_registry.manifests_for(self._visible_apps())})
             return
         if path.startswith("/api/agents/"):

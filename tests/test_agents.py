@@ -216,6 +216,7 @@ class EndpointTests(unittest.TestCase):
         body = json.loads(sent[0][1])
         self.assertEqual(body["schema"], 1)
         self.assertEqual(body["protocol"], 2)
+        self.assertEqual(body["list_apps"], "multi")
         self.assertEqual([a["id"] for a in body["agents"]], ["codex", "claude"])
 
     def test_api_agents_is_not_exposed_to_protocol_one(self):

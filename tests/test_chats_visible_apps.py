@@ -79,6 +79,79 @@ class HistoryFilterTests(unittest.TestCase):
         self.assertEqual(page["total"], 12)
         self.assertNotIn("ungrouped-antigravity", [v["id"] for v in page["items"]])
 
+    def test_two_assistants_list_both_and_nothing_else(self):
+        found = ([row("codex", f"c-{index}", 3000 + index) for index in range(3)]
+                 + [row("claude", f"l-{index}", 2000 + index) for index in range(2)]
+                 + [row("deepseek", f"d-{index}", 4000 + index) for index in range(4)])
+        history = self.history(found)
+        page = history.conversations("codex,claude", limit=5)
+        self.assertEqual(len(page["items"]), 5)
+        self.assertTrue(all(v["app"] in ("codex", "claude") for v in page["items"]))
+        self.assertEqual(page["total"], 5)
+        seen = [v["id"] for v in page["items"]]
+        cursor = page["next_cursor"]
+        while page["has_more"]:
+            page = history.conversations("codex,claude", limit=5, cursor=cursor)
+            seen += [v["id"] for v in page["items"]]
+            cursor = page["next_cursor"]
+        self.assertEqual(sorted(seen), sorted([f"c-{i}" for i in range(3)] + [f"l-{i}" for i in range(2)]))
+        self.assertEqual(len(set(seen)), len(seen))
+        self.assertFalse(any(ident.startswith("d-") for ident in seen))
+
+        more = ([row("codex", f"c-{index}", 3000 + index) for index in range(4)]
+                + [row("claude", f"l-{index}", 2000 + index) for index in range(3)]
+                + [row("deepseek", f"d-{index}", 4000 + index) for index in range(4)])
+        paged_history = self.history(more)
+        paged_seen, cursor, page_sizes = [], "", []
+        while True:
+            page = paged_history.conversations("codex,claude", limit=5, cursor=cursor)
+            page_sizes.append(len(page["items"]))
+            self.assertTrue(all(v["app"] in ("codex", "claude") for v in page["items"]))
+            paged_seen += [v["id"] for v in page["items"]]
+            if not page["has_more"]:
+                break
+            cursor = page["next_cursor"]
+        self.assertEqual(page_sizes, [5, 2])
+        self.assertEqual(sorted(paged_seen), sorted([f"c-{i}" for i in range(4)] + [f"l-{i}" for i in range(3)]))
+        self.assertEqual(len(set(paged_seen)), len(paged_seen))
+
+    def test_one_id_in_a_list_is_the_same_as_today(self):
+        found = [row("codex", f"c-{index}", 3000 + index) for index in range(3)]
+        found += [row("claude", "l-0", 2000)]
+        history = self.history(found)
+        single = history.conversations("codex")
+        doubled = history.conversations("codex,codex")
+        single.pop("now")
+        doubled.pop("now")
+        self.assertEqual(single, doubled)
+
+    def test_unknown_ids_are_ignored_and_bad_lists_are_refused(self):
+        found = [row("codex", "c-1", 3000), row("claude", "l-1", 2000)]
+        history = self.history(found)
+        page = history.conversations("codex,nosuch")
+        self.assertEqual([v["id"] for v in page["items"]], ["c-1"])
+        self.assertEqual(page["total"], 1)
+        empty = history.conversations("nosuch")
+        self.assertEqual(empty["items"], [])
+        self.assertEqual(empty["total"], 0)
+        for bad in ("codex,", "Codex", "codex, claude", "a,b,c,d,e,f,g,h,i"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(chat_history.HistoryError) as caught:
+                    history.conversations(bad)
+                self.assertEqual(str(caught.exception), "来源无效")
+                self.assertEqual(caught.exception.status, 400)
+
+    def test_the_ungrouped_row_follows_its_assistant(self):
+        found = [row("codex", "c-1", 3000), row("claude", "l-1", 2000)]
+        stray = [row("deepseek", "stray-1", 4000)]
+        history = self.history(found, stray)
+        with_deepseek = history.conversations("codex,deepseek")
+        self.assertIn("ungrouped", [v["id"] for v in with_deepseek["items"]])
+        without_deepseek = history.conversations("codex,claude")
+        self.assertNotIn("ungrouped", [v["id"] for v in without_deepseek["items"]])
+        every = history.conversations("all")
+        self.assertIn("ungrouped", [v["id"] for v in every["items"]])
+
 
 class RouteTests(unittest.TestCase):
     """remote.py's /api/chats: which assistants reach history.conversations, and what each protocol gets back."""
