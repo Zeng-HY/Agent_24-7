@@ -173,7 +173,7 @@ struct ModelMenu: View {
         let catalog = workspace.choices["source_catalog"]
         if !catalog.isObject {
             // Only a conversation never read before waits here: the computer opens Claude's menus once.
-            Text(L(workspace.choicesError ?? "首次读取电脑上的模型列表…"))
+            Text(L(workspace.choicesError ?? "正在读取电脑上的模型列表，读好后再点开"))
         } else {
             let expected = catalog["model_id"].string()
             ForEach(Array(catalog["model"].array.enumerated()), id: \.offset) { _, row in

@@ -1261,7 +1261,7 @@ enum DemoData {
     /// ones' words and colours are ignored by the app, which keeps its own; the fake testing helper shows that a new
     /// assistant needs no build of the app (handoff 3.2, 3.7).
     static func agents(_ apps: [String]) -> JSONValue {
-        ["schema": 1, "protocol": 2, "agents": .array(agentManifests.filter { apps.contains($0["id"].string()) })]
+        ["schema": 1, "protocol": 2, "list_apps": "multi", "agents": .array(agentManifests.filter { apps.contains($0["id"].string()) })]
     }
 
     /// One manifest per assistant, word for word as docs §三 describes them. `testing` matches agents/testing.py.

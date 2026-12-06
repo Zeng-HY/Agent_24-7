@@ -7521,6 +7521,16 @@
         }
       }
     },
+    "正在读取电脑上的模型列表，读好后再点开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading the models on the computer. Open this menu again in a moment."
+          }
+        }
+      }
+    },
     "正在读取这台电脑上的应用…": {
       "localizations": {
         "en": {

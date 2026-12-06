@@ -511,7 +511,7 @@ public struct DemoTransport: RelayFileTransport {
         let status = query["status"] ?? "all"
         let first = query["group_delegated"] == "1" ? groupedDemoRows(device: device, app: app) : world.firstPage()
         let rows = (cursor == nil ? first : [DemoData.older]).filter { row in
-            has.contains(row["app"].string()) && (app == "all" || row["app"].string() == app)
+            has.contains(row["app"].string()) && (app == "all" || listSourceIDs(app).contains(row["app"].string()))
                 && (words.isEmpty || row["title"].string().contains(words) || row["folder"].string().contains(words))
                 && Self.statusMatches(row["status"].string(), status)
         }

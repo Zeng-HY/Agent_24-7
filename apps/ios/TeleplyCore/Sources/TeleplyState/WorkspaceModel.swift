@@ -131,6 +131,7 @@ public final class WorkspaceModel {
     /// Lists kept on this phone (0.8): Claude's model lists by conversation and the computer's latest; DeepSeek's.
     public internal(set) var catalogs: [String: JSONValue] = [:]
     @ObservationIgnored var catalogReadAt: [String: Date] = [:]
+    @ObservationIgnored private var prefetchedCatalogs: Set<String> = []
 
     static let deepSeekListsFresh: TimeInterval = 86_400
     static let claudeListFresh: TimeInterval = 600
@@ -466,6 +467,21 @@ public final class WorkspaceModel {
         let last = lastCatalog(key)
         await store?.setDetail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "claude_catalog", value: jsonText(value))
         await store?.setDetail(scope: last.scope, device: last.device, app: last.app, chat: last.chat, kind: "claude_catalog", value: jsonText(value))
+    }
+
+    /// Reads Claude's model list once in the background when the computer supports quiet catalog reads
+    /// (`catalog_quiet: true`), so the list is already loaded when the user opens the model menu.
+    public func prefetchClaudeCatalog(_ key: ChatKey, model: String, quiet: Bool) {
+        let name = catalogKey(key)
+        guard quiet,
+              key.app == "claude",
+              key.chat != "@new",
+              self.key == key,
+              !choicesBusy,
+              !prefetchedCatalogs.contains(name),
+              !isFresh(name, Self.claudeListFresh) else { return }
+        prefetchedCatalogs.insert(name)
+        loadChoices(model: model)
     }
 
     /// The model and mode menus' lists: shown at once as last read, then asked of the computer, which answers

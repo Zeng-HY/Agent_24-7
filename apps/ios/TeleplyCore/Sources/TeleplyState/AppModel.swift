@@ -294,7 +294,11 @@ public final class AppModel {
         workspace.changed = { conversation.refreshControl() }
         workspace.stateRead = { key, raw in conversation.applyState(key, raw) }
         // A Claude desktop option whose reply was lost goes quietly once its token can no longer land.
-        conversation.controlRead = { key in workspace.settleStaleChoice(key) }
+        conversation.controlRead = { key in
+            workspace.settleStaleChoice(key)
+            let raw = conversation.control.raw
+            workspace.prefetchClaudeCatalog(key, model: raw["settings"]["model"].string(), quiet: raw["catalog_quiet"].bool())
+        }
         self.conversation = conversation
         self.workspace = workspace
         jobs = NewChatJobs(pacer: services.pacer, store: services.store, now: services.now)
@@ -629,6 +633,9 @@ public final class AppModel {
             try await client.select(device: found.id)
             guard current(g) else { return }
             let known = await cachedSources(scope: scope, device: found.id)
+            let stored = await rememberedListSource(scope: scope, device: found.id)
+            guard current(g) else { return }
+            listSource = fittedListSource(stored ?? "all", known: known, multi: agentCatalog.snapshotIfAny(for: found.id)?.multiList ?? false)
             device = found
             screen = .chats
             sources = SourceInfo(device: found.id, apps: known, loading: true, cached: known != nil)
@@ -695,6 +702,9 @@ public final class AppModel {
                 guard current(g) else { return }
                 if sources.device != verified.id {
                     let known = await cachedSources(scope: scope, device: verified.id)
+                    let stored = await rememberedListSource(scope: scope, device: verified.id)
+                    guard current(g) else { return }
+                    listSource = fittedListSource(stored ?? "all", known: known, multi: agentCatalog.snapshotIfAny(for: verified.id)?.multiList ?? false)
                     sources = SourceInfo(device: verified.id, apps: known, loading: true, cached: known != nil)
                 }
                 if knownApps == nil || sources.failed != nil { loadTree(force: true) }
@@ -754,8 +764,9 @@ public final class AppModel {
             guard computer.connectable else { throw ReadFailure("电脑已离线，请稍后刷新。") }
             let same = self.sources.device == computer.id
             let known = same ? self.sources.apps : await self.cachedSources(scope: self.scope, device: computer.id)
+            let stored = await self.rememberedListSource(scope: self.scope, device: computer.id)
             guard self.current(g) else { return }
-            let filter = self.listSource == "all" || known?.contains(self.listSource) == true ? self.listSource : "all"
+            let filter = fittedListSource(stored ?? self.listSource, known: known, multi: self.agentCatalog.snapshotIfAny(for: computer.id)?.multiList ?? false)
             // Old content goes before selecting, even if the new selection fails.
             self.delegationRevision += 1
             self.delegationInfer = nil

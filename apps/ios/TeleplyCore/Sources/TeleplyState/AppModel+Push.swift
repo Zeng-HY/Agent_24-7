@@ -218,8 +218,9 @@ extension AppModel {
         }
         if device?.id != computer.id {
             let known = await cachedSources(scope: scope, device: computer.id)
+            let stored = await rememberedListSource(scope: scope, device: computer.id)
             guard current(g) else { return }
-            let filter = listSource == "all" || known?.contains(listSource) == true ? listSource : "all"
+            let filter = fittedListSource(stored ?? listSource, known: known, multi: agentCatalog.snapshotIfAny(for: computer.id)?.multiList ?? false)
             device = nil
             chats = []
             clearReading()

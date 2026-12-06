@@ -9,6 +9,9 @@ extension AppModel {
         return sources.apps
     }
 
+    /// Whether the computer in use supports selecting multiple assistants at once on the list.
+    public var multiList: Bool { catalog.multiList }
+
     /// Where a new conversation starts: [wanted] when this computer has it, otherwise the first app it has.
     public func newApp(_ wanted: String) -> String {
         guard let apps = knownApps else { return wanted }
@@ -148,20 +151,27 @@ extension AppModel {
     }
 
     /// The ⋯ 列表显示 menu: 分组, 排序, 状态, 来源.
-    public func listDisplay(source: String? = nil, sort: String? = nil, status: String? = nil, group: String? = nil) {
+    public func listDisplay(source: String? = nil, sort: String? = nil, status: String? = nil, group: String? = nil, remember: Bool = true) {
         let source = source ?? listSource, sort = sort ?? listSort, status = status ?? listStatus
-        guard source == "all" || isValidAgentId(source) else { return }
-        let reload = source != listSource || sort != listSort || status != listStatus
+        guard isValidListSource(source) else { return }
+        let sourceChanged = source != listSource
+        let reload = sourceChanged || sort != listSort || status != listStatus
         listSource = source
         listSort = sort
         listStatus = status
         if let group { listGroup = group }
         guard reload else { return }
+        let save: (String, String)? = sourceChanged && remember && !fixture && !scope.isEmpty ? device.map { (scope, $0.id) } : nil
         operation(.list) { [weak self] g in
             guard let self else { return }
             self.chats = []
             self.listCursor = nil
             self.listMore = false
+            if let (scope, id) = save {
+                let key = self.sourcesKey(scope: scope, device: id)
+                await self.services.store.setDetail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "listSource", value: source)
+                guard self.current(g) else { return }
+            }
             try await self.loadChats(g)
         }
     }
@@ -187,7 +197,20 @@ extension AppModel {
         listSource = "all"
         listSort = "updated"
         listStatus = "all"
-        searchChats("")
+        let save: (String, String)? = !fixture && !scope.isEmpty ? device.map { (scope, $0.id) } : nil
+        operation(.list) { [weak self] g in
+            guard let self else { return }
+            self.query = ""
+            self.chats = []
+            self.listCursor = nil
+            self.listMore = false
+            if let (scope, id) = save {
+                let key = self.sourcesKey(scope: scope, device: id)
+                await self.services.store.setDetail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "listSource", value: "all")
+                guard self.current(g) else { return }
+            }
+            try await self.loadChats(g)
+        }
     }
 
     // MARK: Which apps this computer has (0.9.1): this phone's copy first, then the computer's answer
@@ -204,6 +227,15 @@ extension AppModel {
         return saved.split(separator: ",").map(String.init).filter { isValidAgentId($0) }
     }
 
+    /// The source filter remembered on this phone for [device] under this sign-in; nil when never saved or invalid.
+    func rememberedListSource(scope: String, device: String) async -> String? {
+        guard !fixture, !scope.isEmpty else { return nil }
+        let key = sourcesKey(scope: scope, device: device)
+        guard let saved = await services.store.detail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "listSource"),
+              isValidListSource(saved) else { return nil }
+        return saved
+    }
+
     /// The chips' and the sheet's 重试: ask the computer again, for its apps and for its assistant list.
     public func retrySources() {
         if let device, sources.device == device.id {
@@ -214,10 +246,11 @@ extension AppModel {
         if let id = device?.id { refreshAgents(device: id, force: true) }
     }
 
-    /// The computer answered with its apps: a list filter on one it does not have goes back to 全部.
+    /// The computer answered with its apps: a list filter on one it does not have is trimmed or goes back to 全部.
     func fitSources(_ apps: [String]) {
-        guard listSource != "all", !apps.contains(listSource) else { return }
-        listSource = "all"
+        let fitted = fittedListSource(listSource, known: apps, multi: multiList)
+        guard fitted != listSource else { return }
+        listSource = fitted
         chats = []
         listCursor = nil
         listMore = false
@@ -264,9 +297,9 @@ extension AppModel {
             guard !Task.isCancelled, self.device?.id == id else { return }
             if !force, known != nil, !version.isEmpty, version == self.agentCatalog.version(for: id) { return }
             do {
-                let fetched = try await client.agents(device: id)
+                let fetched = try await client.agentsWithFlags(device: id)
                 guard !Task.isCancelled, self.device?.id == id else { return }
-                self.applyCatalog(self.agentCatalog.store(fetched, for: id, version: version), device: id)
+                self.applyCatalog(self.agentCatalog.store(fetched?.agents, for: id, version: version, multiList: fetched?.multiList ?? false), device: id)
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled, self.device?.id == id else { return }
@@ -294,6 +327,18 @@ extension AppModel {
         if sources.device == id, !tree.object.isEmpty {
             let apps = treeApps(tree, catalog: snapshot)
             if sources.apps != apps { sources.apps = apps }
+        }
+        if snapshot.fromServer {
+            let scope = self.scope
+            Task { [weak self] in
+                guard let self else { return }
+                let stored = await self.rememberedListSource(scope: scope, device: id)
+                guard self.device?.id == id, self.scope == scope else { return }
+                let fitted = fittedListSource(stored ?? self.listSource, known: self.knownApps, multi: snapshot.multiList)
+                if fitted != self.listSource {
+                    self.listDisplay(source: fitted, remember: false)
+                }
+            }
         }
     }
 
