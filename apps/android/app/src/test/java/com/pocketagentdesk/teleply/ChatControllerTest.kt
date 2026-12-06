@@ -179,4 +179,33 @@ class ChatControllerTest {
         assertEquals(0,sends);assertEquals("发不出去",c.state.value.draft)
         assertEquals("这台电脑的 Codex 没在运行",capsNote(JSONObject(c.state.value.control.raw),"send"))
     }
+    @Test fun streamDropKeepsPollingAndSending()=runTest {
+        var connections=0;var controlCalls=0
+        val api=object:TestApi() {
+            override suspend fun control(device:String,chat:String,fresh:Boolean):Control { controlCalls++;return Control(available=true) }
+            override fun events(device:String,chat:String)=flow {
+                connections++
+                if(connections==1) throw java.io.IOException("stream drop")
+                emit(LiveFrame(1,true,emptyList(),null))
+                awaitCancellation()
+            }
+        }
+        val c=ChatController(backgroundScope,DraftStore())
+        val states=mutableListOf<ComposerState>()
+        backgroundScope.launch { c.state.collect { states+=it } }
+        c.bind(key.copy(app="deepseek"),api,true,false) {};runCurrent()
+        assertEquals(1,connections)
+        assertTrue(c.state.value.control.available)
+        assertEquals("实时连接重连中",c.state.value.connection)
+        assertEquals(1,controlCalls)
+        advanceTimeBy(1_000);runCurrent()
+        assertEquals(2,connections)
+        assertEquals("实时连接正常",c.state.value.connection)
+        advanceTimeBy(5_001);runCurrent()
+        assertTrue("polling must stay alive across stream drop",controlCalls>=3)
+        val afterReady=states.dropWhile { !it.control.available }
+        assertTrue(afterReady.isNotEmpty())
+        assertTrue("control.available must stay true during stream drop",afterReady.all { it.control.available })
+        assertTrue(afterReady.any { it.connection=="实时连接重连中" })
+    }
 }

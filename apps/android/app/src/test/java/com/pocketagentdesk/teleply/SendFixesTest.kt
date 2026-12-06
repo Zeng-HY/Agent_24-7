@@ -303,4 +303,81 @@ class SendFixesTest {
         assertEquals("已核对：已送达", c.state.value.checkNote)
         assertEquals(null, c.state.value.error)
     }
+
+    @Test fun refusedPicturesStoreCodeAndModels() = runTest {
+        val dsKey = key.copy(app = "deepseek")
+        val store = SendStore()
+        val models = JSONArray().put(JSONObject().put("provider", "deepseek-account").put("model", "deepseek-flash").put("name", "DeepSeek-V4.1-Flash"))
+        val api = SendApi().apply {
+            fail = ServiceFailure(400, "image_unsupported", "DeepSeek-V4-Pro 看不了图片：换成 DeepSeek-V4.1-Flash 再发，或者去掉图片", notSubmitted = true, imageModels = models)
+        }
+        val c = ChatController(backgroundScope, store)
+        c.bind(dsKey, api, true, false) {}
+        runCurrent()
+        c.edit("带图消息"); runCurrent()
+        c.send(); runCurrent()
+        val saved = c.state.value.submissions.single()
+        assertEquals("未接收", saved.label)
+        val savedBody = JSONObject(saved.body)
+        assertEquals("image_unsupported", savedBody.optString(SendCodeKey))
+        assertEquals(1, savedBody.optJSONArray(ImageModelsKey)?.length())
+    }
+
+    @Test fun resendWithModelSwitchesThenSendsTheSameRequest() = runTest {
+        val dsKey = key.copy(app = "deepseek")
+        val models = JSONArray().put(JSONObject().put("provider", "deepseek-account").put("model", "deepseek-flash").put("name", "DeepSeek-V4.1-Flash"))
+        val refusedBody = body("r-img", "带图消息")
+            .put(SendErrorKey, "DeepSeek-V4-Pro 看不了图片：换成 DeepSeek-V4.1-Flash 再发，或者去掉图片")
+            .put(SendCodeKey, "image_unsupported")
+            .put(ImageModelsKey, models)
+
+        val calls = mutableListOf<String>()
+        var modelBody: JSONObject? = null
+        var sentBody: JSONObject? = null
+        var switchFails = false
+        val api = object : TestApi() {
+            override suspend fun control(device: String, chat: String, fresh: Boolean) =
+                Control(available = true, queueAvailable = true, raw = """{"available":true,"settings":{"model":"deepseek-v4-pro","reasoningEffort":"high"}}""")
+            override suspend fun detail(device: String, route: String, query: Map<String, String?>, body: JSONObject?): JSONObject {
+                calls += route
+                if (route == "deepseek/model") {
+                    modelBody = body?.let { JSONObject(it.toString()) }
+                    if (switchFails) throw ServiceFailure(500, detail = "换模型失败")
+                    return JSONObject().put("ok", true)
+                }
+                return super.detail(device, route, query, body)
+            }
+            override suspend fun command(device: String, route: String, body: JSONObject): JSONObject {
+                calls += route
+                sentBody = JSONObject(body.toString())
+                return JSONObject().put("request_id", body.string("request_id")).put("delivery_state", "accepted")
+            }
+        }
+
+        val store = SendStore()
+        store.records["r-img"] = record(label = "未接收", id = "r-img", text = "带图消息", body = refusedBody, key = dsKey)
+        val c = ChatController(backgroundScope, store)
+        c.bind(dsKey, api, true, false) {}
+        runCurrent()
+
+        // Switch fails: send must not be called and record stays 未接收.
+        switchFails = true
+        c.resendWithModel(c.state.value.submissions.single(), "deepseek-account", "deepseek-flash")
+        runCurrent()
+        assertEquals(listOf("deepseek/model"), calls)
+        assertNull(sentBody)
+        assertEquals("未接收", c.state.value.submissions.single().label)
+
+        // Switch succeeds: deepseek/model first, then send with the same request_id and no local keys.
+        calls.clear(); modelBody = null; switchFails = false
+        c.resendWithModel(c.state.value.submissions.single(), "deepseek-account", "deepseek-flash")
+        runCurrent()
+        assertEquals(listOf("deepseek/model", "send"), calls)
+        assertEquals("deepseek-flash", modelBody!!.getJSONObject("settings").getString("model"))
+        assertEquals("deepseek-account", modelBody!!.getJSONObject("settings").getString("provider"))
+        assertEquals("r-img", sentBody!!.getString("request_id"))
+        assertFalse(sentBody!!.has(SendCodeKey))
+        assertFalse(sentBody!!.has(ImageModelsKey))
+        assertEquals("已接收", c.state.value.submissions.single().label)
+    }
 }

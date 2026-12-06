@@ -95,4 +95,8 @@ class ComposerAwayTest {
         assertNull(borrowed.selected);assertEquals(20,borrowed.steps.size)
         assertTrue(claudeEfforts(emptyList()).steps.isEmpty())
     }
+    @Test fun sendingSecondsCountsWholeSeconds() {
+        assertEquals(2L, sendingSeconds(1_000L, 3_500L))
+        assertEquals(0L, sendingSeconds(5_000L, 1_000L))
+    }
 }

@@ -87,6 +87,12 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private val modes=mutableMapOf<ChatKey,Boolean>()
     /** Lists kept on this phone (0.8): Claude's model lists by conversation, DeepSeek's by computer, the sheet's lists. */
     private val catalogs=mutableMapOf<String,JSONObject>()
+    private val catalogReadAt=mutableMapOf<String,Long>()
+    private val DeepSeekListsFreshMs=86_400_000L
+    private val ClaudeListFreshMs=600_000L
+    private val NewListsFreshMs=86_400_000L
+    private fun isFresh(name:String,ms:Long)=catalogReadAt[name]?.let { System.currentTimeMillis()-it<ms }==true
+    internal fun cachedDeepSeekModels():JSONObject?=key?.device?.let { catalogs["deepseek-models|$it"] }
     private val lists=mutableMapOf<ChatKey,JSONObject>()
     private val newReads=mutableMapOf<String,Job>()
     /** Called after an action reached the source, so the composer can re-read questions and state. */
@@ -183,6 +189,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private fun loadNewList(name:String,read:suspend (ChatKey,ReadApi)->JSONObject) {
         val k=key ?: return;val service=api ?: return
         if(k.chat!="@new" || newReads[name]?.isActive==true) return
+        val freshKey="new|${k.scope}|${k.device}|${k.app}|${name}"
+        if(name in listOf("models","permissions") && lists[k]?.has(name)==true && isFresh(freshKey,NewListsFreshMs)) return
         val synthetic=fixture
         newReads[name]=launchSafe {
             try {
@@ -193,6 +201,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                     next.put("permissions", value.optJSONObject("permissions"))
                 }
                 lists[k]=next
+                if(name in listOf("models","permissions")) catalogReadAt[freshKey]=System.currentTimeMillis()
                 update(k) { it.copy(newData=next.toString(),newNote=if(name=="folders") null else it.newNote) }
                 if(!synthetic) mutex.withLock { store.detail(k,"new_lists",next.toString()) }
             } catch(e:CancellationException) { throw e }
@@ -234,17 +243,26 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         choiceRead?.cancel()
         val synthetic=fixture
         val shown=remembered(k,model).apply { if(fresh) put("refreshing",true) }
+        if(layout=="deepseek.v1" && !fresh && isFresh("deepseek-models|${k.device}",DeepSeekListsFreshMs) && isFresh("deepseek-permissions|${k.device}",DeepSeekListsFreshMs)) {
+            update(k) { it.copy(choices=shown.toString(),choicesBusy=false,choicesError=null) };return
+        }
+        if(layout=="claude.v1" && !fresh && catalogs[catalogKey(k)]!=null && isFresh(catalogKey(k),ClaudeListFreshMs)) {
+            update(k) { it.copy(choices=shown.toString(),choicesBusy=false,choicesError=null) };return
+        }
         update(k) { it.copy(choices=shown.toString(),choicesBusy=true,choicesError=null) }
         choiceRead=launchSafe {
             try {
                 val data=JSONObject(shown.toString()).apply { remove("refreshing") }
                 if(layout=="claude.v1") {
                     val catalog=service.detail(k.device,"claude/catalog",body=JSONObject().put("id",k.chat).put("fresh",fresh))
-                    keepCatalog(k,catalog,synthetic);data.put("source_catalog",catalog)
+                    keepCatalog(k,catalog,synthetic);catalogReadAt[catalogKey(k)]=System.currentTimeMillis();data.put("source_catalog",catalog)
                 }
                 if(layout=="deepseek.v1") {
                     val models=service.detail(k.device,"deepseek/models");catalogs["deepseek-models|${k.device}"]=models
-                    val permissions=service.detail(k.device,"deepseek/permissions",mapOf("app" to k.app,"id" to k.chat));catalogs["deepseek-permissions|${k.device}|${k.chat}"]=permissions
+                    val permissions=service.detail(k.device,"deepseek/permissions",mapOf("app" to k.app));catalogs["deepseek-permissions|${k.device}"]=permissions
+                    val now=System.currentTimeMillis()
+                    catalogReadAt["deepseek-models|${k.device}"]=now
+                    catalogReadAt["deepseek-permissions|${k.device}"]=now
                     data.put("source_catalog",models).put("permissions",permissions)
                 }
                 update(k) { it.copy(choices=data.toString(),choicesBusy=false) }
@@ -304,7 +322,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         }
         if(layout=="deepseek.v1") {
             catalogs["deepseek-models|${k.device}"]?.let { put("source_catalog",it) }
-            catalogs["deepseek-permissions|${k.device}|${k.chat}"]?.let { put("permissions",it) }
+            catalogs["deepseek-permissions|${k.device}"]?.let { put("permissions",it) }
         }
     }
     private suspend fun keepCatalog(k:ChatKey,catalog:JSONObject,synthetic:Boolean) {
@@ -402,31 +420,36 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         if(!state.value.ready) return
         val local=UUID.randomUUID().toString()
         val job=launchSafe {
-            val temp=java.io.File.createTempFile("selected-",".upload",context.cacheDir)
+            var file=java.io.File.createTempFile("selected-",".upload",context.cacheDir)
             try {
-                val name=withContext(Dispatchers.IO) { context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "文件" }
+                var name=withContext(Dispatchers.IO) { context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "文件" }
                 val params=catalog().params(k.app)
                 val before=saved(k);val uploads=before.rows("uploads") { it }
                 require(!image || uploads.count { it.optBoolean("image") }<params.maxImages) { "最多${params.maxImages}张图片" }
                 persist(k,before.put("uploads",JSONArray(uploads+JSONObject().put("local",local).put("name",name).put("image",image).put("status","uploading"))),synthetic)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { input ->
-                        temp.outputStream().use { out -> val buffer=ByteArray(65536);var count=0L
+                        file.outputStream().use { out -> val buffer=ByteArray(65536);var count=0L
                             while(true) { currentCoroutineContext().ensureActive();val n=input.read(buffer);if(n<0) break;count+=n;checkUploadSize(count, image, params.maxImageBytes.toLong());out.write(buffer,0,n) }
                         }
                     } ?: error("无法读取所选文件，请重新选择")
                 }
+                if(image) withContext(Dispatchers.IO) { shrinkForUpload(context,file,name) }?.let { (shrunk,shrunkName) ->
+                    file.delete()
+                    file=shrunk
+                    name=shrunkName
+                }
                 // A picture shows itself in its tile (10-27): its preview is made before the upload and goes with the row.
-                if(image) withContext(Dispatchers.IO) { photoPreview(context,temp) }?.let { preview ->
+                if(image) withContext(Dispatchers.IO) { photoPreview(context,file) }?.let { preview ->
                     val j=saved(k);val row=j.rows("uploads") { it }.firstOrNull { it.string("local")==local }
                     if(valid(k) && row!=null) { row.put("preview",preview);persist(k,j,synthetic) } else dropPhotoPreview(preview)
                 }
                 val target=if(k.chat=="@new") ensureNewId(k,service) else k.chat
-                val meta=service.uploadStream(k.device,target,name,temp.length(),image,k.chat=="@new") { temp.inputStream() }
+                val meta=service.uploadStream(k.device,target,name,file.length(),image,k.chat=="@new") { file.inputStream() }
                 if(valid(k)) { val j=saved(k);j.rows("uploads") { it }.firstOrNull { it.string("local")==local }?.put("status","ready")?.put("meta",meta);persist(k,j,synthetic) }
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { if(valid(k)) { val j=saved(k);j.rows("uploads") { it }.firstOrNull { it.string("local")==local }?.put("status","failed")?.put("error",e.message ?: "上传失败");persist(k,j,synthetic);update(k) { it.copy(error=e.message) } } }
-            finally { temp.delete() }
+            finally { file.delete() }
         };jobs+=job;uploadJobs[local]=job
     }
     fun removeUpload(local:String) {

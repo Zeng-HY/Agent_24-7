@@ -714,4 +714,23 @@ class WorkspaceControllerTest {
         }
         assertTrue(routes.isEmpty())
     }
+    @Test fun deepSeekListsAreReadOncePerDay()=runTest {
+        var modelCalls=0;var permCalls=0;val permQueries=mutableListOf<Map<String,String?>>()
+        val api=object:ReadApi by FixtureApi() {
+            override suspend fun detail(device:String,route:String,query:Map<String,String?>,body:JSONObject?):JSONObject = when(route) {
+                "deepseek/models" -> { modelCalls++;JSONObject("""{"groups":[{"id":"deepseek-account","name":"DeepSeek","models":[{"id":"deepseek-flash","name":"DeepSeek-V4.1-Flash","images":true}]}]}""") }
+                "deepseek/permissions" -> { permCalls++;permQueries+=query;JSONObject("""{"options":[{"value":"workspace","name":"工作区"}]}""") }
+                else -> JSONObject()
+            }
+        }
+        val ds=key.copy(app="deepseek")
+        val c=WorkspaceController(backgroundScope,WorkspaceStore())
+        c.bind(ds,api,false);runCurrent()
+        c.loadChoices();runCurrent()
+        c.loadChoices();runCurrent()
+        assertEquals(1,modelCalls);assertEquals(1,permCalls)
+        assertFalse("permissions request must not carry id",permQueries.single().containsKey("id"))
+        c.loadChoices(fresh=true);runCurrent()
+        assertEquals(2,modelCalls);assertEquals(2,permCalls)
+    }
 }

@@ -147,9 +147,14 @@ private fun RejectedBar(record: Submission, chat: ComposerState, vm: ReaderViewM
     val body = remember(record.body) { json(record.body) }
     val draft = body.string(DesktopDraftKey)
     val reason = body.string(SendErrorKey)
+    val imageModel = if (body.optString(SendCodeKey) == "image_unsupported") body.optJSONArray(ImageModelsKey)?.optJSONObject(0) else null
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(TeleplyShape.Tray).background(p.stopBg).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)) {
         Text("上一条没发出去" + if (reason.isNotBlank()) "：$reason" else "", style = MaterialTheme.typography.note, color = p.stopText, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (imageModel != null) {
+                val modelName = imageModel.optString("name")
+                PillButton("换成 $modelName 再发", { vm.composer.resendWithModel(record, imageModel.optString("provider"), imageModel.optString("model")) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && chat.control.available)
+            }
             if (draft.isNotBlank()) {
                 val shown = if (draft.length > 8) draft.take(8) + "…" else draft
                 PillButton("换掉电脑上的「$shown」再发", { vm.composer.resendReplacing(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && chat.control.available, description = "换掉电脑上 Claude 输入框里的「$draft」，再发这条消息")
@@ -300,6 +305,8 @@ private fun QueueTray(app: String, catalog: AgentCatalogSnapshot, chat: Composer
  * conversation cannot take a message, an older result of 电脑上打开 no longer hides that reason (the phone kept it until
  * the composer was left and opened again). Pure, so the JVM tests can read it without a screen.
  */
+internal fun sendingSeconds(createdMs: Long, nowMs: Long): Long = ((nowMs - createdMs) / 1000).coerceAtLeast(0)
+
 internal fun statusLineText(chatError: String?, wsError: String?, paneOpen: Boolean, local: String, result: String,
                             unknown: Boolean, away: String?, receipt: String?, capsNote: String? = null,
                             checkNote: String? = null): String? = when {
@@ -324,15 +331,24 @@ internal fun statusLineText(chatError: String?, wsError: String?, paneOpen: Bool
  * nothing to say. A source action whose result is unknown offers 核对.
  */
 @Composable
-private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObject, local: String, vm: ReaderViewModel, away: String?, pill: VoicePill? = null, canOpen: Boolean = true, capsNote: String? = null) {
+private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObject, local: String, vm: ReaderViewModel, away: String?, pill: VoicePill? = null, canOpen: Boolean = true, capsNote: String? = null, catalog: AgentCatalogSnapshot = LocalAgentCatalog.current) {
     val p = LocalTeleply.current
     if (pill != null) {
         VoicePillRow(pill)
         return
     }
-    val receipt = chat.submissions.firstOrNull { it.label != RemovedLabel }?.label?.takeIf { it != "未接收" }
+    val latest = chat.submissions.firstOrNull { it.label != RemovedLabel }
+    val receipt = latest?.label?.takeIf { it != "未接收" }
     val unknown = saved.optJSONObject("pending_action")?.string("status") == "unknown"
-    val text = statusLineText(chat.error, ws.error, ws.pane != null, local, ws.result, unknown, away, receipt, capsNote, chat.checkNote.ifBlank { null })
+    val rawText = statusLineText(chat.error, ws.error, ws.pane != null, local, ws.result, unknown, away, receipt, capsNote, chat.checkNote.ifBlank { null })
+    val text = if (rawText == "提交中" && latest != null && latest.label == "提交中") {
+        val now by produceState(initialValue = System.currentTimeMillis(), latest.created) {
+            while (true) { value = System.currentTimeMillis(); delay(1000) }
+        }
+        val seconds = sendingSeconds(latest.created, now)
+        val agentName = catalog.info(latest.app).displayName()
+        if (seconds < 2) "正在交给 ${agentName}…" else "正在交给 ${agentName}… ${seconds} 秒"
+    } else rawText
     val color = if (chat.error != null || ws.error != null && ws.pane == null) p.error else p.muted
     if (text == null) return
     val opens = !unknown && away != null && text == away
@@ -482,8 +498,8 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     val maxField = (LocalConfiguration.current.screenHeightDp * 0.3f).dp
     Column(Modifier.fillMaxWidth().then(surface).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp)) {
         GuideTip("voice", "按住麦克风说话，松手后文字会放进输入框。")
-        StatusLine(chat, ws, saved, note, vm, awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote)
-        if (!voice.active) Attachments(saved, vm)
+        StatusLine(chat, ws, saved, note, vm, awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote, catalog = s.catalog)
+        if (!voice.active) Attachments(saved, vm, app = s.app, raw = raw, ws = ws)
         // While recording, the card shows what is heard in place of the text box (web: the box becomes the recorder).
         if (voice.active) VoiceLive(voice, Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
         else Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -851,7 +867,14 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
             fun efforts(m: JSONObject) = m.optJSONObject("reasoning")?.rows("efforts") { it }.orEmpty()
             fun choose(pick: Pick, effort: String?) = c.action("deepseek/model", JSONObject().put("settings", JSONObject().put("provider", pick.provider).put("model", pick.model.string("id")).apply { if (!effort.isNullOrBlank()) put("reasoningEffort", effort) }))
             val steps = selected?.let { pick -> efforts(pick.model).map { it.string("id") to it.string("name").ifBlank { it.string("id") } } }.orEmpty()
-            ChoiceList(steps, current.string("reasoningEffort"), idle, { e -> selected?.let { choose(it, e) } }) {
+            val refreshing = choices.optBoolean("refreshing") && ws.choicesBusy
+            val footer: @Composable () -> Unit = {
+                MenuDivider()
+                if (refreshing) MenuLoading("正在电脑上重新读取…")
+                else if (ws.choicesError != null) MenuHint(ws.choicesError.orEmpty())
+                MenuRow("刷新列表", { c.loadChoices(fresh = true) }, enabled = idle && !refreshing, dismissOnClick = false)
+            }
+            ChoiceList(steps, current.string("reasoningEffort"), idle, { e -> selected?.let { choose(it, e) } }, footer) {
                 var group = ""
                 picks.forEach { pick ->
                     if (groups.size > 1 && pick.group != group) { group = pick.group; MenuCaption(group) }
@@ -900,7 +923,8 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
         }
         "deepseek.v1" -> {
             LaunchedEffect(ws.key) { c.loadChoices() }
-            val permissions = remember(ws.choices) { json(ws.choices).optJSONObject("permissions") }
+            val choices = remember(ws.choices) { json(ws.choices) }
+            val permissions = choices.optJSONObject("permissions")
             if (permissions == null) {
                 ws.choicesError?.let { MenuHint(it) } ?: MenuLoading("正在读取电脑上的权限…")
                 return
@@ -914,6 +938,11 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
                     }
                 }, detail = option.string("description").ifBlank { null }, trailing = check(on), enabled = idle)
             }
+            val refreshing = choices.optBoolean("refreshing") && ws.choicesBusy
+            MenuDivider()
+            if (refreshing) MenuLoading("正在电脑上重新读取…")
+            else if (ws.choicesError != null) MenuHint(ws.choicesError.orEmpty())
+            MenuRow("刷新列表", { c.loadChoices(fresh = true) }, enabled = idle && !refreshing, dismissOnClick = false)
         }
         else -> MenuHint("暂无可选设置")
     }
@@ -979,11 +1008,32 @@ fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm
  * and opens large when tapped (user 10-27, as on the iPhone).
  */
 @Composable
-fun Attachments(saved: JSONObject, vm: ReaderViewModel) {
+fun Attachments(saved: JSONObject, vm: ReaderViewModel, app: String = "", raw: JSONObject = JSONObject(), ws: WorkspaceState? = null) {
     val uploads = saved.rows("uploads") { it }
     val refs = saved.rows("references") { it }
     if (uploads.isEmpty() && refs.isEmpty()) return
     var looking by remember { mutableStateOf<String?>(null) }
+    val showImageWarn = app == "deepseek" && uploads.any { it.optBoolean("image") } &&
+        raw.has("images") && !raw.isNull("images") && !raw.optBoolean("images", true)
+    if (showImageWarn) {
+        val p = LocalTeleply.current
+        val currentSettings = raw.optJSONObject("settings") ?: JSONObject()
+        val currentModelId = currentSettings.string("model")
+        val dsCatalog = vm.workspace.cachedDeepSeekModels()
+        val picks = dsCatalog?.rows("groups") { it }.orEmpty().flatMap { g -> g.rows("models") { Pick(g.string("id"), g.string("name"), it) } }
+        val currentModelName = picks.find { it.model.string("id") == currentModelId }?.model?.string("name")?.ifBlank { null } ?: currentModelId.ifBlank { "当前模型" }
+        val imagePick = picks.firstOrNull { it.model.optBoolean("images", false) }
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("$currentModelName 看不了图片", style = MaterialTheme.typography.note, color = p.amber, modifier = Modifier.weight(1f, fill = false))
+            if (imagePick != null) {
+                val targetName = imagePick.model.string("name").ifBlank { imagePick.model.string("id") }
+                val effort = currentSettings.string("reasoningEffort")
+                PillButton("换成 $targetName", {
+                    vm.workspace.action("deepseek/model", JSONObject().put("settings", JSONObject().put("provider", imagePick.provider).put("model", imagePick.model.string("id")).apply { if (effort.isNotBlank()) put("reasoningEffort", effort) }))
+                }, style = PillStyle.Text, minHeight = 32.dp, enabled = ws?.busy != true)
+            }
+        }
+    }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 6.dp, end = 6.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         uploads.forEach { row ->
             val status = when (row.string("status")) { "ready" -> null; "uploading", "checking" -> "上传中"; else -> "上传失败" }
