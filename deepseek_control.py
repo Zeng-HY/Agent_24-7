@@ -450,9 +450,13 @@ class Bridge:
         v=p['values'];cwd=v.get('workingDirectory') or ''
         return dict(app='deepseek',id=sid,title=v.get('title') or '新对话',cwd=cwd,folder=Path(cwd).name,updated=0,status='idle')
     def subagents(self,sid):
-        """Child subagent sessions this conversation opened, with the host's current running flag (10-19)."""
-        try:listed=self.listing()
-        except DeepSeekError:return []
+        """Child subagent sessions this conversation opened, with the host's current running flag (10-19). A kept list
+        answers however old it is, refreshed in the background (12-06: an old list used to make every state read wait
+        2.5–5 s for session/list); only with no list at all yet is one read now."""
+        listed=self._kept()
+        if listed is None:
+            try:listed=self.listing()
+            except DeepSeekError:return []
         idx=listed['index']
         return [{'id':r['id'],'title':r['title'],'running':r['running'],'updated':r['updated']}
                 for r in listed['rows']
@@ -528,7 +532,7 @@ class Bridge:
             'turn_id':str(outline[-1]['turn']) if outline else None,
             # 11-27: the phone counts a running turn (and a compaction) up from these against its own now.
             'turn_started':pc_clock.to_true_seconds(started),'turn_ended':pc_clock.to_true_seconds(ended),
-            'step':'compact' if compacting else step if item.get('_running') else '',
+            'step':'compact' if compacting else step if running else '',
             'compacting':compacting,'compact_started':pc_clock.to_true_seconds(compact_started),'runtime':runtime_of(v),
             'settings':selection,'images':self.image_support().get(selection.get('model')),
             'questions':(v.get('userQuestions') or {}).get('active',[]),

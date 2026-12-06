@@ -448,6 +448,11 @@ class DeepSeekAgent(Agent):
             return
         bridge.events.start()
         self.set_service(server, bridge.events)
+        # 12-06: the first list (6000+ sessions, 2.5–5 s, plus finding the service ~2.7 s) is read now in the
+        # background, so the phone's first request after the desktop starts does not wait for it.
+        refresh = getattr(bridge, "_refresh_listing_soon", None)
+        if callable(refresh):
+            refresh()
 
     def on_server_close(self, server) -> None:
         events = self.service(server)

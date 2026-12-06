@@ -607,6 +607,33 @@ class FastLookupAndImageSupportTests(unittest.TestCase):
         st=self.bridge.state(SID)
         self.assertEqual((st['running'],st['status']),(True,'running'))
 
+    def test_state_step_follows_the_events_not_the_kept_list(self):
+        # Review 12-06: the kept list says idle, the session's own events say a turn runs: its step shows.
+        self.bridge.cache=(d.time.monotonic(),self._kept_list(running=False))
+        def call(method,args):
+            if method=='session/projections':
+                return {'kind':'sequenced','asOfSeq':5,'values':{'title':'demo','turnOutline':[{'turn':2,'seq':3}],
+                                                                  'modelSelection':{'next':{'model':'deepseek-flash'}}}}
+            if method=='session/page':
+                return {'records':[{'event':{'type':'turn/start','time':2000,'data':{'turn':2}}}],'hasMore':False}
+            raise AssertionError(method)
+        self.client.call.side_effect=call
+        with patch.object(self.bridge,'_turn_times',return_value=(2,0,'运行命令')):
+            st=self.bridge.state(SID)
+        self.assertEqual((st['running'],st['step']),(True,'运行命令'))
+
+    def test_subagents_answer_from_an_old_kept_list_without_waiting(self):
+        # Review 12-06: a list older than LIST_KEEP still answers the children; session/list is read in the background.
+        child='22222222-2222-2222-2222-222222222222'
+        kept={'top':[],'ungrouped':[],'index':{},
+              'rows':[{'id':child,'parent':SID,'title':'child','running':True,'updated':5}]}
+        self.bridge.cache=(d.time.monotonic()-d.LIST_KEEP-10,kept)
+        with patch.object(self.bridge,'_refresh_listing_soon') as refresh:
+            rows=self.bridge.subagents(SID)
+        self.assertEqual(rows,[{'id':child,'title':'child','running':True,'updated':5}])
+        refresh.assert_called_once()
+        self.client.call.assert_not_called()
+
     def test_permissions_never_list_sessions_and_keep_the_catalog(self):
         def call(method,args):
             if method=='permissionPresets/catalog':
