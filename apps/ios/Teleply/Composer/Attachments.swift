@@ -188,7 +188,12 @@ struct AttachButton: View {
     /// The staged copy goes to the draft the picker was opened for, or away. A picture first gets its preview for the
     /// tile (made away from the screen: a large photo takes a moment).
     private func hand(_ file: URL, image: Bool) async {
-        let upload = image ? await Task.detached { shrunkForUpload(file) }.value : file
+        let upload: URL
+        if image {
+            upload = await Task.detached { shrunkForUpload(file) }.value
+        } else {
+            upload = file
+        }
         guard model.workspace.key == openedFor else {
             try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
             return
