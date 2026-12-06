@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime
@@ -1864,6 +1865,130 @@ class PictureTests(ControlBase):
         self.assertEqual(antigravity.picture_info(jpeg), ("image/jpeg", 17, 19))
         self.assertEqual(antigravity.picture_info(gif), ("image/gif", 21, 23))
         self.assertEqual(antigravity.picture_info(webp), ("image/webp", 25, 27))
+
+
+class OptionCacheTests(Base):
+    """Model catalog and permission label caches, background refreshes and startup warm-up."""
+
+    def test_model_catalog_is_kept_and_refreshed_behind(self):
+        clock = {"t": 1000.0}
+        counts = {"GetCascadeModelConfigData": 0, "GetAvailableModels": 0}
+        allow_refresh = threading.Event()
+        replies = model_replies()
+
+        def fake_rpc(method, body, **kw):
+            counts[method] = counts.get(method, 0) + 1
+            if method == "GetCascadeModelConfigData" and counts[method] == 2:
+                allow_refresh.wait(5)
+                updated = json.loads(json.dumps(replies[method]))
+                updated["clientModelConfigs"][0]["label"] = "Sample v2 (Strong)"
+                return updated
+            return replies[method]
+
+        with patch.object(antigravity, "_rpc", side_effect=fake_rpc), \
+             patch.object(antigravity, "_now", lambda: clock["t"]):
+            first = antigravity._model_catalog()
+            self.assertEqual(counts["GetCascadeModelConfigData"], 1)
+
+            clock["t"] += 300
+            self.assertEqual(antigravity._model_catalog(), first)
+            self.assertEqual(counts["GetCascadeModelConfigData"], 1)
+
+            clock["t"] += 400  # 700s since first read: stale, return old now and refresh in background
+            stale = antigravity._model_catalog()
+            self.assertEqual(stale, first)
+            refresh_thread = antigravity._LAST_REFRESH
+            self.assertIsNotNone(refresh_thread)
+            self.assertEqual(refresh_thread.name, "antigravity-models")
+            allow_refresh.set()
+            refresh_thread.join(5)
+            self.assertEqual(counts["GetCascadeModelConfigData"], 2)
+            self.assertEqual(antigravity._model_catalog()[0][0]["label"], "Sample v2")
+
+            clock["t"] += 90000
+            antigravity._model_catalog()
+            self.assertEqual(counts["GetCascadeModelConfigData"], 3)
+
+    def test_permission_label_is_kept_and_refreshed_behind(self):
+        clock = {"t": 1000.0}
+        counts = {"GetPermissionSettings": 0}
+        allow_refresh = threading.Event()
+        fail_next = {"on": False}
+
+        def fake_rpc(method, body, **kw):
+            counts[method] = counts.get(method, 0) + 1
+            if fail_next["on"]:
+                raise antigravity.ControlError("模拟读取失败")
+            if counts[method] == 1:
+                return {"response": {"globalPreset": "AGENT_PERMISSION_PRESET_TURBO"}}
+            if counts[method] == 2:
+                allow_refresh.wait(5)
+                return {"response": {"globalPreset": "AGENT_PERMISSION_PRESET_AUTO"}}
+            return {"response": {"globalPreset": "AGENT_PERMISSION_PRESET_TURBO"}}
+
+        with patch.object(antigravity, "_rpc", side_effect=fake_rpc), \
+             patch.object(antigravity, "_now", lambda: clock["t"]):
+            first = antigravity._default_permission_label()
+            self.assertEqual(first, "跟电脑上的设置（现在是：全自动）")
+            self.assertEqual(counts["GetPermissionSettings"], 1)
+
+            clock["t"] += 30
+            self.assertEqual(antigravity._default_permission_label(), first)
+            self.assertEqual(counts["GetPermissionSettings"], 1)
+
+            clock["t"] += 70  # 100s since first read: stale, return old now and refresh in background
+            stale = antigravity._default_permission_label()
+            self.assertEqual(stale, first)
+            refresh_thread = antigravity._LAST_REFRESH
+            self.assertIsNotNone(refresh_thread)
+            self.assertEqual(refresh_thread.name, "antigravity-permission")
+            allow_refresh.set()
+            refresh_thread.join(5)
+            self.assertEqual(counts["GetPermissionSettings"], 2)
+            self.assertEqual(antigravity._default_permission_label(), "跟电脑上的设置（现在是：运行命令前问你）")
+
+            clock["t"] += 90000
+            refreshed = antigravity._default_permission_label()
+            self.assertEqual(counts["GetPermissionSettings"], 3)
+            self.assertEqual(refreshed, "跟电脑上的设置（现在是：全自动）")
+
+            fail_next["on"] = True
+            clock["t"] += 90000
+            self.assertEqual(antigravity._default_permission_label(), "跟电脑上的设置（现在是：全自动）")
+            self.assertEqual(counts["GetPermissionSettings"], 4)
+
+    def test_warm_up_reads_both_once(self):
+        server = SimpleNamespace(
+            machine={"name": "测试电脑", "apps": ["antigravity"], "voice": False},
+            cfg={"token": "secret"},
+        )
+        counts = {"GetCascadeModelConfigData": 0, "GetAvailableModels": 0, "GetPermissionSettings": 0}
+        replies = {**model_replies(),
+                   "GetPermissionSettings": {"response": {"globalPreset": "AGENT_PERMISSION_PRESET_AUTO"}}}
+
+        def fake_rpc(method, body, **kw):
+            counts[method] = counts.get(method, 0) + 1
+            return replies[method]
+
+        with patch.object(antigravity, "_rpc", side_effect=fake_rpc):
+            antigravity.AntigravityAgent().on_server_init(server)
+            for thread in list(threading.enumerate()):
+                if thread.name == "antigravity-warm":
+                    thread.join(5)
+            self.assertEqual(counts["GetCascadeModelConfigData"], 1)
+            self.assertEqual(counts["GetAvailableModels"], 1)
+            self.assertEqual(counts["GetPermissionSettings"], 1)
+            antigravity._model_catalog()
+            self.assertEqual(antigravity._default_permission_label(), "跟电脑上的设置（现在是：运行命令前问你）")
+            self.assertEqual(counts["GetCascadeModelConfigData"], 1)
+            self.assertEqual(counts["GetPermissionSettings"], 1)
+
+        antigravity.reset()
+        with patch.object(antigravity, "_rpc", side_effect=antigravity.ControlError("电脑上的 Antigravity 没开", 409)):
+            antigravity.AntigravityAgent().on_server_init(server)
+            for thread in list(threading.enumerate()):
+                if thread.name == "antigravity-warm":
+                    thread.join(5)
 
 
 if __name__ == "__main__":

@@ -85,7 +85,14 @@ QUOTA_ORDER = {"5h": 0, "weekly": 1}  # within a group, as in Codex's: the five 
 # 12-04 live check: SendUserCascadeMessage's configOverrides.model did not change the model of the answer (nor of the
 # next one), so a conversation keeps the model it was made with; the phone offers a model for new conversations only.
 LIVE_MODEL_SWITCH = False
+MODEL_FRESH_SECONDS = 600.0
+PERMISSION_FRESH_SECONDS = 60.0
+OPTION_STALE_SECONDS = 86400.0
 _MODEL_CACHE = {}
+_MODEL_REFRESHING = False
+_PERMISSION_LABEL = {}
+_PERMISSION_REFRESHING = False
+_LAST_REFRESH = None
 # 12-04 live check (UpdateConversationAnnotations, from the next message): asked to run `echo`, TURBO ran it at once
 # while AUTO, DEFAULT and REQUEST_REVIEW all waited for approval; asked to write a file in the project, AUTO and
 # REQUEST_REVIEW wrote it without asking. So two levels that really differ. A conversation with no preset of its own
@@ -190,6 +197,7 @@ def _full_path(conv_id: str) -> Path:
 
 def reset() -> None:
     """Forget everything kept in memory (tests build their own data folder)."""
+    global _MODEL_REFRESHING, _PERMISSION_REFRESHING, _LAST_REFRESH
     with _LOCK:
         _LIST_CACHE.update(path=None, stamp=None, at=0.0, rows=None)
         _MESSAGE_CACHE.clear()
@@ -197,6 +205,10 @@ def reset() -> None:
         _HUB_CACHE.update(at=0.0, data=None)
         _USAGE_CACHE.update(at=0.0, data=None)
         _MODEL_CACHE.clear()
+        _MODEL_REFRESHING = False
+        _PERMISSION_LABEL.clear()
+        _PERMISSION_REFRESHING = False
+        _LAST_REFRESH = None
         _WAITING_CACHE.clear()
         _SENT.clear()
         _CREATED.clear()
@@ -1255,40 +1267,75 @@ def _annotations_path(conv_id: str) -> Path:
     return _root() / "annotations" / f"{conv_id}.pbtxt"
 
 
-def _model_catalog():
-    with _LOCK:
-        if _MODEL_CACHE and time.monotonic() < _MODEL_CACHE["expires"]:
-            return _MODEL_CACHE["result"]
+def _fetch_model_catalog():
+    reply = _rpc("GetCascadeModelConfigData", {})
+    configs = reply.get("response", reply)["clientModelConfigs"]
+    available = _rpc("GetAvailableModels", {})["response"]["models"]
+    by_enum = {item["model"]: (key, item) for key, item in available.items() if item.get("model")}
+    groups, variants = {}, {}
+    for config in configs:
+        enum = config.get("modelOrAlias", {}).get("model")
+        if enum not in by_enum:
+            continue
+        full, item = by_enum[enum]
+        label = config.get("label") or item.get("displayName") or full
+        base, _, effort = full.rpartition("-")
+        if effort not in ("low", "medium", "high", "xhigh") or not base:
+            base, effort = full, ""
+        match = re.search(r"\s*\(([^()]+)\)$", label) if effort else None
+        row = groups.setdefault(base, {"id": base, "label": label[:match.start()] if match else label,
+                                       "efforts": [], "default_effort": None})
+        if (base, effort) in variants:
+            continue
+        variants[base, effort] = (full, enum)
+        if effort:
+            row["efforts"].append({"id": effort, "label": match[1] if match else effort.title()})
+            if row["default_effort"] != "high":
+                row["default_effort"] = effort
+    return list(groups.values()), variants, ""
+
+
+def _refresh_model_catalog() -> None:
+    global _MODEL_REFRESHING
     try:
-        reply = _rpc("GetCascadeModelConfigData", {})
-        configs = reply.get("response", reply)["clientModelConfigs"]
-        available = _rpc("GetAvailableModels", {})["response"]["models"]
-        by_enum = {item["model"]: (key, item) for key, item in available.items() if item.get("model")}
-        groups, variants = {}, {}
-        for config in configs:
-            enum = config.get("modelOrAlias", {}).get("model")
-            if enum not in by_enum:
-                continue
-            full, item = by_enum[enum]
-            label = config.get("label") or item.get("displayName") or full
-            base, _, effort = full.rpartition("-")
-            if effort not in ("low", "medium", "high", "xhigh") or not base:
-                base, effort = full, ""
-            match = re.search(r"\s*\(([^()]+)\)$", label) if effort else None
-            row = groups.setdefault(base, {"id": base, "label": label[:match.start()] if match else label,
-                                           "efforts": [], "default_effort": None})
-            if (base, effort) in variants:
-                continue
-            variants[base, effort] = (full, enum)
-            if effort:
-                row["efforts"].append({"id": effort, "label": match[1] if match else effort.title()})
-                if row["default_effort"] != "high":
-                    row["default_effort"] = effort
-        result = list(groups.values()), variants, ""
+        result = _fetch_model_catalog()
+    except Exception:
+        result = None
+    with _LOCK:
+        if result is not None:
+            _MODEL_CACHE.update(result=result, at=_now())
+        _MODEL_REFRESHING = False
+
+
+def _model_catalog():
+    global _MODEL_REFRESHING, _LAST_REFRESH
+    now = _now()
+    refresh_thread = None
+    cached = None
+    use_cached = False
+    with _LOCK:
+        if _MODEL_CACHE:
+            cached = _MODEL_CACHE["result"]
+            age = now - _MODEL_CACHE["at"]
+            if age < MODEL_FRESH_SECONDS:
+                return cached
+            if age < OPTION_STALE_SECONDS:
+                use_cached = True
+                if not _MODEL_REFRESHING:
+                    _MODEL_REFRESHING = True
+                    refresh_thread = threading.Thread(target=_refresh_model_catalog,
+                                                      name="antigravity-models", daemon=True)
+                    _LAST_REFRESH = refresh_thread
+    if refresh_thread is not None:
+        refresh_thread.start()
+    if use_cached:
+        return cached
+    try:
+        result = _fetch_model_catalog()
     except (ControlError, TypeError, KeyError, AttributeError) as exc:
         return [], {}, f"读不到模型列表：{exc}"
     with _LOCK:
-        _MODEL_CACHE.update(result=result, expires=time.monotonic() + 60)
+        _MODEL_CACHE.update(result=result, at=_now())
     return result
 
 
@@ -1318,16 +1365,57 @@ def _set_permission(conv_id, permission):
     }, timeout=ANSWER_TIMEOUT)
 
 
-def _default_permission_label() -> str:
-    """跟电脑上的设置, with the computer's global preset named when it is one the phone knows."""
+def _fetch_permission_label() -> str:
     label = "跟电脑上的设置"
-    try:
-        reply = _rpc("GetPermissionSettings", {})
-        preset = reply.get("response", reply).get("globalPreset")
-    except (ControlError, AttributeError):
-        return label
+    reply = _rpc("GetPermissionSettings", {})
+    preset = reply.get("response", reply).get("globalPreset")
     name = next((name for value, name, _ in PRESETS.values() if value == preset), "")
     return label + (f"（现在是：{name}）" if name else "")
+
+
+def _refresh_permission_label() -> None:
+    global _PERMISSION_REFRESHING
+    try:
+        result = _fetch_permission_label()
+    except Exception:
+        result = None
+    with _LOCK:
+        if result is not None:
+            _PERMISSION_LABEL.update(label=result, at=_now())
+        _PERMISSION_REFRESHING = False
+
+
+def _default_permission_label() -> str:
+    """跟电脑上的设置, with the computer's global preset named when it is one the phone knows."""
+    global _PERMISSION_REFRESHING, _LAST_REFRESH
+    now = _now()
+    refresh_thread = None
+    cached = None
+    use_cached = False
+    with _LOCK:
+        if _PERMISSION_LABEL:
+            cached = _PERMISSION_LABEL["label"]
+            age = now - _PERMISSION_LABEL["at"]
+            if age < PERMISSION_FRESH_SECONDS:
+                return cached
+            if age < OPTION_STALE_SECONDS:
+                use_cached = True
+                if not _PERMISSION_REFRESHING:
+                    _PERMISSION_REFRESHING = True
+                    refresh_thread = threading.Thread(target=_refresh_permission_label,
+                                                      name="antigravity-permission", daemon=True)
+                    _LAST_REFRESH = refresh_thread
+    if refresh_thread is not None:
+        refresh_thread.start()
+    if use_cached:
+        return cached
+    try:
+        result = _fetch_permission_label()
+    except (ControlError, AttributeError):
+        return cached if cached is not None else "跟电脑上的设置"
+    with _LOCK:
+        _PERMISSION_LABEL.update(label=result, at=_now())
+    return result
 
 
 def _first_permission(conv_id, permission):
@@ -1583,6 +1671,18 @@ class AntigravityAgent(Agent):
 
     def on_server_start(self, cfg: dict, apps: list[str], log) -> None:
         _LOG_WRITER[0] = log
+
+    def on_server_init(self, server) -> None:
+        super().on_server_init(server)
+
+        def warm() -> None:
+            for reader in (_model_catalog, _default_permission_label):
+                try:
+                    reader()
+                except Exception:
+                    pass
+
+        threading.Thread(target=warm, name="antigravity-warm", daemon=True).start()
 
     def detect(self) -> bool:
         """Only its summaries database; no process, no window, no port is looked at."""
