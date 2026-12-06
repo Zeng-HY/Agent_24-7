@@ -362,7 +362,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         if (device != null && device.connectable) {
             service.select(device.id)
             val known = cachedSources(scope, device.id)
-            val filter = fittedListSource(rememberedListSource(scope, device.id) ?: "all", known, agentCatalog.get(device.id)?.multiList == true)
+            val filter = fittedListSource(rememberedListSource(scope, device.id) ?: "all", known, agentCatalog.get(device.id)?.multiList ?: true)
             commit(g) { it.copy(device=device,screen=Screen.Chats,listSource=filter,sources=SourceInfo(device.id,known,loading=true,cached=known!=null),catalog=agentCatalog.forDevice(device.id)) }
             loadCatalog(device.id)
             loadTree(true)
@@ -538,7 +538,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                 service.select(verified.id)
                 if(state.value.sources.device!=verified.id) {
                     val known=cachedSources(scope,verified.id)
-                    val filter=fittedListSource(rememberedListSource(scope,verified.id) ?: "all",known,agentCatalog.get(verified.id)?.multiList == true)
+                    val filter=fittedListSource(rememberedListSource(scope,verified.id) ?: "all",known,agentCatalog.get(verified.id)?.multiList ?: true)
                     commit(g) { it.copy(listSource=filter,sources=SourceInfo(verified.id,known,loading=true,cached=known!=null),catalog=agentCatalog.forDevice(verified.id)) }
                 }
                 loadCatalog(verified.id)
@@ -569,7 +569,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val same=s.sources.device==device.id
         val known=if(same) s.sources.apps else cachedSources(s.scope,device.id)
         val remembered=rememberedListSource(s.scope,device.id)
-        val multi=agentCatalog.get(device.id)?.multiList == true
+        val multi=agentCatalog.get(device.id)?.multiList ?: true
         val filter=when {
             remembered!=null -> fittedListSource(remembered,known,multi)
             known==null -> "all"
@@ -624,7 +624,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     private fun fitSources(apps:List<String>) {
         var reread=false
         mutable.update { s ->
-            val fitted=fittedListSource(s.listSource,apps,s.catalog.multiList)
+            val fitted=fittedListSource(s.listSource,apps,s.device?.let { d -> agentCatalog.get(d.id)?.multiList } ?: true)
             if(fitted==s.listSource) s
             else { reread=s.screen==Screen.Chats;s.copy(listSource=fitted,chats=emptyList(),listCursor=null,listMore=false) }
         }
@@ -961,14 +961,14 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                         it.copy(catalog=merged)
                     } else it
                 }
-                if(mine && snap.fromServer) {
+                // A computer that answered without `list_apps: multi` (or with 404) lists one assistant at a time: a set
+                // kept from before is cut to its first one, not saved (12-06 review: no store read racing a tap).
+                if(mine && agentCatalog.get(deviceId)?.multiList == false) {
                     val cur=state.value
-                    if(Triple(cur.origin,cur.scope,cur.device?.id)==owner) {
-                        val fitted=fittedListSource(rememberedListSource(owner.second,deviceId) ?: cur.listSource,cur.knownApps(),snap.multiList)
-                        if(fitted!=cur.listSource) {
-                            if(cur.screen==Screen.Chats) listDisplay(source=fitted,remember=false)
-                            else mutable.update { if(Triple(it.origin,it.scope,it.device?.id)==owner) it.copy(listSource=fitted,chats=emptyList(),listCursor=null,listMore=false) else it }
-                        }
+                    if(Triple(cur.origin,cur.scope,cur.device?.id)==owner && listSourceIDs(cur.listSource).size>1) {
+                        val fitted=fittedListSource(cur.listSource,cur.knownApps(),false)
+                        if(cur.screen==Screen.Chats) listDisplay(source=fitted,remember=false)
+                        else mutable.update { if(Triple(it.origin,it.scope,it.device?.id)==owner) it.copy(listSource=fitted,chats=emptyList(),listCursor=null,listMore=false) else it }
                     }
                 }
             } catch(e:CancellationException) { throw e }
