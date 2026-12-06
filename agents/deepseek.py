@@ -357,10 +357,13 @@ class DeepSeekAgent(Agent):
     def new_options(self, svc) -> dict:
         import deepseek_control
         import new_conversations
+        bridge = deepseek_control.bridge()
         try:
-            catalog = deepseek_control.bridge().models()
+            catalog = bridge.models()
         except deepseek_control.DeepSeekError as exc:
             return {"models": [], "note": "DeepSeek 的模型列表暂时读不到：" + str(exc)[:100]}
+        raw_support = bridge.image_support() if hasattr(bridge, "image_support") else {}
+        support = raw_support if isinstance(raw_support, dict) else {}
         routable = set(catalog.get("routableProviders") or [])
         groups = [g for g in catalog.get("groups") or [] if not routable or g.get("id") in routable]
         return {
@@ -373,6 +376,7 @@ class DeepSeekAgent(Agent):
                         for e in (m.get("reasoning") or {}).get("efforts") or []
                     ],
                     "default_effort": (m.get("reasoning") or {}).get("defaultEffort"),
+                    "images": support.get(m["id"]),
                 }
                 for g in groups
                 for m in g.get("models") or []
@@ -397,6 +401,23 @@ class DeepSeekAgent(Agent):
         data["workspace_id"] = deepseek_control.workspace_for(data["folder"])["id"]
         if body.get("permission"):
             data.update(permission=body.get("permission"), permission_confirmed=body.get("permission_confirmed") is True)
+        if data.get("attachments"):
+            bridge = deepseek_control.bridge()
+            picked = str((data.get("settings") or {}).get("model") or "")
+            model = picked.partition("/")[2] if "/" in picked else picked
+            if not model:
+                try:
+                    model = str((bridge.models().get("default") or {}).get("model") or "")
+                except deepseek_control.DeepSeekError:
+                    return
+            if model and bridge.image_support().get(model) is False:
+                name = bridge._model_name(model) or "这个模型"
+                choices = bridge.image_models()
+                if choices:
+                    msg = f"{name} 看不了图片：换成 {choices[0]['name']} 再建，或者去掉图片"
+                else:
+                    msg = f"{name} 看不了图片：去掉图片再建"
+                raise chats.ChatError(msg)
 
     def run_new(self, svc, rid: str, data: dict, trace) -> None:
         svc._run_deepseek(rid, data, trace)
@@ -457,10 +478,12 @@ class DeepSeekAgent(Agent):
             if result is not None:
                 handler._json(result)
         except (deepseek_control.DeepSeekError, codex_control.ControlError, chats.ChatError) as exc:
-            handler._json(
-                {"error": str(exc), "not_submitted": bool(getattr(exc, "not_submitted", False))},
-                getattr(exc, "status", 400),
-            )
+            reply = {"error": str(exc), "not_submitted": bool(getattr(exc, "not_submitted", False))}
+            for key in ("code", "model", "image_models"):
+                value = getattr(exc, key, None)
+                if value is not None and value != "":
+                    reply[key] = value
+            handler._json(reply, getattr(exc, "status", 400))
         except (ValueError, TypeError, KeyError):
             handler._json({"error": "DeepSeek 请求或接口格式不兼容"}, 400)
 

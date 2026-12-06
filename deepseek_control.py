@@ -101,6 +101,11 @@ def workspace_for(folder, identity=None):
 
 LINKS=Path(os.environ.get('LOCALAPPDATA') or Path.home()/'AppData'/'Local')/'AgentRemote'/'deepseek-parents.jsonl'
 SESSION_ID=re.compile(r'session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+LIST_FRESH=5.0
+LIST_KEEP=120.0
+CATALOG_KEEP=3600.0
+IMAGE_SUPPORT_SEED={'deepseek-flash':True,'deepseek-v4-pro':False}  # 12-06 实测：V4-Pro 不收图片，Flash 收
+IMAGE_REFUSED='session/attachment-invalid'
 
 
 def norm_path(value):
@@ -367,7 +372,9 @@ def request_call(request):
 class Bridge:
     def __init__(self, client=None, root=None, links=None):
         self.client=client or Client();self.lock=threading.RLock();self.cache=(0,None);self.links=links
+        self.list_lock=threading.Lock();self.list_thread=None;self._catalogs={}
         self.root=Path(root or DATA/'attachments');self.root.mkdir(exist_ok=True,parents=True)
+        self.images_path=self.root/'deepseek-images.json'
         self.db=self.root/'deepseek-requests.sqlite';self.uploads=None
         self.log=None  # remote.Log for the day's file: "回答：…" beside the "通知：…" lines
         self.events=Interactions(self.client,note=self._note_answer,answered=self.answered_in_records)
@@ -385,28 +392,49 @@ class Bridge:
         finally:connection.close()
 
     def listing(self, fresh=False):
-        """organize() over the host's session list; shared by the list, the tree, opening and the cards (3 s)."""
-        with self.lock:
-            stamp,value=self.cache
-            if value is not None and not fresh and time.monotonic()-stamp<3:return value
-            data=self.client.call('session/list',{'_request':{}})
-            if not isinstance(data,dict) or not isinstance(data.get('items'),list):raise DeepSeekError('DeepSeek 对话目录格式不兼容',503)
-            rows=[];workspace=workspace_meta();archived=set(workspace.get('archivedSessionIds',[]));pinned=set(workspace.get('pinnedSessionIds',[]))
-            for row in data['items']:
-                if not isinstance(row,dict) or not row.get('sessionId') or row.get('blank') or row.get('sessionId') in archived:continue
-                sid=str(row['sessionId']);v=(row.get('projections') or {}).get('values') or {};cwd=row.get('cwd') or v.get('workingDirectory') or ''
-                status='waiting' if (v.get('userQuestions') or {}).get('active') or self.events.for_session(sid) else 'running' if row.get('running') else 'idle'
-                entry={'id':sid,'cwd':str(cwd),'updated':int(row.get('updatedAt') or 0),'running':bool(row.get('running')),'status':status,
-                             'title':str(v.get('title') or ''),'values':v,'parent':str(row.get('parentSessionId') or ''),
-                             'subagent':row.get('origin')=='subagent'}
-                if entry['running']:  # 0.6.4: the list's timer needs the turn's own start
-                    outline=v.get('turnOutline') or []
-                    try:entry['turn_started'],_,entry['step']=self._turn_times(sid,(outline[-1] or {}).get('seq') if outline else 0)
-                    except DeepSeekError:pass
-                rows.append(entry)
-            value=organize(rows,workspace_members(),self.links or parent_links(),pinned)
-            self.cache=(time.monotonic(),value)
+        """organize() over the host's session list; 6000 多个对话时 session/list 要 2.5–5 秒（12-06），
+        所以不拿 self.lock，留着的列表超过 LIST_FRESH 就在后台重读，超过 LIST_KEEP 才当场等。"""
+        stamp,value=self.cache
+        age=time.monotonic()-stamp
+        if value is not None and not fresh and age<LIST_KEEP:
+            if age>=LIST_FRESH:self._refresh_listing_soon()
             return value
+        return self._load_listing()
+    def _load_listing(self):
+        data=self.client.call('session/list',{'_request':{}})
+        if not isinstance(data,dict) or not isinstance(data.get('items'),list):raise DeepSeekError('DeepSeek 对话目录格式不兼容',503)
+        rows=[];workspace=workspace_meta();archived=set(workspace.get('archivedSessionIds',[]));pinned=set(workspace.get('pinnedSessionIds',[]))
+        for row in data['items']:
+            if not isinstance(row,dict) or not row.get('sessionId') or row.get('blank') or row.get('sessionId') in archived:continue
+            sid=str(row['sessionId']);v=(row.get('projections') or {}).get('values') or {};cwd=row.get('cwd') or v.get('workingDirectory') or ''
+            status='waiting' if (v.get('userQuestions') or {}).get('active') or self.events.for_session(sid) else 'running' if row.get('running') else 'idle'
+            entry={'id':sid,'cwd':str(cwd),'updated':int(row.get('updatedAt') or 0),'running':bool(row.get('running')),'status':status,
+                         'title':str(v.get('title') or ''),'values':v,'parent':str(row.get('parentSessionId') or ''),
+                         'subagent':row.get('origin')=='subagent'}
+            if entry['running']:  # 0.6.4: the list's timer needs the turn's own start
+                outline=v.get('turnOutline') or []
+                try:entry['turn_started'],_,entry['step']=self._turn_times(sid,(outline[-1] or {}).get('seq') if outline else 0)
+                except DeepSeekError:pass
+            rows.append(entry)
+        value=organize(rows,workspace_members(),self.links or parent_links(),pinned)
+        self.cache=(time.monotonic(),value)
+        return value
+    def _refresh_listing_soon(self):
+        with self.list_lock:
+            if self.list_thread and self.list_thread.is_alive():return
+            self.list_thread=threading.Thread(target=self._refresh_quietly,daemon=True,name='deepseek-list')
+            self.list_thread.start()
+    def _refresh_quietly(self):
+        try:self._load_listing()
+        except Exception:pass
+    def _kept(self):
+        stamp,value=self.cache
+        if value is None or time.monotonic()-stamp>=LIST_FRESH:self._refresh_listing_soon()
+        return value
+    def _stale(self):
+        stamp,value=self.cache
+        if value is None:self.cache=(0.0,None)
+        else:self.cache=(time.monotonic()-LIST_FRESH,value)
     def catalog(self, fresh=False):
         """The conversations, each with its children."""
         return copy.deepcopy(self.listing(fresh)['top'])
@@ -414,7 +442,8 @@ class Bridge:
         return copy.deepcopy(self.listing(fresh)['ungrouped'])
     def find(self, sid):
         if not isinstance(sid,str) or not SESSION_ID.fullmatch(sid):raise DeepSeekError('DeepSeek 对话编号无效',400)
-        row=self.listing()['index'].get(sid)
+        value=self._kept()
+        row=value['index'].get(sid) if value is not None else None
         if row:return {k:copy.deepcopy(v) for k,v in row.items() if k!='children'}
         p=self.client.call('session/projections',{'request':{'sessionId':sid}})
         if not p:raise DeepSeekError('找不到 DeepSeek 对话',404)
@@ -471,6 +500,15 @@ class Bridge:
                 step=_step_of('deepseek',str(data.get('name') or ''))
                 if step:break
         return (starts[-1] if starts else 0),(ends[-1] if ends else 0),step
+    @staticmethod
+    def _running_in(events):
+        start=end=-1
+        for idx in range(len(events)-1,-1,-1):
+            kind=events[idx].get('type')
+            if start<0 and kind=='turn/start':start=idx
+            if end<0 and kind=='turn/end':end=idx
+            if start>=0 and end>=0:break
+        return start>=0 and (end<0 or start>end)
     def state(self,sid):
         item=self.find(sid);p=self.client.call('session/projections',{'request':{'sessionId':sid}})
         if not p or p.get('kind')!='sequenced':raise DeepSeekError('DeepSeek 对话需要在电脑上升级记录格式',409)
@@ -478,19 +516,22 @@ class Bridge:
         outline=v.get('turnOutline') or []
         preset=current_permission(v)
         started,ended,step=(0,0,'');events=[]
-        if item.get('_running') or outline:
+        if outline or item.get('_running'):
             events=self._events(sid,(outline[-1] or {}).get('seq') if outline else 0)
             started,ended,step=self._turn_times(sid,events=events)
         # 0.6.6: a compaction (its /compact from the phone, or DeepSeek running out of room) shows as 压缩上下文, and the
         # context ring rides on this state, read every 2.5 s, since the live stream gets the numbers only once.
         compacting,compact_started=compaction(events)
-        return {'available':True,'id':sid,'running':item.get('_running',False),'status':item['status'],
+        running=self._running_in(events) or compacting if events else bool(item.get('_running'))
+        status='waiting' if (v.get('userQuestions') or {}).get('active') or self.events.for_session(sid) else 'running' if running else 'idle'
+        return {'available':True,'id':sid,'running':running,'status':status,
             'turn_id':str(outline[-1]['turn']) if outline else None,
             # 11-27: the phone counts a running turn (and a compaction) up from these against its own now.
             'turn_started':pc_clock.to_true_seconds(started),'turn_ended':pc_clock.to_true_seconds(ended),
             'step':'compact' if compacting else step if item.get('_running') else '',
             'compacting':compacting,'compact_started':pc_clock.to_true_seconds(compact_started),'runtime':runtime_of(v),
-            'settings':selection,'questions':(v.get('userQuestions') or {}).get('active',[]),
+            'settings':selection,'images':self.image_support().get(selection.get('model')),
+            'questions':(v.get('userQuestions') or {}).get('active',[]),
             'inbox':v.get('inbox',{}),'queued':queued_messages(v.get('inbox')),
             'permission':preset or '','permission_name':permission_name(preset),'permission_available':preset is not None,
             'seq':p['asOfSeq'],'subagents':self._subagents(sid,v),
@@ -499,13 +540,22 @@ class Bridge:
     # command (commands/execute logs command/run, then the permissions projection moves); the presets on offer are
     # permissionPresets/catalog. A queued message is changed with session/updateQueue (steer: hand it to the running turn
     # now; remove: drop it), as Codex's queue tray does.
+    def _port(self):
+        connection=getattr(self.client,'connection',None)
+        return connection[0] if isinstance(connection,tuple) and connection else None
+    def _catalog(self,name,read):
+        port=self._port()
+        stamp,kept_port,value=self._catalogs.get(name,(0.0,None,None))
+        if value is not None and kept_port==port and time.monotonic()-stamp<CATALOG_KEEP:return value
+        value=read()
+        self._catalogs[name]=(time.monotonic(),self._port(),value)
+        return value
     def permissions(self,sid=''):
-        if sid:self.find(sid)
-        stamp,found=getattr(self,'_presets',(0,None))
-        if found is None or time.monotonic()-stamp>60:
+        def read():
             found=self.client.call('permissionPresets/catalog',{})
             if not isinstance(found,dict) or not isinstance(found.get('options'),list):raise DeepSeekError('DeepSeek 权限目录格式不兼容',503)
-            self._presets=(time.monotonic(),found)
+            return found
+        found=self._catalog('presets',read)
         options=[]
         for o in found['options']:
             if not isinstance(o,dict) or not isinstance(o.get('value'),str) or o['value']=='custom':continue  # custom: a derived display state
@@ -527,7 +577,7 @@ class Bridge:
         deadline=time.monotonic()+4
         while True:  # the session's own record is the authority, as on the desktop
             if self.permission_of(sid)==preset:
-                self.cache=(0,None)
+                self._stale()
                 return {'accepted':True,'permission':preset,'text':'已切换为「'+option['name']+'」'}
             if time.monotonic()>=deadline:raise DeepSeekError('DeepSeek 收到了切换命令，但还没看到新的权限；请刷新后核对',409)
             time.sleep(.3)
@@ -613,11 +663,33 @@ class Bridge:
                     if old[2]=='accepted':return json.loads(old[3])
                     raise DeepSeekError('上次操作结果尚未确认，不会自动重复发送；请核对对话',409)
                 db.execute('INSERT INTO requests VALUES(?,?,?,?,?)',(rid,sid,digest,'unconfirmed','{}'))
-            result=operation()
+            try:result=operation()
+            except DeepSeekError as exc:
+                if exc.not_submitted:
+                    with self._db() as db:db.execute("DELETE FROM requests WHERE id=? AND state='unconfirmed'",(rid,))
+                raise
             with self._db() as db:db.execute('UPDATE requests SET state=?,result=? WHERE id=?',('accepted',json.dumps(result),rid))
-            self.cache=(0,None)
+            self._stale()
             return result
+    def _note_send(self,sid,text,pictures,started,exc):
+        if not self.log:return
+        try:
+            try:title=self.find(sid).get('title') or '（无标题）'
+            except Exception:title='（无标题）'
+            seconds=time.monotonic()-started
+            if exc is None:
+                pics=f'，{pictures} 张图' if pictures else ''
+                self.log(f'发给 DeepSeek「{title}」：{len(text)} 字{pics}（{seconds:.1f} 秒提交）')
+            else:
+                line=f'没发给 DeepSeek「{title}」（{seconds:.1f} 秒）：{exc}'
+                code=getattr(exc,'code','')
+                if code:line+=f'；代码 {code}'
+                detail=getattr(exc,'detail','')
+                if detail:line+=f'；{detail}'
+                self.log(line)
+        except Exception:pass
     def send(self,body):
+        started=time.monotonic()
         sid=body.get('id');self.find(sid);text=body.get('text','');ids=body.get('attachments',[])
         if not isinstance(text,str) or len(text)>20000 or not isinstance(ids,list) or len(ids)>5 or any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids):raise DeepSeekError('消息或图片数量超出限制',400)
         if body.get('references'):  # conversations and files (10-20: their paths go under the text); no skills
@@ -644,12 +716,26 @@ class Bridge:
                 and any(c['name']==command[0][1:] for c in self.commands(sid)):
             return self.command(sid,body,text.strip())
         def operation():
-            result=self.client.call('session/prompt',{'request':{'sessionId':sid,'requestId':rid,'mode':mode,'content':content,'clientTimeZone':'Asia/Taipei'}})
+            try:
+                result=self.client.call('session/prompt',{'request':{'sessionId':sid,'requestId':rid,'mode':mode,'content':content,'clientTimeZone':'Asia/Taipei'}})
+            except DeepSeekError as exc:
+                if ids and getattr(exc,'code','')==IMAGE_REFUSED:
+                    match=re.search(r'Model "([^"]+)"',getattr(exc,'detail','') or '')
+                    model=match.group(1) if match else self._model_of(sid)
+                    self._note_images(model,False)
+                    raise self._image_refusal(model) from None
+                raise
             if result.get('accepted') is not True:raise DeepSeekError('DeepSeek 尚未确认接收')
+            if ids:self._note_images(self._model_of(sid),True)
             for ident in ids:
                 meta=self.uploads.attachment(ident,sid);meta['used']=True;self.uploads._write_meta(meta)
             return {'accepted':True,'text':'已排队' if mode=='queue' else '已交给 DeepSeek','request_id':rid}
-        return self.once(rid,sid,body,operation)
+        try:result=self.once(rid,sid,body,operation)
+        except DeepSeekError as exc:
+            self._note_send(sid,text,len(ids),started,exc)
+            raise
+        self._note_send(sid,text,len(ids),started,None)
+        return result
     def commands(self,sid):
         """The session's own slash commands (commands/list, 0.6.6): name, description and the hint for what follows.
         Kept a minute per session: the list changes only with DeepSeek itself."""
@@ -680,7 +766,71 @@ class Bridge:
         state=self.state(sid)
         if not expected_turn or expected_turn!=state['turn_id']:raise DeepSeekError('当前轮次已变化，请刷新后再停止')
         return self.client.call('session/cancel',{'request':{'sessionId':sid}})
-    def models(self):return self.client.call('session/modelCatalog',{})
+    def image_support(self):
+        support=dict(IMAGE_SUPPORT_SEED)
+        try:data=json.loads(self.images_path.read_text(encoding='utf-8'))
+        except (OSError,ValueError):data={}
+        if isinstance(data,dict):
+            for key,val in data.items():
+                if isinstance(key,str) and isinstance(val,bool):support[key]=val
+        return support
+    def _note_images(self,model,ok):
+        if not model:return
+        ok=bool(ok)
+        with self.lock:
+            try:
+                data=json.loads(self.images_path.read_text(encoding='utf-8'))
+                if not isinstance(data,dict):data={}
+            except (OSError,ValueError):data={}
+            if data.get(model) is ok:return
+            data[model]=ok
+            temp=self.images_path.with_suffix('.tmp')
+            temp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+            temp.replace(self.images_path)
+    def image_models(self):
+        try:catalog=self.models()
+        except DeepSeekError:return []
+        routable=set(catalog.get('routableProviders') or []) if isinstance(catalog,dict) else set()
+        rows=[]
+        for group in (catalog.get('groups') or []) if isinstance(catalog,dict) else []:
+            if not isinstance(group,dict):continue
+            if routable and group.get('id') not in routable:continue
+            for model in group.get('models') or []:
+                if isinstance(model,dict) and model.get('images') is True and model.get('id'):
+                    rows.append({'provider':group.get('id') or '','model':model['id'],'name':model.get('name') or model['id']})
+        return rows
+    def _model_of(self,sid):
+        try:
+            p=self.client.call('session/projections',{'request':{'sessionId':sid}})
+            selection=(((p or {}).get('values') or {}).get('modelSelection') or {}).get('next') or {}
+            return str(selection.get('model') or '')
+        except Exception:return ''
+    def _model_name(self,model):
+        if not model:return ''
+        try:catalog=self.models()
+        except DeepSeekError:return model
+        for group in (catalog.get('groups') or []) if isinstance(catalog,dict) else []:
+            if not isinstance(group,dict):continue
+            for item in group.get('models') or []:
+                if isinstance(item,dict) and item.get('id')==model:return item.get('name') or model
+        return model
+    def _image_refusal(self,model):
+        name=self._model_name(model) or '这个模型'
+        choices=self.image_models()
+        if choices:text=f'{name} 看不了图片：换成 {choices[0]["name"]} 再发，或者去掉图片'
+        else:text=f'{name} 看不了图片：去掉图片再发'
+        error=DeepSeekError(text,400,not_submitted=True)
+        error.code='image_unsupported';error.model=model;error.image_models=choices
+        return error
+    def models(self):
+        catalog=copy.deepcopy(self._catalog('models',lambda:self.client.call('session/modelCatalog',{})))
+        support=self.image_support()
+        if isinstance(catalog,dict):
+            for group in catalog.get('groups') or []:
+                if not isinstance(group,dict):continue
+                for model in group.get('models') or []:
+                    if isinstance(model,dict) and 'id' in model:model['images']=support.get(model['id'])
+        return catalog
     def select_model(self,sid,selection):
         self.find(sid)
         allowed={k:selection[k] for k in ('provider','model','reasoningEffort') if k in selection}
@@ -728,7 +878,7 @@ class Bridge:
             return {'ok':True,'app':'deepseek','id':child_id,'parent':sid,'kind':'fork',
                     'title':source.get('title') or '分叉对话','prompt_sent':False,'prompt_error':''}
         result=dict(self.once(once_rid,sid,{'op':'fork','id':sid},operation))
-        self.cache=(0,None)
+        self._stale()
         if prompt.strip() and not result.get('prompt_sent'):
             first_rid=str(uuid.uuid5(uuid.NAMESPACE_URL,'teleply-fork-first:'+rid))
             try:
@@ -738,7 +888,7 @@ class Bridge:
                 result['prompt_sent']=False;result['prompt_error']=str(exc)
             with self._db() as db:
                 db.execute('UPDATE requests SET result=? WHERE id=?',(json.dumps(result,ensure_ascii=False),once_rid))
-            self.cache=(0,None)
+            self._stale()
         return result
     def _note_answer(self,sid,call,outcome):
         """One line in the day's log (remote.Log): the app, the conversation, the call's tail and what happened.

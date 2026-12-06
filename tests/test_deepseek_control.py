@@ -514,4 +514,209 @@ class CommandTests(unittest.TestCase):
         rows=d.public_messages([{'event':{**end,'seq':12}},{'event':{'type':'compaction/end','seq':13,'time':0,'data':{'compactionId':'k2','error':'x'}}}])
         self.assertEqual([(r['role'],r['text']) for r in rows],[('event','对话已压缩'),('event','压缩没成功')])
 
+
+class FastLookupAndImageSupportTests(unittest.TestCase):
+    MODEL_CATALOG={
+        'default':{'provider':'deepseek-account','model':'deepseek-v4-pro'},
+        'routableProviders':['deepseek-account'],
+        'groups':[{'id':'deepseek-account','name':'DeepSeek Account','models':[
+            {'id':'deepseek-v4-pro','name':'DeepSeek-V4-Pro'},
+            {'id':'deepseek-flash','name':'DeepSeek-V4.1-Flash'},
+            {'id':'deepseek-mystery','name':'DeepSeek-Mystery'},
+        ]}],
+    }
+
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.client=Mock()
+        self.bridge=d.Bridge(self.client,self.tmp.name,links=d.ParentLinks(Path(self.tmp.name)/'links.jsonl'))
+
+    def _kept_list(self,running=False):
+        row={'app':'deepseek','id':SID,'title':'demo','cwd':'D:/demo','folder':'demo','updated':10,
+             'status':'running' if running else 'idle','_running':running,'children':[]}
+        return {'top':[row],'ungrouped':[],'index':{SID:row},'rows':[]}
+
+    def _make_upload(self,ident='img1'):
+        pic=Path(self.tmp.name)/(ident+'.png')
+        pic.write_bytes(b'\x89PNG\r\n\x1a\nfake')
+        meta={'id':ident,'app':'deepseek','path':str(pic),'name':'sample.png'}
+        self.bridge.uploads=Mock()
+        self.bridge.uploads.attachment.return_value=meta
+        return meta
+
+    def test_find_answers_from_kept_list_without_listing(self):
+        self.bridge.cache=(d.time.monotonic(),self._kept_list())
+        found=self.bridge.find(SID)
+        self.assertEqual(found['id'],SID)
+        self.assertNotIn('children',found)
+        methods=[call.args[0] for call in self.client.call.call_args_list]
+        self.assertNotIn('session/list',methods)
+
+    def test_find_unknown_session_reads_only_its_projection(self):
+        self.bridge.cache=(0,None)
+        self.client.call.return_value={'kind':'sequenced','asOfSeq':1,'values':{'title':'demo','workingDirectory':'D:/demo'}}
+        with patch.object(self.bridge,'_refresh_listing_soon') as refresh:
+            found=self.bridge.find(SID)
+        self.assertEqual(found['title'],'demo')
+        refresh.assert_called_once()
+        methods=[call.args[0] for call in self.client.call.call_args_list]
+        self.assertEqual(methods,['session/projections'])
+
+    def test_listing_answers_at_once_and_refreshes_in_background(self):
+        kept=self._kept_list()
+        self.bridge.cache=(d.time.monotonic()-10,kept)
+        with patch.object(self.bridge,'_refresh_listing_soon') as refresh:
+            out=self.bridge.listing()
+        self.assertIs(out,kept)
+        refresh.assert_called_once()
+        self.client.call.assert_not_called()
+
+        self.bridge.cache=(d.time.monotonic()-200,kept)
+        self.client.call.return_value={'items':[]}
+        with patch.object(d,'workspace_meta',return_value={}),patch.object(d,'workspace_members',return_value=None):
+            self.bridge.listing()
+        methods=[call.args[0] for call in self.client.call.call_args_list]
+        self.assertIn('session/list',methods)
+
+    def test_changes_keep_the_list_for_answers(self):
+        kept=self._kept_list()
+        self.bridge.cache=(d.time.monotonic(),kept)
+        self.client.call.return_value={'accepted':True}
+        self.bridge.send({'id':SID,'text':'hello','request_id':'a'*32,'intent':'steer','attachments':[]})
+        self.assertIs(self.bridge.cache[1],kept)
+        self.assertGreaterEqual(d.time.monotonic()-self.bridge.cache[0],d.LIST_FRESH)
+
+    def test_state_running_comes_from_the_session_events(self):
+        self.bridge.cache=(d.time.monotonic(),self._kept_list(running=True))
+        events_box=[]
+        def call(method,args):
+            if method=='session/projections':
+                return {'kind':'sequenced','asOfSeq':5,'values':{
+                    'title':'demo','turnOutline':[{'turn':1,'seq':1}],
+                    'modelSelection':{'next':{'model':'deepseek-flash'}}}}
+            if method=='session/page':
+                return {'records':[{'event':ev} for ev in events_box],'hasMore':False}
+            raise AssertionError(method)
+        self.client.call.side_effect=call
+
+        events_box[:]=[{'type':'turn/start','time':1000,'data':{'turn':1}},{'type':'turn/end','time':2000,'data':{'turn':1}}]
+        st=self.bridge.state(SID)
+        self.assertEqual((st['running'],st['status']),(False,'idle'))
+
+        events_box[:]=[{'type':'turn/end','time':1000,'data':{'turn':1}},{'type':'turn/start','time':2000,'data':{'turn':2}}]
+        st=self.bridge.state(SID)
+        self.assertEqual((st['running'],st['status']),(True,'running'))
+
+    def test_permissions_never_list_sessions_and_keep_the_catalog(self):
+        def call(method,args):
+            if method=='permissionPresets/catalog':
+                return {'options':[{'value':'read-only','name':'Read Only'},{'value':'workspace-write','name':'Workspace Write'}]}
+            if method=='session/projections':
+                return {'kind':'sequenced','asOfSeq':1,'values':{'permissions':{'currentValue':'workspace-write'}}}
+            raise AssertionError(method)
+        self.client.call.side_effect=call
+        self.bridge.permissions(SID)
+        self.bridge.permissions(SID)
+        methods=[c.args[0] for c in self.client.call.call_args_list]
+        self.assertNotIn('session/list',methods)
+        self.assertEqual(methods.count('permissionPresets/catalog'),1)
+
+    def test_picture_refusal_says_why_and_frees_the_request(self):
+        self.bridge.cache=(d.time.monotonic(),self._kept_list())
+        self._make_upload('img1')
+        rid='1'*32
+        def call(method,args):
+            if method=='session/prompt':
+                err=d.DeepSeekError('DeepSeek 未接受此操作；请刷新状态后核对',409)
+                err.code='session/attachment-invalid'
+                err.detail='Model "deepseek-v4-pro" does not support image input.'
+                raise err
+            if method=='session/modelCatalog':
+                return self.MODEL_CATALOG
+            raise AssertionError(method)
+        self.client.call.side_effect=call
+        with self.assertRaises(d.DeepSeekError) as ctx:
+            self.bridge.send({'id':SID,'text':'check','attachments':['img1'],'request_id':rid,'intent':'steer'})
+        exc=ctx.exception
+        self.assertTrue(exc.not_submitted)
+        self.assertEqual(exc.code,'image_unsupported')
+        self.assertEqual(exc.model,'deepseek-v4-pro')
+        self.assertIn('看不了图片',str(exc))
+        self.assertIn('DeepSeek-V4.1-Flash',str(exc))
+        self.assertEqual(self.bridge.receipt(rid)['state'],'unknown')
+        saved=json.loads(self.bridge.images_path.read_text(encoding='utf-8'))
+        self.assertIs(saved['deepseek-v4-pro'],False)
+
+    def test_picture_accepted_marks_the_model(self):
+        self.bridge.cache=(d.time.monotonic(),self._kept_list())
+        self._make_upload('img2')
+        def call(method,args):
+            if method=='session/prompt':return {'accepted':True}
+            if method=='session/projections':
+                return {'kind':'sequenced','asOfSeq':1,'values':{'modelSelection':{'next':{'model':'deepseek-flash'}}}}
+            raise AssertionError(method)
+        self.client.call.side_effect=call
+        out=self.bridge.send({'id':SID,'text':'look','attachments':['img2'],'request_id':'2'*32,'intent':'steer'})
+        self.assertTrue(out['accepted'])
+        saved=json.loads(self.bridge.images_path.read_text(encoding='utf-8'))
+        self.assertIs(saved['deepseek-flash'],True)
+
+    def test_other_refusals_stay_generic(self):
+        self.bridge.cache=(d.time.monotonic(),self._kept_list())
+        rid='3'*32
+        def call(method,args):
+            if method=='session/prompt':
+                err=d.DeepSeekError('DeepSeek 未接受此操作；请刷新状态后核对',409)
+                err.code='session/busy'
+                err.detail='busy'
+                raise err
+            raise AssertionError(method)
+        self.client.call.side_effect=call
+        with self.assertRaises(d.DeepSeekError) as ctx:
+            self.bridge.send({'id':SID,'text':'hello','attachments':[],'request_id':rid,'intent':'steer'})
+        exc=ctx.exception
+        self.assertEqual(str(exc),'DeepSeek 未接受此操作；请刷新状态后核对')
+        self.assertFalse(exc.not_submitted)
+        with patch.object(self.bridge,'records',side_effect=d.DeepSeekError('offline',503)):
+            self.assertEqual(self.bridge.receipt(rid)['state'],'unconfirmed')
+
+    def test_models_and_state_carry_image_support(self):
+        self.bridge.cache=(d.time.monotonic(),self._kept_list())
+        def call(method,args):
+            if method=='session/modelCatalog':return self.MODEL_CATALOG
+            if method=='session/projections':
+                return {'kind':'sequenced','asOfSeq':1,'values':{'title':'demo','modelSelection':{'next':{'model':'deepseek-v4-pro'}}}}
+            raise AssertionError(method)
+        self.client.call.side_effect=call
+        models=self.bridge.models()['groups'][0]['models']
+        by_id={m['id']:m['images'] for m in models}
+        self.assertIs(by_id['deepseek-flash'],True)
+        self.assertIs(by_id['deepseek-v4-pro'],False)
+        self.assertIsNone(by_id['deepseek-mystery'])
+        st=self.bridge.state(SID)
+        self.assertIs(st['images'],False)
+
+    def test_error_reply_carries_code_and_image_models(self):
+        from types import SimpleNamespace
+        import agents.deepseek as ds_agent
+        agent=ds_agent.AGENT()
+        handler=SimpleNamespace(server=SimpleNamespace(deepseek=self.bridge),_json=Mock())
+        refusal=d.DeepSeekError('DeepSeek-V4-Pro 看不了图片：换成 DeepSeek-V4.1-Flash 再发，或者去掉图片',400,not_submitted=True)
+        refusal.code='image_unsupported'
+        refusal.model='deepseek-v4-pro'
+        refusal.image_models=[{'provider':'deepseek-account','model':'deepseek-flash','name':'DeepSeek-V4.1-Flash'}]
+        agent._run_deepseek(handler,Mock(side_effect=refusal))
+        reply,status=handler._json.call_args.args
+        self.assertEqual(status,400)
+        self.assertEqual(reply['code'],'image_unsupported')
+        self.assertEqual(reply['model'],'deepseek-v4-pro')
+        self.assertEqual(reply['image_models'],refusal.image_models)
+        self.assertTrue(reply['not_submitted'])
+
+        handler._json.reset_mock()
+        agent._run_deepseek(handler,Mock(side_effect=d.DeepSeekError('x',409)))
+        reply2,status2=handler._json.call_args.args
+        self.assertEqual(status2,409)
+        self.assertEqual(reply2,{'error':'x','not_submitted':False})
+
 if __name__=='__main__':unittest.main()

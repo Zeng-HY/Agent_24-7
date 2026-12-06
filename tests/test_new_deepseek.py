@@ -33,6 +33,8 @@ class FakeDeepSeek:
     def models(self):
         if self.down:raise deepseek_control.DeepSeekError('连接被拒绝')
         return CATALOG
+    def image_support(self):
+        return dict(deepseek_control.IMAGE_SUPPORT_SEED)
     def receipt(self,rid):
         entry=self.ledger.get(rid);return {'state':entry['state']} if entry else {'state':'unknown'}
     def _once(self,rid,body,operation):
@@ -177,6 +179,42 @@ class NewDeepSeekTests(unittest.TestCase):
         self.service._run(rid)
         self.assertEqual(len(self.ds.created),1)
         self.assertEqual(len(self.ds.sent),1)
+
+    def test_new_conversation_with_pictures_on_a_model_without_images_is_refused(self):
+        import io
+        from PIL import Image
+        buf=io.BytesIO();Image.new('RGB',(4,4),'blue').save(buf,'PNG');png=buf.getvalue()
+        catalog={
+            'default':{'provider':'deepseek-account','model':'deepseek-v4-pro','reasoningEffort':'high'},
+            'routableProviders':['deepseek-account'],
+            'groups':[{'id':'deepseek-account','name':'DeepSeek Account','models':[
+                {'id':'deepseek-v4-pro','name':'DeepSeek-V4-Pro','reasoning':{'efforts':[{'id':'high','name':'High'}],'defaultEffort':'high'}},
+                {'id':'deepseek-flash','name':'DeepSeek-V4.1-Flash','reasoning':{'efforts':[{'id':'high','name':'High'}],'defaultEffort':'high'}},
+            ]}],
+            'failures':[],
+        }
+        client=Mock()
+        def call(method,args):
+            if method=='session/modelCatalog':return catalog
+            raise AssertionError(method)
+        client.call.side_effect=call
+        real_bridge=deepseek_control.Bridge(client,self.root/'ds_bridge',links=deepseek_control.ParentLinks(self.root/'links.jsonl'))
+        with patch('deepseek_control.bridge',return_value=real_bridge):
+            rid1=self.service.create_draft()['request_id']
+            att1=self.service.upload(rid1,'pic.png',png)
+            body1={'request_id':rid1,'app':'deepseek','folder':str(self.workspace),'text':'看看','attachments':[att1['id']],'references':[]}
+            with self.assertRaises(chats.ChatError) as ctx:
+                with patch('new_conversations.threading.Thread'):self.service.submit(body1)
+            self.assertIn('看不了图片',str(ctx.exception))
+            self.assertIn('再建',str(ctx.exception))
+            methods=[c.args[0] for c in client.call.call_args_list]
+            self.assertNotIn('session/create',methods)
+
+            rid2=self.service.create_draft()['request_id']
+            att2=self.service.upload(rid2,'pic2.png',png)
+            body2={'request_id':rid2,'app':'deepseek','folder':str(self.workspace),'text':'看看','attachments':[att2['id']],'references':[],
+                   'settings':{'model':'deepseek-account/deepseek-flash','effort':'high'}}
+            with patch('new_conversations.threading.Thread'):self.service.submit(body2)
 
 
 if __name__=='__main__':unittest.main()
