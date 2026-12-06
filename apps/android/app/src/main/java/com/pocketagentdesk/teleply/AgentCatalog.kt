@@ -18,6 +18,7 @@ data class AgentCatalogSnapshot(
     val agents: List<AgentInfo>,
     val fromServer: Boolean = false,
     val version: String = "",
+    val multiList: Boolean = false,
 ) {
     private val byId: Map<String, AgentInfo> = agents.associateBy { it.id }
 
@@ -216,7 +217,7 @@ data class AgentCatalogSnapshot(
          * Normalises server manifests so the three built-in assistants always keep the App's own brand name,
          * mark colours, badge colour and built-in vector icon (plan §6.3, user decision 2026-11-24).
          */
-        fun fromServer(agents: List<AgentInfo>, version: String = ""): AgentCatalogSnapshot {
+        fun fromServer(agents: List<AgentInfo>, version: String = "", multiList: Boolean = false): AgentCatalogSnapshot {
             val normalized = agents
                 .map { agent ->
                     val builtin = BuiltinById[agent.id]
@@ -233,7 +234,7 @@ data class AgentCatalogSnapshot(
                     }
                 }
                 .sortedWith(compareBy<AgentInfo>({ it.order }, { it.id }))
-            return AgentCatalogSnapshot(normalized, fromServer = true, version = version)
+            return AgentCatalogSnapshot(normalized, fromServer = true, version = version, multiList = multiList)
         }
     }
 }
@@ -256,14 +257,14 @@ class AgentCatalog {
         if (device.isNullOrBlank()) AgentCatalogSnapshot.Builtin else entries[device] ?: AgentCatalogSnapshot.Builtin
 
     @Synchronized
-    fun put(device: String, agents: List<AgentInfo>?, version: String = ""): AgentCatalogSnapshot {
+    fun put(device: String, agents: List<AgentInfo>?, version: String = "", multiList: Boolean = false): AgentCatalogSnapshot {
         val effectiveVersion = version.ifBlank { versions[device].orEmpty() }
         if (effectiveVersion.isNotBlank()) versions[device] = effectiveVersion
         unifiedUnsupported.remove(device)
         val snapshot = if (agents != null) {
-            AgentCatalogSnapshot.fromServer(agents, effectiveVersion)
+            AgentCatalogSnapshot.fromServer(agents, effectiveVersion, multiList = multiList)
         } else {
-            AgentCatalogSnapshot.Builtin.copy(version = effectiveVersion)
+            AgentCatalogSnapshot.Builtin.copy(version = effectiveVersion, multiList = false)
         }
         entries[device] = snapshot
         return snapshot
@@ -347,8 +348,8 @@ class AgentCatalog {
                 return cached
             }
         }
-        val fetched = api.agents(device)
-        return put(device, fetched, statusVersion)
+        val fetched = api.agentsWithFlags(device)
+        return put(device, fetched?.agents, statusVersion, multiList = fetched?.multiList == true)
     }
 }
 

@@ -31,6 +31,7 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         return control.copy(raw = raw.toString()) }
 
     override suspend fun agents(device: String): List<AgentInfo>? { net(); return world.agentsOf(device) }
+    override suspend fun agentsWithFlags(device: String): AgentsAnswer? = agents(device)?.let { AgentsAnswer(it, true) }
 
     override suspend fun detail(device: String, route: String, query: Map<String, String?>, body: JSONObject?): JSONObject { net(); return reply(device, route, query, body).also { if (body != null) lost() } }
 
@@ -215,7 +216,7 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         }
         val has = world.appsOf(device)
         val visible = if(groupDelegated) world.grouped(device,rows.filter { it.app in has },app) else rows
-        val shown = visible.filter { it.app in has && (app == "all" || it.app == app) && (query.isBlank() || it.title.contains(query) || it.folder.contains(query)) && statusMatches(it.status, status) }
+        val shown = visible.filter { it.app in has && (app == "all" || it.app in listSourceIDs(app)) && (query.isBlank() || it.title.contains(query) || it.folder.contains(query)) && statusMatches(it.status, status) }
         // The second page is the one finished row above: a list of another state has none.
         val more = cursor == null && query.isBlank() && statusMatches("idle", status)
         return Page(shown.map { it.copy(created = it.updated) }, if (more) "page2" else null, more)
@@ -780,7 +781,7 @@ class FixtureWorld {
             when {
                 node.id=="question" && "demo" in byId -> null
                 parent == null -> nested(node)
-                app == "all" || parent.app == app -> null
+                app == "all" || parent.app in listSourceIDs(app) -> null
                 else -> nested(node).copy(delegatedFromTitle=parent.title)
             }
         }
