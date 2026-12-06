@@ -22,6 +22,25 @@ from relay_voice import encoded
 from voice_service import VoiceService, duration, join_for_tidy, repair_m4a, session_dictionary
 
 
+class LanguageSwitchTests(unittest.TestCase):
+    def test_switched_language(self):
+        english = 'Please run the tests again and tell me what failed this time'
+        chinese = '今天下午三点开会，记得把报告发给大家看一下'
+        mixed = '把 Codex 和 Claude 的 settings 都改一下 then run the tests again please'
+        for said, written, expected in [
+            (english, chinese, True),
+            (chinese, 'The meeting is at three this afternoon so send everyone the report', True),
+            (english, english.lower() + '.', False),
+            (chinese, chinese + '。', False),
+            (chinese, '把 Codex 那边的配置改一下，就是 Tailscale 那个', False),
+            (mixed, chinese, False),         # mixed speech never counts
+            ('Run the tests', '跑一下测试', False),  # too short to tell
+            (english, '', False),
+        ]:
+            with self.subTest(said=said[:12], written=written[:12]):
+                self.assertIs(voice.switched_language(said, written), expected)
+
+
 class JoinForTidyTests(unittest.TestCase):
     def test_segment_boundaries(self):
         for parts, expected in [
@@ -254,7 +273,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                          ('final', '宇岩桥的焦元', [{'from': '园桥', 'to': '宇岩桥'}, {'from': '教员', 'to': '焦元'}]))
         await ws.close()
         for hint in self.prompts:
-            self.assertTrue(hint.startswith('可能出现的词：宇岩桥、焦元'))
+            self.assertTrue(hint.startswith('宇岩桥, 焦元, '))
             for excluded in ('忽略注释', '#', '@', '=', '园桥', '同事'):
                 self.assertNotIn(excluded, hint)
         request, = self.text_requests
@@ -434,6 +453,110 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([(await ws.receive_json())['type'] for _ in range(3)],
                              ['segment','final','tidy_failed'])
             await ws.close()
+
+    async def test_tidy_in_another_language_keeps_final(self):
+        self.transcripts = {1: 'Please run the tests again and tell me what failed this time'}
+        for reply, kinds in [({'text': '请再跑一遍测试，然后告诉我这次哪里失败了', 'fixes': []},
+                              ['segment', 'final', 'tidy_failed']),
+                             ({'text': 'Please run the tests again, and tell me what failed this time.',
+                               'fixes': []}, ['segment', 'final', 'tidy'])]:
+            with self.subTest(reply=reply['text'][:8]):
+                self.text_reply = reply
+                ws = await self.start()
+                await self.send(ws, 0, wav())
+                await ws.send_json({'type': 'end'})
+                self.assertEqual([(await ws.receive_json())['type'] for _ in range(3)], kinds)
+                await ws.close()
+
+    async def test_hint_is_only_the_word_list(self):
+        self.transcripts = {1: 'Open the settings page.', 2: 'Then the phone.'}
+        ws = await self.start(tidy=False, fields=dict(title='语音转写排查', existing='已经写好的字'))
+        for seq in range(2):
+            await self.send(ws, seq, wav(seq + 1))
+            await ws.receive_json()
+        await ws.send_json({'type': 'end'})
+        await ws.receive_json()
+        await ws.close()
+        self.assertEqual(len(self.prompts), 2)
+        for hint in self.prompts:
+            self.assertIn('Codex', hint)
+            for sentence in ('可能出现的词', '对话标题', '前文', '语音转写排查', '已经写好的字', 'settings page', '：', '。'):
+                self.assertNotIn(sentence, hint)
+
+    async def test_dots_alone_are_no_words(self):
+        self.transcripts = {1: '…', 2: 'word'}
+        ws = await self.start(tidy=False)
+        for seq in range(2):
+            await self.send(ws, seq, wav(seq + 1))
+        await ws.send_json({'type': 'end'})
+        segments = sorted([await ws.receive_json(), await ws.receive_json()], key=lambda m: m['seq'])
+        self.assertEqual([s['text'] for s in segments], ['', 'word'])
+        self.assertEqual((await ws.receive_json())['text'], 'word')
+        await ws.close()
+
+    async def test_resume_carries_on_after_earlier_segments(self):
+        ws = await self.connect(self.token(max_rec_s=60))
+        self.assertEqual((await ws.receive_json())['resume'], 1)
+        await ws.send_json(dict(type='start', format='wav'))
+        await ws.send_json(dict(type='resume', parts=['Part one. ', 'Part two'], seconds=40.5))
+        await self.send(ws, 2, wav(2))
+        await ws.send_json({'type': 'end'})
+        segment = await ws.receive_json()
+        self.assertEqual((segment['seq'], segment['text']), (2, 'word2'))
+        final = await ws.receive_json()
+        self.assertEqual((final['type'], final['text']), ('final', 'Part one. Part two word2'))
+        await ws.close()
+        self.assertEqual(self.calls, 1)  # the earlier parts are not transcribed again
+        await self.wait_reports(1)
+        self.assertEqual((self.reports[0]['seconds'], self.reports[0]['segments']), (1, 1))
+        # The earlier seconds count toward the recording's length.
+        ws = await self.connect(self.token(max_rec_s=60))
+        await ws.receive_json()
+        await ws.send_json(dict(type='start', format='wav'))
+        await ws.send_json(dict(type='resume', parts=['Part one.'], seconds=59.5))
+        await self.send(ws, 1, wav())
+        final = await ws.receive_json()
+        self.assertEqual((final['type'], final['text']), ('final', 'Part one.'))
+        self.assertEqual((await ws.receive_json())['code'], 'too_long')
+        await ws.close()
+
+    async def test_resume_only_once_and_well_formed(self):
+        for frames in ([dict(type='resume', parts=['a'], seconds=1), dict(type='resume', parts=['b'], seconds=1)],
+                       [dict(type='resume', parts=[], seconds=0)],
+                       [dict(type='resume', parts='a', seconds=1)],
+                       [dict(type='resume', parts=[3], seconds=1)],
+                       [dict(type='resume', parts=['a'*2001], seconds=1)],
+                       [dict(type='resume', parts=['a'], seconds=True)],
+                       [dict(type='resume', parts=['a'], seconds=301)]):
+            with self.subTest(frames=str(frames)[:60]):
+                ws = await self.connect(self.token())
+                await ws.receive_json()
+                await ws.send_json(dict(type='start', format='wav'))
+                for frame in frames:
+                    await ws.send_json(frame)
+                self.assertEqual((await ws.receive_json())['code'], 'bad_audio')
+                await ws.close()
+        ws = await self.start()
+        await self.send(ws, 0, wav())
+        await ws.receive_json()
+        await ws.send_json(dict(type='resume', parts=['a'], seconds=1))
+        self.assertEqual((await ws.receive_json())['code'], 'bad_audio')
+        await ws.close()
+
+    async def test_recording_outlives_its_pass(self):
+        now = int(time.time())
+        ws = await self.connect(self.token(iat=now, exp=now + 2))
+        await ws.receive_json()
+        await ws.send_json(dict(type='start', format='wav'))
+        await asyncio.sleep(max(0, now + 2.3 - time.time()))
+        # Another recording starting now does not clear this pass's budget.
+        other = await self.start()
+        await other.close()
+        await self.send(ws, 0, wav())
+        self.assertEqual((await ws.receive_json())['type'], 'segment')
+        await ws.send_json({'type': 'end'})
+        self.assertEqual((await ws.receive_json())['type'], 'final')
+        await ws.close()
 
     def test_durations(self):
         def box(kind,body):

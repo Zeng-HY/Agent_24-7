@@ -13,6 +13,7 @@ import re
 import secrets
 import sqlite3
 import struct
+import sys
 import time
 import traceback
 import wave
@@ -21,7 +22,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-VERSION = '0.2.1'
+VERSION = '0.3.0'
 MAX_FRAME = 4 * 1024 * 1024
 
 
@@ -405,7 +406,9 @@ class VoiceService:
             claims = verify(auth[7:],self.issuers)
         except Failure as exc:
             return web.json_response(dict(error=str(exc),code=str(exc)),status=401)
-        ws = web.WebSocketResponse(max_msg_size=MAX_FRAME, heartbeat=30, timeout=0.1)
+        # A ping every 15 s (no pong within 7.5 s closes): a phone that lost its network stops holding one of its
+        # account's two connections within about 20 s, so its reconnect is not refused as busy.
+        ws = web.WebSocketResponse(max_msg_size=MAX_FRAME, heartbeat=15, timeout=0.1)
         await ws.prepare(request)
         account = claims['iss'], claims['acct']
         try:
@@ -439,33 +442,39 @@ class VoiceService:
     async def record(self, ws, claims):
         key = claims['iss'], claims['pid']
         with self.db:
-            self.db.execute('DELETE FROM passes WHERE exp<=?',(int(time.time()),))
+            # A recording may outlive its pass (the pass was good when it began): its row stays an hour longer.
+            self.db.execute('DELETE FROM passes WHERE exp<=?',(int(time.time())-3600,))
             self.db.execute('INSERT OR IGNORE INTO passes VALUES (?,?,0,?)',(*key,claims['exp']))
         def remaining():
             used = self.db.execute('SELECT used FROM passes WHERE issuer=? AND pid=?',key).fetchone()
             return max(0,claims['left_s'] - used[0]) if used else 0
         if remaining() <= 0:
             raise Failure('quota')
-        await ws.send_json(dict(type='ready',left_s=int(remaining()),max_rec_s=claims['max_rec_s']))
+        # resume=1: after start the phone may send what earlier connections of this recording already transcribed.
+        await ws.send_json(dict(type='ready',left_s=int(remaining()),max_rec_s=claims['max_rec_s'],resume=1))
+        # The pass is checked once, when the connection opens; then the recording has its full length and time to finish.
+        deadline = time.time() + claims['max_rec_s'] + 300
         context = None
         tasks = set()
         results = {}
         segment_fixes = {}
         elapsed = {}
         accepted = completed = 0.0
+        prior = 0.0  # seconds this recording had on earlier connections (resume)
+        carried = 0  # segments it had there
         count = 0
         expecting = False
         error = None
+        ending = 'closed'
+        final_chars = tidy_chars = None
 
         async def transcribe(seq, audio, length, mime):
             nonlocal completed
-            before = join_text(results[i] for i in sorted(results) if i < seq)[-150:]
             started = time.monotonic()
             for attempt in range(2):
                 try:
                     fixes = []
-                    text = await asyncio.to_thread(self.engine.transcribe, audio, mime, conf,
-                                                   dict(context, before=before), fixes)
+                    text = await asyncio.to_thread(self.engine.transcribe, audio, mime, conf, context, fixes)
                     break
                 except Exception as error:
                     logging.warning('voice: transcription attempt %d failed (%s: %s)', attempt+1,
@@ -484,10 +493,10 @@ class VoiceService:
                 if reader is None and len(tasks) < 3:
                     reader = asyncio.create_task(ws.receive())
                 pending = tasks | ({reader} if reader else set())
-                done, _ = await asyncio.wait(pending,timeout=max(0,claims['exp']-time.time()),
+                done, _ = await asyncio.wait(pending,timeout=max(0,deadline-time.time()),
                                              return_when=asyncio.FIRST_COMPLETED)
                 if not done:
-                    raise Failure('pass_expired')
+                    raise Failure('timeout')
                 for task in done & tasks:
                     task.result()
                     tasks.remove(task)
@@ -495,8 +504,8 @@ class VoiceService:
                     continue
                 msg = reader.result()
                 reader = None
-                if msg.type in (WSMsgType.CLOSE,WSMsgType.CLOSED,WSMsgType.CLOSING):
-                    return
+                if msg.type in (WSMsgType.CLOSE,WSMsgType.CLOSED,WSMsgType.CLOSING,WSMsgType.ERROR):
+                    return  # the phone went away (a dropped network ends here); it may come back with resume
                 if msg.type == WSMsgType.BINARY and expecting:
                     expecting = False
                     if msg.data.startswith(b'RIFF') and msg.data[8:12] == b'WAVE':
@@ -512,7 +521,7 @@ class VoiceService:
                     if reserve > remaining():
                         error = 'quota'
                         break
-                    if accepted + length > claims['max_rec_s']:
+                    if prior + accepted + length > claims['max_rec_s']:
                         error = 'too_long'
                         break
                     with self.db:
@@ -532,6 +541,7 @@ class VoiceService:
                     raise Failure('bad_audio') from None
                 kind = data.get('type') if isinstance(data,dict) else None
                 if kind == 'cancel':
+                    ending = 'cancel'
                     return
                 if expecting:
                     raise Failure('bad_audio')
@@ -544,14 +554,28 @@ class VoiceService:
                         raise Failure('bad_audio')
                     tidy = data.get('tidy') is True
                     conf = dict(self.engine.settings(), dictionary=session_dictionary(data))
+                elif context is not None and kind == 'resume' and count == 0:
+                    # The same recording on a new connection: its earlier segments' words, in order, and their seconds.
+                    # Numbering carries on after them; they are not transcribed or counted against the pass again.
+                    parts, seconds = data.get('parts'), data.get('seconds')
+                    if (not isinstance(parts, list) or not 0 < len(parts) <= 120
+                            or not all(isinstance(part, str) and len(part) <= 2000 for part in parts)
+                            or type(seconds) not in (int, float) or not 0 <= seconds <= claims['max_rec_s']):
+                        raise Failure('bad_audio')
+                    for seq, part in enumerate(parts):
+                        results[seq] = part
+                        segment_fixes[seq] = []
+                    count = carried = len(parts)
+                    prior = float(seconds)
                 elif context is not None and kind == 'segment' and type(data.get('seq')) is int and data['seq']==count:
                     expecting = True
                 elif context is not None and kind == 'end':
+                    ending = 'end'
                     stats = data.get('stats')
                     if isinstance(stats, dict):
                         numbers = {k: v for k, v in stats.items()
                                    if isinstance(k, str) and len(k) <= 20 and type(v) in (int, float)}
-                        logging.info('voice: end stats %s', json.dumps(numbers, sort_keys=True)[:300])
+                        logging.info('voice: end stats %s', json.dumps(numbers, sort_keys=True)[:400])
                     break
                 else:
                     logging.warning('voice: unexpected message %r (seq %s, expecting %s, started %s)', kind,
@@ -573,6 +597,7 @@ class VoiceService:
             final = dict(type='final',text=text,seconds=round(elapsed.get(count-1,0),2),left_s=int(remaining()))
             if not tidy:
                 final['fixes'] = fixes
+            final_chars = len(text)
             await ws.send_json(final)
             if error:
                 raise Failure(error)
@@ -582,12 +607,20 @@ class VoiceService:
                 started = time.monotonic()
                 try:
                     cleaned, more = await asyncio.to_thread(self.engine.tidy_result, join_for_tidy(parts), conf, context)
-                except Exception:
+                except Exception as failure:
+                    # Our own reasons (整理换了语言) and the service's status line; never the words.
+                    logging.warning('voice: tidy failed (%s: %s)', type(failure).__name__, str(failure)[:80])
                     await ws.send_json(dict(type='tidy_failed',message='整理失败'))
                 else:
+                    tidy_chars = len(cleaned)
                     await ws.send_json(dict(type='tidy', text=cleaned, fixes=fixes + more,
                                             seconds=round(time.monotonic()-started, 2)))
         finally:
+            problem = sys.exc_info()[1]
+            if isinstance(problem, Failure):
+                ending = str(problem)
+            elif problem is not None:
+                ending = type(problem).__name__
             if reader:
                 tasks.add(reader)
             for task in tasks:
@@ -599,10 +632,15 @@ class VoiceService:
                 if context is not None:
                     rid = secrets.token_hex(16)
                     report = dict(rid=rid,pid=claims['pid'],acct=claims['acct'],seconds=math.ceil(completed),
-                                  segments=len(results),at=int(time.time()))
+                                  segments=len(results)-carried,at=int(time.time()))
                     self.db.execute('INSERT INTO outbox VALUES (?,?,?,0,0)',(rid,key[0],json.dumps(report)))
                     self.wake.set()
-                    logging.info('语音 pid=%s %d 段 %d 秒',key[1],len(results),report['seconds'])
+                    # Numbers only: where words went missing shows here (an empty segment, a short tidy, a cut-off).
+                    lengths = [len(results[i]) for i in sorted(results) if i >= carried][:40]
+                    logging.info('语音 pid=%s %d 段 %d 秒%s，结束 %s，各段字数 %s，成稿 %s 字，整理 %s 字',
+                                 key[1], len(results)-carried, report['seconds'],
+                                 f'（接续前 {carried} 段 {prior:.0f} 秒）' if carried else '',
+                                 ending, lengths, final_chars, tidy_chars)
 
 
 def main():

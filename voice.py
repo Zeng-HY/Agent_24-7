@@ -17,6 +17,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import secrets
 import ssl
 import sys
@@ -61,6 +62,24 @@ class VoiceError(Exception):
     def __init__(self, text: str, status: int = 400):
         super().__init__(text)
         self.status = status
+
+
+def _chinese_share(text: str) -> tuple[float, int]:
+    """How much of [text] is Chinese, and how much there is: Han characters against English words."""
+    han = len(re.findall(r"[㐀-鿿豈-﫿]", text))
+    words = len(re.findall(r"[A-Za-z]+", text))
+    total = han + words
+    return (han / total if total else 0.0), total
+
+
+def switched_language(said: str, written: str) -> bool:
+    """Whether [written] is mostly in another language than [said]: English tidied into Chinese, or the reverse.
+    Mixed speech (between a quarter and three quarters Chinese) and anything under 8 words never counts."""
+    before, size = _chinese_share(said)
+    after, written_size = _chinese_share(written)
+    if size < 8 or not written_size:
+        return False
+    return (before < 0.25 and after > 0.6) or (before > 0.75 and after < 0.3)
 
 
 def _short(text: str, n: int = 160) -> str:
@@ -246,14 +265,13 @@ class Voice:
     def transcribe(self, audio: bytes, mime: str, conf: dict, context: dict, fixes=None) -> str:
         ext = EXTENSIONS.get(mime.split(";")[0].strip().lower(), "wav")
         fields = {"model": conf["asr_model"]}
+        # Only the word list goes along, no sentence in any language: when the hint and the speech differ in language,
+        # the service writes in the hint's (OpenAI: "the prompt should match the audio language"). A Chinese frame
+        # (可能出现的词 / 对话标题 / 前文) turned English speech into Chinese on 12-06. The title still ranks the words.
         terms = self._terms(conf, context)
-        before = "。前文：" + context["before"][-150:] if context.get("before") else ""
-        title = "。对话标题：" + context["title"] if context.get("title") else ""
-        prefix = "可能出现的词："
-        title = title[:400-len(prefix)-len(before)]
-        while terms and len(prefix + "、".join(terms) + title + before) > 400:
+        while terms and len(", ".join(terms)) > 400:
             terms.pop()
-        fields["prompt"] = prefix + "、".join(terms) + title + before
+        fields["prompt"] = ", ".join(terms)
         url = conf["asr_base"] + "/audio/transcriptions"
         body, ctype = _multipart(fields, f"voice.{ext}", audio, mime.split(";")[0] or "audio/wav")
         try:
@@ -265,7 +283,9 @@ class Voice:
             body, ctype = _multipart(fields, f"voice.{ext}", audio, mime.split(";")[0] or "audio/wav")
             payload = _post(url, conf["asr_key"], body, ctype, 90, "转写")
         text = payload.get("text")
-        return voice_terms.normalize(text.strip(), self._dictionary(conf)["entries"], fixes) if isinstance(text, str) else ""
+        if not isinstance(text, str) or not re.search(r"\w", text):
+            return ""  # nothing but dots or punctuation ("…" for a quiet stretch): no words were heard
+        return voice_terms.normalize(text.strip(), self._dictionary(conf)["entries"], fixes)
 
     def _model(self, prompt, user, conf, schema, short=False):
         body: dict = {"model": conf["text_model"], "max_tokens": 1024 if short else 4096,
@@ -347,7 +367,10 @@ class Voice:
                 a, b = f.get("from"), f.get("to")
                 if isinstance(a, str) and isinstance(b, str) and a and b and a != b and a in transcript and b in text:
                     fixes.append({"from": a, "to": b})
-        return voice_terms.normalize(text.strip(), entries, fixes), fixes
+        cleaned = voice_terms.normalize(text.strip(), entries, fixes)
+        if switched_language(transcript, cleaned):
+            raise VoiceError("整理换了语言", 502)  # the prompt says 不翻译; the user keeps the words as said
+        return cleaned, fixes
 
     def tidy(self, transcript: str, conf: dict, context: dict) -> str:
         return self.tidy_result(transcript, conf, context)[0]
