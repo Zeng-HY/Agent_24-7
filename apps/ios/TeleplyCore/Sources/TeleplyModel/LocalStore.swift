@@ -128,6 +128,14 @@ public actor LocalStore {
         write(place, to: url("place.json"))
     }
 
+    /// Whether this phone ever kept where the app stood: place.json, or one moved aside as unreadable
+    /// (place.unreadable-….json, see read). False only where the app never ran since it was installed
+    /// (AppModel.chooseNewInstallSite).
+    public func placeEverSaved() -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.contains { $0 == "place.json" || $0.hasPrefix("place.unreadable-") }
+    }
+
     /// The move to the domain is done (AppModel.moveToDomain): [origin] is the address from now on, "" for the
     /// default. Unlike another service, the place stays: the same accounts and computers answer on both addresses.
     public func setMovedToDomain(origin: String) {

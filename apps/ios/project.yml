@@ -53,6 +53,7 @@ targets:
         aps-environment: production
         com.apple.developer.associated-domains:
           - webcredentials:app.pocketagentdesk.com
+          - webcredentials:global.pocketagentdesk.com
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketagentdesk.teleply

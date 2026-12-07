@@ -194,17 +194,18 @@ public struct RelayClient: Sendable {
         AccountConfig(try await json(get("/account/config")))
     }
 
-    /// POST /account/login; keeps the relay's `__Host-ar_account` from the answer. The password is not kept.
-    public func login(name: String, password: String) async throws {
-        _ = try await send(accountPost("/account/login", ["name": name, "password": password]))
+    /// POST /account/login; keeps the relay's `__Host-ar_account` from the answer. The password is not kept. [deadline]
+    /// is the whole request's limit in seconds: 登录's second try on the other site waits 8 (AppModel.otherSiteDeadline).
+    public func login(name: String, password: String, deadline: TimeInterval = defaultDeadline) async throws {
+        _ = try await send(accountPost("/account/login", ["name": name, "password": password], deadline: deadline))
     }
 
     /// The relay reads an account request only as a JSON object of strings, of at most 8 KB (relay_service.data).
     static let accountBodyLimit = 8 * 1024
 
     /// A POST to an account route; one the relay would refuse as too big is refused here.
-    func accountPost(_ path: String, _ fields: [String: String]) throws -> RelayRequest {
-        let request = try post(path, json: .object(fields.mapValues { .string($0) }))
+    func accountPost(_ path: String, _ fields: [String: String], deadline: TimeInterval = defaultDeadline) throws -> RelayRequest {
+        let request = try post(path, json: .object(fields.mapValues { .string($0) }), deadline: deadline)
         guard (request.body?.count ?? 0) <= Self.accountBodyLimit else { throw ReadFailure("填的内容太长了，请检查后重试。") }
         return request
     }
@@ -764,6 +765,12 @@ public struct ServiceFailure: Error, Sendable, Equatable {
                   notSubmitted: error["not_submitted"].bool(), draft: error["draft"].string(), retryAfter: max(0, error["retry_after"].int()),
                   imageModels: error["image_models"])
         voiceResets = error["resets"].string()
+    }
+
+    /// 账号或密码错误 from POST /account/login (shared contract 12-07, item 7): the relay's code "bad_login", or, from a
+    /// relay that does not send that code yet, HTTP 400 with exactly those words.
+    public var isBadLogin: Bool {
+        code == "bad_login" || (status == 400 && detail == "账号或密码错误")
     }
 
     public var message: String {

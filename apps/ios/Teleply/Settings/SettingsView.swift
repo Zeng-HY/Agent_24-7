@@ -26,7 +26,7 @@ struct SettingsView: View {
     }
 
     private var showDeveloper: Bool {
-        devUnlocked || LaunchOptions.debugBuild || model.fixture || model.origin != .default
+        devUnlocked || LaunchOptions.debugBuild || model.fixture || ServiceSite.of(model.origin) == nil
     }
 
     private var notifySummary: String {
@@ -327,9 +327,10 @@ private struct AboutSettingsView: View {
         let version = model.serverVersion
         let safeVersion = version.range(of: #"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(-dev\.[0-9]{1,5})?$"#, options: .regularExpression) != nil ? version : "unknown"
         let category = model.push.syncError != nil ? "push registration" : (model.error == nil ? "none" : "request failed")
+        let relay = ServiceSite.of(model.origin).map { " (official " + $0.rawValue + ")" } ?? " (custom)"
         UIPasteboard.general.string = [
             "Teleply " + AppVersion.short, "iOS " + UIDevice.current.systemVersion, UIDevice.current.model,
-            "Relay " + safeVersion + (model.origin == .default ? " (official)" : " (custom)"),
+            "Relay " + safeVersion + relay,
             "Push " + String(describing: model.push.phase), "Error: " + category
         ].joined(separator: "\n")
         feedback = true
@@ -532,7 +533,7 @@ struct DeveloperView: View {
     @AppStorage("TeleplyForceNarrow") private var forceNarrow = false
 
     private var canHide: Bool {
-        devUnlocked && !LaunchOptions.debugBuild && !model.fixture && model.origin == .default
+        devUnlocked && !LaunchOptions.debugBuild && !model.fixture && ServiceSite.of(model.origin) != nil
     }
 
     var body: some View {
@@ -731,8 +732,9 @@ private struct RecordsView: View {
     }
 }
 
-/// 服务地址 (spec 4.6): the default service needs nothing typed. Another HTTPS service, or back to the default one;
-/// only a service that answers is taken, and the app then starts over on it.
+/// 服务地址 (spec 4.6): 中国大陆 and 海外 need nothing typed (shared contract 12-07), the one in use checked. Another
+/// HTTPS service, and, while one is in use, back to the default one; only a service that answers is taken, and the app
+/// then starts over on it.
 private struct ServiceAddressView: View {
     let model: AppModel
     @State private var address: String
@@ -742,9 +744,48 @@ private struct ServiceAddressView: View {
         _address = State(initialValue: model.fixture ? "" : model.origin.header)
     }
 
+    /// The site checked: the one in use; none for an address set by hand, or in the local demo.
+    private var current: ServiceSite? { model.fixture ? nil : ServiceSite.of(model.origin) }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                // 服务所在地 (shared contract 12-07): the two sites, the one in use checked; a tap moves there as 登录's
+                // picker does (AppModel.switchSite). An address typed below checks neither.
+                Text("服务所在地")
+                    .noteFont()
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(spacing: 0) {
+                    ForEach(ServiceSite.allCases, id: \.self) { site in
+                        Button {
+                            model.switchSite(to: site.address)
+                        } label: {
+                            HStack {
+                                Text(LK(site == .cn ? "中国大陆" : "海外"))
+                                    .bodyFont()
+                                    .foregroundStyle(Palette.ink)
+                                Spacer()
+                                if current == site {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Palette.accent)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 48)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.busy)
+                        .accessibilityAddTraits(current == site ? [.isSelected] : [])
+                        if site == .cn {
+                            Divider()
+                                .padding(.leading, 14)
+                        }
+                    }
+                }
+                .background(Palette.sheet, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Palette.line, lineWidth: 1))
                 Text("一般不用改：默认连接 Teleply 的服务。自己部署了账号服务时，在这里填它的 HTTPS 根地址。")
                     .bodyFont()
                     .foregroundStyle(Palette.muted)
@@ -764,7 +805,7 @@ private struct ServiceAddressView: View {
                     .buttonStyle(PillStyle(kind: .primary))
                     .frame(maxWidth: .infinity)
                     .disabled(model.busy || address.trimmingCharacters(in: .whitespaces).isEmpty)
-                if model.origin != .default {
+                if ServiceSite.of(model.origin) == nil {
                     Button("恢复默认服务") { model.connect(ServiceOrigin.defaultAddress) }
                         .buttonStyle(PillStyle())
                         .frame(maxWidth: .infinity)

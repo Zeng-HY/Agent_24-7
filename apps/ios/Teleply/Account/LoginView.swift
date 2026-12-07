@@ -2,11 +2,11 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
-/// 登录 (spec 4.8; web #auth; Android LoginPage): the mark and name, 登录, 邮箱或账号, 密码 and the button. The
-/// service is the default one, so there is nothing else to fill in; the gear opens 设置, where 开发者选项 holds
-/// the service address and the local demo. While the service sends email, 创建账号 and 忘记密码 are forms of this same
-/// page, as on the web (relay_account.js FORMS; nothing leaves for Safari): 注册 → 输入验证码, 发送验证码 → 重置密码, the
-/// typed email carried from one to the next. Passwords are used once and never kept.
+/// 登录 (spec 4.8; web #auth; Android LoginPage): the mark and name, 登录, 服务所在地 (中国大陆 or 海外, shared contract
+/// 12-07), 邮箱或账号, 密码 and the button. The gear opens 设置, where 开发者选项 holds the service address and the local
+/// demo. While the service sends email, 创建账号 and 忘记密码 are forms of this same page, as on the web
+/// (relay_account.js FORMS; nothing leaves for Safari): 注册 → 输入验证码, 发送验证码 → 重置密码, the typed email carried
+/// from one to the next. Passwords are used once and never kept.
 struct LoginView: View {
     let model: AppModel
     @Environment(Chrome.self) private var chrome
@@ -57,7 +57,7 @@ struct LoginView: View {
             if digits != code { code = digits } else if digits != model.forms.code { model.enterCode(digits) }
         }
         // 注册开没开 is asked again when this page comes up and its answer is unknown or ten minutes old (design 11-29).
-        .onChange(of: model.origin.key, initial: true) { name = model.rememberedAccount }
+        .onChange(of: model.origin.key, initial: true) { name = model.rememberedAccount; password = "" }
         .onAppear { model.signupPageShown() }
         .onDisappear { password = "" }
     }
@@ -82,6 +82,11 @@ struct LoginView: View {
                     .foregroundStyle(AccountPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 8)
+                    .rise(1, key: formKey)
+            }
+            if showsSite {
+                SitePicker(model: model)
+                    .padding(.top, 20)
                     .rise(1, key: formKey)
             }
             Group {
@@ -124,6 +129,12 @@ struct LoginView: View {
 
     /// The entrance plays again when the form changes (web reveal on setMode).
     private var formKey: String { model.fixture ? "fixture" : mode.rawValue }
+
+    /// 服务所在地 shows on 登录, 创建账号 and 忘记密码 (shared contract 12-07, item 6); not while a code is awaited
+    /// (输入验证码, 重置密码: the code came from the site in use), nor in the local demo.
+    private var showsSite: Bool {
+        !model.fixture && (mode == .login || mode == .register || mode == .forgot)
+    }
 
     private var title: LocalizedStringKey {
         if model.fixture { return "本地示例" }
@@ -257,5 +268,39 @@ private struct ResendButton: View {
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .disabled(wait > 0 || model.forms.resending)
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// 服务所在地 on 登录 (shared contract 12-07, items 1 and 6): 中国大陆 and 海外 as a segmented control showing the site in
+/// use. A tap asks AppModel.switchSite to move there. The control always shows the site in use, so it changes once the
+/// move is done, and stays when the new site did not answer (with why under the form). An address set by hand under
+/// 服务地址 selects neither segment and is named under them.
+private struct SitePicker: View {
+    let model: AppModel
+
+    private var site: ServiceSite? { ServiceSite.of(model.origin) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("服务所在地")
+                .scaledFont(13, relativeTo: .footnote)
+                .foregroundStyle(AccountPalette.muted)
+                .accessibilityHidden(true)
+            Picker("服务所在地", selection: Binding(get: { site?.rawValue ?? "" }, set: { value in
+                guard let next = ServiceSite(rawValue: value), next != site else { return }
+                model.switchSite(to: next.address)
+            })) {
+                Text("中国大陆").tag(ServiceSite.cn.rawValue)
+                Text("海外").tag(ServiceSite.global.rawValue)
+            }
+            .pickerStyle(.segmented)
+            .disabled(model.busy)
+            if site == nil {
+                Text(LF("自定义地址：%@", String(model.origin.header.dropFirst("https://".count))))
+                    .scaledFont(13, relativeTo: .footnote)
+                    .foregroundStyle(AccountPalette.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
