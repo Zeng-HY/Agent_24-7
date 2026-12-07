@@ -5,6 +5,13 @@ cd -- "$(dirname -- "$0")"
 getent passwd agent-relay >/dev/null
 test -f /var/lib/agent-relay/accounts.sqlite3
 test ! -e /opt/agent-relay-027/relay_service.py || { echo 'Already staged; inspect before retrying'; exit 1; }
+# The readiness check below asks for the address this relay answers on: the mainland's IP, or the host that a server
+# set up by install-027.sh (海外站) names in /etc/agent-relay/site.env.
+check_host=8.166.15.235
+if [[ -f /etc/agent-relay/site.env ]]; then
+    check_host=$(sed -n 's/^AR_CHECK_HOST=//p' /etc/agent-relay/site.env | tail -n 1)
+    [[ $check_host =~ ^[A-Za-z0-9.-]+$ ]] || { echo 'AR_CHECK_HOST in /etc/agent-relay/site.env is not a host name; nothing changed'; exit 1; }
+fi
 install -d -o root -g root -m 700 /var/backups/agent-relay
 backup="/var/backups/agent-relay/accounts.before-027-$(date +%Y%m%d-%H%M%S).sqlite3"
 python3 - "$backup" <<'PY'
@@ -29,7 +36,7 @@ install -o root -g root -m 644 agent-relay-027.service /etc/systemd/system/agent
 systemctl daemon-reload
 systemctl enable --now agent-relay-027.service
 for attempt in {1..30}; do
-    if curl --fail --silent --max-time 2 --output /dev/null -H 'Host: 8.166.15.235' http://127.0.0.1:18771/account; then
+    if curl --fail --silent --max-time 2 --output /dev/null -H "Host: $check_host" http://127.0.0.1:18771/account; then
         echo '0.27 ready on loopback 18771; public routes and old tunnels unchanged.'
         exit 0
     fi

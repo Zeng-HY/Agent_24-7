@@ -7,8 +7,10 @@ import ssl
 
 
 class Mailer:
-    def __init__(self, origin):
+    def __init__(self, origin, site='cn'):
         self.origin=origin
+        # cn: the Chinese mail as it has always been; global (海外站): from Teleply, the same mail with an English part first
+        self.site=site
         self.host=os.environ.get('AR_SMTP_HOST','')
         self.user=os.environ.get('AR_SMTP_USER','')
         self.password=os.environ.get('AR_SMTP_PASSWORD','')
@@ -20,15 +22,25 @@ class Mailer:
     def ready(self):
         return bool(self.host and self.sender and self.user and self.password and self.verified)
 
-    def send(self, address, kind, code, pin=''):
-        if not self.ready: raise ValueError('邮箱服务暂未启用')
+    def compose(self, address, kind, code, pin=''):
         message=EmailMessage()
-        message['From']=formataddr(('遥应',self.sender));message['To']=address
+        message['From']=formataddr(('Teleply' if self.site=='global' else '遥应',self.sender));message['To']=address
         reset=kind=='reset'
         # the code first (typed on the page that asked for it), the link for another device; 30 minutes, once
-        message['Subject']=(f'验证码 {pin} · ' if pin else '')+('重置密码' if reset else '验证邮箱')+' · 遥应'
+        subject=(f'验证码 {pin} · ' if pin else '')+('重置密码' if reset else '验证邮箱')+' · 遥应'
         url=self.origin+'/account#'+('reset=' if reset else 'verify=')+code
-        message.set_content((f'验证码：{pin}\n\n' if pin else '')+('或打开链接：' if pin else '打开链接：')+url+'\n\n30 分钟内有效。不是你本人操作，忽略即可。')
+        text=(f'验证码：{pin}\n\n' if pin else '')+('或打开链接：' if pin else '打开链接：')+url+'\n\n30 分钟内有效。不是你本人操作，忽略即可。'
+        if self.site=='global':
+            subject=(f'Verification code {pin} · ' if pin else '')+('Reset your password' if reset else 'Verify your email')+' · Teleply / '+subject
+            text=((f'Verification code: {pin}\n\n' if pin else '')+('Or open this link: ' if pin else 'Open this link: ')+url
+                  +'\n\nValid for 30 minutes. If you did not request this, you can ignore this email.\n\n----\n\n'+text)
+        message['Subject']=subject
+        message.set_content(text)
+        return message
+
+    def send(self, address, kind, code, pin=''):
+        if not self.ready: raise ValueError('邮箱服务暂未启用')
+        message=self.compose(address,kind,code,pin)
         try:
             if self.port==465:
                 smtp=smtplib.SMTP_SSL(self.host,self.port,timeout=15,context=ssl.create_default_context())

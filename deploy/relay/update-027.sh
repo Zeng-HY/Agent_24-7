@@ -8,6 +8,13 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")"
 target=/opt/agent-relay-027
 test -f "$target/relay_service.py" || { echo '还没装 0.27：先运行 stage-027.sh'; exit 1; }
+# The readiness check below asks for the address this relay answers on: the mainland's IP, or the host that a server
+# set up by install-027.sh (海外站) names in /etc/agent-relay/site.env.
+check_host=8.166.15.235
+if [[ -f /etc/agent-relay/site.env ]]; then
+    check_host=$(sed -n 's/^AR_CHECK_HOST=//p' /etc/agent-relay/site.env | tail -n 1)
+    [[ $check_host =~ ^[A-Za-z0-9.-]+$ ]] || { echo '/etc/agent-relay/site.env 里的 AR_CHECK_HOST 不对：什么都没换'; exit 1; }
+fi
 files=(build-info.json windows-version.json static/theme.js static/theme.css static/favicon.svg static/favicon-dark.svg static/favicon.ico static/icon-maskable-512.png static/apple-touch-icon.png relay_service.py relay_identity.py relay_accounts.py relay_mail.py relay_transport.py relay_targets.py relay_pages.py relay_push.py relay_routing.js relay_voice.py relay_admin.py voice-admin.py relay_account.html relay_account.css relay_account.js requirements-relay.txt)
 for file in "${files[@]}"; do test -f "$file" || { echo "包里缺 $file"; exit 1; }; done
 if ! cmp -s requirements-relay.txt "$target/requirements-relay.txt"; then
@@ -23,7 +30,7 @@ for file in "${files[@]}"; do
 done
 systemctl restart agent-relay-027.service || true
 for attempt in {1..30}; do
-    if curl --fail --silent --max-time 2 --output /dev/null -H 'Host: 8.166.15.235' http://127.0.0.1:18771/account; then
+    if curl --fail --silent --max-time 2 --output /dev/null -H "Host: $check_host" http://127.0.0.1:18771/account; then
         echo "已更新。换下的文件在 $keep"
         exit 0
     fi

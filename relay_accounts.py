@@ -18,6 +18,12 @@ PASSWORD_LOCK = threading.Lock()  # Bound scrypt memory use on the 2 GiB server.
 TTL = 30 * 86400
 
 
+class LoginError(ValueError):
+    """账号或密码错误: a wrong password and an unknown name alike, so nobody can learn which names exist. Its code goes
+    to the client (relay_service.py guard), which may then try the other site (海外站, shared contract item 7)."""
+    code = 'bad_login'
+
+
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -159,7 +165,7 @@ class Accounts:
         # Same expensive KDF for missing accounts (valid-length input).
         encoded = row['password'] if row else '00'*16 + ':' + '00'*64
         if not password_matches(password, encoded) or row is None:
-            raise ValueError('账号或密码错误')
+            raise LoginError('账号或密码错误')
         token = secrets.token_urlsafe(32)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')

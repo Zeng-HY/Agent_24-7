@@ -98,6 +98,78 @@ sudo bash /home/admin/agent-relay-027-new/update-027.sh
 
 2026-10-31 起账号上限是 200，没有写进邮箱设置文件（`smtp.env` 里有发信密码，不去动它），而是写在单独的附加设置 `/etc/systemd/system/agent-relay-027.service.d/limits.conf`（两行：`[Service]`、`Environment=AR_ACCOUNT_LIMIT=200`）。注意 `EnvironmentFile` 里的同名设置会盖过它，所以调之前先确认 `sudo grep -c '^AR_ACCOUNT_LIMIT' /etc/agent-relay/smtp.env` 是 0。改数字：改这个文件，再 `sudo systemctl daemon-reload && sudo systemctl restart agent-relay-027.service`。核对：`sudo cat /proc/$(systemctl show -p MainPID --value agent-relay-027.service)/environ | tr '\0' '\n' | grep '^AR_ACCOUNT_LIMIT'`。退回默认 20：删掉这个文件，再 daemon-reload 和重启。
 
+## 海外站（东京）安装
+
+海外站是第二个独立的中转，地址 `https://global.pocketagentdesk.com`，装在东京服务器上（Pro 语音那台）。它有自己的账号库，和大陆站 `https://app.pocketagentdesk.com` 互不相通。它和大陆站用同一套文件、同一个系统用户 `agent-relay`、同样的目录、同一个服务 `agent-relay-027.service`、同一个本机端口 18771，所以上面「开启邮箱注册」「开启遥应通知」「更新服务器」用的脚本在东京照样能用。不同的只有两处：附加设置 `/etc/systemd/system/agent-relay-027.service.d/site.conf`（`--origin https://global.pocketagentdesk.com --site global`），和 `/etc/agent-relay/site.env`（`update-027.sh` 检查中转时用的地址）。
+
+`install-027.sh` 只装还没有中转的服务器：`/opt/agent-relay-027` 或账号库 `/var/lib/agent-relay/accounts.sqlite3` 已经在了，它就停下，什么都不改。所以在大陆站上误运行也动不了大陆站。
+
+1. 在东京服务器的 Workbench 里，先确认进对了服务器、还没装过中转：
+
+```bash
+ls -d /etc/teleply-voice /opt/agent-relay-027
+```
+
+应该只列出 `/etc/teleply-voice`，另一个报找不到。两个都列出来，说明已经装过，停下别往下做；两个都找不到，说明进错了服务器。
+
+2. 在电脑的源码目录打包，再算出压缩包的 SHA-256：
+
+```powershell
+python deploy/relay/pack-027.py
+(Get-FileHash dist\agent-relay-0.27.0-dev.zip -Algorithm SHA256).Hash.ToLower()
+```
+
+3. 把 `dist/agent-relay-0.27.0-dev.zip` 上传到东京服务器的 `/home/admin/`，在 Workbench 运行下面几行。粘贴上一步算出的 64 位 SHA-256，显示 OK 才会解压和安装：
+
+```bash
+cd /home/admin
+read -rp '粘贴电脑上算出的 SHA-256：' expected
+printf '%s  %s\n' "$expected" agent-relay-0.27.0-dev.zip | sha256sum -c - &&
+python3 -m zipfile -e agent-relay-0.27.0-dev.zip agent-relay-027 &&
+sudo bash agent-relay-027/install-027.sh --site global --origin https://global.pocketagentdesk.com
+```
+
+脚本建好系统用户和目录，装好文件和独立的 Python 环境，写好 `site.conf` 和 `site.env`，启动服务，在本机确认中转能回答，再给 Caddy 加上 `/etc/caddy/sites/global.pocketagentdesk.com.caddy` 并重新加载。域名的证书由 Caddy 自己申请，可能要等一两分钟。中转没起来时，脚本停在这一步，不动 Caddy；照它的提示看 `journalctl`。
+
+4. 账号上限和手机域名验证用大陆站的值，在开邮箱注册之前设好。先在**大陆站**运行下面这行，记下 `AR_ACCOUNT_LIMIT`、`AR_APPLE_TEAM_ID`、`AR_ANDROID_SHA256` 三个值（都不是密钥）：
+
+```bash
+systemctl show -p Environment --value agent-relay-027.service
+```
+
+回到东京服务器，写账号上限，提示时填大陆站的 `AR_ACCOUNT_LIMIT`：
+
+```bash
+read -rp '账号上限：' limit
+[[ $limit =~ ^[1-9][0-9]*$ ]] && printf '[Service]\nEnvironment=AR_ACCOUNT_LIMIT=%s\n' "$limit" | sudo tee /etc/systemd/system/agent-relay-027.service.d/limits.conf >/dev/null && sudo systemctl daemon-reload && sudo systemctl restart agent-relay-027.service
+```
+
+再照下面「手机域名验证」那一节运行 `sudo systemctl edit agent-relay-027.service`，填大陆站的 `AR_APPLE_TEAM_ID` 和 `AR_ANDROID_SHA256`，保存后运行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart agent-relay-027.service`。
+
+5. 开启邮箱注册，和大陆站一样（发信邮箱可以和大陆站用同一个）。这一步做完，海外站就能注册了：
+
+```bash
+sudo python3 /home/admin/agent-relay-027/configure-mail.py
+```
+
+6. 开启遥应通知：照上面「开启遥应通知（iPhone 推送）」第 1 步先测能不能连上苹果，再把和大陆站同一把 `.p8` 密钥上传到东京服务器的 `/home/admin/`，运行东京这份脚本：
+
+```bash
+sudo /opt/agent-relay-027/.venv/bin/python /home/admin/agent-relay-027/configure-push.py
+```
+
+做完删掉上传的 `.p8` 文件。
+
+7. 检查：
+
+```bash
+curl -s https://global.pocketagentdesk.com/account/config
+```
+
+回答里要有 `"site": "global"`；开了邮箱以后还有 `"email_enabled": true`。再用浏览器打开 `https://global.pocketagentdesk.com/account`，能看到登录页，页脚只有「隐私政策」，没有备案号。
+
+以后更新东京的中转，照「更新服务器」那一节做，命令一样；`update-027.sh` 会从 `/etc/agent-relay/site.env` 读出要检查的地址。这一轮海外站不开 Pro 语音，不运行 `voice-admin.py`。
+
 ## 电脑与手机
 
 安装 Windows 测试安装包后登录。已有设备在绑定页选择“迁移：原电脑名称”，保持设备 ID 和所属账号；新电脑选择“新增电脑”。授权凭据先保存在当前 Windows 用户的 DPAPI 私有文件中，因此断网后查询授权结果不会重复创建电脑。
