@@ -232,7 +232,7 @@ class AccountPageSiteLinks(unittest.TestCase):
         for uri in ('agentremote-action://rebind','agentremote-action://install','agentremote-action://quit','agentremote-action://next',
                     'agentremote-action://site-global/','agentremote-action://site-global?origin=https://evil.test',
                     'agentremote-action://site-global#x','agentremote-action://SITE-GLOBAL','agentremote-action://site-mars',
-                    'https://global.pocketagentdesk.com/account','http://app.pocketagentdesk.com/account','https://evil.test/',
+                    'http://app.pocketagentdesk.com/account','https://evil.test/',
                     'javascript:alert(1)','file:///C:/fixture.txt'):
             with self.subTest(uri=uri):self.assertTrue(self.go(s,uri))
         for uri in ('https://app.pocketagentdesk.com/account?authorize='+'b'*32,'about:blank'):
@@ -245,6 +245,25 @@ class AccountPageSiteLinks(unittest.TestCase):
                 s=self.shell(source)
                 self.assertTrue(self.go(s,'agentremote-action://site-global'))
                 self.assertEqual(s.ran,[])
+
+    def test_a_plain_link_to_the_other_sites_account_page_also_switches(self):
+        s=self.shell()
+        for uri in ('https://global.pocketagentdesk.com/account','https://global.pocketagentdesk.com/account/',
+                    'https://global.pocketagentdesk.com/account?from=cn'):
+            with self.subTest(uri=uri):self.assertTrue(self.go(s,uri))
+        self.assertEqual(s.ran,['site-global']*3)
+        for uri in ('https://global.pocketagentdesk.com/','https://global.pocketagentdesk.com/account/login',
+                    'http://global.pocketagentdesk.com/account','https://global.pocketagentdesk.com:8443/account',
+                    'https://evil.test/account'):
+            with self.subTest(uri=uri):self.assertTrue(self.go(s,uri))
+        self.assertEqual(s.ran,['site-global']*3)
+        g=self.shell('https://global.pocketagentdesk.com/account')
+        g.c.binding['origin']='https://global.pocketagentdesk.com'
+        self.assertTrue(self.go(g,'https://app.pocketagentdesk.com/account'))
+        self.assertEqual(g.ran,['site-cn'])
+        e=self.shell('https://evil.test/')
+        self.assertTrue(self.go(e,'https://global.pocketagentdesk.com/account'))
+        self.assertEqual(e.ran,[])
 
     def test_the_link_runs_the_controller_off_the_window_thread(self):
         import relay_shell
