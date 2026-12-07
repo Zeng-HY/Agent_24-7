@@ -129,7 +129,18 @@ public final class WorkspaceModel {
     /// Workspace writes under way, one after another; each writes the latest value of its conversation.
     @ObservationIgnored var writing: Task<Void, Never>?
     /// Lists kept on this phone (0.8): Claude's model lists by conversation and the computer's latest; DeepSeek's.
-    @ObservationIgnored var catalogs: [String: JSONValue] = [:]
+    public internal(set) var catalogs: [String: JSONValue] = [:]
+    @ObservationIgnored var catalogReadAt: [String: Date] = [:]
+    @ObservationIgnored private var prefetchedCatalogs: Set<String> = []
+
+    static let deepSeekListsFresh: TimeInterval = 86_400
+    static let claudeListFresh: TimeInterval = 600
+    static let newListsFresh: TimeInterval = 86_400
+
+    func isFresh(_ name: String, _ seconds: TimeInterval) -> Bool {
+        guard let at = catalogReadAt[name] else { return false }
+        return Date().timeIntervalSince(at) < seconds
+    }
 
     init(store: LocalStore? = nil, newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
          now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
@@ -440,7 +451,7 @@ public final class WorkspaceModel {
         }
         if key.app == "deepseek" {
             if let models = catalogs["deepseek-models|\(key.device)"] { shown["source_catalog"] = models }
-            if let permissions = catalogs["deepseek-permissions|\(key.device)|\(key.chat)"] { shown["permissions"] = permissions }
+            if let permissions = catalogs["deepseek-permissions|\(key.device)"] { shown["permissions"] = permissions }
         }
         return shown
     }
@@ -458,6 +469,21 @@ public final class WorkspaceModel {
         await store?.setDetail(scope: last.scope, device: last.device, app: last.app, chat: last.chat, kind: "claude_catalog", value: jsonText(value))
     }
 
+    /// Reads Claude's model list once in the background when the computer supports quiet catalog reads
+    /// (`catalog_quiet: true`), so the list is already loaded when the user opens the model menu.
+    public func prefetchClaudeCatalog(_ key: ChatKey, model: String, quiet: Bool) {
+        let name = catalogKey(key)
+        guard quiet,
+              key.app == "claude",
+              key.chat != "@new",
+              self.key == key,
+              !choicesBusy,
+              !prefetchedCatalogs.contains(name),
+              !isFresh(name, Self.claudeListFresh) else { return }
+        prefetchedCatalogs.insert(name)
+        loadChoices(model: model)
+    }
+
     /// The model and mode menus' lists: shown at once as last read, then asked of the computer, which answers
     /// from the list it keeps. [fresh] (刷新电脑上的列表) has it open Claude's menus on the desktop again. Codex
     /// needs none: its catalog comes with the conversation state. A new assistant has no such menus here (3.4).
@@ -467,6 +493,25 @@ public final class WorkspaceModel {
         var shown = remembered(key, model: model)
         if fresh { shown["refreshing"] = true }
         choices = .object(shown)
+        if key.app == "deepseek", !fresh,
+           isFresh("deepseek-models|\(key.device)", Self.deepSeekListsFresh),
+           isFresh("deepseek-permissions|\(key.device)", Self.deepSeekListsFresh) {
+            choicesBusy = false
+            choicesError = nil
+            return
+        }
+        if key.app == "claude", !fresh,
+           catalogs[catalogKey(key)] != nil,
+           isFresh(catalogKey(key), Self.claudeListFresh) {
+            if var cached = shown["source_catalog"]?.object {
+                cached["cached"] = true
+                shown["source_catalog"] = .object(cached)
+                choices = .object(shown)
+            }
+            choicesBusy = false
+            choicesError = nil
+            return
+        }
         choicesBusy = true
         choicesError = nil
         choiceRead = Task { [weak self] in
@@ -476,13 +521,16 @@ public final class WorkspaceModel {
                 if key.app == "claude" {
                     let catalog = try await client.detail(device: key.device, route: "claude/catalog", body: ["id": .string(key.chat), "fresh": .bool(fresh)])
                     await self?.keepCatalog(key, catalog)
+                    if let self { self.catalogReadAt[self.catalogKey(key)] = Date() }
                     data["source_catalog"] = catalog
                 }
                 if key.app == "deepseek" {
                     let models = try await client.detail(device: key.device, route: "deepseek/models")
                     self?.catalogs["deepseek-models|\(key.device)"] = models
-                    let permissions = try await client.detail(device: key.device, route: "deepseek/permissions", query: [("app", key.app), ("id", key.chat)])
-                    self?.catalogs["deepseek-permissions|\(key.device)|\(key.chat)"] = permissions
+                    self?.catalogReadAt["deepseek-models|\(key.device)"] = Date()
+                    let permissions = try await client.detail(device: key.device, route: "deepseek/permissions", query: [("app", key.app)])
+                    self?.catalogs["deepseek-permissions|\(key.device)"] = permissions
+                    self?.catalogReadAt["deepseek-permissions|\(key.device)"] = Date()
                     data["source_catalog"] = models
                     data["permissions"] = permissions
                 }

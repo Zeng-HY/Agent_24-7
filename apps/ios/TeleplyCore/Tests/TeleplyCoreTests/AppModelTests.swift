@@ -278,6 +278,19 @@ struct AppModelTests {
         #expect(await store.place().chat == "")
     }
 
+    @Test func goingBackKeepsTheListUsableWhileItIsReadAgain() async {
+        let model = makeApp()
+        await signedInOnA(model)
+        model.open(model.chats[0])
+        await model.settle()
+        model.back()
+        // The list is read again, but its rows stay usable meanwhile (12-06: taps did nothing until it was back).
+        #expect(model.listRefreshing)
+        #expect(!model.listPageBusy)
+        await model.settle()
+        #expect(!model.listRefreshing && !model.busy && !model.chats.isEmpty)
+    }
+
     @Test func olderMessagesComeBeforeAndSearchFindsAndJumps() async {
         let model = makeApp()
         await signedInOnA(model)

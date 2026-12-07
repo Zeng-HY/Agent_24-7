@@ -12,6 +12,12 @@ enum VoiceSettings {
         get { UserDefaults.standard.object(forKey: "teleply.voice.tidy") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "teleply.voice.tidy") }
     }
+
+    /// The iPhone's own recogniser's language: it follows what Pro last heard (zh-CN or en-US).
+    static var phoneLanguage: String {
+        get { UserDefaults.standard.string(forKey: "teleply.voice.phoneLanguage") == "en-US" ? "en-US" : "zh-CN" }
+        set { UserDefaults.standard.set(newValue == "en-US" ? "en-US" : "zh-CN", forKey: "teleply.voice.phoneLanguage") }
+    }
 }
 
 /// The microphone, 16 kHz mono 16-bit for the computer's recogniser, and the raw buffers for the phone's own. Runs
@@ -19,9 +25,9 @@ enum VoiceSettings {
 nonisolated final class VoiceCapture: @unchecked Sendable {
     private let engine = AVAudioEngine()
 
-    func start(samples: @escaping @Sendable ([Int16]) -> Void, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)? = nil) throws -> Int {
+    func start(samples: @escaping @Sendable ([Int16]) -> Void, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)? = nil, mode: AVAudioSession.Mode = .measurement) throws -> Int {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+        try session.setCategory(.record, mode: mode, options: [.duckOthers])
         try session.setActive(true)
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -165,6 +171,14 @@ nonisolated private final class PhoneFeed: @unchecked Sendable {
     }
 }
 
+/// A ping's answer: written on URLSession's queue, read on the main actor.
+nonisolated private final class PongBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool?
+    func answer(_ ok: Bool) { lock.withLock { value = ok } }
+    var answered: Bool? { lock.withLock { value } }
+}
+
 /// AudioFile accesses its seekable memory synchronously, only inside one encoder task.
 nonisolated private final class VoiceFileBytes {
     var data = Data()
@@ -292,7 +306,6 @@ final class VoiceInput {
         }
         var socket: URLSessionWebSocketTask?
         let pressed = ContinuousClock.now
-        var retriedOffline = false
         var tries = 0
         var passMS = 0
         var connectMS = 0
@@ -311,6 +324,18 @@ final class VoiceInput {
         var applied = false
         var keptPhoneWords = false
         var renewed = false
+        /// Each segment's seconds, by seq: a new connection sends the transcribed ones' total with resume.
+        var chunkSeconds: [Double] = []
+        /// This connection's server takes resume (ready.resume = 1).
+        var resumes = false
+        /// Connections tried since the last ready (the wait grows with it), and failed or dropped connections in all (stats rc).
+        var attempts = 0
+        var reconnects = 0
+        /// When the connection went down (nil while one is up), and after ✓ when to stop trying and offer 重试.
+        var lostAt: ContinuousClock.Instant?
+        var giveUpAt: ContinuousClock.Instant?
+        var lostPill: UUID?
+        var pinger: Task<Void, Never>?
         let wantsTidy = VoiceSettings.tidy
         var sid: String?
         var local = true
@@ -367,6 +392,7 @@ final class VoiceInput {
 
     private func refreshTerms(_ model: AppModel) async {
         guard model.device?.connectable == true else { return }
+        if model.voiceDictionary != nil, let at = model.termReadAt, Date().timeIntervalSince(at) < 600 { return }
         _ = try? await model.loadVoiceDictionary(deadline: 3)
     }
 
@@ -460,10 +486,14 @@ final class VoiceInput {
     func toHold() { if mode == .press { mode = .hold } }
 
     private func startCapture(_ s: Session, buffers: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
+        // The iPad's microphones come in very quiet in measurement mode, which keeps the system's gain off (12-06: voice
+        // −43 dB over a −54 dB background, 33 of 74 s taken for silence); the default mode keeps it on. The iPhone stays as it was.
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        s.phoneStats.defaultMode = pad
         do {
             s.phoneStats.channels = try s.capture.start(samples: { [weak self] samples in
                 Task { @MainActor in self?.feed(s, samples) }
-            }, buffers: buffers)
+            }, buffers: buffers, mode: pad ? .default : .measurement)
             s.capturing = true
         } catch {
             drop(s)
@@ -533,7 +563,7 @@ final class VoiceInput {
     func finish() {
         guard let s = session, mode != .finishing, mode != .idle else { return }
         s.stopping = true
-        if s.route == .cloud, s.sender == nil, s.cloudError == nil {
+        if s.route == .cloud, s.sender == nil, s.cloudError == nil, s.lostAt == nil {
             waitForReady(s, until: voiceReleaseDeadline(pressed: s.pressed, released: .now))
         }
         mode = .finishing
@@ -548,7 +578,14 @@ final class VoiceInput {
             s.wake?.yield(())
         }
         if s.route == .cloud, s.cloudError == nil {
-            showCloudProgress(s)
+            if s.lostAt != nil {
+                // ✓ while the connection is down: 60 s more for it to come back, then the recording waits for 重试.
+                s.giveUpAt = ContinuousClock.now.advanced(by: .seconds(60))
+                show("网络断了，网络回来就接着转写…")
+                s.lostPill = pill?.serial
+            } else {
+                showCloudProgress(s)
+            }
         }
         if s.route != .computer {
             if s.route == .phoneThenComputer, s.all.count >= voiceRate / 2 {
@@ -677,6 +714,7 @@ final class VoiceInput {
     // MARK: Pro transcription
 
     private func encode(_ s: Session, _ range: Range<Int>) {
+        s.chunkSeconds.append(Double(range.count) / Double(voiceRate))
         let samples = Array(s.all[range])
         s.chunks.append(Task.detached {
             let adjusted = voiceGain(samples)
@@ -701,11 +739,13 @@ final class VoiceInput {
         s.connectionID = UUID()
         s.deadline?.cancel()
         s.receiver?.cancel()
+        s.pinger?.cancel()
         s.sender?.cancel()
         s.wake?.finish()
         s.socket?.cancel(with: .goingAway, reason: nil)
         s.socket = nil
         s.sender = nil
+        s.pinger = nil
         s.wake = nil
     }
 
@@ -726,13 +766,15 @@ final class VoiceInput {
         closeCloud(s)
         guard s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device else { return }
         let id = s.connectionID
-        s.parts.removeAll()
         s.cloudError = nil
         let started = ContinuousClock.now
         s.tries += 1
         if s.stopping {
-            showCloudProgress(s)
+            if s.lostAt == nil { showCloudProgress(s) }
             waitForReady(s, until: started.advanced(by: .seconds(3)))
+        } else if s.lostAt != nil {
+            // A reconnect that hangs counts as failed, so the next one is tried.
+            waitForReady(s, until: started.advanced(by: .seconds(10)))
         }
         s.receiver = Task { [weak self] in
             guard let self else { return }
@@ -759,17 +801,23 @@ final class VoiceInput {
                     guard case let .string(line) = frame,
                           let message = CloudVoiceMessage(try JSONValue.parse(Data(line.utf8))) else { continue }
                     switch message {
-                    case .ready:
+                    case let .ready(_, _, resumes):
                         guard s.sender == nil else { continue }
                         s.connectMS = self.elapsedMS(since: started)
                         s.deadline?.cancel()
+                        s.resumes = resumes
+                        self.reconnected(s)
                         self.upload(s, socket: socket, id: id)
-                    case let .segment(seq, text): s.parts[seq] = text
+                        self.watchCloud(s, socket: socket, id: id)
+                    case let .segment(seq, text):
+                        s.parts[seq] = text
+                        self.adoptPhoneLanguage(s, from: text)
                     case let .final(text, _, _, _):
                         guard s.stopping, s.finalWords == nil else { continue }
                         self.clearCloudProgress(s)
                         s.finalWords = text
                         s.chunks.removeAll()
+                        s.chunkSeconds.removeAll()
                         s.all.removeAll()
                         self.applyCloud(s)
                         if !s.wantsTidy { self.closeCloud(s); return }
@@ -807,6 +855,10 @@ final class VoiceInput {
         s.sender = Task {
             var seq = 0
             do {
+                if s.resumes, let resume = cloudResume(parts: s.parts, seconds: s.chunkSeconds) {
+                    try await socket.send(.string(String(decoding: try resume.frame.encoded(), as: UTF8.self)))
+                    seq = resume.next
+                }
                 for await _ in events {
                     while seq < s.chunks.count {
                         let (bytes, gainDB) = await s.chunks[seq].value
@@ -818,11 +870,16 @@ final class VoiceInput {
                         seq += 1
                     }
                     if s.settled {
+                        s.phoneStats.english = s.recognizer?.locale.identifier.hasPrefix("en") == true
                         let stats = s.phoneStats.endStats(segmenter: s.segmenter, sent: seq, connectMS: s.connectMS,
-                                                         passMS: s.passMS, tries: s.tries, gainDB: s.maxGainDB)
+                                                         passMS: s.passMS, tries: s.tries, gainDB: s.maxGainDB, reconnects: s.reconnects)
                         let end: JSONValue = ["type": "end", "stats": stats]
                         try await socket.send(.string(String(decoding: try end.encoded(), as: UTF8.self)))
                         guard s.connectionID == id else { return }
+                        // The server answers pings only between messages it reads; after end it is busy with the last
+                        // segments and the tidy, so the 60 s wait below takes over from the pings.
+                        s.pinger?.cancel()
+                        s.pinger = nil
                         s.deadline = Task {
                             do { try await Task.sleep(for: .seconds(60)) } catch { return }
                             if s.connectionID == id { self.failCloud(s, "offline") }
@@ -837,17 +894,14 @@ final class VoiceInput {
     }
 
     private func failCloud(_ s: Session, _ code: String) {
-        let retryOffline = code == "offline" && !s.stopping && s.sender == nil && !s.retriedOffline
-        closeCloud(s)
-        if retryOffline {
-            s.retriedOffline = true
-            let id = s.connectionID
-            s.receiver = Task {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                if s.connectionID == id { connectCloud(s) }
-            }
+        // A dropped, stalled or busy connection loses nothing: recording goes on, segments keep being cut, and a new
+        // connection carries on from the segments already transcribed. After ✓ this goes on for 60 s; then 重试.
+        if code == "offline" || code == "busy", s.finalWords == nil, !s.dropped, !s.cloudClosed,
+           s.giveUpAt.map({ ContinuousClock.now < $0 }) ?? true {
+            lostCloud(s)
             return
         }
+        closeCloud(s)
         if s.finalWords != nil {
             s.tidyFailed = true
         } else if (code == "not_pro" || code == "pass_expired") && !s.renewed {
@@ -860,6 +914,74 @@ final class VoiceInput {
             if !s.settled { show(cloudNotice(s, code)) }
         }
         applyCloud(s)
+    }
+
+    /// The connection is down: everything recorded stays, segments keep being cut, and after a growing wait
+    /// (cloudReconnectDelay) a new connection carries on from the segments already transcribed.
+    private func lostCloud(_ s: Session) {
+        closeCloud(s)
+        let now = ContinuousClock.now
+        if s.lostAt == nil { s.lostAt = now }
+        if s.stopping && s.giveUpAt == nil { s.giveUpAt = now.advanced(by: .seconds(60)) }
+        s.attempts += 1
+        s.reconnects += 1
+        if s.lostPill == nil || pill?.serial != s.lostPill {
+            show(s.stopping ? "网络断了，网络回来就接着转写…" : "网络断了，正在重连，录音还在")
+            s.lostPill = pill?.serial
+        }
+        let id = s.connectionID
+        let delay = cloudReconnectDelay(attempt: s.attempts)
+        s.receiver = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, s.connectionID == id, !s.dropped, !s.cloudClosed else { return }
+            self.connectCloud(s)
+        }
+    }
+
+    /// A connection is up again: the wait starts over, the notice goes, and after ✓ the progress shows again.
+    private func reconnected(_ s: Session) {
+        s.attempts = 0
+        s.lostAt = nil
+        s.giveUpAt = nil
+        if let serial = s.lostPill, pill?.serial == serial { pill = nil }
+        s.lostPill = nil
+        if s.stopping && s.finalWords == nil { showCloudProgress(s) }
+    }
+
+    /// A stalled network (Wi‑Fi up, nothing getting through) raises no error by itself: a ping every 10 s that has no
+    /// pong 10 s later counts as a dropped connection. The server pongs between the messages it reads, and it stops
+    /// reading while three segments are being transcribed, which takes a few seconds; hence 10 s, not less.
+    private func watchCloud(_ s: Session, socket: URLSessionWebSocketTask, id: UUID) {
+        s.pinger?.cancel()
+        s.pinger = Task { [weak self] in
+            while true {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                guard s.connectionID == id else { return }
+                let pong = PongBox()
+                socket.sendPing { error in pong.answer(error == nil) }
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                guard s.connectionID == id else { return }
+                if pong.answered != true {
+                    self?.failCloud(s, "offline")
+                    return
+                }
+            }
+        }
+    }
+
+    /// Pro could not be reached and the computer could not transcribe: the iPhone's words stay in the box, and 重试
+    /// connects again, carrying on from the segments already transcribed, so nothing has to be said twice.
+    private func offerCloudRetry(_ s: Session) {
+        guard !s.dropped, !s.cloudClosed, s.target.key == s.chat, !s.chunks.isEmpty else { return }
+        show("没连上 Pro 转写，录音还在", action: "重试", error: true) { [weak self] in
+            guard let self, !s.dropped, !s.cloudClosed, s.target.key == s.chat else { return }
+            s.cloudError = nil
+            s.attempts = 0
+            s.lostAt = nil
+            s.giveUpAt = ContinuousClock.now.advanced(by: .seconds(60))
+            self.showCloudProgress(s)
+            self.connectCloud(s)
+        }
     }
 
     private func cloudNotice(_ s: Session, _ code: String) -> String {
@@ -910,25 +1032,31 @@ final class VoiceInput {
                 if pill?.action == nil { show(notice, hideAfter: .seconds(5)) }
                 s.all.removeAll()
                 s.chunks.removeAll()
+                s.chunkSeconds.removeAll()
             default:
                 show(notice, hideAfter: .seconds(5))
-                s.chunks.removeAll()
+                // Nothing is thrown away: the computer may transcribe the recording; when it cannot, the recording waits for
+                // 重试, which carries on from the segments Pro already transcribed.
                 Task {
                     let fallback = await s.model.computerVoiceRoute()
-                    guard !s.dropped, !s.cloudClosed, s.target.key == s.chat,
-                          s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device,
-                          fallback != .phone, s.all.count >= voiceRate / 2 else {
-                        s.all.removeAll()
-                        return
+                    guard !s.dropped, !s.cloudClosed, s.target.key == s.chat else { return }
+                    if s.model.scope == s.chat.scope, s.model.device?.id == s.chat.device,
+                       fallback != .phone, s.all.count >= voiceRate / 2 {
+                        s.transcript = transcribe(s)
+                        await s.transcript?.value
+                        while active && !s.dropped { try? await Task.sleep(for: .milliseconds(250)) }
+                        guard !s.dropped, !s.cloudClosed, s.target.key == s.chat else { return }
+                        if s.transcriptAnswer?.reply != nil {
+                            s.cloudClosed = true
+                            applyTranscript(s, placed: s.placed)
+                            s.all.removeAll()
+                            s.chunks.removeAll()
+                            s.chunkSeconds.removeAll()
+                            return
+                        }
+                        if s.transcriptAnswer?.off == true { s.model.forgetVoiceRoute(.phoneThenComputer) }
                     }
-                    s.transcript = transcribe(s)
-                    await s.transcript?.value
-                    while active && !s.dropped { try? await Task.sleep(for: .milliseconds(250)) }
-                    if !s.dropped, !s.cloudClosed, s.target.key == s.chat {
-                        s.cloudClosed = true
-                        applyTranscript(s, placed: s.placed)
-                        if s.transcriptAnswer?.reply != nil { s.all.removeAll() }
-                    }
+                    offerCloudRetry(s)
                 }
             }
             return
@@ -1215,9 +1343,18 @@ final class VoiceInput {
 
     // MARK: The phone's own recogniser (the computer's voice is off, or only transcribes)
 
+    /// The recogniser in the language Pro last heard; Chinese when that one is not available.
+    private func phoneRecognizer() -> SFSpeechRecognizer? {
+        for language in [VoiceSettings.phoneLanguage, "zh-CN"] {
+            if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.isAvailable {
+                return recognizer
+            }
+        }
+        return nil
+    }
+
     private func startPhone(_ s: Session, notice: Bool) {
-        if SFSpeechRecognizer.authorizationStatus() == .authorized,
-           let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable {
+        if SFSpeechRecognizer.authorizationStatus() == .authorized, let recognizer = phoneRecognizer() {
             s.recognizer = recognizer
             startRecognition(s, recognizer: recognizer)
             if notice {
@@ -1263,6 +1400,24 @@ final class VoiceInput {
                                    start: startsAt, end: endsAt, done: done, errorCode: errorCode)
             }
         }
+    }
+
+    /// The iPhone's own recogniser follows the language Pro hears: English speech gets English live words (the Chinese
+    /// one heard 17 characters in 74 s on 12-06), and the next recording starts in that language.
+    private func adoptPhoneLanguage(_ s: Session, from text: String) {
+        // Compared by the first two letters: the recogniser may spell its locale zh-CN or zh_CN.
+        guard let wanted = phoneRecognizerLanguage(for: text),
+              !(s.recognizer?.locale.identifier ?? "").hasPrefix(String(wanted.prefix(2))) else { return }
+        VoiceSettings.phoneLanguage = wanted
+        guard recordingOnPhone(s), s.request != nil,
+              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: wanted)), recognizer.isAvailable else { return }
+        s.phoneFeed.replace(with: nil)
+        s.recognition?.cancel()
+        s.request = nil
+        s.recognition = nil
+        s.stretches.taskEnded()
+        s.recognizer = recognizer
+        startRecognition(s, recognizer: recognizer)
     }
 
     /// Each answer replaces only its own stretch; the stretches before a pause stay, shown as settled words.

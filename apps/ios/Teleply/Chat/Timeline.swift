@@ -363,8 +363,12 @@ struct UserBubble: View {
     let message: Message
     let actions: MessageActions
     var receipt: String?
-    /// Still being sent: shown lighter (Android sending).
+    /// Still being sent: shows the live elapsed seconds under the bubble.
     var sending = false
+    /// When the send was created on the phone's clock (ms), equal to `Submission.created`.
+    var sendingSince: Int64? = nil
+    /// Localized name of the assistant receiving this send.
+    var agentName = ""
     /// Pictures sent with it, from the computer's copies (web codex-ui.js renderImages).
     var pictures: [SentPicture] = []
     @Environment(\.colorScheme) private var scheme
@@ -372,12 +376,21 @@ struct UserBubble: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             bubble
-                .opacity(sending ? 0.6 : 1)
             if let receipt, receipt != removedLabel {
-                Text(receipt)
-                    .captionFont()
-                    .foregroundStyle(receipt == "送达状态待确认" ? Palette.warning : Palette.muted)
-                    .padding(.trailing, 4)
+                if sending, receipt == "提交中", let sendingSince {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let seconds = sendingSeconds(createdMs: sendingSince, now: context.date)
+                        Text(seconds < 2 ? LF("正在交给 %@…", agentName) : LF("正在交给 %@… %lld 秒", agentName, seconds))
+                            .captionFont()
+                            .foregroundStyle(Palette.muted)
+                            .padding(.trailing, 4)
+                    }
+                } else {
+                    Text(receipt)
+                        .captionFont()
+                        .foregroundStyle(receipt == "送达状态待确认" ? Palette.warning : Palette.muted)
+                        .padding(.trailing, 4)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

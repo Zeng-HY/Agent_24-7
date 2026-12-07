@@ -63,6 +63,7 @@ workflows:
         script: bash apps/ios/scripts/ci-testflight.sh
     artifacts:
       - apps/ios/build/ios/ipa/*.ipa
+      - apps/ios/build/dsyms.zip
       - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:

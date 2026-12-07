@@ -125,6 +125,9 @@ public final class AppModel {
     /// The sign-in ran out; the place is kept for after signing in again.
     public internal(set) var expired = false
     public internal(set) var busy = false
+    /// The list read again after 返回 (12-06): it draws the progress line but leaves the rows usable, since a tap
+    /// starts another action, which cancels it. Before, every row stayed greyed until the read was back.
+    public internal(set) var listRefreshing = false
     public var error: String?
     /// The list's own failure while it is beside a conversation (the page's [error] stays the conversation's).
     public internal(set) var listError: String?
@@ -256,6 +259,8 @@ public final class AppModel {
     /// How each computer's voice goes, and when it was last asked (ms; see AppModel+Archive).
     @ObservationIgnored var voiceRoutes: [String: VoiceRouteDecision] = [:]
     var termCache: (scope: String, device: String, dictionary: VoiceDictionary)?
+    /// When the voice dictionary was last read from the computer; set in AppModel+Archive, hence internal(set).
+    public internal(set) var termReadAt: Date?
     @ObservationIgnored var termRevision = 0
 
     /// Archives under way by row; 撤销 waits for its own to finish first.
@@ -292,7 +297,11 @@ public final class AppModel {
         workspace.changed = { conversation.refreshControl() }
         workspace.stateRead = { key, raw in conversation.applyState(key, raw) }
         // A Claude desktop option whose reply was lost goes quietly once its token can no longer land.
-        conversation.controlRead = { key in workspace.settleStaleChoice(key) }
+        conversation.controlRead = { key in
+            workspace.settleStaleChoice(key)
+            let raw = conversation.control.raw
+            workspace.prefetchClaudeCatalog(key, model: raw["settings"]["model"].string(), quiet: raw["catalog_quiet"].bool())
+        }
         self.conversation = conversation
         self.workspace = workspace
         jobs = NewChatJobs(pacer: services.pacer, store: services.store, now: services.now)
@@ -367,6 +376,7 @@ public final class AppModel {
         listGeneration = 0
         busyLanes = []
         busy = false
+        listRefreshing = false
     }
 
     private func run(_ lane: WorkLane, _ g: Int, _ block: @escaping (Int) async throws -> Void) -> Task<Void, Never> {
@@ -627,6 +637,9 @@ public final class AppModel {
             try await client.select(device: found.id)
             guard current(g) else { return }
             let known = await cachedSources(scope: scope, device: found.id)
+            let stored = await rememberedListSource(scope: scope, device: found.id)
+            guard current(g) else { return }
+            listSource = fittedListSource(stored ?? "all", known: known, multi: agentCatalog.snapshotIfAny(for: found.id)?.multiList ?? true)
             device = found
             screen = .chats
             sources = SourceInfo(device: found.id, apps: known, loading: true, cached: known != nil)
@@ -693,6 +706,9 @@ public final class AppModel {
                 guard current(g) else { return }
                 if sources.device != verified.id {
                     let known = await cachedSources(scope: scope, device: verified.id)
+                    let stored = await rememberedListSource(scope: scope, device: verified.id)
+                    guard current(g) else { return }
+                    listSource = fittedListSource(stored ?? "all", known: known, multi: agentCatalog.snapshotIfAny(for: verified.id)?.multiList ?? true)
                     sources = SourceInfo(device: verified.id, apps: known, loading: true, cached: known != nil)
                 }
                 if knownApps == nil || sources.failed != nil { loadTree(force: true) }
@@ -752,8 +768,9 @@ public final class AppModel {
             guard computer.connectable else { throw ReadFailure("电脑已离线，请稍后刷新。") }
             let same = self.sources.device == computer.id
             let known = same ? self.sources.apps : await self.cachedSources(scope: self.scope, device: computer.id)
+            let stored = await self.rememberedListSource(scope: self.scope, device: computer.id)
             guard self.current(g) else { return }
-            let filter = self.listSource == "all" || known?.contains(self.listSource) == true ? self.listSource : "all"
+            let filter = fittedListSource(stored ?? self.listSource, known: known, multi: self.agentCatalog.snapshotIfAny(for: computer.id)?.multiList ?? true)
             // Old content goes before selecting, even if the new selection fails.
             self.delegationRevision += 1
             self.delegationInfer = nil
@@ -900,7 +917,7 @@ public final class AppModel {
 
     /// What the list disables its rows and chips for: its own actions and page actions, or on a phone whatever is
     /// under way. A conversation loading beside it leaves the list usable.
-    public var listPageBusy: Bool { sideBySide ? listPollHeld : busy }
+    public var listPageBusy: Bool { sideBySide ? listPollHeld : busy && !listRefreshing }
 
     /// 外观: 跟随系统 / 浅色 / 深色.
     public func setAppearance(_ value: String) {
@@ -969,10 +986,12 @@ public final class AppModel {
             }
             operation(sideBySide ? .list : .page) { [weak self] g in
                 guard let self else { return }
+                defer { if self.current(g) { self.listRefreshing = false } }
                 await self.persistSelection(scope: self.scope, device: self.device?.id ?? "")
                 // Back in the list it is read again (web closeConv → loadConvs): a conversation made meanwhile shows.
                 if self.chats.isEmpty { try await self.loadChats(g) } else { try? await self.mergeFirstPage(g) }
             }
+            listRefreshing = true
         case .devices where device != nil:
             cancelWork()
             screen = .chats

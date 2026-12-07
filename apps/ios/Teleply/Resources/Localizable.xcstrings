@@ -21,6 +21,36 @@
         }
       }
     },
+    "没连上 Pro 转写，录音还在": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach Pro transcription. Your recording is kept."
+          }
+        }
+      }
+    },
+    "网络断了，正在重连，录音还在": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection lost. Reconnecting — your recording is safe."
+          }
+        }
+      }
+    },
+    "网络断了，网络回来就接着转写…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection lost. Transcription will continue when you’re back online…"
+          }
+        }
+      }
+    },
     "运行命令前不询问": {
       "localizations": {
         "en": {
@@ -7491,6 +7521,16 @@
         }
       }
     },
+    "正在读取电脑上的模型列表，读好后再点开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading the models on the computer. Open this menu again in a moment."
+          }
+        }
+      }
+    },
     "正在读取这台电脑上的应用…": {
       "localizations": {
         "en": {
@@ -12065,6 +12105,66 @@
           "stringUnit": {
             "state": "translated",
             "value": ", open Activity"
+          }
+        }
+      }
+    },
+    "%@ 看不了图片": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can’t read pictures"
+          }
+        }
+      }
+    },
+    "换成 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to %@"
+          }
+        }
+      }
+    },
+    "换成 %@ 再发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send again with %@"
+          }
+        }
+      }
+    },
+    "实时连接重连中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnecting live updates…"
+          }
+        }
+      }
+    },
+    "正在交给 %@…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handing to %@…"
+          }
+        }
+      }
+    },
+    "正在交给 %@… %lld 秒": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handing to %@… %lld s"
           }
         }
       }

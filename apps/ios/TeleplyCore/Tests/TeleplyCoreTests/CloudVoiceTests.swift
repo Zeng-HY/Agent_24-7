@@ -12,6 +12,71 @@ private struct VoicePassTransport: RelayTransport {
 }
 
 struct CloudVoiceTests {
+    @Test func readyOffersResume() {
+        #expect(CloudVoiceMessage(["type": "ready", "left_s": 17, "max_rec_s": 300, "resume": 1]) == .ready(left: 17, maxRecording: 300, resumes: true))
+        #expect(CloudVoiceMessage(["type": "ready", "left_s": 17, "max_rec_s": 300]) == .ready(left: 17, maxRecording: 300, resumes: false))
+    }
+
+    @Test func resumeFrame() throws {
+        let resume = try #require(cloudResume(parts: [0: "a", 1: "b", 3: "d"], seconds: [3.33, 25, 4.44, 5]))
+        #expect(resume.next == 2)
+        #expect(resume.frame == .object(["type": .string("resume"), "parts": .array([.string("a"), .string("b")]), "seconds": .number(28.3)]))
+        #expect(cloudResume(parts: [1: "b"], seconds: [3, 3]) == nil)
+        #expect(cloudResume(parts: [:], seconds: []) == nil)
+        #expect(cloudResume(parts: [0: "a", 1: "b"], seconds: [3])?.next == 1)
+        var many: [Int: String] = [:]
+        for seq in 0..<130 { many[seq] = "x" }
+        #expect(cloudResume(parts: many, seconds: Array(repeating: 2, count: 130))?.next == 120)
+        let long = try #require(cloudResume(parts: [0: String(repeating: "字", count: 2500)], seconds: [25]))
+        #expect(long.frame["parts"].array.first?.string().count == 2000)
+    }
+
+    @Test func reconnectDelays() {
+        #expect([0, 1, 2, 3, 4, 5, 9].map { cloudReconnectDelay(attempt: $0) }
+                == [.seconds(1), .seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(10), .seconds(10)])
+    }
+
+    @Test func softSpeechKept() {
+        // 5 dB over the background, under the speech line (floor + 6), above −62 dBFS: kept as soft speech.
+        var stream = VoiceSegmenter()
+        var seed: UInt32 = 42
+        var samples = noise(-60, windows: 10, seed: &seed)
+        samples += noise(-55, windows: 25, seed: &seed)
+        samples += noise(-60, windows: 10, seed: &seed)
+        let cuts = stream.feed(samples)
+        let tail = stream.finish()
+        let stats = stream.endStats(sent: cuts.count)
+        #expect(cuts == [0..<(42 * voiceRate / 10)])
+        #expect(tail == nil)
+        #expect(stats["speech"] == 0)
+        #expect(stats["kept_snd"] == 1)
+        #expect(stats["dropped"] == 1)
+    }
+
+    @Test func faintSoundStillDropped() {
+        // The same 5 dB, but under −62 dBFS: not sound, dropped as before.
+        var stream = VoiceSegmenter()
+        var seed: UInt32 = 42
+        var samples = noise(-72, windows: 10, seed: &seed)
+        samples += noise(-67, windows: 25, seed: &seed)
+        samples += noise(-72, windows: 10, seed: &seed)
+        let cuts = stream.feed(samples)
+        let tail = stream.finish()
+        let stats = stream.endStats(sent: cuts.count)
+        #expect(cuts.isEmpty)
+        #expect(tail == nil)
+        #expect(stats["kept_snd"] == 0)
+        #expect(stats["dropped"] == 2)
+    }
+
+    @Test func phoneRecognizerFollowsProLanguage() {
+        #expect(phoneRecognizerLanguage(for: "Please run the tests again and tell me what failed this time") == "en-US")
+        #expect(phoneRecognizerLanguage(for: "今天下午三点开会，记得把报告发给大家看一下") == "zh-CN")
+        #expect(phoneRecognizerLanguage(for: "把 Codex 和 Claude 的 settings 都改一下 then run the tests again") == nil)
+        #expect(phoneRecognizerLanguage(for: "Run the tests") == nil)
+        #expect(phoneRecognizerLanguage(for: "") == nil)
+    }
+
     @Test func releaseDeadline() {
         let press = ContinuousClock.now
         #expect(voiceReleaseDeadline(pressed: press, released: press.advanced(by: .milliseconds(100))) == press.advanced(by: .seconds(3)))

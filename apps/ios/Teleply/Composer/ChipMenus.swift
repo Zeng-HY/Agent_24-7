@@ -173,7 +173,7 @@ struct ModelMenu: View {
         let catalog = workspace.choices["source_catalog"]
         if !catalog.isObject {
             // Only a conversation never read before waits here: the computer opens Claude's menus once.
-            Text(L(workspace.choicesError ?? "首次读取电脑上的模型列表…"))
+            Text(L(workspace.choicesError ?? "正在读取电脑上的模型列表，读好后再点开"))
         } else {
             let expected = catalog["model_id"].string()
             ForEach(Array(catalog["model"].array.enumerated()), id: \.offset) { _, row in
@@ -278,6 +278,19 @@ struct ModelMenu: View {
                     }
                 }
             }
+            Section {
+                if workspace.choices["refreshing"].bool() && workspace.choicesBusy {
+                    Text("正在电脑上重新读取…")
+                } else if let error = workspace.choicesError {
+                    Text(L(error))
+                }
+                Button {
+                    workspace.loadChoices(fresh: true)
+                } label: {
+                    Text("刷新电脑上的列表")
+                }
+                .disabled(workspace.choices["refreshing"].bool() && workspace.choicesBusy)
+            }
         }
     }
 
@@ -346,6 +359,19 @@ struct ModeMenu: View {
                                 model.workspace.action("deepseek/permission", ["preset": .string(option["value"].string()), "confirmed": false])
                             }
                         }
+                    }
+                    Section {
+                        if model.workspace.choices["refreshing"].bool() && model.workspace.choicesBusy {
+                            Text("正在电脑上重新读取…")
+                        } else if let error = model.workspace.choicesError {
+                            Text(L(error))
+                        }
+                        Button {
+                            model.workspace.loadChoices(fresh: true)
+                        } label: {
+                            Text("刷新电脑上的列表")
+                        }
+                        .disabled(model.workspace.choices["refreshing"].bool() && model.workspace.choicesBusy)
                     }
                 }
             }

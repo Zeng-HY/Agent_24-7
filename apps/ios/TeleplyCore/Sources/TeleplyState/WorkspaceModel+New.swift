@@ -122,6 +122,12 @@ extension WorkspaceModel {
 
     func loadNewList(_ name: String, _ read: @escaping (ChatKey, RelayClient) async throws -> JSONValue) {
         guard let key, let client, key.chat == "@new", newReads[name] == nil else { return }
+        let freshKey = "new|\(key.scope)|\(key.device)|\(key.app)|\(name)"
+        if (name == "models" || name == "permissions"),
+           !(lists[key] ?? [:])[name].isNull,
+           isFresh(freshKey, Self.newListsFresh) {
+            return
+        }
         let synthetic = synthetic
         newReads[name] = Task { [weak self] in
             do {
@@ -132,6 +138,7 @@ extension WorkspaceModel {
                 var next = (self.lists[key] ?? [:]).object
                 next[name] = value
                 self.lists[key] = .object(next)
+                if name == "models" || name == "permissions" { self.catalogReadAt[freshKey] = Date() }
                 self.newData = .object(next)
                 if name == "folders" { self.newNote = nil }
                 if !synthetic {

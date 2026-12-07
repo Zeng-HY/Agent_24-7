@@ -406,12 +406,15 @@ public struct AgentCatalogSnapshot: Sendable, Equatable {
     public private(set) var fromServer: Bool
     /// The computer's version when this was fetched, for noticing an upgrade (AgentCatalog.updateVersion).
     public var version: String
+    /// Whether the computer's `/api/agents` announced `"list_apps": "multi"`.
+    public var multiList: Bool = false
     private let byId: [String: AgentInfo]
 
-    public init(agents: [AgentInfo], fromServer: Bool = false, version: String = "") {
+    public init(agents: [AgentInfo], fromServer: Bool = false, version: String = "", multiList: Bool = false) {
         self.agents = agents
         self.fromServer = fromServer
         self.version = version
+        self.multiList = multiList
         self.byId = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -552,11 +555,12 @@ public final class AgentCatalog: Sendable {
 
     /// Keeps the answer: [agents] nil is a computer without `/api/agents` (404), which keeps the three built-ins.
     @discardableResult
-    public func store(_ agents: [AgentInfo]?, for device: String, version: String = "") -> AgentCatalogSnapshot {
+    public func store(_ agents: [AgentInfo]?, for device: String, version: String = "", multiList: Bool = false) -> AgentCatalogSnapshot {
         entries.withLock { entries in
             let known = version.isEmpty ? (entries[device]?.version ?? "") : version
             var snapshot = agents.map { AgentCatalogSnapshot.fromServer($0) } ?? AgentCatalogSnapshot.builtin
             snapshot.version = known
+            snapshot.multiList = agents != nil && multiList
             entries[device] = Entry(snapshot: snapshot, version: known)
             return snapshot
         }

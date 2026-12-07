@@ -278,14 +278,16 @@ private struct RejectedBar: View {
         let notes = (try? JSONValue.parse(Data(record.body.utf8))) ?? [:]
         let box = notes[SendNote.desktopDraft].string()
         let reason = notes[SendNote.sendError].string()
+        let imageModel: JSONValue? = notes[SendNote.sendCode].string() == "image_unsupported"
+            ? notes[SendNote.imageModels].array.first : nil
         VStack(alignment: .leading, spacing: 2) {
             Text(reason.isEmpty ? L("上一条没发出去") : LF("上一条没发出去：%@", reason))
                 .noteFont()
                 .foregroundStyle(Palette.stopInk)
                 .lineLimit(3)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 2) { actions(chat: chat, box: box) }
-                VStack(alignment: .leading, spacing: 0) { actions(chat: chat, box: box) }
+                HStack(spacing: 2) { actions(chat: chat, box: box, imageModel: imageModel) }
+                VStack(alignment: .leading, spacing: 0) { actions(chat: chat, box: box, imageModel: imageModel) }
             }
         }
         .padding(.leading, 14)
@@ -297,7 +299,14 @@ private struct RejectedBar: View {
     }
 
     @ViewBuilder
-    private func actions(chat: ChatModel, box: String) -> some View {
+    private func actions(chat: ChatModel, box: String, imageModel: JSONValue?) -> some View {
+        if let imageModel {
+            Button(LF("换成 %@ 再发", imageModel["name"].string())) {
+                chat.resendWithModel(record, provider: imageModel["provider"].string(), model: imageModel["model"].string())
+            }
+            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+            .disabled(chat.submitting || !chat.control.available)
+        }
         if !box.isEmpty {
             let shown = box.count > 8 ? String(box.prefix(8)) + "…" : box
             Button("换掉电脑上的「\(shown)」再发") { chat.resendReplacing(record) }
@@ -356,7 +365,7 @@ struct ComposerCard: View {
             if voice.active {
                 VoiceLive(voice: voice)
             } else {
-                if !newPage { AttachmentTiles(workspace: model.workspace, saved: saved) }
+                if !newPage { AttachmentTiles(workspace: model.workspace, saved: saved, control: chat.control.raw) }
                 if let trigger {
                     SuggestionList(model: model, trigger: trigger) { pick($0, trigger) }
                 }
@@ -401,8 +410,8 @@ struct ComposerCard: View {
         .sensoryFeedback(.impact(weight: .light), trigger: chat.acknowledged)
         .onChange(of: trigger) { _, next in model.workspace.suggest(next) }
         .onChange(of: text) { if text != chat.draft { chat.edit(text) } }
-        .onChange(of: chat.draftReset, initial: true) { if text != chat.draft { text = chat.draft } }
-        .onChange(of: chat.key) { text = chat.draft }
+        .onChange(of: chat.draftReset, initial: true) { if text != chat.draft { text = chat.draft; selection = TextSelection(insertionPoint: text.endIndex) } }
+        .onChange(of: chat.key) { text = chat.draft; selection = TextSelection(insertionPoint: text.endIndex) }
         .onChange(of: chat.focus) { focused = true }
         // A file or 本轮差异 goes over the page: the keyboard goes first, or it comes back over the card on return
         // (0.4.0 screenshots: the card stayed under the keyboard).
@@ -681,7 +690,8 @@ private struct StatusLine: View {
         let chat = model.conversation
         let workspace = model.workspace
         let app = chat.key?.app ?? model.app
-        let receipt = chat.submissions.first { $0.label != removedLabel }?.label
+        let lastSubmission = chat.submissions.first { $0.label != removedLabel }
+        let receipt = lastSubmission?.label
         let unknown = workspace.saved["pending_action"]["status"].string() == "unknown"
         // The computer's words on why the next message cannot go, in place of an old receipt (user 10-27); 11-17:
         // they also win over a kept result of 电脑上打开. A new assistant's state says the same in capability_notes.
@@ -691,15 +701,32 @@ private struct StatusLine: View {
                                              result: workspace.result, unknown: unknown, away: away, receipt: receipt)
         let isError = chat.error != nil || workspace.error != nil
         let opens = blocked == nil && away != nil && text == away
+        let liveSending: (created: Int64, agentName: String)? = {
+            guard text == "提交中", let sub = lastSubmission, sub.label == "提交中",
+                  blocked == nil, !isError, workspace.result.isEmpty, !unknown, away == nil else { return nil }
+            return (sub.created, Labels.sourceName(sub.app, catalog: model.catalog))
+        }()
         if let text {
             HStack(spacing: 4) {
-                Text(L(text))
-                    .noteFont()
-                    .foregroundStyle(isError ? Palette.danger : Palette.muted)
-                    // The computer's reason whole: it says what to do.
-                    .lineLimit(opens || blocked != nil ? 3 : 2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
+                if let liveSending {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let seconds = sendingSeconds(createdMs: liveSending.created, now: context.date)
+                        Text(seconds < 2 ? LF("正在交给 %@…", liveSending.agentName) : LF("正在交给 %@… %lld 秒", liveSending.agentName, seconds))
+                            .noteFont()
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
+                    }
+                } else {
+                    Text(L(text))
+                        .noteFont()
+                        .foregroundStyle(isError ? Palette.danger : Palette.muted)
+                        // The computer's reason whole: it says what to do.
+                        .lineLimit(opens || blocked != nil ? 3 : 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                }
                 if unknown {
                     Button("核对上次操作") { workspace.checkAction() }
                         .buttonStyle(PillStyle(kind: .text, minHeight: 32))

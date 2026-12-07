@@ -109,3 +109,8 @@ public func statusLineText(chatError: String?, workspaceError: String?, note: St
     if let receipt, receipt != "未接收", receipt != "送达状态待确认" { return receipt }
     return nil
 }
+
+/// Whole seconds elapsed since a send was created on the phone's clock (ms), clamped at 0.
+public func sendingSeconds(createdMs: Int64, now: Date) -> Int {
+    max(0, Int((now.timeIntervalSince1970 * 1000 - Double(createdMs)) / 1000))
+}

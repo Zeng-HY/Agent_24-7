@@ -106,7 +106,9 @@ struct ConversationView: View {
                     .padding(.top, 16)
                 }
                 ForEach(outbox.reversed()) { record in
-                    UserBubble(message: Message(id: record.request, role: "user", text: record.text), actions: actions, receipt: record.label, sending: true)
+                    UserBubble(message: Message(id: record.request, role: "user", text: record.text), actions: actions,
+                               receipt: record.label, sending: true, sendingSince: record.created,
+                               agentName: Labels.sourceName(record.app, catalog: model.catalog))
                         .padding(.top, 16)
                 }
                 // 0.6.4: where the answer will appear, like the GPT app's 正在思考, with the turn's own timer.

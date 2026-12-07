@@ -70,7 +70,7 @@ struct ChatListView: View {
             ListTitle(model: model)
                 .frame(maxWidth: .infinity, alignment: .leading)
             GlassIconButton(symbol: "square.and.pencil", label: "新建对话") {
-                model.startNew(app: model.listSource == "all" ? model.app : model.listSource)
+                model.startNew(app: listSourceIDs(model.listSource).first ?? model.app)
             }
             .disabled(model.device == nil || model.knownApps?.isEmpty == true)
         }
@@ -89,7 +89,7 @@ struct ChatListView: View {
     @ViewBuilder
     private var notes: some View {
         VStack(spacing: 0) {
-            DelayedProgressLine(busy: model.listPageBusy)
+            DelayedProgressLine(busy: model.listPageBusy || model.listRefreshing)
             if model.fixture && model.recording == nil && !LaunchOptions.storeShots {
                 NoteBar(text: "示例模式，未连接电脑", tone: .info)
             }
@@ -323,15 +323,15 @@ private struct SourceChips: View {
 
     var body: some View {
         let known = model.knownApps
-        let apps = known ?? (model.listSource == "all" ? [] : [model.listSource])
+        let apps = known ?? listSourceIDs(model.listSource)
         let options = [("all", L("全部"))] + apps.map { ($0, Labels.sourceName($0, catalog: model.catalog)) }
         HStack(spacing: 8) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(options, id: \.0) { value, label in
-                            SourceChip(label: label, selected: model.listSource == value) {
-                                model.listDisplay(source: value)
+                            SourceChip(label: label, selected: value == "all" ? model.listSource == "all" : listSourceIDs(model.listSource).contains(value)) {
+                                model.listDisplay(source: toggledListSource(current: model.listSource, tapped: value, known: known ?? [], multi: model.multiList))
                                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(value) }
                             }
                             .disabled(model.listPageBusy)
@@ -366,8 +366,8 @@ private struct SourceChips: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0; claim() }
                 .onChange(of: room) { claim() }
                 .onDisappear { chrome.noPull = .null }
-                .onAppear { proxy.scrollTo(model.listSource) }
-                .onChange(of: model.listSource) { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(model.listSource) } }
+                .onAppear { proxy.scrollTo(listSourceIDs(model.listSource).first ?? "all") }
+                .onChange(of: model.listSource) { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(listSourceIDs(model.listSource).first ?? "all") } }
             }
             ListDisplayMenu(model: model)
         }
@@ -431,7 +431,7 @@ private struct ListDisplayMenu: View {
 
     var body: some View {
         let known = model.knownApps
-        let apps = known ?? (model.listSource == "all" ? [] : [model.listSource])
+        let apps = known ?? listSourceIDs(model.listSource)
         Menu {
             Picker("分组", selection: Binding(get: { model.listGroup }, set: { model.listDisplay(group: $0) })) {
                 Text("不分组").tag("none")
@@ -451,13 +451,26 @@ private struct ListDisplayMenu: View {
                 Text("已结束").tag("idle")
             }
             .pickerStyle(.menu)
-            Picker("来源", selection: Binding(get: { model.listSource }, set: { model.listDisplay(source: $0) })) {
-                Text("全部应用").tag("all")
-                ForEach(apps, id: \.self) { app in
-                    Text(Labels.sourceName(app, catalog: model.catalog)).tag(app)
+            if model.multiList {
+                Menu("来源") {
+                    CheckRow(title: "全部应用", on: model.listSource == "all") {
+                        model.listDisplay(source: "all")
+                    }
+                    ForEach(apps, id: \.self) { app in
+                        CheckRow(title: Labels.sourceName(app, catalog: model.catalog), on: listSourceIDs(model.listSource).contains(app)) {
+                            model.listDisplay(source: toggledListSource(current: model.listSource, tapped: app, known: known ?? [], multi: true))
+                        }
+                    }
                 }
+            } else {
+                Picker("来源", selection: Binding(get: { model.listSource }, set: { model.listDisplay(source: $0) })) {
+                    Text("全部应用").tag("all")
+                    ForEach(apps, id: \.self) { app in
+                        Text(Labels.sourceName(app, catalog: model.catalog)).tag(app)
+                    }
+                }
+                .pickerStyle(.menu)
             }
-            .pickerStyle(.menu)
             if known == nil {
                 Text(L(model.sources.failed != nil && !model.sources.loading ? "读不到这台电脑上有哪些应用，可在列表上方重试" : "正在读取这台电脑上的应用…"))
             }
@@ -591,7 +604,7 @@ private struct EmptyList: View {
                 }
                 HStack(spacing: 8) {
                     if model.device != nil {
-                        Button("新建对话") { model.startNew(app: model.listSource == "all" ? model.app : model.listSource) }
+                        Button("新建对话") { model.startNew(app: listSourceIDs(model.listSource).first ?? model.app) }
                             .buttonStyle(PillStyle(kind: .primary))
                     }
                     if searching || model.listSource != "all" || model.listStatus != "all" {
@@ -607,7 +620,9 @@ private struct EmptyList: View {
 
     private var conditions: [String] {
         var parts: [String] = []
-        if model.listSource != "all" { parts.append(LF("来源：%@", Labels.sourceName(model.listSource, catalog: model.catalog))) }
+        if model.listSource != "all" {
+            parts.append(LF("来源：%@", listSourceIDs(model.listSource).map { Labels.sourceName($0, catalog: model.catalog) }.joined(separator: "、")))
+        }
         let states = ["running": "运行中", "waiting": "等待处理", "idle": "已结束"]
         if model.listStatus != "all" { parts.append(LF("状态：%@", L(states[model.listStatus] ?? ""))) }
         if searching { parts.append(LF("搜索：%@", model.query)) }

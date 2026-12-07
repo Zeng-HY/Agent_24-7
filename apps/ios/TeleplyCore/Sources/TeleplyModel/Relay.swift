@@ -261,25 +261,33 @@ public struct RelayClient: Sendable {
     /// The assistants this computer offers (GET /api/agents, protocol 2): nil for an older computer that answers 404
     /// there, which keeps the app's own three (handoff 3.2; Android RelayApi.agents).
     public func agents(device: String) async throws -> [AgentInfo]? {
+        try await agentsWithFlags(device: device)?.agents
+    }
+
+    /// The assistants this computer offers together with top-level capability flags such as `list_apps`.
+    public func agentsWithFlags(device: String) async throws -> (agents: [AgentInfo], multiList: Bool)? {
         let path = try Self.devicePath(device, "/api/agents")
         do {
-            return parseAgentsResponse(try await json(get(path, deadline: 20)))
+            let reply = try await json(get(path, deadline: 20))
+            return (parseAgentsResponse(reply), parseListApps(reply))
         } catch let failure as ServiceFailure where failure.status == 404 {
             return nil
         }
     }
 
-    /// The web list (spec 4.1): [app] is "all" or one source; [sort] updated / created; [status] all / running /
-    /// waiting / idle. Every row must belong to a source the computer named, and to [app] when it is one; an
-    /// assistant this app does not know yet is a legal source too, drawn generically and read-only (handoff 3.2).
+    /// The web list (spec 4.1): [app] is "all" or one or more comma-joined sources; [sort] updated / created; [status]
+    /// all / running / waiting / idle. Every row must belong to a source the computer named, and to [app] when it is
+    /// filtered; an assistant this app does not know yet is a legal source too, drawn generically and read-only
+    /// (handoff 3.2).
     public func chatList(device: String, app: String, query: String = "", cursor: String? = nil,
                          sort: String = "updated", status: String = "all", groupDelegated: Bool = false) async throws -> Page<Chat> {
-        guard app == "all" || isValidAgentId(app) else { throw ReadFailure("来源应用无效") }
+        guard isValidListSource(app) else { throw ReadFailure("来源应用无效") }
         let page = try await json(get(Self.devicePath(device, "/api/chats"),
                                       query: [("app", app), ("limit", "40"), ("query", query), ("cursor", cursor), ("sort", sort), ("status", status), ("group_delegated", groupDelegated ? "1" : nil)]))
+        let selected = listSourceIDs(app)
         let items = try page["items"].array.map { row -> Chat in
             let chat = try parseChat(row)
-            guard isValidAgentId(chat.app), app == "all" || chat.app == app else { throw ReadFailure("来源应用不匹配") }
+            guard isValidAgentId(chat.app), app == "all" || selected.contains(chat.app) else { throw ReadFailure("来源应用不匹配") }
             return chat
         }
         return Page(items: items, cursor: Self.cursor(page), hasMore: page["has_more"].bool())
@@ -737,21 +745,24 @@ public struct ServiceFailure: Error, Sendable, Equatable {
     public let notSubmitted: Bool
     public let draft: String
     public let retryAfter: Int
+    public let imageModels: JSONValue
     public private(set) var voiceResets = ""
 
-    public init(status: Int, code: String = "", detail: String = "", notSubmitted: Bool = false, draft: String = "", retryAfter: Int = 0) {
+    public init(status: Int, code: String = "", detail: String = "", notSubmitted: Bool = false, draft: String = "", retryAfter: Int = 0, imageModels: JSONValue = .null) {
         self.status = status
         self.code = code
         self.detail = detail
         self.notSubmitted = notSubmitted
         self.draft = draft
         self.retryAfter = retryAfter
+        self.imageModels = imageModels
     }
 
     public init(status: Int, body: Data) {
         let error = (try? JSONValue.parse(body)) ?? .null
         self.init(status: status, code: error["code"].string(), detail: error["error"].string(),
-                  notSubmitted: error["not_submitted"].bool(), draft: error["draft"].string(), retryAfter: max(0, error["retry_after"].int()))
+                  notSubmitted: error["not_submitted"].bool(), draft: error["draft"].string(), retryAfter: max(0, error["retry_after"].int()),
+                  imageModels: error["image_models"])
         voiceResets = error["resets"].string()
     }
 
