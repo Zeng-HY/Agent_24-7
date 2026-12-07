@@ -34,6 +34,8 @@ interface ReaderStore {
      */
     suspend fun serviceMoved(): Boolean = true
     suspend fun serviceMoved(origin: String?) {}
+    /** 12-07 ([chooseFirstSite]): true only while this phone has never kept a setting, a fresh install's first start. */
+    suspend fun untouched(): Boolean = false
 }
 class NativeReaderStore(private val settings: SettingsStore, private val dao: ReadingDao) : ReaderStore {
     override suspend fun remembered(origin: String) = settings.remembered(origin)
@@ -53,6 +55,7 @@ class NativeReaderStore(private val settings: SettingsStore, private val dao: Re
     override suspend fun selection(scope: String, device: String, chat: String, title: String) = settings.selection(scope,device,chat,title)
     override suspend fun serviceMoved() = settings.serviceMoved()
     override suspend fun serviceMoved(origin: String?) = settings.serviceMoved(origin)
+    override suspend fun untouched() = settings.untouched()
 }
 /** [Launch]: the Teleply mark while the app finds out where it stands (0.9, web account page while booting). */
 /** [Developer]: 开发者选项 under 设置 (0.9: the service address, the local demo and diagnostics, off the main pages). */
@@ -171,8 +174,10 @@ internal fun childTarget(child:Chat,parent:Chat?):Chat = when {
 fun chatKey(chat: Chat) = chat.app + ":" + chat.id
 /** [text] is the first message carried over when the source is switched inside the sheet ([switching]: keep it open). */
 data class NewTarget(val app:String,val folder:String,val projectless:Boolean,val text:String="",val switching:Boolean=false,val restore:NewJob?=null)
-/** The Teleply service every ordinary user signs in to: its domain since 10-31 (deploy/relay). */
+/** 中国大陆 ([TeleplySite.China]): the service built in, its domain since 10-31 (deploy/relay); an empty saved address means it. */
 const val DefaultOrigin = "https://app.pocketagentdesk.com"
+/** 海外 ([TeleplySite.Global], 12-07): the second Teleply service, in Tokyo, with accounts of its own. */
+const val GlobalOrigin = "https://global.pocketagentdesk.com"
 /** The default before 10-31, the service's IP. The service still answers there; [moveService] takes phones off it once. */
 const val OldDefaultOrigin = "https://8.166.15.235"
 
@@ -298,15 +303,19 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         try { prepare() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
         begin(g)
     }
-    /** From nothing held (leaving the local demo, another service): only what this phone saved carries over. */
-    private suspend fun begin(g: Int) {
+    /**
+     * From nothing held (leaving the local demo, another service): only what this phone saved carries over. [stayOnLogin]
+     * (12-07): 登录 stays on screen meanwhile, its button turning, instead of the mark, so a form open there stays open (a
+     * site chosen on 登录, 创建账号 or 忘记密码, or 登录's try on the other site).
+     */
+    private suspend fun begin(g: Int, stayOnLogin: Boolean = false) {
         // 更改服务地址, or the app starting over: what another address answered about registrations is not this one's
         // answer, so the question goes back to 还不知道 and a read still in flight is dropped (11-29).
         signupJob?.cancel(); signupSerial++; signupAt = 0L
         val p = store.preferences(); pendingRestore = p
         val origin = p.origin.ifBlank { defaultOrigin }
         val remembered = if (origin.isNotBlank()) store.remembered(origin) else ""
-        commit(g) { ReaderState(rememberedLogin=remembered,groupDelegated=p.groupDelegated, app=p.app, origin=origin, scope=p.scope, theme=p.theme, dynamic=p.dynamic, screen=if(origin.isBlank()) Screen.Service else Screen.Launch, busy=true) }
+        commit(g) { ReaderState(rememberedLogin=remembered,groupDelegated=p.groupDelegated, app=p.app, origin=origin, scope=p.scope, theme=p.theme, dynamic=p.dynamic, screen=if(origin.isBlank()) Screen.Service else if(stayOnLogin) Screen.Login else Screen.Launch, busy=true) }
         if (origin.isNotBlank()) { api?.close(); api = apiFactory(origin).forSource(p.app); restore(g) }
     }
     private fun commit(g: Int, update: (ReaderState) -> ReaderState) { if (g == generation) mutable.update(update) }
@@ -377,23 +386,39 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         pendingRestore = null
     }
     /**
-     * 连接这个服务 (开发者选项 → 服务地址): only a service that answers replaces the one in use, and the app then starts on
-     * it as at launch (signed in there: straight to the computers). One out of reach keeps this page with why.
+     * 连接这个服务 (开发者选项 → 服务地址) and 服务所在地 ([chooseSite], 12-07): only a service that answers replaces the one
+     * in use, and the app then starts on it as at launch (signed in there: straight to the computers). One out of reach
+     * keeps the page, saying [unreachable].
      */
-    fun connect(value: String) = operation { g ->
+    fun connect(value: String, unreachable: String = "连不上这个服务，请检查地址和网络后重试。") = operation { g ->
         pendingNotification=null
         val origin = serviceOrigin(value).toString()
         val next = apiFactory(origin)
         try { next.accountConfig() }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { throw IllegalArgumentException("连不上这个服务，请检查地址和网络后重试。") }
+        catch (_: Exception) { throw IllegalArgumentException(unreachable) }
         finally { next.close() }
         currentCoroutineContext().ensureActive()
-        // Another service starts with no place: the saved computer and conversation belong to the old one. The local
-        // demo saves nothing, so leaving it for the saved service keeps the place there.
+        switchService(g, origin)
+    }
+    /** 服务所在地 (登录, 创建账号, 忘记密码, 服务地址; 12-07): the site's address through [connect]. */
+    fun chooseSite(site: TeleplySite) = connect(site.origin, "连不上${site.label}站，请检查网络后重试。")
+    /**
+     * The app on [origin] (as [serviceOrigin] writes it), started as at launch; from 登录 (its forms included) 登录 stays on
+     * screen meanwhile ([begin]'s stayOnLogin). Another service starts with no place: the saved computer and conversation
+     * belong to the old one. 12-07: 遥应通知 goes too, as at 退出登录 (a change of site is a sign-out), so the old account's
+     * notices stop; it is turned on again after signing in there. The local demo saves nothing, so leaving it for the
+     * saved service keeps the place there.
+     */
+    private suspend fun switchService(g: Int, origin: String) {
+        pendingNotification=null
+        val stayOnLogin = state.value.screen == Screen.Login
         val saved = store.preferences().origin.ifBlank { defaultOrigin }
-        if (runCatching { serviceOrigin(saved).toString() }.getOrNull() != origin) store.setOrigin(origin)
-        begin(g)
+        if (runCatching { serviceOrigin(saved).toString() }.getOrNull() != origin) {
+            runCatching { pushSignedOut() }
+            store.setOrigin(origin)
+        }
+        begin(g, stayOnLogin)
     }
     /** 退出登录 (web account menu): the service forgets the sign-in, this phone its cookie and where it was. */
     private suspend fun rememberIfMissing(s: ReaderState): ReaderState {
@@ -504,13 +529,39 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     fun login(name: String, password: String, accepted: () -> Unit = {}) = operation { g ->
         require(name.isNotBlank() && password.isNotBlank()) { "请输入账号与密码。" }
         val service = requireNotNull(api)
-        service.login(name.trim(),password)
+        try { service.login(name.trim(),password) }
+        catch (e: ServiceFailure) {
+            // 12-07 (contract 7): 账号或密码错误 on 中国大陆 or 海外 may mean the account is on the other site: one try there.
+            val other = if (!state.value.fixture && isBadLogin(e)) siteOf(state.value.origin)?.other else null
+            if (other == null || !signInOn(g, other, name.trim(), password, accepted)) throw e
+            return@operation
+        }
         if (!state.value.fixture) {
             accepted()
             store.rememberLogin(state.value.origin, name.trim())
             commit(g) { it.copy(rememberedLogin=name.trim()) }
         }
         finishSignIn(g, service)
+    }
+    /**
+     * 12-07 (contract 7): [name] and [password] once on [site], for at most [OtherSiteSignInMillis]. Accepted there, the
+     * app moves to it the way 服务所在地 does ([switchService]), signed in, and says so where it lands: the list's toast,
+     * or the line under 我的电脑. Anything else (refused there too, too slow, no network, too many tries) changes nothing
+     * and returns false, so only this site's own error shows.
+     */
+    private suspend fun signInOn(g: Int, site: TeleplySite, name: String, password: String, accepted: () -> Unit): Boolean {
+        val origin = serviceOrigin(site.origin).toString()
+        val signedIn = try {
+            val other = apiFactory(origin).forSource(state.value.app)
+            try { withTimeoutOrNull(OtherSiteSignInMillis) { other.login(name, password) } != null } finally { other.close() }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+        if (!signedIn) return false
+        currentCoroutineContext().ensureActive()
+        accepted()
+        store.rememberLogin(origin, name)
+        try { switchService(g, origin) }
+        finally { commit(g) { if (it.screen == Screen.Chats) it.copy(notice = site.switchedNote) else it.copy(accountNote = site.switchedNote) } }
+        return true
     }
 
     fun submitEmail(action: EmailAction, email: String, password: String, pin: String, refused: (Int) -> Unit, sent: () -> Unit) = operation { g ->

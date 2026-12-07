@@ -80,9 +80,10 @@ class MainActivity : ComponentActivity() {
         runCatching { graph.push.ensureRunning() }
         setContent {
             val vm:ReaderViewModel=viewModel(factory=object:ViewModelProvider.Factory {
-                // 10-31: off the old default service (its IP) once, before the saved one is read (moveService); a deleted
-                // account takes its background check with it.
-                @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = (ReaderViewModel(store,prepare={ withContext(Dispatchers.IO) { moveService(store,vault) { from,to -> graph.watch.moved(from,to);graph.push.moved(from,to) }
+                // 12-07: a fresh install first saves the site of the phone's first language (chooseFirstSite). 10-31: off the
+                // old default service (its IP) once, before the saved one is read (moveService); a deleted account takes its
+                // background check with it.
+                @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = (ReaderViewModel(store,prepare={ withContext(Dispatchers.IO) { chooseFirstSite(store,android.os.LocaleList.getDefault()[0]?.language.orEmpty());moveService(store,vault) { from,to -> graph.watch.moved(from,to);graph.push.moved(from,to) }
                     clearOldSends(SettingsStore(graph),graph.database.positions())
                 } },accountDeleted={ graph.watch.disable() }) { origin -> RelayApi(origin,vault) }).also { it.pushSignedOut={ graph.push.signedOut() } } as T
             })
@@ -379,6 +380,7 @@ fun FailureNote(s: ReaderState, vm: ReaderViewModel, retry: Boolean = true) {
     var address by remember(s.origin) { mutableStateOf(if(s.fixture) "" else s.origin) }
     PageFrame("服务地址",null,vm::back,notes={ ScreenNotes(s,vm) }) {
         Text("一般不用改：默认连接 Teleply 的服务。自己部署了账号服务时，在这里填它的 HTTPS 根地址。",style=MaterialTheme.typography.bodyLarge,color=p.muted)
+        SiteChoice(if(s.fixture) null else siteOf(s.origin),if(s.fixture) null else customHost(s.origin),enabled=!s.busy,onSelect=vm::chooseSite)
         TeleplyTextField(address,{ address=it },"服务地址",placeholder=DefaultOrigin,keyboardType=KeyboardType.Uri)
         PillButton("连接这个服务",{ vm.connect(address) },style=PillStyle.Primary,enabled=!s.busy && address.isNotBlank(),modifier=Modifier.fillMaxWidth())
         if(s.origin.removeSuffix("/")!=DefaultOrigin) PillButton("恢复默认服务",{ vm.connect(DefaultOrigin) },enabled=!s.busy,modifier=Modifier.fillMaxWidth())
@@ -421,7 +423,7 @@ private fun themeLabel(theme: String) = when (theme) {
     } else null
     val pushStatus by PushRuntime.status.collectAsStateWithLifecycle()
     val pushSummary = pushEnabled?.let { pushSummary(it, pushStatus) }
-    val showDeveloper = devUnlocked || BuildConfig.DEBUG || s.fixture || s.origin.removeSuffix("/") != DefaultOrigin
+    val showDeveloper = devUnlocked || BuildConfig.DEBUG || s.fixture || siteOf(s.origin) == null
 
     BackHandler(subPage != null) {
         subPage = null
@@ -612,7 +614,7 @@ private fun themeLabel(theme: String) = when (theme) {
     val context = LocalContext.current
     val lastExit by CrashRecord.latest.collectAsStateWithLifecycle()
     var showExit by remember { mutableStateOf(false) }
-    val canHide = developerUnlocked(context) && !BuildConfig.DEBUG && !s.fixture && s.origin.removeSuffix("/") == DefaultOrigin
+    val canHide = developerUnlocked(context) && !BuildConfig.DEBUG && !s.fixture && siteOf(s.origin) != null
     PageFrame("开发者选项", null, vm::back) {
         SectionLabel("服务")
         CardSection {
