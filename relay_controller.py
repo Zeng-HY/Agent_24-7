@@ -21,7 +21,8 @@ from relay_vault import load,save
 from app_paths import DATA,ASSETS
 
 DOWNLOAD_URL='https://pocketagentdesk.com/download'
-ACTIONS={'toggle-settings','onboarding','hooks','skip','next','copy-link','test-push','bind','retry','account','check-update','startup','download','install','cancel-download','back','rebind','quit'}
+ACTIONS={'toggle-settings','onboarding','hooks','skip','next','copy-link','test-push','bind','retry','account','check-update','startup','download','install','cancel-download','back','rebind','quit','site-cn','site-global'}
+SITE_ACTIONS={'site-cn':'cn','site-global':'global'}  # the status page's site buttons and the relay account page's two links
 
 HEALTH_INTERVAL=1          # seconds between local-service checks while the relay link is up
 HEALTH_FAILURES=3          # consecutive misses before the local service is restarted
@@ -41,9 +42,9 @@ class DesktopController:
     def __init__(self,instance,start_hidden=False,rebind=False):
         self.instance=instance;self.hidden=start_hidden;self.stop=threading.Event();self.auth_stop=threading.Event()
         self.agent_stop=threading.Event();self.cancel_download=threading.Event();self.action_lock=threading.Lock()
-        self.cfg=desktop.initialize();self.binding=desktop.current_binding(load()) or {'origin':desktop.ORIGIN,'key':secrets.token_urlsafe(32)}
+        self.cfg=desktop.initialize();self.binding=desktop.current_binding(load()) or {'origin':desktop.SITES[desktop.default_site()],'key':secrets.token_urlsafe(32)}
         save(self.binding)
-        if rebind:self.binding={'origin':desktop.ORIGIN,'key':secrets.token_urlsafe(32)};save(self.binding)
+        if rebind:self.binding={'origin':self.binding['origin'],'key':secrets.token_urlsafe(32)};save(self.binding)
         prefs=desktop.preferences()
         self.step = 0 if self.binding.get('device') or prefs.get('onboarding_completed') is True else 1
         if self.binding.get('device') and prefs.get('onboarding_completed') is not True:
@@ -124,6 +125,8 @@ class DesktopController:
 
     def view(self):
         bound=bool(self.binding.get('device'))
+        origin=self.binding.get('origin','')
+        site=desktop.site_of(origin)
         state={'等待确认':'未绑定','连接失败':'断线重连'}.get(self.state,self.state)
         detail=self.detail if self.state in ('断线重连','连接失败','需要重新绑定','未绑定') or self.step==2 else ''
         if not detail and time.monotonic()<self.migration_flash_until:detail='迁移完成，旧目录已保留。'
@@ -137,7 +140,8 @@ class DesktopController:
             updateDetails=self.update_notes if self.update and self.update_notes==self.update.get('notes') else '',
             downloadVisible=bool(self.update) and not self.downloading and not self.installer,
             installVisible=bool(self.installer) and not self.downloading,cancelDownloadVisible=self.downloading,
-            downloading=self.downloading,percent=self.percent)
+            downloading=self.downloading,percent=self.percent,site=site,
+            site_name=desktop.SITE_NAMES[site] if site else '自定义（'+(urlsplit(origin).netloc or origin)+'）')
 
     def show(self):
         if self.window:
@@ -219,6 +223,7 @@ class DesktopController:
                 try:desktop.set_startup(desired);self.startup=desired
                 finally:self.startup_busy=False
             elif action=='rebind':self.rebind()
+            elif action in SITE_ACTIONS:self.switch_site(SITE_ACTIONS[action])
             elif action=='quit':self.quit()
             elif action=='back':
                 if self.nav_history:
@@ -303,6 +308,26 @@ class DesktopController:
         if self.worker and self.worker.is_alive():self.detail='正在停止连接，请稍后重试。';return
         self.binding={'origin':self.binding['origin'],'key':secrets.token_urlsafe(32)};save(self.binding)
         self.begin_auth()
+
+    def switch_site(self,site):
+        """Move this computer to the other relay site: what 重新绑定 does, on that site's address.
+        The status page has already asked where it should; account_site asks for the relay account page's link."""
+        origin=desktop.SITES[site]
+        if self.binding.get('origin')==origin:return
+        self._log(f'站点：换到{desktop.SITE_NAMES[site]}（{origin}）')
+        if self.shell:self.shell.clear_account()
+        self.auth_stop.set();self.auth_active=False;self.agent_stop.set()
+        if self.worker:self.worker.join(timeout=25)
+        if self.worker and self.worker.is_alive():self.detail='正在停止连接，请稍后重试。';return
+        self.binding={'origin':origin,'key':secrets.token_urlsafe(32)};save(self.binding)
+        self.begin_auth()
+
+    def account_site(self,action):
+        """The relay account page's 「换到…站登录」 link (shared contract item 7). It would drop a bound computer, so that one asks first."""
+        site=SITE_ACTIONS[action]
+        if self.binding.get('device') and not self.window.create_confirmation_dialog(
+                '换站',f'换站后要在新站重新登录，手机也要登录同一个站。确定换到{desktop.SITE_NAMES[site]}吗？'):return
+        self.dispatch(action)
 
     def choose_legacy(self):
         import webview

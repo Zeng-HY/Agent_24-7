@@ -94,5 +94,29 @@ class DesktopTests(unittest.TestCase):
         with patch.object(sys,'argv',['AgentRemote','--self-test']):
             self.assertEqual(relay_desktop.main(),0)
 
+    def test_the_two_sites_and_the_old_address(self):
+        self.assertEqual(relay_desktop.SITES,{'cn':'https://app.pocketagentdesk.com','global':'https://global.pocketagentdesk.com'})
+        self.assertEqual(relay_desktop.SITE_NAMES,{'cn':'中国大陆','global':'海外'})
+        self.assertEqual(relay_desktop.ORIGIN,relay_desktop.SITES['cn'])
+        for origin,site in (('https://app.pocketagentdesk.com','cn'),('https://app.pocketagentdesk.com/','cn'),
+                            ('https://global.pocketagentdesk.com','global'),('https://8.166.15.235','cn')):
+            with self.subTest(origin=origin):self.assertEqual(relay_desktop.site_of(origin),site)
+        for origin in ('http://app.pocketagentdesk.com','https://app.pocketagentdesk.com:8443','https://global.pocketagentdesk.com.evil.test',
+                       'https://relay.example','http://127.0.0.1:9','',None):
+            with self.subTest(origin=origin):self.assertIsNone(relay_desktop.site_of(origin))
+
+    def test_a_new_install_follows_the_windows_display_language(self):
+        def windows(answer):
+            def language():
+                if isinstance(answer,Exception):raise answer
+                return answer
+            return SimpleNamespace(windll=SimpleNamespace(kernel32=SimpleNamespace(GetUserDefaultUILanguage=language)))
+        for answer,site in ((0x0804,'cn'),(0x0404,'cn'),(0x0C04,'cn'),(0x0409,'global'),(0x0411,'global'),(0x0007,'global'),
+                            (OSError('fixture'),'cn')):
+            with self.subTest(answer=answer),patch.object(relay_desktop,'ctypes',windows(answer)):
+                self.assertEqual(relay_desktop.default_site(),site)
+        with patch.object(relay_desktop,'ctypes',SimpleNamespace()):  # no windll at all
+            self.assertEqual(relay_desktop.default_site(),'cn')
+
 
 if __name__=='__main__':unittest.main()

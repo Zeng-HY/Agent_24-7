@@ -26,6 +26,10 @@ from app_paths import ASSETS, DATA, command
 ORIGIN='https://app.pocketagentdesk.com'
 # Where computers were bound before the domain. The relay still answers there, and the device key works on both.
 OLD_ORIGIN='https://8.166.15.235'
+# The two relay sites (shared contract item 1). A new install starts on one by the Windows display language
+# (default_site); a computer that already has a binding stays where it is. ORIGIN stays the cn address.
+SITES={'cn':ORIGIN,'global':'https://global.pocketagentdesk.com'}
+SITE_NAMES={'cn':'中国大陆','global':'海外'}
 stop=threading.Event()
 connection_state='offline'
 rebind_requested=False
@@ -44,6 +48,26 @@ def current_binding(binding):
     """A binding saved on the old IP moves to ORIGIN; anything else (a test relay, a hand-set address) stays."""
     if binding and binding.get('origin')==OLD_ORIGIN:return {**binding,'origin':ORIGIN}
     return binding
+
+
+def site_of(origin):
+    """'cn' or 'global' when origin is one of the two sites (scheme and host[:port] must match exactly;
+    the old IP counts as cn), otherwise None."""
+    p=urlsplit(origin or '')
+    found=p.scheme+'://'+p.netloc
+    if found==OLD_ORIGIN:return 'cn'
+    for site,address in SITES.items():
+        if found==address:return site
+    return None
+
+
+def default_site():
+    """Where a new install starts: cn when Windows shows its menus in Chinese (primary language 0x04), otherwise global."""
+    try:
+        language=ctypes.windll.kernel32.GetUserDefaultUILanguage()
+        return 'cn' if (language & 0x3ff)==0x04 else 'global'
+    except Exception:
+        return 'cn'
 
 
 def api(origin,path,data,key):

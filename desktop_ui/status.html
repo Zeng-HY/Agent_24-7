@@ -773,6 +773,43 @@ progress {
   margin-top: 14px;
   accent-color: var(--accent);
 }
+
+/* Site choice: two options on guide step 2; a row and switch rows in settings */
+.site-choice {
+  margin-top: 16px;
+}
+
+.site-choice-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.site-options {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.tp-btn.site-option.current {
+  opacity: 1;
+  cursor: default;
+  transform: none;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: none;
+}
+
+.menu-row.info-row {
+  cursor: default;
+}
+
+.menu-row.info-row:hover {
+  background: transparent;
+}
 </style>
 </head>
 <body>
@@ -868,6 +905,19 @@ progress {
       <span class="row-label">账号与电脑</span>
       <svg class="tp-icon chevron" viewBox="0 0 24 24"><path d="M9.5 6.5 15 12l-5.5 5.5"/></svg>
     </button>
+    <div class="menu-row info-row">
+      <span class="row-icon"><svg class="tp-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg></span>
+      <span class="row-label">站点</span>
+      <span class="row-value" id="siteValue"></span>
+    </div>
+    <button class="menu-row" type="button" id="siteToCn" data-action="site-cn" data-site="cn" data-confirm="1" hidden>
+      <span class="row-icon"><svg class="tp-icon" viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg></span>
+      <span class="row-label">切换到中国大陆</span>
+    </button>
+    <button class="menu-row" type="button" id="siteToGlobal" data-action="site-global" data-site="global" data-confirm="1" hidden>
+      <span class="row-icon"><svg class="tp-icon" viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg></span>
+      <span class="row-label">切换到海外</span>
+    </button>
     <button class="menu-row" type="button" data-action="onboarding">
       <span class="row-icon"><svg class="tp-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg></span>
       <span class="row-label">新手指引</span>
@@ -949,6 +999,13 @@ progress {
 
   <section class="tp-card guide-card" data-step="2">
     <h2 id="boundName" class="bound-status"></h2>
+    <div class="site-choice" role="group" aria-labelledby="siteChoiceLabel">
+      <span class="site-choice-label" id="siteChoiceLabel">站点</span>
+      <div class="site-options">
+        <button class="tp-btn site-option" type="button" data-action="site-cn" data-site="cn" aria-pressed="false">中国大陆</button>
+        <button class="tp-btn site-option" type="button" data-action="site-global" data-site="global" aria-pressed="false">海外</button>
+      </div>
+    </div>
     <div class="actions">
       <button id="boundNext" class="tp-btn primary" type="button" data-action="next">下一步</button>
     </div>
