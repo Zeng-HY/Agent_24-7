@@ -48,7 +48,8 @@
         "running": true,
         "stop_token": "tok-stop",
         "actions": [],
-        "images": []
+        "images": [],
+        "catalog_quiet": true
       }
     },
     "calls": [
@@ -980,7 +981,8 @@
                 "label": "高"
               }
             ],
-            "default_effort": "high"
+            "default_effort": "high",
+            "images": null
           }
         ],
         "note": ""
