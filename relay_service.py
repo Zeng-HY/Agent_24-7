@@ -10,7 +10,7 @@ import re
 from urllib.parse import urlsplit, parse_qsl, urlencode
 from aiohttp import web, ClientSession, ClientTimeout, ClientError
 
-from relay_accounts import TTL, digest
+from relay_accounts import TTL, LoginError, digest
 from relay_identity import Identity, Limited, BindingError
 from relay_mail import Mailer
 from relay_push import Push, from_env as push_sender
@@ -19,6 +19,7 @@ from relay_pages import scoped_page, device_error_page
 from relay_voice import RelayVoice
 
 COOKIE='__Host-ar_account'
+SITES=('cn','global')  # 中国大陆 and 海外, the two sites of the shared contract; --site picks one
 HERE=Path(__file__).resolve().parent
 
 
@@ -45,6 +46,15 @@ def association(path):
     raise web.HTTPNotFound()
 
 
+# The ICP filing number belongs to the mainland site: relay_account.html marks it, and the global site leaves it out.
+CN_ONLY=re.compile(rb'<!--cn-only-->(.*?)<!--/cn-only-->',re.S)
+
+
+def site_page(body, site):
+    """The page as this site serves it: what sits between <!--cn-only--> and <!--/cn-only--> shows on cn only."""
+    return CN_ONLY.sub(lambda match: match[1] if site=='cn' else b'',body)
+
+
 def bearer(request):
     value=request.headers.get('Authorization','')
     return value[7:] if value.startswith('Bearer ') else ''
@@ -63,8 +73,11 @@ def https_origin(origin):
 
 
 class Service:
-    def __init__(self, origin, store, mailer=None, trusted_proxy=False, sender=None, aliases=(), legacy_origin=None):
+    def __init__(self, origin, store, mailer=None, trusted_proxy=False, sender=None, aliases=(), legacy_origin=None, site='cn'):
+        if site not in SITES: raise ValueError('site must be cn or global')
         self.origin,self.authority=origin,https_origin(origin)
+        # cn (中国大陆) or global (海外): /account/config says which, and mail and the account page follow it
+        self.site=site
         # The other addresses it answers on (the IP while phones and computers move to the domain): each request is
         # held to the one it came in on, and email links use the main one.
         self.aliases={https_origin(alias):alias for alias in aliases}
@@ -75,7 +88,7 @@ class Service:
         logging.info('Relay build: %s', self.build or 'local')
         self.store=store
         self.voice=RelayVoice(store)
-        self.mailer=mailer or Mailer(origin)
+        self.mailer=mailer or Mailer(origin,site)
         self.hub=TunnelHub(store)
         # 遥应's own notifications (relay_push.py): off until the server has an APNs key (configure-push.py)
         self.push=Push(store,self.hub,sender if sender is not None else push_sender())
@@ -179,7 +192,7 @@ class Service:
                 response.headers.setdefault('Referrer-Policy','no-referrer')
                 response.headers.setdefault('X-Content-Type-Options','nosniff')
             return response
-        except BindingError as exc:
+        except (BindingError, LoginError) as exc:  # the code goes to the client: binding failures, and bad_login
             return web.json_response({'error':str(exc),'code':exc.code},status=400,headers={'Cache-Control':'no-store'})
         except Limited as exc:
             return web.json_response({'error':str(exc),'code':'rate_limited','retry_after':exc.seconds},status=429,headers={'Retry-After':str(exc.seconds),'Cache-Control':'no-store'})
@@ -249,12 +262,14 @@ class Service:
             return web.Response(body=(HERE/'static'/name).read_bytes(),content_type=theme_files[name],headers={'Cache-Control':'no-cache'})
         if path in ('/account','/account/ui.css','/account/ui.js') and request.method in ('GET','HEAD'):
             name={'/account':'relay_account.html','/account/ui.css':'relay_account.css','/account/ui.js':'relay_account.js'}[path]
-            response=web.Response(body=(HERE/name).read_bytes().replace(b'__TELEPLY_VERSION__',json.loads((HERE/'windows-version.json').read_text())['version'].encode('ascii')),content_type={'html':'text/html','css':'text/css','js':'application/javascript'}[name.rsplit('.',1)[1]])
+            body=(HERE/name).read_bytes().replace(b'__TELEPLY_VERSION__',json.loads((HERE/'windows-version.json').read_text())['version'].encode('ascii'))
+            if name=='relay_account.html':body=site_page(body,self.site)
+            response=web.Response(body=body,content_type={'html':'text/html','css':'text/css','js':'application/javascript'}[name.rsplit('.',1)[1]])
             response.headers.update({'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
                 'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"})
             return response
         if path=='/account/config':
-            return web.json_response({'build':self.build,'email_enabled':self.mailer.ready,'version':json.loads((HERE/'windows-version.json').read_text())['version'],**self.voice.config()})
+            return web.json_response({'build':self.build,'email_enabled':self.mailer.ready,'site':self.site,'version':json.loads((HERE/'windows-version.json').read_text())['version'],**self.voice.config()})
         if path=='/voice/usage' and request.method=='POST':
             return await self.voice.report(request)
         if path=='/account/voice-pass' and request.method=='POST':
@@ -464,19 +479,24 @@ def setup_logging():
     logging.getLogger('httpx').setLevel(logging.WARNING)
 
 
-def main():
+def arguments(argv=None):
     parser=argparse.ArgumentParser()
     parser.add_argument('--state',type=Path,required=True)
     parser.add_argument('--origin',required=True)
     parser.add_argument('--alias-origin',action='append',default=[],help='another address it also answers on')
     parser.add_argument('--legacy-origin',help='the address old FRP computers were enrolled with (default --origin)')
+    parser.add_argument('--site',choices=SITES,default='cn',help='which site this relay is: cn (中国大陆, the default) or global (海外)')
     parser.add_argument('--port',type=int,default=18771)
     parser.add_argument('--trusted-proxy',action='store_true')
-    args=parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main():
+    args=arguments()
     setup_logging()
     os.umask(0o077)
     store=Identity(args.state,int(os.getenv('AR_ACCOUNT_LIMIT','20')),int(os.getenv('AR_DEVICE_LIMIT','3')))
-    service=Service(args.origin,store,trusted_proxy=args.trusted_proxy,aliases=args.alias_origin,legacy_origin=args.legacy_origin)
+    service=Service(args.origin,store,trusted_proxy=args.trusted_proxy,aliases=args.alias_origin,legacy_origin=args.legacy_origin,site=args.site)
     # what is still open 5 s into a stop is cut (an old FRP computer's stream, a long upload); see stopping()
     web.run_app(service.app,host='127.0.0.1',port=args.port,access_log=None,print=None,shutdown_timeout=5)
 

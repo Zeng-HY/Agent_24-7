@@ -41,3 +41,8 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
 /* 删除账号 in the account menu and its confirm button; the footer every public page carries (隐私政策, ICP number). */
 .action-menu button.danger,.dialog-actions .primary.danger{color:var(--danger)}.dialog-actions .primary.danger{background:var(--soft)}:root[data-theme=dark] .dialog-actions .primary.danger{background:#351d20;color:#ff9a9a;border-color:#bb7777}
 .site-foot{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;margin:40px 0 0;font-size:12px;line-height:1.6}.site-foot a{color:var(--muted);text-decoration:none}.site-foot a:hover{color:var(--ink)}
+
+/* 海外站: the site line under the sign-in and sign-up forms, and after 账号或密码错误 the line and the button that lead
+   to the other site (relay_account.js showSite, otherSite). */
+.site-line{margin:22px 0 0;text-align:center;font-size:13px;line-height:1.6;color:var(--muted)}.site-line a{color:var(--ink);font-weight:500;text-decoration:none}.site-line a:hover{text-decoration:underline}
+.other-site{margin:8px 8px 0;text-align:center}.other-site p{margin:0 0 12px;font-size:14px;line-height:1.7;color:var(--muted)}.other-site a{display:flex;align-items:center;justify-content:center;height:52px;border-radius:16px;background:var(--soft);color:var(--ink);font-size:15px;font-weight:500;text-decoration:none;transition:opacity .2s}.other-site a:hover{opacity:.8}
