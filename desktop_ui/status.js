@@ -2,9 +2,18 @@ const byId = id => document.getElementById(id);
 const agentCard = document.querySelector('.agent-card');
 const rowTemplates = new Map([...agentCard.children].map(row =>
   [row.querySelector('.agent-badge').classList[1], row.cloneNode(true)]));
+const SITE_NAMES = {cn: '中国大陆', global: '海外'};
+let shown = {};  // the last state window.render() drew; the click handler reads shown.bound
+// The one place the page asks the app to act. Tests replace it to see what would be sent.
+window.sendAction = action => { location.href = 'agentremote-action://' + action; };
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
-  if (button) location.href = 'agentremote-action://' + button.dataset.action;
+  if (!button) return;
+  const site = button.dataset.site;
+  // Changing site drops this computer's binding: settings always asks, guide step 2 asks once the computer is bound.
+  if (site && (button.dataset.confirm === '1' || shown.bound) &&
+      !window.confirm('换站后要在新站重新登录，手机也要登录同一个站。确定换到' + SITE_NAMES[site] + '吗？')) return;
+  window.sendAction(button.dataset.action);
 });
 const clipUrls = new Map();
 function loadClip(video) {
@@ -56,6 +65,7 @@ function renderAgents(rows, step) {
   else byId('statusView').insertBefore(agentCard, byId('mainAction').parentNode);
 }
 window.render = s => {
+  shown = s;
   const step = s.step || 0;
   byId('statusView').hidden = !!step || s.page !== 'status';
   byId('settingsView').hidden = !!step || s.page !== 'settings';
@@ -89,6 +99,15 @@ window.render = s => {
   byId('boundName').textContent = s.bound ? '✓ '+s.name+' · 已绑定' : (s.detail || '正在打开登录页…');
   byId('boundName').classList.toggle('success', !!s.bound);
   byId('boundNext').hidden = !s.bound;
+  for (const option of document.querySelectorAll('.site-option')) {
+    const current = option.dataset.site === s.site;
+    option.classList.toggle('current', current);
+    option.setAttribute('aria-pressed', String(current));
+    option.disabled = current;
+  }
+  byId('siteValue').textContent = s.site_name || '';
+  byId('siteToCn').hidden = s.site === 'cn';
+  byId('siteToGlobal').hidden = s.site === 'global';
   byId('hookGuide').hidden = !pending;
   byId('hooksNext').textContent = pending ? '我做好了，下一步' : '下一步';
   byId('phones').hidden = !s.phones;

@@ -2,7 +2,7 @@ import json
 import threading
 from urllib.parse import urlsplit
 from app_paths import ASSETS, DATA
-from relay_controller import local_action
+from relay_controller import local_action, SITE_ACTIONS
 
 VIRTUAL_HOST = 'desktop.teleply.local'
 VIRTUAL_ORIGIN = 'https://' + VIRTUAL_HOST
@@ -253,6 +253,13 @@ class Shell:
         p = urlsplit(uri)
         if uri != 'about:blank' and (p.scheme + '://' + p.netloc != self.c.binding['origin']):
             args.Cancel = True
+            # The relay account page may hand back exactly two links (shared contract item 7): agentremote-action://site-cn
+            # and agentremote-action://site-global, and only while it shows the bound site. Everything else stays blocked.
+            action = parse_action(uri, SITE_ACTIONS)
+            if action:
+                src = urlsplit(str(self.remote.CoreWebView2.Source))
+                if src.scheme + '://' + src.netloc == self.c.binding['origin']:
+                    self.begin_invoke(lambda a=action: self._handle_account_action(a))
 
     def _handle_window_action(self, action):
         # Always dispatch outside NavigationStarting so modal Win32 loops never stall WebView2.
@@ -275,6 +282,9 @@ class Shell:
 
     def _handle_app_action(self, action):
         threading.Thread(target=self.c.dispatch, args=(action,), daemon=True).start()
+
+    def _handle_account_action(self, action):
+        threading.Thread(target=self.c.account_site, args=(action,), daemon=True).start()
 
     def sync(self):
         step = self.c.step
