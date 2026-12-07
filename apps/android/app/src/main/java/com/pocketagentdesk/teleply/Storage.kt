@@ -36,6 +36,11 @@ class SettingsStore(private val context: Context) {
     suspend fun markOldSendsCleared() { context.settings.edit { it[oldSendsCleared] = true } }
     suspend fun serviceMoved() = context.settings.data.first()[booleanPreferencesKey("service_moved")] == true
     suspend fun serviceMoved(origin: String?) { context.settings.edit { p -> if (origin != null) p[stringPreferencesKey("origin")] = origin; p[booleanPreferencesKey("service_moved")] = true } }
+    /**
+     * 12-07 ([chooseFirstSite]): nothing kept here yet, a fresh install's first start. Any start since 10-31 leaves
+     * service_moved ([moveService]) and old_sends_cleared, a sign-in its scope (and last_login_…), a saved address origin.
+     */
+    suspend fun untouched() = context.settings.data.first().asMap().isEmpty()
 }
 
 /**

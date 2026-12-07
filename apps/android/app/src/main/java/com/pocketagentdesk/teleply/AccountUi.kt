@@ -16,6 +16,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -244,13 +246,42 @@ private fun AccountMessage(text: String?, error: Boolean, action: String? = null
 }
 
 /**
- * 登录 (web #auth): the mark and name, 登录, 邮箱或账号, 密码 and the button; the service is the default one, so there is
- * nothing else to fill in. The gear opens 设置 (服务地址 and 本地示例 are under its 开发者选项).
+ * 服务所在地 (12-07): 中国大陆 or 海外, the Teleply service this page signs in to; each has accounts of its own. [site]
+ * null: the address was set by hand (开发者选项 → 服务地址), so neither is chosen and [host] is named under them.
+ * Tapping the site in use does nothing; the other one goes to [onSelect].
+ */
+@Composable
+fun SiteChoice(site: TeleplySite?, host: String?, enabled: Boolean, onSelect: (TeleplySite) -> Unit) {
+    val c = accountColors()
+    Column(Modifier.fillMaxWidth()) {
+        Text("服务所在地", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = c.muted)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth().clip(CircleShape).background(c.soft).padding(4.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TeleplySite.entries.forEach { option ->
+                val on = option == site
+                Box(
+                    Modifier.weight(1f).heightIn(min = 44.dp).clip(CircleShape).background(if (on) c.ink else Color.Transparent)
+                        .selectable(on, enabled = enabled, role = Role.RadioButton) { if (!on) onSelect(option) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(option.label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                        color = (if (on) c.onInk else c.ink).copy(alpha = if (enabled) 1f else 0.45f), maxLines = 1)
+                }
+            }
+        }
+        if (site == null && !host.isNullOrBlank()) Text("自定义地址：$host", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.muted)
+    }
+}
+
+/**
+ * 登录 (web #auth): the mark and name, 登录, 服务所在地 (12-07: 中国大陆 or 海外, [SiteChoice]), 邮箱或账号, 密码 and the
+ * button. The gear opens 设置 (服务地址 and 本地示例 are under its 开发者选项).
  */
 @Composable
 fun LoginPage(s: ReaderState, vm: ReaderViewModel, create: Boolean = false) {
     val c = accountColors()
-    var form by rememberSaveable(s.origin) { mutableStateOf<EmailAction?>(null) }
+    // 12-07: not keyed by the address any more, so 创建账号 and 忘记密码 stay open when 服务所在地 changes (begin's stayOnLogin).
+    var form by rememberSaveable { mutableStateOf<EmailAction?>(null) }
     var requested by rememberSaveable(s.origin, create) { mutableStateOf(create) }
     LaunchedEffect(requested, s.emailSignup) {
         if (requested && s.emailSignup != EmailSignup.Unknown) {
@@ -284,6 +315,8 @@ fun LoginPage(s: ReaderState, vm: ReaderViewModel, create: Boolean = false) {
                 if (s.fixture) {
                     Rise(2, key = s.fixture) { Text("示例无需真实账号或密码。", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 24.sp), color = c.muted) }
                 } else {
+                    Rise(2) { SiteChoice(siteOf(s.origin), customHost(s.origin), enabled = !s.busy, onSelect = vm::chooseSite) }
+                    Spacer(Modifier.height(20.dp))
                     Rise(2) { AccountField(name, { name = it }, "邮箱或账号", purpose = ContentType.Username + ContentType.EmailAddress, keyboardType = KeyboardType.Email) }
                     Spacer(Modifier.height(12.dp))
                     Rise(3) { AccountField(password, { password = it }, "密码", password = true, imeAction = ImeAction.Go, onDone = submit) }
@@ -359,6 +392,8 @@ private fun EmailForm(s: ReaderState, vm: ReaderViewModel, action: EmailAction, 
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         BrandHeader(false)
         Text(title, style = MaterialTheme.typography.headlineMedium)
+        if (action == EmailAction.Register || action == EmailAction.Forgot) SiteChoice(siteOf(s.origin), customHost(s.origin), enabled = !s.busy, onSelect = vm::chooseSite)
+        else Text(siteLine(s.origin), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = accountColors().muted)
         if (verify || reset) {
             Text(if (verify) "验证码已发送至 ${email.trim()}" else "请查收邮件：${email.trim()}")
             AccountField(code, {
