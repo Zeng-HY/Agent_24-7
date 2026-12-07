@@ -5,6 +5,6 @@
 	<key>aps-environment</key>
 	<string>production</string>
 	<key>com.apple.developer.associated-domains</key>
-	<array><string>webcredentials:app.pocketagentdesk.com</string></array>
+	<array><string>webcredentials:app.pocketagentdesk.com</string><string>webcredentials:global.pocketagentdesk.com</string></array>
 </dict>
 </plist>

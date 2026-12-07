@@ -29,7 +29,9 @@ struct TeleplyApp: App {
             transport: LaunchOptions.transport(),
             demo: { DemoHolder.shared.fresh() },
             push: SystemPush(),
-            island: SystemIsland()))
+            island: SystemIsland(),
+            // 新装时默认的站 (shared contract 12-07, item 5): Chinese → 中国大陆, any other language → 海外.
+            newInstallLanguage: { Locale.preferredLanguages.first ?? "" }))
         // Renew before notification taps, Live Activity links or scene-phase handlers can start requests.
         _ = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
                                                    object: nil, queue: .main) { _ in

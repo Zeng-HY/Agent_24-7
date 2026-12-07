@@ -44,13 +44,18 @@ public struct AppServices: Sendable {
     public var push: any PushPlatform
     /// The system's Live Activities (灵动岛, AppModel+Island).
     public var island: any IslandPlatform
+    /// The phone's first preferred language (Locale.preferredLanguages.first): it picks the site of a phone that never
+    /// ran the app (shared contract 12-07, item 5; AppModel.chooseNewInstallSite). Nil: nothing is picked and such a
+    /// phone starts on [defaultOrigin] as before; tests leave it nil unless they test the choice.
+    public var newInstallLanguage: (@Sendable () -> String)?
 
     public init(store: LocalStore, vault: any CookieVault, transport: any RelayTransport, demo: @escaping @Sendable () -> any RelayTransport,
                 pacer: any Pacer = RealPacer(), defaultOrigin: ServiceOrigin = .default,
                 newScope: @escaping @Sendable () -> String = { UUID().uuidString },
                 newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
                 now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
-                push: any PushPlatform = NoPush(), island: any IslandPlatform = NoIsland()) {
+                push: any PushPlatform = NoPush(), island: any IslandPlatform = NoIsland(),
+                newInstallLanguage: (@Sendable () -> String)? = nil) {
         self.store = store
         self.vault = vault
         self.transport = transport
@@ -62,6 +67,7 @@ public struct AppServices: Sendable {
         self.now = now
         self.push = push
         self.island = island
+        self.newInstallLanguage = newInstallLanguage
     }
 }
 
@@ -536,9 +542,13 @@ public final class AppModel {
 
     // MARK: Launch and sign-in (spec 4.8)
 
-    /// As the app opens: the saved service, or the default one, with the mark shown meanwhile (web booting).
+    /// As the app opens: the saved service, or the default one, with the mark shown meanwhile (web booting). A phone
+    /// that never ran the app gets its site first (chooseNewInstallSite).
     public func start() {
-        operation { [weak self] g in try await self?.begin(g) }
+        operation { [weak self] g in
+            await self?.chooseNewInstallSite()
+            try await self?.begin(g)
+        }
     }
 
     /// 重试 on 登录 after the service could not be reached; also leaving the demo.
@@ -546,7 +556,7 @@ public final class AppModel {
         start()
     }
 
-    func begin(_ g: Int, resumeSession: Bool = true) async throws {
+    func begin(_ g: Int, resumeSession: Bool = true, stayOnLogin: Bool = false) async throws {
         await moveToDomain()
         let place = await services.store.place()
         guard current(g) else { return }
@@ -557,11 +567,33 @@ public final class AppModel {
         theme = place.theme
         scope = place.scope
         origin = (try? ServiceOrigin(place.origin)) ?? services.defaultOrigin
-        screen = .launch
+        // 服务所在地 changed on 登录, or 登录's second try (enterSite): 登录 stays, its button turning, rather than the
+        // launch mark coming back for a moment.
+        if !(stayOnLogin && screen == .login) { screen = .launch }
         useClient(RelayClient(origin: origin, transport: services.transport, vault: services.vault))
         // Another address starts from "not known yet": what the old one said no longer counts (design 11-29 §2.4).
         forgetSignup()
         try await restore(g, resumeSession: resumeSession)
+    }
+
+    /// 新装时默认的站 (shared contract 12-07, item 5). A phone that never ran the app has no place.json (none moved aside
+    /// as unreadable either) and no sign-in kept for 中国大陆, 海外 or the former IP. Its site then comes from its first
+    /// preferred language, 中国大陆 for one starting with "zh" and 海外 otherwise, saved as an address, never blank, so
+    /// the choice is made once. Every other phone keeps what it has: a blank address still means the compiled default,
+    /// 中国大陆 (item 4). A keychain that cannot be read now (locked since the phone started) leaves the choice for the
+    /// next launch, as moveToDomain does. Nothing is chosen while AppServices.newInstallLanguage is nil.
+    func chooseNewInstallSite() async {
+        guard let language = services.newInstallLanguage else { return }
+        let saved = await services.store.placeEverSaved()
+        guard !saved else { return }
+        do {
+            for kept in [ServiceSite.cn.origin, ServiceSite.global.origin, ServiceOrigin.formerDefault] {
+                if try services.vault.read(kept.key) != nil { return }
+            }
+        } catch {
+            return
+        }
+        await services.store.setOrigin(ServiceSite.forNewInstall(language: language()).address)
     }
 
     /// Teleply's own service moved from its IP to its domain (docs/handoff-domain.md), and the relay answers on both
@@ -667,7 +699,20 @@ public final class AppModel {
         do {
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, !password.isEmpty else { throw ReadFailure("请输入账号与密码。") }
-            try await client.login(name: name, password: password)
+            do {
+                try await client.login(name: name, password: password)
+            } catch let failure as ServiceFailure where failure.isBadLogin {
+                // 账号或密码错误 on 中国大陆 or 海外: the account may be on the other site (shared contract 12-07, item 7).
+                // One try there per tap; whatever stops it, only the first site's own words are said.
+                guard let other = await otherSiteTakes(name: name, password: password) else { throw failure }
+                guard current(g) else { return }
+                try await enterSite(g, other.origin, resumeSession: false)
+                guard current(g) else { return }
+                try await signedIn(g, identifier: name)
+                guard current(g) else { return }
+                say(other == .global ? "你的账号在海外站，已经切换过去" : "你的账号在中国大陆站，已经切换过去")
+                return
+            }
             guard current(g) else { return }
             try await signedIn(g, identifier: name)
         } catch is CancellationError {
@@ -678,6 +723,25 @@ public final class AppModel {
             throw error
         }
     }
+
+    /// 登录's second try (shared contract 12-07, item 7): only from 中国大陆 or 海外, never from an address set by hand
+    /// or in the local demo, with the same name and password, waiting at most otherSiteDeadline seconds. The site that
+    /// took the sign-in (RelayClient.login has kept it in the keychain under that site's address); nil when it did not,
+    /// whatever the reason (its own 账号或密码错误, no answer in time, no network, a limit).
+    func otherSiteTakes(name: String, password: String) async -> ServiceSite? {
+        guard !fixture, let here = ServiceSite.of(origin) else { return nil }
+        let other = here.other
+        let probe = RelayClient(origin: other.origin, transport: services.transport, vault: services.vault)
+        do {
+            try await probe.login(name: name, password: password, deadline: Self.otherSiteDeadline)
+            return other
+        } catch {
+            return nil
+        }
+    }
+
+    /// How long 登录's second try waits for the other site, in seconds (shared contract 12-07, item 7).
+    static let otherSiteDeadline: TimeInterval = 8
 
     /// The relay gave a sign-in (登录, or 验证 and 保存密码 with the emailed code): back where the app was when the same
     /// account came back after its sign-in ran out, otherwise 我的电脑.
@@ -730,16 +794,22 @@ public final class AppModel {
     public func logout() {
         operation { [weak self] g in
             guard let self else { return }
-            await self.pushSignOut()
-            try? await self.client.logout()
-            // 退出登录 leaves nothing of the answer caches on this phone (§7).
-            AnswerCaches.clearAll(caches: WorkspaceModel.cachesRoot)
-            await self.persistSelection(scope: self.scope, device: "")
-            guard self.current(g) else { return }
-            self.agentCatalog.forget()
-            self.clearAll()
-            self.screen = .login
+            await self.signOut(g)
         }
+    }
+
+    /// 退出登录's steps, in order. 服务所在地 runs them too before it moves a signed-in phone to the other site
+    /// (switchSite; shared contract 12-07, item 3: changing sites is signing out, then signing in there).
+    func signOut(_ g: Int) async {
+        await pushSignOut()
+        try? await client.logout()
+        // 退出登录 leaves nothing of the answer caches on this phone (§7).
+        AnswerCaches.clearAll(caches: WorkspaceModel.cachesRoot)
+        await persistSelection(scope: scope, device: "")
+        guard current(g) else { return }
+        agentCatalog.forget()
+        clearAll()
+        screen = .login
     }
 
     // MARK: 我的电脑
@@ -944,6 +1014,43 @@ public final class AppModel {
             if saved != next { await self.services.store.setOrigin(next.header) }
             try await self.begin(g)
         }
+    }
+
+    /// 服务所在地 (shared contract 12-07, items 3 and 6), on 登录 and under 服务地址: [origin] is the address of 中国大陆 or
+    /// 海外; any other address is ignored here (连接这个服务 takes those). As with 连接这个服务, only a site that answers
+    /// /account/config replaces the one in use, and one that does not keeps the page with why. Signed in, the phone then
+    /// signs out first, the way 退出登录 does (item 3: changing sites is signing out, then signing in there); a site
+    /// that did not answer leaves the sign-in as it was. The app then starts on the new site as at launch: with the
+    /// sign-in kept for it, if any, and on 登录 with the email last used there (rememberedAccount). The site in use asks
+    /// nothing, unless the local demo is open.
+    public func switchSite(to origin: String) {
+        guard let next = try? ServiceOrigin(origin), let site = ServiceSite.of(next), fixture || next != self.origin else { return }
+        operation { [weak self] g in
+            guard let self else { return }
+            let probe = RelayClient(origin: next, transport: self.services.transport, vault: self.services.vault)
+            do {
+                _ = try await probe.accountConfig()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw ReadFailure(site == .global ? "连不上海外站，请检查网络后重试。" : "连不上中国大陆站，请检查网络后重试。")
+            }
+            if self.account != nil, !self.fixture {
+                await self.signOut(g)
+                guard self.current(g) else { return }
+            }
+            try await self.enterSite(g, next, resumeSession: true)
+        }
+    }
+
+    /// Onto [next], an address that has just answered: saved the way 连接这个服务 saves one (setOrigin, so the saved
+    /// computer and conversation, which belong to the old address, go), then the app starts on it as at launch, 登录
+    /// staying on screen if it is there. [resumeSession] false: no kept sign-in is used and 登录 waits there (登录's
+    /// second try then goes on with signedIn).
+    func enterSite(_ g: Int, _ next: ServiceOrigin, resumeSession: Bool) async throws {
+        let saved = (try? ServiceOrigin(await services.store.place().origin)) ?? services.defaultOrigin
+        if saved != next { await services.store.setOrigin(next.header) }
+        try await begin(g, resumeSession: resumeSession, stayOnLogin: true)
     }
 
     /// 打开本地示例 (开发者选项): fixed data, no real service, nothing saved; 登录 accepts anything.
