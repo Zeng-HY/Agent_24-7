@@ -479,6 +479,30 @@ class SendTests(unittest.TestCase):
         self.assertEqual(asked,[(4,('has','class','epitaxy-approval-card',2))])  # 2: within the class names
     def test_whitespace_is_not_erased_by_verification(self):
         self.assertFalse(chats.Desktop._same_input('ab c','a bc'));self.assertTrue(chats.Desktop._same_input('第一行\r\n第二行\n','第一行\n第二行'))
+    def test_empty_lines_the_box_drops_still_match(self):
+        same=chats.Desktop._same_input
+        self.assertTrue(same('第一段\n第二段','第一段\n\n第二段'))
+        self.assertTrue(same('一\n二\n三','一\n\n\n二\n \n三\n'))
+        self.assertFalse(same('第一段\n第二段','第一段\n\n第二段改了'))
+        self.assertFalse(same('行尾两个空格  \n下一行','行尾两个空格\n下一行'))  # spaces inside lines still count
+        self.assertFalse(same('ab c','a bc'))
+    def test_own_copy_without_its_empty_lines_is_sent_not_refused(self):
+        # 12-07: the box held this very message as Claude reads it back, without its empty lines
+        edit=Edit('第一段\n第二段\n');d,submit=self.desktop(edit);d._claude_stale_copy=Mock(return_value=False)
+        with patch('chats.require_send_desktop'),patch('chats.conversation_title',return_value='test'),patch('chats.time.sleep'):
+            d._send_claude({'id':'s','title':'test'},'第一段\n\n第二段')
+        self.assertEqual(edit.writes,[]);submit.assert_called_once()
+    def test_a_long_draft_goes_when_the_phone_names_the_part_it_was_shown(self):
+        draft='甲'*1500+'\n'+'乙'*1000
+        edit=Edit(draft+'\n');d,submit=self.desktop(edit);d._claude_stale_copy=Mock(return_value=False)
+        with patch('chats.require_send_desktop'),patch('chats.conversation_title',return_value='test'),patch('chats.time.sleep'):
+            with self.assertRaises(chats.DesktopDraft) as refused:d._send_claude({'id':'s','title':'test'},'下一条消息')
+            shown=refused.exception.draft
+            self.assertEqual(len(shown),chats.DRAFT_SHOWN)
+            with self.assertRaises(chats.DesktopDraft):d._send_claude({'id':'s','title':'test'},'下一条消息',replace='甲'*2000)  # not what was shown
+            submit.assert_not_called()
+            d._send_claude({'id':'s','title':'test'},'下一条消息',replace=shown)
+        self.assertEqual(edit.writes,['下一条消息']);submit.assert_called_once()
     def test_queue_admission_is_not_engine_read_receipt(self):
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'log.jsonl';text='完整测试消息'

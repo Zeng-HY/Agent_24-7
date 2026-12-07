@@ -1023,7 +1023,7 @@ class ClaudeAgent(Agent):
             for image in images:
                 image["used"] = True
                 handler.server.codex._write_meta(image)
-        replace = {"replace": body["replace_draft"][:2000]} if isinstance(body.get("replace_draft"), str) else {}
+        replace = {"replace": body["replace_draft"][:chats.DRAFT_SHOWN]} if isinstance(body.get("replace_draft"), str) else {}
         try:
             result = (
                 handler.desktop.send(self.id, tid, text, images, **replace)

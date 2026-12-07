@@ -266,6 +266,9 @@ class InputNotSubmitted(SendNotSubmitted):
         self.detail = detail  # for the log only: the phone's text is the message
 
 
+DRAFT_SHOWN = 2000  # how much of the box's text the phone is shown, and so can name back to replace
+
+
 class DesktopDraft(InputNotSubmitted):
     """Claude's message box holds text that is not this message: someone's draft, or a key pressed on the PC (10-12: an
     'e'). It is never overwritten on its own; the phone shows it and may send again naming that exact text to replace."""
@@ -2206,7 +2209,11 @@ class Desktop:
     @staticmethod
     def _same_input(actual,expected):
         # Contenteditable appends a final line break. Preserve meaningful spaces and all text.
-        return actual.replace('\r\n','\n').rstrip('\n')==expected.replace('\r\n','\n').rstrip('\n')
+        # Claude's box reads back without its empty lines: on 12-07 a 2524-character message with 17 empty lines read
+        # back as 2507 characters and was never sent. Lines that are empty or hold only blanks make no difference.
+        a=actual.replace('\r\n','\n').rstrip('\n');e=expected.replace('\r\n','\n').rstrip('\n')
+        if a==e:return True
+        return [line for line in a.split('\n') if line.strip()]==[line for line in e.split('\n') if line.strip()]
 
     def _claude_show(self,hwnd):
         """Claude keeps its page, and what UI Automation reads of it, up to date only while its window is shown. Minimised,
@@ -2262,14 +2269,14 @@ class Desktop:
         if draft.strip() and not self._same_input(draft,text):
             if self._claude_stale_copy(item,draft):
                 self.log(f"Claude「{name}」输入框里留着刚发出去那条的副本，已换成新消息")
-            elif replace is not None and norm(replace) and norm(replace)==norm(draft):
-                # the phone was shown exactly this text and asked for it to go (DesktopDraft); anything else stays
+            elif replace is not None and norm(replace) and norm(replace) in (norm(draft),norm(draft.strip()[:DRAFT_SHOWN])):
+                # the phone was shown this text, or the first DRAFT_SHOWN characters of it, and asked for it to go (DesktopDraft)
                 self.log(f"Claude「{name}」按手机上的确认，换掉了输入框里的 {len(draft.strip())} 个字（开头：{one_line(draft,20)}）")
             else:
                 hidden='；框里第一行却标着空，屏幕上多半看不到这些字' if self._claude_box_marked_empty(edit) else ''
                 self.log(f"Claude「{name}」输入框里已有别的文字（{len(draft.strip())} 字，开头：{one_line(draft,20)}），没有覆盖{hidden}")
                 raise DesktopDraft(f'电脑上 Claude 的输入框里有别的字（「{one_line(draft,16)}」），没有覆盖；可以在这里换掉它再发，'
-                                   '或者先到电脑上处理', draft.strip()[:2000])
+                                   '或者先到电脑上处理', draft.strip()[:DRAFT_SHOWN])
         # Written at most twice, with longer waits than the 2 s there were. On 10-12 a write was read back wrong for
         # 2 s while Claude's window was busy, and the message was given up. A write replaces the whole box, so a first
         # write that lands late does no harm.
