@@ -24,8 +24,12 @@ for(const event of ['pointerdown','touchstart'])document.addEventListener(event,
 document.addEventListener('keydown',event=>{if(event.key==='Tab')document.documentElement.dataset.input='keyboard';},true);}
 
 // Track resource failure separately from initialization failure. Never reload automatically.
+// 12-08: the relay lets 16 requests per computer through at once and refuses the rest of the page's burst (503).
+// The helpers after the *UI modules are listed too: message-projection.js went missing that way and every
+// conversation then read 「读取对话失败：Can't find variable: messageProjection」 with no retry and no notice.
 (()=>{
-  const names={interactionUI:'interaction-ui',codexUI:'codex-ui',navigationUI:'navigation-ui',workspaceUI:'workspace-ui',activityUI:'activity-ui',readingUI:'reading-ui',claudeUI:'claude-ui',referencesUI:'references-ui',newChatUI:'new-chat-ui',filesUI:'files-ui',voiceUI:'voice-ui',sidebarUI:'sidebar-ui',deepseekUI:'deepseek-ui',archiveUI:'archive-ui'};
+  const names={interactionUI:'interaction-ui',codexUI:'codex-ui',navigationUI:'navigation-ui',workspaceUI:'workspace-ui',activityUI:'activity-ui',readingUI:'reading-ui',claudeUI:'claude-ui',referencesUI:'references-ui',newChatUI:'new-chat-ui',filesUI:'files-ui',voiceUI:'voice-ui',sidebarUI:'sidebar-ui',deepseekUI:'deepseek-ui',archiveUI:'archive-ui',
+    messageScroll:'scroll-anchor',messageProjection:'message-projection',artifactPreview:'artifact-preview',delegationUI:'delegation-ui',genericCards:'generic-ui'};
   const records=new Map(),pending=new Map(),dismissed=new Set();let finished=false,retrying=false,pumping=false,wired=false;
   const record=k=>{if(!records.has(k))records.set(k,{key:k,name:names[k],status:'loading',attempts:0,since:Date.now(),url:'',error:''});return records.get(k);};
   function keyFor(url){try{const file=new URL(url,location.href).pathname.split('/').pop();return Object.keys(names).find(k=>names[k]+'.js'===file);}catch{return null;}}

@@ -76,6 +76,31 @@ class Parts(unittest.TestCase):
             self.assertTrue(all(p.startswith('/d/'+device+'/') for p in paths if p.endswith('.js')))
             b.close()
 
+    def test_helper_refused_once_is_fetched_again_before_a_conversation_opens(self):
+        # 12-08: the relay turned message-projection.js away (503, more than 16 open requests for the computer) and
+        # every conversation read 「读取对话失败：Can't find variable: messageProjection」.
+        for engine in ['chromium','webkit']:
+            for name,key in [('message-projection','messageProjection'),('scroll-anchor','messageScroll')]:
+                with self.subTest(engine=engine,file=name),sync_playwright() as pw:
+                    browser=getattr(pw,engine).launch(**({'channel':'chrome'} if engine=='chromium' else {}))
+                    page=browser.new_page(viewport={'width':390,'height':844});requests=[];count=0
+                    def route(r,q):
+                        nonlocal count
+                        path=urlsplit(q.url).path;requests.append(path)
+                        if path=='/'+name+'.js':
+                            count+=1
+                            if count==1:return r.fulfill(status=503,headers={'Retry-After':'2'},body='')
+                        return handle(r,q)
+                    page.route(ORIGIN+'/**',route);page.goto(ORIGIN)
+                    page.wait_for_function(f"window.{key} && document.querySelectorAll('.conv').length>=1")
+                    page.wait_for_load_state('load')
+                    page.locator('.conv').first.click();page.wait_for_timeout(1500)
+                    self.assertEqual(count,2)
+                    self.assertNotIn('读取对话失败',page.evaluate('document.body.innerText'))
+                    self.assertFalse(page.locator('#partsNotice').is_visible())
+                    self.assertEqual(requests.count('/'),1,'No automatic document reload')
+                    browser.close()
+
     def test_timeout_does_not_execute_second_copy_or_lose_draft(self):
         with sync_playwright() as pw:
             b=pw.webkit.launch();page=b.new_page();requests=[];held=[]
