@@ -76,6 +76,10 @@ class DeviceConnection:
 class TunnelHub:
     heartbeat=20  # the control link's ping (aiohttp closes it when no pong comes in half this)
     busy_window=60  # at most one "turned away busy" line a computer per this many seconds
+    # A phone request that finds its computer (16 open) or the relay (256) full waits this long for a place before
+    # the 503. 12-08: a web page asks for about 30 files at once through the relay; the ones past 16 were refused at
+    # once, and a script missing that way broke the page. Shorter than the iPhone's 10 s deadline for /api/status.
+    queue_seconds=5
 
     def __init__(self, store):
         self.store=store
@@ -84,6 +88,8 @@ class TunnelHub:
         self.opened={}  # pending ident -> when it was opened (time.monotonic)
         self.active=0
         self.busy={}  # device -> [phone requests turned away since its last line, the timer that writes them]
+        self.waits={}  # device -> [phone requests that waited for a place and got one, the longest wait, the timer]
+        self.freed=None  # what waiting requests wait on: done when a place comes free or a computer goes away
         self.closing=False
 
     def allowed(self, connection, token=None):
@@ -95,14 +101,61 @@ class TunnelHub:
         """Requests open on this computer's tunnel: the phones' and the relay's own (fetch) alike."""
         return sum(item[0] is conn for item in self.pending.values())
 
+    def full(self, conn):
+        """No place for one more phone request: 16 open on this computer, or 256 on the whole relay."""
+        return self.active>=256 or self.count(conn)>=16
+
+    def released(self):
+        """A place came free (a request ended) or a computer went away: every request waiting for a place looks
+        again."""
+        if self.freed is not None and not self.freed.done():self.freed.set_result(None)
+
+    async def wait_place(self, request, device, token):
+        """A phone request that found no place waits for one, at most queue_seconds, looking again each time a
+        place comes free (and each second, for a phone that hangs up meanwhile). Returns the computer's connection
+        (the new one if the computer reconnected meanwhile); raises turn_away's 503 when the wait runs out, and
+        电脑未连接 when the computer goes away."""
+        loop=asyncio.get_running_loop()
+        started=loop.time()
+        while True:
+            conn=self.connections.get(device)
+            if not conn or not self.allowed(conn,token):raise web.HTTPServiceUnavailable(text='电脑未连接')
+            if not self.full(conn):
+                self.waited(device,loop.time()-started)
+                return conn
+            left=started+self.queue_seconds-loop.time()
+            if left<=0:raise self.turn_away(conn)
+            if gone(request):raise web.HTTPServiceUnavailable(headers={'Retry-After':'2'})  # nobody left to answer
+            if self.freed is None or self.freed.done():self.freed=loop.create_future()
+            try:await asyncio.wait_for(asyncio.shield(self.freed),min(1,left))
+            except asyncio.TimeoutError:pass
+
+    def waited(self, device, seconds):
+        """A phone request that waited for a place and got one: counted into one line a minute for each computer,
+        so a burst the wait absorbed still shows in the log."""
+        entry=self.waits.get(device)
+        if entry:
+            entry[0]+=1
+            entry[1]=max(entry[1],seconds)
+        else:
+            self.waits[device]=[1,seconds,asyncio.get_running_loop().call_later(self.busy_window,self.waits_minute,device)]
+
+    def waits_minute(self, device):
+        """The end of a computer's minute of waits: how many waited for a place and the longest wait."""
+        waited,longest,timer=self.waits.pop(device,(0,0,None))
+        if timer:timer.cancel()
+        if waited:log.info('tunnel: queue %s -> %s里有 %s 个手机请求等了空位才进去，最长等了 %.1f 秒',
+                           tail(device),span(self.busy_window),waited,longest)
+
     def turn_away(self, conn):
-        """The answer for a phone's request when the computer or the relay is full (503 with Retry-After, as before),
-        and a line saying why, at most once a minute for each computer: the first at once, the rest counted into one
-        line at the end of that minute."""
+        """The answer for a phone's request that waited queue_seconds and still found the computer or the relay full
+        (503 with Retry-After, as before), and a line saying why, at most once a minute for each computer: the first
+        at once, the rest counted into one line at the end of that minute."""
         entry=self.busy.get(conn.device)
         if entry:entry[0]+=1
         else:
-            log.info('tunnel: busy %s -> 拒绝手机请求（503）：%s',tail(conn.device),self.why_busy(conn))
+            log.info('tunnel: busy %s -> 等了 %s 秒仍没有空位，拒绝手机请求（503）：%s',tail(conn.device),
+                     f'{self.queue_seconds:g}',self.why_busy(conn))
             self.busy[conn.device]=[0,asyncio.get_running_loop().call_later(self.busy_window,self.busy_minute,conn.device)]
         return web.HTTPServiceUnavailable(headers={'Retry-After':'2'})
 
@@ -136,9 +189,10 @@ class TunnelHub:
 
     def stopping(self):
         """The relay is shutting down (relay_service's on_shutdown and close): a link that ends from now on says so,
-        and the busy counts not yet written are."""
+        and the busy and waiting counts not yet written are."""
         self.closing=True
         for device in list(self.busy):self.busy_minute(device,last=True)
+        for device in list(self.waits):self.waits_minute(device)
 
     def ended(self, ws, msg=None):
         """Why a computer's control link ended by itself, from what aiohttp 3.14.5 leaves on the websocket: never
@@ -158,6 +212,7 @@ class TunnelHub:
     async def disconnect(self, device, reason='中转断开了这条连接'):
         conn=self.connections.pop(device,None)
         if conn:
+            self.released()  # requests waiting for a place on this computer stop waiting
             open_now=self.count(conn)
             log.info('tunnel: drop %s -> 电脑断开了（%s），这次连了 %s%s',tail(device),reason,
                      span(time.monotonic()-conn.since),f'，断开时开着 {open_now} 个请求' if open_now else '')
@@ -242,6 +297,7 @@ class TunnelHub:
         finally:
             self.pending.pop(ident,None)
             self.opened.pop(ident,None)
+            self.released()
             if ws:
                 conn.streams.discard(ws)
                 await ws.close()
@@ -250,8 +306,9 @@ class TunnelHub:
     async def proxy(self, request, token, device, target):
         conn=self.connections.get(device)
         if not conn or not self.allowed(conn,token): raise web.HTTPServiceUnavailable(text='电脑未连接')
-        # 16 at a time per computer (an open chat holds one for as long as it is open); 256 in all
-        if self.active>=256 or self.count(conn)>=16: raise self.turn_away(conn)
+        # 16 at a time per computer (an open chat holds one for as long as it is open); 256 in all. A request that
+        # finds no place waits for one (wait_place) before it is turned away.
+        if self.full(conn): conn=await self.wait_place(request,device,token)
         self.active+=1
         ident=secrets.token_hex(16)
         future=asyncio.get_running_loop().create_future()
@@ -332,6 +389,7 @@ class TunnelHub:
         finally:
             self.pending.pop(ident,None)
             self.opened.pop(ident,None)
+            self.released()  # this computer's place, at once
             if upload:
                 upload.cancel()
                 await asyncio.gather(upload,return_exceptions=True)
@@ -340,4 +398,5 @@ class TunnelHub:
                 await ws.close()
             if finished: finished.set()
             self.active-=1
+            self.released()  # the relay's place
             self.store.usage(device,uploaded,downloaded,1)

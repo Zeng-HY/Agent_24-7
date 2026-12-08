@@ -1,8 +1,9 @@
 """The relay's own lines about its tunnel (relay_transport.py), and phones that hang up giving their place back.
 
 A real Service on 127.0.0.1, as in test_relay_v2.py: which computer connected and why its link ended, which phone
-requests were turned away busy (503) and why (at most one line a minute for each computer), and that a phone which
-hangs up gives its computer's place back within about a second instead of when the computer next sends something.
+requests waited for a place and which were turned away busy (503) after waiting, and why (at most one line a minute
+for each computer), and that a phone which hangs up gives its computer's place back within about a second instead of
+when the computer next sends something.
 """
 import asyncio
 import base64
@@ -227,9 +228,10 @@ class TunnelLogTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_busy_computer_is_written_at_most_once_a_minute_with_how_many_were_turned_away(self):
         await self.connect_agent()
         self.hub.busy_window=.5
+        self.hub.queue_seconds=.3  # 5 in service: how long a request waits for a place before its 503
         await self.streams(16)
         with self.assertLogs('relay.tunnel','INFO') as seen:
-            for _ in range(4):self.assertEqual(await self.status(),(503,'2'))
+            self.assertEqual(await asyncio.gather(*(self.status() for _ in range(4))),[(503,'2')]*4)
             self.assertEqual(len(seen.output),1)
             await self.until(lambda:len(seen.output)==2)
             await asyncio.sleep(1.2)  # a quiet minute: nothing more, and the next one is written at once
@@ -237,7 +239,7 @@ class TunnelLogTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.status(),(503,'2'))
             self.assertEqual(len(seen.output),3)
         busy=lines(seen)
-        self.assertEqual(busy[0],f'tunnel: busy {self.end} -> 拒绝手机请求（503）：这台电脑已开着 16 个请求，到上限 16 了（最久的开了 N 秒）；全站 16 个')
+        self.assertEqual(busy[0],f'tunnel: busy {self.end} -> 等了 0.3 秒仍没有空位，拒绝手机请求（503）：这台电脑已开着 16 个请求，到上限 16 了（最久的开了 N 秒）；全站 16 个')
         self.assertEqual(busy[1],f'tunnel: busy {self.end} -> 之后 N 秒里又拒了 3 个手机请求（503）；现在这台电脑开着 16 个，全站 16 个')
         self.assertEqual(busy[2],busy[0])
         for line in seen.output:
@@ -246,11 +248,63 @@ class TunnelLogTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_limit_for_the_whole_relay_is_named(self):
         await self.connect_agent()
         self.hub.active=256
+        self.hub.queue_seconds=.3
         try:
             with self.assertLogs('relay.tunnel','INFO') as seen:
                 self.assertEqual(await self.status(),(503,'2'))
         finally:self.hub.active=0
-        self.assertEqual(lines(seen),[f'tunnel: busy {self.end} -> 拒绝手机请求（503）：全站已开着 256 个请求，到上限 256 了；这台电脑 0 个'])
+        self.assertEqual(lines(seen),[f'tunnel: busy {self.end} -> 等了 0.3 秒仍没有空位，拒绝手机请求（503）：全站已开着 256 个请求，到上限 256 了；这台电脑 0 个'])
+
+    async def test_a_burst_past_sixteen_waits_for_places_instead_of_503(self):
+        # 12-08: a web page asks for about 30 files at once through the relay. Past 16 the relay answered 503 at once,
+        # a script went missing, and every conversation read 「读取对话失败：Can't find variable: messageProjection」.
+        conn=await self.connect_agent()
+        self.hub.busy_window=.5
+        async def slow():
+            async with self.client.get(self.origin+'/d/'+self.device+'/slow',headers={'Cookie':COOKIE+'='+self.token}) as r:
+                await r.read()
+                return r.status
+        with self.assertLogs('relay.tunnel','INFO') as seen:
+            burst=[asyncio.create_task(slow()) for _ in range(20)]
+            await self.until(lambda:self.held(conn)==16)
+            await asyncio.sleep(.5)
+            self.assertEqual(self.held(conn),16)
+            self.assertFalse(any(task.done() for task in burst))  # four wait for a place; none is turned away
+            self.release.set()
+            self.assertEqual(await asyncio.gather(*burst),[200]*20)
+            await self.until(lambda:any('tunnel: queue' in line for line in seen.output))
+        self.assertFalse(any('tunnel: busy' in line for line in seen.output))
+        [queued]=[line for line in lines(seen) if line.startswith('tunnel: queue')]
+        self.assertRegex(queued,'^tunnel: queue '+re.escape(self.end)+r' -> \d+ 秒里有 4 个手机请求等了空位才进去，最长等了 \d+\.\d 秒$')
+        for secret in (self.device,self.token,self.key,'/slow'):self.assertNotIn(secret,queued)
+
+    async def test_a_request_waiting_for_a_place_stops_when_its_computer_is_removed(self):
+        await self.connect_agent()
+        await self.streams(16)
+        waiting=asyncio.create_task(self.status())
+        await asyncio.sleep(.3)
+        self.assertFalse(waiting.done())
+        started=time.monotonic()
+        async with self.client.post(self.origin+'/account/revoke',headers={'Cookie':COOKIE+'='+self.token,'Origin':self.origin},
+                                    json={'id':self.device}) as r:self.assertEqual(r.status,200)
+        self.assertEqual(await asyncio.wait_for(waiting,2),(503,None))  # 电脑未连接, not the busy 503 five seconds later
+        self.assertLess(time.monotonic()-started,1.5)
+
+    async def test_a_phone_that_hangs_up_while_waiting_takes_no_place(self):
+        conn=await self.connect_agent()
+        phones=await self.streams(16)
+        _,hangs_up=await self.phone('/slow')  # finds the computer full and waits for a place
+        await asyncio.sleep(.3)
+        hangs_up.close()
+        await asyncio.sleep(1.5)  # the wait looks at its phone each second
+        phones[0][1].close()  # a place comes free (within a second: that phone hung up mid-stream)
+        await self.until(lambda:self.held(conn)==15)
+        most=15
+        end=time.monotonic()+1.2
+        while time.monotonic()<end:
+            most=max(most,self.held(conn))
+            await asyncio.sleep(.02)
+        self.assertEqual(most,15)  # nobody took it: the phone that hung up stopped waiting
 
     async def test_a_phone_that_hangs_up_before_the_answer_gives_its_place_back_within_a_second(self):
         conn=await self.connect_agent()
@@ -278,6 +332,7 @@ class TunnelLogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_sixteen_phones_that_hang_up_make_room_for_the_next_one(self):
         conn=await self.connect_agent()
+        self.hub.queue_seconds=.3
         phones=await self.streams(16)
         self.assertEqual(await self.status(),(503,'2'))
         for _,writer in phones:writer.close()
