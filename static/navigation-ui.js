@@ -66,7 +66,10 @@ body.chat-motion.chat-open>header,body.chat-motion.chat-open>[data-mode]{visibil
     // position yet (a switch of a not-yet-placed button once covered a whole sheet), so the switch stays hidden,
     // and the tap goes to the button itself, until the button is placed and checked.
     let tries=0;sw.style.visibility='hidden';
-    const place=()=>{if(!btn.isConnected){if(++tries<30)requestAnimationFrame(place);return;}if(getComputedStyle(btn).position==='static')btn.classList.add('tap-host');sw.style.visibility='';};place();
+    // 12-08: a stronger rule can keep a button static even with tap-host (.voice-inline .mic-btn did). Its switch then
+    // spread over the nearest positioned box, the whole 新建对话 composer, and a tap on the text box started voice input.
+    // Such a button gets no switch: the tap goes to the button itself and nothing else.
+    const place=()=>{if(!btn.isConnected){if(++tries<30)requestAnimationFrame(place);return;}if(getComputedStyle(btn).position==='static')btn.classList.add('tap-host');if(getComputedStyle(btn).position==='static')return;sw.style.visibility='';};place();
   }
   // The visible strip of the pushed card closes the drawer: a switch over it, so that tap ticks too.
   const strip=document.createElement('input');strip.type='checkbox';strip.setAttribute('switch','');strip.className='nav-strip';strip.tabIndex=-1;strip.setAttribute('aria-label','收起侧边栏');

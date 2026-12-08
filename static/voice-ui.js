@@ -44,7 +44,7 @@
     .cv-row.is-recording .rec-bar{display:flex}
     .cv-row.is-holding .rec-bar{right:104px}
     .voice-inline{position:relative}
-    .voice-inline .mic-btn{position:static;flex:none}
+    .voice-inline .mic-btn{position:relative;inset:auto;flex:none} /* positioned, so its see-through tap switch stays its size (12-08: a static one let it cover the whole composer) */
     .voice-inline.is-recording textarea,.voice-inline.is-recording .attachment-previews,.voice-inline.is-recording .reference-chips,.voice-inline.is-recording .new-suggestions,.voice-inline.is-recording #newAdd,.voice-inline.is-recording #newBtn{display:none!important}
     .voice-inline.is-recording .rec-bar{position:static;flex:1;min-width:0;display:flex;height:40px}
     .voice-inline.is-recording .mic-btn{background:var(--text);color:#fff}
