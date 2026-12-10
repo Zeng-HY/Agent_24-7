@@ -136,6 +136,7 @@ extension AppModel {
                     continue
                 }
                 try? await self.mergeFirstPage()
+                self.askAgentsAgainIfMissing()
                 wait = .seconds(10)
             }
         }
@@ -277,6 +278,7 @@ extension AppModel {
         agentsFor = id
         agentsTask?.cancel()
         agentsTask = nil
+        agentsAsking = false
         catalog = id.isEmpty ? .builtin : agentCatalog.snapshot(for: id)
         AgentCatalogSnapshot.current = catalog
         shareCatalog()
@@ -298,10 +300,13 @@ extension AppModel {
     func refreshAgents(device id: String, force: Bool) {
         agentsTask?.cancel()
         agentsAskedAt = services.now()
+        agentsAsking = true
         let client = client
         let known = agentCatalog.snapshotIfAny(for: id)
         agentsTask = Task { [weak self] in
             guard let self else { return }
+            // Cancelled, it leaves the mark to whoever cancelled it: a newer ask, another computer, or none at all.
+            defer { if !Task.isCancelled { self.agentsAsking = false } }
             // Its version tells whether the list can have changed; it is recorded only once the list arrived, so a
             // failed call is asked again next time.
             let version = await self.serverVersion(id)
@@ -320,19 +325,20 @@ extension AppModel {
         }
     }
 
-    /// How long live() waits before asking the computer in use again for an assistant list that is missing (12-10).
+    /// How long the app waits before asking the computer in use again for an assistant list that is missing (12-10).
     static let agentsRetryMs: Int64 = 30_000
 
     /// 12-10 (iPhone: every Antigravity conversation was named by its bare id, "antigravity", and said 「这个对话现在不能
     /// 从手机发消息，请在电脑上处理」, while the computer's own list had it, ready to send): the assistant list was asked for
     /// once per computer entered. When that one ask brought no list (no answer while the app was being opened, perhaps
     /// in the background for a push; or a 404 taken for an older computer), the three built-ins stayed until the app was
-    /// closed, and every new assistant stayed unknown: read-only, nothing could be sent to it. live() now asks again,
-    /// at most once every agentsRetryMs (at once when the app has just come to the front), while the catalog in use is
-    /// not the computer's own, or while the computer lists, or the open conversation is with, an assistant the catalog
-    /// does not have (one installed on the computer after the list was read).
+    /// closed, and every new assistant stayed unknown: read-only, nothing could be sent to it. live(), the list's 10 s
+    /// read and the sidebar's read now ask again, in the foreground only, at most once every agentsRetryMs (at once
+    /// when the app has just come to the front), while the catalog in use is not the computer's own, or while the
+    /// computer lists, or the open conversation is with, an assistant the catalog does not have (one installed on the
+    /// computer after the list was read). An ask still under way is left to finish.
     func askAgentsAgainIfMissing() {
-        guard let id = device?.id, !id.isEmpty, id == agentsFor else { return }
+        guard foreground, !agentsAsking, let id = device?.id, !id.isEmpty, id == agentsFor else { return }
         guard !catalog.fromServer || catalogLacksAnApp() else { return }
         if let asked = agentsAskedAt, services.now() - asked < Self.agentsRetryMs { return }
         refreshAgents(device: id, force: true)
@@ -500,6 +506,7 @@ extension AppModel {
                 self.treeError = nil
                 self.sources = SourceInfo(device: device.id, apps: apps)
                 self.fitSources(apps)
+                self.askAgentsAgainIfMissing()
                 if !self.fixture {
                     let key = self.sourcesKey(scope: owner.1, device: device.id)
                     await self.services.store.setDetail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "sources",
