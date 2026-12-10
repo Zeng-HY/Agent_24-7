@@ -270,7 +270,10 @@ extension AppModel {
     /// phone's memory at once, then the computer is asked again. Called from live().
     func syncCatalog() {
         let id = device?.id ?? ""
-        guard id != agentsFor else { return }
+        guard id != agentsFor else {
+            askAgentsAgainIfMissing()
+            return
+        }
         agentsFor = id
         agentsTask?.cancel()
         agentsTask = nil
@@ -288,12 +291,13 @@ extension AppModel {
         jobs.catalog = catalog
     }
 
-    /// Asks the computer for its assistant list (GET /api/agents): on entering it, another computer, 重试, and when its
-    /// version changed. A 404 keeps the three built-ins (an older computer); a call that failed keeps what this phone
-    /// already had and asks again next time (nothing new is recorded). Never fails a page: reading the list is all
-    /// this needs.
+    /// Asks the computer for its assistant list (GET /api/agents): on entering it, another computer, 重试, when its
+    /// version changed, and while the list is missing (askAgentsAgainIfMissing). A 404 keeps the three built-ins (an
+    /// older computer); a call that failed keeps what this phone already had (nothing new is recorded). Either way the
+    /// list is asked for again later. Never fails a page: reading the list is all this needs.
     func refreshAgents(device id: String, force: Bool) {
         agentsTask?.cancel()
+        agentsAskedAt = services.now()
         let client = client
         let known = agentCatalog.snapshotIfAny(for: id)
         agentsTask = Task { [weak self] in
@@ -314,6 +318,30 @@ extension AppModel {
                 self.applyCatalog(self.agentCatalog.snapshot(for: id), device: id)
             }
         }
+    }
+
+    /// How long live() waits before asking the computer in use again for an assistant list that is missing (12-10).
+    static let agentsRetryMs: Int64 = 30_000
+
+    /// 12-10 (iPhone: every Antigravity conversation was named by its bare id, "antigravity", and said 「这个对话现在不能
+    /// 从手机发消息，请在电脑上处理」, while the computer's own list had it, ready to send): the assistant list was asked for
+    /// once per computer entered. When that one ask brought no list (no answer while the app was being opened, perhaps
+    /// in the background for a push; or a 404 taken for an older computer), the three built-ins stayed until the app was
+    /// closed, and every new assistant stayed unknown: read-only, nothing could be sent to it. live() now asks again,
+    /// at most once every agentsRetryMs (at once when the app has just come to the front), while the catalog in use is
+    /// not the computer's own, or while the computer lists, or the open conversation is with, an assistant the catalog
+    /// does not have (one installed on the computer after the list was read).
+    func askAgentsAgainIfMissing() {
+        guard let id = device?.id, !id.isEmpty, id == agentsFor else { return }
+        guard !catalog.fromServer || catalogLacksAnApp() else { return }
+        if let asked = agentsAskedAt, services.now() - asked < Self.agentsRetryMs { return }
+        refreshAgents(device: id, force: true)
+    }
+
+    /// Whether the computer in use lists, or the open conversation is with, an assistant the catalog in use does not have.
+    func catalogLacksAnApp() -> Bool {
+        if let apps = knownApps, apps.contains(where: { !catalog.contains($0) }) { return true }
+        return screen == .reading && isValidAgentId(app) && !catalog.contains(app)
     }
 
     /// The computer's own version (`/api/status`'s ui_version; older computers say version); "" when it cannot say.
