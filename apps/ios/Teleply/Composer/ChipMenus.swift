@@ -63,25 +63,16 @@ struct AgentChoiceMenus: View {
             let choice = workspace.choices[kind]
             if settings.contains(kind), choice.isObject {
                 Menu {
-                    CheckRow(title: L("默认（电脑当前设置）"), on: choice["current"].string().isEmpty) {
+                    let state = agentModelChoiceState(choice)
+                    CheckRow(title: L("默认（电脑当前设置）"), on: kind == "model" ? state.inherited : choice["current"].string().isEmpty) {
                         workspace.chooseAgent(kind, value: "")
                     }
                     ForEach(Array(choice["options"].array.enumerated()), id: \.offset) { _, option in
                         if kind == "model" {
                             let id = option["id"].string()
-                            let label = option["label"].string()
-                            let selected = id == choice["current"].string()
-                            if option["efforts"].array.isEmpty {
-                                CheckRow(title: label, on: selected) { workspace.chooseAgent(kind, value: id) }
-                            } else {
-                                Menu(label) {
-                                    ForEach(Array(option["efforts"].array.enumerated()), id: \.offset) { _, effort in
-                                        let level = effort["id"].string()
-                                        CheckRow(title: effort["label"].string(), on: selected && choice["effort"].string() == level) {
-                                            workspace.chooseAgent(kind, value: id, effort: level)
-                                        }
-                                    }
-                                }
+                            CheckRow(title: option["label"].string(), on: !state.inherited && id == state.activeModelID) {
+                                let supported = option["efforts"].array.contains { $0["id"].string() == state.activeEffort }
+                                workspace.chooseAgent(kind, value: id, effort: supported ? state.activeEffort : option["default_effort"].string())
                             }
                         } else {
                             let value = option["value"].string()
@@ -89,6 +80,18 @@ struct AgentChoiceMenus: View {
                                 if option["confirm"].bool() { confirming = option }
                                 else { workspace.chooseAgent(kind, value: value) }
                             }
+                        }
+                    }
+                    if kind == "model", !state.efforts.isEmpty {
+                        Section("推理强度") {
+                            Picker("推理强度", selection: Binding(get: { state.activeEffort }, set: { level in
+                                workspace.chooseAgent(kind, value: state.activeModelID, effort: level)
+                            })) {
+                                ForEach(state.efforts, id: \.id) { effort in
+                                    Text(effort.label).tag(effort.id)
+                                }
+                            }
+                            .pickerStyle(.palette)
                         }
                     }
                 } label: {

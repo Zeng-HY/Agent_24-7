@@ -114,3 +114,27 @@ public func statusLineText(chatError: String?, workspaceError: String?, note: St
 public func sendingSeconds(createdMs: Int64, now: Date) -> Int {
     max(0, Int((now.timeIntervalSince1970 * 1000 - Double(createdMs)) / 1000))
 }
+
+public struct AgentModelChoiceState: Sendable, Equatable {
+    public struct Effort: Sendable, Equatable {
+        public let id: String
+        public let label: String
+    }
+    public let inherited: Bool
+    public let activeModelID: String
+    public let activeEffort: String
+    public let efforts: [Effort]
+}
+
+public func agentModelChoiceState(_ choice: JSONValue) -> AgentModelChoiceState {
+    let current = choice["current"].string()
+    let overridden = choice.has("overridden") ? choice["overridden"].bool() : !current.isEmpty
+    let model = overridden ? current : choice["detected"].string()
+    let option = choice["options"].array.first { $0["id"].string() == model }
+    let effort = choice[overridden ? "effort" : "detected_effort"].string()
+    return AgentModelChoiceState(inherited: !overridden, activeModelID: model,
+                                 activeEffort: effort.isEmpty ? (option?["default_effort"].string() ?? "") : effort,
+                                 efforts: (option?["efforts"].array ?? []).map {
+                                     .init(id: $0["id"].string(), label: $0["label"].string())
+                                 })
+}
