@@ -117,8 +117,8 @@ def _decode(data: bytes, encoding: str, partial: bool):
     return None
 
 
-def read(path, st=None, clock=time.monotonic):
-    """{text, encoding, truncated, total_size, lines} or None when this is not text."""
+def read(path, st=None, clock=time.monotonic, offset=0):
+    """Read one text page and report the byte position for resuming."""
     st = st or _stat(path)
     if st is None:
         return None
@@ -126,28 +126,56 @@ def read(path, st=None, clock=time.monotonic):
     if encoding is None:
         return None
     size = st.st_size
-    truncated = size > LIMIT
-    want = min(size, LIMIT)
+    if offset < 0 or (offset and (offset >= size or encoding == "utf-16")):
+        raise ValueError("offset")
+    truncated = size - offset > LIMIT
+    want = min(size - offset, LIMIT)
     try:
         with open(path, "rb") as source:
+            source.seek(offset)
             data = source.read(want)
     except (OSError, ValueError):
         return None
-    text = _decode(data, encoding, truncated)
+    newline = data.rfind(b"\n") if truncated and encoding != "utf-16" else -1
+    if offset and newline >= 0:
+        data = data[:newline + 1]
+
+    def decode_page(body, codec):
+        # The original first-page decoder tries short trailing cuts even at EOF.
+        max_cut = 3 if not offset or (truncated and newline < 0) else 0
+        for cut in range(min(len(body), max_cut) + 1):
+            try:
+                return body[:len(body) - cut].decode(codec), cut
+            except UnicodeDecodeError as exc:
+                if offset and (exc.end != len(body) - cut or exc.reason not in
+                               ("unexpected end of data", "incomplete multibyte sequence")):
+                    break
+        return None, 0
+
+    codec = "utf-8" if offset and encoding == "utf-8-sig" else encoding
+    if encoding == "utf-16":
+        text, cut = _decode(data, encoding, truncated), 0
+    else:
+        text, cut = decode_page(data, codec)
     if text is None and encoding != "utf-16":
         # An English opening (valid UTF-8) can hide GBK Chinese later in the file: this is
         # the Chinese-Windows R script case.  Try GB18030 on the whole read and remember it.
-        body = data[3:] if encoding == "utf-8-sig" and data.startswith(b"\xef\xbb\xbf") else data
-        text = _decode(body, "gb18030", truncated)
+        body = data[3:] if not offset and encoding == "utf-8-sig" and data.startswith(b"\xef\xbb\xbf") else data
+        text, cut = decode_page(body, "gb18030")
         if text is not None:
             encoding = "gb18030"
             key = (ntpath.normcase(str(path)), st.st_size, st.st_mtime_ns)
             _cache_set(key, encoding, clock() + TTL)
     if text is None:
-        return None
-    if truncated:
+        if not offset:
+            return None
+        text = data.decode(codec, errors="replace")
+    next_offset = None
+    if truncated and encoding != "utf-16":
+        next_offset = offset + (newline + 1 if newline >= 0 else len(data) - cut)
+    if truncated and not offset:
         at = text.rfind("\n")
         if at >= 0:
             text = text[:at + 1]
     return {"text": text, "encoding": encoding, "truncated": truncated,
-            "total_size": size, "lines": len(text.splitlines())}
+            "offset": offset, "next_offset": next_offset, "total_size": size, "lines": len(text.splitlines())}

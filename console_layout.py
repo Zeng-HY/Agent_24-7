@@ -9,6 +9,7 @@ DeepSeek Harness DB, or Antigravity DB).
 """
 from __future__ import annotations
 
+from itertools import chain
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import secrets
 import subprocess
 import threading
 import time
+import zlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -85,6 +87,7 @@ class ConsoleLayoutStore:
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path or (app_paths.DATA / "console-layout.json"))
         self.lock = threading.RLock()
+        self._revision = None
 
     def _default(self) -> dict[str, Any]:
         return {
@@ -236,6 +239,18 @@ class ConsoleLayoutStore:
     def get(self) -> dict[str, Any]:
         with self.lock:
             return self._read_unlocked()
+
+    def revision(self) -> int:
+        with self.lock:
+            try:
+                stat = os.stat(self.path)
+                key = (stat.st_mtime_ns, stat.st_size)
+            except OSError:
+                key = None
+            if self._revision is None or self._revision[0] != key:
+                layout = self._read_unlocked() if key is not None else self._default()
+                self._revision = (key, layout_revision(layout))
+            return self._revision[1]
 
     def apply(self, body: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(body, dict):
@@ -457,6 +472,35 @@ class ConsoleLayoutStore:
                 return self._write_unlocked(state)
 
             raise ValueError(f"不支持的布局操作：{action}")
+
+
+LAYOUT_ROWS_MAX = 600
+
+
+def layout_keys(layout: dict) -> list[str]:
+    groups = (group.get("items", []) for group in layout.get("groups", []))
+    pairs = layout.get("docked", {}).items()
+    seen = {}
+    for key in chain(layout.get("pinned", []), chain.from_iterable(groups), chain.from_iterable(pairs)):
+        seen[key] = None
+        if len(seen) == LAYOUT_ROWS_MAX:
+            break
+    return list(seen)
+
+
+def layout_rows(layout: dict, catalog: list[dict], apps, apply_status=None) -> dict[str, dict]:
+    index = {f"{row['app']}:{row['id']}": row for row in catalog if row["app"] in apps}
+    rows = [index[key].copy() for key in layout_keys(layout) if key in index]
+    if apply_status is not None:
+        rows = apply_status(rows)
+    return {f"{row['app']}:{row['id']}": row for row in rows}
+
+
+def layout_revision(layout: dict) -> int:
+    fields = ("pinned", "pinned_sort", "pinned_collapsed", "groups", "docked", "project_order")
+    payload = json.dumps([layout.get(key) for key in fields], ensure_ascii=False,
+                         sort_keys=True, separators=(",", ":"))
+    return zlib.crc32(payload.encode("utf-8"))
 
 
 # Assistant links can point anywhere. Only hand listed document and media types to the default app.
@@ -890,7 +934,73 @@ def resolve_preview_binary(
     raise ValueError("此文件不支持二进制流式预览")
 
 
-def create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any]:
+SIDECHAT_REQUEST_TTL = 600.0
+SIDECHAT_REQUEST_MAX = 200
+SIDECHAT_REQUEST_WAIT = 90.0
+_SIDECHAT_REQUEST_ID = re.compile(r"^[0-9a-f]{32}$")
+_SIDECHAT_REQUESTS: dict[str, dict] = {}
+_SIDECHAT_REQUESTS_LOCK = threading.Lock()
+
+
+def _sidechat_signature(body: dict) -> str:
+    parent = body.get("parent") if isinstance(body.get("parent"), dict) else {}
+    settings = body.get("settings") if isinstance(body.get("settings"), dict) else {}
+    return json.dumps([str(parent.get("app") or ""), str(parent.get("id") or ""), str(body.get("app") or ""),
+                       str(body.get("mode") or "side_chat"), str(body.get("text") or ""), str(body.get("quote") or ""),
+                       settings], ensure_ascii=False, sort_keys=True, default=str)
+
+
+def create_console_sidechat(server, body):
+    rid = body.get("request_id") if isinstance(body, dict) else None
+    if rid is None or rid == "":
+        return _create_console_sidechat(server, body)
+    if not isinstance(rid, str) or not _SIDECHAT_REQUEST_ID.fullmatch(rid):
+        raise ValueError("请求编号格式不对，尚未创建侧边对话")
+    import chats
+
+    sig = _sidechat_signature(body)
+    while True:
+        with _SIDECHAT_REQUESTS_LOCK:
+            entry = _SIDECHAT_REQUESTS.get(rid)
+            if entry is None:
+                now = time.monotonic()
+                finished = sorted((item["at"], key) for key, item in _SIDECHAT_REQUESTS.items()
+                                  if item["done"].is_set())
+                for at, key in finished:
+                    if at > now - SIDECHAT_REQUEST_TTL and len(_SIDECHAT_REQUESTS) < SIDECHAT_REQUEST_MAX:
+                        break
+                    del _SIDECHAT_REQUESTS[key]
+                entry = {"sig": sig, "done": threading.Event(), "at": now}
+                _SIDECHAT_REQUESTS[rid] = entry
+                break
+            if entry["sig"] != sig:
+                raise ValueError("此请求已经提交，不能用同一编号发送不同内容")
+        if not entry["done"].wait(SIDECHAT_REQUEST_WAIT):
+            raise TimeoutError("上一次同样的请求还在创建，请稍后再看")
+        if "result" in entry:
+            return {**entry["result"], "repeated": True}
+        if "error" in entry:
+            raise entry["error"]
+
+    try:
+        result = _create_console_sidechat(server, body)
+    except Exception as exc:
+        with _SIDECHAT_REQUESTS_LOCK:
+            if isinstance(exc, (chats.ChatError, ValueError)) and getattr(exc, "not_submitted", True):
+                del _SIDECHAT_REQUESTS[rid]
+            else:
+                entry["error"] = exc
+            entry["at"] = time.monotonic()
+            entry["done"].set()
+        raise
+    with _SIDECHAT_REQUESTS_LOCK:
+        entry["result"] = result
+        entry["at"] = time.monotonic()
+        entry["done"].set()
+    return result
+
+
+def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any]:
     """Create a silent background SideChat (native Claude btw/fork, native Codex fork, or cross-agent docked side chat)."""
     import chats
     import claude_headless
