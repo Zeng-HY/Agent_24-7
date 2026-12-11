@@ -257,18 +257,19 @@ def has_open_tool_call(path):
 class Controller:
     ticket_lock=threading.Lock()  # 11-24: tickets are also handed out by a read in the background, outside self.lock
     window_sink=threading.local()  # 11-24: per thread, the dict a window read fills for _read_keeping
-    def __init__(self,desktop):
+    def __init__(self,desktop=None,catalog_path=None,mode_catalog_path=None,*,sdk=None):
+        self.sdk=sdk
         self.desktop=desktop;self.cache={};self.choices={};self.lock=threading.RLock();self.menu_context=None;self.steer_submissions={}
         self.deliveries=None  # the delivery record, set by ClaudeAgent.on_server_init (11-26: 插话 writes one too)
         self.revalidating={}  # conversation -> the thread reading its window again for the next poll (11-24)
         from claude_archive import SessionActions
         self.session_actions = SessionActions(self)
-        self.catalog_path=DATA/'attachments'/'claude-catalog.json'
+        self.catalog_path=Path(catalog_path) if catalog_path is not None else DATA/'attachments'/'claude-catalog.json'
         try:self.catalogs=json.loads(self.catalog_path.read_text(encoding='utf-8'))
         except (OSError,ValueError):self.catalogs={}
         # The mode choices last read from the desktop menu, so the phone lists them at once (10-11); the menu
         # itself is opened only to apply a pick.
-        self.modes_path=self.catalog_path.with_name('claude-modes.json')
+        self.modes_path=Path(mode_catalog_path) if mode_catalog_path is not None else self.catalog_path.with_name('claude-modes.json')
         self.modes=load_modes(self.modes_path)
         self.hooks=None  # claude_hooks.Bridge, set by remote.py: questions and permissions Claude Code holds open (10-27)
         self.windows={}  # conversation -> the context window its Context card last showed (0.6.6)
@@ -729,7 +730,10 @@ class Controller:
                 name=next((o.get('name') for o in catalog.get('model') or [] if o.get('selected')),None)
                 if name:return name
         return None
-    def state(self,tid,fresh=False):
+    def state(self,tid,fresh=False,*,refresh=None):
+        if refresh is not None:fresh=refresh
+        if self.sdk is not None and self.sdk.owns(tid):
+            return self.sdk.state(tid,refresh=fresh)
         with self.lock:
             # self.cache[tid]: (when, what was answered, the window's own part or None)
             old=self.cache.get(tid)
@@ -924,7 +928,36 @@ class Controller:
             if kind=='effort' and combined and not selectable:continue
             choices.append((ctrl,{'name':name,'type':ctrl.ControlTypeName,'selected':selected}))
         return choices
+    def _probe_models(self,**kwargs):
+        try:
+            probe=self.sdk.probe_config(**kwargs)
+            if probe.get("available") and probe.get("models"):return probe
+        except Exception:
+            pass
+        return {}
+
     def catalog(self,tid,fresh=False):
+        if self.sdk is None:return self._desktop_catalog(tid,fresh)
+        if self.sdk.owns(tid):return self.sdk.catalog(tid,fresh=fresh)
+        result=dict(self._desktop_catalog(tid,fresh))
+        rows=[dict(row) for row in result.get("model",[])]
+        for model in self._probe_models(force=fresh).get("models",[]):
+            label=model.get("label") or model["id"]
+            ident=model.get("model_id",model["id"])
+            selected=result.get("model_id") in (ident,model["id"])
+            row=next((r for r in rows if model_label(r["name"])==label or
+                      (selected and r.get("selected"))),None)
+            if row is None:
+                row={"name":label,"selected":selected}
+                rows.append(row)
+            if not row.get("description"):row["description"]=model.get("description","")
+            if selected and not result.get("effort") and model.get("efforts"):
+                result["effort"]=[{"name":name,"selected":False} for name in model["efforts"]]
+                result.pop("effort_reason",None)
+        result["model"]=rows
+        return result
+
+    def _desktop_catalog(self,tid,fresh=False):
         """Cache display data only. Every mutation resolves a fresh native control."""
         with self.lock:
             item=chats.find('claude',tid);recorded=settings(item)
@@ -988,6 +1021,14 @@ class Controller:
     def new_options(self):
         """Models and effort steps for a new conversation, from what the PC's menus showed before. Effort is the slider's
         steps; a step whose name was never read on a model takes the name another model gave that step."""
+        if self.sdk is not None and (probe:=self._probe_models()):
+            models=[{"id":m["id"],"model_id":m.get("model_id",m["id"]),"label":m.get("label",m["id"]),
+                     "description":m.get("description",""),"efforts":m.get("efforts",[]),
+                     "default_effort":m.get("default_effort"),"supports_fast":bool(m.get("supports_fast"))}
+                    for m in probe["models"]]
+            return {"models":models,"permissions":new_permissions(self.modes),"note":"",
+                    "fast":{"supported":True,"state":probe.get("fast_mode_state","off"),
+                            "reason":probe.get("fast_mode_disabled_reason","")}}
         lists=[v for v in self.catalogs.values() if isinstance(v,dict) and v.get('model')]
         permissions=new_permissions(self.modes)
         if not lists:return {'permissions':permissions,'models':[],'note':'还没从电脑读到 Claude 的模型列表：在任一 Claude 对话里打开一次模型面板就有了'}
@@ -1123,7 +1164,12 @@ class Controller:
             except (chats.ChatError,COMError) as exc:fresh['effort']=[];fresh['effort_reason']=plain_error(exc)
         self.catalogs[tid]=fresh;self._save_catalogs()
         return fresh
-    def select_setting(self,tid,kind,name,value=None,expected_model=None):
+    def select_setting(self,tid,kind,name="",value=None,expected_model=None):
+        if self.sdk is not None:
+            if self.sdk.owns(tid):
+                return self.sdk.set_setting(tid,kind,name=name,value=value,expected_model=expected_model)
+            if tid.startswith("local_") and kind=="fast":
+                raise chats.InputNotSubmitted("仅后端会话支持直接切换 Fast 模式")
         if kind not in ('model','effort','fast','mode'):raise chats.ChatError('未知设置项')
         with self.lock:
             if expected_model is not None and settings(chats.find('claude',tid)).get('model')!=expected_model:
@@ -1189,6 +1235,7 @@ class Controller:
             temp.write_text(json.dumps({'version':MODES_VERSION,'modes':modes},ensure_ascii=False),encoding='utf-8');temp.replace(self.modes_path)
         except OSError:pass
     def menu(self,tid,kind):
+        if self.sdk is not None and self.sdk.owns(tid):return self.sdk.menu(tid,kind)
         with self.lock:
             item=chats.find('claude',tid)
             def run():
