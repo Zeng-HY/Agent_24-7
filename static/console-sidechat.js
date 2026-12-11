@@ -37,6 +37,7 @@
     const preferred = parent?.app || agents.ids()[0];
     let app = conv?.app || (available.some(a => a.id === preferred) ? preferred : available[0]?.id);
     let quote = options.quoteText || '', mode = options.initialMode || '', picked = {};
+    let createId = '', createSig = '';
     let dead = false, busy = false, source, timer, boost = 0;
     let loading, queued = false, records = [], pending, lastTitle, lastStatus, slashVersion = 0;
     let openPop = null, isVisible = true, dirty = false, lastRefreshAt = 0, liveSettingsSeq = 0;
@@ -618,10 +619,11 @@
             const inherited = !(ch.model.overridden ?? ch.model.current);
             const mOpts = [{value: '', label: '默认模型'}, ...mList.map(m => ({value: m.id, label: m.label}))];
             const curVal = inherited ? '' : (ch.model.current || '');
-            const curObj = mList.find(m => m.id === ch.model.current);
+            const curObj = mList.find(m => m.id === (ch.model.current || ch.model.detected));
+            const curEffort = ch.model.current ? ch.model.effort : ch.model.detected_effort;
             const mDd = makeCapsuleDropdown('', mOpts, curVal, async val => {
               const nextObj = mList.find(m => m.id === val);
-              const eff = nextObj?.efforts?.some(e => e.id === ch.model.effort) ? ch.model.effort : nextObj?.default_effort;
+              const eff = nextObj?.efforts?.some(e => e.id === curEffort) ? curEffort : nextObj?.default_effort;
               try {
                 const res = await window.api('/api/agents/' + enc(target.app) + '/choose', {id: target.id, kind: 'model', value: val, effort: val ? eff : undefined});
                 if (res?.choices) paintGeneric(res.choices);
@@ -629,7 +631,7 @@
             });
             settingsBar.append(mDd.wrap);
             if (curObj?.efforts?.length) {
-              const curEff = ch.model.effort || curObj.default_effort;
+              const curEff = curEffort || curObj.default_effort;
               const eDd = makeCapsuleDropdown('推理', curObj.efforts.map(e => ({value: e.id, label: e.label})), curEff, async val => {
                 try {
                   const res = await window.api('/api/agents/' + enc(target.app) + '/choose', {id: target.id, kind: 'model', value: curObj.id, effort: val});
@@ -720,9 +722,14 @@
       drawQuote();
       try {
         if (!conv) {
+          const sig = JSON.stringify([app, mode || 'side_chat', text, quote, parent?.app || '', parent?.id || '', picked]);
+          if (sig !== createSig) {
+            createSig = sig;
+            createId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+          }
           const res = await window.api('/api/console/sidechat/create', {
             parent: parent ? {app: parent.app, id: parent.id, title: parent.title || '', cwd: parent.cwd || '', folder: parent.folder || ''} : null,
-            app, mode: mode || 'side_chat', text, quote, settings: {...picked}
+            app, mode: mode || 'side_chat', text, quote, settings: {...picked}, request_id: createId
           });
           if (!res?.ok || !res.id) throw Error(res?.error || '创建侧边对话失败');
           if (dead) return;
