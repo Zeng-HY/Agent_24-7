@@ -563,24 +563,24 @@ class ClaudeAgent(Agent):
         import re
         import composer_commands
         rows = [composer_commands.item(**v) for v in composer_commands.CLAUDE]
-        try:
-            import claude_sdk
+        if self._sdk is not None:
             try:
-                cwd = self.find(conv_id).get("cwd") if conv_id else None
-            except NotFound:
-                cwd = None
-            probe = (self._sdk or claude_sdk).probe_commands(cwd=cwd)
-            if probe.get("available"):
-                by_name = {row["name"]: row for row in rows}
-                for command in probe.get("commands", []):
-                    name = command["name"].lstrip("/")
-                    hint = command.get("argument_hint") or ""
-                    description = command.get("description") or ""
-                    by_name[name] = {**composer_commands.item(name, detail=description, input=hint),
-                                     "argument_hint": hint, "description": description}
-                rows = list(by_name.values())
-        except Exception:
-            pass
+                try:
+                    cwd = self.find(conv_id).get("cwd") if conv_id else None
+                except NotFound:
+                    cwd = None
+                probe = self._sdk.probe_commands(cwd=cwd)
+                if probe.get("available"):
+                    by_name = {row["name"]: row for row in rows}
+                    for command in probe.get("commands", []):
+                        name = command["name"].lstrip("/")
+                        hint = command.get("argument_hint") or ""
+                        description = command.get("description") or ""
+                        by_name[name] = {**composer_commands.item(name, detail=description, input=hint),
+                                         "argument_hint": hint, "description": description}
+                    rows = list(by_name.values())
+            except Exception:
+                pass
         taken = {v["name"] for v in rows}
         if references is not None:
             skills = (references.skills(self.id, conv_id) if hasattr(references, "skills")
@@ -1238,13 +1238,14 @@ class ClaudeAgent(Agent):
                 if match:
                     extra.update(canonical_id=match["id"], desktop_adopted=True)
                 extra["capabilities_now"] = self._now_capabilities(self.capabilities_now(handler.server, tid))
-            handler._json(self.attach_capabilities_now(handler, tid, {
-                **extra,
+            payload = {
                 **handler.server.claude.state(tid, q.get("fresh") == "1"),
+                **extra,
                 "images": handler.server.codex.message_images(tid),
                 # 12-07: claude/catalog without fresh never opens the desktop's menus, so phones may read it ahead.
                 "catalog_quiet": True,
-            }))
+            }
+            handler._json(self.attach_capabilities_now(handler, tid, payload))
         except Exception as exc:
             handler._json({"error": str(exc)}, getattr(exc, "status", 400))
 
