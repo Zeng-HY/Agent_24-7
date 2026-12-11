@@ -71,11 +71,30 @@ function initializeclaudeUI(){
       else if(r.rid){const x=el('button','queue-x','×');x.setAttribute('aria-label','移除这条记录');x.onclick=()=>window.workspaceUI?.dismissRid(r.rid);row.append(x);}
       queue.append(row);}
   }
-  function paint(me,data){if(!active(me)||workspaceUI.composing)return;currentData=data;cache.set(me.id,data);window.updateConvBranchUI?.();updateSendButton();window.codexUI?.setClaudeImages(me,data.images||[]);controls.hidden=false;
+  function switchIdentity(me,id){
+    if(!active(me)||!id||id===me.id)return false;
+    const next={...cur,id};
+    saveDraft();
+    const text=readDraft(me);
+    if(text&&!readDraft(next))writeDraft(next,text);
+    openConv(next,true);replaceUIState();window.sidebarUI?.load(true);return true;
+  }
+  const adoptBtn=$('claudeAdoptBtn')||el('button','menu-row','加入电脑 Claude 列表');
+  adoptBtn.id='claudeAdoptBtn';adoptBtn.hidden=true;document.querySelector('#convMenu .sh-body').append(adoptBtn);
+  adoptBtn.onclick=async()=>{
+    const me=cur;if(me?.app!=='claude'||adoptBtn.hidden||adoptBtn.disabled)return;
+    adoptBtn.disabled=true;closeSheet('convMenu');
+    try{const result=await api('/api/claude/adopt',{id:me.id});
+      if(!switchIdentity(me,result.id)){window.sidebarUI?.load(true);if(active(me))await refresh(me,true);}
+      toast('已加入电脑 Claude 列表');
+    }catch(e){toast(e.code==='busy'?'会话正在运行，请稍后再加入电脑 Claude 列表。':e.message,true);}
+    finally{adoptBtn.disabled=false;}
+  };
+  function paint(me,data){if(!active(me)||workspaceUI.composing)return;if(switchIdentity(me,data.canonical_id))return;currentData=data;adoptBtn.hidden=me.app!=='claude'||!data.backend_managed||!!data.desktop_adopted;cache.set(me.id,data);window.updateConvBranchUI?.();updateSendButton();window.codexUI?.setClaudeImages(me,data.images||[]);controls.hidden=false;
     // Model, effort and mode come from the conversation's own record and the lists kept from the PC, so they show while
     // the PC shows another conversation; a pick switches the PC there itself (10-12; the chip used to say 电脑上打开 and
     // needed a second tap). Only with nothing recorded does the chip open the conversation on the PC.
-    const s=data.settings||{},away=!data.available&&!s.model;model.classList.toggle('is-away',away);modeButton.hidden=away;
+    const s={...data.settings,...data},away=!data.backend_managed&&!data.available&&!s.model;model.classList.toggle('is-away',away);modeButton.hidden=away;
     const name=data.model_label||data.recorded_label||(s.model?modelLabel(s.model):'');
     const plan=data.mode_label?/^plan/i.test(data.mode_label):s.mode==='plan';if(data.mode_options?.length)keepModes(data.mode_options); // the desktop's own mode button first
     model.textContent=away?'电脑上打开':name?name+' · '+(EFFORT[s.effort]||s.effort||data.effort_label||'默认'):'模型';effort.textContent=EFFORT[s.effort]||s.effort||'强度';modeButton.textContent=plan?'计划模式':modeShown(data,s);modeButton.classList.toggle('is-plan',plan);
@@ -103,24 +122,34 @@ function initializeclaudeUI(){
       body.append(el('p','hint',data.notice||'选项直接读取自 Claude 桌面。'));if(!data.items?.length)body.append(el('div','hint','桌面没有返回可操作选项。'));
     }catch(e){if(active(me))body.textContent=e.message;}}
   const catalogs=new Map();let catalogVersion=0;
-  function savedCatalog(me){if(catalogs.has(me.id))return catalogs.get(me.id);try{const own=JSON.parse(localStorage.getItem('lbr_claude_catalog_'+me.id));if(own)return own;const last=JSON.parse(localStorage.getItem('lbr_claude_catalog_last'));if(last?.model_id!==(cache.get(me.id)?.settings?.model))return null;for(const v of last.fast||[])v.selected=null;for(const v of last.effort||[])if(v.range)v.range.value=null;last.borrowed=true;return last;}catch(e){return null;}}
+  function savedCatalog(me){if(catalogs.has(me.id))return catalogs.get(me.id);try{const own=JSON.parse(localStorage.getItem('lbr_claude_catalog_'+me.id));if(own)return own;const last=JSON.parse(localStorage.getItem('lbr_claude_catalog_last'));if(cache.get(me.id)?.backend_managed||!last?.model_id||last.backend_managed||last.model_id!==(cache.get(me.id)?.settings?.model))return null;for(const v of Array.isArray(last.fast)?last.fast:[])v.selected=null;for(const v of last.effort||[])if(v.range)v.range.value=null;last.borrowed=true;return last;}catch(e){return null;}}
   function renderCatalog(me,data,busy=false){
     if(!active(me)||menuTarget!==me)return;const body=sheet.querySelector('.sh-body');body.replaceChildren();
-    if(!data){body.append(el('p','hint','首次读取桌面模型目录…'));return;}
+    if(!data){body.append(el('p','hint','正在读取模型目录…'));return;}
     const rows=el('div');rows.setAttribute('role','radiogroup');rows.setAttribute('aria-label','模型');
-    async function change(kind,choice,value){if(busy)return;renderCatalog(me,data,true);try{const result=await api('/api/claude/setting',{id:me.id,kind,name:choice.name,value,expected_model:data.model_id});if(result.state)paint(me,result.state);if(result.catalog){catalogs.set(me.id,result.catalog);try{localStorage.setItem('lbr_claude_catalog_'+me.id,JSON.stringify(result.catalog));}catch(e){}renderCatalog(me,result.catalog);}else await loadCatalog(me,true);toast('已应用到此 Claude 会话');}catch(e){if(active(me)&&menuTarget===me){renderCatalog(me,data);body.prepend(el('p','hint',e.message));}}}
+    const expectedModel=data.model_id??currentData?.model??currentData?.settings?.model;
+    async function change(kind,choice,value){if(busy||!active(me)||menuTarget!==me)return;++catalogVersion;renderCatalog(me,data,true);try{const result=await api('/api/claude/setting',{id:me.id,kind,name:choice.name,value,expected_model:expectedModel});if(result.state)paint(me,result.state);if(result.catalog){catalogs.set(me.id,result.catalog);try{localStorage.setItem('lbr_claude_catalog_'+me.id,JSON.stringify(result.catalog));}catch(e){}renderCatalog(me,result.catalog);}else await loadCatalog(me,true);if(!result.state&&active(me))await refresh(me,true);toast('已应用到此 Claude 会话');}catch(e){if(active(me)&&menuTarget===me){renderCatalog(me,data);body.prepend(el('p','hint',e.message));}}}
     for(const choice of data.model||[]){const b=el('button','model-list-row');b.setAttribute('role','radio');b.setAttribute('aria-checked',String(choice.selected));b.append(el('span','',choice.name));if(choice.selected){const mark=el('span');mark.innerHTML=icon('check');b.append(mark);}b.disabled=busy;b.onclick=()=>change('model',choice);rows.append(b);}body.append(rows,el('div','setting-heading','推理强度'));
     const efforts=el('div','effort-choices');efforts.setAttribute('role','radiogroup');efforts.setAttribute('aria-label','推理强度');
-    for(const choice of data.effort||[]){if(choice.range){const r=choice.range;for(let v=r.min;r.step>0&&v<=r.max&&v<r.min+20*r.step;v+=r.step){const b=el('button','',r.labels?.[String(v)]||(v===r.value?r.label:'第 '+(Math.round((v-r.min)/r.step)+1)+' 档'));b.setAttribute('role','radio');b.setAttribute('aria-checked',String(v===r.value));b.disabled=busy;b.onclick=()=>change('effort',choice,v);efforts.append(b);}}else{const b=el('button','',choice.name);b.disabled=busy;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(choice.selected));b.onclick=()=>change('effort',choice);efforts.append(b);}}
+    for(const [idx,choice] of (data.effort||[]).entries()){if(choice.range){const r=choice.range;for(let v=r.min;r.step>0&&v<=r.max&&v<r.min+20*r.step;v+=r.step){const b=el('button','',r.labels?.[String(v)]||(v===r.value?r.label:'第 '+(Math.round((v-r.min)/r.step)+1)+' 档'));b.setAttribute('role','radio');b.setAttribute('aria-checked',String(v===r.value));b.disabled=busy;b.onclick=()=>change('effort',choice,v);efforts.append(b);}}else{const b=el('button','',choice.name);b.disabled=busy;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(choice.selected));b.onclick=()=>change('effort',choice,choice.value!==undefined?choice.value:idx);efforts.append(b);}}
     body.append(efforts);if(!data.effort?.length)body.append(el('p','hint',data.effort_reason||'当前模型未提供推理强度设置。'));
-    body.append(el('div','setting-heading','速度'));const speeds=el('div','effort-choices');speeds.setAttribute('role','radiogroup');speeds.setAttribute('aria-label','速度');
-    const fast=data.fast?.[0];for(const [value,name] of [[false,'标准'],[true,'Fast']]){const b=el('button','',name);b.disabled=busy||!fast;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(!!fast&&fast.selected===value));b.onclick=()=>change('fast',fast,value);speeds.append(b);}body.append(speeds,el('p','settings-notice',fast?'Fast 模式可能增加用量；推理强度独立设置。':'当前桌面未提供可操作的 Fast 开关。'));
-    if(currentData&&!currentData.on_screen)body.append(el('p','settings-notice','电脑上现在开着别的对话；选了以后，电脑上的 Claude 会先切到这个对话再改。'));
-    body.append(el('p','settings-notice',(data.borrowed?'已复用相同模型的桌面目录；本会话当前选项请点刷新核对。':'')+'目录更新时间：'+new Date(data.updated_at).toLocaleString()+'。选择后应用到此会话；正在运行的请求不保证立即改变。'));
-    const refresh=el('button','','刷新桌面目录');refresh.disabled=busy;refresh.onclick=()=>loadCatalog(me,true);body.append(refresh);
+    const fast=data.fast;
+    if(fast&&!Array.isArray(fast)&&(fast.available||currentData?.backend_managed)){
+      const status={on:'On',off:'Off',cooldown:'Cooldown'}[fast.state]||(fast.selected?'On':'Off');
+      const toggle=el('button','option-card','Fast 模式 · '+status);
+      toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(fast.selected));
+      toggle.disabled=busy||!fast.available;toggle.onclick=()=>change('fast',{name:'fast'},!fast.selected);
+      body.append(toggle);if(fast.reason)body.append(el('p','settings-notice',fast.reason));
+    }else if(Array.isArray(fast)){
+      body.append(el('div','setting-heading','速度'));const speeds=el('div','effort-choices');speeds.setAttribute('role','radiogroup');speeds.setAttribute('aria-label','速度');
+      const choice=fast[0];for(const [value,name] of [[false,'标准'],[true,'Fast']]){const b=el('button','',name);b.disabled=busy||!choice;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(!!choice&&choice.selected===value));b.onclick=()=>change('fast',choice,value);speeds.append(b);}body.append(speeds,el('p','settings-notice',choice?'Fast 模式可能增加用量；推理强度独立设置。':'当前桌面未提供可操作的 Fast 开关。'));
+    }
+    if(currentData&&!currentData.backend_managed&&!currentData.on_screen)body.append(el('p','settings-notice','电脑上现在开着别的对话；选了以后，电脑上的 Claude 会先切到这个对话再改。'));
+    body.append(el('p','settings-notice',(data.borrowed?'已复用相同模型的桌面目录；本会话当前选项请点刷新核对。':'')+(data.updated_at?'目录更新时间：'+new Date(data.updated_at).toLocaleString()+'。':'')+'选择后应用到此会话；正在运行的请求不保证立即改变。'));
+    const refresh=el('button','',currentData?.backend_managed?'刷新目录':'刷新桌面目录');refresh.disabled=busy;refresh.onclick=()=>loadCatalog(me,true);body.append(refresh);
   }
   async function loadCatalog(me,fresh=false){const version=++catalogVersion;try{const data=await api('/api/claude/catalog',{id:me.id,fresh});if(!active(me)||menuTarget!==me||version!==catalogVersion)return;catalogs.set(me.id,data);try{localStorage.setItem('lbr_claude_catalog_'+me.id,JSON.stringify(data));localStorage.setItem('lbr_claude_catalog_last',JSON.stringify(data));}catch(e){}renderCatalog(me,data);}catch(e){if(active(me)&&menuTarget===me){renderCatalog(me,savedCatalog(me));sheet.querySelector('.sh-body').prepend(el('p','hint',e.message));}}}
-  const unknown=()=>currentData&&!currentData.available&&!currentData.settings?.model; // nothing recorded: read it on the PC
+  const unknown=()=>currentData&&!currentData.backend_managed&&!currentData.available&&!currentData.settings?.model; // nothing recorded: read it on the PC
   function openModels(){if(cur?.app!=='claude')return;if(unknown()){open.onclick();return;}const me={...cur};menuTarget=me;sheet.querySelector('b').textContent='模型与推理强度';openSheet(sheet.id);renderCatalog(me,savedCatalog(me));loadCatalog(me);}
   // Modes (Plan / Ask…) list at once, like the models: the choices last read on the PC, the current one from the mode
   // button by Claude's message box. The desktop menu is opened only to apply a pick; it used to be read on every tap
@@ -144,18 +173,38 @@ function initializeclaudeUI(){
       if(modeBusy===m.name){row.classList.add('is-choosing');cap.append(el('small','ask-status','正在电脑上切换…'));}
       row.append(el('span','choice-dot'),cap);row.onclick=()=>pickMode(me,m);body.append(row);}
     if(error)body.append(el('p','card-note error',error));
-    if(currentData&&!currentData.on_screen)body.append(el('p','hint','电脑上现在开着别的对话；选了以后，电脑上的 Claude 会先切到这个对话再改。'));
+    if(currentData&&!currentData.backend_managed&&!currentData.on_screen)body.append(el('p','hint','电脑上现在开着别的对话；选了以后，电脑上的 Claude 会先切到这个对话再改。'));
     body.append(el('p','hint','Plan 先出计划，确认后再改；Manual 每次改动前都先问你；Auto 自己做，遇到看起来不安全的操作才停下来问。'));
   }
   function openModes(){if(cur?.app!=='claude')return;if(unknown()){open.onclick();return;}
+    if(currentData?.backend_managed)return openBackendModes();
     if(!modeList())return openMenu('mode');const me={...cur};menuTarget=me;sheet.querySelector('b').textContent='Claude 模式';renderModes(me);openSheet(sheet.id);}
+  async function openBackendModes(){
+    const me={...cur};menuTarget=me;sheet.querySelector('b').textContent='Claude 模式';
+    const body=sheet.querySelector('.sh-body');body.textContent='读取模式…';openSheet(sheet.id);
+    try{const catalog=await api('/api/claude/catalog',{id:me.id});
+      if(!active(me)||menuTarget!==me)return;
+      body.replaceChildren();
+      for(const m of catalog.mode||[]){
+        const row=el('button','option-card',m.name);row.setAttribute('role','radio');row.setAttribute('aria-checked',String(m.selected));
+        if(m.description)row.append(el('small','',m.description));
+        row.onclick=async()=>{for(const b of body.querySelectorAll('button'))b.disabled=true;
+          try{const result=await api('/api/claude/setting',{id:me.id,kind:'mode',name:m.name,value:m.value});
+            if(active(me)&&menuTarget===me)closeSheet(sheet.id);
+            if(result.state)paint(me,result.state);else if(active(me))await refresh(me,true);
+          }catch(e){if(active(me)&&menuTarget===me){toast(e.message,true);for(const b of body.querySelectorAll('button'))b.disabled=false;}}};
+        body.append(row);
+      }
+      if(!catalog.mode?.length)body.append(el('p','hint','当前会话未提供权限模式。'));
+    }catch(e){if(active(me)&&menuTarget===me)body.textContent=e.message;}
+  }
   async function pickMode(me,m){if(modeBusy)return;modeBusy=m.name;renderModes(me);
     try{const result=await api('/api/claude/setting',{id:me.id,kind:'mode',name:m.name});modeBusy=null;if(result.state)paint(me,result.state);if(active(me)&&menuTarget===me)closeSheet(sheet.id);toast('已切换到「'+m.name+'」');}
     catch(e){modeBusy=null;await refresh(me,true);renderModes(me,e.message);}}
   model.onclick=openModels;effort.onclick=openModels;modeButton.onclick=openModes;
   open.onclick=async()=>{const me=cur;try{await openOnPC();await refresh(me,true);}catch(e){toast(e.message,true);}};
-  function onOpen(me){actionSig='';currentData=null;ask=null;controls.hidden=!isClaude(me);note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';if(isClaude(me)){paint(me,cache.get(me.id)||{settings:{},available:true});refresh(me,true);}}
-  function closeMenu(){const target=menuTarget;menuTarget=null;if(target)api('/api/claude/close-menu',{id:target.id}).catch(()=>{});}
+  function onOpen(me){adoptBtn.hidden=true;actionSig='';currentData=null;ask=null;controls.hidden=!isClaude(me);note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';if(isClaude(me)){paint(me,cache.get(me.id)||{settings:{},available:true});refresh(me,true);}}
+  function closeMenu(){const target=menuTarget;menuTarget=null;if(target&&!cache.get(target.id)?.backend_managed)api('/api/claude/close-menu',{id:target.id}).catch(()=>{});}
   // A button of Claude's next-step box (10-16), as if clicked on the PC: the same button pressed there, or, where the box
   // there takes no click, a reply's words sent as a message. Done, the buttons give way to what was done at once; the card
   // closes when the conversation shows the reply (10-16: it stayed as it was, and looked as if nothing had happened).
@@ -184,7 +233,7 @@ function initializeclaudeUI(){
     const settled=!!data?.on_screen&&Array.isArray(data.tasks)&&!data.tasks.includes(node.dataset.title);
     node.classList.toggle('settled',settled);node.querySelector('.task-note').textContent=settled?'电脑上已经处理过了：开始了、在这里做了，或者关掉了。':'';
   }
-  window.claudeUI={onOpen,refresh,lastControl(me){return me&&cache.get(me.id)||null;},pressNext,pressTask,markTask,turnAnchor(){return currentData?.on_screen&&currentData?.running?currentData.turn_anchor:null;},onSheetClose(id){if(id===sheet.id)closeMenu();},onClose(){controls.hidden=true;note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';closeMenu();ask=null;if(askOpen())closeSheet(askSheet.id);},renderQueue(){renderQueue();},
+  window.claudeUI={onOpen,refresh,lastControl(me){return me&&cache.get(me.id)||null;},pressNext,pressTask,markTask,turnAnchor(){return currentData?.on_screen&&currentData?.running?currentData.turn_anchor:null;},onSheetClose(id){if(id===sheet.id)closeMenu();},onClose(){adoptBtn.hidden=true;controls.hidden=true;note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';closeMenu();ask=null;if(askOpen())closeSheet(askSheet.id);},renderQueue(){renderQueue();},
     runtimeFor(value){const data=cur?.app==='claude'?cache.get(cur.id):null;return data?.runtime?.source==='desktop'&&Date.now()-data.observed_at<15000?data.runtime:value;}};
   setInterval(()=>refresh(),5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
   if(cur)onOpen(cur);
