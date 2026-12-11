@@ -15,6 +15,19 @@ import org.junit.Assert.*
 import java.util.concurrent.TimeUnit
 
 class RelayApiTest {
+    @Test fun consoleLayoutGetAndPostHitExpectedPathAndQuery() = runTest {
+        response("{}")
+        api.detail(device, "console/layout", mapOf("rows" to "1"))
+        val get = server.takeRequest()
+        assertEquals("GET", get.method)
+        assertEquals("/d/$device/api/console/layout?rows=1", get.path)
+        response("{}")
+        api.detail(device, "console/layout", body = JSONObject())
+        val post = server.takeRequest()
+        assertEquals("POST", post.method)
+        assertEquals("/d/$device/api/console/layout", post.path)
+    }
+
     @Test fun statusWithListParamSendsQueryListOne() = runTest {
         response("{}")
         api.detail(device, "status", mapOf("list" to "1"))

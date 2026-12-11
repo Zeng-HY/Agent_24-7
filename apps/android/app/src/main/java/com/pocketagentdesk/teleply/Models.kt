@@ -157,6 +157,11 @@ fun sortsAfter(a: Chat, b: Chat, sort: String): Boolean {
     return compareValuesBy(a, b, { -order(it) }, { it.app }, { it.id }) > 0
 }
 
+internal fun parseLayoutRevision(status: JSONObject): Long? {
+    if (!status.has("layout_revision") || status.isNull("layout_revision")) return null
+    return (status.opt("layout_revision") as? Number)?.toLong()
+}
+
 internal fun parseListRevision(status: JSONObject): Long? {
     if (!status.has("list_revision") || status.isNull("list_revision")) return null
     return (status.opt("list_revision") as? Number)?.toLong()

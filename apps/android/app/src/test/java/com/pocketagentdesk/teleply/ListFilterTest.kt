@@ -11,11 +11,17 @@ import org.junit.Assert.*
  */
 private class ListApi(private val size: Int = 2) : TestApi() {
     var listRevision: Long? = null
+    var layoutRevision: Long? = 1L
+    var layoutReads = 0
     val statusQueries = mutableListOf<Map<String, String?>>()
     override suspend fun detail(device: String, route: String, query: Map<String, String?>, body: org.json.JSONObject?): org.json.JSONObject {
+        if (route == "console/layout") {
+            layoutReads++
+            return org.json.JSONObject().put("rows", org.json.JSONObject()).put("revision", layoutRevision)
+        }
         if (route != "status") return super.detail(device, route, query, body)
         statusQueries += query
-        return org.json.JSONObject().put("ok", true).put("list_revision", listRevision)
+        return org.json.JSONObject().put("ok", true).put("list_revision", listRevision).put("layout_revision", layoutRevision)
     }
     var rows = listOf<Chat>()
     var readGate: CompletableDeferred<Unit>? = null
@@ -42,6 +48,23 @@ class ListFilterTest {
     private val dispatcher = StandardTestDispatcher()
     @Before fun setup() { Dispatchers.setMain(dispatcher) }
     @After fun cleanup() { Dispatchers.resetMain() }
+
+    @Test fun layoutRevisionChangeReloadsLayoutAndLegacyStatusSkipsIt() = runTest(dispatcher) {
+        val api = ListApi()
+        val vm = onComputer(api)
+        val initial = api.layoutReads
+        vm.live(true)
+        try {
+            api.layoutRevision = 2
+            advanceTimeBy(3000); runCurrent()
+            assertEquals(initial + 1, api.layoutReads)
+            assertEquals(2L, vm.state.value.layoutRevision)
+            api.layoutRevision = null
+            advanceTimeBy(3000); runCurrent()
+            assertEquals(initial + 1, api.layoutReads)
+            assertNull(vm.state.value.layoutRevision)
+        } finally { vm.live(false) }
+    }
 
     /** A row for each letter, newest first. */
     private fun rows(names: String, status: String = "running") = names.mapIndexed { i, name -> Chat("$name", "$name", status = status, app = "codex", updated = 1000L - i) }

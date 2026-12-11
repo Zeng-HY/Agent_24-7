@@ -86,7 +86,8 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "voice/status" -> JSONObject().put("local", JSONObject().put("ready", true)).put("cloud", JSONObject().put("ready", true))
         "voice/terms", "voice/terms/entry", "voice/terms/remove", "voice/terms/learn" -> world.dictionary.reply(route, body)
         "voice/tidy" -> JSONObject().put("text", FixtureWorld.TIDIED).put("fixes", JSONArray())
-        "status" -> JSONObject().put("ok", true).put("ui_version", "fixture").put("list_revision", world.listRevision)
+        "console/layout" -> if (body == null) world.consoleLayout(device, query["rows"] == "1") else world.applyConsoleLayout(body)
+        "status" -> JSONObject().put("ok", true).put("ui_version", "fixture").put("list_revision", world.listRevision).put("layout_revision", world.layoutRevision)
         else -> JSONObject()
     }
 
@@ -265,6 +266,45 @@ enum class FixtureNetwork(val label: String, val delay: Long) { Instant("立即"
 
 /** Shared state of the demo across sources: answered cards, queue, receipts, archive, notifications and voice. */
 class FixtureWorld {
+    var layoutRevision: Long? = 1L
+    private val pinned = mutableListOf("codex:question")
+    private val groupItems = mutableListOf("testing:test-waiting", "codex:missing-demo")
+    private val layoutMeta = JSONObject().put("codex:missing-demo", JSONObject()
+        .put("app", "codex").put("id", "missing-demo").put("title", "已删的旧对话"))
+
+    fun consoleLayout(device: String, withRows: Boolean): JSONObject {
+        val group = JSONObject().put("id", "grp_demo").put("name", "常用项目").put("color", "blue")
+            .put("items", JSONArray(groupItems)).put("sort", "manual").put("collapsed", true)
+        return JSONObject().put("pinned", JSONArray(pinned)).put("pinned_sort", "manual").put("pinned_collapsed", false)
+            .put("groups", JSONArray().put(group)).put("meta_cache", layoutMeta).apply {
+                if (withRows && layoutRevision != null) {
+                    val rows = JSONObject()
+                    for (chat in firstPage() + PREVIEW_CHAT) {
+                        val key = chatKey(chat)
+                        if (chat.app in appsOf(device) && (key in pinned || key in groupItems)) rows.put(key, item(chat).put("kind", chat.kind))
+                    }
+                    put("rows", rows).put("revision", layoutRevision)
+                }
+            }
+    }
+
+    fun applyConsoleLayout(body: JSONObject): JSONObject {
+        val key = body.getString("key")
+        when (body.getString("action")) {
+            "move_item" -> {
+                require(body.string("target_kind") == "pinned")
+                groupItems.remove(key)
+                pinned.remove(key)
+                pinned.add(0, key)
+                body.optJSONObject("meta")?.let { layoutMeta.put(key, it) }
+            }
+            "unpin_item" -> pinned.remove(key)
+            else -> throw ServiceFailure(400)
+        }
+        layoutRevision = (layoutRevision ?: 0L) + 1
+        return consoleLayout("", false)
+    }
+
     var listRevision: Long? = null
     var choices404 = false
     private val choicesByChat = mutableMapOf<String, JSONObject>()

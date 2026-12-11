@@ -68,6 +68,7 @@ enum class EmailSignup { Unknown, Open, Closed }
 /** How long an answer to [EmailSignup] stands: 登录 asks again once the last successful read is older than this (11-29). */
 const val EmailSignupFreshMillis = 10 * 60 * 1000L
 data class ReaderState(
+    val layout: ConsoleLayout? = null, val layoutRevision: Long? = null,
     val screen: Screen = Screen.Launch, val settingsReturn: Screen = Screen.Service,
     /** Where 更改服务地址 goes back to; whether the server lets people register and reset passwords by email. */
     val serviceReturn: Screen = Screen.Login, val emailSignup: EmailSignup = EmailSignup.Unknown,
@@ -241,6 +242,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     fun openNotification(target:WatchTarget) { pendingNotification=target;operation { g ->
         val s=state.value;val key=target.key
         require(sameService(s.origin,target.origin) && s.scope==key.scope && s.account!=null) { "通知登录范围已变化，请重新选择会话" }
+        resetLayout()
         api?.close();api=apiFactory(s.origin).forSource(key.app)
         val service=requireNotNull(api);val account=service.account()
         val device=account.devices.firstOrNull { it.id==key.device && it.connectable } ?: error("通知对应电脑不可用")
@@ -309,6 +311,71 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     private var mergeAsked = 0L
     private var mergeApplied = 0L
     private val promotions = mutableMapOf<String, ChatPromotion>()
+    private var layoutJob: Job? = null
+    private var layoutMutationJob: Job? = null
+    private var layoutAsked = 0L
+    private var layoutApplied = 0L
+    private var layoutDevice = ""
+
+    private fun resetLayout() {
+        layoutJob?.cancel()
+        layoutJob = null
+        layoutMutationJob?.cancel()
+        layoutMutationJob = null
+        layoutApplied = ++layoutAsked
+        layoutDevice = ""
+    }
+
+    private fun loadLayout(deviceId: String, force: Boolean = false) {
+        if (state.value.device?.id != deviceId || state.value.expired || (!force && layoutDevice == deviceId)) return
+        val service = api ?: return
+        layoutDevice = deviceId
+        val serial = ++layoutAsked
+        layoutJob = viewModelScope.launch {
+            val raw = try { service.detail(deviceId, "console/layout", mapOf("rows" to "1")) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { return@launch }
+            val parsed = parseConsoleLayout(raw)
+            mutable.update { now ->
+                if (now.device?.id != deviceId || now.expired || serial < layoutApplied) now
+                else {
+                    layoutApplied = serial
+                    now.copy(layout = parsed, layoutRevision = now.layoutRevision ?: parsed?.revision)
+                }
+            }
+        }
+    }
+
+    fun setPinned(chat: Chat, pinned: Boolean) {
+        val s = state.value
+        val device = s.device ?: return
+        val service = api ?: return
+        if (s.expired || chat.app.isBlank() || chat.id.isBlank()) return
+        val body = if (pinned) pinRequestBody(chat) else unpinRequestBody(chat)
+        val fallback = if (pinned) "没置顶成功，请再试一次" else "没取消置顶成功，请再试一次"
+        layoutMutationJob?.cancel()
+        layoutMutationJob = viewModelScope.launch {
+            val result = try { service.detail(device.id, "console/layout", body = body) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (state.value.device?.id != device.id || state.value.expired) return@launch
+                    if (e is ServiceFailure && e.status == 401) operation { throw e }
+                    else notice((e as? ServiceFailure)?.detail.orEmpty().ifBlank { fallback })
+                    return@launch
+                }
+            currentCoroutineContext().ensureActive()
+            if (state.value.device?.id != device.id || state.value.expired) return@launch
+            val parsed = parseConsoleLayout(result)
+            if (parsed == null) loadLayout(device.id, force = true)
+            else {
+                layoutApplied = ++layoutAsked
+                mutable.update { it.copy(layout = parsed, layoutRevision = parsed.revision) }
+            }
+            notice(if (pinned) "已置顶" else "已取消置顶")
+        }
+    }
+
     init { launch() }
     /** Starts as the app opens: the saved service, or the default one, with the mark shown meanwhile (web booting). */
     private fun launch() = operation { g ->
@@ -368,6 +435,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     private suspend fun restore(g: Int) {
         lastListRevision = null; lastListRevisionDevice = ""
         promotions.clear()
+        resetLayout()
         val service = requireNotNull(api)
         val config = try { service.accountConfig() } catch (e: CancellationException) { throw e } catch (e: Exception) {
             // Out of reach: the computer is still to be checked, and what registrations are is not known (not 没开: 11-29).
@@ -490,6 +558,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     private suspend fun signedOut(g:Int,s:ReaderState,note:String?=null) {
         lastListRevision = null; lastListRevisionDevice = ""
         promotions.clear()
+        resetLayout()
         mediaDir?.let { AnswerCaches.clearAll(it) }
         persistSelection(s.scope,"","","")
         commit(g) { ReaderState(rememberedLogin=s.rememberedLogin, groupDelegated=s.groupDelegated, app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailSignup=s.emailSignup,fixture=s.fixture,accountNote=note) }
@@ -509,7 +578,12 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         // This computer's cache goes with it (§7).
         mediaDir?.let { AnswerCaches.clearComputer(it, device.id) }
         val account = service.account()
-        commit(g) { it.copy(account=account,device=if(it.device?.id==device.id) null else it.device,chats=if(it.device?.id==device.id) emptyList() else it.chats) }
+        commit(g) {
+            if (it.device?.id == device.id) {
+                resetLayout()
+                it.copy(account=account, device=null, chats=emptyList(), layout=null, layoutRevision=null)
+            } else it.copy(account=account)
+        }
     }
     // --- 我的电脑 is read again every 15 s while it is shown (web account page), quietly.
     private var devicePoll: Job? = null
@@ -629,13 +703,17 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         commit(g) { it.copy(screen=Screen.Devices) }
         val account = requireNotNull(api).account()
         commit(g) { s ->
-            if(s.device!=null && account.devices.none { it.id==s.device.id }) s.copy(account=account,device=null,chat=null,messages=emptyList(),chats=emptyList(),anchor=null)
+            if(s.device!=null && account.devices.none { it.id==s.device.id }) {
+                resetLayout()
+                s.copy(account=account,device=null,chat=null,messages=emptyList(),chats=emptyList(),anchor=null,layout=null,layoutRevision=null)
+            }
             else s.copy(account=account)
         }
     }
     fun select(device: Computer) = operation { g ->
         lastListRevision = null; lastListRevisionDevice = ""
         promotions.clear()
+        resetLayout()
         pendingNotification=null
         require(device.connectable) { "电脑已离线，请稍后刷新。" }
         val s=state.value
@@ -651,7 +729,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             else -> fittedListSource(s.listSource,known,multi)
         }
         // Drop old displayed content before selecting, even if the new selection fails.
-        commit(g) { it.copy(device=null,chat=null,messages=emptyList(),chats=emptyList(),hits=emptyList(),anchor=null,query="",cursor=null,listCursor=null,older=false,listMore=false,tree="{}",treeError=null,runtime="{}",
+        commit(g) { it.copy(layout=null,layoutRevision=null,device=null,chat=null,messages=emptyList(),chats=emptyList(),hits=emptyList(),anchor=null,query="",cursor=null,listCursor=null,older=false,listMore=false,tree="{}",treeError=null,runtime="{}",
             delegationInfer=null,delegationInferBusy=false,moreKids=emptyMap(),
             listSource=filter,sources=SourceInfo(device.id,known,loading=true,cached=known!=null && !same),catalog=agentCatalog.forDevice(device.id)) }
         settingsRequest++
@@ -670,6 +748,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val page = requireNotNull(api).chatList(device.id,s.listSource,s.query,if(more) s.listCursor else null,s.listSort,s.listStatus,s.groupDelegated)
         // Rows of another filter (it changed while they came, e.g. the computer turned out not to have that app) stay out.
         commit(g) { if(it.device?.id!=device.id || it.listSource!=s.listSource) it else it.copy(chats=(if(more) (it.chats+page.items).distinctBy { c -> chatKey(c) } else page.items).filter { c -> chatKey(c) !in it.hidden },listCursor=page.cursor,listMore=page.hasMore,moreKids=if(more) it.moreKids else emptyMap()) }
+        if (!more) loadLayout(device.id)
     }
     // --- What the computer has (0.9.1): this phone's copy first, then the computer's answer (the sidebar tree, loadTree).
     private fun sourcesKey(scope:String,device:String)=ChatKey(scope,device,"@sources","codex")
@@ -912,6 +991,11 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             catch (e: CancellationException) { throw e } catch (_: Exception) { return true }
         val after = state.value
         if (after.device?.id != device.id || after.screen != Screen.Chats || after.expired) return true
+        val layoutRev = parseLayoutRevision(result)
+        if (after.layoutRevision != layoutRev) mutable.update {
+            if (it.device?.id == device.id && !it.expired) it.copy(layoutRevision = layoutRev) else it
+        }
+        if (layoutRev != null && state.value.layout?.revision != layoutRev) loadLayout(device.id, force = true)
         val rev = parseListRevision(result) ?: return true
         if (lastListRevisionDevice != device.id) {
             lastListRevisionDevice = device.id
@@ -946,6 +1030,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             }
         }
         if(g!=null) commit(g,merge) else mutable.update(merge)
+        loadLayout(device.id)
     }
 
     private fun refreshListSoon() {
@@ -1322,6 +1407,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     fun fixture() {
         lastListRevision = null; lastListRevisionDevice = ""
         promotions.clear()
+        resetLayout()
         api?.close(); work?.cancel(); catalogJob?.cancel(); signupJob?.cancel(); signupSerial++; agentCatalog.clear(); generation++
         // 11-16: a test may hand in a demo that also streams frames; the app's own is the fixed one.
         api=fixtureApi()
