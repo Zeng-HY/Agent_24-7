@@ -210,6 +210,11 @@ public func skillsAvailable(_ caps: AgentCapabilities, layout: String) -> Bool {
     caps.skills ?? (caps.slashCommands && layout != "deepseek.v1")
 }
 
+public func modeAvailable(_ caps: AgentCapabilities, layout: String, live: Bool) -> Bool {
+    let has = caps.settings.contains("mode") || caps.settings.contains("permission")
+    return live ? has : has || layout == "codex.v1"
+}
+
 /// How long the computer may take and how much it takes at once (docs §三: 运行参数).
 public struct AgentParams: Sendable, Equatable {
     public var stateTimeoutS: Int
@@ -472,7 +477,7 @@ public struct AgentCatalogSnapshot: Sendable, Equatable {
         caps: AgentCapabilities(list: true, read: true, search: true, open: true, stop: true, queue: true, steer: true,
                                 approve: true, answer: true, new: true, newProjectless: true, archive: true, restore: true,
                                 delete: true, usage: true, waiting: true, attachments: true, slashCommands: true,
-                                settings: ["model", "effort"], sendModes: ["send", "steer", "queue"]),
+                                settings: ["model", "effort", "mode"], sendModes: ["send", "steer", "queue"]),
         ui: AgentUi(cardLayout: "codex.v1", waitingText: "等你处理"))
 
     static let builtinClaude = AgentInfo(

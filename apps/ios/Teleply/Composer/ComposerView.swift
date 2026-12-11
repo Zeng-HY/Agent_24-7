@@ -502,7 +502,9 @@ struct ComposerCard: View {
                 .accessibilityLabel(Text("电脑上打开这个对话"))
             } else if !generic {
                 modelChip(labels: labels, narrow: narrow)
-                modeChip(labels: labels, narrow: narrow, modeName: modeName)
+                if model.offersMode(app) {
+                    modeChip(labels: labels, narrow: narrow, modeName: modeName)
+                }
             } else if let key = model.workspace.key, key == model.conversation.key {
                 AgentChoiceMenus(workspace: model.workspace, settings: model.catalog.caps(app).settings, narrow: narrow)
                     .id(key)

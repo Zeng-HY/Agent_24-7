@@ -83,6 +83,7 @@ public struct Queued: Sendable, Equatable {
 /// what changed during this turn laid over them — and `capability_notes`, the computer's Chinese reasons.
 extension Control {
     public var capabilitiesNow: JSONValue { raw["capabilities_now"] }
+    public var hasCapabilitiesNow: Bool { capabilitiesNow.isObject }
 
     public var sendDisabled: Bool {
         capabilitiesNow.has("send_modes") && capabilitiesNow["send_modes"].array.isEmpty

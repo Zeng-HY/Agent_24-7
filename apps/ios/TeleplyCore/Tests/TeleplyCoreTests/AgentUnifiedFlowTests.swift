@@ -9,6 +9,22 @@ import TeleplyModel
 /// new-conversation steps and the upload.
 @MainActor
 struct AgentUnifiedFlowTests {
+    @Test func newCodexCapabilitiesNowHidesModeChipWhileOldComputerKeepsIt() async throws {
+        let (model, _) = makeModel(DemoWorld())
+        await enterA(model)
+        model.open(try #require(model.chats.first { $0.app == "codex" }))
+        await model.settle()
+        await until { model.conversation.ready }
+        let key = try #require(model.conversation.key)
+        // This demo's old manifest omits mode. Exercise the built-in fallback with both live capability sets.
+        model.catalog = .builtin
+        #expect(model.offersMode("codex"))
+        model.conversation.applyState(key, ["capabilities_now": ["settings": ["model", "effort"]]])
+        #expect(!model.offersMode("codex"))
+        model.conversation.applyState(key, ["capabilities_now": ["settings": ["model", "effort", "mode"]]])
+        #expect(model.offersMode("codex"))
+    }
+
     let a = String(repeating: "a", count: 32)
 
     func makeModel(_ world: DemoWorld) -> (AppModel, WatchedTransport) {

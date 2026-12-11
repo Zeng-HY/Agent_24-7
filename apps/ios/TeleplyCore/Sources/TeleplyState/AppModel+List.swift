@@ -476,6 +476,12 @@ extension AppModel {
         return isGeneric(id) ? skillsAvailable(capabilities(id), layout: cardLayout(id)) : id != "deepseek"
     }
 
+    public func offersMode(_ app: String? = nil) -> Bool {
+        let id = app ?? self.app
+        let live = id == self.app && conversation.key?.app == id && conversation.control.hasCapabilitiesNow
+        return modeAvailable(capabilities(id), layout: cardLayout(id), live: live)
+    }
+
     // MARK: The sidebar tree (spec 4.2)
 
     /// Read when the drawer opens and at most every 15 s, and on entering a computer: its groups are the apps that

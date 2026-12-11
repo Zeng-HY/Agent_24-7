@@ -7,6 +7,17 @@ import TeleplyModel
 /// stop, queue, answer, receipt, open, options, the three new-conversation steps and the upload — and that the three
 /// old assistants keep their own addresses and bodies exactly as before.
 struct AgentUnifiedTests {
+    @Test func modeButtonFollowsCapabilitiesNow() {
+        var caps = catalog.caps("codex")
+        caps.settings = ["model", "effort"]
+        #expect(modeAvailable(caps, layout: "codex.v1", live: false))
+        #expect(!modeAvailable(caps, layout: "codex.v1", live: true))
+        for setting in ["mode", "permission"] {
+            caps.settings = [setting]
+            #expect(modeAvailable(caps, layout: "codex.v1", live: true))
+        }
+    }
+
     let device = String(repeating: "a", count: 32)
 
     /// The catalog a protocol 2 phone holds: the three and Antigravity (its manifest as the computer sends it).
