@@ -10,6 +10,10 @@
   var dark = params.get("dark") === "1";
   if (dark) { document.documentElement.classList.add("dark"); document.body.classList.add("dark"); style.href = "/code-dark.css"; }
 
+  var paged = params.get("paged") === "1";
+  var ready = false;
+  var pendingChunks = [];
+  var appendQueue = Promise.resolve();
   var truncated = params.get("truncated") === "1";
   var shownBytes = parseInt(params.get("size") || "0", 10);
   var totalBytes = parseInt(params.get("total") || "0", 10);
@@ -72,35 +76,63 @@
   function render() {
     codeEl.textContent = "";
     lineEls = [];
+    var display = paged && text.endsWith("\n") ? text.slice(0, -1) : text;
     var limit = 200 * 1024;
     var highlighted = false;
     if (lang && lang !== "text" && window.hljs && text.length <= limit) {
       try {
         var language = hljs.getLanguage(lang) ? lang : "";
-        var html = language ? hljs.highlight(text, { language: language, ignoreIllegals: true }).value : hljs.highlightAuto(text).value;
+        var html = language ? hljs.highlight(display, { language: language, ignoreIllegals: true }).value : hljs.highlightAuto(display).value;
         lines = splitHighlighted(html);
         highlighted = true;
-      } catch (e) { lines = text.split("\n").map(escapeHtml); }
+      } catch (e) { lines = display.split("\n").map(escapeHtml); }
     } else {
-      lines = text.split("\n").map(escapeHtml);
+      lines = display.split("\n").map(escapeHtml);
     }
     for (var i = 0; i < lines.length; i++) {
-      var row = document.createElement("div");
-      row.className = "line";
-      var number = document.createElement("span");
-      number.className = "ln";
-      number.setAttribute("aria-hidden", "true");
-      number.textContent = String(i + 1);
-      var content = document.createElement("span");
-      content.className = "lc" + (highlighted ? " hljs" : "");
-      // The plain text was escaped above; highlight.js output is already escaped HTML.
-      content.innerHTML = highlighted ? (lines[i] || "&nbsp;") : (lines[i] || "&nbsp;");
-      row.appendChild(number);
-      row.appendChild(content);
-      codeEl.appendChild(row);
-      lineEls.push(row);
+      addLine(codeEl, i + 1, lines[i], highlighted);
     }
+    ready = true;
+    pendingChunks.forEach(function (chunk) { window.appendChunk(chunk[0], chunk[1]); });
+    pendingChunks = [];
   }
+
+  function addLine(parent, lineNumber, html, highlighted) {
+    var row = document.createElement("div");
+    row.className = "line";
+    var number = document.createElement("span");
+    number.className = "ln";
+    number.setAttribute("aria-hidden", "true");
+    number.textContent = String(lineNumber);
+    var content = document.createElement("span");
+    content.className = "lc" + (highlighted ? " hljs" : "");
+    // The plain text was escaped above; highlight.js output is already escaped HTML.
+    content.innerHTML = html || "&nbsp;";
+    row.appendChild(number);
+    row.appendChild(content);
+    parent.appendChild(row);
+    lineEls.push(row);
+  }
+
+  window.appendChunk = function (index, startLine) {
+    if (!ready) {
+      pendingChunks.push([index, startLine]);
+      return;
+    }
+    appendQueue = appendQueue.then(async function () {
+      var response = await fetch("/chunk?n=" + encodeURIComponent(String(index)));
+      if (!response.ok) throw new Error("Chunk unavailable");
+      var chunkText = await response.text();
+      if (!chunkText) return;
+      text += chunkText;
+      var fragment = document.createDocumentFragment();
+      var display = chunkText.endsWith("\n") ? chunkText.slice(0, -1) : chunkText;
+      display.split("\n").forEach(function (line, i) {
+        addLine(fragment, startLine + i, escapeHtml(line), false);
+      });
+      codeEl.appendChild(fragment);
+    });
+  };
 
   function jumpTo(line) {
     if (!(line > 0) || !lineEls.length) return;

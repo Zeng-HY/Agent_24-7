@@ -148,8 +148,17 @@ struct FilePage: View {
         let codeLang = view == "text" ? "text" : codeLanguage(data["lang"].string(), name: name)
         Group {
             if view == "code" || view == "text" {
-                CodeViewer(text: text, file: data, lang: codeLang, truncated: workspace.fileTextTruncated,
-                           totalSize: workspace.fileTextTotalSize, dark: scheme == .dark)
+                VStack(spacing: 0) {
+                    if !workspace.paneBusy {
+                        CodeViewer(text: text, file: data, lang: codeLang,
+                                   truncated: workspace.fileTextPaged ? false : workspace.fileTextTruncated,
+                                   totalSize: workspace.fileTextTotalSize, dark: scheme == .dark,
+                                   session: workspace.fileTextSession, paged: workspace.fileTextPaged,
+                                   chunks: workspace.fileTextChunks)
+                    }
+                    FileChunkBar(state: workspace.fileTextBarState, loadMore: workspace.loadNextFileChunk,
+                                 reload: workspace.reloadCurrentFile)
+                }
             } else if view == "table" {
                 if tableSource {
                     CodeViewer(text: text, file: data, lang: "text", truncated: workspace.fileTextTruncated,
@@ -580,5 +589,51 @@ private struct DiffHunk: View {
             }
         }
         return result
+    }
+}
+
+private struct FileChunkBar: View {
+    let state: TextChunkBarState
+    let loadMore: () -> Void
+    let reload: () -> Void
+
+    var body: some View {
+        if state != .hidden {
+            HStack {
+                switch state {
+                case .hidden:
+                    EmptyView()
+                case let .more(loadedMB, totalMB):
+                    Text(LF("已加载 %@ MB，共 %@ MB", loadedMB, totalMB))
+                    Spacer()
+                    Button("加载下一段", action: loadMore)
+                case .loading:
+                    ProgressView()
+                    Text("正在加载下一段…")
+                    Spacer()
+                    Button("加载下一段") {}.disabled(true)
+                case .complete:
+                    Text("已加载全部内容")
+                case .capReached:
+                    Text("已加载 10 MB，后面的内容请保存文件后查看")
+                case .invalidOffset:
+                    Text("这个位置读不了，请从头重新打开文件").foregroundStyle(Palette.danger)
+                    Spacer()
+                    Button("从头打开", action: reload)
+                case let .error(message):
+                    Text(L(message)).foregroundStyle(Palette.danger)
+                    Spacer()
+                    Button("再试一次", action: loadMore)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .noteFont()
+            .foregroundStyle(Palette.muted)
+            .buttonStyle(PillStyle())
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Palette.panel)
+            .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+        }
     }
 }

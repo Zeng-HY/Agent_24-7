@@ -1,6 +1,76 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "已加载 %@ MB，共 %@ MB": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loaded %@ MB of %@ MB"
+          }
+        }
+      }
+    },
+    "加载下一段": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load next part"
+          }
+        }
+      }
+    },
+    "正在加载下一段…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading next part…"
+          }
+        }
+      }
+    },
+    "已加载全部内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All content loaded"
+          }
+        }
+      }
+    },
+    "已加载 10 MB，后面的内容请保存文件后查看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loaded 10 MB. Save the file to view the rest."
+          }
+        }
+      }
+    },
+    "这个位置读不了，请从头重新打开文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot read from this position. Reopen the file from the start."
+          }
+        }
+      }
+    },
+    "从头打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen"
+          }
+        }
+      }
+    },
     "开侧边对话": {
       "localizations": {
         "en": {
