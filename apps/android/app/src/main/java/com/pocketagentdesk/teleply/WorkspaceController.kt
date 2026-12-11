@@ -12,6 +12,14 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class TextChunk(val index: Int, val text: String, val startLine: Int)
+
+data class TextPagingState(
+    val active: Boolean = false, val sessionId: Int = 0, val chunks: List<TextChunk> = emptyList(),
+    val nextOffset: Long? = null, val loadedBytes: Long = 0L, val totalSize: Long = 0L, val totalLines: Int = 0,
+    val loadingMore: Boolean = false, val error: String? = null, val errorStatus: Int? = null,
+)
+
 /**
  * [choices] holds what the composer's model and mode menus list (spec 0.4 §4.3), read beside any open pane. [cards] is
  * where each Claude timeline button stands (next-step box, task card): pressing:label, done:what was done, error:why.
@@ -22,7 +30,7 @@ data class WorkspaceState(val key:ChatKey?=null,val ready:Boolean=false,val pane
                           /** 核对上次操作 reading the computer: the button waits; nothing else does. */
                           val checking:Boolean=false,
                           /** A file being turned into PDF on the computer (PowerPoint, the old .doc and .ppt), and why there is no preview ([previewNote]). */
-                          val converting:Boolean=false,val previewNote:String="") {
+                          val converting:Boolean=false,val previewNote:String="", val textPaging: TextPagingState = TextPagingState()) {
     /** One Claude button at a time: its click waits for the computer's window. */
     val pressing:Boolean get() = cards.values.any { it.startsWith("pressing:") }
 }
@@ -76,6 +84,14 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private var api:ReadApi?=null;private var key:ChatKey?=null;private var fixture=false
     /** Where this phone keeps answer thumbs and originals (§7); set by the app, absent in tests. */
     var mediaDir:java.io.File?=null
+    private var chunkJob: Job? = null
+    private var textPagingSession = 0
+
+    private fun cancelChunkRead() {
+        chunkJob?.cancel()
+        chunkJob = null
+    }
+
     private var saveJob:Job?=null
     private var generation=0;private var read:Job?=null;private var choiceRead:Job?=null
     private val mutex=Mutex();private val demo=mutableMapOf<ChatKey,String>()
@@ -115,6 +131,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private fun update(k:ChatKey,f:(WorkspaceState)->WorkspaceState) { if(valid(k)) mutable.update(f) }
     fun bind(next:ChatKey?,service:ReadApi?,synthetic:Boolean) {
         if(key==next && api===service) return
+        cancelChunkRead()
         read?.cancel();choiceRead?.cancel();newReads.values.forEach { it.cancel() };newReads.clear();jobs.forEach { it.cancel() };jobs.clear();val g=++generation
         key=next;api=service;fixture=synthetic;mutable.value=WorkspaceState(key=next,newData=next?.let { lists[it]?.toString() } ?: "{}")
         if(next==null) return
@@ -159,10 +176,11 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         launchSafe { try { mutex.withLock { if(synthetic) demo[k]=j.toString() else store.detail(k,"workspace",j.toString()) } } catch(_:Exception) { update(k) { it.copy(ready=false,error="交互草稿保存失败") } } }
     }
     /** A file page keeps the file's text in [WorkspaceState.result]: it goes with the page, not into the status line. */
-    fun close() { saveJob?.cancel();read?.cancel();generation++;mutable.update { it.copy(pane=null,data="{}",preview=null,previewFile=null,busy=false,error=null,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") } }
+    fun close() { cancelChunkRead();saveJob?.cancel();read?.cancel();generation++;mutable.update { it.copy(textPaging=TextPagingState(),pane=null,data="{}",preview=null,previewFile=null,busy=false,error=null,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") } }
     fun panel(name:String) {
+        cancelChunkRead()
         saveJob?.cancel();read?.cancel();generation++
-        mutable.update { it.copy(pane=name,data="{}",busy=false,error=null,preview=null,previewFile=null,newNote=if(name=="new") null else it.newNote,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") }
+        mutable.update { it.copy(textPaging=TextPagingState(),pane=name,data="{}",busy=false,error=null,preview=null,previewFile=null,newNote=if(name=="new") null else it.newNote,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") }
         if(name=="new") openNew() else refresh(name)
     }
     /**
@@ -869,9 +887,51 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      * body is too big (or that is too big itself) is shown as the computer's PDF when it offers one (1.0.11 kept), and
      * only without it as the failure page, which can still offer the answer's same-named PDF.
      */
+    fun loadNextTextChunk() {
+        val k = key ?: return
+        val service = api ?: return
+        val cur = state.value
+        val tp = cur.textPaging
+        val offset = tp.nextOffset ?: return
+        if (cur.pane != "file" || !tp.active || tp.loadingMore || tp.loadedBytes >= TextChunkSoftLimit) return
+        val fileId = runCatching { JSONObject(cur.data).string("id") }.getOrDefault("")
+        if (fileId.isBlank()) return
+        val g = generation
+        fun current() = g == generation && key == k && state.value.textPaging.sessionId == tp.sessionId
+        update(k) { it.copy(textPaging = tp.copy(loadingMore = true, error = null, errorStatus = null)) }
+        chunkJob = launchSafe {
+            try {
+                val reply = service.detail(k.device, "file/text", mapOf("app" to k.app, "id" to k.chat, "file" to fileId, "offset" to offset.toString()))
+                if (!current()) return@launchSafe
+                val text = reply.string("text")
+                val lines = reply.optInt("lines").takeIf { it > 0 } ?: countTextLines(text)
+                val next = parseNextOffset(reply)
+                val total = reply.optLong("total_size").takeIf { it > 0 } ?: tp.totalSize
+                val chunk = TextChunk(tp.chunks.size, text, tp.totalLines + 1)
+                update(k) { it.copy(textPaging = tp.copy(chunks = tp.chunks + chunk, nextOffset = next,
+                    loadedBytes = next ?: maxOf(tp.loadedBytes, total), totalSize = total, totalLines = tp.totalLines + lines,
+                    loadingMore = false, error = null, errorStatus = null)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!current()) return@launchSafe
+                val failure = e as? ServiceFailure
+                val message = if (failure?.status == 400) "这个位置读不了，请从头重新打开文件"
+                    else failure?.detail.orEmpty().ifBlank { e.message.orEmpty().ifBlank { "预览未能加载，仍可尝试保存原文件。" } }
+                update(k) { it.copy(textPaging = tp.copy(loadingMore = false, error = message, errorStatus = failure?.status)) }
+            }
+        }
+    }
+
+    fun reloadCurrentFile() {
+        val cur = state.value
+        if (cur.pane == "file" && cur.data.isNotBlank()) file(JSONObject(cur.data))
+    }
+
     fun file(file:JSONObject) {
+        cancelChunkRead()
         val k=key ?: return;val service=api ?: return;saveJob?.cancel();read?.cancel();val g=++generation
-        update(k) { it.copy(pane="file",busy=true,data=file.toString(),error=null,preview=null,previewFile=null,result="",transfer="",savedUri=null,savingFile=false,converting=false,previewNote="") }
+        update(k) { it.copy(textPaging=TextPagingState(),pane="file",busy=true,data=file.toString(),error=null,preview=null,previewFile=null,result="",transfer="",savedUri=null,savingFile=false,converting=false,previewNote="") }
         read=launchSafe { try {
             val q=mapOf("app" to k.app,"id" to k.chat,"file" to file.getString("id"))
             val meta=service.detail(k.device,"file/meta",q)
@@ -920,6 +980,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 if(g==generation) update(k) { it.copy(data=data.toString(),busy=false) }
                 return@launchSafe
             }
+            var paging = TextPagingState()
             var text="";var bytes:ByteArray?=null;var keptFile:String?=null;var note="";var unshown=""
             val newComputer=data.string("view").isNotBlank()
             try {
@@ -940,6 +1001,14 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                     if(kind=="text") {
                         val reply=service.detail(k.device,"file/text",q)
                         text=reply.string("text")
+                        if (data.string("view") in setOf("code", "text")) {
+                            parseNextOffset(reply)?.let { next ->
+                                paging = TextPagingState(active = true, sessionId = ++textPagingSession,
+                                    chunks = listOf(TextChunk(0, text, 1)), nextOffset = next, loadedBytes = next,
+                                    totalSize = reply.optLong("total_size").takeIf { it > 0 } ?: size,
+                                    totalLines = reply.optInt("lines").takeIf { it > 0 } ?: countTextLines(text))
+                            }
+                        }
                         if(newComputer) {
                             data.put("truncated",reply.optBoolean("truncated"))
                             if(reply.optLong("total_size")>0) data.put("total_size",reply.optLong("total_size"))
@@ -1001,7 +1070,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 kind == "text" || kind == "pdf" -> kind
                 else -> "下载"
             })
-            if(g==generation) update(k) { it.copy(data=data.toString(),result=text,preview=bytes,previewFile=keptFile,busy=false,transfer=note,previewNote=unshown) }
+            if(g==generation) update(k) { it.copy(data=data.toString(),textPaging=paging,result=text,preview=bytes,previewFile=keptFile,busy=false,transfer=note,previewNote=unshown) }
         } catch(e:CancellationException) { throw e } catch(e:Exception) { if(g==generation) update(k) { it.copy(error=e.message,busy=false,converting=false) } } }
     }
     /**

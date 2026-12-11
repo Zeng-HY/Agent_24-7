@@ -53,8 +53,8 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "files/places" -> JSONObject("""{"items":[{"name":"固定目录","path":"D:/fixture","kind":"conversation"}]}""")
         "files/list" -> JSONObject("""{"path":"D:/fixture","items":[{"kind":"file","app":"pc","id":"fixture-file-ref","download_id":"fixture-download","name":"遥应下载测试-${System.currentTimeMillis()}.txt","path":"D:/fixture/测试.txt"}]}""")
         "chat/files" -> JSONObject().put("items", JSONArray(FixtureWorld.FILES))
-        "file/meta" -> previewMeta(query["file"].orEmpty()) ?: if(query["file"]=="fixture-download") JSONObject().put("kind","download").put("size","固定测试内容".toByteArray().size).put("state","current") else FixtureWorld.FILES.find { it.string("id") == query["file"] }?.let { JSONObject().put("kind", it.string("kind")).put("name", it.string("name")).put("state", "current").put("size", it.optLong("size")).apply { if (it.has("preview")) put("preview", it.string("preview")) } } ?: JSONObject("""{"kind":"text","name":"安全预览.html","state":"current","size":60}""")
-        "file/text" -> JSONObject().put("text", FixtureWorld.previewText(query["file"].orEmpty()) ?: if (query["file"] == "fixture-md") FixtureWorld.MARKDOWN_FILE else FixtureWorld.HTML_FILE)
+        "file/meta" -> if (query["file"] == "fp-biglog") JSONObject("""{"kind":"text","name":"big.log","state":"current","size":5242880,"v":"biglog-v1"}""") else previewMeta(query["file"].orEmpty()) ?: if(query["file"]=="fixture-download") JSONObject().put("kind","download").put("size","固定测试内容".toByteArray().size).put("state","current") else FixtureWorld.FILES.find { it.string("id") == query["file"] }?.let { JSONObject().put("kind", it.string("kind")).put("name", it.string("name")).put("state", "current").put("size", it.optLong("size")).apply { if (it.has("preview")) put("preview", it.string("preview")) } } ?: JSONObject("""{"kind":"text","name":"安全预览.html","state":"current","size":60}""")
+        "file/text" -> if (query["file"] == "fp-biglog") world.bigLogChunk(query["offset"]) else JSONObject().put("text", FixtureWorld.previewText(query["file"].orEmpty()) ?: if (query["file"] == "fixture-md") FixtureWorld.MARKDOWN_FILE else FixtureWorld.HTML_FILE)
         "file/zip" -> fixtureZipListing()
         "chat/diff" -> JSONObject("""{"ref":"fixture-diff","path":"测试.txt","hunks":["@@ -1 +1 @@\n-旧内容\n+新内容"],"next":null}""")
         "chat/projects" -> world.tree(query["more"], device)
@@ -268,6 +268,18 @@ enum class FixtureNetwork(val label: String, val delay: Long) { Instant("立即"
 
 /** Shared state of the demo across sources: answered cards, queue, receipts, archive, notifications and voice. */
 class FixtureWorld {
+    fun bigLogChunk(rawOffset: String?): JSONObject {
+        val offset = (rawOffset ?: "0").toLongOrNull()
+        val (text, next) = when (offset) {
+            0L -> "log 1\nlog 2\n" to 2_097_152L
+            2_097_152L -> "log 3\nlog 4\n" to 4_194_304L
+            4_194_304L -> "log 5\nlog 6" to null
+            else -> throw ServiceFailure(400, detail = "这个位置读不了，请从头重新打开文件")
+        }
+        return JSONObject().put("text", text).put("offset", offset).put("next_offset", next ?: JSONObject.NULL)
+            .put("total_size", 5_242_880L).put("lines", 2).put("truncated", next != null)
+    }
+
     var layoutRevision: Long? = 1L
     private val pinned = mutableListOf("codex:question")
     private val groupItems = mutableListOf("testing:test-waiting", "codex:missing-demo")
