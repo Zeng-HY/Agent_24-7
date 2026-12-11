@@ -44,15 +44,17 @@ _EFFORT_TO_CLI = {
     "medium": "medium",
     "high": "high",
     "extra": "xhigh",
+    "extra high": "xhigh",
     "xhigh": "xhigh",
     "max": "max",
     "ultracode": "max",
 }
+# "Manual" goes out as "default": the value Claude Desktop itself passes. claude.exe 2.1.341 takes both spellings.
 _PERMISSION_TO_CLI = {
     "auto": "auto",
-    "manual": "manual",
-    "default": "manual",
-    "ask": "manual",
+    "manual": "default",
+    "default": "default",
+    "ask": "default",
     "plan": "plan",
     "acceptedits": "acceptEdits",
     "accept": "acceptEdits",
@@ -82,11 +84,15 @@ _EFFORT_STEPS = [
     (3, "xhigh", "Extra high"),
     (4, "max", "Max"),
 ]
-_RESUME_RE = re.compile(r"--resume(?:=|\s+)([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+_UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+_CLI_ID_ARG_RE = re.compile(r"--(?:resume|session-id)(?:=|\s+)(" + _UUID_RE + r")")
+OCCUPANCY_UNKNOWN = "?"
+_OCCUPANCY_UNKNOWN_NOTE = "现在查不到这个对话有没有在电脑上的 Claude 窗口里打开；为避免两边同时写同一个对话，这次没有在后台发送，请稍后再试"
 
 _LOCK = threading.Lock()
 _AUTH_CACHE: tuple[float, str, tuple[bool, int], bool] | None = None
-_OCCUPANCY_CACHE: tuple[float, set[str]] | None = None
+_OCCUPANCY_CACHE: tuple[float, set[str], set[str], bool] | None = None
+_LOG = None
 _ACTIVE_PIDS: set[int] = set()
 _ACTIVE_CLIS: set[str] = set()
 _ACTIVE_PROCS: dict[str, subprocess.Popen] = {}
@@ -197,50 +203,136 @@ def can_run_headless() -> bool:
     return is_logged_in()
 
 
-def desktop_occupied_cli_ids(*, force: bool = False) -> set[str]:
-    """Return lowercase cliSessionIds currently held open by a non-Teleply `claude.exe --resume` process."""
-    global _OCCUPANCY_CACHE
-    now = time.monotonic()
-    with _LOCK:
-        if not force and _OCCUPANCY_CACHE is not None and now - _OCCUPANCY_CACHE[0] < OCCUPANCY_CACHE_TTL:
-            return set(_OCCUPANCY_CACHE[1])
-        own_pids = set(_ACTIVE_PIDS)
-    occupied: set[str] = set()
-    me = os.getpid()
+def set_log(write) -> None:
+    """The service log's write function (agents/claude.py on_server_init passes it); None turns notes off."""
+    global _LOG
+    _LOG = write
+
+
+def _note(text: str) -> None:
+    write = _LOG
+    if write is None:
+        return
+    try:
+        write(text)
+    except Exception:
+        pass
+
+
+def _effort_cli(raw) -> str | None:
+    """claude.exe's --effort value for a label or id from Teleply or from Claude Desktop's record; None = no flag."""
+    key = str(raw or "").strip().lower()
+    if not key:
+        return None
+    hit = _EFFORT_TO_CLI.get(key)
+    if hit is None:
+        _note(f"Claude 后台路线：不认识的推理强度「{raw}」，这次没带 --effort")
+    return hit
+
+
+def _claude_config_dir() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def _registry_rows() -> tuple[list[tuple[int, str, str]], bool]:
+    """Claude Code's own list of live session processes: <config dir>/sessions/<pid>.json.
+
+    Returns ([(pid, cli session id, desktop session id)], readable); ids are lowercase, "" when absent.
+    A missing folder counts as not readable (an older Claude Code keeps no such list)."""
+    try:
+        files = [p for p in (_claude_config_dir() / "sessions").iterdir() if p.suffix == ".json"]
+    except OSError:
+        return [], False
+    rows: list[tuple[int, str, str]] = []
+    for path in files:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+            pid = int(data.get("pid") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        cli = str(data.get("sessionId") or "").strip().lower()
+        host = str(data.get("hostSessionId") or "").strip().lower()
+        if pid > 0 and (cli or host):
+            rows.append((pid, cli, host))
+    return rows, True
+
+
+def _scan_claude_processes() -> tuple[list[tuple[int, int, str]], bool]:
+    """Every live claude.exe as (pid, parent pid, command line), and whether the scan worked."""
     try:
         import pythoncom
         import win32com.client
 
         pythoncom.CoInitialize()
         try:
+            out: list[tuple[int, int, str]] = []
             wmi = win32com.client.GetObject("winmgmts:")
             rows = wmi.ExecQuery(
-                "SELECT ProcessId, ParentProcessId, ExecutablePath, CommandLine "
-                "FROM Win32_Process WHERE Name = 'claude.exe'"
+                "SELECT ProcessId, ParentProcessId, CommandLine FROM Win32_Process WHERE Name = 'claude.exe'"
             )
             for row in rows:
                 try:
-                    pid = int(row.ProcessId or 0)
-                    ppid = int(row.ParentProcessId or 0)
+                    out.append((int(row.ProcessId or 0), int(row.ParentProcessId or 0),
+                                str(getattr(row, "CommandLine", "") or "")))
                 except (TypeError, ValueError):
                     continue
-                if pid in own_pids or ppid == me:
-                    continue
-                exe = str(getattr(row, "ExecutablePath", "") or "").replace("/", "\\").lower()
-                cmd = str(getattr(row, "CommandLine", "") or "")
-                if "\\claude\\claude-code\\" in exe or "claude" in exe:
-                    for match in _RESUME_RE.finditer(cmd):
-                        occupied.add(match.group(1).lower())
+            # Drop the COM objects before CoUninitialize, or pywin32 logs "Win32 exception occurred releasing IUnknown".
             row = None
             rows = None
             wmi = None
+            return out, True
         finally:
             pythoncom.CoUninitialize()
     except Exception:
-        pass
+        return [], False
+
+
+def desktop_occupancy(*, force: bool = False) -> tuple[set[str], set[str], bool]:
+    """Conversations held by a claude.exe that Teleply did not start.
+
+    Returns (cli session ids, desktop session ids, known). known is False when neither source could be read,
+    or when a live session process cannot be tied to a conversation: the caller must then not assume "free"."""
+    global _OCCUPANCY_CACHE
+    now = time.monotonic()
     with _LOCK:
-        _OCCUPANCY_CACHE = (time.monotonic(), set(occupied))
-    return occupied
+        hit = _OCCUPANCY_CACHE
+        if not force and hit is not None and now - hit[0] < OCCUPANCY_CACHE_TTL:
+            return set(hit[1]), set(hit[2]), hit[3]
+        own_pids = set(_ACTIVE_PIDS)
+    me = os.getpid()
+    procs, scan_ok = _scan_claude_processes()
+    registry, registry_ok = _registry_rows()
+    known = scan_ok or registry_ok
+    foreign = {pid: cmd for pid, ppid, cmd in procs if pid not in own_pids and ppid != me}
+    cli_ids: set[str] = set()
+    host_ids: set[str] = set()
+    registered: set[int] = set()
+    for pid, cli, host in registry:
+        if pid in own_pids or (scan_ok and pid not in foreign):
+            continue  # ours, or no longer running
+        registered.add(pid)
+        if cli:
+            cli_ids.add(cli)
+        if host:
+            host_ids.add(host)
+    for pid, cmd in foreign.items():
+        found = [m.group(1).lower() for m in _CLI_ID_ARG_RE.finditer(cmd)]
+        cli_ids.update(found)
+        if not found and pid not in registered and "--input-format" in cmd and "stream-json" in cmd:
+            known = False  # a session process nobody can name: do not guess
+    with _LOCK:
+        _OCCUPANCY_CACHE = (time.monotonic(), set(cli_ids), set(host_ids), known)
+    return cli_ids, host_ids, known
+
+
+def desktop_occupied_cli_ids(*, force: bool = False) -> set[str]:
+    """What send_existing_headless treats as open elsewhere: cli session ids, desktop session ids, and
+    OCCUPANCY_UNKNOWN when it cannot be told."""
+    cli_ids, host_ids, known = desktop_occupancy(force=force)
+    out = cli_ids | host_ids
+    if not known:
+        out.add(OCCUPANCY_UNKNOWN)
+    return out
 
 
 def is_busy_headless(cli_id: str) -> bool:
@@ -601,7 +693,7 @@ def resolve_cli_settings(
                     label = claude_control.EFFORT_LABELS[raw_effort]
                 else:
                     label = str(raw_effort)
-            effort_cli = _EFFORT_TO_CLI.get(label.strip().lower())
+            effort_cli = _effort_cli(label)
     return model_id, effort_cli, perm_cli
 
 
@@ -810,6 +902,7 @@ def _spawn_turn(
     title: str = "",
     fork_from_cli: str | None = None,
     spawned_from: dict[str, Any] | None = None,
+    write_index: bool = True,
 ) -> tuple[subprocess.Popen, list[str], threading.Event, threading.Event]:
     args = [
         str(exe),
@@ -892,14 +985,15 @@ def _spawn_turn(
                 _ACTIVE_CLIS.discard(cli_id.lower())
                 if _ACTIVE_PROCS.get(cli_id.lower()) is proc:
                     _ACTIVE_PROCS.pop(cli_id.lower(), None)
-            write_session_index(
-                cli_id,
-                cwd=cwd,
-                title=title,
-                model_id=model_id,
-                permission_mode=perm_cli,
-                spawned_from=spawned_from,
-            )
+            if write_index:
+                write_session_index(
+                    cli_id,
+                    cwd=cwd,
+                    title=title,
+                    model_id=model_id,
+                    permission_mode=perm_cli,
+                    spawned_from=spawned_from,
+                )
 
     try:
         assert proc.stdin is not None
@@ -1031,6 +1125,28 @@ def run_new_headless(svc: Any, rid: str, data: dict, trace: Any) -> None:
     svc._record_claude(rid, data)
 
 
+def _turn_flags(tid: str, headless_born: bool) -> tuple[str | None, str | None, str | None]:
+    """--model / --effort / --permission-mode for the next turn of an existing conversation.
+
+    What the user picked in Teleply wins. Otherwise a conversation Claude Desktop created keeps what Desktop
+    recorded for it (Desktop passes these same values to claude.exe), so a console send does not silently switch
+    its model or permission mode. Teleply's own index only holds placeholders, so it is not read."""
+    ov = get_session_overrides(tid)
+    rec: dict = {}
+    if not headless_born:
+        try:
+            rec = claude_control.settings({"id": tid}) or {}
+        except Exception:
+            rec = {}
+    model_id = str(ov["model"]).strip() if ov.get("model") else None
+    if not model_id:
+        recorded = str(rec.get("model") or "").strip()
+        model_id = recorded if recorded.startswith("claude-") else None
+    effort_cli = _effort_cli(ov.get("effort") or rec.get("effort"))
+    perm_cli = _PERMISSION_TO_CLI.get(str(ov.get("mode") or rec.get("mode") or "").strip().lower())
+    return model_id, effort_cli, perm_cli
+
+
 def send_existing_headless(
     handler: Any,
     item: dict,
@@ -1038,55 +1154,65 @@ def send_existing_headless(
     text: str,
     images: list[dict],
     body: dict,
+    *,
+    allow_window_fallback: bool = False,
 ) -> dict | None:
-    """Try to send to an idle existing Claude session headlessly.
+    """Send to an existing Claude conversation without the Claude window.
 
-    Returns a delivery result dict when handled headlessly, or None when the caller
-    should use the legacy desktop UIA path (for example CLI not logged in, slash
-    command, or session currently open in Claude Desktop while `silent` is not forced).
-    Raises `chats.InputNotSubmitted` when `body['silent']` is True and the session
-    cannot be sent without popping up the desktop window.
+    Returns the delivery result, or None when the caller should use the window route instead. A conversation
+    Teleply created (item["headless"]) has no tab in the Claude window, so it never gets None: when the
+    windowless route cannot be used, `chats.InputNotSubmitted` says why. For a conversation Claude Desktop
+    created, a `silent` request also raises unless `allow_window_fallback` is True.
     """
-    silent_required = body.get("silent") is True
+    silent = body.get("silent") is True
+    headless_born = item.get("headless") is True
+    strict = headless_born or (silent and not allow_window_fallback)
     stripped = text.lstrip()
     if stripped.startswith("/"):
         cmd_word = stripped.split()[0].lower()
         if cmd_word in _INTERACTIVE_ONLY_COMMANDS:
             raise chats.InputNotSubmitted(f"命令 {cmd_word} 属于交互终端专用设置，无需在对话里发送")
-        if not silent_required:
+        if not (silent or headless_born):
             return None
 
     cli_id = str(item.get("cli") or "").strip()
-    if not cli_id and tid.startswith("local_"):
-        cli_id = tid[6:]
     if not cli_id:
-        if silent_required:
+        if strict:
             raise chats.InputNotSubmitted("该 Claude 会话尚未关联本地记录编号，尚未发送")
-        return None
-
-    cwd = str(item.get("cwd") or item.get("origin") or "").strip()
-    if not cwd or not Path(cwd).is_dir():
-        if silent_required:
-            raise chats.InputNotSubmitted("该 Claude 会话的工作目录不存在，尚未发送")
-        return None
-
-    if not can_run_headless():
-        if silent_required:
-            raise chats.InputNotSubmitted("本机 Claude 命令行尚未登录（运行一次 claude auth login 后即可全程后台静默收发），尚未发送")
         return None
 
     if is_busy_headless(cli_id):
         raise chats.InputNotSubmitted("这个 Claude 对话正在后台处理上一条消息，请稍候或通过钩子排队")
 
-    if cli_id.lower() in desktop_occupied_cli_ids():
-        if silent_required:
-            raise chats.InputNotSubmitted(
-                "这个对话当前正在电脑上的 Claude 窗口里打开着；为避免弹窗抢焦点，请先关闭 Claude 窗口中的这个标签页（或分叉新对话）再发"
-            )
+    cwd = str(item.get("cwd") or item.get("origin") or "").strip()
+    if not cwd or not Path(cwd).is_dir():
+        if strict:
+            raise chats.InputNotSubmitted("该 Claude 会话的工作目录不存在，尚未发送")
         return None
 
     exe = find_claude_exe()
     if exe is None:
+        if strict:
+            raise chats.InputNotSubmitted("没有找到 Claude 命令行程序，尚未发送")
+        return None
+
+    if not can_run_headless():
+        if strict:
+            raise chats.InputNotSubmitted("本机 Claude 命令行尚未登录（运行一次 claude auth login 后即可全程后台静默收发），尚未发送")
+        return None
+
+    occupied = desktop_occupied_cli_ids()
+    if cli_id.lower() in occupied or tid.lower() in occupied:
+        if strict:
+            raise chats.InputNotSubmitted(
+                "这个对话当前正在电脑上的 Claude 窗口里打开着；为避免弹窗抢焦点，请先关闭 Claude 窗口中的这个标签页（或分叉新对话）再发"
+            )
+        return None
+    if OCCUPANCY_UNKNOWN in occupied and not headless_born:
+        # Nobody can tell whether Claude Desktop holds it. One Teleply created is not in a window unless Desktop
+        # has adopted it, and then it is no longer "headless" in the list.
+        if strict:
+            raise chats.InputNotSubmitted(_OCCUPANCY_UNKNOWN_NOTE)
         return None
 
     request_id = str(body.get("request_id", ""))
@@ -1100,11 +1226,7 @@ def send_existing_headless(
     tpath = chats.conv_path(item) or transcript_path_for(cwd, cli_id)
     offset = chats.file_size(tpath)
 
-    # Apply any per-conversation native model / effort / permission-mode settings configured in Teleply
-    ov = get_session_overrides(tid)
-    model_id: str | None = str(ov["model"]).strip() if ov.get("model") else None
-    effort_cli: str | None = _EFFORT_TO_CLI.get(str(ov.get("effort") or "").strip().lower()) if ov.get("effort") else None
-    perm_cli: str | None = _PERMISSION_TO_CLI.get(str(ov.get("mode") or "").strip().lower()) if ov.get("mode") else None
+    model_id, effort_cli, perm_cli = _turn_flags(tid, headless_born)
 
     try:
         user_msg = build_stream_user_message(text, images)
@@ -1118,6 +1240,7 @@ def send_existing_headless(
             effort_cli=effort_cli,
             perm_cli=perm_cli,
             title=str(item.get("title") or ""),
+            write_index=headless_born,
         )
         delivered = _wait_transcript_delivery(tpath, offset, text, bool(images), exited, errors, got_result)
     except chats.SendNotSubmitted as exc:
@@ -1260,3 +1383,14 @@ def create_sidechat_headless(
         "parent": parent_id,
         "parent_app": "claude",
     }
+
+
+def _headless_index_source() -> list[Path]:
+    return headless_index_files()
+
+
+# chats.claude_sessions() reads Teleply's own index through this hook (chats.py imports no agent-private module).
+chats.claude_extra_index_sources[:] = [
+    s for s in chats.claude_extra_index_sources if getattr(s, "__module__", None) != __name__
+]
+chats.claude_extra_index_sources.append(_headless_index_source)

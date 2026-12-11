@@ -10,6 +10,7 @@ import secrets
 import traceback
 
 import chats
+import claude_headless  # registers Teleply's own session index with chats.claude_sessions()
 import claude_hooks
 import codex_control
 
@@ -747,11 +748,12 @@ class ClaudeAgent(Agent):
         from pathlib import Path
         import claude_headless
         import new_conversations
-        if claude_headless.can_run_headless():
+        silent = data.get("silent") is True or (data.get("submitted") or {}).get("silent") is True
+        # Only the PC console (silent) creates without the Claude window, and only when the Claude CLI is logged in.
+        # Everything else creates in the window as before; phones move over once the windowless route is proven.
+        if silent and claude_headless.can_run_headless():
             claude_headless.run_new_headless(svc, rid, data, trace)
             return
-        if data.get("silent") is True or (data.get("submitted") or {}).get("silent") is True:
-            raise chats.InputNotSubmitted("本机 Claude 命令行尚未登录（运行一次 claude auth login 后即可全程后台静默新建），尚未创建对话")
         new_conversations.chats.require_send_desktop()
         images = [svc.bridge.attachment(v, "new:" + rid) for v in data["attachments"]]
 
@@ -957,6 +959,7 @@ class ClaudeAgent(Agent):
 
         import claude_hooks
         log = getattr(getattr(server, "log", None), "write", lambda _t: None)
+        claude_headless.set_log(log)
         bridge = claude_hooks.Bridge(
             log,
             notify=server.notifier.asking,
@@ -1028,22 +1031,34 @@ class ClaudeAgent(Agent):
                 queued = self._hook_queue_send(handler, item, tid, text, images, body)
                 if queued is not None:
                     return self._with_server_ms(handler, started, queued)
-        import claude_headless
-        if body.get("silent") is True or (
-            not isinstance(body.get("replace_draft"), str) and claude_headless.can_run_headless()
-        ):
-            try:
-                target_item = chats.find(self.id, tid)
-            except chats.ChatError:
-                if body.get("silent") is True:
-                    raise
-                target_item = None
-            if target_item is not None:
-                headless_res = claude_headless.send_existing_headless(handler, target_item, tid, text, images, body)
-                if headless_res is not None:
-                    return self._with_server_ms(handler, started, headless_res)
-        if _is_btw_session(tid):
+        silent = body.get("silent") is True
+        btw = _is_btw_session(tid)
+        # A side chat stays read-only for phones; only the PC console (silent) writes to it.
+        if btw and not silent:
             raise chats.InputNotSubmitted(_BTW_READONLY_NOTE)
+        try:
+            target_item = chats.find(self.id, tid)
+        except chats.ChatError:
+            if silent:
+                raise
+            target_item = None
+        headless_born = target_item is not None and target_item.get("headless") is True
+        # Windowless route: always for a conversation Teleply created (it has no tab in the Claude window); for one
+        # Claude Desktop created only when the PC console asks (silent) and no draft is to be replaced. Phones keep
+        # the window route there until the windowless route is proven on real approvals.
+        if headless_born or (silent and target_item is not None and not isinstance(body.get("replace_draft"), str)):
+            headless_res = claude_headless.send_existing_headless(
+                handler, target_item, tid, text, images, body, allow_window_fallback=not btw
+            )
+            if headless_res is not None:
+                return self._with_server_ms(handler, started, headless_res)
+        if btw:
+            # The Claude window has no tab for a side chat, so nothing below (the window route) may run for it.
+            raise chats.InputNotSubmitted(_BTW_READONLY_NOTE)
+        if target_item is not None and claude_headless.is_busy_headless(str(target_item.get("cli") or "")):
+            # Teleply's own windowless turn is still writing this conversation: the window must not start a second
+            # writer. (No login check here: this only reads Teleply's own list of running turns.)
+            raise chats.InputNotSubmitted("这个 Claude 对话正在后台处理上一条消息，请稍候或通过钩子排队")
         # 11-26: every Claude send keeps a delivery record, words or pictures. The phone's 核对 reads it (so a message
         # that did arrive is never reported as 没收到), and a resend of the same number gets the first result back
         # instead of reaching Claude twice. A picture send always began its record, as before; a word-only send does
