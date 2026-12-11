@@ -1034,7 +1034,7 @@ def create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any]
         if exact:
             chosen_folder = exact
         else:
-            # Find deepest registered ancestor folder (e.g. D:\Personal for a worktree subfolder)
+            # Find deepest registered ancestor folder (e.g. D:\Work for a worktree under D:\Work\lanes)
             ancestors = [
                 f["path"] for f in known_folders
                 if norm_want.startswith(f["path"].casefold().rstrip("\\/") + "\\")

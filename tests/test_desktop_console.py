@@ -157,7 +157,7 @@ class DesktopConsoleBackendTests(unittest.TestCase):
             "action": "create_group",
             "name": "遥应中控台工作组",
             "color": "green",
-            "folder": r"D:\Personal\agent_remote",
+            "folder": r"D:\Work\agent_remote",
             "items": ["claude:local_1"],
             "metas": {"claude:local_1": {"app": "claude", "id": "local_1", "title": "Claude 方案会话", "folder": "agent_remote"}},
         })
@@ -466,10 +466,10 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
         }
 
         sample_chats = [
-            {"app": "codex", "id": "cx-1", "title": "Codex 代码核查会话", "folder": "agent_remote", "cwd": "D:\\Personal\\agent_remote", "status": "idle", "updated": 1796890000000, "preview": "已完成管道静默验证"},
-            {"app": "claude", "id": "local_22222222-3333-4444-5555-666666666666", "title": "Claude 方案撰写会话", "folder": "agent_remote", "cwd": "D:\\Personal\\agent_remote", "status": "idle", "updated": 1796889000000, "preview": "设计规范已更新"},
-            {"app": "deepseek", "id": "ds-1", "title": "DeepSeek 批量提取会话", "folder": "translation", "cwd": "D:\\Personal\\claude_sqlite_translation", "status": "running", "updated": 1796888000000, "preview": "正在处理第 3 批"},
-            {"app": "antigravity", "id": "ag-1", "title": "Antigravity 中控台开发", "folder": "Personal", "cwd": "D:\\Personal", "status": "idle", "updated": 1796887000000, "preview": "双栏布局已就绪"},
+            {"app": "codex", "id": "cx-1", "title": "Codex 代码核查会话", "folder": "agent_remote", "cwd": "D:\\Work\\agent_remote", "status": "idle", "updated": 1796890000000, "preview": "已完成管道静默验证"},
+            {"app": "claude", "id": "local_22222222-3333-4444-5555-666666666666", "title": "Claude 方案撰写会话", "folder": "agent_remote", "cwd": "D:\\Work\\agent_remote", "status": "idle", "updated": 1796889000000, "preview": "设计规范已更新"},
+            {"app": "deepseek", "id": "ds-1", "title": "DeepSeek 批量提取会话", "folder": "translation", "cwd": "D:\\Work\\sample_docs", "status": "running", "updated": 1796888000000, "preview": "正在处理第 3 批"},
+            {"app": "antigravity", "id": "ag-1", "title": "Antigravity 中控台开发", "folder": "Work", "cwd": "D:\\Work", "status": "idle", "updated": 1796887000000, "preview": "双栏布局已就绪"},
         ]
 
         class FixtureHandler(BaseHTTPRequestHandler):
@@ -531,7 +531,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     rich_md = (
                         "> [!IMPORTANT]\n"
                         "> English prose renders in Source Serif 4 while keeping `inline_code($HOME)` and \\$100 intact.\n\n"
-                        "本机服务地址：http://127.0.0.1:8776/ ，项目目录：[agent_remote](file:///D:/Personal/agent_remote)，规范文档：[spec.md](file:///D:/Personal/agent_remote/spec.md)。\n"
+                        "本机服务地址：http://127.0.0.1:8776/ ，项目目录：[agent_remote](file:///D:/Work/agent_remote)，规范文档：[spec.md](file:///D:/Work/agent_remote/spec.md)。\n"
                         "行内公式 $E = mc^2$ 与独立公式：\n\n"
                         "$$\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}$$"
                     )
@@ -551,7 +551,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                                 "time": "2026-12-10T09:00:02Z",
                                 "files": [],
                                 "file_notes": [
-                                    {"href": "file:///D:/Personal/agent_remote", "reason": "folder", "text": "这是文件夹，可以在「电脑上的文件」里看"}
+                                    {"href": "file:///D:/Work/agent_remote", "reason": "folder", "text": "这是文件夹，可以在「电脑上的文件」里看"}
                                 ],
                             },
                         ],
@@ -564,17 +564,17 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 if path == "/api/chat/projects":
                     self._send_json({
                         "apps": [
-                            {"app": "codex", "name": "Codex", "projects": [{"key": "p1", "name": "agent_remote", "folder": "D:\\Personal\\agent_remote", "count": 1, "items": [sample_chats[0]]}]},
-                            {"app": "claude", "name": "Claude", "projects": [{"key": "p2", "name": "agent_remote", "folder": "D:\\Personal\\agent_remote", "count": 1, "items": [sample_chats[1]]}]},
+                            {"app": "codex", "name": "Codex", "projects": [{"key": "p1", "name": "agent_remote", "folder": "D:\\Work\\agent_remote", "count": 1, "items": [sample_chats[0]]}]},
+                            {"app": "claude", "name": "Claude", "projects": [{"key": "p2", "name": "agent_remote", "folder": "D:\\Work\\agent_remote", "count": 1, "items": [sample_chats[1]]}]},
                         ]
                     })
                     return
                 if path == "/api/chat/folders":
                     self._send_json({
-                        "folders": ["D:\\Personal\\agent_remote", "D:\\Personal\\claude_sqlite_translation"],
+                        "folders": ["D:\\Work\\agent_remote", "D:\\Work\\sample_docs"],
                         "items": [
-                            {"path": "D:\\Personal\\agent_remote", "name": "agent_remote", "sources": ["codex", "claude"]},
-                            {"path": "D:\\Personal\\claude_sqlite_translation", "name": "claude_sqlite_translation", "sources": ["claude", "deepseek"]},
+                            {"path": "D:\\Work\\agent_remote", "name": "agent_remote", "sources": ["codex", "claude"]},
+                            {"path": "D:\\Work\\sample_docs", "name": "sample_docs", "sources": ["claude", "deepseek"]},
                         ],
                     })
                     return
@@ -609,7 +609,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                         self._send_json({
                             "ok": True,
                             "name": "spec.md",
-                            "path": "D:\\Personal\\agent_remote\\spec.md",
+                            "path": "D:\\Work\\agent_remote\\spec.md",
                             "ext": "md",
                             "size": 256,
                             "modified": 1796890000000,
@@ -625,9 +625,9 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                             "kind": "folder",
                             "view": "folder",
                             "name": "agent_remote",
-                            "path": "D:\\Personal\\agent_remote",
+                            "path": "D:\\Work\\agent_remote",
                             "entries": [
-                                {"name": "spec.md", "path": "D:\\Personal\\agent_remote\\spec.md", "is_dir": False, "ext": "md", "size": 256, "modified": 1796890000000},
+                                {"name": "spec.md", "path": "D:\\Work\\agent_remote\\spec.md", "is_dir": False, "ext": "md", "size": 256, "modified": 1796890000000},
                             ],
                         })
                     return
@@ -638,7 +638,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                         "id": "local_sidechat_001",
                         "title": (body.get("text") or "侧边提问")[:40],
                         "folder": "agent_remote",
-                        "cwd": "D:\\Personal\\agent_remote",
+                        "cwd": "D:\\Work\\agent_remote",
                         "status": "idle",
                         "updated": 1796895000000,
                         "preview": "这是来自右侧并排 SideChat 的回复",
