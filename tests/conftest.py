@@ -31,3 +31,10 @@ def _isolate_antigravity_home(monkeypatch, tmp_path):
     antigravity.reset()
     yield
     antigravity.reset()
+
+
+@pytest.fixture(autouse=True)
+def _desktop_unlocked(monkeypatch):
+    """Tests never depend on whether this PC happens to be locked while they run."""
+    import claude_headless
+    monkeypatch.setattr(claude_headless, "desktop_locked", lambda: False)

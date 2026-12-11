@@ -87,7 +87,29 @@ _EFFORT_STEPS = [
 _UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 _CLI_ID_ARG_RE = re.compile(r"--(?:resume|session-id)(?:=|\s+)(" + _UUID_RE + r")")
 OCCUPANCY_UNKNOWN = "?"
-_OCCUPANCY_UNKNOWN_NOTE = "现在查不到这个对话有没有在电脑上的 Claude 窗口里打开；为避免两边同时写同一个对话，这次没有在后台发送，请稍后再试"
+# reason -> (the usual wording, the wording for a phone's send while the PC is locked)
+_REFUSALS = {
+    "terminal_only": ("{cmd} 只能在电脑的 Claude 命令行窗口里用，这里发不了",
+                      "{cmd} 只能在电脑的 Claude 命令行窗口里用，这里发不了"),
+    "no_record": ("电脑上找不到这段 Claude 对话的记录，这条消息没发出去",
+                  "电脑锁屏了，又找不到这段 Claude 对话在电脑上的记录，这条消息没发出去。解锁电脑后再发。"),
+    "busy": ("Claude 还在处理上一条消息，这条没发出去。等它答完再发。",
+             "Claude 还在处理上一条消息，这条没发出去。等它答完再发。"),
+    "no_folder": ("这段 Claude 对话的工作文件夹已经不在了，这条消息没发出去",
+                  "电脑锁屏了，这段 Claude 对话的工作文件夹又已经不在了，这条消息没发出去。解锁电脑后再发。"),
+    "no_cli": ("电脑上没找到 Claude 的命令行程序，这条消息没发出去",
+               "电脑锁屏了，电脑上又没找到 Claude 的命令行程序，这条消息没发出去。解锁电脑后再发。"),
+    "not_logged_in": ("电脑上的 Claude 命令行还没登录，这条消息没发出去。在电脑上运行一次 claude auth login 就能用。",
+                      "电脑锁屏了，电脑上的 Claude 命令行又还没登录，这条消息没发出去。解锁电脑后再发；在电脑上运行一次 claude auth login，以后锁屏时也能发。"),
+    "open_in_window": ("这段对话正开在电脑的 Claude 窗口里，这条消息没发出去。先在 Claude 窗口里关掉这段对话再发，或者分叉出一段新对话。",
+                       "电脑锁屏了，这段对话又正开在电脑的 Claude 窗口里，这条消息没发出去。解锁电脑后再发，或者现在新建一段对话。"),
+    "unknown_window": ("现在查不到这段对话有没有开在电脑的 Claude 窗口里，为了不让两边同时写同一段对话，这条消息没发出去。过一会儿再试。",
+                       "电脑锁屏了，又查不到这段对话有没有开在电脑的 Claude 窗口里，这条消息没发出去。解锁电脑后再发，或者现在新建一段对话。"),
+}
+
+
+def _refusal(reason: str, locked: bool = False, **fields) -> chats.InputNotSubmitted:
+    return chats.InputNotSubmitted(_REFUSALS[reason][1 if locked else 0].format(**fields))
 
 _LOCK = threading.Lock()
 _AUTH_CACHE: tuple[float, str, tuple[bool, int], bool] | None = None
@@ -201,6 +223,11 @@ def is_logged_in(*, force: bool = False) -> bool:
 def can_run_headless() -> bool:
     """Whether Teleply can spawn headless Claude Code directly without touching the GUI."""
     return is_logged_in()
+
+
+def desktop_locked() -> bool:
+    """True when nobody can use the Claude window now: the PC is locked, or its input desktop cannot be read."""
+    return not chats.winctl.input_desktop_ready()
 
 
 def set_log(write) -> None:
@@ -1156,63 +1183,63 @@ def send_existing_headless(
     body: dict,
     *,
     allow_window_fallback: bool = False,
+    locked: bool = False,
 ) -> dict | None:
     """Send to an existing Claude conversation without the Claude window.
 
     Returns the delivery result, or None when the caller should use the window route instead. A conversation
     Teleply created (item["headless"]) has no tab in the Claude window, so it never gets None: when the
     windowless route cannot be used, `chats.InputNotSubmitted` says why. For a conversation Claude Desktop
-    created, a `silent` request also raises unless `allow_window_fallback` is True.
+    created, a `silent` request also raises unless `allow_window_fallback` is True. A phone send while `locked` always raises
+    `chats.InputNotSubmitted` when the windowless route is unavailable.
     """
     silent = body.get("silent") is True
     headless_born = item.get("headless") is True
-    strict = headless_born or (silent and not allow_window_fallback)
+    strict = headless_born or locked or (silent and not allow_window_fallback)
     stripped = text.lstrip()
     if stripped.startswith("/"):
         cmd_word = stripped.split()[0].lower()
         if cmd_word in _INTERACTIVE_ONLY_COMMANDS:
-            raise chats.InputNotSubmitted(f"命令 {cmd_word} 属于交互终端专用设置，无需在对话里发送")
-        if not (silent or headless_born):
+            raise _refusal("terminal_only", locked, cmd=cmd_word)
+        if not (silent or headless_born or locked):
             return None
 
     cli_id = str(item.get("cli") or "").strip()
     if not cli_id:
         if strict:
-            raise chats.InputNotSubmitted("该 Claude 会话尚未关联本地记录编号，尚未发送")
+            raise _refusal("no_record", locked)
         return None
 
     if is_busy_headless(cli_id):
-        raise chats.InputNotSubmitted("这个 Claude 对话正在后台处理上一条消息，请稍候或通过钩子排队")
+        raise _refusal("busy", locked)
 
     cwd = str(item.get("cwd") or item.get("origin") or "").strip()
     if not cwd or not Path(cwd).is_dir():
         if strict:
-            raise chats.InputNotSubmitted("该 Claude 会话的工作目录不存在，尚未发送")
+            raise _refusal("no_folder", locked)
         return None
 
     exe = find_claude_exe()
     if exe is None:
         if strict:
-            raise chats.InputNotSubmitted("没有找到 Claude 命令行程序，尚未发送")
+            raise _refusal("no_cli", locked)
         return None
 
     if not can_run_headless():
         if strict:
-            raise chats.InputNotSubmitted("本机 Claude 命令行尚未登录（运行一次 claude auth login 后即可全程后台静默收发），尚未发送")
+            raise _refusal("not_logged_in", locked)
         return None
 
     occupied = desktop_occupied_cli_ids()
     if cli_id.lower() in occupied or tid.lower() in occupied:
         if strict:
-            raise chats.InputNotSubmitted(
-                "这个对话当前正在电脑上的 Claude 窗口里打开着；为避免弹窗抢焦点，请先关闭 Claude 窗口中的这个标签页（或分叉新对话）再发"
-            )
+            raise _refusal("open_in_window", locked)
         return None
     if OCCUPANCY_UNKNOWN in occupied and not headless_born:
         # Nobody can tell whether Claude Desktop holds it. One Teleply created is not in a window unless Desktop
         # has adopted it, and then it is no longer "headless" in the list.
         if strict:
-            raise chats.InputNotSubmitted(_OCCUPANCY_UNKNOWN_NOTE)
+            raise _refusal("unknown_window", locked)
         return None
 
     request_id = str(body.get("request_id", ""))

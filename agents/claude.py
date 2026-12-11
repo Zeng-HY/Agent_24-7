@@ -144,6 +144,16 @@ def _child_files(directory, directory_mtime, signature):
     return files
 
 
+def _own_turn_running(tid: str) -> bool:
+    """True while a windowless turn Teleply itself started is running in this conversation."""
+    try:
+        item = chats.find("claude", tid)
+    except chats.ChatError:
+        return False
+    cli_id = str(item.get("cli") or (tid[6:] if tid.startswith("local_") else "")).strip()
+    return bool(cli_id and claude_headless.is_busy_headless(cli_id))
+
+
 class ClaudeAgent(Agent):
     id = "claude"
     hook_path = claude_hooks.PATH
@@ -749,9 +759,10 @@ class ClaudeAgent(Agent):
         import claude_headless
         import new_conversations
         silent = data.get("silent") is True or (data.get("submitted") or {}).get("silent") is True
-        # Only the PC console (silent) creates without the Claude window, and only when the Claude CLI is logged in.
-        # Everything else creates in the window as before; phones move over once the windowless route is proven.
-        if silent and claude_headless.can_run_headless():
+        # Without the Claude window: the PC console (silent) always, a phone only while the PC is locked; both need the
+        # Claude CLI logged in. Everything else creates in the window as before.
+        locked = not silent and claude_headless.desktop_locked()
+        if (silent or locked) and claude_headless.can_run_headless():
             claude_headless.run_new_headless(svc, rid, data, trace)
             return
         new_conversations.chats.require_send_desktop()
@@ -1043,12 +1054,14 @@ class ClaudeAgent(Agent):
                 raise
             target_item = None
         headless_born = target_item is not None and target_item.get("headless") is True
-        # Windowless route: always for a conversation Teleply created (it has no tab in the Claude window); for one
-        # Claude Desktop created only when the PC console asks (silent) and no draft is to be replaced. Phones keep
-        # the window route there until the windowless route is proven on real approvals.
-        if headless_born or (silent and target_item is not None and not isinstance(body.get("replace_draft"), str)):
+        no_draft = not isinstance(body.get("replace_draft"), str)
+        # locked: a phone's send while nobody can use the Claude window. Only then do phones use the windowless route;
+        # with the desktop usable they keep the window route.
+        locked = (not silent and not headless_born and target_item is not None and no_draft
+                  and claude_headless.desktop_locked())
+        if headless_born or locked or (silent and target_item is not None and no_draft):
             headless_res = claude_headless.send_existing_headless(
-                handler, target_item, tid, text, images, body, allow_window_fallback=not btw
+                handler, target_item, tid, text, images, body, allow_window_fallback=not btw, locked=locked
             )
             if headless_res is not None:
                 return self._with_server_ms(handler, started, headless_res)
@@ -1058,7 +1071,7 @@ class ClaudeAgent(Agent):
         if target_item is not None and claude_headless.is_busy_headless(str(target_item.get("cli") or "")):
             # Teleply's own windowless turn is still writing this conversation: the window must not start a second
             # writer. (No login check here: this only reads Teleply's own list of running turns.)
-            raise chats.InputNotSubmitted("这个 Claude 对话正在后台处理上一条消息，请稍候或通过钩子排队")
+            raise chats.InputNotSubmitted("Claude 还在处理上一条消息，这条没发出去。等它答完再发。")
         # 11-26: every Claude send keeps a delivery record, words or pictures. The phone's 核对 reads it (so a message
         # that did arrive is never reported as 没收到), and a resend of the same number gets the first result back
         # instead of reaching Claude twice. A picture send always began its record, as before; a word-only send does
@@ -1129,8 +1142,9 @@ class ClaudeAgent(Agent):
                 "from": "iPhone" if "iPhone" in ua else "Android" if "Android" in ua else "other",
             })
             silent = q.get("silent") == "1" or handler.headers.get("X-Teleply-Silent") == "1"
+            quiet = silent or _own_turn_running(tid)
             handler._json(self.attach_capabilities_now(handler, tid, {
-                **handler.server.claude.state(tid, q.get("fresh") == "1", silent=silent),
+                **handler.server.claude.state(tid, q.get("fresh") == "1", silent=quiet),
                 "images": handler.server.codex.message_images(tid),
                 # 12-07: claude/catalog without fresh never opens the desktop's menus, so phones may read it ahead.
                 "catalog_quiet": True,
