@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -170,8 +171,8 @@ private fun AnnotatedString.Builder.linkTo(url: String, color: Color, links: Mut
     links.add(start until length)
 }
 
-private fun AnnotatedString.Builder.appendChildren(n: Node, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>, links: MutableList<IntRange>) {
-    children(n).forEach { appendNode(it, ink, files, notes, links) }
+private fun AnnotatedString.Builder.appendChildren(n: Node, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>, links: MutableList<IntRange>, math: ParagraphMath?) {
+    children(n).forEach { appendNode(it, ink, files, notes, links, math) }
 }
 
 private fun AnnotatedString.Builder.grey(text: String, ink: MdInk) = withStyle(SpanStyle(color = ink.muted)) { append(text) }
@@ -187,56 +188,73 @@ private fun AnnotatedString.Builder.appendNote(note: FileNote, ink: MdInk, links
  * that entry; one that cannot be given says why in grey (§6.1). Without them (an older computer) every link goes the
  * 1.0.10 way. `#`, `mailto:` and other protocols are words only; a web address on the computer itself says so.
  */
-private fun AnnotatedString.Builder.appendNode(n: Node, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>, links: MutableList<IntRange>) {
+private fun AnnotatedString.Builder.appendNode(n: Node, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>, links: MutableList<IntRange>, math: ParagraphMath? = null) {
     when(n) {
-        is MdText -> append(n.literal)
-        is Code -> withStyle(SpanStyle(fontFamily=FontFamily.Monospace,background=ink.code)) { append(n.literal) }
+        is MdText -> if (math == null || MATH_TOKEN_PREFIX !in n.literal) append(n.literal) else {
+            for (segment in splitMathTokens(n.literal, math.slots)) when (segment) {
+                is MathSegment.Plain -> append(segment.text)
+                is MathSegment.Formula -> {
+                    val slot = segment.slot
+                    val start = length
+                    if (slot.display) {
+                        math.blocks[start] = slot
+                        append(slot.raw)
+                    } else {
+                        val id = "math:${slot.id}"
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { appendInlineContent(id, slot.raw) }
+                        math.inline[id] = slot
+                    }
+                    links.add(start until length)
+                }
+            }
+        }
+        is Code -> withStyle(SpanStyle(fontFamily=FontFamily.Monospace,background=ink.code)) { append(math?.restore(n.literal) ?: n.literal) }
         is SoftLineBreak -> append(" ")
         is HardLineBreak -> append("\n")
-        is StrongEmphasis -> withStyle(SpanStyle(fontWeight=FontWeight.Bold)) { appendChildren(n, ink, files, notes, links) }
-        is Emphasis -> withStyle(SpanStyle(fontStyle=FontStyle.Italic)) { appendChildren(n, ink, files, notes, links) }
+        is StrongEmphasis -> withStyle(SpanStyle(fontWeight=FontWeight.Bold)) { appendChildren(n, ink, files, notes, links, math) }
+        is Emphasis -> withStyle(SpanStyle(fontStyle=FontStyle.Italic)) { appendChildren(n, ink, files, notes, links, math) }
         is Link -> {
-            val destination = n.destination
+            val destination = math?.restore(n.destination) ?: n.destination
             val file = files?.let { fileForLink(it, destination) }
             val note = if (files != null) noteForLink(notes, destination) else null
             val path = localPath(destination)
             when {
                 // A file on the computer opens its page, to look at, save or share (web: the link downloads it, 10-27).
-                file != null -> linkTo(itemLink(file), ink.link, links) { appendChildren(n, ink, files, notes, links) }
-                path != null && files == null -> linkTo(fileLink(path), ink.link, links) { appendChildren(n, ink, files, notes, links) }
+                file != null -> linkTo(itemLink(file), ink.link, links) { appendChildren(n, ink, files, notes, links, math) }
+                path != null && files == null -> linkTo(fileLink(path), ink.link, links) { appendChildren(n, ink, files, notes, links, math) }
                 // A newer computer did not list it; its note says why, if it gave one.
                 path != null -> {
-                    appendChildren(n, ink, files, notes, links)
+                    appendChildren(n, ink, files, notes, links, math)
                     if (note != null) appendNote(note, ink, links) else { append(" "); grey("（找不到文件）", ink) }
                 }
                 // A link that looked like a file but cannot be given: its words stay, the reason follows in grey.
                 note != null -> {
-                    linkTo(whyLink(note), ink.link, links) { appendChildren(n, ink, files, notes, links) }
+                    linkTo(whyLink(note), ink.link, links) { appendChildren(n, ink, files, notes, links, math) }
                     appendNote(note, ink, links)
                 }
-                localWebLink(destination) -> { appendChildren(n, ink, files, notes, links); append(" "); grey("（电脑本机网址，手机打不开）", ink) }
-                safeWebLink(destination) -> linkTo(destination, ink.link, links) { appendChildren(n, ink, files, notes, links) }
+                localWebLink(destination) -> { appendChildren(n, ink, files, notes, links, math); append(" "); grey("（电脑本机网址，手机打不开）", ink) }
+                safeWebLink(destination) -> linkTo(destination, ink.link, links) { appendChildren(n, ink, files, notes, links, math) }
                 // An older computer keeps 1.0.10's words for an address that looks like a file; #, mailto: and the
                 // rest are words only (§6.1).
                 else -> {
-                    appendChildren(n, ink, files, notes, links)
+                    appendChildren(n, ink, files, notes, links, math)
                     if (files == null && fileLikeLink(destination)) append("（链接未开放）")
                 }
             }
         }
         is Image -> {
-            val destination = n.destination
+            val destination = math?.restore(n.destination) ?: n.destination
             val file = files?.let { fileForLink(it, destination) }
             val path = localPath(destination)
-            val label = plain(n).ifBlank { file?.name?.ifBlank { null } ?: path?.substringAfterLast('/')?.substringAfterLast('\\') ?: "未命名" }
+            val label = (math?.restore(plain(n)) ?: plain(n)).ifBlank { file?.name?.ifBlank { null } ?: path?.substringAfterLast('/')?.substringAfterLast('\\') ?: "未命名" }
             when {
                 file != null -> linkTo(itemLink(file), ink.link, links) { append("[图片：$label]") }
                 path != null -> linkTo(fileLink(path), ink.link, links) { append("[图片：$label]") }
                 else -> append("[图片：$label · 可在当前文件中查看已授权资源]")
             }
         }
-        is HtmlInline -> append(n.literal)
-        else -> appendChildren(n, ink, files, notes, links)
+        is HtmlInline -> append(math?.restore(n.literal) ?: n.literal)
+        else -> appendChildren(n, ink, files, notes, links, math)
     }
 }
 
@@ -270,13 +288,32 @@ private fun inline(node: Node, ink: MdInk, files: List<FileRef>? = null, notes: 
 }
 
 /** A paragraph's parts: its words, then a picture where the answer put one, then more words (§6.1). */
+private class ParagraphMath(val slots: List<MathSlot>) {
+    val inline = mutableMapOf<String, MathSlot>()
+    val blocks = mutableMapOf<Int, MathSlot>()
+    fun restore(value: String) = restoreMathSlots(value, slots)
+}
+
 internal sealed class ParagraphPiece {
-    internal class Words(val text: AnnotatedString) : ParagraphPiece()
+    internal class Words(val text: AnnotatedString, val inlineMath: Map<String, MathSlot> = emptyMap()) : ParagraphPiece()
+    data class BlockMath(val slot: MathSlot) : ParagraphPiece()
     internal class Picture(val file: FileRef) : ParagraphPiece()
     internal class Resource(val source: String) : ParagraphPiece()
 }
 
 /** Whether a node holds an `Image` anywhere: a link or emphasis wrapped around one counts (§6.1). */
+private fun containsMathToken(node: Node): Boolean {
+    val value = when (node) {
+        is MdText -> node.literal
+        is Code -> node.literal
+        is HtmlInline -> node.literal
+        is Link -> node.destination
+        is Image -> node.destination
+        else -> ""
+    }
+    return MATH_TOKEN_PREFIX in value || children(node).any(::containsMathToken)
+}
+
 private fun containsImage(node: Node): Boolean {
     var child = node.firstChild
     while (child != null) {
@@ -299,30 +336,48 @@ private fun wrappedImage(node: Node): Image? {
  * alt text never contains `![`, so looking at the words alone kept every picture as a line of text. A paragraph without
  * one stays the single [Words] it always was, so an answer with no pictures is drawn exactly as before and as fast.
  */
-internal fun paragraphPieces(node: Node, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>): List<ParagraphPiece> {
-    if (!containsImage(node)) return listOf(ParagraphPiece.Words(inline(node, ink, files, notes)))
-    return paragraphPieces(children(node), ink, files, notes)
+internal fun paragraphPieces(node: Node, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>, slots: List<MathSlot> = emptyList(), expandImages: Boolean = true): List<ParagraphPiece> {
+    if ((!expandImages || !containsImage(node)) && (slots.isEmpty() || !containsMathToken(node))) return listOf(ParagraphPiece.Words(inline(node, ink, files, notes)))
+    return paragraphPieces(children(node), ink, files, notes, slots, expandImages)
 }
 
-internal fun paragraphPieces(nodes: List<Node>, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>): List<ParagraphPiece> {
+internal fun paragraphPieces(nodes: List<Node>, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>, slots: List<MathSlot> = emptyList(), expandImages: Boolean = true): List<ParagraphPiece> {
     val out = mutableListOf<ParagraphPiece>()
+    val math = slots.takeIf { it.isNotEmpty() }?.let(::ParagraphMath)
     var words = AnnotatedString.Builder()
     val links = mutableListOf<IntRange>()
     fun flush() {
         if (words.length > 0) {
             words.linkFileTexts(files, ink, links)
-            out += ParagraphPiece.Words(words.toAnnotatedString())
+            val text = words.toAnnotatedString()
+            var at = 0
+            fun emitWords(end: Int) {
+                if (end <= at) return
+                val part = text.subSequence(at, end)
+                val formulas = math?.inline?.filterKeys { id ->
+                    part.getStringAnnotations(0, part.length).any { it.item == id }
+                }.orEmpty()
+                out += ParagraphPiece.Words(part, formulas)
+            }
+            math?.blocks?.forEach { (start, slot) ->
+                emitWords(start)
+                out += ParagraphPiece.BlockMath(slot)
+                at = start + slot.raw.length
+            }
+            emitWords(text.length)
+            math?.inline?.clear()
+            math?.blocks?.clear()
             words = AnnotatedString.Builder()
             links.clear()
         }
     }
     nodes.forEach { child ->
-        val image = wrappedImage(child)
-        val file = image?.let { files?.let { list -> pictureForImage(list, it.destination) } }
-        val relative = image?.destination?.takeIf { files == null && localPath(it) == null && relativeResource(it) }
+        val image = if (expandImages) wrappedImage(child) else null
+        val file = image?.let { files?.let { list -> pictureForImage(list, restoreMathSlots(it.destination, slots)) } }
+        val relative = image?.destination?.let { restoreMathSlots(it, slots) }?.takeIf { files == null && localPath(it) == null && relativeResource(it) }
         if (file != null) { flush(); out += ParagraphPiece.Picture(file) }
         else if (relative != null) { flush(); out += ParagraphPiece.Resource(relative) }
-        else words.appendNode(child, ink, files, notes, links)
+        else words.appendNode(child, ink, files, notes, links, math)
     }
     flush()
     return out
@@ -346,58 +401,65 @@ internal fun paragraphPieces(nodes: List<Node>, ink: MdInk, files: List<FileRef>
     notes: List<FileNote> = emptyList(),
 ) {
     val p=LocalTeleply.current
-    val root=remember(source) { answerDocument(source) }
+    val extracted = remember(source, reader) { if (reader) ExtractedMath(source, emptyList()) else extractMath(source) }
+    val root = remember(extracted.text) { answerDocument(extracted.text) }
     val ink=MdInk(if(linkColor==Color.Unspecified) p.accent else linkColor,if(codeBackground==Color.Unspecified) p.codeFill else codeBackground,p.muted)
     val blocks=@Composable {
-        Column(verticalArrangement=Arrangement.spacedBy(12.dp)) { children(root).forEachIndexed { index,node -> MarkdownBlock(node,textModifier,ink,index==0,reader,files,notes) } }
+        Column(verticalArrangement=Arrangement.spacedBy(12.dp)) { children(root).forEachIndexed { index,node -> MarkdownBlock(node,textModifier,ink,index==0,reader,files,notes,extracted.slots) } }
     }
     if(selectable) SelectionContainer(modifier) { blocks() } else Box(modifier) { blocks() }
 }
-@Composable private fun MarkdownBlock(node: Node,textModifier:Modifier,ink:MdInk,first:Boolean=false,reader:Boolean=false,files:List<FileRef>? = null,notes:List<FileNote> = emptyList()) {
+@Composable private fun MarkdownBlock(node: Node,textModifier:Modifier,ink:MdInk,first:Boolean=false,reader:Boolean=false,files:List<FileRef>? = null,notes:List<FileNote> = emptyList(), slots: List<MathSlot> = emptyList()) {
     val p=LocalTeleply.current
     val type=MaterialTheme.typography
     val body=if(reader) type.reader else type.reading
     when(node) {
         is Heading -> {
-            val text=remember(node,ink,files,notes) { inline(node,ink,files,notes) }
+            val pieces=remember(node,ink,files,notes,slots) { paragraphPieces(node,ink,files,notes,slots,expandImages=false) }
             val style=when(node.level) { 1 -> type.titleMedium.copy(fontSize=18.sp,lineHeight=26.sp); 2 -> type.titleMedium; else -> body.copy(fontWeight=FontWeight.SemiBold) }
-            Text(text,style=style,modifier=textModifier.padding(top=if(first) 0.dp else 8.dp).semantics { heading() })
+            ParagraphContent(pieces,style,textModifier.padding(top=if(first) 0.dp else 8.dp).semantics { heading() })
         }
         is org.commonmark.node.Paragraph -> {
-            val pieces=remember(node,ink,files,notes) { paragraphPieces(node,ink,files,notes) }
+            val pieces=remember(node,ink,files,notes,slots) { paragraphPieces(node,ink,files,notes,slots) }
             ParagraphContent(pieces, body, textModifier)
         }
-        is FencedCodeBlock -> CodePanel(node.info.ifBlank { "代码" },node.literal.removeSuffix("\n"),if(node.info.isBlank()) "复制代码" else "复制 ${node.info} 代码")
-        is IndentedCodeBlock -> CodePanel("代码",node.literal.removeSuffix("\n"),"复制代码")
+        is FencedCodeBlock -> CodePanel(node.info.ifBlank { "代码" },restoreMathSlots(node.literal,slots).removeSuffix("\n"),if(node.info.isBlank()) "复制代码" else "复制 ${node.info} 代码")
+        is IndentedCodeBlock -> CodePanel("代码",restoreMathSlots(node.literal,slots).removeSuffix("\n"),"复制代码")
         is BlockQuote -> {
             val callout = remember(node) { parseCallout(node) }
-            if (callout != null) MarkdownCallout(callout, textModifier, ink, reader, files, notes)
+            if (callout != null) MarkdownCallout(callout, textModifier, ink, reader, files, notes, slots)
             else Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().background(p.line))
-            Column(Modifier.padding(start=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) { children(node).forEach { MarkdownBlock(it,textModifier,ink,reader=reader,files=files,notes=notes) } }
+            Column(Modifier.padding(start=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) { children(node).forEach { MarkdownBlock(it,textModifier,ink,reader=reader,files=files,notes=notes,slots=slots) } }
         }
         }
         is BulletList, is OrderedList -> Column(verticalArrangement=Arrangement.spacedBy(6.dp)) { children(node).forEachIndexed { index,item ->
             Row {
                 Text(if(node is OrderedList) "${node.markerStartNumber+index}." else "•",style=body,modifier=Modifier.widthIn(min=20.dp))
-                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) { children(item).forEach { MarkdownBlock(it,textModifier,ink,reader=reader,files=files,notes=notes) } }
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) { children(item).forEach { MarkdownBlock(it,textModifier,ink,reader=reader,files=files,notes=notes,slots=slots) } }
             }
         } }
-        is TableBlock -> MarkdownTable(node,ink,files,notes)
+        is TableBlock -> MarkdownTable(node,ink,files,notes,slots)
         is ThematicBreak -> HorizontalDivider(color=p.line)
-        is HtmlBlock -> Text(node.literal,style=type.bodyMedium,modifier=textModifier) // Native text, never executable HTML.
-        else -> children(node).forEach { MarkdownBlock(it,textModifier,ink,reader=reader,files=files,notes=notes) }
+        is HtmlBlock -> Text(restoreMathSlots(node.literal,slots),style=type.bodyMedium,modifier=textModifier) // Native text, never executable HTML.
+        else -> children(node).forEach { MarkdownBlock(it,textModifier,ink,reader=reader,files=files,notes=notes,slots=slots) }
     }
 }
 @Composable private fun ParagraphContent(pieces: List<ParagraphPiece>, body: TextStyle, modifier: Modifier) {
-    if(pieces.size==1 && pieces[0] is ParagraphPiece.Words) Text((pieces[0] as ParagraphPiece.Words).text,style=body,modifier=modifier)
+    if(pieces.size==1 && pieces[0] is ParagraphPiece.Words) MathWords(pieces[0] as ParagraphPiece.Words,body,modifier)
     else Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { pieces.forEach { piece ->
         when(piece) {
-            is ParagraphPiece.Words -> if(piece.text.isNotBlank()) Text(piece.text,style=body,modifier=modifier)
+            is ParagraphPiece.Words -> if(piece.text.isNotBlank()) MathWords(piece,body,modifier)
+            is ParagraphPiece.BlockMath -> MathBlockView(piece.slot,body,modifier)
             is ParagraphPiece.Picture -> MarkdownPicture(piece.file)
             is ParagraphPiece.Resource -> MarkdownResourcePicture(piece.source)
         }
     } }
+}
+
+@Composable private fun MathWords(piece: ParagraphPiece.Words, style: TextStyle, modifier: Modifier = Modifier) {
+    if (piece.inlineMath.isEmpty()) Text(piece.text, style = style, modifier = modifier)
+    else Text(piece.text, style = style, modifier = modifier, inlineContent = rememberInlineMathContent(piece.inlineMath, style))
 }
 
 private val CalloutHeader = Regex("""^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\n?""", RegexOption.IGNORE_CASE)
@@ -427,7 +489,7 @@ internal fun parseCallout(quote: BlockQuote): CalloutParts? {
     return CalloutParts(CalloutKind.valueOf(match.groupValues[1].uppercase()), body, blocks.drop(1))
 }
 
-@Composable private fun MarkdownCallout(parts: CalloutParts, modifier: Modifier, ink: MdInk, reader: Boolean, files: List<FileRef>?, notes: List<FileNote>) {
+@Composable private fun MarkdownCallout(parts: CalloutParts, modifier: Modifier, ink: MdInk, reader: Boolean, files: List<FileRef>?, notes: List<FileNote>, slots: List<MathSlot>) {
     val dark = LocalTeleply.current.dark
     val kind = parts.kind
     val type = MaterialTheme.typography
@@ -439,15 +501,15 @@ internal fun parseCallout(quote: BlockQuote): CalloutParts? {
                 color = if (dark) kind.darkTitle else kind.lightTitle, modifier = Modifier.padding(bottom = if (hasBody) 4.dp else 0.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (parts.firstParagraphInlines.isNotEmpty()) {
-                    val pieces = remember(parts, ink, files, notes) { paragraphPieces(parts.firstParagraphInlines, ink, files, notes) }
+                    val pieces = remember(parts, ink, files, notes, slots) { paragraphPieces(parts.firstParagraphInlines, ink, files, notes, slots) }
                     ParagraphContent(pieces, if (reader) type.reader else type.reading, modifier)
                 }
-                parts.restBlocks.forEach { MarkdownBlock(it, modifier, ink, reader = reader, files = files, notes = notes) }
+                parts.restBlocks.forEach { MarkdownBlock(it, modifier, ink, reader = reader, files = files, notes = notes, slots = slots) }
             }
         }
     }
 }
-@Composable private fun MarkdownTable(node:TableBlock,ink:MdInk,files:List<FileRef>? = null,notes:List<FileNote> = emptyList()) {
+@Composable private fun MarkdownTable(node:TableBlock,ink:MdInk,files:List<FileRef>? = null,notes:List<FileNote> = emptyList(), slots: List<MathSlot> = emptyList()) {
     val p=LocalTeleply.current
     val cellWidth=200.dp*LocalDensity.current.fontScale.coerceIn(1f,1.6f)
     val rows=children(node).flatMap { children(it) }
@@ -455,8 +517,8 @@ internal fun parseCallout(quote: BlockQuote): CalloutParts? {
     Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { rows.forEachIndexed { index,row ->
         Row(Modifier.background(if(index==0) p.panel else p.page)) {
             children(row).forEach { cell ->
-                val text=remember(cell,ink,files,notes) { inline(cell,ink,files,notes) }
-                Text(text,style=MaterialTheme.typography.bodyMedium,fontWeight=if(index==0) FontWeight.SemiBold else FontWeight.Normal,modifier=Modifier.width(cellWidth).padding(12.dp))
+                val pieces=remember(cell,ink,files,notes,slots) { paragraphPieces(cell,ink,files,notes,slots,expandImages=false) }
+                ParagraphContent(pieces,MaterialTheme.typography.bodyMedium.copy(fontWeight=if(index==0) FontWeight.SemiBold else FontWeight.Normal),Modifier.width(cellWidth).padding(12.dp))
             }
         }
         HorizontalDivider(color=p.line)

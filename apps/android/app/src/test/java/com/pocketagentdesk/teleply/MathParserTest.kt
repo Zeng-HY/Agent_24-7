@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MathParserTest {
+    @Test fun symmetricMathPaddingCentersAxisAtQuarterEmAboveBaseline() {
+        for (baseline in listOf(5f, 17.3f, 24f)) {
+            val (top,bottom) = computeSymmetricMathPadding(30,baseline,16f)
+            val axis = baseline - 4f
+            assertTrue(kotlin.math.abs(top + axis - (30-axis+bottom)) <= 1f)
+        }
+    }
+
+    @Test fun crashGuardDisablesCurrentVersionWhenInflightMarkerRemains() {
+        val prefs = mutableMapOf<String,String?>()
+        fun boot(version: String) = MathCrashGuard(prefs::get, prefs::set, version).also { it.initCheck() }
+        boot("1").beginRender()
+        assertTrue(boot("1").isDisabled())
+        val updated = boot("2")
+        assertFalse(updated.isDisabled())
+        updated.markRuntimeFailed()
+        assertTrue(updated.isDisabled())
+        assertFalse(boot("2").isDisabled())
+    }
+
     @Test fun matchesAllSharedMathCases() {
         fun check(source: String, vararg expected: MathSlot) {
             val parsed = extractMath(source)

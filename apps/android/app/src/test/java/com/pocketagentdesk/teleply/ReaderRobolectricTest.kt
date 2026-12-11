@@ -13,6 +13,30 @@ import androidx.compose.ui.unit.dp
 @Config(sdk=[35],qualifiers="w412dp-h892dp-xxhdpi",application=android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReaderRobolectricTest:ReaderUiScenarios() {
+    @Test fun mathFallsBackToRawTextWithoutErrorInJvm() {
+        val settings = mutableStateOf(false)
+        val inline = "\$E=mc^2$"
+        val block = "$$\\int_0^1 x\\,dx$$"
+        vm = ReaderViewModel(UiMemoryStore(),apiFactory = { FixtureApi() })
+        val settingsState = vm.state.value.copy(screen = Screen.Settings)
+        val reader = mutableStateOf(false)
+        compose.setContent {
+            TeleplyTheme("light") {
+                if (settings.value) ReaderApp(settingsState,vm)
+                else if (reader.value) Markdown("\\(x>0\\)", reader = true)
+                else Markdown("$inline\n\n$block")
+            }
+        }
+        compose.onNodeWithText(inline).assertIsDisplayed()
+        compose.onNodeWithText(block).assertIsDisplayed()
+        compose.runOnIdle { reader.value = true }
+        compose.onNodeWithText("(x>0)").assertIsDisplayed()
+        compose.runOnIdle { settings.value = true }
+        compose.onNodeWithText("关于遥应").performScrollTo().performClick()
+        compose.onNodeWithText("开源组件").performScrollTo().performClick()
+        compose.onNodeWithText("KaTeX（MIT）", substring = true).assertIsDisplayed()
+    }
+
     @Test fun bigLogShowsNativePagingBarAndLoadsAllChunks() {
         launch()
         fixtureList()
