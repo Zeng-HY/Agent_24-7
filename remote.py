@@ -288,6 +288,22 @@ def hook_agent(path: str):
     return None
 
 
+def _activity_target(path, body):
+    tid = body.get("id")
+    if not isinstance(tid, str) or not tid.strip():
+        return None
+    if path == "/api/chat/send":
+        app = str(body.get("app") or agent_legacy.DEFAULT_APP)
+    else:
+        if path.startswith("/api/agents/"):
+            app, _, sub = path.removeprefix("/api/agents/").partition("/")
+        else:
+            app, sub = agent_legacy.match_prefix(path) or ("", "")
+        if not app or sub not in ("send", "steer"):
+            return None
+    return app, tid.strip()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "AgentRemote/" + VERSION
     protocol_version = "HTTP/1.1"  # keep-alive: the phone reuses one connection instead of handshaking each time
@@ -526,6 +542,17 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _json(self, obj, code: int = 200, extra: dict | None = None) -> None:
+        target = getattr(self, "_touch_target", None)
+        if target is not None:
+            self._touch_target = None
+            refused = isinstance(obj, dict) and (obj.get("ok") is False or obj.get("error"))
+            if code == 200 and not refused:
+                try:
+                    history = getattr(self.server, "history", None)
+                    if history is not None:
+                        history.touch(*target)
+                except Exception:
+                    pass
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", extra)
 
     def _body(self) -> dict:
@@ -609,6 +636,7 @@ class Handler(BaseHTTPRequestHandler):
         """Every request comes through here. An error nothing else caught used to leave the phone with no answer at
         all: BaseHTTPRequestHandler just dropped the connection and relay_agent.py called that 502 (11-12). Now it is
         written into the day's log and answered with 500 (or, once output has started, the connection is closed)."""
+        self._touch_target = None
         self._responded = False  # the handler is reused for the next request on a kept-alive connection
         try:
             action()
@@ -813,7 +841,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "对话功能不可用：" + CHATS_ERROR}, 500)
             return
         if path == "/api/status":  # the page's connection check (every 2 s); autostart.py asks it too
-            self._json({"ok": True, "ui_version": VERSION, "chat": {"available": chats is not None,
+            try:
+                history = getattr(self.server, "history", None)
+                revision = history.revision(self._query().get("list") == "1") if history is not None else 0
+            except Exception:
+                revision = 0
+            self._json({"ok": True, "ui_version": VERSION, "list_revision": revision, "chat": {"available": chats is not None,
                                              "error": CHATS_ERROR or (self.desktop.auto_error if self.desktop else "")}})
         elif path == "/api/chats":
             q = self._query()
@@ -854,6 +887,9 @@ class Handler(BaseHTTPRequestHandler):
             q = self._query()
             try:
                 # DeepSeek sessions in no workspace go under 其他对话, as in the desktop's Ungrouped (10-20)
+                watch = getattr(self.history, "watch", None)  # a stand-in history in the tests has none
+                if callable(watch):
+                    watch()
                 rows = self.history.catalog() + [dict(v, ungrouped=True) for v in self.history.ungrouped()]
                 if q.get("key"):
                     app=q.get("app", "")
@@ -929,6 +965,7 @@ class Handler(BaseHTTPRequestHandler):
         headers = getattr(self, "headers", None)
         if headers is not None and headers.get("X-Teleply-Silent") == "1" and "silent" not in body:
             body["silent"] = True
+        self._touch_target = _activity_target(path, body)
         self._log_client_timing(body)
         if path.startswith("/api/agents/"):
             agent, sub = self._agent_for_unified(path)
