@@ -121,6 +121,11 @@ DEFAULT_CONFIG = {
 # Settings of the browser and desktop-window pages, removed 10-12; dropped from remote_config.json on start.
 RETIRED_KEYS = ("browser", "profile", "userscripts", "window", "download_dir", "inbox", "urls", "dialog_wait_seconds",
                 "chooser_wait_seconds", "question_wait_seconds", "page_pins", "win_presets")
+STATIC_CACHE = "private, max-age=31536000, immutable"
+# An installed copy has no .git beside remote.py; a checkout or a worktree has one (a folder or a file).
+# Only the installed copy lets pages keep versioned files: in a checkout the files change under one version.
+STATIC_LONG_CACHE = not (HERE / ".git").exists()
+
 STATIC_FILES = {
     '/agents.js': ('agents.js','application/javascript; charset=utf-8'),
     '/artifact-preview.js': ('artifact-preview.js','application/javascript; charset=utf-8'),
@@ -519,10 +524,10 @@ class Handler(BaseHTTPRequestHandler):
             body = gzip.compress(body, 6)
             headers["Content-Encoding"] = "gzip"
             headers["Vary"] = "Accept-Encoding"
+        headers.setdefault("Cache-Control", "no-store")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         for k, v in headers.items():
             self.send_header(k, v)
         self.end_headers()
@@ -688,7 +693,10 @@ class Handler(BaseHTTPRequestHandler):
             if not file.is_file():
                 self._json({"error": "没有这个文件"}, 404)
                 return
-            self._send(200, file.read_bytes().replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii')) if name == 'manifest.webmanifest' else file.read_bytes(), ctype, {"Cache-Control": "public, max-age=86400"})
+            versioned = (STATIC_LONG_CACHE and name.endswith(('.js', '.css'))
+                         and parse_qs(urlsplit(self.path).query).get('v') == [VERSION])
+            cache = STATIC_CACHE if versioned else "no-store"
+            self._send(200, file.read_bytes().replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii')) if name == 'manifest.webmanifest' else file.read_bytes(), ctype, {"Cache-Control": cache})
             return
         if path in ("/", "/input-diagnostics"):
             if not self._authorized():
@@ -819,7 +827,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == '/api/console/layout':
             store = getattr(self.server, 'console_layout', None) or console_layout.ConsoleLayoutStore()
-            self._json(store.get())
+            layout = store.get()
+            if self._query().get('rows') == '1':
+                try:
+                    layout['rows'] = console_layout.layout_rows(layout, self.history.catalog(),
+                                                               self._visible_apps(), self.server.tasks.apply_status)
+                except chat_history.HistoryError:
+                    layout['rows'] = {}
+                layout['revision'] = console_layout.layout_revision(layout)
+            self._json(layout)
             return
         if path in ('/api/chat/new/state','/api/chat/new/references'):
             try:
@@ -846,7 +862,11 @@ class Handler(BaseHTTPRequestHandler):
                 revision = history.revision(self._query().get("list") == "1") if history is not None else 0
             except Exception:
                 revision = 0
-            self._json({"ok": True, "ui_version": VERSION, "list_revision": revision, "chat": {"available": chats is not None,
+            try:
+                layout_rev = self.server.console_layout.revision()
+            except Exception:
+                layout_rev = 0
+            self._json({"ok": True, "ui_version": VERSION, "list_revision": revision, "layout_revision": layout_rev, "chat": {"available": chats is not None,
                                              "error": CHATS_ERROR or (self.desktop.auto_error if self.desktop else "")}})
         elif path == "/api/chats":
             q = self._query()
@@ -1320,12 +1340,20 @@ class Handler(BaseHTTPRequestHandler):
                     self._serve_result_file({'path':made,'size':st.st_size,'mtime':st.st_mtime_ns,'kind':'pdf','mime':'application/pdf','name':meta['path'].stem+'.pdf'})
                 elif path=='/api/file/text':
                     import file_text
-                    made=file_text.read(meta['path'])
+                    try:
+                        # _query() drops blank values. An explicitly blank offset is invalid.
+                        raw_query = urlsplit(getattr(self, 'path', '')).query
+                        params = parse_qs(raw_query, keep_blank_values=True)
+                        offset = params.get('offset', [q.get('offset', 0)])[-1]
+                        made = file_text.read(meta['path'], offset=int(offset))
+                    except ValueError:
+                        raise chat_history.HistoryError('这个位置读不了，请从头重新打开文件') from None
                     if made is None:
                         if meta.get('kind')!='text':raise chat_history.HistoryError('这个文件不提供文本预览')
                         raise chat_history.HistoryError('无法按 UTF-8、UTF-16 或 GB18030 预览，请下载原文件')
                     self._json({'text':made['text'],'name':meta['path'].name,'encoding':made['encoding'],
                                 'truncated':made['truncated'],'total_size':made['total_size'],
+                                'offset':made['offset'],'next_offset':made['next_offset'],
                                 'lines':made['lines'],'lang':meta.get('lang'),'line':meta.get('line')})
                 else:self._serve_result_file(meta,q.get('download')=='1')
         except (chat_history.HistoryError,pc_files.FileError,chats.ChatError,file_renders.RenderError,file_resources.ResourceError,OSError,ValueError,TypeError) as exc:
