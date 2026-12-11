@@ -353,10 +353,7 @@ fun ContextRing(percent: Int, onClick: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
-/**
- * "停止这一轮" in the title bar, only while running: its own glass capsule tinted light red, red text (web .stop-turn,
- * spec 2.5). The solid fallback is the web's light red capsule.
- */
+/** Stop button with a red rounded square centered on a pale red glass or solid circle. */
 @Composable
 fun StopPill(label: String, enabled: Boolean, disabledReason: String?, onClick: () -> Unit) {
     val p = LocalTeleply.current
@@ -366,16 +363,23 @@ fun StopPill(label: String, enabled: Boolean, disabledReason: String?, onClick: 
     Box(
         Modifier
             .minimumInteractiveComponentSize()
-            .heightIn(min = 40.dp)
+            .size(40.dp)
             .then(if (liquid) Modifier else Modifier.pressScale(interaction))
             .glass(CircleShape, tint = p.stopTint, press = press, solid = p.stopBg)
             .clip(CircleShape)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { if (!enabled && disabledReason != null) stateDescription = disabledReason }
-            .padding(horizontal = 12.dp),
+            .semantics {
+                contentDescription = label
+                if (!enabled && disabledReason != null) stateDescription = disabledReason
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = p.stopText.copy(alpha = if (enabled) 1f else 0.45f), maxLines = 1)
+        Box(
+            Modifier
+                .size(13.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(p.stopText.copy(alpha = if (enabled) 1f else 0.45f)),
+        )
     }
 }
 

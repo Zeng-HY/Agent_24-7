@@ -115,6 +115,6 @@ class ReaderDeviceTest:ReaderUiScenarios() {
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
         compose.onNodeWithContentDescription("发送").performClick()
         compose.waitUntil(10000) { vm.composer.state.value.submissions.firstOrNull()?.label=="已接收" }
-        compose.onNodeWithText("停止这一轮").assertHasClickAction()
+        compose.onNodeWithContentDescription("停止这一轮").assertHasClickAction()
     }
 }

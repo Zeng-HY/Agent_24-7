@@ -13,6 +13,29 @@ import androidx.compose.ui.unit.dp
 @Config(sdk=[35],qualifiers="w412dp-h892dp-xxhdpi",application=android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReaderRobolectricTest:ReaderUiScenarios() {
+    @Test fun stopPillRendersIconWithAccessibleLabelAndDisabledReason() {
+        val label = "停止这一轮"
+        val reason = "暂时不能控制这个来源"
+        val enabled = mutableStateOf(true)
+        var clicked = 0
+        compose.setContent {
+            TeleplyTheme("light") {
+                StopPill(label, enabled.value, reason) { clicked++ }
+            }
+        }
+
+        val button = compose.onNodeWithContentDescription(label)
+        button.assertIsDisplayed().assertIsEnabled().assertHasClickAction().performClick()
+        compose.onNodeWithText(label).assertDoesNotExist()
+        compose.runOnIdle {
+            org.junit.Assert.assertEquals(1, clicked)
+            enabled.value = false
+        }
+        button.assertIsNotEnabled().assert(hasStateDescription(reason))
+        button.performTouchInput { click() }
+        compose.runOnIdle { org.junit.Assert.assertEquals(1, clicked) }
+    }
+
     @Test fun mathFallsBackToRawTextWithoutErrorInJvm() {
         val settings = mutableStateOf(false)
         val inline = "\$E=mc^2$"
