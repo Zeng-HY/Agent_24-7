@@ -9,7 +9,7 @@ function initializeclaudeUI(){
   const note=el('div','codex-control-note');note.id='claudeControlNote';note.hidden=true;const label=el('span'),open=el('button','',isDesktopConsole()?'重试连接':'电脑上打开');note.append(label,open);$('runtimeBar').before(note);
   const isClaude=me=>Agents.cardLayout(me?.app)==='claude.v1';
   const active=me=>isClaude(cur)&&cur.id===me.id;
-  const stop=el('button','stop-turn','停止这一轮');stop.hidden=true;document.querySelector('.cv-top .cv-title').after(stop);window.navigationUI?.tapTick?.(stop);
+  const stop=el('button','stop-turn');stop.type='button';stop.hidden=true;stop.setAttribute('aria-label','停止这一轮');stop.title='停止这一轮';document.querySelector('.cv-top .cv-title').after(stop);window.navigationUI?.tapTick?.(stop);
   // Like the desktop: a message sent while Claude is busy waits in Claude's queue, shown right above the
   // input box; the button next to it hands it to the running task at once.
   const queue=el('div','queue-strip');queue.id='claudeQueue';queue.hidden=true;document.querySelector('.cv-row').before(queue);
@@ -82,7 +82,7 @@ function initializeclaudeUI(){
     open.textContent=isDesktopConsole()?'重试连接':'电脑上打开';
     model.textContent=away?(isDesktopConsole()?'重试读取':'电脑上打开'):name?name+' · '+(EFFORT[s.effort]||s.effort||data.effort_label||'默认'):'模型';effort.textContent=EFFORT[s.effort]||s.effort||'强度';modeButton.textContent=plan?'计划模式':modeShown(data,s);modeButton.classList.toggle('is-plan',plan);
     note.hidden=true;
-    stop.hidden=!Agents.can(me.app,'stop')||!data.stop_token;stop.disabled=false;stop.onclick=()=>{stop.textContent='正在核对停止…';choose(me,{token:data.stop_token},stop);};if(!data.running)stop.textContent='停止这一轮';
+    stop.hidden=!Agents.can(me.app,'stop')||!data.stop_token;stop.disabled=false;stop.setAttribute('aria-busy','false');stop.onclick=()=>{stop.setAttribute('aria-busy','true');choose(me,{token:data.stop_token},stop);};
     renderQueue(me);document.querySelectorAll('#cvMsgs .task-card').forEach(markTask);
     if(data.runtime)renderRuntime(data.runtime);
     const sig=JSON.stringify([data.action_revision,data.actions,data.prompt]);if(sig===actionSig)return;actionSig=sig;
@@ -96,7 +96,7 @@ function initializeclaudeUI(){
     try{const data=await api('/api/claude/state?id='+encodeURIComponent(me.id)+(force?'&fresh=1':''),undefined,20000);cache.set(me.id,data);paint(me,data);}catch(e){if(active(me)){open.textContent=isDesktopConsole()?'重试连接':'电脑上打开';note.hidden=false;label.textContent='Claude 状态读取失败：'+e.message;}}finally{loading=false;if(again){again=false;refresh(cur,true);}}}
   async function choose(me,choice,button,value){if(!active(me))return;button.disabled=true;
     try{const result=await api('/api/claude/choose',{id:me.id,token:choice.token,...(value!==undefined?{value}: {})});if(active(me)){if(overlays.some(o=>o.id===sheet.id))closeSheet(sheet.id);if(result.state)paint(me,result.state);toast(result.text||'已操作，正在核对');if(!result.state)await refresh(me,true);}}
-    catch(e){toast(e.message,true);button.disabled=true;button.textContent='结果未确认，请刷新选项';}
+    catch(e){toast(e.message,true);button.disabled=true;if(button===stop)button.setAttribute('aria-busy','false');else button.textContent='结果未确认，请刷新选项';}
   }
   async function openMenu(kind){if(cur?.app!=='claude')return;const me={...cur};menuTarget=me;const body=sheet.querySelector('.sh-body');body.textContent='正在读取桌面选项…';sheet.querySelector('b').textContent={model:'Claude 模型',effort:'Claude 推理强度',mode:'Claude 模式'}[kind];openSheet(sheet.id);
     try{const data=await api('/api/claude/menu',{id:me.id,kind});if(kind==='mode')keepModes(data.items);if(!active(me)||menuTarget!==me)return;body.innerHTML='';

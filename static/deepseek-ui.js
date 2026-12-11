@@ -29,7 +29,7 @@
   for(const b of [add,model,perm]){b.type='button';tools.append(b);}$('cvBtn').before(tools);
   add.onclick=()=>codexUI.openAttachments(add);model.onclick=()=>chooseModel();perm.onclick=()=>choosePermission();
   // the title bar: stop this turn
-  const stop=el('button','stop-turn','停止这一轮');stop.id='deepseekStop';stop.type='button';stop.hidden=true;stop.setAttribute('aria-label','停止这一轮');
+  const stop=el('button','stop-turn');stop.id='deepseekStop';stop.type='button';stop.hidden=true;stop.setAttribute('aria-label','停止这一轮');stop.title='停止这一轮';
   document.querySelector('.cv-top .cv-title').after(stop);window.navigationUI?.tapTick?.(stop);
   // above the box while a turn runs: the queue, then what ↑ does and 排队稍后发送
   const tray=el('div','queue-strip'),runBar=el('div','run-bar'),check=el('button','run-queue','核对待发送消息');
@@ -44,7 +44,7 @@
   const askBody=panel('deepseekAskSheet','DeepSeek 在等你');
   const subsBody=panel('deepseekSubList','这个对话的子智能体');
   const askOpen=()=>overlays.some(o=>o.id==='deepseekAskSheet');
-  stop.onclick=async()=>{const me=cur;if(!active(me)||busy)return;stop.disabled=true;stop.textContent='正在停止…';try{await api('/api/deepseek/stop',{id:me.id,expected_turn:state?.turn_id});toast('已请求停止，排队消息仍保留');}catch(e){toast(e.message,true);}finally{stop.disabled=false;stop.textContent='停止这一轮';await refresh(me);}};
+  stop.onclick=async()=>{const me=cur;if(!active(me)||busy)return;stop.disabled=true;stop.setAttribute('aria-busy','true');try{await api('/api/deepseek/stop',{id:me.id,expected_turn:state?.turn_id});toast('已请求停止，排队消息仍保留');}catch(e){toast(e.message,true);}finally{stop.disabled=false;stop.setAttribute('aria-busy','false');await refresh(me);}};
   const EFFORT={off:'关',none:'关',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高'};
   const PERMISSION={'read-only':'仅可查看','workspace-write':'工作区内修改','danger-full-access':'完全权限',auto:'自动审查'};  // the Harness's own names
   function modelLabel(s){
