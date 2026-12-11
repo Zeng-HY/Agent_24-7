@@ -566,6 +566,8 @@ def claude_index_dirs() -> list[Path]:
 
 _index_cache: dict[str, tuple[int, dict]] = {}
 _transcript_cache: dict[str, Path] = {}
+RECORD_MISS_SECONDS = 60.0  # how long a conversation whose record file was not found is not looked for again
+_record_miss: dict[str, float] = {}
 # Callables that return more Claude session index files (Path) for claude_sessions(). The Claude adapter registers
 # Teleply's own index of windowless conversations here, so this shared file imports no agent-private module.
 claude_extra_index_sources: list = []
@@ -618,6 +620,7 @@ def claude_sessions(limit: int = 60, pending: bool = False) -> list[dict]:
             entry["lineage_detached"] = True
         if extra:
             entry["headless"] = True  # exists only in Teleply's own index: Claude Desktop has no tab for it
+        entry["updated"] = max(entry["updated"], claude_record_ms(entry))
         out.append(entry)
     out.sort(key=lambda x: -x["updated"])
     return out[:limit]
@@ -640,6 +643,26 @@ def claude_transcript(item: dict) -> Path | None:
         _transcript_cache[cli] = p
         return p
     return None
+
+
+def claude_record_ms(item: dict) -> int:
+    cli = item.get("cli")
+    if not cli:
+        return 0
+    missed = _record_miss.get(cli)
+    if missed is not None and time.monotonic() - missed < RECORD_MISS_SECONDS:
+        return 0
+    path = claude_transcript(item)
+    if path is None:
+        _record_miss[cli] = time.monotonic()
+        return 0
+    try:
+        updated = path.stat().st_mtime_ns // 1_000_000
+    except OSError:
+        _record_miss[cli] = time.monotonic()
+        return 0
+    _record_miss.pop(cli, None)
+    return updated
 
 
 # ---------------------------------------------------------------- one conversation
