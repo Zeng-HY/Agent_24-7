@@ -5,13 +5,15 @@ import org.junit.Test
 
 class MathParserTest {
     @Test fun scaleMathBoxConvertsCssPixelsByDevicePixelRatio() {
-        assertEquals(ScaledMathBox(180, 66, 48f, 48f), scaleMathBox(60.0, 22.0, 16.0, 16f, 3f))
-        assertEquals(ScaledMathBox(60, 22, 16f, 16f), scaleMathBox(60.0, 22.0, 16.0, 16f, 0f))
+        assertEquals(ScaledMathBox(82, 79, 207, 83, 58.15625f, 42f), scaleMathBox(31.5, 30.25, 78.4, 31.2, 22.0, 16f, 2.625f))
+        assertEquals(ScaledMathBox(31, 30, 79, 32, 22.25f, 16f), scaleMathBox(31.5, 30.25, 78.4, 31.2, 22.0, 16f, 0f))
     }
 
     @Test fun parseFormulaMeasureDistinguishesSyntaxErrorFromEngineError() {
-        val measured = """"{\"ok\":true,\"width\":60.5,\"height\":22,\"baseline\":16.25,\"dpr\":3}""""
-        assertEquals(FormulaMeasureResult.Ok(60.5, 22.0, 16.25, 3f), parseFormulaMeasure(measured))
+        val measured = """"{\"ok\":true,\"left\":31,\"top\":30,\"width\":60.5,\"height\":22,\"baseline\":16.25,\"dpr\":3}""""
+        assertEquals(FormulaMeasureResult.Ok(31.0, 30.0, 60.5, 22.0, 16.25, 3f), parseFormulaMeasure(measured))
+        val oldFormat = """"{\"ok\":true,\"width\":60.5,\"height\":22,\"baseline\":16.25,\"dpr\":3}""""
+        assertEquals(FormulaMeasureResult.EngineError, parseFormulaMeasure(oldFormat))
         assertEquals(FormulaMeasureResult.SyntaxError, parseFormulaMeasure(""""{\"ok\":false}""""))
         assertEquals(FormulaMeasureResult.EngineError, parseFormulaMeasure("null"))
         assertEquals(FormulaMeasureResult.EngineError, parseFormulaMeasure("malformed"))
