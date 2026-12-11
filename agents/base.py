@@ -263,6 +263,13 @@ class Agent:
         """The file a conversation is read from, or None (an interface-based assistant)."""
         raise Unsupported("这个助手没有可读的记录文件")
 
+    def reference_path(self, item: dict):
+        """The file another assistant may open to read all of this conversation when it is quoted, or None."""
+        try:
+            return self.transcript_path(item)
+        except Unsupported:
+            return None
+
     def parse_lines(self, lines: list[bytes], context: dict | None = None,
                     parsed: dict | None = None) -> tuple[list[dict], dict]:
         raise Unsupported("这个助手还不能解析记录")

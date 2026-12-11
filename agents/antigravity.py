@@ -1980,6 +1980,12 @@ class AntigravityAgent(Agent):
     def find(self, conv_id: str) -> dict:
         return self._find(conv_id)
 
+    def reference_path(self, item: dict):
+        # 12-11: quoting an Antigravity conversation failed on the phone with 「Unsupported: 这个助手没有可读的记录文件」.
+        # The conversation is read through transcript(); the file is only what the quoting assistant may open.
+        path = _transcript_path(str(item.get("id") or ""))
+        return path if path.is_file() else None
+
     def _find(self, conv_id: str, fresh: bool = False) -> dict:
         wanted = str(conv_id or "").strip()
         if not wanted:
