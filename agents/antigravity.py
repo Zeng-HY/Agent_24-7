@@ -65,6 +65,7 @@ SERVICE = "exa.language_server_pb.LanguageServerService"
 HUB_SECONDS = 2.0         # capabilities_now asks again at most this often
 WAITING_SECONDS = 3.0     # one conversation's waiting steps read at most this often
 LIST_WAITING_SECONDS = 15.0  # the list only uses a result this recent, never reads for itself
+RECORD_TIME_ROWS = 60        # the newest rows whose record file's time is looked at (plus every running one)
 WAITING_TIMEOUT = 5.0     # reading the waiting steps
 QUOTA_TIMEOUT = 10.0      # RetrieveUserQuotaSummary
 SEND_TIMEOUT = 60.0       # SendUserCascadeMessage / agentapi / CancelCascadeInvocation
@@ -200,6 +201,13 @@ def _transcript_path(conv_id: str) -> Path:
 
 def _full_path(conv_id: str) -> Path:
     return _root() / "brain" / str(conv_id) / ".system_generated" / "logs" / "transcript_full.jsonl"
+
+
+def _record_ms(conv_id: str) -> int:
+    try:
+        return _transcript_path(conv_id).stat().st_mtime_ns // 1_000_000
+    except OSError:
+        return 0
 
 
 def reset() -> None:
@@ -1964,6 +1972,10 @@ class AntigravityAgent(Agent):
     def catalog_entries(self, limit: int) -> list[dict]:
         """Every recent row the shared list and project tree read (they ask for a very large limit)."""
         rows = _grouped_rows()
+        rows.sort(key=lambda row: (-int(row.get("updated") or 0), row.get("id") or ""))
+        for index, row in enumerate(rows):
+            if index < RECORD_TIME_ROWS or row.get("status") in ("running", "waiting"):
+                row["updated"] = max(int(row.get("updated") or 0), _record_ms(str(row.get("id") or "")))
         rows.sort(key=lambda row: (-int(row.get("updated") or 0), row.get("id") or ""))
         try:
             size = max(1, int(limit or 40))
