@@ -308,7 +308,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                     val approving = waiting && cards.firstOrNull()?.kind == "approval"
                     val itsPlan = plan?.takeIf { message.id == planRow }
                     val sent = pictures[message.id].orEmpty()
-                    Reading { TimelineItem(message, row, busy, receipt, working, waiting, approving, itsPlan, sent, vm, folds, sheets, live) }
+                    Reading { TimelineItem(message, row, busy, receipt, working, waiting, approving, itsPlan, sent, canOpenSideChat(s), vm, folds, sheets, live) }
                 }
                 item(key = "interactions") {
                     Reading {
@@ -466,6 +466,7 @@ private fun MenuScope.ChatMenu(s: ReaderState, vm: ReaderViewModel, chat: Compos
     if (s.catalog.can(s.app) { it.open }) MenuRow("电脑上打开", { vm.workspace.openOnComputer() }, icon = TeleplyIcons.Open)
     if (s.catalog.capsAt(s.app, JSONObject(chat.control.raw)).fork && s.chat?.kind != "subagent")
         MenuRow("从这里另开对话", { sheets.fork = true }, icon = TeleplyIcons.Open)
+    if (canOpenSideChat(s)) MenuRow("开侧边对话", { vm.openSideChat() }, icon = TeleplyIcons.Chat)
     s.chat?.let { chat ->
         val count = chat.branches.size + (if (chat.parent.isNotBlank()) 1 else 0)
         if (count > 0) MenuRow("查看相关对话（$count）", { sheets.branches = true }, icon = TeleplyIcons.Info)
@@ -563,7 +564,7 @@ private class TimelineLive(val chat: State<ComposerState>, val workspace: State<
  */
 @Composable
 private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, receipt: String?, working: Boolean, waiting: Boolean, approving: Boolean, plan: JSONObject?, pictures: List<SentPicture>,
-                         vm: ReaderViewModel, folds: MutableMap<String, Boolean>, sheets: ChatSheets, live: TimelineLive) {
+                         canSideChat: Boolean, vm: ReaderViewModel, folds: MutableMap<String, Boolean>, sheets: ChatSheets, live: TimelineLive) {
     val p = LocalTeleply.current
     when {
         message.role == "user" -> {
@@ -572,7 +573,7 @@ private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, rece
             Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.End) {
                 OriginLabel(message, Modifier.padding(end = 4.dp))
                 UserBubble(message.text, receipt = receipt, menus = LocalMenuHost.current, sheets = sheets, pictures = pictures, message = message,
-                    expand = { vm.expand(message) }, busy = busy) { picture, whole -> vm.workspace.sentPicture(caches, picture, whole) }
+                    canSideChat = canSideChat, onSideChat = vm::openSideChat, expand = { vm.expand(message) }, busy = busy) { picture, whole -> vm.workspace.sentPicture(caches, picture, whole) }
             }
         }
         message.role == "plan" -> ChecklistCard(message)
@@ -617,7 +618,7 @@ private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, rece
         }
         else -> {
             val menus = LocalMenuHost.current
-            AnswerBlock(message, busy, vm, menus, sheets, top = if (row.previousRole == "user") 20.dp else 16.dp)
+            AnswerBlock(message, busy, canSideChat, vm, menus, sheets, top = if (row.previousRole == "user") 20.dp else 16.dp)
         }
     }
 }
@@ -659,6 +660,7 @@ private class Anchor { var coordinates: LayoutCoordinates? = null }
 fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, menus: MenuHostState? = null, sheets: ChatSheets? = null,
                pictures: List<SentPicture> = emptyList(), message: Message? = null, expand: (() -> Unit)? = null, busy: Boolean = false,
                sendingSince: Long? = null, agentName: String = "",
+               canSideChat: Boolean = false, onSideChat: (String) -> Unit = {},
                load: suspend (SentPicture, Boolean) -> String? = { _, _ -> null }) {
     val p = LocalTeleply.current
     val haptic = LocalHapticFeedback.current
@@ -669,7 +671,7 @@ fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, 
         val coords = holder.coordinates
         if (coords != null && menus != null && sheets != null) {
             val point = at?.let { coords.localToRoot(it) } ?: coords.boundsInRoot().center
-            menus.show(MenuRequest(Rect(point, point), MenuPlacement.AtPoint, "消息菜单", width = 220.dp) { MessageMenu(sheets, shown) })
+            menus.show(MenuRequest(Rect(point, point), MenuPlacement.AtPoint, "消息菜单", width = 220.dp) { MessageMenu(sheets, shown, canSideChat, onSideChat) })
         }
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -764,7 +766,7 @@ private fun SentPictureTile(picture: SentPicture, load: suspend (SentPicture, Bo
  * whole page state, so it is not drawn again each time another message streams in (10-27).
  */
 @Composable
-private fun AnswerBlock(message: Message, busy: Boolean, vm: ReaderViewModel, menus: MenuHostState?, sheets: ChatSheets, top: androidx.compose.ui.unit.Dp) {
+private fun AnswerBlock(message: Message, busy: Boolean, canSideChat: Boolean, vm: ReaderViewModel, menus: MenuHostState?, sheets: ChatSheets, top: androidx.compose.ui.unit.Dp) {
     val p = LocalTeleply.current
     val haptic = LocalHapticFeedback.current
     val holder = remember { Anchor() }
@@ -772,7 +774,7 @@ private fun AnswerBlock(message: Message, busy: Boolean, vm: ReaderViewModel, me
         val coords = holder.coordinates
         if (coords != null && menus != null) {
             val point = at?.let { coords.localToRoot(it) } ?: coords.boundsInRoot().topCenter
-            menus.show(MenuRequest(Rect(point, point), MenuPlacement.AtPoint, "消息菜单", width = 220.dp) { MessageMenu(sheets, message) })
+            menus.show(MenuRequest(Rect(point, point), MenuPlacement.AtPoint, "消息菜单", width = 220.dp) { MessageMenu(sheets, message, canSideChat, vm::openSideChat) })
         }
     }
     // The press handler lives as long as the message's id: it opens the menu on the message as it is now, not as it was
@@ -881,13 +883,14 @@ private fun ThreadLink(enabled: Boolean, onClick: () -> Unit) {
 
 /** 复制 · 选择文字 · 分享 (web message menu, static/reading-ui.js): a message the page cut short is read whole first. */
 @Composable
-private fun MenuScope.MessageMenu(sheets: ChatSheets, message: Message) {
+private fun MenuScope.MessageMenu(sheets: ChatSheets, message: Message, canSideChat: Boolean, onSideChat: (String) -> Unit) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     // Copied and shared as shown: without Codex's own notes (tidyAnswer, 10-27).
     MenuRow("复制", { sheets.whole(message) { clipboard.setText(AnnotatedString(tidyAnswer(it.text))) } }, icon = TeleplyIcons.Copy)
     MenuRow("选择文字", { sheets.whole(message) { sheets.select = it.copy(text = tidyAnswer(it.text)) } }, icon = TeleplyIcons.Text)
     MenuRow("分享", { sheets.whole(message) { shareText(context, tidyAnswer(it.text)) } }, icon = TeleplyIcons.Share)
+    if (canSideChat) MenuRow("侧边提问", { sheets.whole(message) { onSideChat(tidyAnswer(it.text)) } }, icon = TeleplyIcons.Chat)
 }
 
 private fun shareText(context: Context, text: String) {
@@ -1362,6 +1365,8 @@ private fun DeepSeekCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewMode
 
 @Composable
 private fun ChatSheetsHost(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, sheets: ChatSheets) {
+    val sideChat by vm.sideChat.collectAsStateWithLifecycle()
+    if (sideChat.open) SideChatSheet(s, vm, sideChat)
     if (sheets.branches) TeleplySheet("相关对话", { sheets.branches = false }) {
         s.chat?.takeIf { it.parent.isNotBlank() }?.let { child ->
             CardRow("回到主对话", { sheets.branches = false; vm.open(Chat(child.parent, child.parentTitle, app = child.parentApp.ifBlank { s.app })) }, detail = child.parentTitle)

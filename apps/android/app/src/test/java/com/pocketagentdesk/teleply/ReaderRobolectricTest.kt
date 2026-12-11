@@ -13,6 +13,43 @@ import androidx.compose.ui.unit.dp
 @Config(sdk=[35],qualifiers="w412dp-h892dp-xxhdpi",application=android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReaderRobolectricTest:ReaderUiScenarios() {
+    @Test fun topBarSideChatOpensNewConversationInFixture() {
+        launch()
+        fixtureList()
+        openChat("原生阅读示例", "demo")
+        compose.onNodeWithContentDescription("对话菜单").performClick()
+        compose.onNodeWithText("开侧边对话").performClick()
+        compose.onNodeWithText("开始提问").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction() and hasText("输入想另问的问题")).performTextInput("新的问题")
+        compose.onNodeWithText("开始提问").performScrollTo().performClick()
+        compose.waitUntil(10000) { vm.state.value.chat?.id == "fixture-side-1" && !vm.state.value.busy }
+        compose.onNodeWithText("开始提问").assertDoesNotExist()
+        org.junit.Assert.assertEquals("新的问题", vm.state.value.messages.first().text)
+    }
+
+    @Test fun longPressMessageSideChatPrefillsQuoteAndCanClear() {
+        launch()
+        fixtureList()
+        openChat("原生阅读示例", "demo")
+        compose.onNodeWithTag("messages").performScrollToIndex(0)
+        val question = "请展示原生 Markdown 阅读。"
+        compose.onNodeWithText(question).performTouchInput { longClick() }
+        compose.onNodeWithText("侧边提问").performClick()
+        compose.onNode(hasSetTextAction() and hasText("引用的内容") and hasText(question)).assertExists()
+        compose.onNodeWithText("清除引用").performClick()
+        compose.onNodeWithText("引用的内容").assertDoesNotExist()
+        compose.runOnIdle {
+            vm.closeSideChat()
+            vm.fixtureWorld!!.layoutRevision = null
+            vm.select(vm.state.value.device!!)
+        }
+        compose.waitUntil(10000) { vm.state.value.screen == Screen.Chats && !vm.state.value.busy && vm.state.value.layoutRevision == null }
+        openChat("原生阅读示例", "demo")
+        compose.onNodeWithContentDescription("对话菜单").performClick()
+        compose.onNodeWithText("会话状态").assertExists()
+        compose.onNodeWithText("开侧边对话").assertDoesNotExist()
+    }
+
     @Test fun fixtureListShowsPinnedGroupMissingRowAndFoldsLocally() {
         launch(); fixtureList()
         compose.onNodeWithText("置顶").assertIsDisplayed()
