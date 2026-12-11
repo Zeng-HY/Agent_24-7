@@ -527,7 +527,7 @@ private fun recentFirst(context:Context,app:String,folders:List<JSONObject>):Lis
                             Spacer(Modifier.width(8.dp))
                             Text("正在用电脑上的 Office 转成 PDF…",style=MaterialTheme.typography.note,color=p.muted)
                         }
-                        FilePreviewBranch.Code -> CodeView(s.result,data,p.dark,Modifier.fillMaxSize())
+                        FilePreviewBranch.Code -> CodeView(s.result,data,p.dark,Modifier.fillMaxSize(), paging = s.textPaging)
                         FilePreviewBranch.Media -> MediaPage(vm,data)
                         FilePreviewBranch.Archive -> ZipPage(data)
                         FilePreviewBranch.OfficeFailed -> OfficeFailedPage(data,s,{ pdf -> c.file(pdf) },{ c.shareFile(context,JSONObject(s.data),true) },{ pickerKey=k;saving=JSONObject(s.data);save.launch(name) },ready && !s.savingFile)
@@ -538,6 +538,7 @@ private fun recentFirst(context:Context,app:String,folders:List<JSONObject>):Lis
                         FilePreviewBranch.Html -> HtmlPreview(s.result,data,vm,Modifier.fillMaxSize())
                     }
                 }
+                if (preview == FilePreviewBranch.Code) TextPagingBar(s.textPaging, c::loadNextTextChunk, c::reloadCurrentFile)
                 FileStatus(s,c,context,data,Modifier.padding(horizontal=16.dp,vertical=8.dp))
             } else {
                 ProgressLine(s.busy,p.line)
@@ -616,6 +617,21 @@ fun fileSize(bytes:Long):String = when {
 }
 
 /** At the bottom: a save under way with 取消保存, how it went with 打开已保存的文件, and what went wrong. */
+@Composable private fun TextPagingBar(state: TextPagingState, onMore: () -> Unit, onReload: () -> Unit) {
+    val model = state.barModel()
+    if (model.mode == TextPagingBarMode.Hidden) return
+    val p = LocalTeleply.current
+    HorizontalDivider(thickness = 1.dp, color = p.line)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val failed = model.mode == TextPagingBarMode.Error400 || model.mode == TextPagingBarMode.ErrorRetry
+        Text(model.text, modifier = Modifier.weight(1f), color = if (failed) p.error else p.muted, style = MaterialTheme.typography.note)
+        model.button?.let { label ->
+            PillButton(label, onClick = if (model.mode == TextPagingBarMode.Error400) onReload else onMore,
+                enabled = model.buttonEnabled, style = PillStyle.Secondary)
+        }
+    }
+}
+
 @Composable private fun FileStatus(s:WorkspaceState,c:WorkspaceController,context:Context,data:JSONObject,modifier:Modifier=Modifier) {
     val p=LocalTeleply.current
     val saved=s.transfer.takeIf { s.savingFile || s.savedUri!=null || it.startsWith("保存失败") || it.startsWith("已取消保存") }

@@ -10,6 +10,7 @@
   var dark = params.get("dark") === "1";
   if (dark) { document.documentElement.classList.add("dark"); document.body.classList.add("dark"); style.href = "/code-dark.css"; }
 
+  var paged = params.get("paged") === "1";
   var truncated = params.get("truncated") === "1";
   var shownBytes = parseInt(params.get("size") || "0", 10);
   var totalBytes = parseInt(params.get("total") || "0", 10);
@@ -24,6 +25,9 @@
   var text = "";
   var lines = [];
   var lineEls = [];
+  var initialReady = false;
+  var pendingQueue = [];
+  var appendChain = Promise.resolve();
   var jumped = false;
 
   function escapeHtml(value) {
@@ -72,35 +76,61 @@
   function render() {
     codeEl.textContent = "";
     lineEls = [];
+    var visibleText = paged && text.endsWith("\n") ? text.slice(0, -1) : text;
     var limit = 200 * 1024;
     var highlighted = false;
     if (lang && lang !== "text" && window.hljs && text.length <= limit) {
       try {
         var language = hljs.getLanguage(lang) ? lang : "";
-        var html = language ? hljs.highlight(text, { language: language, ignoreIllegals: true }).value : hljs.highlightAuto(text).value;
+        var html = language ? hljs.highlight(visibleText, { language: language, ignoreIllegals: true }).value : hljs.highlightAuto(visibleText).value;
         lines = splitHighlighted(html);
         highlighted = true;
-      } catch (e) { lines = text.split("\n").map(escapeHtml); }
+      } catch (e) { lines = visibleText.split("\n").map(escapeHtml); }
     } else {
-      lines = text.split("\n").map(escapeHtml);
+      lines = visibleText.split("\n").map(escapeHtml);
     }
-    for (var i = 0; i < lines.length; i++) {
+    appendRows(lines, 1, highlighted);
+  }
+
+  function appendRows(rows, startLine, highlighted) {
+    var fragment = document.createDocumentFragment();
+    for (var i = 0; i < rows.length; i++) {
       var row = document.createElement("div");
       row.className = "line";
       var number = document.createElement("span");
       number.className = "ln";
       number.setAttribute("aria-hidden", "true");
-      number.textContent = String(i + 1);
+      number.textContent = String(startLine + i);
       var content = document.createElement("span");
       content.className = "lc" + (highlighted ? " hljs" : "");
       // The plain text was escaped above; highlight.js output is already escaped HTML.
-      content.innerHTML = highlighted ? (lines[i] || "&nbsp;") : (lines[i] || "&nbsp;");
+      content.innerHTML = rows[i] || "&nbsp;";
       row.appendChild(number);
       row.appendChild(content);
-      codeEl.appendChild(row);
+      fragment.appendChild(row);
       lineEls.push(row);
     }
+    codeEl.appendChild(fragment);
   }
+
+  function renderPlainChunk(chunkText, startLine) {
+    if (!chunkText.length) return;
+    if (text.length && !text.endsWith("\n")) text += "\n";
+    text += chunkText;
+    var visibleText = chunkText.endsWith("\n") ? chunkText.slice(0, -1) : chunkText;
+    appendRows(visibleText.split("\n").map(escapeHtml), startLine, false);
+  }
+
+  window.appendChunk = function (n, startLine) {
+    if (!initialReady) {
+      pendingQueue.push([n, startLine]);
+      return;
+    }
+    appendChain = appendChain.then(function () {
+      return fetch("/chunk?n=" + n).then(function (response) { return response.text(); })
+        .then(function (value) { renderPlainChunk(value, startLine); });
+    });
+  };
 
   function jumpTo(line) {
     if (!(line > 0) || !lineEls.length) return;
@@ -157,6 +187,9 @@
   fetch("/text").then(function (response) { return response.text(); }).then(function (value) {
     text = value;
     render();
+    initialReady = true;
+    pendingQueue.forEach(function (args) { window.appendChunk(args[0], args[1]); });
+    pendingQueue = [];
     jumpWhenVisible();
   }).catch(function () {
     banner.className = "show";

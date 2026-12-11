@@ -9,6 +9,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,25 +33,40 @@ const val ViewerHost = "viewer.teleply.invalid"
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: Modifier = Modifier) {
+fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: Modifier = Modifier, paging: TextPagingState = TextPagingState()) {
     if (!webPreviewReady(modifier)) return
     val lang = codeLanguage(file.string("lang"), file.string("name"))
     val line = file.optInt("line")
     val total = file.optLong("total_size")
-    val shown = text.toByteArray().size.toLong()
+    val shown = remember(text) { text.toByteArray().size.toLong() }
     val truncated = file.optBoolean("truncated")
     val query = buildString {
         append("dark=").append(if (dark) "1" else "0")
         append("&lang=").append(java.net.URLEncoder.encode(lang, "UTF-8"))
         append("&line=").append(line)
-        if (truncated) {
+        if (paging.active) append("&paged=1") else if (truncated) {
             append("&truncated=1")
             append("&size=").append(shown)
             append("&total=").append(if (total > 0) total else shown)
         }
     }
-    key(text) {
+    val viewerKey = if (paging.active) "${file.string("id")}:${file.string("v")}:${paging.sessionId}:$dark" else "$text:$dark"
+    key(viewerKey) {
+        val latestChunks = remember { java.util.concurrent.atomic.AtomicReference(paging.chunks) }
+        latestChunks.set(paging.chunks)
+        var pageLoaded by remember { mutableStateOf(false) }
+        var pushedChunks by remember { mutableIntStateOf(1) }
         val webView = remember { arrayOfNulls<WebView>(1) }
+        LaunchedEffect(pageLoaded, paging.chunks.size) {
+            val view = webView[0] ?: return@LaunchedEffect
+            if (pageLoaded && paging.active) {
+                for (i in pushedChunks until paging.chunks.size) {
+                    val chunk = paging.chunks[i]
+                    view.evaluateJavascript("window.appendChunk(${chunk.index}, ${chunk.startLine})", null)
+                }
+                pushedChunks = paging.chunks.size
+            }
+        }
         // 11-26: leaving the page destroys the web view, so its renderer is not left behind with every code page.
         DisposableEffect(Unit) { onDispose { releasePreview(webView) } }
         // 11-26: a renderer the system ends must not take the app with it; the page then says so in words.
@@ -75,6 +92,9 @@ fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: M
                         loadWithOverviewMode = false
                     }
                     webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            pageLoaded = true
+                        }
                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                             CrashRecord.note("CodeViewer 渲染进程退出 didCrash=${detail.didCrash()} priority=${detail.rendererPriorityAtExit()}")
                             gone = true
@@ -86,6 +106,11 @@ fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: M
                             if (url.host != ViewerHost) return notFound()
                             return when (val path = url.path.orEmpty().removePrefix("/")) {
                                 "text" -> WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
+                                "chunk" -> {
+                                    val index = url.getQueryParameter("n")?.toIntOrNull()
+                                    val chunk = latestChunks.get().firstOrNull { it.index == index } ?: return notFound()
+                                    WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(chunk.text.toByteArray(Charsets.UTF_8)))
+                                }
                                 "code.html" -> asset(view, "viewer/code.html", "text/html")
                                 "code.js" -> asset(view, "viewer/code.js", "text/javascript")
                                 "highlight.min.js" -> asset(view, "viewer/highlight.min.js", "text/javascript")

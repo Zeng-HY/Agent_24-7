@@ -13,6 +13,21 @@ import androidx.compose.ui.unit.dp
 @Config(sdk=[35],qualifiers="w412dp-h892dp-xxhdpi",application=android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReaderRobolectricTest:ReaderUiScenarios() {
+    @Test fun bigLogShowsNativePagingBarAndLoadsAllChunks() {
+        launch()
+        fixtureList()
+        openChat("原生阅读示例", "demo")
+        compose.runOnIdle {
+            vm.workspace.file(org.json.JSONObject("""{"id":"fp-biglog","name":"big.log","view":"code"}"""))
+        }
+        compose.onNodeWithText("已加载 2.0 MB，共 5.0 MB").assertIsDisplayed()
+        compose.onNodeWithText("加载下一段").performClick()
+        compose.onNodeWithText("已加载 4.0 MB，共 5.0 MB").assertIsDisplayed()
+        compose.onNodeWithText("加载下一段").performClick()
+        compose.onNodeWithText("已加载全部内容").assertIsDisplayed()
+        compose.onNodeWithText("加载下一段").assertDoesNotExist()
+    }
+
     @Test fun topBarSideChatOpensNewConversationInFixture() {
         launch()
         fixtureList()
