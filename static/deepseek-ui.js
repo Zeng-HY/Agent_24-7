@@ -208,7 +208,7 @@
     const ticket={text:text.trim()||(images.length?images.length+' 张图片':'附带的文件'),started:Date.now(),state:'sending',note:'',request_id:body.request_id};
     try{workspaceUI.capture(me,ticket,{transport:'deepseek',body,images,references,originalText:text});}catch(e){localStorage.removeItem(key);toast(e.message,true);return;}
     codexUI.clearImages(me);busy=true;sending=true;controls();updateSendButton();renderMsgs(currentMessages);
-    try{const result=await api('/api/deepseek/send',body);localStorage.removeItem(key);ticket.state=intent==='queue'?'queued':'delivered';ticket.note=result.text||'';}
+    try{const result=await api('/api/deepseek/send',body);localStorage.removeItem(key);ticket.state=intent==='queue'?'queued':'delivered';ticket.note=result.text||'';window.listTouched?.();}
     catch(e){ticket.state='unconfirmed';ticket.note='发送结果待核对：'+e.message;if(active(me))showNote(ticket.note+'。不会自动重发，可点「核对待发送消息」。','warn');}
     finally{workspaceUI.update(me,ticket);busy=false;sending=false;updateSendButton();controls();if(active(me)){await loadConv(true);await refresh(me);}}
   }

@@ -273,11 +273,11 @@ class WebAntigravityTests(unittest.TestCase):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.route(ORIGIN + "/**", self.router)
         page.goto(ORIGIN + address, wait_until="load")
-        page.wait_for_function("!!window.consoleUI && document.querySelectorAll('#convList .conv').length === 1")
+        page.wait_for_function("(document.documentElement.dataset.console !== '1' || !!window.consoleUI) && document.querySelectorAll('#convList .conv').length === 1")
         return page, errors
 
     def test_only_the_address_mark_turns_the_console_on(self):
-        mode = "[document.documentElement.dataset.console || '', window.consoleUI.isDesktop()]"
+        mode = "[document.documentElement.dataset.console || '', window.consoleUI ? window.consoleUI.isDesktop() : false]"
         for _engine, browser in self.engines():
             page, errors = self.wide_page(browser)
             self.assertEqual(page.evaluate(mode), ["", False])

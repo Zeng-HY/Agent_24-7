@@ -214,6 +214,7 @@
     try{
       const result=await api('/api/codex/send',body);if(!result.accepted)throw Error(result.text||'Codex 尚未确认接收');
       ticket.state=result.delivery_state==='queued'?'queued':'delivered';ticket.note=result.text||'已交给 Codex';
+      window.listTouched?.();
       // Preserve the live composer. The accepted send is independent of its new draft.
       if(active(me)){if(ticket.state==='queued')hideNote();else showNote(ticket.note,'ok');}
     }catch(e){
