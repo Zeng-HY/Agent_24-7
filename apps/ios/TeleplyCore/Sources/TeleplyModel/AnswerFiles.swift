@@ -362,7 +362,7 @@ private func linkCharacters(_ runs: [InlineRun], _ range: Range<Int>, url: Strin
     }
     guard range.lowerBound >= 0, range.upperBound <= at, range.lowerBound < range.upperBound else { return nil }
     for (index, run) in runs.enumerated()
-    where bounds[index].0 < range.upperBound && bounds[index].1 > range.lowerBound && run.link != nil {
+    where bounds[index].0 < range.upperBound && bounds[index].1 > range.lowerBound && (run.link != nil || run.math != nil) {
         return nil
     }
     var out: [InlineRun] = []
@@ -386,6 +386,6 @@ private func linkCharacters(_ runs: [InlineRun], _ range: Range<Int>, url: Strin
 
 private extension InlineRun {
     func copy(_ text: String, link: String? = nil) -> InlineRun {
-        InlineRun(text, bold: bold, italic: italic, code: code, strike: strike, link: link ?? self.link, muted: muted)
+        InlineRun(text, bold: bold, italic: italic, code: code, strike: strike, link: link ?? self.link, muted: muted, math: math)
     }
 }

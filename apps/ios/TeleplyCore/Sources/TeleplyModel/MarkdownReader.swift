@@ -12,10 +12,11 @@ public struct InlineRun: Sendable, Equatable {
     /// Only http and https addresses without a user part open (Android safeWebLink); a file entry and a grey note's
     /// reason carry a `teleply-` address instead (AnswerFiles.swift).
     public var link: String?
+    public var math: String? = nil
     public var muted = false
 
     public init(_ text: String, bold: Bool = false, italic: Bool = false, code: Bool = false, strike: Bool = false,
-                link: String? = nil, muted: Bool = false) {
+                link: String? = nil, muted: Bool = false, math: String? = nil) {
         self.text = text
         self.bold = bold
         self.italic = italic
@@ -23,6 +24,7 @@ public struct InlineRun: Sendable, Equatable {
         self.strike = strike
         self.link = link
         self.muted = muted
+        self.math = math
     }
 }
 
@@ -53,6 +55,7 @@ public indirect enum MarkdownBlock: Sendable, Equatable {
     /// A paragraph with a picture drawn in place (§6.1).
     case pictureParagraph([MarkdownPiece])
     case code(language: String, text: String)
+    case math(tex: String, raw: String)
     case quote([MarkdownBlock])
     case callout(CalloutKind, [MarkdownBlock])
     case list(ordered: Bool, start: Int, items: [[MarkdownBlock]])
@@ -75,25 +78,29 @@ public struct CreatedThread: Sendable, Equatable {
 
 public enum MarkdownReader {
     /// Smart punctuation stays off: straight quotes and dashes keep the original text (spec B16).
-    public static func blocks(_ source: String) -> [MarkdownBlock] {
-        blocks(source, Look())
+    public static func blocks(_ source: String, math: Bool = true) -> [MarkdownBlock] {
+        blocks(source, Look(), math: math)
     }
 
     /// An answer's blocks with the files the computer listed for it (§5.1): a link opens the very entry, a picture the
     /// computer can thumb is drawn where the answer put it, and a link that cannot be given says why in grey (§6.1).
     /// [files] nil is an older computer, and the blocks are exactly 0.9.0's.
     public static func answerBlocks(_ source: String, files: [FileRef]?, notes: [FileNote] = [],
-                                    resources: Bool = false) -> [MarkdownBlock] {
+                                    resources: Bool = false, math: Bool = true) -> [MarkdownBlock] {
         var look = Look()
         look.files = files
         look.notes = notes
         look.resources = resources
-        return blocks(source, look)
+        return blocks(source, look, math: math)
     }
 
-    private static func blocks(_ source: String, _ look: Look) -> [MarkdownBlock] {
-        let document = Document(parsing: tidy(source), options: [.disableSmartOpts])
-        return document.children.compactMap { block($0, look) }
+    private static func blocks(_ source: String, _ initial: Look, math: Bool) -> [MarkdownBlock] {
+        let tidied = tidy(source)
+        let extracted = math ? extractMath(tidied, protectingUnclosedDelimiters: true) : ExtractedMath(text: tidied, slots: [])
+        var look = initial
+        look.slots = extracted.slots
+        let document = Document(parsing: extracted.text, options: [.disableSmartOpts])
+        return document.children.flatMap { block($0, look) }
     }
 
     /// What Codex writes for itself goes before an answer is shown, copied or shared (user 10-27, a phone user asked
@@ -169,39 +176,58 @@ public enum MarkdownReader {
         return String(text.dropFirst("teleply-file:".count)).removingPercentEncoding
     }
 
-    static func block(_ markup: any Markup) -> MarkdownBlock? { block(markup, Look()) }
-
-    static func block(_ markup: any Markup, _ look: Look) -> MarkdownBlock? {
+    static func block(_ markup: any Markup, _ look: Look) -> [MarkdownBlock] {
         switch markup {
         case let heading as Heading:
-            return .heading(level: heading.level, runs: runs(heading.children, look))
+            return [.heading(level: heading.level, runs: runs(heading.children, look))]
         case let paragraph as Paragraph:
             // A paragraph with a picture the computer can thumb is split around it; one without stays exactly as
             // 0.9.0 drew it.
             if containsImage(paragraph) && (look.files != nil || look.resources) {
-                return .pictureParagraph(paragraphPieces(Array(paragraph.children), look))
+                return [.pictureParagraph(paragraphPieces(Array(paragraph.children), look))]
             }
-            return .paragraph(runs(paragraph.children, look))
+            return paragraphs(runs(paragraph.children, look))
         case let code as CodeBlock:
-            return .code(language: code.language ?? "", text: code.code)
+            return [.code(language: look.restore(code.language ?? ""), text: look.restore(code.code))]
         case let quote as BlockQuote:
-            return callout(quote, look) ?? .quote(quote.children.compactMap { block($0, look) })
+            return [callout(quote, look) ?? .quote(quote.children.flatMap { block($0, look) })]
         case let list as UnorderedList:
-            return .list(ordered: false, start: 1, items: list.listItems.map { $0.children.compactMap { block($0, look) } })
+            return [.list(ordered: false, start: 1, items: list.listItems.map { $0.children.flatMap { block($0, look) } })]
         case let list as OrderedList:
-            return .list(ordered: true, start: Int(list.startIndex), items: list.listItems.map { $0.children.compactMap { block($0, look) } })
+            return [.list(ordered: true, start: Int(list.startIndex), items: list.listItems.map { $0.children.flatMap { block($0, look) } })]
         case let table as Table:
             // The types pick the eager map: cells and rows are lazy sequences in swift-markdown.
-            let header: [String] = table.head.cells.map { cellText($0) }
-            let rows: [[String]] = table.body.rows.map { row in row.cells.map { cellText($0) } }
-            return .table(header: header, rows: rows)
+            let header: [String] = table.head.cells.map { look.restore(cellText($0)) }
+            let rows: [[String]] = table.body.rows.map { row in row.cells.map { look.restore(cellText($0)) } }
+            return [.table(header: header, rows: rows)]
         case is ThematicBreak:
-            return .rule
+            return [.rule]
         case let html as HTMLBlock:
-            return .html(html.rawHTML)
+            return [.html(look.restore(html.rawHTML))]
         default:
-            return nil
+            return []
         }
+    }
+
+    private static func paragraphs(_ runs: [InlineRun]) -> [MarkdownBlock] {
+        var result: [MarkdownBlock] = []
+        var words: [InlineRun] = []
+        func flush() {
+            if !words.plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                result.append(.paragraph(words))
+            }
+            words.removeAll()
+        }
+        for run in runs {
+            if let tex = run.math, run.text.hasPrefix("$$") || run.text.hasPrefix(#"\["#) {
+                flush()
+                result.append(.math(tex: tex, raw: run.text))
+            } else {
+                words.append(run)
+            }
+        }
+        flush()
+        return result
     }
 
     static func callout(_ quote: BlockQuote, _ look: Look) -> MarkdownBlock? {
@@ -218,16 +244,16 @@ public enum MarkdownReader {
         let rest = String(text[prefix.upperBound...])
         var nodes = Array(paragraph.children.dropFirst())
         if rest.isEmpty, nodes.first is SoftBreak || nodes.first is LineBreak { nodes.removeFirst() }
-        let prefixRuns = rest.isEmpty ? [] : [InlineRun(rest)]
+        let prefixRuns = rest.isEmpty ? [] : textRuns(rest, look)
         var body: [MarkdownBlock] = []
         if !prefixRuns.isEmpty || !nodes.isEmpty {
             if containsImage(paragraph) && (look.files != nil || look.resources) {
                 body.append(.pictureParagraph(paragraphPieces(nodes, look, prefix: prefixRuns)))
             } else {
-                body.append(.paragraph(prefixRuns + runs(nodes: nodes, look: look)))
+                body += paragraphs(prefixRuns + runs(nodes: nodes, look: look))
             }
         }
-        body += quote.children.dropFirst().compactMap { block($0, look) }
+        body += quote.children.dropFirst().flatMap { block($0, look) }
         return .callout(kind, body)
     }
 
@@ -239,6 +265,10 @@ public enum MarkdownReader {
         var notes: [FileNote] = []
         /// A Markdown file's reading view: relative pictures are resources beside the file (§5.6).
         var resources = false
+        var slots: [MathSlot] = []
+        var insideLink = false
+
+        func restore(_ text: String) -> String { restoreMathTokens(text, slots: slots) }
     }
 
     /// A cell's words without their marks: plainText keeps the backticks round inline code.
@@ -278,7 +308,7 @@ public enum MarkdownReader {
         }
         for child in nodes {
             let image = wrappedImage(child)
-            let destination = image?.source ?? ""
+            let destination = look.restore(image?.source ?? "")
             let file = image.flatMap { _ in look.files.flatMap { fileForLink($0, destination) } }
             let picture = file.flatMap { $0.picture ? $0 : nil }
             let resource = image != nil && look.files == nil && look.resources && markdownRelativeResource(destination)
@@ -296,6 +326,15 @@ public enum MarkdownReader {
         return pieces
     }
 
+    private static func textRuns(_ text: String, _ look: Look) -> [InlineRun] {
+        if look.insideLink || look.link != nil {
+            return [InlineRun(look.restore(text), bold: look.bold, italic: look.italic, strike: look.strike, link: look.link)]
+        }
+        return splitMathText(text, slots: look.slots).map { part in
+            InlineRun(part.text, bold: look.bold, italic: look.italic, strike: look.strike, math: part.slot?.tex)
+        }
+    }
+
     static func runs(_ children: MarkupChildren, _ look: Look = Look()) -> [InlineRun] {
         runs(nodes: Array(children), look: look)
     }
@@ -304,7 +343,7 @@ public enum MarkdownReader {
         nodes.flatMap { child -> [InlineRun] in
             switch child {
             case let text as Text:
-                return [InlineRun(text.string, bold: look.bold, italic: look.italic, strike: look.strike, link: look.link)]
+                return textRuns(text.string, look)
             case is SoftBreak:
                 return [InlineRun(" ", bold: look.bold, italic: look.italic, link: look.link)]
             case is LineBreak:
@@ -319,15 +358,17 @@ public enum MarkdownReader {
                 var inner = look; inner.strike = true
                 return runs(strike.children, inner)
             case let code as InlineCode:
-                return [InlineRun(code.code, code: true, link: look.link)]
+                return [InlineRun(look.restore(code.code), code: true, link: look.link)]
             case let link as Link:
-                return linkRuns(link, look)
+                var inner = look
+                inner.insideLink = true
+                return linkRuns(link, inner)
             case let image as Image:
                 return imageRuns(image, look)
             case let html as InlineHTML:
-                return [InlineRun(html.rawHTML)]
+                return [InlineRun(look.restore(html.rawHTML))]
             default:
-                return [InlineRun(child.format())]
+                return [InlineRun(look.restore(child.format()))]
             }
         }
     }
@@ -335,7 +376,7 @@ public enum MarkdownReader {
     /// One link, the way §6.1 shows it: the answer's own file entry when there is one, otherwise the 0.9.0 file page,
     /// a grey note with the reason, a web address, or words only. `#`, `mailto:` and other protocols are words only.
     private static func linkRuns(_ link: Link, _ look: Look) -> [InlineRun] {
-        let destination = link.destination ?? ""
+        let destination = look.restore(link.destination ?? "")
         let file = look.files.flatMap { fileForLink($0, destination) }
         let note = look.files != nil ? noteForLink(look.notes, destination) : nil
         let path = localPath(destination)
@@ -387,11 +428,12 @@ public enum MarkdownReader {
     }
 
     private static func imageRuns(_ image: Image, _ look: Look) -> [InlineRun] {
-        let label = image.plainText.isEmpty ? (image.source ?? "") : image.plainText
-        if let files = look.files, let file = fileForLink(files, image.source ?? "") {
+        let source = look.restore(image.source ?? "")
+        let label = image.plainText.isEmpty ? source : look.restore(image.plainText)
+        if let files = look.files, let file = fileForLink(files, source) {
             return [InlineRun(Labels.english ? "[Image: \(label)]" : "[图片：\(label)]", link: answerItemLink(file))]
         }
-        if let path = localPath(image.source) {
+        if let path = localPath(source) {
             return [InlineRun(Labels.english ? "[Image: \(label)]" : "[图片：\(label)]", link: fileLink(path))]
         }
         return [InlineRun(Labels.english ? "[Image: \(label) · Authorized resources can be viewed in this file]" : "[图片：\(label) · 可在当前文件中查看已授权资源]")]

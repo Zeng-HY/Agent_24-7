@@ -39,6 +39,8 @@ struct AnswerFilesTests {
                     for piece in pieces {
                         if case .words(let runs) = piece { words += runs.plain }
                     }
+                case .math(_, let raw):
+                    words += raw
                 case .quote(let children):
                     walk(children)
                 case .callout(_, let children):
