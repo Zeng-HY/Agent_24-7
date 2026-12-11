@@ -1615,9 +1615,17 @@ class LiveChoiceTests(Base):
         annotation.write_text("permission_preset: AGENT_PERMISSION_PRESET_AUTO", encoding="utf-8")
         self.agent.http_get(self.handler, "choices")
         self.assertEqual(self.handler.sent[-1][1]["permission"]["current"], "auto")
-        self.assertEqual((code,choices["model"]["effort"]), (200,"low"))
+        self.assertEqual(code, 200)
+        model = choices["model"]
+        self.assertEqual(model["current"], "")
+        self.assertIsNone(model["effort"])
+        self.assertIs(model["overridden"], False)
+        self.assertEqual((model["detected"], model["detected_effort"]), ("sample", "low"))
         self.agent.http_post(self.handler,"choose", {"id":"a","kind":"model","value":"sample","effort":"high"})
-        self.assertEqual(self.handler.sent[-1][1]["choices"]["model"]["current"], "sample")
+        model = self.handler.sent[-1][1]["choices"]["model"]
+        self.assertEqual((model["current"], model["effort"]), ("sample", "high"))
+        self.assertIs(model["overridden"], True)
+        self.assertEqual((model["detected"], model["detected_effort"]), ("sample", "high"))
         self.assertEqual(self.handler.sent[-1][1]["message"], "已切换为 Sample (Strong)，下一条消息起生效")
         antigravity.reset()
         antigravity._send_user_message("a","测试")
@@ -1629,6 +1637,11 @@ class LiveChoiceTests(Base):
         antigravity._send_user_message("b", "测试")
         self.assertNotIn("cascadeConfig", self.rpc.call_args.args[1])
 
+    def test_inherited_model_label_and_options(self):
+        model = self.agent._choices("a")["model"]
+        self.assertEqual(model["current_label"], "Sample (Light)")
+        self.assertEqual(model["options"], antigravity._model_catalog()[0])
+
     def test_trajectory_current_model_without_transcript(self):
         for metadata, expected in [
             ({"generatorMetadata": [{"chatModel": {"model": "B"}}]}, "low"),
@@ -1637,7 +1650,8 @@ class LiveChoiceTests(Base):
             antigravity.reset()
             self.replies["GetCascadeTrajectory"] = {"trajectory": metadata}
             model = self.agent._choices("b")["model"]
-            self.assertEqual((model["current"], model["effort"]), ("sample", expected))
+            self.assertEqual(model["current"], "")
+            self.assertEqual((model["detected"], model["detected_effort"]), ("sample", expected))
 
         # Every send with a model override reads the settings again, through the light call and never the whole trajectory.
         antigravity.reset()

@@ -2466,7 +2466,9 @@ class AntigravityAgent(Agent):
             option = next((row for row in models if row["id"] == model), {})
             label = option.get("label", model or "默认模型")
             effort_label = next((e["label"] for e in option.get("efforts", []) if e["id"] == effort), effort)
-            choices["model"] = {"current": model, "effort": effort or None, "overridden": bool(picked),
+            choices["model"] = {"current": model if picked else "", "effort": (effort or None) if picked else None,
+                                "overridden": bool(picked),
+                                "detected": model, "detected_effort": effort or None,
                                 "current_label": label + (f" ({effort_label})" if effort_label else ""),
                                 "options": models}
         return choices

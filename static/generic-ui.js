@@ -331,16 +331,17 @@
           continue;
         }
         const models = item.options || [];
-        const current = models.find(opt => opt.id === item.current);
+        const shown = models.find(opt => opt.id === (item.current || item.detected));
+        const shownEffort = item.current ? item.effort : item.detected_effort;
         for (const opt of models) {
-          const effort = opt.efforts?.some(e => e.id === item.effort) ? item.effort : opt.default_effort;
-          rows.push({name: opt.label, value: opt.id, effort, selected: !inherited && current === opt});
+          const effort = opt.efforts?.some(e => e.id === shownEffort) ? shownEffort : opt.default_effort;
+          rows.push({name: opt.label, value: opt.id, effort, selected: !inherited && shown === opt});
         }
-        chip(kind, title, current?.label || defaultLabel, rows);
-        if (current?.efforts?.length) {
-          const effort = item.effort || current.default_effort;
-          chip('effort', '推理水平', current.efforts.find(e => e.id === effort)?.label || '推理水平',
-            current.efforts.map(e => ({name: e.label, value: current.id, effort: e.id, selected: e.id === effort})));
+        chip(kind, title, shown?.label || defaultLabel, rows);
+        if (shown?.efforts?.length) {
+          const effort = shownEffort || shown.default_effort;
+          chip('effort', '推理水平', shown.efforts.find(e => e.id === effort)?.label || '推理水平',
+            shown.efforts.map(e => ({name: e.label, value: shown.id, effort: e.id, selected: e.id === effort})));
         }
       }
       if (choiceBox.children.length) $('genericComposerTools')?.after(choiceBox);
