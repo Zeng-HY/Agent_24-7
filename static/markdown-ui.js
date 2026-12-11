@@ -284,6 +284,46 @@
     CAUTION: ['caution', '风险提示'],
   };
 
+  let katexLoading = false, katexFailedAt = -Infinity, katexStylesheet;
+
+  function redrawMath() {
+    for (const node of document.querySelectorAll('.tp-math-inline[data-tp-tex], .tp-math-block[data-tp-tex]')) {
+      try {
+        node.innerHTML = window.katex.renderToString(node.dataset.tpTex, {
+          displayMode: node.classList.contains('tp-math-block'), throwOnError: false, strict: false, trust: false,
+        });
+        node.removeAttribute('data-tp-tex');
+      } catch { /* Keep the readable formula. */ }
+    }
+  }
+
+  function ensureKatex() {
+    if (window.katex || katexLoading || Date.now() - katexFailedAt < 10000) return;
+    katexLoading = true;
+    const version = (document.querySelector('script[src*="markdown-ui.js"]')?.getAttribute('src') || '').split('?v=')[1] || '';
+    const suffix = version ? '?v=' + version : '';
+    if (!katexStylesheet) {
+      katexStylesheet = document.createElement('link');
+      katexStylesheet.rel = 'stylesheet';
+      katexStylesheet.href = '/katex/katex.min.css' + suffix;
+      document.head.append(katexStylesheet);
+    }
+    const script = document.createElement('script');
+    script.src = '/katex/katex.min.js' + suffix;
+    script.async = false;
+    script.onload = () => {
+      katexLoading = false;
+      redrawMath();
+      setTimeout(redrawMath, 500);
+    };
+    script.onerror = () => {
+      katexFailedAt = Date.now();
+      katexLoading = false;
+      script.remove();
+    };
+    document.head.append(script);
+  }
+
   function hydrateRichNodes(html, slots) {
     if (!slots.length && !html.includes('[!')) return html;
     const tpl = document.createElement('template');
@@ -361,6 +401,8 @@
               const fallback = document.createElement('code');
               fallback.textContent = slot.tex;
               holder.append(fallback);
+              holder.dataset.tpTex = slot.tex;
+              ensureKatex();
             }
             frag.append(holder);
           } else {
