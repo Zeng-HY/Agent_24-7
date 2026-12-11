@@ -153,7 +153,7 @@
           moreBtn.disabled = true;
           moreBtn.textContent = '读取中…';
           try {
-            const res = await api('/api/chat/children?app=' + encodeURIComponent(c.app) + '&id=' + encodeURIComponent(c.id) + '&offset=0&limit=' + Math.max(50, totalCount));
+            const res = await api('/api/chats/children?app=' + encodeURIComponent(c.app) + '&id=' + encodeURIComponent(c.id) + '&offset=0&limit=' + Math.max(50, totalCount));
             const items = Array.isArray(res?.items) ? res.items : [];
             for (const extra of items) {
               if (!extra?.id || loadedIds.has(extra.id)) continue;
