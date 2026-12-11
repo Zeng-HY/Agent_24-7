@@ -171,6 +171,17 @@ class CatalogTests(unittest.TestCase):
                 rev += 1
                 self.assertEqual(self.h.revision(), rev)
 
+    def test_revision_stays_when_a_row_only_gets_a_newer_time_in_place(self):
+        self.h.catalog()
+        rev = self.h.revision()
+        self.a.rows[1]['updated'] = 3500  # already the first row: a running turn's record being written
+        self.h.refresh_once()
+        self.assertEqual(self.h.catalog()[0]['updated'], 3500)
+        self.assertEqual(self.h.revision(), rev)
+        self.a.rows[0]['updated'] = 2500  # the last row passes the middle one: the order changed
+        self.h.refresh_once()
+        self.assertEqual(self.h.revision(), rev + 1)
+
     def test_refresh_once_leaves_a_slow_agent_to_its_ttl(self):
         self.slow_load()
         self.h.refresh_once()

@@ -456,10 +456,11 @@ class History:
         rows=[]
         for item in items:
             kids=item.get('children') or ()
-            rows.append((item.get('app'),item.get('id'),item.get('updated'),item.get('title'),item.get('status'),
-                         len(kids),sum(c.get('updated') or 0 for c in kids),
-                         sum(c.get('status') in ('running','waiting') for c in kids)))
-        rows.extend((v.get('app'),v.get('id'),v.get('updated')) for v in stray)
+            # The order stands in for the times. A running turn writes its record every second or two: its row's
+            # time moves but the row stays where it is, and a list on screen has nothing to redraw for that.
+            rows.append((item.get('app'),item.get('id'),item.get('title'),item.get('status'),
+                         len(kids),sum(c.get('status') in ('running','waiting') for c in kids)))
+        rows.extend((v.get('app'),v.get('id')) for v in stray)
         fingerprint=hash(tuple(rows))
         if fingerprint!=self.list_print:self.list_revision+=1;self.list_print=fingerprint
     def _store_parts(self,parts):
