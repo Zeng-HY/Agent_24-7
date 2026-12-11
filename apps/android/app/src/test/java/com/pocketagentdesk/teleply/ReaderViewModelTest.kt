@@ -55,7 +55,7 @@ class ReaderViewModelTest {
         var failSend = false
         var hold = false
         val release = CompletableDeferred<Unit>()
-        val rows = listOf(Chat("a", "a", app = "codex", updated = 2000, created = 2000),
+        var rows = listOf(Chat("a", "a", app = "codex", updated = 2000, created = 2000),
             Chat("b", "b", app = "codex", updated = 1000, created = 1000))
         override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
             reads++
@@ -74,6 +74,105 @@ class ReaderViewModelTest {
             return org.json.JSONObject().put("request_id", body.string("request_id")).put("accepted", true)
         }
     }
+    private val originalRows = listOf(Chat("a", "a", app = "codex", updated = 2000),
+        Chat("b", "b", app = "codex", updated = 1000), Chat("c", "c", app = "codex", updated = 500))
+    private val promotion = ChatPromotion("codex", "c", 3000, 500, null, 30_000)
+
+    @Test fun promotedRowsMovesOnlyThatRowUnderUpdatedSort() {
+        val result = promotedRows(originalRows, promotion, "updated", false)
+        assertEquals(listOf("c", "a", "b"), result.map { it.id })
+        assertEquals(3000L, result.first().updated)
+        val mixed = listOf(originalRows[1], originalRows[2], originalRows[0])
+        assertEquals(listOf("c", "b", "a"), promotedRows(mixed, promotion, "updated", false).map { it.id })
+    }
+    @Test fun promotedRowsKeepsPlaceUnderCreatedSort() {
+        val result = promotedRows(originalRows, promotion, "created", false)
+        assertEquals(listOf("a", "b", "c"), result.map { it.id })
+        assertEquals(3000L, result.last().updated)
+    }
+    @Test fun promotedRowsInsertsNewRowOnlyWhenAllowed() {
+        val new = promotion.copy(id = "n", before = null, created = Chat("n", "n", app = "codex"))
+        for (sort in listOf("updated", "created")) {
+            assertEquals(listOf("n", "a", "b", "c"), promotedRows(originalRows, new, sort, true).map { it.id })
+            assertEquals(originalRows, promotedRows(originalRows, new, sort, false))
+        }
+    }
+    @Test fun promotionCaughtUpNeedsANewerRowOrTheNewRow() {
+        val row = originalRows[1]
+        val p = promotion.copy(id = row.id, before = 1000)
+        assertFalse(promotionCaughtUp(p, originalRows.take(1)))
+        assertTrue(promotionCaughtUp(p.copy(before = null), listOf(row)))
+        assertFalse(promotionCaughtUp(p, listOf(row)))
+        assertTrue(promotionCaughtUp(p, listOf(row.copy(updated = 1001))))
+    }
+
+    private fun TestScope.pollFirstPage() { advanceTimeBy(10_000); runCurrent() }
+
+    @Test fun newChatStaysFirstUntilTheComputerListsIt() = runTest(dispatcher) {
+        val api = ActivityApi()
+        val vm = ready(api, now = { testScheduler.currentTime })
+        try {
+            vm.live(true); runCurrent()
+            val before = api.reads
+            vm.jobs.submit(NewJob("request", "codex", "", true, "", "消息", body = "{}", pending = "{}")); runCurrent()
+            assertEquals(before + 1, api.reads)
+            assertEquals(listOf("n1", "a", "b"), vm.state.value.chats.map { it.id })
+            val (a, b) = api.rows
+            val n = Chat("n1", "电脑给的标题", app = "codex", updated = 3000)
+            api.rows = listOf(n, a, b); pollFirstPage()
+            assertEquals(n, vm.state.value.chats.first())
+            api.rows = listOf(a.copy(updated = 4000), n, b); pollFirstPage()
+            assertEquals("a", vm.state.value.chats.first().id)
+        } finally { vm.live(false) }
+    }
+
+    private fun TestScope.sendAndReturn(vm: ReaderViewModel, api: ActivityApi) {
+        vm.open(api.rows.last()); runCurrent(); vm.live(true); runCurrent()
+        vm.composer.edit("消息"); runCurrent(); vm.composer.send(); runCurrent()
+        assertEquals("b", vm.state.value.chats.first().id)
+        vm.back(); runCurrent(); vm.live(true); runCurrent()
+    }
+    @Test fun sentRowStaysFirstWhileOldPcListIsStale() = runTest(dispatcher) {
+        val api = ActivityApi(null)
+        val vm = ready(api, now = { testScheduler.currentTime })
+        try {
+            sendAndReturn(vm, api)
+            val before = api.reads
+            pollFirstPage()
+            assertEquals(before + 1, api.reads)
+            assertEquals("b", vm.state.value.chats.first().id)
+            api.rows = listOf(api.rows[1].copy(updated = 2500), api.rows[0])
+            pollFirstPage()
+            assertEquals(api.rows, vm.state.value.chats)
+        } finally { vm.live(false) }
+    }
+    @Test fun promotionEndsAfterThirtySeconds() = runTest(dispatcher) {
+        val api = ActivityApi(null)
+        val vm = ready(api, now = { testScheduler.currentTime })
+        try {
+            sendAndReturn(vm, api)
+            repeat(2) { pollFirstPage() }
+            assertEquals("b", vm.state.value.chats.first().id)
+            pollFirstPage()
+            assertEquals(api.rows, vm.state.value.chats)
+        } finally { vm.live(false) }
+    }
+    @Test fun archivingAPromotedRowForgetsIt() = runTest(dispatcher) {
+        val api = ActivityApi()
+        val vm = ready(api, now = { testScheduler.currentTime })
+        try {
+            vm.live(true); runCurrent()
+            val row = Chat("n1", "新对话", app = "codex", status = "idle")
+            vm.onChatActivity(api.a.id, row.app, row.id, row); runCurrent()
+            assertEquals(row.id, vm.state.value.chats.first().id)
+            vm.archive(vm.state.value.chats.first()); runCurrent()
+            repeat(2) {
+                pollFirstPage()
+                assertFalse(vm.state.value.chats.any { it.id == row.id })
+            }
+        } finally { vm.live(false) }
+    }
+
     private suspend fun TestScope.sendToSecondRow(revision: Long?, fail: Boolean = false, sort: String = "updated"): Pair<List<Chat>, Int> {
         val api = ActivityApi(revision)
         val vm = ready(api)
@@ -137,8 +236,8 @@ class ReaderViewModelTest {
     private val dispatcher=StandardTestDispatcher()
     @Before fun setup() { Dispatchers.setMain(dispatcher) }
     @After fun cleanup() { Dispatchers.resetMain() }
-    private suspend fun TestScope.ready(api:TestApi=TestApi(),store:TestStore=TestStore(),accountDeleted:()->Unit={}):ReaderViewModel {
-        val vm=ReaderViewModel(store,accountDeleted=accountDeleted) { api };advanceUntilIdle();vm.connect("https://example.invalid");advanceUntilIdle();vm.login("fixture","test");advanceUntilIdle();vm.select(api.a);advanceUntilIdle();return vm
+    private suspend fun TestScope.ready(api:TestApi=TestApi(),store:TestStore=TestStore(),now: () -> Long = { System.currentTimeMillis() },accountDeleted:()->Unit={}):ReaderViewModel {
+        val vm=ReaderViewModel(store,accountDeleted=accountDeleted,now=now) { api };advanceUntilIdle();vm.connect("https://example.invalid");advanceUntilIdle();vm.login("fixture","test");advanceUntilIdle();vm.select(api.a);advanceUntilIdle();return vm
     }
     @Test fun forkOpensChildOnceAndRestoresOnlyUnsentPrompt() = runTest(dispatcher) {
         for (sent in listOf(true, false)) {

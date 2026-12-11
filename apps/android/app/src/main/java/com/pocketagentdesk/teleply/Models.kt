@@ -162,15 +162,32 @@ internal fun parseListRevision(status: JSONObject): Long? {
     return (status.opt("list_revision") as? Number)?.toLong()
 }
 
-internal fun bumpChatToTop(chats: List<Chat>, app: String, id: String, updatedAt: Long, sort: String, fallback: Chat? = null): List<Chat> {
-    val index = chats.indexOfFirst { it.app == app && it.id == id }
-    val original = chats.getOrNull(index) ?: fallback ?: return chats
-    val updated = maxOf(original.updated, updatedAt, (chats.maxOfOrNull { it.updated } ?: 0L) + 1)
-    val rows = chats.toMutableList()
-    if (index >= 0) rows[index] = original.copy(updated = updated)
-    else rows.add(original.copy(updated = updated, created = original.created.takeIf { it > 0 } ?: updatedAt))
-    if (sort == "created" && index >= 0) return rows
-    return rows.sortedWith(compareByDescending<Chat> { if (sort == "created") it.created else it.updated }.thenBy { it.app }.thenBy { it.id })
+internal const val PROMOTION_KEEP_MS = 30_000L
+
+/** A row this phone moved to the front itself (it sent to it, or made it) before the computer's list said so.
+ *  [before] is the row's `updated` as the computer last gave it (null for a conversation the list did not have);
+ *  [created] is the row shown until the computer lists the new conversation. */
+internal data class ChatPromotion(val app: String, val id: String, val stamp: Long, val before: Long?, val created: Chat?, val expires: Long) {
+    val key: String get() = "$app:$id"
+}
+
+/** Whether the computer's first page already shows what the promotion stood in for. */
+internal fun promotionCaughtUp(p: ChatPromotion, page: List<Chat>): Boolean {
+    val row = page.firstOrNull { it.app == p.app && it.id == p.id } ?: return false
+    return p.before == null || row.updated > p.before
+}
+
+/** [rows] with the promoted row in front: first under 更新时间; under 创建时间 a listed row keeps its place and only
+ *  a new one ([created], when [insert]) goes first. The other rows keep their order. */
+internal fun promotedRows(rows: List<Chat>, p: ChatPromotion, sort: String, insert: Boolean): List<Chat> {
+    val index = rows.indexOfFirst { it.app == p.app && it.id == p.id }
+    if (index >= 0) {
+        val row = rows[index].let { if (it.updated < p.stamp) it.copy(updated = p.stamp) else it }
+        if (sort == "created") return rows.toMutableList().also { it[index] = row }
+        return listOf(row) + rows.filterIndexed { i, _ -> i != index }
+    }
+    val made = p.created?.takeIf { insert } ?: return rows
+    return listOf(made.copy(updated = maxOf(made.updated, p.stamp))) + rows
 }
 /**
  * Fields a message keeps besides its text: a tool step's title and changes; Claude's checklist (plan: items), next-step
