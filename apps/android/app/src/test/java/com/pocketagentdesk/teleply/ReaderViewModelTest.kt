@@ -50,6 +50,75 @@ open class TestApi:ReadApi {
 }
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderViewModelTest {
+    private class ActivityApi(val revision: Long? = 1) : TestApi() {
+        var reads = 0
+        var failSend = false
+        var hold = false
+        val release = CompletableDeferred<Unit>()
+        val rows = listOf(Chat("a", "a", app = "codex", updated = 2000, created = 2000),
+            Chat("b", "b", app = "codex", updated = 1000, created = 1000))
+        override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
+            reads++
+            if (hold) release.await()
+            return Page(rows)
+        }
+        override suspend fun detail(device: String, route: String, query: Map<String, String?>, body: org.json.JSONObject?) = when (route) {
+            "status" -> org.json.JSONObject().put("list_revision", revision)
+            "chat/new" -> org.json.JSONObject().put("state", "dispatching")
+            "chat/new/state" -> org.json.JSONObject().put("state", "accepted").put("id", "n1").put("title", "新对话")
+            else -> org.json.JSONObject()
+        }
+        override suspend fun control(device: String, chat: String, fresh: Boolean) = Control(available = true)
+        override suspend fun command(device: String, route: String, body: org.json.JSONObject): org.json.JSONObject {
+            if (failSend) throw ServiceFailure(409, notSubmitted = true)
+            return org.json.JSONObject().put("request_id", body.string("request_id")).put("accepted", true)
+        }
+    }
+    private suspend fun TestScope.sendToSecondRow(revision: Long?, fail: Boolean = false, sort: String = "updated"): Pair<List<Chat>, Int> {
+        val api = ActivityApi(revision)
+        val vm = ready(api)
+        try {
+            vm.listDisplay(sort = sort); runCurrent()
+            vm.live(true); runCurrent()
+            vm.open(api.rows.last()); runCurrent(); vm.live(true); runCurrent()
+            api.hold = true; api.failSend = fail
+            val before = api.reads
+            vm.composer.edit("消息"); runCurrent(); vm.composer.send(); runCurrent()
+            assertEquals(if (fail) "未接收" else "已接收", vm.composer.state.value.submissions.first().label)
+            return vm.state.value.chats to (api.reads - before)
+        } finally { api.release.complete(Unit); vm.live(false) }
+    }
+    @Test fun sendingMessageMovesRowToTopAndRefreshesFirstPage() = runTest(dispatcher) {
+        val (rows, reads) = sendToSecondRow(10)
+        assertEquals("b", rows.first().id); assertTrue(rows.first().updated > 2000)
+        assertEquals(1, reads)
+    }
+    @Test fun sendingMessageOnOldPcMovesRowWithoutReload() = runTest(dispatcher) {
+        val (rows, reads) = sendToSecondRow(null)
+        assertEquals("b", rows.first().id); assertTrue(rows.first().updated > 2000)
+        assertEquals(0, reads)
+    }
+    @Test fun failedSendAndCreatedSortDoNotReorderExistingRows() = runTest(dispatcher) {
+        val (failed, reads) = sendToSecondRow(10, fail = true)
+        assertEquals(listOf("a", "b"), failed.map { it.id }); assertEquals(0, reads)
+        val (created, refreshes) = sendToSecondRow(10, sort = "created")
+        assertEquals(listOf("a", "b"), created.map { it.id }); assertTrue(created.last().updated > 2000)
+        assertEquals(1, refreshes)
+    }
+    @Test fun acceptedNewChatMovesToTopEvenOffPreviewPage() = runTest(dispatcher) {
+        val api = ActivityApi()
+        val vm = ready(api)
+        try {
+            vm.live(true); runCurrent()
+            val before = api.reads
+            api.hold = true
+            vm.jobs.submit(NewJob("request", "codex", "", true, "", "消息", body = "{}", pending = "{}")); runCurrent()
+            assertEquals(Screen.Chats, vm.state.value.screen)
+            assertEquals("n1", vm.state.value.chats.first().id)
+            assertEquals(before + 1, api.reads)
+        } finally { api.release.complete(Unit); vm.live(false) }
+    }
+
     @Test fun notificationRechecksDeviceAndResumesAfterSameOwnerLogin()=runTest(dispatcher) {
         val api=TestApi();val vm=ready(api)
         val key=ChatKey(vm.state.value.scope,api.b.id,"notification-chat")

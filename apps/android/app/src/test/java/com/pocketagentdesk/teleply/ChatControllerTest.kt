@@ -29,6 +29,28 @@ private class CommandApi:TestApi() {
 }
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatControllerTest {
+    @Test fun acceptedCallbackFiresOnlyOnAcceptedSend() = runTest {
+        for ((app, action) in listOf("codex" to "send", "claude" to "send", "codex" to "fail", "codex" to "stop")) {
+            val api = object : TestApi() {
+                override suspend fun control(device: String, chat: String, fresh: Boolean) = Control(available = true, running = action == "stop", turn = "turn")
+                override suspend fun command(device: String, route: String, body: JSONObject): JSONObject {
+                    if (action == "fail") throw ServiceFailure(409, notSubmitted = true)
+                    return JSONObject().put("request_id", body.string("request_id")).put("accepted", true).put("pressed", app == "claude")
+                }
+            }
+            val controller = ChatController(backgroundScope, DraftStore())
+            val calls = mutableListOf<ChatKey>()
+            controller.accepted = { calls += it }
+            val target = key.copy(app = app)
+            controller.bind(target, api, true, false) {}; runCurrent()
+            controller.edit("消息"); runCurrent()
+            if (action == "stop") controller.stop() else controller.send()
+            runCurrent()
+            assertEquals(1, controller.state.value.submissions.size)
+            assertEquals(if (action == "send") listOf(target) else emptyList(), calls)
+        }
+    }
+
     @Test fun disconnectReconnectAndBackgroundCancelSubscription()=runTest {
         var connections=0;var cancellations=0
         val api=object:TestApi() {

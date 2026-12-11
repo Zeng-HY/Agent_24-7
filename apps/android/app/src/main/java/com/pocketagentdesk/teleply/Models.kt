@@ -161,6 +161,17 @@ internal fun parseListRevision(status: JSONObject): Long? {
     if (!status.has("list_revision") || status.isNull("list_revision")) return null
     return (status.opt("list_revision") as? Number)?.toLong()
 }
+
+internal fun bumpChatToTop(chats: List<Chat>, app: String, id: String, updatedAt: Long, sort: String, fallback: Chat? = null): List<Chat> {
+    val index = chats.indexOfFirst { it.app == app && it.id == id }
+    val original = chats.getOrNull(index) ?: fallback ?: return chats
+    val updated = maxOf(original.updated, updatedAt, (chats.maxOfOrNull { it.updated } ?: 0L) + 1)
+    val rows = chats.toMutableList()
+    if (index >= 0) rows[index] = original.copy(updated = updated)
+    else rows.add(original.copy(updated = updated, created = original.created.takeIf { it > 0 } ?: updatedAt))
+    if (sort == "created" && index >= 0) return rows
+    return rows.sortedWith(compareByDescending<Chat> { if (sort == "created") it.created else it.updated }.thenBy { it.app }.thenBy { it.id })
+}
 /**
  * Fields a message keeps besides its text: a tool step's title and changes; Claude's checklist (plan: items), next-step
  * box (next: tool_id, recap, ask, actions, open) and proposed task (task: title, brief, offer); a DeepSeek subagent

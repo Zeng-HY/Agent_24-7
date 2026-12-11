@@ -60,6 +60,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     var pollPaused:()->Boolean = { false }
     /** The conversation's state was read from the computer (entering, a poll, after a send, an action's reply). */
     var seen:(ChatKey)->Unit = {}
+    var accepted: (ChatKey) -> Unit = {}
     private fun isClaudeLayout(app:String)=catalog().cardLayout(app)=="claude.v1"
     private fun isCodexLayout(app:String)=catalog().cardLayout(app)=="codex.v1"
     private val mutable=MutableStateFlow(ComposerState())
@@ -504,12 +505,14 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                 // The computer pressed Enter in Claude's box. Whether Claude read it is then looked for in its record (web chat/check).
                 val pressed=record.copy(label="已接收",body=JSONObject(record.body).put(ClaudeOffset,result.optLong("offset")).put(ClaudeCheckText,result.string("check_text").ifBlank { body.string("text") }).toString())
                 save(pressed,synthetic)
+                accepted(k)
                 markSteerAccepted(k,pressed)
                 scope.launch { confirmClaude(pressed,service,synthetic) }
             } else {
                 val label=if(action=="stop" && result.optBoolean("ended")) "该轮已结束" else receiptLabel(result.string("delivery_state").ifBlank { if(result.optBoolean("accepted")) "accepted" else "unknown" },result,action)
                 val saved=record.copy(label=label)
                 save(saved,synthetic)
+                if (action == "send" && label in setOf("已接收", "已排队", "已送达")) accepted(k)
                 // 11-27 S5: the waiting line's seconds start when the computer's answer says it took the steer.
                 markSteerAccepted(k,saved)
             }

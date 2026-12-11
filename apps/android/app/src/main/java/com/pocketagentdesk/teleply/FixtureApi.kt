@@ -209,17 +209,19 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         if (query == "expired") throw ServiceFailure(401)
         // 文件预览示例 is an older row (page 2) so that the demo's first page keeps the rows other examples count on;
         // searching for it finds it on the first page.
+        val previewMoved = sort == "updated" && world.sentAt(FixtureWorld.PREVIEW_CHAT) != null
         val rows = when {
-            cursor != null -> listOf(FixtureWorld.PREVIEW_CHAT)
-            query.isNotBlank() -> world.firstPage() + FixtureWorld.PREVIEW_CHAT
+            cursor != null -> if (previewMoved) emptyList() else listOf(FixtureWorld.PREVIEW_CHAT)
+            query.isNotBlank() || previewMoved -> world.firstPage() + FixtureWorld.PREVIEW_CHAT
             else -> world.firstPage()
         }
         val has = world.appsOf(device)
         val visible = if(groupDelegated) world.grouped(device,rows.filter { it.app in has },app) else rows
         val shown = visible.filter { it.app in has && (app == "all" || it.app in listSourceIDs(app)) && (query.isBlank() || it.title.contains(query) || it.folder.contains(query)) && statusMatches(it.status, status) }
         // The second page is the one finished row above: a list of another state has none.
-        val more = cursor == null && query.isBlank() && statusMatches("idle", status)
-        return Page(shown.map { it.copy(created = it.updated) }, if (more) "page2" else null, more)
+        val more = !previewMoved && cursor == null && query.isBlank() && statusMatches("idle", status)
+        val ordered = if (sort == "updated") shown.sortedByDescending { world.sentAt(it) ?: 0L } else shown
+        return Page(ordered.map { it.copy(created = it.updated, updated = world.sentAt(it) ?: it.updated) }, if (more) "page2" else null, more)
     }
 
     private fun statusMatches(value: String, filter: String) = when (filter) {
@@ -366,6 +368,8 @@ class FixtureWorld {
         child(row).put("ok", true).put("prompt_sent", prompt.isNotBlank())
     }
 
+    private val sendTimes = mutableMapOf<String, Long>()
+    fun sentAt(row: Chat) = sendTimes[chatKey(row)]
     private val created = mutableListOf<Pair<Chat, String>>()
     private val queues = mutableMapOf<String, MutableMap<String, Queued>>()
     private var codexAnswered = false
@@ -636,7 +640,7 @@ class FixtureWorld {
         }
         val rid = body.string(if (route == "stop") "operation_id" else "request_id")
         val queue = queues.getOrPut(app) { linkedMapOf() }
-        if (app == "claude" && route == "send") return claudeSend(body)
+        if (app == "claude" && route == "send") return claudeSend(body).also { sendTimes[app + ":" + body.string("id")] = System.currentTimeMillis() }
         if (body.string("plan_id").isNotBlank()) planDone = true
         val state = when {
             route == "answer" -> { codexAnswered = true; "accepted" }
@@ -650,6 +654,7 @@ class FixtureWorld {
                 "accepted"
             }
         }
+        if (route == "send") sendTimes[app + ":" + body.string("id")] = System.currentTimeMillis()
         val result = JSONObject().put("request_id", rid).put("accepted", true).put("delivery_state", state).put("server_ms", 20)
         receipts[rid] = JSONObject().put("request_id", rid).put("state", state).put("result", result)
         return result

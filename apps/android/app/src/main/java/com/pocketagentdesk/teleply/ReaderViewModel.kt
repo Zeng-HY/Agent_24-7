@@ -216,6 +216,14 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             val raw = runCatching { JSONObject(composer.state.value.control.raw) }.getOrNull()
             if (raw != null) workspace.prefetchClaudeCatalog(k, raw.optJSONObject("settings")?.optString("model").orEmpty(), raw.optBoolean("catalog_quiet"))
         }
+        composer.accepted = { k -> onChatActivity(k.device, k.app, k.chat) }
+        jobs.accepted = { job ->
+            val pending = job.pendingJson()
+            val app = pending.string("app").ifBlank { job.app }
+            val row = Chat(job.createdId, pending.string("title").ifBlank { job.text }, pending.string("folder").ifBlank { job.folder },
+                status = "running", app = app, created = job.created)
+            state.value.device?.let { onChatActivity(it.id, app, row.id, row) }
+        }
         workspace.created={ job -> jobCreated(job) }
         workspace.adopted={ job -> jobs.adopt(job) }
         jobs.settle={ job -> if(isNewPage(state.value.chat) && state.value.chat?.id==job.preview) finishJob(job) }
@@ -921,6 +929,25 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             }
         }
         if(g!=null) commit(g,merge) else mutable.update(merge)
+    }
+
+    private var bumpRefreshJob: Job? = null
+    private fun refreshListSoon() {
+        if (state.value.device == null || state.value.expired) return
+        bumpRefreshJob?.cancel()
+        bumpRefreshJob = viewModelScope.launch {
+            try { mergeFirstPage() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+
+    internal fun onChatActivity(deviceId: String, app: String, chatId: String, fallback: Chat? = null) {
+        if (state.value.device?.id != deviceId || chatId.isBlank()) return
+        mutable.update { s ->
+            val insert = fallback?.takeIf { s.query.isBlank() && (s.listSource == "all" || it.app in listSourceIDs(s.listSource)) &&
+                (s.listStatus == "all" || s.listStatus == it.status) }
+            s.copy(chats = bumpChatToTop(s.chats, app, chatId, now(), s.listSort, insert))
+        }
+        if (lastListRevisionDevice == deviceId && lastListRevision != null) refreshListSoon()
     }
 
     // --- 左滑归档 and 撤销 (web archive-ui.js): the archive is made on the computer; the row leaves the list at once.

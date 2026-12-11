@@ -90,6 +90,7 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
         set(value) { val was = field; field = value; if (value != was) jobs.value.find { it.preview == value }?.let { check(it) } }
     /** An accepted job whose page is on screen: open its conversation (the page decides whether it can now). */
     var settle: (NewJob) -> Unit = {}
+    var accepted: (NewJob) -> Unit = {}
     /** The wait between two looks; tests on the JVM look again at once (their main clock does not run by itself). */
     var pause: suspend (Long) -> Unit = { delay(it) }
 
@@ -133,6 +134,7 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
             val now = current(job.request) ?: return@launch
             val next = now.copy(pending = pending.toString(), note = "")
             put(next)
+            if (owner == k && now.state != "accepted" && next.accepted) accepted(next)
             if (next.state != "failed") check(next)
         }
     }
@@ -157,6 +159,7 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
                 val pending = if (r.string("state") == "draft") JSONObject(r.toString()).put("state", "unconfirmed").put("can_submit", true).put("message", "还没有发送记录。点「继续发送」不会重复创建对话。") else r
                 val next = now.copy(pending = pending.toString(), note = "")
                 put(next)
+                if (owner == k && now.state != "accepted" && next.accepted) accepted(next)
                 when (next.state) {
                     "accepted" -> { if (onScreen == next.preview) settle(next); return@launch }
                     "failed" -> return@launch
