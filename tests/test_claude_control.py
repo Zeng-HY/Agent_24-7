@@ -243,7 +243,7 @@ class Tests(unittest.TestCase):
         desk=Desktop();desk._claude_root=lambda:(1,SimpleNamespace(DocumentControl=lambda **kw:doc));desk._value=lambda _:''
         with self.assertRaises(chats.ChatError):Controller(desk)._document({'id':'wanted','title':'same'})
     def test_menu_choice_and_duplicate_request(self):
-        ctrl=Control();c=Controller(Desktop());c._dismiss_popup=lambda *a:None;item={'id':'s','title':'test'};s={'model':'a','effort':'low','mode':'plan','recorded_at':100}
+        ctrl=Control();c=Controller(Desktop());c._dismiss_popup=lambda *a:None;c._confirm_model_switch=lambda *a:False;item={'id':'s','title':'test'};s={'model':'a','effort':'low','mode':'plan','recorded_at':100}
         option={'name':'Model B','type':'MenuItemControl','selected':False};c._menu=lambda *a:[(ctrl,option)];c._read=lambda _: {'settings':{'model':'b'}}
         revision=signature([{k:v for k,v in s.items() if k!='recorded_at'},['Model B']]);token=c._ticket('s','model',option,revision)
         with patch('claude_control.chats.find',return_value=item),patch('claude_control.settings',return_value=s):
