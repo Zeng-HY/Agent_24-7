@@ -30,6 +30,8 @@ RECOVERY_WAIT=5            # first wait before a restart round; doubles up to RE
 RECOVERY_WAIT_MAX=60
 LONG_CONNECTION=600        # a round that stayed connected this long resets the wait to RECOVERY_WAIT
 REASON_REPORT_INTERVAL=600 # the same backend failure is written again only this often
+BACKEND_PROBE_TRIES=3
+BACKEND_PROBE_GAP=1
 
 
 def local_action(uri):
@@ -152,8 +154,12 @@ class DesktopController:
             site_name=desktop.SITE_NAMES[site] if site else '自定义（'+(urlsplit(origin).netloc or origin)+'）')
 
     def show(self):
-        if self.window:
-            self.window.show();self.window.restore()
+        if not self.window:return
+        self.window.show()
+        shell=getattr(self,'shell',None)
+        if shell is not None:
+            try:shell.restore_if_minimized()
+            except Exception:pass
 
     def console_url(self):
         port = self.cfg.get('port', 8765)
@@ -189,9 +195,14 @@ class DesktopController:
             if existing is not None and existing.poll() is not None:
                 self.local_backend = None
                 existing = None
-            if desktop.healthy(self.cfg):
-                return self.local_backend
             if existing is not None:
+                waiter = cancel if cancel is not None else self.stop
+                for attempt in range(BACKEND_PROBE_TRIES):
+                    if desktop.healthy(self.cfg):
+                        return existing
+                    if attempt + 1 < BACKEND_PROBE_TRIES and (waiter.wait(BACKEND_PROBE_GAP) or self.stop.is_set()):
+                        return None
+                self._log('本机服务：进程还在但连探 3 次都没回应，先结束再重新启动')
                 existing.terminate()
                 try:
                     existing.wait(timeout=5)
@@ -200,9 +211,8 @@ class DesktopController:
                     existing.wait(timeout=3)
                 self.local_backend = None
             proc = desktop.backend(self.cfg, cancel if cancel is not None else self.stop)
-            if proc is not None:
-                self.local_backend = proc
-            return self.local_backend
+            self.local_backend = proc
+            return proc
 
     def ensure_local_backend(self):
         def start():
@@ -227,17 +237,7 @@ class DesktopController:
                 self.shell.console_view()
             self.show()
             return
-        self._acquire_local_backend(self.stop)
-        env=os.environ.copy();env['AR_DATA_DIR']=str(DATA)
-        cmd=desktop.command('--console')
-        if not getattr(sys,'frozen',False) and not Path(cmd[0]).is_file():
-            cmd=[sys.executable,str(ASSETS/'relay_desktop.py'),'--console']
-        try:
-            subprocess.Popen(cmd,cwd=DATA,env=env,stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
-        except Exception:
-            url='http://127.0.0.1:'+str(self.cfg['port'])+'/?t='+desktop.quote(str(self.cfg.get('token') or ''))+'&console=1'
-            webbrowser.open(url)
+        self.show()
 
     def close_window(self):
         if self.exiting:return True
@@ -479,6 +479,22 @@ class DesktopController:
             self._log(f'本机服务：没启动起来（{message}），{wait:g} 秒后再试')
             reports[message]=now+REASON_REPORT_INTERVAL
 
+    def _load_console(self):
+        shell=getattr(self,'shell',None)
+        if not shell or not getattr(shell,'enable_console',False):return
+        try:shell.ensure_console_loaded(self.console_url())
+        except Exception as exc:self._console_failed(exc)
+
+    def _console_failed(self,exc):
+        now=time.monotonic()
+        reports=getattr(self,'_backend_reports',None)
+        if reports is None:reports=self._backend_reports={}
+        key='console:'+type(exc).__name__
+        next_at=reports.get(key)
+        if next_at is None or now>=next_at:
+            self._log(f'中控台：页面没能载入（{type(exc).__name__}），手机连接照常')
+            reports[key]=now+REASON_REPORT_INTERVAL
+
     async def run_agent(self,cancel):
         wait=RECOVERY_WAIT
         while not self.stop.is_set() and not cancel.is_set():
@@ -500,14 +516,13 @@ class DesktopController:
         try:
             try:
                 owned=await asyncio.to_thread(self._acquire_local_backend,cancel)
-                if self.shell and getattr(self.shell,'enable_console',False):
-                    self.shell.ensure_console_loaded(self.console_url())
             except asyncio.CancelledError:raise
             except ValueError as exc:
                 if self.stop.is_set() or cancel.is_set():return 'stopped',wait
                 self.online=False;self.state='连接失败';self.detail=str(exc)
                 self._backend_failed(str(exc),wait)
                 return 'backend',wait
+            self._load_console()
             def state(value):
                 nonlocal online_since
                 self.online=value=='online'
@@ -611,6 +626,13 @@ class DesktopController:
             self.shell.invoke(lambda:self.shell.local.CoreWebView2.ExecuteScriptAsync('window.render('+json.dumps(view)+')'))
         except Exception:pass
 
+    def _initial_window(self):
+        if getattr(self,'step',1)!=0:return 440,640,(380,520)
+        try:record=desktop.console_window_record(desktop.preferences().get('console_window')) if hasattr(self,'cfg') else None
+        except Exception:record=None
+        w,h=desktop.console_initial_size(record,*desktop.primary_work_area())
+        return w,h,(min(desktop.CONSOLE_MIN_SIZE[0],w),min(desktop.CONSOLE_MIN_SIZE[1],h))
+
     def run(self):
         import webview,pystray
         init_bg='#f6f7f9'
@@ -623,11 +645,7 @@ class DesktopController:
             except OSError:pass
         from PIL import Image
         webview.settings['ALLOW_FILE_URLS']=False;webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=False
-        is_console_home=(getattr(self,'step',1)==0)
-        saved_win=(desktop.preferences().get('console_window') or {}) if is_console_home and hasattr(self,'cfg') else {}
-        init_w=int(saved_win.get('width') or 1360) if is_console_home else 440
-        init_h=int(saved_win.get('height') or 860) if is_console_home else 640
-        init_min=(920,580) if is_console_home else (380,520)
+        init_w,init_h,init_min=self._initial_window()
         self.window=webview.create_window('遥应',html='<html></html>',width=init_w,height=init_h,min_size=init_min,hidden=self.hidden,js_api=None,background_color=init_bg)
         def configure():
             from relay_shell import Shell

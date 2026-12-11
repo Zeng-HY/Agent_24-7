@@ -15,7 +15,6 @@ import chats
 import claude_control
 import claude_headless
 import console_layout
-import desktop_console
 import relay_controller
 import remote
 from agents.claude import ClaudeAgent
@@ -44,6 +43,46 @@ class DesktopConsoleBackendTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_standalone_console_launcher_is_gone(self):
+        root = Path(relay_controller.__file__).resolve().parent
+        for name in ('desktop_console.py', '打开中控台.cmd'):
+            self.assertFalse((root / name).exists())
+        for name in ('relay_desktop.py', 'relay_controller.py'):
+            source = (root / name).read_text(encoding='utf-8')
+            self.assertNotIn('desktop_console', source)
+            self.assertNotIn('--console', source)
+
+    def test_open_console_without_embedded_console_only_shows_the_window(self):
+        c = relay_controller.DesktopController.__new__(relay_controller.DesktopController)
+        c.shell = None
+        c.window = Mock()
+        c.stop = threading.Event()
+        c.cfg = {'port': 8765, 'token': 't'}
+        with patch.object(relay_controller.subprocess, 'Popen') as popen, \
+             patch.object(relay_controller.webbrowser, 'open') as browser, \
+             patch.object(relay_controller.desktop, 'backend') as backend, \
+             patch.object(relay_controller.desktop, 'healthy', return_value=False):
+            c.open_console()
+            for fn in (popen, browser, backend):
+                fn.assert_not_called()
+            c.window.show.assert_called_once_with()
+
+    def test_open_console_with_embedded_console_switches_the_page(self):
+        c = relay_controller.DesktopController.__new__(relay_controller.DesktopController)
+        c.shell = Mock(enable_console=True)
+        c.window = Mock()
+        c.step = 0
+        c.page = 'status'
+        c.settings_open = True
+        c.nav_history = ['status']
+        c.ensure_local_backend = Mock()
+        c.open_console()
+        self.assertEqual(c.page, 'console')
+        self.assertFalse(c.settings_open)
+        self.assertEqual(c.nav_history, [])
+        for fn in (c.shell.console_view, c.ensure_local_backend, c.window.show, c.shell.restore_if_minimized):
+            fn.assert_called_once_with()
 
     def test_quiet_state_never_touches_desktop_uia_or_unminimizes(self):
         desktop = Mock()
@@ -618,7 +657,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         port = server.server_address[1]
-        base_url = f"http://127.0.0.1:{port}/?t={token}"
+        base_url = f"http://127.0.0.1:{port}/?t={token}&console=1"
 
         page_errors: list[str] = []
         try:
@@ -927,9 +966,10 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertIn("0, 0, 0", dark_check["mainBg"])
                 self.assertIn("243, 244, 246", dark_check["codexColor"])
 
-                # 11) Responsive fallback: resizing to 390x844 unmounts desktop console cleanly without errors
+                # 11) The console follows the address (?console=1) alone: a narrow window stays in it, without errors
                 page.set_viewport_size({"width": 390, "height": 844})
-                page.wait_for_function("() => !window.consoleUI.isDesktop()")
+                page.wait_for_timeout(300)
+                self.assertTrue(page.evaluate("() => window.consoleUI.isDesktop()"))
                 self.assertEqual(page_errors, [])
 
                 browser.close()
