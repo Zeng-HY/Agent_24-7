@@ -40,6 +40,7 @@ object TeleplyIcons {
         )
     }
     val Plus by lazy { line("plus", "M12 4v16M4 12h16") }
+    val Pin by lazy { line("pin", "M12 17v5", "M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z") }
     val ChevronRight by lazy { line("chevron-right", "m9 6 6 6-6 6") }
     val ChevronDown by lazy { line("chevron-down", "m6 9 6 6 6-6") }
     val ChevronLeft by lazy { line("chevron-left", "m15 6-6 6 6 6") }

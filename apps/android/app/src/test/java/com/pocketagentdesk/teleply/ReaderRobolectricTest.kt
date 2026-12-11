@@ -13,6 +13,34 @@ import androidx.compose.ui.unit.dp
 @Config(sdk=[35],qualifiers="w412dp-h892dp-xxhdpi",application=android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReaderRobolectricTest:ReaderUiScenarios() {
+    @Test fun fixtureListShowsPinnedGroupMissingRowAndFoldsLocally() {
+        launch(); fixtureList()
+        compose.onNodeWithText("置顶").assertIsDisplayed()
+        compose.onAllNodesWithText("只读问题记录").onFirst().assertIsDisplayed()
+        compose.onNodeWithText("全部对话").assertIsDisplayed()
+        compose.onNodeWithText("常用项目").performClick()
+        compose.onAllNodesWithText("测试对话 B").onFirst().assertIsDisplayed()
+        compose.onNodeWithText("已删的旧对话").assertIsDisplayed()
+        compose.onNodeWithText("找不到了").performTouchInput { click() }
+        org.junit.Assert.assertEquals(Screen.Chats, vm.state.value.screen)
+        compose.onNodeWithText("常用项目").performClick()
+        compose.onNodeWithText("找不到了").assertDoesNotExist()
+        compose.onNodeWithTag("chat-search").performTextInput("demo")
+        compose.onNodeWithText("置顶").assertDoesNotExist()
+        compose.onNodeWithText("全部对话").assertDoesNotExist()
+    }
+
+    @Test fun longPressPinsAndUnpinsConversationInFixture() {
+        launch(); fixtureList()
+        val title = "原生阅读示例"
+        compose.onNodeWithText(title).performTouchInput { longClick() }
+        compose.onNode(hasText("置顶") and hasClickAction() and !hasText("1")).performClick()
+        compose.waitUntil(10000) { vm.state.value.notice == "已置顶" && vm.state.value.layout?.rows?.values?.any { it.title == title } == true }
+        compose.onAllNodesWithText(title).onFirst().performTouchInput { longClick() }
+        compose.onNode(hasText("取消置顶") and hasClickAction()).performClick()
+        compose.waitUntil(10000) { vm.state.value.notice == "已取消置顶" && vm.state.value.layout?.rows?.values?.none { it.title == title } == true }
+    }
+
     @Test fun calloutRendersChineseTitleWithoutRawMarker() {
         val theme = mutableStateOf("light")
         compose.setContent { TeleplyTheme(theme.value) { Markdown("> [!WARNING]\n> 检查配置") } }

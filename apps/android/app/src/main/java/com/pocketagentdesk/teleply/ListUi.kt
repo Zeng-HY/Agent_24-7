@@ -1,11 +1,13 @@
 package com.pocketagentdesk.teleply
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -162,6 +164,16 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
         folds = if (key in folds) folds - key else folds + key
         context.getSharedPreferences(FoldPrefs, Context.MODE_PRIVATE).edit().putStringSet("conv_folds", folds).apply()
     }
+    val prefs = remember(context) { context.getSharedPreferences(FoldPrefs, Context.MODE_PRIVATE) }
+    val layoutFolds = remember(prefs) {
+        mutableStateMapOf<String, Boolean>().apply {
+            for ((key, value) in prefs.all) if (key.startsWith("layout_fold:") && value is Boolean) put(key, value)
+        }
+    }
+    val deviceId = s.device?.id.orEmpty()
+    val layoutSections = remember(s.layout, query, s.query, s.listStatus, s.listSource, s.hidden) {
+        buildLayoutSections(s.layout, query.ifBlank { s.query }, s.listStatus, s.listSource, s.hidden)
+    }
     val swipe = remember { SwipeState() }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) swipe.open = null }
     GlassScreen(
@@ -176,6 +188,10 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
                 item(key = "jobs") { NewJobDock(s, vm) }
                 item(key = "chips") { SourceChips(s, vm) }
                 item(key = "search") { SearchLine(query, { query = it }, { vm.searchChats(query) }) }
+                layoutSectionRows(layoutSections, s, vm, swipe, deviceId, layoutFolds) { key, folded ->
+                    layoutFolds[key] = folded
+                    prefs.edit { putBoolean(key, folded) }
+                }
                 chatRows(s, vm, query, { query = "" }, folds, toggleFold, swipe)
             }
         },
@@ -465,6 +481,66 @@ internal fun childRows(root: Chat, folds: Set<String>, extra: Map<String,List<Ch
     visit(root, 1)
 }
 
+private fun LazyListScope.layoutSectionRows(sections: List<LayoutSection>, s: ReaderState, vm: ReaderViewModel,
+    swipe: SwipeState, device: String, folds: Map<String, Boolean>, toggle: (String, Boolean) -> Unit) {
+    if (sections.isEmpty()) return
+    for (section in sections) {
+        val collapsed = isLayoutSectionCollapsed(folds, device, section)
+        item(key = "layout-head:${section.id}") {
+            LayoutSectionHeader(section, collapsed) { toggle(layoutFoldKey(device, section.id), !collapsed) }
+        }
+        if (!collapsed) for (row in section.items) when (row) {
+            is LayoutRow.Live -> item(key = "layout-row:${section.id}:${row.key}") {
+                PinMenuRow(s, vm, row.chat, swipe)
+            }
+            is LayoutRow.Missing -> item(key = "layout-missing:${section.id}:${row.key}") { MissingLayoutRow(row) }
+        }
+    }
+    item(key = "layout-all-heading") {
+        Text("全部对话", style = MaterialTheme.typography.note, modifier = Modifier.padding(8.dp).semantics { heading() })
+    }
+}
+
+@Composable
+private fun LayoutSectionHeader(section: LayoutSection, collapsed: Boolean, toggle: () -> Unit) {
+    val label = if (collapsed) "展开分组" else "收起分组"
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button, onClickLabel = label, onClick = toggle)
+        .semantics { heading(); stateDescription = if (collapsed) "已收起" else "已展开" }.padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (section.isPinned) Icon(TeleplyIcons.Pin, null, Modifier.size(16.dp))
+        else Box(Modifier.size(8.dp).background(layoutGroupColor(section.color), CircleShape))
+        Text(section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        Text(section.items.size.toString(), style = MaterialTheme.typography.labelMedium)
+        Icon(if (collapsed) TeleplyIcons.ChevronRight else TeleplyIcons.ChevronDown, label, Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun MissingLayoutRow(row: LayoutRow.Missing) {
+    Column(Modifier.padding(8.dp)) {
+        Text(row.title, color = LocalTeleply.current.muted)
+        Text("找不到了", color = LocalTeleply.current.muted, style = MaterialTheme.typography.note)
+    }
+}
+
+@Composable
+private fun PinMenuRow(s: ReaderState, vm: ReaderViewModel, chat: Chat, swipe: SwipeState, modifier: Modifier = Modifier, first: Boolean = false) {
+    val anchor = remember { MenuAnchor() }
+    val menus = LocalMenuHost.current
+    val pinned = chatKey(chat) in s.layout?.pinned.orEmpty()
+    val label = if (pinned) "取消置顶" else "置顶"
+    val canPin = s.layout != null && !s.listLocked && !chat.group && chat.app.isNotBlank() && chat.id.isNotBlank()
+    ChatRow(chat, first = first, enabled = !s.listLocked, modifier = modifier.menuAnchor(anchor), onLongClickLabel = label,
+        onLongClick = if (!canPin) null else ({
+            if (swipe.open != null) swipe.open = null
+            else menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, label) {
+                MenuRow(label, { vm.setPinned(chat, !pinned) }, icon = TeleplyIcons.Pin)
+            })
+        })) {
+        if (chat.kind.isNotBlank()) vm.openChild(chat, null) else vm.open(chat)
+    }
+}
+
 private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: String, clearQuery: () -> Unit, folds: Set<String>, toggleFold: (String) -> Unit, swipe: SwipeState) {
     if (s.chats.isEmpty()) {
         if (!s.busy) item(key = "empty") { EmptyList(s, vm, query.isNotBlank(), clearQuery) }
@@ -491,10 +567,10 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
                 // 未分组的会话: a row that only folds its sessions.
                 chat.group -> ChatRow(chat, first = index == 0, enabled = !s.listLocked, open = open, modifier = Modifier.animateItem()) { toggleFold(key) }
                 // A search hit can be a child displayed at the top level.
-                chat.kind.isNotBlank() -> ChatRow(chat, first = index == 0, enabled = !s.listLocked, modifier = Modifier.animateItem()) { vm.openChild(chat, null) }
+                chat.kind.isNotBlank() -> PinMenuRow(s, vm, chat, swipe, first = index == 0, modifier = Modifier.animateItem())
                 else -> Box(Modifier.animateItem()) {
                     SwipeArchive(key, swipe, chat.status == "running", !s.listLocked && s.catalog.can(chat.app) { it.archive }, { vm.archive(chat) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
-                        ChatRow(chat, first = index == 0, enabled = !s.listLocked) { vm.open(chat) }
+                        PinMenuRow(s, vm, chat, swipe, first = index == 0)
                     }
                 }
             }
@@ -530,7 +606,7 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
  * how many sessions it holds and folds them ([open]); a child found by search says whose it is.
  */
 @Composable
-fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selected: Boolean = false, open: Boolean? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selected: Boolean = false, open: Boolean? = null, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, onClick: () -> Unit) {
     val p = LocalTeleply.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -540,7 +616,9 @@ fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selecte
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (pressed) p.pressed else if (selected) p.selected else Color.Transparent)
-                .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+                .then(if (onLongClick == null) Modifier.clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+                    else Modifier.combinedClickable(interaction, indication = null, enabled = enabled, role = Role.Button,
+                        onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick))
                 .padding(horizontal = 4.dp, vertical = 14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
