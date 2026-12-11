@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MathParserTest {
+    @Test fun scaleMathBoxConvertsCssPixelsByDevicePixelRatio() {
+        assertEquals(ScaledMathBox(180, 66, 48f, 48f), scaleMathBox(60.0, 22.0, 16.0, 16f, 3f))
+        assertEquals(ScaledMathBox(60, 22, 16f, 16f), scaleMathBox(60.0, 22.0, 16.0, 16f, 0f))
+    }
+
+    @Test fun parseFormulaMeasureDistinguishesSyntaxErrorFromEngineError() {
+        val measured = """"{\"ok\":true,\"width\":60.5,\"height\":22,\"baseline\":16.25,\"dpr\":3}""""
+        assertEquals(FormulaMeasureResult.Ok(60.5, 22.0, 16.25, 3f), parseFormulaMeasure(measured))
+        assertEquals(FormulaMeasureResult.SyntaxError, parseFormulaMeasure(""""{\"ok\":false}""""))
+        assertEquals(FormulaMeasureResult.EngineError, parseFormulaMeasure("null"))
+        assertEquals(FormulaMeasureResult.EngineError, parseFormulaMeasure("malformed"))
+    }
+
     @Test fun symmetricMathPaddingCentersAxisAtQuarterEmAboveBaseline() {
         for (baseline in listOf(5f, 17.3f, 24f)) {
             val (top,bottom) = computeSymmetricMathPadding(30,baseline,16f)

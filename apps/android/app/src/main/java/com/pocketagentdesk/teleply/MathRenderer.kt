@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 internal fun computeSymmetricMathPadding(contentHeightPx: Int, baselineFromTopPx: Float, fontSizePx: Float): Pair<Int, Int> {
     val axis = (baselineFromTopPx - 0.25f * fontSizePx).coerceAtLeast(0f)
@@ -51,13 +52,44 @@ internal class MathCrashGuard(private val read: (String) -> String?, private val
     fun endRender() = write("inflight_version", null)
 }
 
-internal data class MathRenderKey(val tex: String, val display: Boolean, val fontSizePx: Int, val dark: Boolean)
+internal data class ScaledMathBox(val widthPx: Int, val heightPx: Int, val baselinePx: Float, val fontSizePx: Float)
+
+internal fun scaleMathBox(cssWidth: Double, cssHeight: Double, cssBaseline: Double, cssFontSize: Float, dpr: Float): ScaledMathBox {
+    val scale = dpr.coerceAtLeast(1f)
+    return ScaledMathBox(
+        ceil(cssWidth * scale).toInt(), ceil(cssHeight * scale).toInt(),
+        (cssBaseline * scale).toFloat(), cssFontSize * scale
+    )
+}
+
+internal sealed class FormulaMeasureResult {
+    data class Ok(val width: Double, val height: Double, val baseline: Double, val dpr: Float) : FormulaMeasureResult()
+    data object SyntaxError : FormulaMeasureResult()
+    data object EngineError : FormulaMeasureResult()
+}
+
+internal fun parseFormulaMeasure(evalResult: String): FormulaMeasureResult = runCatching {
+    val obj = JSONObject(JSONArray("[$evalResult]").getString(0))
+    if (!obj.optBoolean("ok")) FormulaMeasureResult.SyntaxError
+    else FormulaMeasureResult.Ok(
+        obj.getDouble("width"), obj.getDouble("height"), obj.getDouble("baseline"),
+        obj.optDouble("dpr", 1.0).toFloat()
+    )
+}.getOrDefault(FormulaMeasureResult.EngineError)
+
+internal data class MathRenderKey(val tex: String, val display: Boolean, val fontSizeCssTenths: Int, val densityTenths: Int, val dark: Boolean)
 internal data class MathRenderedBitmap(val bitmap: Bitmap, val widthPx: Int, val heightPx: Int)
 
 // This process-wide WebView is always constructed with the application context.
 @SuppressLint("StaticFieldLeak")
 internal object MathRenderEngine {
     private val cache = LruCache<MathRenderKey, MathRenderedBitmap>(64)
+    private val syntaxErrors = LruCache<MathRenderKey, Boolean>(64)
+    private sealed interface CaptureResult {
+        data class Rendered(val image: MathRenderedBitmap) : CaptureResult
+        data object SyntaxError : CaptureResult
+    }
+
     private val mutex = Mutex()
     var disabled by mutableStateOf(false)
         private set
@@ -71,12 +103,17 @@ internal object MathRenderEngine {
 <style>*{box-sizing:border-box}body{margin:0}#box{display:inline-block;white-space:nowrap;padding:2px}.katex-display{display:inline-block;margin:0}#base{display:inline-block;width:0;height:0}</style>
 <span id="box"><span id="math"></span><span id="base"></span></span>
 <script>
-window.renderFormula=function(tex,display,fontSizePx,colorHex){
+window.renderFormula=function(tex,display,fontSizeCss,colorHex){
  const box=document.getElementById('box');
- box.style.fontSize=fontSizePx+'px'; box.style.color=colorHex;
- katex.render(tex,document.getElementById('math'),{displayMode:display,throwOnError:true,trust:false});
- const rect=box.getBoundingClientRect();
- return JSON.stringify({ok:true,width:rect.width,height:rect.height,baseline:document.getElementById('base').getBoundingClientRect().top-rect.top});
+ box.style.fontSize=fontSizeCss+'px'; box.style.color=colorHex;
+ try {
+   katex.render(tex,document.getElementById('math'),{displayMode:display,throwOnError:true,trust:false});
+   const rect=box.getBoundingClientRect();
+   const baseline=document.getElementById('base').getBoundingClientRect().top-rect.top;
+   return JSON.stringify({ok:true,width:rect.width,height:rect.height,baseline,dpr:window.devicePixelRatio||1});
+ } catch (e) {
+   return JSON.stringify({ok:false});
+ }
 }
 </script>"""
 
@@ -100,7 +137,6 @@ window.renderFormula=function(tex,display,fontSizePx,colorHex){
         web = view
         view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-        view.setInitialScale(100)
         view.settings.apply {
             javaScriptEnabled = true
             allowFileAccess = false
@@ -142,18 +178,23 @@ window.renderFormula=function(tex,display,fontSizePx,colorHex){
         return result.await()
     }
 
-    private suspend fun capture(ctx: Context, safety: MathCrashGuard, key: MathRenderKey): MathRenderedBitmap {
+    private suspend fun capture(ctx: Context, safety: MathCrashGuard, key: MathRenderKey): MathRenderedBitmap? {
         val view = page(ctx, safety)
-        val args = JSONArray().put(key.tex).put(key.display).put(key.fontSizePx).put(if (key.dark) "#eeeeee" else "#222222")
+        val cssFontSize = key.fontSizeCssTenths / 10f
+        val args = JSONArray().put(key.tex).put(key.display).put(cssFontSize.toDouble()).put(if (key.dark) "#eeeeee" else "#222222")
         val render = "window.renderFormula.apply(null,$args)"
-        view.eval(render)
+        suspend fun measure(): FormulaMeasureResult.Ok? = when (val result = parseFormulaMeasure(view.eval(render))) {
+            is FormulaMeasureResult.Ok -> result
+            FormulaMeasureResult.SyntaxError -> null
+            FormulaMeasureResult.EngineError -> error("Invalid WebView measurement")
+        }
+        measure() ?: return null
         while (view.eval("document.fonts.status === 'loaded'") != "true") delay(16)
-        val json = JSONArray("["+view.eval(render)+"]").getString(0)
-        val size = JSONObject(json)
-        check(size.getBoolean("ok"))
-        val width = ceil(size.getDouble("width")).toInt()
-        val height = ceil(size.getDouble("height")).toInt()
-        val (top,bottom) = if (key.display) 0 to 0 else computeSymmetricMathPadding(height,size.getDouble("baseline").toFloat(),key.fontSizePx.toFloat())
+        val measured = measure() ?: return null
+        val box = scaleMathBox(measured.width, measured.height, measured.baseline, cssFontSize, measured.dpr)
+        val width = box.widthPx
+        val height = box.heightPx
+        val (top,bottom) = if (key.display) 0 to 0 else computeSymmetricMathPadding(height, box.baselinePx, box.fontSizePx)
         val totalHeight = height + top + bottom
         require(width in 1..16384 && totalHeight in 1..16384 && width.toLong()*totalHeight <= 4_000_000)
         fun exact(px: Int) = View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY)
@@ -170,12 +211,28 @@ window.renderFormula=function(tex,display,fontSizePx,colorHex){
     suspend fun render(ctx: Context, key: MathRenderKey): MathRenderedBitmap? = withContext(Dispatchers.Main.immediate) {
         mutex.withLock {
             val safety = guard ?: prefsGuard(ctx).also { guard = it }
-            if (safety.isDisabled()) return@withLock null
+            if (safety.isDisabled()) {
+                disabled = true
+                return@withLock null
+            }
+            if (syntaxErrors.get(key) == true) return@withLock null
             cache.get(key)?.let { return@withLock it }
             safety.beginRender()
             try {
-                withTimeoutOrNull(5000) { capture(ctx.applicationContext,safety,key) }?.also { cache.put(key,it) }
-                    ?: run { disable(safety); null }
+                val result = withTimeoutOrNull(5000) {
+                    capture(ctx.applicationContext, safety, key)?.let(CaptureResult::Rendered) ?: CaptureResult.SyntaxError
+                }
+                when (result) {
+                    is CaptureResult.Rendered -> result.image.also { cache.put(key, it) }
+                    CaptureResult.SyntaxError -> {
+                        syntaxErrors.put(key, true)
+                        null
+                    }
+                    null -> {
+                        disable(safety)
+                        null
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -192,7 +249,13 @@ window.renderFormula=function(tex,display,fontSizePx,colorHex){
 private fun formula(slot: MathSlot, style: TextStyle): MathRenderedBitmap? {
     if (MathRenderEngine.disabled) return null
     val context = LocalContext.current.applicationContext
-    val key = MathRenderKey(slot.tex,slot.display,with(LocalDensity.current) { style.fontSize.roundToPx() },LocalTeleply.current.dark)
+    val density = LocalDensity.current
+    val key = MathRenderKey(
+        slot.tex, slot.display,
+        fontSizeCssTenths = (style.fontSize.value * density.fontScale * 10f).roundToInt(),
+        densityTenths = (density.density * 10f).roundToInt(),
+        dark = LocalTeleply.current.dark
+    )
     return key(key) { produceState<MathRenderedBitmap?>(null,key) { value = MathRenderEngine.render(context,key) }.value }
 }
 
