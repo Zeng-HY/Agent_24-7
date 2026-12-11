@@ -8,6 +8,7 @@ the isolation fixture in conftest.py keeps the real Antigravity folder out of ev
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import json
 import os
@@ -879,6 +880,22 @@ class SendTests(ControlBase):
         self.assertEqual(receipt["state"], "rejected")
         self.assertIn("error", receipt["result"])
 
+    def test_unreadable_model_settings_refuse_the_send_and_a_replay_gets_the_same_answer(self):
+        hub = self.hub()
+        db = antigravity._delivery_db()
+        db.execute("INSERT OR REPLACE INTO model_choices (tid, model, effort, enum) VALUES (?,?,?,?)",
+                   ("a", "sample", "high", "A"))
+        db.commit()
+        db.close()
+        handler = FakeUploadHandler(None, tid="a")
+        for _ in range(2):
+            antigravity.AGENT().http_send(handler, {"id": "a", "text": "你好", "request_id": "cfg-1"})
+            self.assertEqual(handler.sent[-1][0], 409)
+            self.assertEqual(handler.sent[-1][1], {"error": antigravity.MODEL_CONFIG_UNREAD, "not_submitted": True})
+        self.assertEqual(hub.calls(SEND), [])
+        self.assertEqual([row["method"] for row in hub.requests], [LIGHT, WHOLE])
+        self.assertEqual(self.receipt("cfg-1")["state"], "rejected")
+
     def test_a_send_in_flight_or_cut_off_is_never_reported_as_accepted(self):
         # Review 11-30: the row says dispatching until Antigravity has taken the message.
         hub = self.hub()
@@ -1575,7 +1592,6 @@ class LiveChoiceTests(Base):
             side_effect=lambda method, body, **kw: self.replies.get(method, {})))
 
     def test_live_switch_and_effortless_model(self):
-        self.replies.pop("GetCascadeTrajectory")
         self.assertTrue(antigravity.LIVE_MODEL_SWITCH)
         self.agent.http_get(self.handler, "choices")
         code, choices = self.handler.sent[-1]
@@ -1586,7 +1602,7 @@ class LiveChoiceTests(Base):
         self.assertEqual(self.handler.sent[-1][1]["message"], "已切换为 Plain，下一条消息起生效")
         antigravity._send_user_message("a", "测试")
         self.assertEqual(self.rpc.call_args.args[1]["cascadeConfig"]["plannerConfig"],
-                         {"planModel": "C", "requestedModel": {"model": "C"}, "modelName": "plain"})
+                         {"existing": True, "planModel": "C", "requestedModel": {"model": "C"}, "modelName": "plain"})
         self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": ""})
         antigravity._send_user_message("a", "测试")
         self.assertNotIn("cascadeConfig", self.rpc.call_args.args[1])
@@ -1623,7 +1639,7 @@ class LiveChoiceTests(Base):
             model = self.agent._choices("b")["model"]
             self.assertEqual((model["current"], model["effort"]), ("sample", expected))
 
-        # Consecutive sends with a model override must reuse cached trajectory metadata instead of pulling GetCascadeTrajectory every time.
+        # Every send with a model override reads the settings again, through the light call and never the whole trajectory.
         antigravity.reset()
         self.replies["GetCascadeTrajectoryExecutorMetadatas"] = {"executorMetadata": [
             {"cascadeConfig": {"toolConfig": {"tools": ["fast_meta"]}, "plannerConfig": {"existing": True}}}]}
@@ -1633,7 +1649,7 @@ class LiveChoiceTests(Base):
         antigravity._send_user_message("a", "第二条")
         methods = [c.args[0] for c in self.rpc.call_args_list]
         self.assertEqual(methods.count("GetCascadeTrajectory"), 0)
-        self.assertEqual(methods.count("GetCascadeTrajectoryExecutorMetadatas"), 1)
+        self.assertEqual(methods.count("GetCascadeTrajectoryExecutorMetadatas"), 2)
         self.assertEqual(methods.count("SendUserCascadeMessage"), 2)
         self.replies.pop("GetCascadeTrajectoryExecutorMetadatas", None)
 
@@ -1662,6 +1678,137 @@ class LiveChoiceTests(Base):
         # The request-review preset behaved like auto in the 12-04 live check and is not offered.
         self.agent.http_post(self.handler,"choose",dict(id="a",kind="permission",value="review"))
         self.assertEqual(self.handler.sent[-1][0],400)
+
+
+LIGHT, WHOLE, SEND = "GetCascadeTrajectoryExecutorMetadatas", "GetCascadeTrajectory", "SendUserCascadeMessage"
+
+
+def run_config(preset, policy, tag, tools):
+    """One run's settings: the three permission items, and a few other items that must be copied as they are."""
+    return {"executorConfig": {"commandAssessorConfig": {"activeTags": [tag], "policyGuardianConfig": {"keep": True}}},
+            "plannerConfig": {"existing": True, "toolConfig": {
+                "permissionConfig": {"effectivePermissionPreset": preset},
+                "runCommand": {"autoCommandConfig": {"autoExecutionPolicy": policy, "systemAllowlist": ["cd"]}}},
+                "declarativeMixinConfig": {"tools": tools}}}
+
+
+TURBO_RUN = run_config("AGENT_PERMISSION_PRESET_TURBO", "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER", "jetski_mode_turbo", ["t1"])
+REVIEW_RUN = run_config("AGENT_PERMISSION_PRESET_REQUEST_REVIEW", "CASCADE_COMMANDS_AUTO_EXECUTION_OFF",
+                        "jetski_mode_request_review", ["t1", "t2"])
+
+
+class ModelConfigTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.build([fake.row("a"), fake.row("b")], transcripts={"a": [
+            fake.record(1, "PLANNER_RESPONSE", "MODEL", model="B")]})
+        self.agent = antigravity.AGENT()
+        self.handler = FakeUploadHandler(None, tid="a")
+        self.enterContext(patch.object(antigravity, "_hub", return_value={"fake": True}))
+        self.replies = model_replies()
+        self.failing = set()
+        self.clock = {"t": 1000.0}
+        self.enterContext(patch.object(antigravity, "_now", lambda: self.clock["t"]))
+
+        def rpc(method, body, **kwargs):
+            if method in self.failing:
+                raise antigravity.ControlError("boom", 502)
+            return copy.deepcopy(self.replies.get(method, {}))
+
+        self.rpc = self.enterContext(patch.object(antigravity, "_rpc", side_effect=rpc))
+        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": "sample", "effort": "high"})
+        self.rpc.reset_mock()
+
+    def methods(self):
+        return [call.args[0] for call in self.rpc.call_args_list]
+
+    def sent(self):
+        return [call.args[1] for call in self.rpc.call_args_list if call.args[0] == SEND]
+
+    def test_every_send_reads_again_and_uses_the_newest_run(self):
+        self.replies[LIGHT] = {"executorMetadata": [{"cascadeConfig": TURBO_RUN}]}
+        antigravity._send_user_message("a", "一")
+        self.replies[LIGHT]["executorMetadata"].append({"cascadeConfig": REVIEW_RUN})
+        antigravity._send_user_message("a", "二")
+        self.assertEqual(self.methods().count(LIGHT), 2)
+        self.assertEqual(self.methods().count(WHOLE), 0)
+        self.assertEqual(self.sent()[1]["cascadeConfig"]["plannerConfig"]["declarativeMixinConfig"]["tools"], ["t1", "t2"])
+
+    def test_permission_items_are_left_out_and_the_rest_is_copied(self):
+        self.replies[LIGHT] = {"executorMetadata": [{"cascadeConfig": TURBO_RUN}]}
+        antigravity._send_user_message("a", "一")
+        self.assertEqual(self.sent()[0]["cascadeConfig"], {
+            "executorConfig": {"commandAssessorConfig": {"policyGuardianConfig": {"keep": True}}},
+            "plannerConfig": {"existing": True,
+                              "toolConfig": {"runCommand": {"autoCommandConfig": {"systemAllowlist": ["cd"]}}},
+                              "declarativeMixinConfig": {"tools": ["t1"]},
+                              "planModel": "A", "requestedModel": {"model": "A"}, "modelName": "sample-high"}})
+        self.assertEqual(antigravity._TRAJECTORY_META_CACHE["a"]["config"], TURBO_RUN)
+
+    def test_a_failed_read_uses_settings_read_less_than_60_seconds_ago(self):
+        self.replies[LIGHT] = {"executorMetadata": [{"cascadeConfig": TURBO_RUN}]}
+        antigravity._send_user_message("a", "一")
+        self.failing = {LIGHT, WHOLE}
+        for stamp, message in [(1030, "二"), (1059, "三")]:
+            self.clock["t"] = stamp
+            antigravity._send_user_message("a", message)
+            self.assertEqual(self.sent()[-1]["cascadeConfig"], self.sent()[0]["cascadeConfig"])
+        self.clock["t"] = 1060
+        with self.assertRaises(antigravity.ControlError) as error:
+            antigravity._send_user_message("a", "四")
+        self.assertEqual(str(error.exception), antigravity.MODEL_CONFIG_UNREAD)
+        self.assertEqual(error.exception.status, 409)
+        self.assertEqual(len(self.sent()), 3)
+
+    def test_a_failed_read_is_not_remembered_as_empty_settings(self):
+        self.failing = {LIGHT, WHOLE}
+        with self.assertRaises(antigravity.ControlError):
+            antigravity._send_user_message("a", "一")
+        self.assertEqual(self.sent(), [])
+        self.failing.clear()
+        self.replies[LIGHT] = {"executorMetadata": [{"cascadeConfig": TURBO_RUN}]}
+        antigravity._send_user_message("a", "二")
+        self.assertEqual(self.sent()[0]["cascadeConfig"]["plannerConfig"]["declarativeMixinConfig"]["tools"], ["t1"])
+
+    def test_empty_settings_from_the_app_count_as_unread(self):
+        self.replies[LIGHT] = {"executorMetadata": [{"cascadeConfig": {}}]}
+        self.replies[WHOLE] = {"trajectory": {"executorMetadatas": [{"cascadeConfig": {}}]}}
+        with self.assertRaises(antigravity.ControlError):
+            antigravity._send_user_message("a", "一")
+        self.assertEqual(self.sent(), [])
+
+    def test_the_whole_trajectory_is_the_second_source(self):
+        self.replies[WHOLE] = {"trajectory": {"executorMetadatas": [{"cascadeConfig": REVIEW_RUN}]}}
+        antigravity._send_user_message("a", "一")
+        self.assertEqual(self.methods()[:2], [LIGHT, WHOLE])
+        self.assertEqual(self.sent()[0]["cascadeConfig"]["plannerConfig"]["declarativeMixinConfig"]["tools"], ["t1", "t2"])
+
+    def test_a_conversation_without_a_pick_reads_nothing(self):
+        antigravity._send_user_message("b", "一")
+        self.assertEqual(self.methods(), [SEND])
+        self.assertNotIn("cascadeConfig", self.sent()[0])
+
+    def test_with_the_switch_off_nothing_is_read_or_carried(self):
+        with patch.object(antigravity, "LIVE_MODEL_SWITCH", False):
+            antigravity._send_user_message("a", "一")
+            self.assertNotIn("model", self.agent._choices("a"))
+            self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": "plain"})
+        self.assertEqual(self.methods(), [SEND])
+        self.assertNotIn("cascadeConfig", self.sent()[0])
+        self.assertEqual(self.handler.sent[-1], (400, {"error": "设置选项无效"}))
+
+    def test_the_pick_is_written_by_column_name(self):
+        db = antigravity._delivery_db()
+        self.addCleanup(db.close)
+        db.execute("ALTER TABLE model_choices ADD COLUMN note TEXT")
+        db.commit()
+        db.close()
+        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": "plain"})
+        self.assertEqual(self.handler.sent[-1][0], 200, self.handler.sent[-1])
+        db = antigravity._delivery_db()
+        self.addCleanup(db.close)
+        row = db.execute("SELECT tid, model, effort, enum FROM model_choices WHERE tid='a'").fetchone()
+        self.assertEqual(tuple(row), ("a", "plain", "", "C"))
 
 
 class PictureTests(ControlBase):

@@ -86,6 +86,14 @@ LIVE_MODEL_SWITCH = True
 MODEL_FRESH_SECONDS = 600.0
 PERMISSION_FRESH_SECONDS = 60.0
 OPTION_STALE_SECONDS = 86400.0
+CONFIG_FRESH_SECONDS = 60.0  # settings read this recently may stand in when a new read fails
+TAIL_CHECK_BYTES = 64        # bytes before the read position that must be unchanged to read on from it
+MODEL_CONFIG_UNREAD = "没能读取这个对话当前的模型设置，尚未发送；请稍后重试，或在模型菜单里选回「默认」再发"
+PERMISSION_PATHS = (
+    ("plannerConfig", "toolConfig", "permissionConfig"),
+    ("plannerConfig", "toolConfig", "runCommand", "autoCommandConfig", "autoExecutionPolicy"),
+    ("executorConfig", "commandAssessorConfig", "activeTags"),
+)
 _MODEL_CACHE = {}
 _MODEL_REFRESHING = False
 _PERMISSION_LABEL = {}
@@ -710,18 +718,22 @@ def _records(path: Path, hide_warm_up: bool = True) -> list[dict]:
         hit = _MESSAGE_CACHE.get(key)
         if hit and hit[0] == stat.st_size and hit[1] == stat.st_mtime_ns:
             return hit[2]
-        prev = hit if hit and len(hit) == 6 else None
+        prev = hit if hit and len(hit) == 7 else None
 
     try:
         with path.open("rb") as file:
             head = file.read(256)
-            if prev is not None and stat.st_size >= prev[3] > 0 and head[:len(prev[4])] == prev[4]:
+            resume = prev is not None and stat.st_size >= prev[3] > 0 and head[:len(prev[4])] == prev[4]
+            if resume:
+                file.seek(prev[3] - len(prev[6]))
+                resume = file.read(len(prev[6])) == prev[6]
+            if resume:
                 file.seek(prev[3])
                 tail = file.read()
                 if not tail:
                     messages = prev[2]
                     with _LOCK:
-                        _MESSAGE_CACHE[key] = (stat.st_size, stat.st_mtime_ns, messages, prev[3], prev[4], prev[5])
+                        _MESSAGE_CACHE[key] = (stat.st_size, stat.st_mtime_ns, messages, prev[3], prev[4], prev[5], prev[6])
                     return messages
                 added, consumed = _parse_jsonl_chunk(tail)
                 raw_all = prev[5] + added
@@ -748,6 +760,9 @@ def _records(path: Path, hide_warm_up: bool = True) -> list[dict]:
                     consumed_offset = last_nl + 1 if last_nl >= 0 and body.endswith(b"\n") else 0
                 else:
                     raw_all, consumed_offset = _parse_jsonl_chunk(body)
+            check_from = max(0, consumed_offset - TAIL_CHECK_BYTES)
+            file.seek(check_from)
+            tail_check = file.read(consumed_offset - check_from)
     except OSError:
         return []
 
@@ -758,7 +773,7 @@ def _records(path: Path, hide_warm_up: bool = True) -> list[dict]:
         elif len(_MESSAGE_CACHE) >= CACHE_LIMIT:
             for old in list(_MESSAGE_CACHE)[:len(_MESSAGE_CACHE) - CACHE_LIMIT + 1]:
                 _MESSAGE_CACHE.pop(old, None)
-        _MESSAGE_CACHE[key] = (stat.st_size, stat.st_mtime_ns, messages, consumed_offset, head, raw_all)
+        _MESSAGE_CACHE[key] = (stat.st_size, stat.st_mtime_ns, messages, consumed_offset, head, raw_all, tail_check)
     return messages
 
 
@@ -912,13 +927,17 @@ def _full_records(path: Path, steps: set[int]) -> dict:
     key = str(path)
     with _LOCK:
         hit = _FULL_CACHE.get(key)
-        prev_offset, prev_head, offsets, cached_vals = hit if (hit and len(hit) == 4) else (0, b"", {}, {})
+        prev_offset, prev_head, offsets, cached_vals, prev_tail = hit if (hit and len(hit) == 5) else (0, b"", {}, {}, b"")
 
     found: dict[int, dict] = {}
     try:
         with path.open("rb") as file:
             head = file.read(256)
-            if prev_offset > 0 and stat.st_size >= prev_offset and head[:len(prev_head)] == prev_head:
+            resume = prev_offset > 0 and stat.st_size >= prev_offset and head[:len(prev_head)] == prev_head
+            if resume:
+                file.seek(prev_offset - len(prev_tail))
+                resume = file.read(len(prev_tail)) == prev_tail
+            if resume:
                 offsets = dict(offsets)
                 cached_vals = dict(cached_vals)
                 file.seek(prev_offset)
@@ -926,13 +945,14 @@ def _full_records(path: Path, steps: set[int]) -> dict:
                 offsets = {}
                 cached_vals = {}
                 file.seek(0)
+            complete_end = file.tell()
             while True:
                 line_pos = file.tell()
                 raw = file.readline()
                 if not raw:
                     break
-                if not raw.endswith(b"\n") and stat.st_size > line_pos + len(raw):
-                    break
+                if raw.endswith(b"\n"):
+                    complete_end = line_pos + len(raw)
                 if not raw.strip():
                     continue
                 try:
@@ -950,7 +970,10 @@ def _full_records(path: Path, steps: set[int]) -> dict:
                                 "content": content if isinstance(content, str) else None,
                                 "tool_calls": calls if isinstance(calls, list) else None,
                             }
-            new_offset = file.tell() if stat.st_size == 0 or head else 0
+            new_offset = complete_end
+            check_from = max(0, new_offset - TAIL_CHECK_BYTES)
+            file.seek(check_from)
+            tail_check = file.read(new_offset - check_from)
             for idx in steps:
                 if idx in cached_vals:
                     found[idx] = cached_vals[idx]
@@ -980,7 +1003,7 @@ def _full_records(path: Path, steps: set[int]) -> dict:
         elif len(_FULL_CACHE) >= FULL_CACHE_LIMIT:
             for old in list(_FULL_CACHE)[:len(_FULL_CACHE) - FULL_CACHE_LIMIT + 1]:
                 _FULL_CACHE.pop(old, None)
-        _FULL_CACHE[key] = (new_offset, head, offsets, cached_vals)
+        _FULL_CACHE[key] = (new_offset, head, offsets, cached_vals, tail_check)
     return found
 
 
@@ -1362,28 +1385,30 @@ def _log_delivery(state):
 
 
 def _trajectory_meta(conv_id: str, *, need_config: bool = False, need_enum: bool = False) -> tuple[dict, str]:
-    """Fetch and cache (base_cascade_config, latest_model_enum) using lightweight metadata RPCs first,
-    falling back to GetCascadeTrajectory only if needed, so sends and choices never repeatedly pull full trajectories."""
+    """(this conversation's latest cascadeConfig, its latest model enum).
+
+    need_config reads the config again on every call. When that read fails, a config read less than
+    CONFIG_FRESH_SECONDS ago stands in; an older one does not, and {} comes back. Only a config that was really
+    read is ever kept: a failed read leaves the kept one and its time as they were."""
     cid = str(conv_id)
     now = _now()
     with _LOCK:
         cached = _TRAJECTORY_META_CACHE.get(cid)
         if cached is not None:
-            has_cfg = cached.get("config") is not None
             has_enum = bool(cached.get("enum")) or (now - cached.get("enum_at", 0.0) < 30.0)
-            if (not need_config or has_cfg) and (not need_enum or has_enum):
-                return copy.deepcopy(cached.get("config") or {}), str(cached.get("enum") or "")
+            if not need_config and (not need_enum or has_enum):
+                return {}, str(cached.get("enum") or "")
 
-    cfg: dict | None = copy.deepcopy(cached["config"]) if (cached and cached.get("config") is not None) else None
+    cfg: dict | None = None
     found_enum = str(cached.get("enum") or "") if cached else ""
-    tried_fallback = False
 
-    if need_config and cfg is None:
+    if need_config:
         try:
             rep = _rpc("GetCascadeTrajectoryExecutorMetadatas", {"cascadeId": cid}, timeout=WAITING_TIMEOUT)
             em = rep.get("executorMetadata") or rep.get("executorMetadatas") or []
-            if em and isinstance(em[-1].get("cascadeConfig"), dict):
-                cfg = copy.deepcopy(em[-1]["cascadeConfig"])
+            latest = em[-1].get("cascadeConfig") if em and isinstance(em[-1], dict) else None
+            if isinstance(latest, dict) and latest:
+                cfg = latest
                 if not found_enum:
                     found_enum = str(((cfg.get("plannerConfig") or {}).get("planModel")) or "")
         except Exception:
@@ -1404,14 +1429,13 @@ def _trajectory_meta(conv_id: str, *, need_config: bool = False, need_enum: bool
             pass
 
     if (need_config and cfg is None) or (need_enum and not found_enum):
-        tried_fallback = True
         try:
             reply = _rpc("GetCascadeTrajectory", {"cascadeId": cid}, timeout=WAITING_TIMEOUT)
             trajectory = reply.get("trajectory") or {}
             em = trajectory.get("executorMetadatas") or trajectory.get("executorMetadata") or []
-            if em and isinstance(em[-1].get("cascadeConfig"), dict):
-                if cfg is None:
-                    cfg = copy.deepcopy(em[-1]["cascadeConfig"])
+            latest = em[-1].get("cascadeConfig") if em and isinstance(em[-1], dict) else None
+            if need_config and cfg is None and isinstance(latest, dict) and latest:
+                cfg = latest
             if not found_enum:
                 gm = trajectory.get("generatorMetadata") or []
                 gen_last = gm[-1] if gm and isinstance(gm[-1], dict) else {}
@@ -1425,21 +1449,38 @@ def _trajectory_meta(conv_id: str, *, need_config: bool = False, need_enum: bool
         except Exception:
             pass
 
-    stored_cfg = cfg if cfg is not None else ({} if tried_fallback and need_config else None)
     with _LOCK:
         if len(_TRAJECTORY_META_CACHE) >= 128 and cid not in _TRAJECTORY_META_CACHE:
             _TRAJECTORY_META_CACHE.pop(next(iter(_TRAJECTORY_META_CACHE)), None)
         prev_entry = _TRAJECTORY_META_CACHE.get(cid) or {}
         _TRAJECTORY_META_CACHE[cid] = {
-            "config": stored_cfg if stored_cfg is not None else prev_entry.get("config"),
+            "config": copy.deepcopy(cfg) if cfg is not None else prev_entry.get("config"),
+            "config_at": now if cfg is not None else prev_entry.get("config_at", 0.0),
             "enum": found_enum or str(prev_entry.get("enum") or ""),
             "enum_at": now if (need_enum or found_enum) else prev_entry.get("enum_at", 0.0),
         }
-    return copy.deepcopy(stored_cfg or {}), found_enum
+        if need_config and cfg is None and now - prev_entry.get("config_at", 0.0) < CONFIG_FRESH_SECONDS:
+            cfg = prev_entry.get("config")
+    return copy.deepcopy(cfg or {}), found_enum
+
+
+def _drop_path(config: dict, path: tuple) -> None:
+    node = config
+    for key in path[:-1]:
+        if not isinstance(node, dict):
+            return
+        node = node.get(key)
+    if path and isinstance(node, dict):
+        node.pop(path[-1], None)
 
 
 def _build_model_cascade_config(conv_id: str, enum: str, full: str = "") -> dict:
     base, _ = _trajectory_meta(str(conv_id), need_config=True, need_enum=False)
+    if not base:
+        raise ControlError(MODEL_CONFIG_UNREAD, 409)
+    # Permission is never copied: the app works it out from the conversation's own preset for every run.
+    for path in PERMISSION_PATHS:
+        _drop_path(base, path)
     planner = base.setdefault("plannerConfig", {})
     if not isinstance(planner, dict):
         planner = base["plannerConfig"] = {}
@@ -2435,7 +2476,7 @@ class AntigravityAgent(Agent):
                     if value:
                         full, enum = _variant({"model": value, "effort": effort})
                         effort = full[len(value) + 1:] if full.startswith(value + "-") else ""
-                        db.execute("INSERT OR REPLACE INTO model_choices VALUES (?,?,?,?)",
+                        db.execute("INSERT OR REPLACE INTO model_choices (tid, model, effort, enum) VALUES (?,?,?,?)",
                                    (tid, value, effort, enum))
                     else:
                         db.execute("DELETE FROM model_choices WHERE tid=?", (tid,))
