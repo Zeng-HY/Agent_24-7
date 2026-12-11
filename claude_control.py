@@ -1414,9 +1414,12 @@ class Controller:
                 import claude_headless
                 if handler is None:
                     raise chats.ChatError('后台通道未就绪，请直接在输入框发送')
-                claude_headless.send_existing_headless(handler,item,tid,action['message'],[],{'silent':True})
-                self.cache.pop(tid,None)
-                return {'ok':True,'sent':True,'text':f'已在后台发送「{label}」'}
+                # A side chat has no tab in the Claude window, so it may not fall through to the window route below.
+                sf=item.get('spawned_from');side=isinstance(sf,dict) and bool(sf.get('btw'))
+                sent=claude_headless.send_existing_headless(handler,item,tid,action['message'],[],{'silent':True},allow_window_fallback=not side)
+                if sent is not None:
+                    self.cache.pop(tid,None)
+                    return {'ok':True,'sent':True,'text':f'已在后台发送「{label}」'}
             def run():
                 hwnd,_,_=self._document(item,True)  # the PC opens this conversation first when it shows another
                 try:self.desktop._claude_show(hwnd)

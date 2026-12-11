@@ -566,16 +566,22 @@ def claude_index_dirs() -> list[Path]:
 
 _index_cache: dict[str, tuple[int, dict]] = {}
 _transcript_cache: dict[str, Path] = {}
+# Callables that return more Claude session index files (Path) for claude_sessions(). The Claude adapter registers
+# Teleply's own index of windowless conversations here, so this shared file imports no agent-private module.
+claude_extra_index_sources: list = []
 
 
 def claude_sessions(limit: int = 60, pending: bool = False) -> list[dict]:
     """pending: also sessions Claude has not yet linked to their record (cliSessionId; cli is None then). A new one
     stays unlinked for 6-7 s after its record holds the first message (10-12); only the new-conversation check wants it."""
-    import claude_headless
-    out, seen = [], set()
-    sources = [f for base in claude_index_dirs() for f in base.glob("*/*/local_*.json")]
-    sources.extend(claude_headless.headless_index_files())
-    for f in sources:
+    out, seen, seen_cli = [], set(), set()
+    sources = [(f, False) for base in claude_index_dirs() for f in base.glob("*/*/local_*.json")]
+    for source in list(claude_extra_index_sources):
+        try:
+            sources.extend((Path(f), True) for f in source())
+        except Exception:
+            continue
+    for f, extra in sources:
         try:
             mtime = f.stat().st_mtime_ns
         except OSError:
@@ -592,6 +598,11 @@ def claude_sessions(limit: int = 60, pending: bool = False) -> list[dict]:
                                          "lastActivityAt", "isArchived", "spawnedFrom",
                                          "forkedFromSessionId", "lineageDetached")}
             _index_cache[str(f)] = (mtime, d)
+        cli_key = str(d.get("cliSessionId") or "").strip().lower()
+        if extra and cli_key in seen_cli:
+            continue  # Claude Desktop already lists this conversation (even archived): no second entry for it
+        if not extra and cli_key:
+            seen_cli.add(cli_key)
         if d.get("isArchived") or not d.get("sessionId") or not (d.get("cliSessionId") or pending) or d["sessionId"] in seen:
             continue
         seen.add(d["sessionId"])
@@ -605,6 +616,8 @@ def claude_sessions(limit: int = 60, pending: bool = False) -> list[dict]:
             entry["forked_from"] = d["forkedFromSessionId"].strip()
         if d.get("lineageDetached"):
             entry["lineage_detached"] = True
+        if extra:
+            entry["headless"] = True  # exists only in Teleply's own index: Claude Desktop has no tab for it
         out.append(entry)
     out.sort(key=lambda x: -x["updated"])
     return out[:limit]
