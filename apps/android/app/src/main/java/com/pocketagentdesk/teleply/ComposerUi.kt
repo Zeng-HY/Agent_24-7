@@ -542,7 +542,9 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
                         val label = choice.string("current_label").ifBlank { title }
                         val anchor = if (kind == "model") modelAnchor else modeAnchor
                         ComposerChip(label, {
-                            menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, title, width = 300.dp) {
+                            val modelList = kind == "model" && hasDetectedModelChoice(choice)
+                            menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, title, width = 300.dp,
+                                scrolls = !modelList, maxHeight = if (modelList) 480.dp else androidx.compose.ui.unit.Dp.Unspecified) {
                                 AgentChoiceMenu(kind, choice, vm.workspace) { confirm = it }
                             })
                         }, narrow, description = "$title：$label", modifier = Modifier.menuAnchor(anchor), enabled = !readOnly && !ws.busy)
@@ -595,8 +597,46 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     }
 }
 
+internal data class AgentModelOption(val id: String, val label: String, val pickEffort: String?, val selected: Boolean)
+internal data class AgentModelMenuState(
+    val inheritChecked: Boolean, val models: List<AgentModelOption>,
+    val activeModelId: String, val efforts: List<Pair<String, String>>, val selectedEffort: String?,
+)
+
+internal fun hasDetectedModelChoice(choice: JSONObject): Boolean = choice.has("detected") || choice.has("overridden")
+
+internal fun agentModelMenuState(choice: JSONObject): AgentModelMenuState {
+    val current = choice.string("current")
+    val inherited = !choice.optBoolean("overridden", current.isNotBlank()) && current.isBlank()
+    val options = choice.rows("options") { it }
+    val activeId = current.ifBlank { choice.string("detected") }
+    val activeObj = options.find { it.string("id") == activeId }
+    val activeEffort = choice.string(if (current.isBlank()) "detected_effort" else "effort").ifBlank { null }
+    val efforts = activeObj?.rows("efforts") { it.string("id") to it.string("label").ifBlank { it.string("id") } }.orEmpty()
+    val models = options.map { option ->
+        val id = option.string("id")
+        val supported = option.rows("efforts") { it.string("id") }
+        val pickEffort = activeEffort?.takeIf { it in supported } ?: option.string("default_effort").ifBlank { null }
+        AgentModelOption(id, option.string("label").ifBlank { id }, pickEffort, !inherited && current == id)
+    }
+    val selectedEffort = activeEffort ?: activeObj?.string("default_effort")?.ifBlank { null }
+    return AgentModelMenuState(inherited, models, activeObj?.string("id").orEmpty(), efforts, selectedEffort)
+}
+
 @Composable
 private fun MenuScope.AgentChoiceMenu(kind: String, choice: JSONObject, controller: WorkspaceController, confirm: (JSONObject) -> Unit) {
+    if (kind == "model" && hasDetectedModelChoice(choice)) {
+        val menu = agentModelMenuState(choice)
+        ChoiceList(menu.efforts, menu.selectedEffort, true, { level ->
+            if (menu.activeModelId.isNotBlank()) controller.chooseAgentSetting(kind, menu.activeModelId, level)
+        }) {
+            MenuRow("跟电脑设置", { controller.chooseAgentSetting(kind, "") },
+                trailing = if (menu.inheritChecked) MenuTrailing.Checked else MenuTrailing.None)
+            for (model in menu.models) MenuRow(model.label, { controller.chooseAgentSetting(kind, model.id, model.pickEffort) },
+                trailing = if (model.selected) MenuTrailing.Checked else MenuTrailing.None)
+        }
+        return
+    }
     val current = choice.string("current")
     // A conversation with its own model or permission can go back to the computer's setting (value "", as iOS and web).
     if (current.isNotBlank()) MenuRow("跟电脑设置", { controller.chooseAgentSetting(kind, "") })

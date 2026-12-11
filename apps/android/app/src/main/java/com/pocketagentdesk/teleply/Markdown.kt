@@ -389,11 +389,11 @@ internal fun paragraphPieces(nodes: List<Node>, ink: MdInk, files: List<FileRef>
         else -> children(node).forEach { MarkdownBlock(it,textModifier,ink,reader=reader,files=files,notes=notes) }
     }
 }
-@Composable private fun ParagraphContent(pieces: List<ParagraphPiece>, body: TextStyle, textModifier: Modifier) {
-    if(pieces.size==1 && pieces[0] is ParagraphPiece.Words) Text((pieces[0] as ParagraphPiece.Words).text,style=body,modifier=textModifier)
+@Composable private fun ParagraphContent(pieces: List<ParagraphPiece>, body: TextStyle, modifier: Modifier) {
+    if(pieces.size==1 && pieces[0] is ParagraphPiece.Words) Text((pieces[0] as ParagraphPiece.Words).text,style=body,modifier=modifier)
     else Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { pieces.forEach { piece ->
         when(piece) {
-            is ParagraphPiece.Words -> if(piece.text.isNotBlank()) Text(piece.text,style=body,modifier=textModifier)
+            is ParagraphPiece.Words -> if(piece.text.isNotBlank()) Text(piece.text,style=body,modifier=modifier)
             is ParagraphPiece.Picture -> MarkdownPicture(piece.file)
             is ParagraphPiece.Resource -> MarkdownResourcePicture(piece.source)
         }
@@ -427,7 +427,7 @@ internal fun parseCallout(quote: BlockQuote): CalloutParts? {
     return CalloutParts(CalloutKind.valueOf(match.groupValues[1].uppercase()), body, blocks.drop(1))
 }
 
-@Composable private fun MarkdownCallout(parts: CalloutParts, textModifier: Modifier, ink: MdInk, reader: Boolean, files: List<FileRef>?, notes: List<FileNote>) {
+@Composable private fun MarkdownCallout(parts: CalloutParts, modifier: Modifier, ink: MdInk, reader: Boolean, files: List<FileRef>?, notes: List<FileNote>) {
     val dark = LocalTeleply.current.dark
     val kind = parts.kind
     val type = MaterialTheme.typography
@@ -440,9 +440,9 @@ internal fun parseCallout(quote: BlockQuote): CalloutParts? {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (parts.firstParagraphInlines.isNotEmpty()) {
                     val pieces = remember(parts, ink, files, notes) { paragraphPieces(parts.firstParagraphInlines, ink, files, notes) }
-                    ParagraphContent(pieces, if (reader) type.reader else type.reading, textModifier)
+                    ParagraphContent(pieces, if (reader) type.reader else type.reading, modifier)
                 }
-                parts.restBlocks.forEach { MarkdownBlock(it, textModifier, ink, reader = reader, files = files, notes = notes) }
+                parts.restBlocks.forEach { MarkdownBlock(it, modifier, ink, reader = reader, files = files, notes = notes) }
             }
         }
     }

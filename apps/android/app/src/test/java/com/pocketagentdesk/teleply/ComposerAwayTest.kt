@@ -99,4 +99,37 @@ class ComposerAwayTest {
         assertEquals(2L, sendingSeconds(1_000L, 3_500L))
         assertEquals(0L, sendingSeconds(5_000L, 1_000L))
     }
+
+    private fun modelChoice() = JSONObject("""{"current":"","overridden":false,"detected":"pro","detected_effort":"low",
+        "options":[{"id":"pro","default_effort":"medium","efforts":[{"id":"low"},{"id":"medium"}]},
+                   {"id":"sonnet","default_effort":"high","efforts":[{"id":"high","label":"高"}]}]}""")
+    @Test fun antigravityMenuChecksFollowComputerAndListsDetectedEfforts() {
+        val choice = modelChoice()
+        assertTrue(hasDetectedModelChoice(choice))
+        val menu = agentModelMenuState(choice)
+        assertTrue(menu.inheritChecked); assertFalse(menu.models.any { it.selected })
+        assertEquals("pro", menu.activeModelId); assertEquals("low", menu.selectedEffort)
+        assertEquals(listOf("low" to "low", "medium" to "medium"), menu.efforts)
+        assertEquals(listOf("low", "high"), menu.models.map { it.pickEffort })
+    }
+    @Test fun antigravityMenuChecksPickedModelAndEffort() {
+        val menu = agentModelMenuState(modelChoice().put("current", "sonnet").put("effort", "high").put("overridden", true)
+            .put("detected", "sonnet").put("detected_effort", "high"))
+        assertFalse(menu.inheritChecked); assertEquals("sonnet", menu.models.single { it.selected }.id)
+        assertEquals("high", menu.selectedEffort); assertEquals(listOf("high" to "高"), menu.efforts)
+    }
+    @Test fun antigravityMenuHandlesNullDetectedEffort() {
+        val menu = agentModelMenuState(modelChoice().put("detected_effort", JSONObject.NULL))
+        assertEquals(listOf("low", "medium"), menu.efforts.map { it.first })
+        assertEquals("medium", menu.selectedEffort)
+    }
+    @Test fun antigravityMenuWithoutAnyEffortSelectsNone() {
+        val choice = modelChoice().put("detected_effort", JSONObject.NULL)
+        choice.getJSONArray("options").getJSONObject(0).remove("default_effort")
+        assertNull(agentModelMenuState(choice).selectedEffort)
+    }
+    @Test fun legacyAgentChoicesWithoutDetectedUsesOldMenu() {
+        assertFalse(hasDetectedModelChoice(JSONObject().put("current", "pro")))
+    }
+
 }

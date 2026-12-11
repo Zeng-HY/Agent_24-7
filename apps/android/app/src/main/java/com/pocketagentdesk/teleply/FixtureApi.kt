@@ -291,6 +291,11 @@ class FixtureWorld {
         val kind = body.getString("kind")
         val entry = choices.getJSONObject(kind)
         val value = body.getString("value")
+        if (value.isEmpty()) {
+            entry.put("current", "").put("effort", "").put("current_label", if (kind == "model") "电脑模型" else "电脑权限")
+            if (entry.has("overridden")) entry.put("overridden", false)
+            return JSONObject().put("ok", true).put("choices", choices)
+        }
         val option = entry.rows("options") { it }.firstOrNull { it.string(if (kind == "model") "id" else "value") == value }
             ?: throw ServiceFailure(400)
         if (option.optBoolean("confirm") && !body.optBoolean("confirmed")) throw ServiceFailure(400)
