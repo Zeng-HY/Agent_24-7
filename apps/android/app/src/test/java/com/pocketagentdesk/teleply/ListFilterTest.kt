@@ -10,6 +10,13 @@ import org.junit.Assert.*
  * [size] at a time, each page starting after the end of the one before (the cursor here is that row's id).
  */
 private class ListApi(private val size: Int = 2) : TestApi() {
+    var listRevision: Long? = null
+    val statusQueries = mutableListOf<Map<String, String?>>()
+    override suspend fun detail(device: String, route: String, query: Map<String, String?>, body: org.json.JSONObject?): org.json.JSONObject {
+        if (route != "status") return super.detail(device, route, query, body)
+        statusQueries += query
+        return org.json.JSONObject().put("ok", true).put("list_revision", listRevision)
+    }
     var rows = listOf<Chat>()
     val asked = mutableListOf<Pair<String, String?>>()
     override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
@@ -164,4 +171,59 @@ class ListFilterTest {
         assertFalse(api.chatList(device, "all", "", null, "updated", "running").hasMore)
         assertTrue(all.all { it.created == it.updated })
     }
+
+    @Test fun statusRevisionChangeReloadsFirstPageBeforeTenSeconds() = runTest(dispatcher) {
+        val api = ListApi().apply { listRevision = 10 }
+        val vm = onComputer(api)
+        try {
+            val before = api.asked.size
+            vm.live(true); runCurrent()
+            assertEquals(listOf(mapOf("list" to "1")), api.statusQueries)
+            assertEquals(before, api.asked.size)
+            api.rows = rows("n"); api.listRevision = 11
+            advanceTimeBy(3000); runCurrent(); vm.live(false)
+            assertEquals("n", ids(vm))
+            assertEquals(before + 1, api.asked.size)
+            assertTrue(api.statusQueries.all { it["list"] == "1" })
+        } finally { vm.live(false) }
+    }
+    @Test fun unchangedRevisionWaitsForTenSecondPoll() = runTest(dispatcher) {
+        val api = ListApi().apply { listRevision = 10 }
+        val vm = onComputer(api)
+        try {
+            val before = api.asked.size
+            vm.live(true); advanceTimeBy(9000); runCurrent()
+            assertEquals(4, api.statusQueries.size)
+            assertEquals(before, api.asked.size)
+            advanceTimeBy(1000); runCurrent(); vm.live(false)
+            assertEquals(before + 1, api.asked.size)
+        } finally { vm.live(false) }
+    }
+    @Test fun legacyStatusWithoutListRevisionDoesNothingExtra() = runTest(dispatcher) {
+        val api = ListApi()
+        val vm = onComputer(api)
+        try {
+            val before = api.asked.size
+            vm.live(true); advanceTimeBy(9000); runCurrent(); vm.live(false)
+            assertEquals(4, api.statusQueries.size)
+            assertEquals(before, api.asked.size)
+            assertNull(vm.state.value.error)
+        } finally { vm.live(false) }
+    }
+    @Test fun statusPollStopsInBackgroundAndReading() = runTest(dispatcher) {
+        val api = ListApi().apply { rows = listOf(Chat("a", "a", app = "codex")) }
+        val vm = onComputer(api)
+        try {
+            vm.live(true); runCurrent(); vm.live(false)
+            advanceTimeBy(6000); runCurrent()
+            assertEquals(1, api.statusQueries.size)
+            vm.live(true); runCurrent()
+            vm.open(api.rows.single()); runCurrent(); vm.live(true)
+            val count = api.statusQueries.size
+            advanceTimeBy(6000); runCurrent(); vm.live(false)
+            assertEquals(Screen.Reading, vm.state.value.screen)
+            assertEquals(count, api.statusQueries.size)
+        } finally { vm.live(false) }
+    }
+
 }

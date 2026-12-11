@@ -86,7 +86,7 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "voice/status" -> JSONObject().put("local", JSONObject().put("ready", true)).put("cloud", JSONObject().put("ready", true))
         "voice/terms", "voice/terms/entry", "voice/terms/remove", "voice/terms/learn" -> world.dictionary.reply(route, body)
         "voice/tidy" -> JSONObject().put("text", FixtureWorld.TIDIED).put("fixes", JSONArray())
-        "status" -> JSONObject().put("ok", true).put("ui_version", "fixture")
+        "status" -> JSONObject().put("ok", true).put("ui_version", "fixture").put("list_revision", world.listRevision)
         else -> JSONObject()
     }
 
@@ -263,6 +263,7 @@ enum class FixtureNetwork(val label: String, val delay: Long) { Instant("立即"
 
 /** Shared state of the demo across sources: answered cards, queue, receipts, archive, notifications and voice. */
 class FixtureWorld {
+    var listRevision: Long? = null
     var choices404 = false
     private val choicesByChat = mutableMapOf<String, JSONObject>()
 

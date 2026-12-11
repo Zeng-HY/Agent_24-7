@@ -156,6 +156,11 @@ fun sortsAfter(a: Chat, b: Chat, sort: String): Boolean {
     fun order(c: Chat) = if (sort == "created") c.created else c.updated
     return compareValuesBy(a, b, { -order(it) }, { it.app }, { it.id }) > 0
 }
+
+internal fun parseListRevision(status: JSONObject): Long? {
+    if (!status.has("list_revision") || status.isNull("list_revision")) return null
+    return (status.opt("list_revision") as? Number)?.toLong()
+}
 /**
  * Fields a message keeps besides its text: a tool step's title and changes; Claude's checklist (plan: items), next-step
  * box (next: tool_id, recap, ask, actions, open) and proposed task (task: title, brief, offer); a DeepSeek subagent

@@ -15,6 +15,15 @@ import org.junit.Assert.*
 import java.util.concurrent.TimeUnit
 
 class RelayApiTest {
+    @Test fun statusWithListParamSendsQueryListOne() = runTest {
+        response("{}")
+        api.detail(device, "status", mapOf("list" to "1"))
+        assertEquals("/d/$device/api/status?list=1", server.takeRequest().path)
+        response("{}")
+        api.detail(device, "status")
+        assertEquals("/d/$device/api/status", server.takeRequest().path)
+    }
+
     @Test fun renewsOnlyOnEligibleResponses() = runTest {
         val key = server.url("/").toString()
         val writes = mutableListOf<String?>()

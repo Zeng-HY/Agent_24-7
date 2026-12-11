@@ -353,6 +353,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
      * it is online, the only computer when there is one, otherwise 我的电脑. A server out of reach leaves 登录 with why.
      */
     private suspend fun restore(g: Int) {
+        lastListRevision = null; lastListRevisionDevice = ""
         val service = requireNotNull(api)
         val config = try { service.accountConfig() } catch (e: CancellationException) { throw e } catch (e: Exception) {
             // Out of reach: the computer is still to be checked, and what registrations are is not known (not 没开: 11-29).
@@ -473,6 +474,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     }
     /** What 退出登录 leaves: 登录 on the same service, nothing of the account or of where it was; [note] under the form. */
     private suspend fun signedOut(g:Int,s:ReaderState,note:String?=null) {
+        lastListRevision = null; lastListRevisionDevice = ""
         mediaDir?.let { AnswerCaches.clearAll(it) }
         persistSelection(s.scope,"","","")
         commit(g) { ReaderState(rememberedLogin=s.rememberedLogin, groupDelegated=s.groupDelegated, app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailSignup=s.emailSignup,fixture=s.fixture,accountNote=note) }
@@ -617,6 +619,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
     }
     fun select(device: Computer) = operation { g ->
+        lastListRevision = null; lastListRevisionDevice = ""
         pendingNotification=null
         require(device.connectable) { "电脑已离线，请稍后刷新。" }
         val s=state.value
@@ -859,16 +862,46 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
 
     // --- The list is read again every 10 s while it is in front (web loadConvs): rows merge, nothing is reset.
     private var listPoll:Job?=null
+    private var statusPoll: Job? = null
+    private var lastListRevision: Long? = null
+    private var lastListRevisionDevice: String = ""
     private fun pollList(on:Boolean) {
-        if(!on) { listPoll?.cancel();listPoll=null;return }
-        if(listPoll?.isActive==true) return
-        listPoll=viewModelScope.launch { while(isActive) { delay(10_000);refreshList() } }
+        if (!on) {
+            listPoll?.cancel(); listPoll = null
+            statusPoll?.cancel(); statusPoll = null
+            return
+        }
+        if (listPoll?.isActive != true) listPoll=viewModelScope.launch { while(isActive) { delay(10_000);refreshList() } }
+        if (statusPoll?.isActive != true) {
+            statusPoll = viewModelScope.launch { while (isActive) { checkListRevision(); delay(3_000) } }
+        }
     }
     private suspend fun refreshList() {
         val s=state.value
         if(s.busy || s.screen!=Screen.Chats || s.expired) return
         try { mergeFirstPage() } catch(e:CancellationException) { throw e } catch(_:Exception) { }
     }
+    private suspend fun checkListRevision() {
+        val s = state.value
+        val device = s.device ?: return
+        val service = api ?: return
+        if (s.busy || s.screen != Screen.Chats || s.expired) return
+        val result = try { service.detail(device.id, "status", mapOf("list" to "1")) }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+        val after = state.value
+        if (after.device?.id != device.id || after.screen != Screen.Chats || after.expired) return
+        val rev = parseListRevision(result) ?: return
+        if (lastListRevisionDevice != device.id) {
+            lastListRevisionDevice = device.id
+            lastListRevision = null
+        }
+        val previous = lastListRevision
+        lastListRevision = rev
+        if (previous != null && rev != previous) {
+            try { mergeFirstPage() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+
     /** The list's first page again, merged into what shows (web loadList): its rows first, the others kept below. */
     private suspend fun mergeFirstPage(g:Int?=null) {
         val s=state.value;val device=s.device ?: return;val service=api ?: return
@@ -1218,6 +1251,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
     }
     fun fixture() {
+        lastListRevision = null; lastListRevisionDevice = ""
         api?.close(); work?.cancel(); catalogJob?.cancel(); signupJob?.cancel(); signupSerial++; agentCatalog.clear(); generation++
         // 11-16: a test may hand in a demo that also streams frames; the app's own is the fixed one.
         api=fixtureApi()
