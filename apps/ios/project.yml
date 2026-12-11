@@ -19,6 +19,9 @@ settings:
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     DEAD_CODE_STRIPPING: YES
 packages:
+  SwiftMath:
+    url: https://github.com/mgriebling/SwiftMath
+    revision: cd11ac420d1f064cea4b76378c82a9733d830da0
   TeleplyCore:
     path: TeleplyCore
 targets:
@@ -36,6 +39,8 @@ targets:
         type: folder
       - path: Shared
     dependencies:
+      - package: SwiftMath
+        product: SwiftMath
       - package: TeleplyCore
         product: TeleplyModel
       - package: TeleplyCore

@@ -1733,6 +1733,16 @@
         }
       }
     },
+    "数学公式渲染用 SwiftMath 1.8.0（MIT）。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Math formulas are rendered with SwiftMath 1.8.0 (MIT)."
+          }
+        }
+      }
+    },
     "代码页用 highlight.js 11.12.0（BSD-3-Clause），许可证全文如下：": {
       "localizations": {
         "en": {

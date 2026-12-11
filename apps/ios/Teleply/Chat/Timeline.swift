@@ -408,7 +408,7 @@ struct UserBubble: View {
             VStack(alignment: .leading, spacing: 8) {
                 if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     MarkdownView(source: words,
-                                 look: MarkdownLook(link: dark ? Palette.accent : .white, code: dark ? Palette.codeFill : .white.opacity(0.18)),
+                                 look: MarkdownLook(link: dark ? Palette.accent : .white, code: dark ? Palette.codeFill : .white.opacity(0.18), onBubble: true),
                                  fill: false)
                         .foregroundStyle(Palette.onBubble)
                         .fixedSize(horizontal: false, vertical: true)

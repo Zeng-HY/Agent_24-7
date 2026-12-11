@@ -319,7 +319,7 @@ struct FilePage: View {
         }
         if !text.isEmpty {
             if markdown && rendered {
-                MarkdownView(source: text, resources: newMarkdown, resource: resourceLoader)
+                MarkdownView(source: text, resources: newMarkdown, resource: resourceLoader, math: false)
             } else {
                 CodePanel(label: name, code: text, copyLabel: "复制文件内容")
             }

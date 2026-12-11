@@ -13,14 +13,14 @@ private enum MarkdownCache {
     private static var clock = 0
 
     static func blocks(_ source: String, files: [FileRef]? = nil, notes: [FileNote] = [],
-                       resources: Bool = false) -> [MarkdownBlock] {
-        let key = cacheKey(source, files, notes, resources)
+                       resources: Bool = false, math: Bool = true) -> [MarkdownBlock] {
+        let key = cacheKey(source, files, notes, resources, math)
         clock += 1
         if let hit = entries[key] {
             entries[key]?.used = clock
             return hit.blocks
         }
-        let parsed = MarkdownReader.answerBlocks(source, files: files, notes: notes, resources: resources)
+        let parsed = MarkdownReader.answerBlocks(source, files: files, notes: notes, resources: resources, math: math)
         let size = key.utf8.count
         guard size <= room / 4 else { return parsed }
         entries[key] = (parsed, clock)
@@ -31,7 +31,8 @@ private enum MarkdownCache {
 
     /// One text with an older computer's answer is the key; with a computer's files, what the drawings and links rest on
     /// is part of it, so a file that changed its `v` is parsed again. A Markdown file's reading view is another key.
-    private static func cacheKey(_ source: String, _ files: [FileRef]?, _ notes: [FileNote], _ resources: Bool) -> String {
+    private static func cacheKey(_ source: String, _ files: [FileRef]?, _ notes: [FileNote], _ resources: Bool, _ math: Bool) -> String {
+        let source = (math ? "1" : "0") + source
         guard let files else { return resources ? source + "\u{1F}resources" : source }
         var key = source + "\u{1F}files"
         for file in files {
@@ -57,6 +58,7 @@ private enum MarkdownCache {
 struct MarkdownLook {
     var link = Palette.accent
     var code = Palette.codeFill
+    var onBubble = false
 }
 
 /// Native Markdown blocks in the web's reading style (spec 4.3, 8.3; Android Markdown.kt): headings, paragraphs,
@@ -78,9 +80,10 @@ struct MarkdownView: View {
     /// A Markdown file's reading view: relative pictures are fetched from the file's own folder (§5.6).
     var resources = false
     var resource: ((String) async -> Data?)? = nil
+    var math = true
 
     var body: some View {
-        let blocks = MarkdownCache.blocks(source, files: files, notes: notes, resources: resources)
+        let blocks = MarkdownCache.blocks(source, files: files, notes: notes, resources: resources, math: math)
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 MarkdownBlockView(block: block, first: index == 0, look: look, files: files, notes: notes,
@@ -115,6 +118,46 @@ func styledText(_ runs: [InlineRun], look: MarkdownLook, files: [FileRef]? = nil
     return result
 }
 
+private struct InlineRunsText: View {
+    let runs: [InlineRun]
+    let look: MarkdownLook
+    let files: [FileRef]?
+    @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 16
+
+    var body: some View {
+        if runs.contains(where: { $0.math != nil }) {
+            mixedText.accessibilityLabel(Text(verbatim: runs.plain))
+        } else {
+            Text(styledText(runs, look: look, files: files))
+        }
+    }
+
+    private var mixedText: Text {
+        var segments: [Text] = []
+        var chunk: [InlineRun] = []
+        func flush() {
+            guard !chunk.isEmpty else { return }
+            segments.append(Text(styledText(chunk, look: look)))
+            chunk.removeAll()
+        }
+        for run in linkingFileTexts(runs, files: files) {
+            guard let tex = run.math else {
+                chunk.append(run)
+                continue
+            }
+            flush()
+            if let rendered = MathImageCache.render(tex, fontSize: fontSize, dark: scheme == .dark, onBubble: look.onBubble) {
+                segments.append(Text(Image(uiImage: rendered.image)).baselineOffset(-rendered.descent))
+            } else {
+                segments.append(Text(verbatim: run.text).font(.system(size: fontSize, design: .monospaced)))
+            }
+        }
+        flush()
+        return segments.reduce(Text("")) { Text("\($0)\($1)") }
+    }
+}
+
 private struct MarkdownBlockView: View {
     let block: MarkdownBlock
     let first: Bool
@@ -130,15 +173,15 @@ private struct MarkdownBlockView: View {
         case .heading(let level, let runs):
             Group {
                 switch level {
-                case 1: Text(styledText(runs, look: look, files: files)).scaledFont(18, .semibold, relativeTo: .title3, lineHeight: 1.45)
-                case 2: Text(styledText(runs, look: look, files: files)).scaledFont(16, .semibold, relativeTo: .headline, lineHeight: 1.5)
-                default: Text(styledText(runs, look: look, files: files)).scaledFont(16, .semibold, relativeTo: .body, lineHeight: 1.7)
+                case 1: InlineRunsText(runs: runs, look: look, files: files).scaledFont(18, .semibold, relativeTo: .title3, lineHeight: 1.45)
+                case 2: InlineRunsText(runs: runs, look: look, files: files).scaledFont(16, .semibold, relativeTo: .headline, lineHeight: 1.5)
+                default: InlineRunsText(runs: runs, look: look, files: files).scaledFont(16, .semibold, relativeTo: .body, lineHeight: 1.7)
                 }
             }
             .padding(.top, first ? 0 : 8)
             .accessibilityAddTraits(.isHeader)
         case .paragraph(let runs):
-            Text(styledText(runs, look: look, files: files))
+            InlineRunsText(runs: runs, look: look, files: files)
                 .readingFont()
                 .fixedSize(horizontal: false, vertical: true)
         case .pictureParagraph(let pieces):
@@ -148,7 +191,7 @@ private struct MarkdownBlockView: View {
                     switch piece {
                     case .words(let runs):
                         if !runs.isEmpty {
-                            Text(styledText(runs, look: look, files: files))
+                            InlineRunsText(runs: runs, look: look, files: files)
                                 .readingFont()
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -159,6 +202,8 @@ private struct MarkdownBlockView: View {
                     }
                 }
             }
+        case .math(let tex, let raw):
+            BlockMathView(tex: tex, raw: raw, onBubble: look.onBubble)
         case .code(let language, let text):
             CodePanel(label: language.isEmpty ? "代码" : language, code: text,
                       copyLabel: language.isEmpty ? L("复制代码") : LF("复制 %@ 代码", language))
