@@ -147,6 +147,30 @@ class ClaudeAgent(Agent):
     id = "claude"
     hook_path = claude_hooks.PATH
     home_list = True
+    new_requires_desktop = False
+    _sdk = None
+
+    def _sdk_from_server(self, source):
+        server = getattr(source, "server", source)
+        services = getattr(server, "agent_services", {})
+        entry = services.get(self.id) if isinstance(services, dict) else None
+        if isinstance(entry, dict):
+            return entry.get("sdk")
+        return getattr(server, "claude_sdk", None)
+
+    def _owned_sdk(self, source, tid):
+        sdk = self._sdk_from_server(source)
+        return sdk if sdk is not None and sdk.owns(tid) else None
+
+    @staticmethod
+    def _desktop_match(rows, item):
+        cli = item.get("cli") or item["id"].removeprefix("sdk_")
+        return next((row for row in rows if row["id"].startswith("local_") and row.get("cli") == cli), None)
+
+    @staticmethod
+    def _adopted(row, item):
+        return dict(row, backend_managed=True, desktop_adopted=True, canonical_id=row["id"], sdk_id=item["id"])
+
     requires_running_state = False
     relative_links = True
     mark_next_open = True
@@ -224,13 +248,22 @@ class ClaudeAgent(Agent):
     def capabilities_now(self, server, conv_id):
         if _CHILD_MARK in (conv_id or ""):
             return readonly_child()
+        if self._owned_sdk(server, conv_id):
+            return {"capabilities": {"backend_managed": True, "adopt_desktop": True,
+                                     "settings": ["model", "effort", "fast", "mode"]}}
         if conv_id and _is_btw_session(conv_id):
             return readonly_child(_BTW_READONLY_NOTE)
         return None
 
     def find(self, conv_id: str) -> dict:
         parent, marker, _ = conv_id.partition(_CHILD_MARK)
-        item = next((s for s in chats.claude_sessions(100000) if s["id"] == parent), None)
+        rows = chats.claude_sessions(100000)
+        item = next((s for s in rows if s["id"] == parent), None)
+        if self._sdk is not None and self._sdk.owns(parent):
+            managed = self._sdk.get_session(parent)
+            if managed:
+                desktop = self._desktop_match(rows, managed)
+                item = self._adopted(desktop, managed) if desktop else dict(managed, backend_managed=True)
         if marker and item:
             item = next((kid for kid in self._children(item) if kid["id"] == conv_id), None)
         if item is None:
@@ -238,6 +271,10 @@ class ClaudeAgent(Agent):
         return item
 
     def transcript_path(self, item: dict):
+        if item.get("backend_managed") and self._sdk is not None:
+            path = self._sdk.transcript_path(item)
+            if path:
+                return path
         return item.get("_child_file") or chats.claude_transcript(item)
 
     def parse_lines(self, lines, context=None, parsed=None):
@@ -393,6 +430,16 @@ class ClaudeAgent(Agent):
 
     def catalog_entries(self, limit: int) -> list[dict]:
         all_sessions = chats.claude_sessions(100000)
+        if self._sdk is not None:
+            desktop = {r["cli"]: r for r in all_sessions if r.get("cli") and r["id"].startswith("local_")}
+            merged = {r["id"]: r for r in all_sessions}
+            for row in self._sdk.catalog_entries(limit):
+                match = desktop.get(row.get("cli") or row["id"].removeprefix("sdk_"))
+                if match:
+                    merged[match["id"]] = self._adopted(match, row)
+                else:
+                    merged[row["id"]] = dict(row, backend_managed=True)
+            all_sessions = list(merged.values())
         all_ids = {item["id"] for item in all_sessions}
         parents: dict[str, str] = {}
         kinds: dict[str, str] = {}
@@ -516,9 +563,29 @@ class ClaudeAgent(Agent):
         import re
         import composer_commands
         rows = [composer_commands.item(**v) for v in composer_commands.CLAUDE]
+        try:
+            import claude_sdk
+            try:
+                cwd = self.find(conv_id).get("cwd") if conv_id else None
+            except NotFound:
+                cwd = None
+            probe = (self._sdk or claude_sdk).probe_commands(cwd=cwd)
+            if probe.get("available"):
+                by_name = {row["name"]: row for row in rows}
+                for command in probe.get("commands", []):
+                    name = command["name"].lstrip("/")
+                    hint = command.get("argument_hint") or ""
+                    description = command.get("description") or ""
+                    by_name[name] = {**composer_commands.item(name, detail=description, input=hint),
+                                     "argument_hint": hint, "description": description}
+                rows = list(by_name.values())
+        except Exception:
+            pass
         taken = {v["name"] for v in rows}
         if references is not None:
-            for skill in references.skills(self.id, conv_id):
+            skills = (references.skills(self.id, conv_id) if hasattr(references, "skills")
+                      else references.list_all(self.id, conv_id, "skill"))
+            for skill in skills:
                 name = skill["name"]
                 if name in taken or not re.fullmatch(r"[A-Za-z][\w:.-]{0,63}", name):
                     continue
@@ -561,6 +628,14 @@ class ClaudeAgent(Agent):
 
     def read_usage(self, svc, live: bool = False) -> dict:
         import usage_limits
+        sdk = getattr(svc, "claude_sdk", None)
+        if sdk is not None:
+            try:
+                usage = sdk.probe_usage(live=live)
+                if usage.get("available"):
+                    return usage
+            except Exception:
+                pass
         if svc.desktop is None:
             return {"available": False, "reason": "这会儿读不到 Claude 窗口，请稍后再试"}
         try:
@@ -718,7 +793,12 @@ class ClaudeAgent(Agent):
 
     def new_options(self, svc) -> dict:
         from claude_control import new_permissions
-        return svc.claude.new_options() if svc.claude else {
+        if svc.claude:
+            options = svc.claude.new_options()
+            models = [{**m, "efforts": [{"id": e, "label": e} if isinstance(e, str) else e
+                                         for e in m.get("efforts", [])]} for m in options.get("models", [])]
+            return {**options, "models": models}
+        return {
             "models": [], "note": "Claude 的模型列表暂时读不到", "permissions": new_permissions([])
         }
 
@@ -731,6 +811,11 @@ class ClaudeAgent(Agent):
 
     def prepare_new_submission(self, svc, rid: str, data: dict, body: dict) -> None:
         import new_conversations
+        fast = body.get("fast", (body.get("settings") or {}).get("fast"))
+        if fast is not None:
+            data["fast"] = bool(fast)
+        if body.get("use_desktop") is True:
+            data["use_desktop"] = True
         if permission := body.get("permission"):
             options = self.new_options(svc)["permissions"]["options"]
             if not any(option["value"] == permission for option in options):
@@ -746,6 +831,12 @@ class ClaudeAgent(Agent):
         def dispatched():
             svc._save(rid, "dispatching", data, {"message": "已提交，正在核对新对话…"})
 
+        sdk = getattr(svc, "claude_sdk", None)
+        if sdk is not None and not data.get("use_desktop"):
+            import claude_sdk
+            if claude_sdk.find_claude_exe():
+                return self._create_backend(sdk, svc, rid, data, trace, images, dispatched)
+        new_conversations.chats.require_send_desktop()
         name = Path(data["folder"]).name.casefold()
         unique = bool(data["folder"]) and sum(Path(v["path"]).name.casefold() == name for v in svc.folders()) == 1
         chosen = data.get("settings") or {}
@@ -779,11 +870,38 @@ class ClaudeAgent(Agent):
         svc._bind(rid, data)
         svc._record_claude(rid, data)
 
+    def _create_backend(self, sdk, svc, rid, data, trace, images, dispatched):
+        import claude_sdk
+        chosen = data.get("settings") or {}
+        trace.phase("claude_backend", "通过 Claude 后端新建对话")
+        try:
+            item = sdk.create_session(data["folder"], data["compiled"], model=chosen.get("model"),
+                                      effort=chosen.get("effort"), fast=data.get("fast"),
+                                      permission=data.get("permission"), images=images,
+                                      attachments=data["attachments"], on_dispatched=dispatched)
+        except claude_sdk.SdkError as exc:
+            if exc.not_submitted:
+                raise chats.InputNotSubmitted(str(exc)) from exc
+            raise
+        trace.phase("claude_record", "核对后端会话")
+        data.update(id=item["id"], title=item.get("title", ""), cli=item.get("cli"))
+        svc._save(rid, "dispatching", data, {"message": "正在保存首条消息回执"})
+        trace.phase("receipt", "保存送达回执")
+        svc._bind(rid, data)
+        svc._record_claude(rid, data)
+
     def reconcile_new_status(self, svc, rid: str, state: str, data: dict, result: dict) -> tuple[str, dict]:
         if state in ("dispatching", "unconfirmed"):
-            item = svc._find_claude(data)
+            sdk = getattr(svc, "claude_sdk", None)
+            tid = data.get("id") or ("sdk_" + data["cli"] if data.get("cli") else "")
+            if tid.startswith("sdk_"):
+                item = sdk.get_session(tid) if sdk is not None else None
+                if not item and data.get("cli"):
+                    item = self._desktop_match(chats.claude_sessions(100000), data)
+            else:
+                item = svc._find_claude(data)
             if item:
-                data.update(id=item["id"], title=item["title"])
+                data.update(id=item["id"], title=item.get("title", ""))
                 state, result = "accepted", {"message": "首条消息已送达"}
                 svc._bind(rid, data)
                 svc._record_claude(rid, data)
@@ -944,16 +1062,43 @@ class ClaudeAgent(Agent):
         )
         # The old attribute names stay (tests and the rest of the service read them); the module sets them now.
         server.claude_hooks = bridge
-        server.claude.hooks = None if (getattr(server, "cfg", {}) or {}).get("claude_hooks") is False else bridge
+        controller = getattr(server, "claude", None)
+        if controller is not None:
+            controller.hooks = None if (getattr(server, "cfg", {}) or {}).get("claude_hooks") is False else bridge
         # 11-26: 插话 (send_steer) keeps a delivery record too, so 核对 can answer for it as for any other send.
-        server.claude.deliveries = getattr(server, "codex", None)
-        self.set_service(server, bridge)
+        if controller is not None:
+            controller.deliveries = getattr(server, "codex", None)
+        try:
+            import claude_sdk
+        except ImportError:
+            self.set_service(server, bridge)
+        else:
+            from claude_control import Controller
+            sdk = claude_sdk.SdkManager(data_dir=claude_sdk.default_data_dir(),
+                                        log=getattr(getattr(server, "log", None), "write", None))
+            self._sdk = sdk
+            self.set_service(server, {"sdk": sdk})
+            if isinstance(controller, Controller):
+                controller.sdk = sdk
+            for service in (getattr(server, "usage", None), getattr(server, "new_chats", None)):
+                if service is not None:
+                    service.claude_sdk = sdk
         # Warm-up comes after the bridge exists and is reachable through server.claude_hooks.
         if hasattr(bridge, "refresh_sessions"):
             addr = getattr(server, "server_address", None)
             if isinstance(addr, tuple) and len(addr) >= 2 and addr[1]:
                 bridge.server_port = int(addr[1])
             threading.Thread(target=bridge.refresh_sessions, name="claude-hook-warm", daemon=True).start()
+
+    def on_server_close(self, server):
+        sdk = self._sdk_from_server(server)
+        if sdk is not None:
+            try:
+                sdk.close()
+            finally:
+                self.set_service(server, {})
+                if sdk is self._sdk:
+                    self._sdk = None
 
     def handle_hook(self, handler, path: str) -> None:
         """A hook request from Claude Code on this computer (claude_hooks.py). Let in by the hook key in the address
@@ -1001,7 +1146,8 @@ class ClaudeAgent(Agent):
                 text = "请查看这些图片。"
         if body.get("references"):
             text, _ = handler.server.references.compose(self.id, tid, text, body["references"])
-        hooks = self._hook_bridge(handler)
+        sdk = self._owned_sdk(handler, tid)
+        hooks = None if sdk is not None else self._hook_bridge(handler)
         if hooks is not None and text and not text.lstrip().startswith("/") and hooks.is_active(tid):
             item = chats.find(self.id, tid)
             if self._hook_running(handler, item):
@@ -1019,18 +1165,25 @@ class ClaudeAgent(Agent):
             if previous:
                 return self._with_server_ms(handler, started, previous)
             recorded = True
-        if images:
+        if images and sdk is None:
             for image in images:
                 image["used"] = True
                 handler.server.codex._write_meta(image)
         replace = {"replace": body["replace_draft"][:chats.DRAFT_SHOWN]} if isinstance(body.get("replace_draft"), str) else {}
         try:
-            result = (
-                handler.desktop.send(self.id, tid, text, images, **replace)
-                if images else handler.desktop.send(self.id, tid, text, **replace)
-            )
+            if sdk is not None:
+                result = sdk.send_message(tid, text, images=images, attachments=body.get("attachments"),
+                                          intent=body.get("intent"), expected_turn=body.get("expected_turn") or body.get("turn_id"))
+            elif images:
+                result = handler.desktop.send(self.id, tid, text, images, **replace)
+            else:
+                result = handler.desktop.send(self.id, tid, text, **replace)
         except chats.SendNotSubmitted as exc:  # a draft in the box, the wrong window, no Send: nothing was submitted
             if recorded:
+                codex_control.reject_delivery(handler.server.codex, request_id, exc)
+            raise
+        except Exception as exc:
+            if recorded and sdk is not None and getattr(exc, "not_submitted", False):
                 codex_control.reject_delivery(handler.server.codex, request_id, exc)
             raise
         result["accepted_at"] = int(time.time() * 1000)
@@ -1054,15 +1207,15 @@ class ClaudeAgent(Agent):
         try:
             handler._json(fn())
         except Exception as exc:
-            if not isinstance(exc, chats.ChatError):
+            if not isinstance(exc, chats.ChatError) and not hasattr(exc, "status"):
                 handler.log.write(f"Claude 操作 {path_label} 出错：\n" + traceback.format_exc())
             handler._json(
                 {
-                    "error": claude_control.plain_error(exc),
+                    "error": str(exc) if hasattr(exc, "status") else claude_control.plain_error(exc),
                     "not_submitted": bool(getattr(exc, "not_submitted", False)),
                     "code": getattr(exc, "code", None),
                 },
-                409,
+                getattr(exc, "status", 409),
             )
 
     def http_state(self, handler) -> None:
@@ -1077,14 +1230,23 @@ class ClaudeAgent(Agent):
                 "fresh": q.get("fresh") == "1",
                 "from": "iPhone" if "iPhone" in ua else "Android" if "Android" in ua else "other",
             })
+            extra = {}
+            sdk = self._owned_sdk(handler, tid)
+            if sdk is not None:
+                item = sdk.get_session(tid) or {"id": tid}
+                match = self._desktop_match(chats.claude_sessions(100000), item)
+                if match:
+                    extra.update(canonical_id=match["id"], desktop_adopted=True)
+                extra["capabilities_now"] = self._now_capabilities(self.capabilities_now(handler.server, tid))
             handler._json(self.attach_capabilities_now(handler, tid, {
+                **extra,
                 **handler.server.claude.state(tid, q.get("fresh") == "1"),
                 "images": handler.server.codex.message_images(tid),
                 # 12-07: claude/catalog without fresh never opens the desktop's menus, so phones may read it ahead.
                 "catalog_quiet": True,
             }))
         except Exception as exc:
-            handler._json({"error": str(exc)}, 400)
+            handler._json({"error": str(exc)}, getattr(exc, "status", 400))
 
     def http_receipt(self, handler) -> None:
         q = handler._query()
@@ -1111,6 +1273,9 @@ class ClaudeAgent(Agent):
         tid = str(body.get("id") or "")
         if _CHILD_MARK in tid:
             handler._json({"error": "这是子智能体记录，请回到主对话操作", "not_submitted": True}, 409)
+            return
+        if self._owned_sdk(handler, tid):
+            self._run_claude_post(handler, "send", lambda: self.chat_send_with_references(handler, body))
             return
         if _is_btw_session(tid):
             handler._json({"error": _BTW_READONLY_NOTE, "not_submitted": True}, 409)
@@ -1150,6 +1315,10 @@ class ClaudeAgent(Agent):
         handler._chat_call(handler._send_with_references, {**body, "app": self.id}, timeout=60)
 
     def http_stop(self, handler, body: dict) -> None:
+        tid = str(body.get("id", ""))
+        if sdk := self._owned_sdk(handler, tid):
+            self._run_claude_post(handler, "stop", lambda: sdk.interrupt(tid, token=body.get("token")))
+            return
         if body.get("token"):
             self._run_claude_post(
                 handler, "/api/claude/choose",
@@ -1169,6 +1338,11 @@ class ClaudeAgent(Agent):
 
     def http_answer(self, handler, body: dict) -> None:
         tid = str(body.get("id", ""))
+        if sdk := self._owned_sdk(handler, tid):
+            self._run_claude_post(handler, "answer", lambda: sdk.answer_prompt(
+                tid, token=body.get("token"), choice_index=body.get("choice_index", body.get("index")),
+                answers=body.get("answers"), text=body.get("text"), allow=body.get("allow")))
+            return
         if body.get("token"):
             self._run_claude_post(
                 handler, "/api/claude/choose",
@@ -1193,7 +1367,28 @@ class ClaudeAgent(Agent):
             handler._json({"error": "缺少回答所需的令牌或选项"}, 400)
 
     def http_open(self, handler, body: dict) -> None:
+        if self._owned_sdk(handler, str(body.get("id", ""))):
+            return self.http_adopt(handler, body)
         handler._chat_call(handler.desktop.open, self.id, str(body.get("id", "")), timeout=45)
+
+    def http_adopt(self, handler, body):
+        tid = str(body.get("id", ""))
+        sdk = self._owned_sdk(handler, tid)
+        if sdk is None:
+            handler._json({"error": "找不到托管会话"}, 404)
+            return
+        import claude_sdk
+        try:
+            handler._json(sdk.adopt_in_desktop(tid, desktop_sessions_fn=lambda: chats.claude_sessions(100000)))
+        except claude_sdk.SdkBusyError as exc:
+            handler._json({"error": str(exc), "code": "busy"}, 409)
+        except claude_sdk.SdkError as exc:
+            handler._json({"error": str(exc), "code": exc.code}, exc.status)
+
+    def http_post(self, handler, sub, body):
+        if sub == "adopt":
+            return self.http_adopt(handler, body)
+        return super().http_post(handler, sub, body)
 
     def http_legacy_get(self, handler, sub: str) -> None:
         if sub == "state":
@@ -1202,6 +1397,8 @@ class ClaudeAgent(Agent):
         handler._json({"error": "没有这个地址"}, 404)
 
     def http_legacy_post(self, handler, sub: str, body: dict) -> None:
+        if sub == "adopt":
+            return self.http_adopt(handler, body)
         path = "/api/claude/" + sub
         def run():
             tid = str(body.get("id", ""))

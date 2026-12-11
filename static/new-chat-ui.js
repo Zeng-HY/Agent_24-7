@@ -70,7 +70,7 @@
   `;document.head.append(css);
   function panel(id,title,content,popover=false){const n=el('div','sheet'+(popover?' popover':''));n.id=id;n.setAttribute('aria-label',title);n.innerHTML='<div class="box"><div class="sh-head"><b>'+title+'</b><button class="tp-icon-button" aria-label="关闭">'+icon('close')+'</button></div><div class="sh-body">'+content+'</div></div>';n.querySelector('button').onclick=()=>closeSheet(id);n.onclick=e=>{if(e.target===n)closeSheet(id);};document.body.append(n);return n;}
   panel('newAddMenu','添加','<button class="menu-row" id="newCamera">拍照</button><button class="menu-row" id="newPhoto">从相册选择</button><button class="menu-row" id="newPhoneFiles">手机上的文件</button><button class="menu-row" id="newPcFiles">电脑上的文件</button><button class="menu-row" id="newChatRef">引用对话</button><button class="menu-row" id="newSkillRef">使用技能</button>',true);
-  panel('newModelSheet','模型与推理强度','<div id="newModelRows" role="radiogroup" aria-label="模型"></div><div class="setting-heading" id="newEffortHead">推理强度</div><div id="newEffortRows" class="effort-choices" role="radiogroup" aria-label="推理强度"></div><p id="newModelNote" class="settings-notice"></p><button class="big" id="newModelDone">好了</button>');
+  panel('newModelSheet','模型与推理强度','<div id="newModelRows" role="radiogroup" aria-label="模型"></div><div class="setting-heading" id="newEffortHead">推理强度</div><div id="newEffortRows" class="effort-choices" role="radiogroup" aria-label="推理强度"></div><label id="newFastRow" hidden><input type="checkbox" id="newFast"> Fast 模式 <small id="newFastNote"></small></label><p id="newModelNote" class="settings-notice"></p><button class="big" id="newModelDone">好了</button>');
   panel('newPermissionSheet','新对话权限','<div id="newPermissionRows"></div>');
   let confirmedChoice=null;
   $('newPermissionChoice').onclick=async()=>{
@@ -108,6 +108,7 @@
     const pick=(v.settings||{})[v.app],j={request_id:v.request_id,preview_id:v.preview_id||'new:'+(v.request_id||hex()),app:v.app,folder:v.folder,projectless:!!v.projectless,label:v.label||'',
       text:v.text||'',permission:v.permission||null,references:(v.references||[]).filter(r=>!r.status),images:(v.images||[]).map(({file,url,...i})=>i),pending,clientTiming:v.clientTiming||{},timingReported:!!v.timingReported,created:Date.now()};
     j.body={request_id:j.request_id,app:j.app,folder:j.projectless?'':j.folder,...(j.projectless?{projectless:true}:{}),...(pick?{settings:{model:pick.model,effort:pick.effort??null}}:{}),text:j.text,attachments:j.images.map(i=>i.meta?.id).filter(Boolean),references:j.references};
+    if(j.app==='claude'&&v.fast!==undefined)j.body.fast=Boolean(v.fast);
     if(canPermission(j.app)&&j.permission?.value)Object.assign(j.body,{permission:j.permission.value,permission_confirmed:permissionConfirmed});
     return j;
   }
@@ -134,9 +135,17 @@
     const defaultDesc={claude:'Claude 桌面端当前的模型和强度',deepseek:'DeepSeek 的默认模型和强度',codex:'Codex 当前的默认设置'}[d.app]||(Agents.name(d.app)+' 当前的默认设置');
     rows.append(row(opts?.default_model_label||'默认',defaultDesc,!pick,()=>setPick(null)));
     const models=opts?.models||[],model=models.find(m=>m.id===pick?.model);
-    for(const m of models)rows.append(row(m.label,'',pick?.model===m.id,()=>{if(pick?.model!==m.id)setPick({model:m.id,modelLabel:m.label,effort:null,effortLabel:''});}));
+    for(const m of models)rows.append(row(m.label,d.app==='claude'?m.description:'',pick?.model===m.id,()=>{if(pick?.model!==m.id)setPick({model:m.id,modelLabel:m.label,effort:null,effortLabel:''});}));
     if(!opts)rows.append(el('p','hint','读取电脑上的模型列表…'));
     else if(pick&&!model&&models.length)rows.append(el('p','hint','之前选的「'+pick.modelLabel+'」不在电脑现在的模型列表里，请重新选。'));
+    const fastModel=model||(!pick&&models.find(m=>m.id===(opts?.default_model_id??opts?.default_model)||m.label===opts?.default_model_label||m.selected));
+    const supportsFast=d.app==='claude'&&(fastModel?.supports_fast||opts?.fast?.supported);
+    $('newFastRow').hidden=!supportsFast;
+    if(supportsFast&&d.fast===undefined){d.fast=false;save();}
+    if(d.app==='claude'&&opts&&!supportsFast&&d.fast!==undefined){delete d.fast;save();}
+    $('newFast').checked=!!supportsFast&&!!d.fast;
+    $('newFast').onchange=()=>{d.fast=$('newFast').checked;save();};
+    $('newFastNote').textContent=[opts?.fast?.state==='cooldown'?'冷却中':'',opts?.fast?.reason].filter(Boolean).join(' · ');
     $('newEffortHead').hidden=efforts.hidden=!model?.efforts?.length;
     for(const e of model?.efforts||[]){const label=d.app==='codex'?(EFFORT[e.id]||e.label):e.label,b=el('button','',label);b.type='button';b.setAttribute('role','radio');b.setAttribute('aria-checked',String(pick.effort===e.id));
       b.onclick=()=>setPick({...pick,effort:pick.effort===e.id?null:e.id,effortLabel:pick.effort===e.id?'':label});efforts.append(b);}
