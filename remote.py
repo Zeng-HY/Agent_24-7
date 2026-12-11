@@ -34,6 +34,7 @@ import delegations
 import os
 import secrets
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -511,6 +512,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _console_local_only(self) -> bool:
+        # Relays also connect over loopback, so reject their final-hop marker and other proxy headers.
+        # Require the desktop page's exact origin in case a forwarding path omits its marker.
+        peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+        port = self.server.server_address[1]
+        origin = self.headers.get("Origin") or ""
+        if (peer_ip in console_layout.LOOPBACK_IPS
+                and not any(self.headers.get(name) for name in console_layout.PROXY_HEADERS)
+                and origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
+            return True
+        self._json({"error": "这个操作只能在这台电脑的遥应窗口里用"}, 403)
+        return False
+
     def _json(self, obj, code: int = 200, extra: dict | None = None) -> None:
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", extra)
 
@@ -912,7 +926,8 @@ class Handler(BaseHTTPRequestHandler):
         if body.get("_bad"):
             self._json({"error": body["_bad"]}, 400)
             return
-        if self.headers.get("X-Teleply-Silent") == "1" and "silent" not in body:
+        headers = getattr(self, "headers", None)
+        if headers is not None and headers.get("X-Teleply-Silent") == "1" and "silent" not in body:
             body["silent"] = True
         self._log_client_timing(body)
         if path.startswith("/api/agents/"):
@@ -1034,6 +1049,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({'error': '保存侧栏布局失败'}, 500)
             return
         if path == '/api/console/open-local':
+            if not self._console_local_only():
+                return
             peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
             try:
                 res = console_layout.open_local_target(
@@ -1053,6 +1070,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({'error': f'打开失败：{exc}'}, 500)
             return
         if path == '/api/console/preview-binary':
+            if not self._console_local_only():
+                return
             peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
             try:
                 stream_path, mime_type = console_layout.resolve_preview_binary(
@@ -1061,26 +1080,33 @@ class Handler(BaseHTTPRequestHandler):
                     headers=self.headers,
                     history=self.history,
                 )
-                fsize = int(stream_path.stat().st_size)
-                self.send_response(200)
-                self.send_header('Content-Type', mime_type)
-                self.send_header('Content-Length', str(fsize))
-                self.send_header('Cache-Control', 'no-store')
-                self.end_headers()
-                with stream_path.open('rb') as fh:
-                    shutil.copyfileobj(fh, self.wfile, 65536)
+                fh = stream_path.open('rb')
             except PermissionError as exc:
                 self._json({'error': str(exc)}, 403)
+                return
             except FileNotFoundError as exc:
                 self._json({'error': str(exc)}, 404)
+                return
             except ValueError as exc:
                 self._json({'error': str(exc)}, 400)
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                pass
+                return
             except Exception as exc:
                 self._json({'error': f'二进制预览失败：{exc}'}, 500)
+                return
+            with fh:
+                try:
+                    self.send_response(200)
+                    self.send_header('Content-Type', mime_type)
+                    self.send_header('Content-Length', str(os.fstat(fh.fileno()).st_size))
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    shutil.copyfileobj(fh, self.wfile, 65536)
+                except (OSError, ConnectionError):
+                    self.close_connection = True
             return
         if path == '/api/console/preview-local':
+            if not self._console_local_only():
+                return
             peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
             try:
                 res = console_layout.preview_local_target(

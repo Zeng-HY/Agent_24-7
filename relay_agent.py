@@ -12,6 +12,13 @@ from relay_transport import CHUNK, MAX_BODY, REQUEST_HEADERS, RESPONSE_HEADERS
 from relay_targets import clean_target  # not relay_service: the desktop must not load the relay server (12-04)
 
 
+def local_headers(sent,port,token):
+    # Mark the final hop so the local backend can reject relayed calls to desktop-only routes.
+    headers={k:v for k,v in sent.items() if k in REQUEST_HEADERS and isinstance(v,str)}
+    headers.update({'Host':'127.0.0.1:'+str(port),'Cookie':'lbr='+token,'X-AgentRemote-Relay':'1'})
+    return headers
+
+
 REPORT_INTERVAL=600  # seconds between "still not connected" lines while the relay is unreachable
 
 
@@ -146,8 +153,7 @@ class Agent:
                 if urlsplit(target).path.startswith(('/account','/relay/','/tunnel/','/device-auth/')): return
                 length=meta.get('length')
                 if length is not None and (not isinstance(length,int) or not 0<=length<=MAX_BODY): return
-                headers={k:v for k,v in meta.get('headers',{}).items() if k in REQUEST_HEADERS and isinstance(v,str)}
-                headers.update({'Host':'127.0.0.1:'+str(self.port),'Cookie':'lbr='+self.token})
+                headers=local_headers(meta.get('headers',{}),self.port,self.token)
                 if length is not None and meta['method']=='POST': headers['Content-Length']=str(length)
                 async def body():
                     size=0
