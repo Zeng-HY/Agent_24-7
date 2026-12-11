@@ -326,6 +326,8 @@ extension WorkspaceModel {
         paneBusy = true
         paneError = nil
         dropFile()
+        currentFileSpec = file
+        fileTextSession += 1
         result = ""
         paneRead = Task { [weak self] in
             do {
@@ -341,6 +343,8 @@ extension WorkspaceModel {
                 let shown = ["image", "pdf"].contains(kind) || (kind == "download" && Self.showsInPage(name))
                 let limit = Self.pagePreviewLimit(kind: kind, name: name)
                 var text = ""
+                var textNextOffset: Int64?
+                var textLines = 0
                 var textTruncated = false
                 var textTotalSize: Int64 = 0
                 var textLang = ""
@@ -378,6 +382,8 @@ extension WorkspaceModel {
                     if kind == "text" || view == "table" {
                         let reply = try await client.detail(device: key.device, route: "file/text", query: ids)
                         text = reply["text"].string()
+                        textNextOffset = (view == "code" || view == "text") ? parseFileNextOffset(reply) : nil
+                        textLines = textChunkLineCount(text, reported: reply["lines"].int())
                         textTruncated = reply["truncated"].bool()
                         textTotalSize = reply["total_size"].int64()
                         textLang = reply["lang"].string()
@@ -413,6 +419,9 @@ extension WorkspaceModel {
                 if textLine > 0, (fields["line"]?.int() ?? 0) <= 0 { fields["line"] = .number(Double(textLine)) }
                 self.data = .object(fields)
                 self.fileText = text
+                self.fileTextNextOffset = textNextOffset
+                self.fileTextPaged = textNextOffset != nil
+                self.fileTextLines = textLines
                 self.fileTextTruncated = textTruncated
                 self.fileTextTotalSize = textTotalSize
                 self.preview = temp
@@ -426,6 +435,52 @@ extension WorkspaceModel {
                 self.paneBusy = false
             }
         }
+    }
+
+    public func loadNextFileChunk() {
+        guard fileTextPaged, !fileTextChunkLoading, let offset = fileTextNextOffset,
+              offset < fileChunkLimitBytes, let key, let client else { return }
+        let fileID = data["id"].string()
+        guard !fileID.isEmpty else { return }
+        let g = paneGeneration
+        fileTextChunkLoading = true
+        fileTextChunkError = nil
+        fileTextChunkInvalidOffset = false
+        fileChunkTask = Task { [weak self] in
+            do {
+                let reply = try await client.detail(device: key.device, route: "file/text",
+                                                    query: [("app", key.app), ("id", key.chat), ("file", fileID),
+                                                            ("offset", String(offset))])
+                guard let self, !Task.isCancelled, g == self.paneGeneration else { return }
+                let text = reply["text"].string()
+                let lines = textChunkLineCount(text, reported: reply["lines"].int())
+                let chunk = TextChunk(index: self.fileTextChunks.count + 1, text: text,
+                                      startLine: self.fileTextLines + 1, lines: lines)
+                self.fileTextChunks.append(chunk)
+                self.fileTextLines += lines
+                let total = reply["total_size"].int64()
+                if total > 0 { self.fileTextTotalSize = total }
+                self.fileTextNextOffset = parseFileNextOffset(reply)
+                self.fileTextChunkLoading = false
+            } catch {
+                guard let self, !Task.isCancelled, g == self.paneGeneration else { return }
+                if (error as? ServiceFailure)?.status == 400 {
+                    self.fileTextChunkInvalidOffset = true
+                } else {
+                    self.fileTextChunkError = describe(error)
+                }
+                self.fileTextChunkLoading = false
+            }
+        }
+    }
+
+    public func reloadCurrentFile() {
+        guard let spec = currentFileSpec else { return }
+        load(spec)
+    }
+
+    public func settleFileChunks() async {
+        await fileChunkTask?.value
     }
 
     /// §5.8's per-type limit for what a file page shows itself: a picture 30 MB, a PDF 100 MB, Office and the rest of
@@ -552,6 +607,16 @@ extension WorkspaceModel {
     /// A file page's own things go with it: its text, its temporary copy, a copy under way. A kept original stays in
     /// the cache (§7), so the next page, save or share finds it there.
     func dropFile() {
+        fileChunkTask?.cancel()
+        fileChunkTask = nil
+        currentFileSpec = nil
+        fileTextPaged = false
+        fileTextNextOffset = nil
+        fileTextLines = 0
+        fileTextChunks = []
+        fileTextChunkLoading = false
+        fileTextChunkError = nil
+        fileTextChunkInvalidOffset = false
         cancelCopy()
         fileText = ""
         fileTextTruncated = false

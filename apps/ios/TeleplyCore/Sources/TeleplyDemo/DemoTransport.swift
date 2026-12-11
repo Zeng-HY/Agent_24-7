@@ -315,6 +315,7 @@ public struct DemoTransport: RelayFileTransport {
             let message = query["message"] ?? ""
             return Self.json(["items": .array(message.isEmpty ? all : all.filter { $0["message_id"].string() == message })])
         case "/api/file/meta":
+            if query["file"] == "fixture-chunked" { return Self.json(DemoData.chunkedFile) }
             if let store = world.store, query["file"] == "store-md" { return Self.json(store.file) }
             // 文件预览示例's files: the answer's own entry says what the page shows.
             if let file = DemoData.previewFile(query["file"] ?? "") {
@@ -355,6 +356,12 @@ public struct DemoTransport: RelayFileTransport {
                 return Self.notFound
             }
         case "/api/file/text":
+            if query["file"] == "fixture-chunked" {
+                guard let page = DemoData.chunkedPage(offset: query["offset"] ?? "0") else {
+                    return Self.json(["error": "这个位置读不了，请从头重新打开文件"], status: 400)
+                }
+                return Self.json(page)
+            }
             if let store = world.store, query["file"] == "store-md" { return Self.json(["text": .string(store.fileText)]) }
             // A text file the computer cannot read as text (its preview fails; the file can still be saved).
             if query["file"] == "fixture-broken" { return Self.json(["error": "无法按 UTF-8 或 UTF-16 预览，请下载原文件"], status: 400) }

@@ -16,14 +16,69 @@ public let viewerHost = "viewer"
 /// The code page's address, exactly as Android's CodeView builds it: `dark`, `lang`, `line`, and when the text was cut,
 /// `truncated`, `size` and `total` (§6.2).
 public func codePageURLString(dark: Bool, lang: String, line: Int, truncated: Bool,
-                              shownBytes: Int, totalBytes: Int) -> String {
+                              shownBytes: Int, totalBytes: Int, paged: Bool = false) -> String {
     var parts = ["dark=" + (dark ? "1" : "0"), "lang=" + percentEncode(lang), "line=\(max(0, line))"]
-    if truncated {
+    if paged {
+        parts.append("paged=1")
+    } else if truncated {
         parts.append("truncated=1")
         parts.append("size=\(max(0, shownBytes))")
         parts.append("total=\(max(shownBytes, totalBytes))")
     }
     return viewerScheme + "://" + viewerHost + "/code.html?" + parts.joined(separator: "&")
+}
+
+public let fileChunkLimitBytes: Int64 = 10 * 1024 * 1024
+
+public struct TextChunk: Sendable, Equatable {
+    public let index: Int
+    public let text: String
+    public let startLine: Int
+    public let lines: Int
+
+    public init(index: Int, text: String, startLine: Int, lines: Int) {
+        self.index = index
+        self.text = text
+        self.startLine = startLine
+        self.lines = lines
+    }
+}
+
+public enum TextChunkBarState: Sendable, Equatable {
+    case hidden, loading, invalidOffset, capReached, complete
+    case error(String)
+    case more(loadedMB: String, totalMB: String)
+}
+
+public func parseFileNextOffset(_ json: JSONValue) -> Int64? {
+    guard case .number(let n) = json["next_offset"], let value = Int64(exactly: n), value > 0 else { return nil }
+    return value
+}
+
+public func textChunkLineCount(_ text: String, reported: Int) -> Int {
+    if reported > 0 { return reported }
+    guard !text.isEmpty else { return 0 }
+    let bytes = text.utf8
+    return bytes.filter { $0 == 10 }.count + (bytes.last == 10 ? 0 : 1)
+}
+
+public func textChunkBarState(everPaged: Bool, nextOffset: Int64?, totalSize: Int64, loading: Bool,
+                              error: String?, invalidOffset: Bool) -> TextChunkBarState {
+    guard everPaged else { return .hidden }
+    if loading { return .loading }
+    if invalidOffset { return .invalidOffset }
+    if let error, !error.isEmpty { return .error(error) }
+    guard let next = nextOffset else { return .complete }
+    if next >= fileChunkLimitBytes { return .capReached }
+    return .more(loadedMB: megabytes(next), totalMB: megabytes(max(next, totalSize)))
+}
+
+public func viewerChunkIndex(_ url: URL) -> Int? {
+    guard url.scheme == viewerScheme, url.host == viewerHost, url.path == "/chunk",
+          let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+          let value = query.first(where: { $0.name == "n" })?.value,
+          let index = Int(value), index >= 1 else { return nil }
+    return index
 }
 
 private func percentEncode(_ text: String) -> String {

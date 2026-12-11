@@ -61,6 +61,22 @@ public final class WorkspaceModel {
     /// What `/api/file/text` said about a cut text (§5.4): whether it is the start only, and the whole size.
     public internal(set) var fileTextTruncated = false
     public internal(set) var fileTextTotalSize: Int64 = 0
+    public internal(set) var fileTextPaged = false
+    public internal(set) var fileTextNextOffset: Int64?
+    public internal(set) var fileTextLines = 0
+    public internal(set) var fileTextChunks: [TextChunk] = []
+    public internal(set) var fileTextChunkLoading = false
+    public internal(set) var fileTextChunkError: String?
+    public internal(set) var fileTextChunkInvalidOffset = false
+    public internal(set) var fileTextSession = 0
+    @ObservationIgnored var fileChunkTask: Task<Void, Never>?
+    @ObservationIgnored var currentFileSpec: JSONValue?
+
+    public var fileTextBarState: TextChunkBarState {
+        textChunkBarState(everPaged: fileTextPaged, nextOffset: fileTextNextOffset, totalSize: fileTextTotalSize,
+                          loading: fileTextChunkLoading, error: fileTextChunkError, invalidOffset: fileTextChunkInvalidOffset)
+    }
+
     public internal(set) var preview: URL?
     /// A kept original on this phone (§7): it stays in the cache after the page goes, unlike [preview], which is a
     /// temporary copy deleted with the page.

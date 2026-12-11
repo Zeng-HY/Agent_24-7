@@ -1016,6 +1016,33 @@ public final class DemoWorld: Sendable {
 
 /// The demo's fixed content, word for word as Android FixtureApi so screenshots of both apps compare.
 enum DemoData {
+    static let chunkedFile: JSONValue = ["id": "fixture-chunked", "name": "大日志.log", "kind": "text",
+                                         "view": "text", "size": 6_291_456]
+
+    static func chunkedPage(offset: String) -> JSONValue? {
+        let text: String
+        let next: JSONValue
+        let lines: JSONValue
+        switch offset {
+        case "0":
+            text = "one\ntwo\nthree\n"
+            next = 2_097_152
+            lines = 3
+        case "2097152":
+            text = "four\nfive\nsix\n"
+            next = 4_194_304
+            lines = 3
+        case "4194304":
+            text = "seven\neight"
+            next = .null
+            lines = 2
+        default: return nil
+        }
+        let padding = String(repeating: ".", count: 2_097_152 - text.utf8.count)
+        return ["text": .string(padding + text), "lines": lines, "total_size": 6_291_456, "next_offset": next,
+                "truncated": .bool(next != .null)]
+    }
+
     /// Fixed clock so the demo reads the same every time (2026-10-24 12:00 UTC), in milliseconds.
     static let now: Int64 = 1_792_843_200_000
     /// 0.6.4: the running sample's turn began this many seconds before the demo opened (the phone's clock, not `now`).
