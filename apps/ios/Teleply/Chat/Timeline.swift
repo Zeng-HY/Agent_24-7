@@ -170,6 +170,8 @@ struct MessageActions {
     /// 分享 of words read just now: the system share sheet.
     var share: (String) -> Void = { _ in }
     var busy: Bool
+    var canSideChat = false
+    var sideChat: (String) -> Void = { _ in }
 }
 
 /// One message in the timeline (spec 4.3; Android TimelineItem). Equatable, used with .equatable(): a redraw of the
@@ -190,13 +192,14 @@ struct TimelineItem: View, Equatable {
     /// model.busy for an item whose buttons wait while it is set (TimelineRole.waitsWhileBusy), else false: compared,
     /// so such an item is drawn again with [actions] as they are now.
     var busy = false
+    var canSideChat = false
     var fold: (String, Bool) -> Void = { _, _ in }
     let actions: MessageActions
 
     /// Only the Sendable fields, so it may be called from any isolation (SwiftUI's own EquatableView).
     nonisolated static func == (lhs: TimelineItem, rhs: TimelineItem) -> Bool {
         lhs.message == rhs.message && lhs.role == rhs.role && lhs.raw == rhs.raw && lhs.receipt == rhs.receipt
-            && lhs.pictures == rhs.pictures && lhs.open == rhs.open && lhs.busy == rhs.busy
+            && lhs.pictures == rhs.pictures && lhs.open == rhs.open && lhs.busy == rhs.busy && lhs.canSideChat == rhs.canSideChat
     }
 
     var body: some View {
@@ -598,6 +601,11 @@ private struct MessageMenu: View {
         } else {
             ShareLink(item: shown(message.text)) {
                 Label("分享", systemImage: "square.and.arrow.up")
+            }
+        }
+        if actions.canSideChat {
+            Button("侧边提问", systemImage: "bubble.left.and.text.bubble.right") {
+                actions.whole(message) { actions.sideChat(shown($0.text)) }
             }
         }
     }

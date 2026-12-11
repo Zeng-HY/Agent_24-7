@@ -22,6 +22,11 @@ struct ConversationView: View {
     @State private var phase: ScrollPhase = .idle
     @State private var restored = false
     @State private var folds: [String: Bool] = [:]
+    private struct SideChatLaunch: Identifiable {
+        let id = UUID()
+        let quote: String
+    }
+    @State private var sideChatLaunch: SideChatLaunch?
     @State private var selecting: Message?
     /// A long message's whole words, read from the computer for 分享.
     @State private var sharing: String?
@@ -57,7 +62,8 @@ struct ConversationView: View {
                                      thread: { model.openCreated($0) }, picture: { await model.workspace.sentPicture($0, whole: $1) },
                                      thumb: { await model.workspace.answerThumb($0, width: $1) },
                                      pictures: { model.workspace.openPictures($0, index: $1) },
-                                     whole: { model.whole($0, $1) }, share: { sharing = $0 }, busy: busy)
+                                     whole: { model.whole($0, $1) }, share: { sharing = $0 }, busy: busy,
+                                     canSideChat: model.canOpenSideChat, sideChat: { sideChatLaunch = SideChatLaunch(quote: $0) })
         let submissions = model.conversation.submissions
         let receipts = Dictionary(submissions.filter { !$0.request.isEmpty }.map { ($0.request, $0.label) }, uniquingKeysWith: { first, _ in first })
         // Sends still on their way that the record does not show yet (Android outbox). 0.6.5: a send taken by the
@@ -77,6 +83,7 @@ struct ConversationView: View {
                     TimelineItem(model: model, message: message, role: role, raw: role.readsState ? control.raw : [:],
                                  receipt: message.request.isEmpty ? nil : receipts[message.request], pictures: timeline.pictures[message.id] ?? [],
                                  open: role.isOpen(folds), busy: role.waitsWhileBusy(message) && busy,
+                                 canSideChat: actions.canSideChat,
                                  fold: { key, open in folds[key] = open }, actions: actions)
                         .equatable()
                 }
@@ -202,6 +209,7 @@ struct ConversationView: View {
             probe("sent↓")
         }
         .onChange(of: model.messages.first?.id) { keepPlace() }
+        .sheet(item: $sideChatLaunch) { SideChatSheet(model: model, initialQuote: $0.quote) }
         .sheet(item: $selecting) { message in SelectTextSheet(text: MarkdownReader.tidy(message.text)) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             if let sharing {
@@ -501,6 +509,7 @@ private struct ProbeGeometry: Equatable {
 private struct ConversationMenu: View {
     let model: AppModel
     @State private var forkShown = false
+    @State private var sideChatShown = false
     @State private var branchesShown = false
     @State private var runtimeShown = false
     @State private var searchShown = false
@@ -516,6 +525,9 @@ private struct ConversationMenu: View {
                 ContextRing(percent: percent) { runtimeShown = true }
             }
             Menu {
+                if model.canOpenSideChat {
+                    Button("开侧边对话", systemImage: "bubble.left.and.text.bubble.right") { sideChatShown = true }
+                }
                 if model.canFork {
                     Button(L("从这里另开对话")) { forkShown = true }
                 }
@@ -563,6 +575,7 @@ private struct ConversationMenu: View {
             }
             .accessibilityLabel(Text("对话菜单"))
         }
+        .sheet(isPresented: $sideChatShown) { SideChatSheet(model: model, initialQuote: "") }
         .sheet(isPresented: $forkShown) { ForkQuestionSheet(model: model) }
         .sheet(isPresented: $branchesShown) {
             NavigationStack {

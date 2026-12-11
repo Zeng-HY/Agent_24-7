@@ -1,6 +1,136 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "开侧边对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Side Chat"
+          }
+        }
+      }
+    },
+    "侧边提问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask in Side Chat"
+          }
+        }
+      }
+    },
+    "用哪个助手": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant"
+          }
+        }
+      }
+    },
+    "引用的内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quoted text"
+          }
+        }
+      }
+    },
+    "清除引用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear quote"
+          }
+        }
+      }
+    },
+    "输入想另问的问题": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter your side question"
+          }
+        }
+      }
+    },
+    "开始提问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start asking"
+          }
+        }
+      }
+    },
+    "正在创建侧边对话…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creating side chat…"
+          }
+        }
+      }
+    },
+    "再试一次": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        }
+      }
+    },
+    "电脑还在创建，稍后点「再试一次」查看结果（不会重复建）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still creating on your computer. Tap \"Try again\" shortly to check (will not create a duplicate)."
+          }
+        }
+      }
+    },
+    "没收到电脑的回复。点「再试一次」，不会重复建。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reply from your computer. Tap \"Try again\" — it will not create a duplicate."
+          }
+        }
+      }
+    },
+    "没建成，请改一下再试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not create side chat. Edit and try again."
+          }
+        }
+      }
+    },
+    "这台电脑的遥应版本还不支持开侧边对话，请先更新电脑端": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This computer’s Teleply version does not support side chats yet. Update the desktop app first."
+          }
+        }
+      }
+    },
     "置顶": {
       "localizations": {
         "en": {
