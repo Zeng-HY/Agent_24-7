@@ -594,8 +594,16 @@ extension AppModel {
 
     public func offersMode(_ app: String? = nil) -> Bool {
         let id = app ?? self.app
-        let live = id == self.app && conversation.key?.app == id && conversation.control.hasCapabilitiesNow
-        return modeAvailable(capabilities(id), layout: cardLayout(id), live: live)
+        let open = id == self.app && conversation.key?.app == id
+        let live = open && conversation.control.hasCapabilitiesNow
+        let shown = modeAvailable(capabilities(id), layout: cardLayout(id), live: live)
+        guard open, let key = conversation.key, key.chat != "@new", !isNewPage(key.chat) else { return shown }
+        let slot = key.device + ":" + id
+        if live {
+            if modeSeen[slot] != shown { modeSeen[slot] = shown }
+            return shown
+        }
+        return modeSeen[slot] ?? shown
     }
 
     // MARK: The sidebar tree (spec 4.2)

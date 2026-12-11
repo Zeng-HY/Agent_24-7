@@ -258,6 +258,7 @@ public final class AppModel {
     @ObservationIgnored var promotionDevice = ""
     @ObservationIgnored var listMergeAsked = 0
     @ObservationIgnored var listMergeApplied = 0
+    @ObservationIgnored var modeSeen: [String: Bool] = [:]
     @ObservationIgnored var treeTask: Task<Void, Never>?
     @ObservationIgnored var treeToken = 0
     /// The catalog kept for each computer this phone entered (AppModel+List), and the read under way for the one in use.
@@ -503,6 +504,7 @@ public final class AppModel {
 
     /// Back to nothing held for another account, service or the demo; the appearance and source stay.
     func clearAll() {
+        modeSeen = [:]
         resetListRevision()
         recording?.close()
         recording = nil
