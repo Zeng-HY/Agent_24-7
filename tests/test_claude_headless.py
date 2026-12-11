@@ -455,7 +455,7 @@ class ClaudeHeadlessTests(unittest.TestCase):
                 with self.assertRaises(chats.InputNotSubmitted) as ctx:
                     ClaudeAgent().chat_send_with_references(
                         handler, {"id": tid, "request_id": f"req_tp_nologin_{n:04d}", "text": "发不出去", **extra})
-            self.assertIn("尚未登录", str(ctx.exception))
+            self.assertIn("电脑上的 Claude 命令行还没登录，这条消息没发出去。在电脑上运行一次 claude auth login 就能用。", str(ctx.exception))
         desktop.send.assert_not_called()
 
     def test_sessions_hide_teleply_twin_of_desktop_conversation(self):
@@ -617,7 +617,7 @@ class ClaudeHeadlessTests(unittest.TestCase):
             with self.assertRaises(chats.InputNotSubmitted) as ctx:
                 ClaudeAgent().chat_send_with_references(
                     handler, {"id": tid, "request_id": "req_dbtw_0001", "text": "中控台发给侧边对话", "silent": True})
-        self.assertIn("尚未登录", str(ctx.exception))
+        self.assertIn("电脑上的 Claude 命令行还没登录，这条消息没发出去。在电脑上运行一次 claude auth login 就能用。", str(ctx.exception))
         # Console send that wants a draft replaced: only the window can do that, and a side chat has no window
         with patch("claude_headless.can_run_headless", return_value=True), \
              patch("claude_headless.subprocess.Popen", side_effect=self._NO_CLAUDE_EXE):
@@ -645,7 +645,7 @@ class ClaudeHeadlessTests(unittest.TestCase):
         finally:
             with claude_headless._LOCK:
                 claude_headless._ACTIVE_CLIS.discard(self.seed_id.lower())
-        self.assertIn("正在后台处理上一条消息", str(ctx.exception))
+        self.assertIn("Claude 还在处理上一条消息，这条没发出去。等它答完再发。", str(ctx.exception))
         desktop.send.assert_not_called()
         logged_in.assert_not_called()
 
@@ -709,9 +709,9 @@ class ClaudeHeadlessTests(unittest.TestCase):
         handler = self._handler(self._no_window_desktop(), "img-strict")
         tid = item["id"]
         for occupied, words in (
-            ({self.seed_id.lower()}, "正在电脑上的 Claude 窗口里打开着"),
-            ({tid.lower()}, "正在电脑上的 Claude 窗口里打开着"),
-            ({claude_headless.OCCUPANCY_UNKNOWN}, "现在查不到这个对话有没有在电脑上的 Claude 窗口里打开"),
+            ({self.seed_id.lower()}, "这段对话正开在电脑的 Claude 窗口里，这条消息没发出去。先在 Claude 窗口里关掉这段对话再发，或者分叉出一段新对话。"),
+            ({tid.lower()}, "这段对话正开在电脑的 Claude 窗口里，这条消息没发出去。先在 Claude 窗口里关掉这段对话再发，或者分叉出一段新对话。"),
+            ({claude_headless.OCCUPANCY_UNKNOWN}, "现在查不到这段对话有没有开在电脑的 Claude 窗口里，为了不让两边同时写同一段对话，这条消息没发出去。过一会儿再试。"),
         ):
             with patch("claude_headless.can_run_headless", return_value=True), \
                  patch("claude_headless.desktop_occupied_cli_ids", return_value=occupied), \
@@ -722,7 +722,7 @@ class ClaudeHeadlessTests(unittest.TestCase):
         with patch("claude_headless.can_run_headless", return_value=False):
             with self.assertRaises(chats.InputNotSubmitted) as ctx:
                 claude_headless.send_existing_headless(handler, item, tid, "直接调用", [], {"silent": True})
-        self.assertIn("尚未登录", str(ctx.exception))
+        self.assertIn("电脑上的 Claude 命令行还没登录，这条消息没发出去。在电脑上运行一次 claude auth login 就能用。", str(ctx.exception))
         # Without silent a direct caller is told to use the window route, as before
         with patch("claude_headless.can_run_headless", return_value=False):
             self.assertIsNone(claude_headless.send_existing_headless(handler, item, tid, "直接调用", [], {}))
