@@ -1,0 +1,34 @@
+package com.pocketagentdesk.teleply
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class MathParserTest {
+    @Test fun matchesAllSharedMathCases() {
+        fun check(source: String, vararg expected: MathSlot) {
+            val parsed = extractMath(source)
+            assertEquals(source, expected.toList(), parsed.slots)
+            if (expected.isEmpty()) assertEquals(source, source, parsed.text)
+        }
+        fun inline(tex: String, raw: String = "$"+tex+"$", id: Int = 0) = MathSlot(id, tex, false, false, raw)
+        fun block(tex: String, raw: String, standalone: Boolean = true) = MathSlot(0, tex, true, standalone, raw)
+        check("质能方程 \$E=mc^2$ 很有名", inline("E=mc^2"))
+        check("$$\\int_0^1 x\\,dx$$", block("\\int_0^1 x\\,dx", "$$\\int_0^1 x\\,dx$$"))
+        check("\\[a^2+b^2=c^2\\]", block("a^2+b^2=c^2", "\\[a^2+b^2=c^2\\]"))
+        check("其中 \\(x>0\\) 成立", inline("x>0", "\\(x>0\\)"))
+        check("一共 $5 和 $10")
+        check("价格 $1,000.50")
+        check("行内代码 `\$x$` 不认")
+        check("```\n$\$y$$\n```")
+        check("只有一个 $ 符号")
+        check("$$\na=b\n$$", block("a=b", "$$\na=b\n$$"))
+        check("前 \$a$ 中 \$b$ 后", inline("a"), inline("b", id = 1))
+        check("\\$5 转义")
+        check("$$ $$")
+        check("**粗体 \$x$**", inline("x"))
+        check("**价格 $5**")
+        check("> $\$x+1=2$$", block("x+1=2", "$\$x+1=2$$", false))
+        check("\\[a+b 未闭合")
+        check("\\(a+b 未闭合")
+    }
+}
