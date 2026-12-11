@@ -29,6 +29,11 @@ public enum DemoNetwork: String, Sendable, CaseIterable {
 /// credentials. Phase 1 holds what reading needs; answers, queues and archiving arrive with phases 2 and 3.
 public final class DemoWorld: Sendable {
     struct State {
+        var layoutPinned = ["codex:demo"]
+        var layoutGroups = [(id: "grp_demo", name: "重点项目", color: "blue", sort: "manual", collapsed: false,
+                             items: ["claude:claude-demo", "codex:missing-demo"])]
+        var layoutMetaCache: [String: JSONValue] = ["codex:missing-demo": ["app": "codex", "id": "missing-demo", "title": "旧的示例讨论"]]
+        var layoutRevision: Int64 = 1
         var forks: [String: JSONValue] = [:]
         var forkPromptFailure = false
         var inferByDevice: [String: Bool] = [:]
@@ -544,6 +549,52 @@ public final class DemoWorld: Sendable {
 
     /// The first list page as things stand: the conversations made here first, then the fixed rows, those whose
     /// state answering changed saying so (Android FixtureWorld.firstPage).
+    func layoutRevision() -> Int64 { state.withLock { $0.layoutRevision } }
+
+    func consoleLayout(device: String, includeRows: Bool) -> JSONValue {
+        guard site == nil, store == nil else { return ["version": 1, "pinned": [], "groups": [], "meta_cache": [:]] }
+        let page = includeRows ? firstPage() : []
+        let apps = self.apps(of: device)
+        return state.withLock { state in
+            let groups: [JSONValue] = state.layoutGroups.map { group in
+                ["id": .string(group.id), "name": .string(group.name), "color": .string(group.color),
+                 "sort": .string(group.sort), "collapsed": .bool(group.collapsed), "items": .array(group.items.map(JSONValue.string))]
+            }
+            var fields: [String: JSONValue] = ["version": 1, "pinned": .array(state.layoutPinned.map(JSONValue.string)),
+                                               "groups": .array(groups), "meta_cache": .object(state.layoutMetaCache)]
+            if includeRows {
+                let keys = Set(state.layoutPinned + state.layoutGroups.flatMap { $0.items })
+                var rows: [String: JSONValue] = [:]
+                for row in page where apps.contains(row["app"].string()) {
+                    let key = row["app"].string() + ":" + row["id"].string()
+                    if keys.contains(key) { rows[key] = row }
+                }
+                fields["rows"] = .object(rows)
+                fields["revision"] = .number(Double(state.layoutRevision))
+            }
+            return .object(fields)
+        }
+    }
+
+    func mutateConsoleLayout(device: String, body: JSONValue) -> (Int, JSONValue) {
+        let key = body["key"].string()
+        let changed = state.withLock { state in
+            switch body["action"].string() {
+            case "move_item" where body["target_kind"].string() == "pinned":
+                for index in state.layoutGroups.indices { state.layoutGroups[index].items.removeAll { $0 == key } }
+                state.layoutPinned.removeAll { $0 == key }
+                state.layoutPinned.insert(key, at: 0)
+                if body["meta"].isObject { state.layoutMetaCache[key] = body["meta"] }
+            case "unpin_item":
+                state.layoutPinned.removeAll { $0 == key }
+            default: return false
+            }
+            state.layoutRevision += 1
+            return true
+        }
+        return changed ? (200, consoleLayout(device: device, includeRows: false)) : (400, [:])
+    }
+
     func firstPage() -> [JSONValue] {
         if let store { return store.rows }
         return state.withLock { state in

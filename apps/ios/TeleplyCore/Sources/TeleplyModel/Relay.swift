@@ -281,6 +281,14 @@ public struct RelayClient: Sendable {
                            query: [("list", list ? "1" : nil)], deadline: 10))
     }
 
+    public func consoleLayout(device: String) async throws -> JSONValue {
+        try await json(get(Self.devicePath(device, "/api/console/layout"), query: [("rows", "1")], deadline: 15))
+    }
+
+    public func mutateConsoleLayout(device: String, body: JSONValue) async throws -> JSONValue {
+        try await json(post(Self.devicePath(device, "/api/console/layout"), json: body, deadline: 15))
+    }
+
     /// The web list (spec 4.1): [app] is "all" or one or more comma-joined sources; [sort] updated / created; [status]
     /// all / running / waiting / idle. Every row must belong to a source the computer named, and to [app] when it is
     /// filtered; an assistant this app does not know yet is a legal source too, drawn generically and read-only
@@ -453,6 +461,7 @@ public struct RelayClient: Sendable {
 
     /// The computer routes the phone calls besides reading (Android RelayApi DetailRoutes).
     public static let detailRoutes: Set<String> = [
+        "console/layout",
         "chat/new/options", "chat/folders", "chat/new/draft", "chat/new", "chat/new/state", "chat/new/retry", "chat/new/references",
         "composer/references", "composer/commands", "files/places", "files/list", "files/image", "files/remove", "codex/remove-attachment", "codex/attachments",
         "chat/files", "chat/diff", "file/text", "file/meta", "file/zip", "deepseek/models", "deepseek/permissions", "deepseek/model", "deepseek/permission",

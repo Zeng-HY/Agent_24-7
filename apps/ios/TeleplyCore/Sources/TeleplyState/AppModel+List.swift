@@ -72,6 +72,7 @@ extension AppModel {
             groupingRevision += 1
             moreKids = [:]
         }
+        if !more && consoleLayoutAskedDevice != device.id { refreshConsoleLayout(device: device.id) }
     }
 
     /// The first page again, merged into what shows (web loadList): its rows first, the rest kept below with
@@ -219,6 +220,8 @@ extension AppModel {
         listRevision = nil
         promotions = [:]
         promotionDevice = ""
+        layoutRevision = nil
+        resetConsoleLayout()
     }
 
     func pollListRevision(_ on: Bool) {
@@ -242,8 +245,12 @@ extension AppModel {
 
     func checkListRevision(device id: String) async {
         guard let reply = try? await client.status(device: id, list: true),
-              !Task.isCancelled, device?.id == id,
-              case .number(let number) = reply["list_revision"], let revision = Int64(exactly: number) else { return }
+              !Task.isCancelled, device?.id == id else { return }
+        if let next = parseLayoutRevision(reply) {
+            if layoutRevision != next { layoutRevision = next }
+            if consoleLayoutDevice != id || consoleLayout?.revision != next { refreshConsoleLayout(device: id) }
+        }
+        guard case .number(let number) = reply["list_revision"], let revision = Int64(exactly: number) else { return }
         guard listRevisionDevice == id, let previous = listRevision else {
             listRevisionDevice = id
             listRevision = revision

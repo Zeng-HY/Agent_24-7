@@ -274,7 +274,12 @@ public struct DemoTransport: RelayFileTransport {
                 kids = (chat == "deepseek-demo" ? DemoData.deepseekChildren : []) + branches
             }
             return Self.json(["items": .array(Array(kids.dropFirst(offset).prefix(50))), "total": .number(Double(kids.count)), "offset": .number(Double(offset))])
+        case "/api/console/layout":
+            return Self.json(world.consoleLayout(device: device, includeRows: query["rows"] == "1"))
         case "/api/status":
+            if world.site == nil, world.store == nil {
+                return Self.json(["ok": true, "ui_version": "fixture", "layout_revision": .number(Double(world.layoutRevision()))])
+            }
             return Self.json(["ok": true, "ui_version": "fixture"])
         case "/api/chat/folders":
             if let store = world.store { return Self.json(["items": [["path": "notes", "name": .string(store.project)]]]) }
@@ -369,6 +374,7 @@ public struct DemoTransport: RelayFileTransport {
     func action(_ route: String, _ body: JSONValue, device: String) -> RelayResponse? {
         let reply: (status: Int, reply: JSONValue)
         switch route {
+        case "/api/console/layout": reply = world.mutateConsoleLayout(device: device, body: body)
         case "/api/settings/delegation":
             guard case .bool(let flag) = body["delegation_infer"] else { return Self.json([:], status: 400) }
             world.state.withLock { $0.inferByDevice[device] = flag }

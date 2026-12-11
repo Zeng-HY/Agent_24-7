@@ -153,6 +153,9 @@ public final class AppModel {
     public internal(set) var listCursor: String?
     public internal(set) var listMore = false
     public internal(set) var hidden: Set<String> = []
+    public internal(set) var layoutRevision: Int64?
+    public internal(set) var consoleLayout: ConsoleLayout?
+    public internal(set) var consoleGroupCollapsed: [String: Bool] = [:]
     /// Words typed on this phone and not sent, by row, as the list shows them after a red [草稿] (WeChat; user
     /// 10-26): read from this phone once per computer, then following each conversation's box as it is left.
     public internal(set) var drafts: [String: String] = [:]
@@ -259,6 +262,12 @@ public final class AppModel {
     @ObservationIgnored var listMergeAsked = 0
     @ObservationIgnored var listMergeApplied = 0
     @ObservationIgnored var modeSeen: [String: Bool] = [:]
+    @ObservationIgnored var consoleLayoutDevice = ""
+    @ObservationIgnored var consoleLayoutAskedDevice = ""
+    @ObservationIgnored var consoleLayoutTask: Task<Void, Never>?
+    @ObservationIgnored var consoleLayoutMutateTask: Task<Void, Never>?
+    @ObservationIgnored var consoleLayoutSerial = 0
+    @ObservationIgnored var consoleLayoutApplied = 0
     @ObservationIgnored var treeTask: Task<Void, Never>?
     @ObservationIgnored var treeToken = 0
     /// The catalog kept for each computer this phone entered (AppModel+List), and the read under way for the one in use.
@@ -304,6 +313,7 @@ public final class AppModel {
     public init(services: AppServices, groupingDefaults: UserDefaults = .standard) {
         self.groupingDefaults = groupingDefaults
         groupDelegated = groupingDefaults.bool(forKey: "teleply.groupDelegated")
+        consoleGroupCollapsed = groupingDefaults.dictionary(forKey: Self.consoleFoldsKey) as? [String: Bool] ?? [:]
         self.services = services
         origin = services.defaultOrigin
         client = RelayClient(origin: services.defaultOrigin, transport: services.transport, vault: services.vault)
@@ -467,6 +477,8 @@ public final class AppModel {
             if listWork == running { break }
         }
         await listRefreshTask?.value
+        await consoleLayoutTask?.value
+        await consoleLayoutMutateTask?.value
         await treeTask?.value
         while let running = agentsTask {
             await running.value
