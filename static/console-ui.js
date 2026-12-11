@@ -837,7 +837,7 @@ function initializeConsoleUI() {
     const folderInput = el('input', 'console-dialog-input');
     folderInput.id = 'consoleGroupFolderInput';
     folderInput.type = 'text';
-    folderInput.placeholder = '例如：D:\\Personal\\agent_remote';
+    folderInput.placeholder = '例如：D:\\Projects\\my-app';
     folderInput.value = existingGroup?.folder || initialConv?.cwd || currentFolderForNew() || '';
     folderField.append(folderInput);
 
