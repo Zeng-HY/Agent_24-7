@@ -1,0 +1,821 @@
+(() => {
+  'use strict';
+
+  const optionsCache = new Map();
+  const commandsCache = new Map();
+  function cached(cache, url) {
+    if (!cache.has(url)) cache.set(url, window.api(url).catch(error => {
+      cache.delete(url);
+      throw error;
+    }));
+    return cache.get(url);
+  }
+  function node(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  function button(label, action, cls) {
+    const el = node('button', cls, label);
+    el.type = 'button';
+    el.onclick = action;
+    return el;
+  }
+    const enc = encodeURIComponent;
+  const hasVal = v => v !== '' && v !== null && v !== undefined;
+  const EFFORT_ZH = {off: '关', none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', ultra: 'Ultra'};
+  const CARET_SVG = '<svg class="cside-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const CHECK_SVG = '<svg class="cside-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>';
+  const KIND_LABELS = {side_chat: '侧边', fork: '分叉', side_session: '子会话', delegated: '跨助手', manual: '挂靠'};
+
+  function mount(containerEl, options = {}) {
+    const agents = window.Agents;
+    const parent = options.parentConv && {...options.parentConv};
+    let conv = options.sideConv && {...options.sideConv};
+    const available = agents.list().filter(agent => agents.can(agent.id, 'new'));
+    const preferred = parent?.app || agents.ids()[0];
+    let app = conv?.app || (available.some(a => a.id === preferred) ? preferred : available[0]?.id);
+    let quote = options.quoteText || '', mode = options.initialMode || '', picked = {};
+    let dead = false, busy = false, source, timer, boost = 0;
+    let loading, queued = false, records = [], pending, lastTitle, lastStatus, slashVersion = 0;
+    let openPop = null, isVisible = true, dirty = false, lastRefreshAt = 0, liveSettingsSeq = 0;
+    let codexLiveSettings = null, codexBaseSettings = null;
+
+    const root = node('section', 'cside');
+    const header = node('header', 'cside-header');
+    const setup = node('div', 'cside-setup');
+    const quoteBox = node('div', 'cside-quote');
+    const pane = node('div', 'cside-pane');
+    const msgs = node('div', 'cside-msgs');
+    const latest = button('↓ 最新回复', bottom, 'cside-latest');
+    const composer = node('div', 'cside-composer');
+    const menu = node('div', 'cside-menu');
+    const input = node('textarea');
+    input.rows = 2;
+    input.placeholder = '输入侧边问题（Enter 发送，Shift+Enter 换行）…';
+    input.setAttribute('aria-label', '侧边对话消息');
+    const composerFoot = node('div', 'cside-composer-foot');
+    const settingsBar = node('div', 'cside-settings');
+    const send = button('发送', submit, 'cside-send');
+    const stop = button('停止', interrupt, 'cside-stop');
+    const controls = node('div', 'cside-actions');
+    controls.append(stop, send);
+    composerFoot.append(settingsBar, controls);
+    composer.append(menu, input, composerFoot);
+    pane.append(msgs, latest);
+    root.append(header, setup, pane, quoteBox, composer);
+    containerEl.append(root);
+    latest.hidden = stop.hidden = menu.hidden = true;
+
+    function closePop() {
+      if (!openPop) return;
+      openPop.pop.hidden = true;
+      openPop.btn.setAttribute('aria-expanded', 'false');
+      openPop = null;
+    }
+
+    function onDocPointerDown(e) {
+      if (openPop && !openPop.wrap.contains(e.target)) {
+        closePop();
+      }
+      if (e.target !== input && !menu.contains(e.target)) {
+        ++slashVersion;
+        if (!menu.hidden) menu.hidden = true;
+      }
+    }
+    document.addEventListener('pointerdown', onDocPointerDown, true);
+
+    function fail(err) { if (!dead) window.toast?.(err.message || String(err), true); }
+    function sizeInput() {
+      input.style.height = 'auto';
+      const rawH = input.scrollHeight + 2;
+      const maxH = 148;
+      input.style.height = Math.min(maxH, rawH) + 'px';
+      input.style.overflowY = rawH > maxH ? 'auto' : 'hidden';
+    }
+    function bottom() {
+      msgs.scrollTop = msgs.scrollHeight;
+      latest.hidden = true;
+    }
+    function nearBottom() { return msgs.scrollHeight - msgs.clientHeight - msgs.scrollTop < 55; }
+    msgs.onscroll = () => { if (nearBottom()) latest.hidden = true; };
+
+    function drawQuote() {
+      quoteBox.replaceChildren();
+      quoteBox.hidden = !quote;
+      if (!quote) return;
+      const details = node('details');
+      details.append(node('summary', '', '引用摘录 · ' + quote.replace(/\s+/g, ' ').slice(0, 42)), node('blockquote', '', quote));
+      const remove = button('×', () => { quote = ''; drawQuote(); }, 'cside-quote-rm');
+      remove.setAttribute('aria-label', '移除引用');
+      remove.disabled = busy;
+      quoteBox.append(details, remove);
+    }
+
+    function brand(el, id) {
+      el.insertAdjacentHTML('afterbegin', agents.icon(id));
+    }
+
+    function makeCapsuleDropdown(prefixLabel, items, initialValue, onPick) {
+      const wrap = node('div', 'cside-picker');
+      const btn = node('button', 'cside-picker-btn');
+      btn.type = 'button';
+      btn.setAttribute('aria-haspopup', 'listbox');
+      btn.setAttribute('aria-expanded', 'false');
+      const pop = node('div', 'cside-pop');
+      pop.setAttribute('role', 'listbox');
+      pop.hidden = true;
+      let currentVal = items.some(it => it.value === initialValue) ? initialValue : (items[0]?.value ?? '');
+
+      function syncLabel() {
+        const hit = items.find(it => it.value === currentVal) || items[0];
+        const txt = hit ? hit.label : '默认';
+        btn.replaceChildren();
+        if (prefixLabel) btn.append(node('span', 'cside-picker-prefix', prefixLabel));
+        btn.append(node('span', 'cside-picker-val', txt));
+        btn.insertAdjacentHTML('beforeend', CARET_SVG);
+      }
+
+      function buildMenu() {
+        pop.replaceChildren();
+        for (const it of items) {
+          const active = it.value === currentVal;
+          const opt = node('button', 'cside-pop-item' + (active ? ' is-selected' : ''));
+          opt.type = 'button';
+          opt.setAttribute('role', 'option');
+          opt.setAttribute('aria-selected', String(active));
+          opt.append(node('span', 'cside-pop-label', it.label));
+          if (active) opt.insertAdjacentHTML('beforeend', CHECK_SVG);
+          opt.onclick = ev => {
+            ev.stopPropagation();
+            currentVal = it.value;
+            syncLabel();
+            closePop();
+            onPick(currentVal);
+          };
+          pop.append(opt);
+        }
+      }
+
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        if (busy) return;
+        if (openPop && openPop.btn === btn) {
+          closePop();
+          return;
+        }
+        closePop();
+        buildMenu();
+        pop.hidden = false;
+        btn.setAttribute('aria-expanded', 'true');
+        openPop = {wrap, btn, pop};
+      };
+
+      syncLabel();
+      wrap.append(btn, pop);
+      return {wrap, getValue: () => currentVal};
+    }
+
+    function collectExistingBranches() {
+      const raw = typeof options.getExistingBranches === 'function'
+        ? options.getExistingBranches(parent)
+        : (options.existingBranches || parent?.branches || []);
+      if (!Array.isArray(raw)) return [];
+      const seen = new Set();
+      return raw.filter(b => {
+        if (!b || !b.id) return false;
+        const bApp = b.app || parent?.app || app;
+        const k = bApp + ':' + b.id;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    }
+
+    function switchIntoExisting(branchItem) {
+      if (busy) return;
+      closePop();
+      const targetApp = branchItem.app || parent?.app || app;
+      const nextConv = {
+        ...branchItem,
+        app: targetApp,
+        cwd: branchItem.cwd || parent?.cwd || '',
+        folder: branchItem.folder || parent?.folder || '',
+      };
+      if (options.onSwitchBranch?.({...nextConv}) === false) return;
+      conv = nextConv;
+      app = targetApp;
+      live();
+    }
+
+    function startup() {
+      closePop();
+      pane.hidden = true;
+      setup.hidden = false;
+      settingsBar.hidden = false;
+
+      const headWrap = node('div', 'cside-head-meta');
+      headWrap.append(node('strong', '', parent ? '关联主对话：' + (parent.title || parent.id) : '新建侧边对话'));
+      if (parent?.cwd || parent?.folder) {
+        headWrap.append(node('small', '', parent.cwd || parent.folder));
+      }
+      header.replaceChildren(headWrap);
+
+      const card = node('div', 'cside-launch-card');
+      const secTitle = node('div', 'cside-sec-label', '选择回答助手');
+      const chips = node('div', 'cside-chips');
+      for (const agent of available) {
+        const chip = button(agents.name(agent.id), () => {
+          if (busy || agent.id === app) return;
+          app = agent.id;
+          mode = '';
+          startup();
+          slash();
+        }, 'cside-agent-chip');
+        brand(chip, agent.id);
+        chip.setAttribute('aria-pressed', String(agent.id === app));
+        chips.append(chip);
+      }
+      card.append(secTitle, chips);
+
+      const sameParentAgent = parent && parent.app === app && ['claude', 'codex'].includes(app);
+      if (!mode || (mode === 'fork' && !sameParentAgent) || (mode === 'cross_agent' && parent?.app === app)) {
+        mode = parent && parent.app !== app ? 'cross_agent' : (options.initialMode === 'fork' && sameParentAgent ? 'fork' : 'side_chat');
+      }
+      picked = {};
+
+      const hint = node('p', 'cside-mode-hint');
+      if (sameParentAgent) {
+        const modeTitle = node('div', 'cside-sec-label', '上下文方式');
+        const modes = node('div', 'cside-seg');
+        function choose(value) {
+          if (busy) return;
+          mode = value;
+          for (const segBtn of modes.children) segBtn.setAttribute('aria-pressed', String(segBtn.value === value));
+          hint.textContent = value === 'fork'
+            ? '继承主对话完整前文，适合顺着当前思路往另一个方向深挖，不打断主线。'
+            : '轻量独立上下文（仅带入选中的引用片段），适合随手查概念或问细节。';
+          input.placeholder = value === 'fork' ? '输入分叉后的下一步问题…' : '输入侧边问题（Enter 发送）…';
+        }
+        for (const [value, label] of [['side_chat', '💬 侧边提问'], ['fork', '⑂ 继承前文分叉']]) {
+          const segBtn = button(label, () => choose(value), 'cside-seg-btn');
+          segBtn.value = value;
+          modes.append(segBtn);
+        }
+        choose(mode);
+        card.append(modeTitle, modes, hint);
+      } else {
+        hint.textContent = mode === 'cross_agent'
+          ? '跨助手并排追问：自动关联在当前主对话下，方便对比不同助手的方案。'
+          : '开启独立侧边上下文，不干扰左侧主对话。';
+        card.append(hint);
+      }
+
+      const branches = collectExistingBranches();
+      const nodes = [card];
+      if (branches.length) {
+        const brCard = node('div', 'cside-existing-card');
+        brCard.append(node('div', 'cside-sec-label', '继续已有支线（' + branches.length + '）'));
+        const brList = node('div', 'cside-existing-list');
+        for (const b of branches.slice(0, 8)) {
+          const bApp = b.app || parent?.app || app;
+          const row = node('button', 'cside-existing-item');
+          row.type = 'button';
+          const tag = node('span', 'cside-kind-badge kind-' + (b.kind || 'side_chat'), KIND_LABELS[b.kind] || '支线');
+          const iconSpan = node('span', 'cside-existing-icon');
+          iconSpan.innerHTML = agents.icon(bApp);
+          const name = node('span', 'cside-existing-title', b.title || '未命名支线');
+          row.append(iconSpan, tag, name);
+          if (b.status === 'running') row.append(node('span', 'cside-mini-dot', ''));
+          row.onclick = () => switchIntoExisting(b);
+          brList.append(row);
+        }
+        brCard.append(brList);
+        nodes.push(brCard);
+      }
+
+      setup.replaceChildren(...nodes);
+      settingsBar.replaceChildren();
+      if (app) loadSettings(settingsBar, app);
+      send.disabled = !app;
+    }
+
+    async function loadSettings(box, forApp) {
+      try {
+        const data = await cached(optionsCache, '/api/chat/new/options?app=' + enc(forApp));
+        if (dead || conv || app !== forApp || !composerFoot.contains(box)) return;
+        box.replaceChildren();
+        const models = Array.isArray(data.models) ? data.models : [];
+        let effortWrap = null;
+
+        function rebuildEfforts(modelId) {
+          if (effortWrap) { effortWrap.remove(); effortWrap = null; }
+          const hit = models.find(m => (m.id ?? m.model_id ?? m.value) === modelId) || models[0];
+          const efforts = hit?.efforts || data.efforts || data.reasoning_efforts || [];
+          if (!Array.isArray(efforts) || !efforts.length) { delete picked.effort; return; }
+          const opts = [{value: '', label: '默认档位'}];
+          for (const item of efforts) {
+            const value = typeof item === 'string' || typeof item === 'number' ? item : (item.value ?? item.id ?? item.name);
+            if (hasVal(value)) opts.push({value, label: item.label || item.name || EFFORT_ZH[value] || String(value)});
+          }
+          const rawDef = hit?.default_effort ?? data.defaults?.effort ?? data.default_effort;
+          const defEff = hasVal(rawDef) ? rawDef : '';
+          const initEff = opts.some(o => o.value === defEff) ? defEff : '';
+          if (hasVal(initEff)) picked.effort = initEff; else delete picked.effort;
+          const dd = makeCapsuleDropdown('推理', opts, initEff, val => {
+            if (hasVal(val)) picked.effort = val; else delete picked.effort;
+          });
+          box.append(dd.wrap);
+          effortWrap = dd.wrap;
+        }
+
+        if (models.length) {
+          const opts = [{value: '', label: data.default_model_label || '默认模型'}];
+          for (const item of models) {
+            const value = typeof item === 'string' ? item : (item.id ?? item.model_id ?? item.value ?? item.name);
+            if (hasVal(value)) opts.push({value, label: item.label || item.name || String(value)});
+          }
+          const rawDefModel = data.defaults?.model ?? data.default_model;
+          const defModel = hasVal(rawDefModel) ? rawDefModel : '';
+          const initModel = opts.some(o => o.value === defModel) ? defModel : '';
+          if (hasVal(initModel)) picked.model = initModel; else delete picked.model;
+          const dd = makeCapsuleDropdown('', opts, initModel, val => {
+            if (hasVal(val)) picked.model = val; else delete picked.model;
+            rebuildEfforts(val);
+          });
+          box.append(dd.wrap);
+          rebuildEfforts(initModel);
+        } else {
+          rebuildEfforts('');
+        }
+      } catch (err) { if (!conv && app === forApp) fail(err); }
+    }
+
+    function liveHeader() {
+      const title = conv.title || '侧边对话', status = conv.status || 'idle', kind = conv.kind || 'side_chat';
+      const sig = title + '|' + status + '|' + kind;
+      if (sig === lastTitle && status === lastStatus) return;
+      lastTitle = sig; lastStatus = status;
+      const name = node('strong', 'cside-live-title', title);
+      brand(name, conv.app);
+      const kindBadge = node('span', 'cside-kind-badge kind-' + kind, KIND_LABELS[kind] || '侧边');
+      const badge = node('span', 'cside-status', status === 'running' ? '运行中' : status === 'waiting' ? '等待处理' : '就绪');
+      badge.classList.toggle('running', status === 'running');
+      header.replaceChildren(name, kindBadge, badge);
+      const headBtns = node('div', 'cside-head-btns');
+      if (options.onPromoteToMain) headBtns.append(button('主窗打开', () => options.onPromoteToMain({...conv}), 'cside-ghost-btn'));
+      headBtns.append(button('刷新', refresh, 'cside-ghost-btn'));
+      header.append(headBtns);
+      stop.hidden = status !== 'running';
+      options.onTitleChange?.(title, status);
+    }
+
+    function paint() {
+      const follow = nearBottom();
+      const list = pending ? [...records, pending] : records;
+      let index = 0, changed = false;
+      for (let i = 0; i < list.length;) {
+        const m = list[i++];
+        const tools = [];
+        if (m.role === 'tool') {
+          tools.push(m);
+          while (list[i]?.role === 'tool') tools.push(list[i++]);
+        }
+        const signature = JSON.stringify(tools.length ? tools : m);
+        const old = msgs.children[index++];
+        if (old?._signature === signature) continue;
+        let row;
+        if (tools.length) {
+          row = node('details', 'cside-tools');
+          row.open = !!old?.open;
+          row.append(node('summary', '', '已执行 ' + tools.length + ' 步操作'));
+          for (const t of tools) row.append(node('pre', '', t.text || t.command || t.path || t.name || '工具操作'));
+        } else if (m.role === 'assistant') {
+          row = node('div', 'cside-reply reply-text');
+          if (window.renderMarkdown) row.innerHTML = window.renderMarkdown(m.text || '', true);
+          else row.textContent = m.text;
+          for (const a of row.querySelectorAll('a[data-result-key],a[data-file-href]')) a.setAttribute('href', '#');
+        } else row = node('div', m.role === 'user' ? 'cside-user' : 'cside-note', m.text);
+        if (m === pending) row.append(node('small', 'cside-pending-tag', pending.label));
+        row._signature = signature;
+        if (old) old.replaceWith(row); else msgs.append(row);
+        changed = true;
+      }
+      while (msgs.children.length > index) { msgs.lastChild.remove(); changed = true; }
+      if (changed && follow) bottom();
+      else if (changed) latest.hidden = false;
+    }
+
+    msgs.addEventListener('click', event => {
+      const copy = event.target.closest('button.code-copy[data-copy-fragment]');
+      if (copy) {
+        event.stopPropagation();
+        const fragment = JSON.parse(copy.dataset.copyFragment);
+        if (navigator.clipboard) navigator.clipboard.writeText(fragment).then(() => { copy.textContent = '已复制'; }, fail);
+        else {
+          const buffer = node('textarea');
+          buffer.value = fragment;
+          root.append(buffer);
+          buffer.select();
+          if (document.execCommand('copy')) copy.textContent = '已复制';
+          buffer.remove();
+          copy.focus();
+        }
+        return;
+      }
+      const link = event.target.closest('a[data-file-href],a[data-result-key]');
+      if (!link) return;
+      event.preventDefault(); event.stopPropagation();
+      const req = {app: conv.app, id: conv.id, cwd: conv.cwd || '', href: link.dataset.fileHref || link.dataset.resultKey, title: link.textContent};
+      if (options.onOpenFile) options.onOpenFile(req);
+      else window.consoleAuxUI?.openPreview?.(req);
+    });
+
+    function refresh() {
+      if (dead || !conv) return;
+      if (loading) { queued = true; return loading; }
+      loading = (async () => {
+        do {
+          queued = false;
+          try {
+            const page = await window.api('/api/chat?app=' + enc(conv.app) + '&id=' + enc(conv.id) + '&limit=60');
+            if (dead) return;
+            lastRefreshAt = Date.now();
+            dirty = false;
+            records = page.messages || [];
+            if (pending && records.filter(m => m.role === 'user' && m.text === pending.text).length > pending.previousCount) pending = null;
+            for (const key of ['title', 'status', 'cwd', 'folder', 'kind']) if (page[key]) conv[key] = page[key];
+            liveHeader(); paint();
+          } catch (err) { fail(err); }
+        } while (queued && !dead);
+      })().finally(() => { loading = null; });
+      return loading;
+    }
+
+    async function loadLiveSettings(target) {
+      if (!target?.app || !target?.id || dead) return;
+      const seq = ++liveSettingsSeq;
+      const stale = () => dead || !conv || conv.app !== target.app || conv.id !== target.id || seq !== liveSettingsSeq;
+      try {
+        if (target.app === 'codex') {
+          const s = await window.api('/api/codex/state?id=' + enc(target.id));
+          if (stale() || !s?.available) return;
+          codexBaseSettings = {...(s.settings || {})};
+          codexLiveSettings = {...(codexLiveSettings || s.settings || {})};
+          const models = Array.isArray(s.catalog?.models) ? s.catalog.models : [];
+          settingsBar.replaceChildren();
+          let effortNode = null;
+          const buildCodexEffort = modelId => {
+            if (effortNode) { effortNode.remove(); effortNode = null; }
+            const hit = models.find(m => m.id === modelId) || models[0];
+            const efforts = Array.isArray(hit?.efforts) ? hit.efforts : [];
+            if (!efforts.length) return;
+            if (!efforts.includes(codexLiveSettings.effort)) {
+              codexLiveSettings.effort = hit.default_effort || efforts[0];
+            }
+            const opts = efforts.map(v => ({value: v, label: EFFORT_ZH[v] || String(v)}));
+            const dd = makeCapsuleDropdown('推理', opts, codexLiveSettings.effort, val => {
+              codexLiveSettings = {...codexLiveSettings, effort: val};
+            });
+            if (modeWrap) modeWrap.before(dd.wrap); else settingsBar.append(dd.wrap);
+            effortNode = dd.wrap;
+          };
+          let modeWrap = null;
+          if (models.length) {
+            const mOpts = models.map(m => ({value: m.id, label: m.name || m.id}));
+            if (!mOpts.some(o => o.value === codexLiveSettings.model)) codexLiveSettings.model = mOpts[0].value;
+            const mDd = makeCapsuleDropdown('', mOpts, codexLiveSettings.model, val => {
+              codexLiveSettings = {...codexLiveSettings, model: val};
+              buildCodexEffort(val);
+            });
+            settingsBar.append(mDd.wrap);
+          }
+          const modeDd = makeCapsuleDropdown('', [{value: 'default', label: '普通执行'}, {value: 'plan', label: '计划模式'}], codexLiveSettings.mode || 'default', val => {
+            codexLiveSettings = {...codexLiveSettings, mode: val};
+          });
+          modeWrap = modeDd.wrap;
+          settingsBar.append(modeWrap);
+          buildCodexEffort(codexLiveSettings.model);
+          settingsBar.hidden = !settingsBar.childElementCount;
+          return;
+        }
+
+        if (target.app === 'claude') {
+          const [cat, st] = await Promise.all([
+            window.api('/api/claude/catalog', {id: target.id}).catch(() => null),
+            window.api('/api/claude/state?id=' + enc(target.id)).catch(() => null),
+          ]);
+          if (stale() || (!cat && !st)) return;
+          settingsBar.replaceChildren();
+          if (Array.isArray(cat?.model) && cat.model.length) {
+            const curM = cat.model.find(m => m.selected)?.name || cat.model[0].name;
+            const mDd = makeCapsuleDropdown('', cat.model.map(m => ({value: m.name, label: m.name})), curM, async val => {
+              try {
+                await window.api('/api/claude/setting', {id: target.id, kind: 'model', name: val, expected_model: cat.model_id});
+                loadLiveSettings(target);
+              } catch (err) { fail(err); }
+            });
+            settingsBar.append(mDd.wrap);
+          }
+          if (Array.isArray(cat?.effort) && cat.effort.length) {
+            const first = cat.effort[0];
+            if (first.range) {
+              const r = first.range, eOpts = [];
+              for (let v = r.min; r.step > 0 && v <= r.max && v < r.min + 20 * r.step; v += r.step) {
+                eOpts.push({value: v, label: r.labels?.[String(v)] || ('第 ' + (Math.round((v - r.min) / r.step) + 1) + ' 档')});
+              }
+              if (eOpts.length) {
+                const eDd = makeCapsuleDropdown('推理', eOpts, r.value, async val => {
+                  try { await window.api('/api/claude/setting', {id: target.id, kind: 'effort', name: first.name, value: val, expected_model: cat.model_id}); }
+                  catch (err) { fail(err); }
+                });
+                settingsBar.append(eDd.wrap);
+              }
+            } else {
+              const curE = cat.effort.find(e => e.selected)?.name || cat.effort[0].name;
+              const eDd = makeCapsuleDropdown('推理', cat.effort.map(e => ({value: e.name, label: e.name})), curE, async val => {
+                try { await window.api('/api/claude/setting', {id: target.id, kind: 'effort', name: val, expected_model: cat.model_id}); }
+                catch (err) { fail(err); }
+              });
+              settingsBar.append(eDd.wrap);
+            }
+          }
+          if (Array.isArray(st?.mode_options) && st.mode_options.length) {
+            const curWord = String(st.mode_label || st.settings?.mode || '').trim().split(/\s+/)[0].toLowerCase();
+            const mOpts = st.mode_options.map(m => {
+              const w = String(m.name || '').trim().split(/\s+/)[0];
+              return {value: m.name, label: w || m.name, word: w.toLowerCase()};
+            });
+            const initMode = mOpts.find(o => o.word === curWord)?.value || mOpts[0].value;
+            const modeDd = makeCapsuleDropdown('', mOpts, initMode, async val => {
+              try { await window.api('/api/claude/setting', {id: target.id, kind: 'mode', name: val}); }
+              catch (err) { fail(err); }
+            });
+            settingsBar.append(modeDd.wrap);
+          }
+          settingsBar.hidden = !settingsBar.childElementCount;
+          return;
+        }
+
+        if (target.app === 'deepseek') {
+          const [st, cat, perms] = await Promise.all([
+            window.api('/api/deepseek/state?id=' + enc(target.id)).catch(() => null),
+            window.api('/api/deepseek/models').catch(() => null),
+            window.api('/api/deepseek/permissions?id=' + enc(target.id)).catch(() => null),
+          ]);
+          if (stale() || !st?.available) return;
+          settingsBar.replaceChildren();
+          const flatModels = [];
+          for (const g of cat?.groups || []) {
+            for (const m of g.models || []) flatModels.push({provider: g.id, ...m});
+          }
+          if (flatModels.length) {
+            const curModel = st.settings?.model || flatModels[0].id;
+            const mDd = makeCapsuleDropdown('', flatModels.map(m => ({value: m.id, label: m.name || m.id})), curModel, async val => {
+              const hit = flatModels.find(m => m.id === val);
+              if (!hit) return;
+              const eff = hit.reasoning?.efforts?.[0]?.id;
+              try {
+                await window.api('/api/deepseek/model', {id: target.id, settings: {provider: hit.provider, model: hit.id, ...(eff ? {reasoningEffort: eff} : {})}});
+                loadLiveSettings(target);
+              } catch (err) { fail(err); }
+            });
+            settingsBar.append(mDd.wrap);
+            const hit = flatModels.find(m => m.id === curModel);
+            const efforts = hit?.reasoning?.efforts || [];
+            if (efforts.length > 1) {
+              const curEff = st.settings?.reasoningEffort || efforts[0].id;
+              const eDd = makeCapsuleDropdown('推理', efforts.map(e => ({value: e.id, label: e.name || e.id})), curEff, async val => {
+                try { await window.api('/api/deepseek/model', {id: target.id, settings: {provider: hit.provider, model: hit.id, ...(val ? {reasoningEffort: val} : {})}}); }
+                catch (err) { fail(err); }
+              });
+              settingsBar.append(eDd.wrap);
+            }
+          }
+          if (Array.isArray(perms?.options) && perms.options.length && st.permission_available !== false) {
+            const pDd = makeCapsuleDropdown('', perms.options.map(o => ({value: o.value, label: o.name, confirm: o.confirm, desc: o.description})), perms.current, async val => {
+              const opt = perms.options.find(o => o.value === val);
+              if (opt?.confirm && window.askConfirm && !(await window.askConfirm('「' + opt.name + '」：' + (opt.desc || '') + '。确定切换吗？'))) {
+                loadLiveSettings(target); return;
+              }
+              try { await window.api('/api/deepseek/permission', {id: target.id, preset: val, confirmed: !!opt?.confirm}); }
+              catch (err) { fail(err); }
+            });
+            settingsBar.append(pDd.wrap);
+          }
+          settingsBar.hidden = !settingsBar.childElementCount;
+          return;
+        }
+
+        const choices = await window.api('/api/agents/' + enc(target.app) + '/choices?id=' + enc(target.id)).catch(() => null);
+        if (stale() || !choices) return;
+        const paintGeneric = ch => {
+          if (stale() || !ch) return;
+          settingsBar.replaceChildren();
+          if (ch.model?.options?.length) {
+            const mList = ch.model.options;
+            const inherited = !(ch.model.overridden ?? ch.model.current);
+            const mOpts = [{value: '', label: '默认模型'}, ...mList.map(m => ({value: m.id, label: m.label}))];
+            const curVal = inherited ? '' : (ch.model.current || '');
+            const curObj = mList.find(m => m.id === ch.model.current);
+            const mDd = makeCapsuleDropdown('', mOpts, curVal, async val => {
+              const nextObj = mList.find(m => m.id === val);
+              const eff = nextObj?.efforts?.some(e => e.id === ch.model.effort) ? ch.model.effort : nextObj?.default_effort;
+              try {
+                const res = await window.api('/api/agents/' + enc(target.app) + '/choose', {id: target.id, kind: 'model', value: val, effort: val ? eff : undefined});
+                if (res?.choices) paintGeneric(res.choices);
+              } catch (err) { fail(err); }
+            });
+            settingsBar.append(mDd.wrap);
+            if (curObj?.efforts?.length) {
+              const curEff = ch.model.effort || curObj.default_effort;
+              const eDd = makeCapsuleDropdown('推理', curObj.efforts.map(e => ({value: e.id, label: e.label})), curEff, async val => {
+                try {
+                  const res = await window.api('/api/agents/' + enc(target.app) + '/choose', {id: target.id, kind: 'model', value: curObj.id, effort: val});
+                  if (res?.choices) paintGeneric(res.choices);
+                } catch (err) { fail(err); }
+              });
+              settingsBar.append(eDd.wrap);
+            }
+          }
+          if (ch.permission?.options?.length) {
+            const pOpts = [{value: '', label: '默认权限'}, ...ch.permission.options.map(p => ({value: p.value, label: p.name, confirm: p.confirm, desc: p.description}))];
+            const pDd = makeCapsuleDropdown('', pOpts, ch.permission.current || '', async val => {
+              const hit = pOpts.find(p => p.value === val);
+              if (hit?.confirm && window.askConfirm && !(await window.askConfirm(hit.label + '？' + (hit.desc || '')))) {
+                paintGeneric(ch); return;
+              }
+              try {
+                const res = await window.api('/api/agents/' + enc(target.app) + '/choose', {id: target.id, kind: 'permission', value: val, confirmed: !!hit?.confirm});
+                if (res?.choices) paintGeneric(res.choices);
+              } catch (err) { fail(err); }
+            });
+            settingsBar.append(pDd.wrap);
+          }
+          settingsBar.hidden = !settingsBar.childElementCount;
+        };
+        paintGeneric(choices);
+      } catch { /* Non-fatal: sending still works even if live settings are temporarily unavailable. */ }
+    }
+
+    function live() {
+      closePop();
+      setup.replaceChildren();
+      setup.hidden = true;
+      settingsBar.replaceChildren();
+      settingsBar.hidden = true;
+      codexLiveSettings = null;
+      codexBaseSettings = null;
+      pane.hidden = false;
+      input.placeholder = '继续追问（Enter 发送）…';
+      liveHeader();
+      if (dead) return;
+      loadLiveSettings({...conv});
+      source?.close();
+      clearInterval(timer);
+      const onStreamEvent = () => {
+        if (dead) return;
+        const panel = root.closest('.console-aux-panel');
+        const activeTab = isVisible && (!panel || panel.classList.contains('is-active'));
+        if (!activeTab || document.hidden) {
+          dirty = true;
+          return;
+        }
+        refresh();
+      };
+      source = new EventSource('/api/events?app=' + enc(app) + '&id=' + enc(conv.id));
+      source.onmessage = onStreamEvent;
+      source.addEventListener('update', onStreamEvent);
+      timer = setInterval(() => {
+        if (document.hidden) return;
+        const panel = root.closest('.console-aux-panel');
+        const activeTab = isVisible && (!panel || panel.classList.contains('is-active'));
+        if (!activeTab) return;
+        if (source && source.readyState === 1 && Date.now() - lastRefreshAt < 8000) return;
+        if (conv.status === 'running' || Date.now() < boost) refresh();
+      }, 2400);
+      refresh();
+    }
+
+    async function interrupt() {
+      if (stop.disabled) return;
+      stop.disabled = true;
+      const base = '/api/agents/' + enc(app);
+      try {
+        const state = await window.api(base + '/state?id=' + enc(conv.id) + '&fresh=1');
+        if (dead) return;
+        const result = await window.api(base + '/stop', {id: conv.id, silent: true, token: state.stop_token, stop_token: state.stop_token, turn_id: state.turn_id, expected_turn: state.turn_id});
+        if (result?.ok === false) throw Error(result.error || '停止失败');
+        await refresh();
+      } catch (err) { fail(err); } finally { stop.disabled = false; }
+    }
+
+    async function submit() {
+      const draft = input.value, text = draft.trim(), originalQuote = quote;
+      if (!text || busy || !app || dead) return;
+      closePop();
+      busy = true; send.disabled = true; setup.inert = true; input.readOnly = true;
+      ++slashVersion; menu.hidden = true;
+      drawQuote();
+      try {
+        if (!conv) {
+          const res = await window.api('/api/console/sidechat/create', {
+            parent: parent ? {app: parent.app, id: parent.id, title: parent.title || '', cwd: parent.cwd || '', folder: parent.folder || ''} : null,
+            app, mode: mode || 'side_chat', text, quote, settings: {...picked}
+          });
+          if (!res?.ok || !res.id) throw Error(res?.error || '创建侧边对话失败');
+          if (dead) return;
+          conv = {...res}; app = res.app;
+          boost = Date.now() + 45000;
+          options.onCreated?.({...conv});
+          if (!dead) live();
+        } else {
+          const outgoing = quote ? quote.split(/\r?\n/).map(line => '> ' + line).join('\n') + '\n\n' + text : text;
+          pending = {role: 'user', text: outgoing, previousCount: records.filter(m => m.role === 'user' && m.text === outgoing).length, label: '发送中…'};
+          input.value = ''; paint();
+          boost = Date.now() + 45000;
+          const sendPayload = {
+            id: conv.id,
+            request_id: (crypto.randomUUID?.().replace(/-/g, '') || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')),
+            text: outgoing,
+            intent: 'auto',
+            silent: true,
+            ...(app === 'codex' && codexLiveSettings ? {settings: {...codexLiveSettings}, expected_settings: {...(codexBaseSettings || codexLiveSettings)}} : {})
+          };
+          const res = await window.api('/api/agents/' + enc(app) + '/send', sendPayload);
+          if (res?.ok === false || res?.accepted === false || res?.state === 'failed') throw Error(res.error || res.text || '发送失败');
+          if (dead) return;
+          if (app === 'codex' && codexLiveSettings) codexBaseSettings = {...codexLiveSettings};
+          if (pending) pending.label = '已提交';
+          paint(); refresh();
+        }
+        input.value = '';
+        if (quote === originalQuote) quote = '';
+      } catch (err) {
+        if (!dead) { input.value = draft; pending = null; paint(); fail(err); }
+      } finally {
+        busy = false; input.readOnly = false; setup.inert = false; send.disabled = false;
+        if (!dead) { sizeInput(); drawQuote(); input.focus(); }
+      }
+    }
+
+    async function slash() {
+      const version = ++slashVersion, query = input.value;
+      menu.hidden = true; menu.replaceChildren();
+      if (!app || !/^\/\S*$/.test(query)) return;
+      try {
+        const data = await cached(commandsCache, '/api/composer/commands?app=' + enc(app) + (conv ? '&id=' + enc(conv.id) : ''));
+        if (dead || version !== slashVersion || document.activeElement !== input || input.value !== query) return;
+        for (const item of (data.items || []).filter(i => (i.text || '/' + i.name).startsWith(query)).slice(0, 6)) {
+          const command = item.text || '/' + item.name;
+          menu.append(button(command + (item.title ? ' · ' + item.title : ''), () => {
+            input.value = command + ' '; menu.hidden = true; sizeInput(); input.focus();
+          }));
+        }
+        menu.hidden = !menu.childElementCount;
+      } catch { /* Typing and sending remain available offline. */ }
+    }
+
+    input.oninput = () => { sizeInput(); slash(); };
+    input.onkeydown = e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        if (openPop) { e.preventDefault(); closePop(); return; }
+        if (!menu.hidden) { e.preventDefault(); ++slashVersion; menu.hidden = true; return; }
+      }
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+    };
+
+    drawQuote();
+    sizeInput();
+    if (conv) live(); else startup();
+
+    return {
+      destroy() {
+        dead = true;
+        closePop();
+        document.removeEventListener('pointerdown', onDocPointerDown, true);
+        source?.close();
+        clearInterval(timer);
+        root.remove();
+      },
+      setVisible(vis) {
+        isVisible = !!vis;
+        if (isVisible && dirty && conv && !dead) {
+          dirty = false;
+          refresh();
+        }
+      },
+      setQuote(value) { quote = String(value || ''); drawQuote(); },
+      getQuote() { return quote; },
+      getDraft() { return input.value; },
+      setDraftIfEmpty(value) { if (!input.value.trim() && value) { input.value = String(value); sizeInput(); } },
+      setMode(nextMode) { if (!conv && nextMode) { mode = nextMode; startup(); } },
+      getConv() { return conv ? {...conv} : null; },
+      refresh,
+      focusInput() { input.focus(); }
+    };
+  }
+  window.consoleSideChatUI = {mount};
+})();

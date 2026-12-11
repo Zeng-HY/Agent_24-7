@@ -207,6 +207,7 @@ class CodexAgent(Agent):
     has_skills = True
     can_reset_usage = True
     archive_order = 10
+    new_requires_desktop = False
     desktop_process = chats.CODEX_PROCESS
     desktop_send_text = "已按回车，等对话记录确认"
     delivery_markers = (b"UserMessage", b"user_message", b"codex_delegation", b"hook_prompt", b"HookPrompt")
@@ -1179,31 +1180,38 @@ class CodexAgent(Agent):
         route = codex_apptools.current_route()
         if route == "none":
             raise new_conversations.chats.SendNotSubmitted(codex_apptools.NOT_RUNNING_REASON)
+        if route == "legacy":
+            new_conversations.chats.require_send_desktop()
         if not data.get("id"):
             svc._empty_codex(rid, data)
-        svc._save(rid, "prepared", data, {"message": "正在连接桌面端的新对话…"})
-        trace.phase("desktop_open", "在桌面打开新对话")
+        svc._save(
+            rid,
+            "prepared",
+            data,
+            {"message": "正在后台准备新对话…" if route == "apptools" else "正在连接桌面端的新对话…"},
+        )
         if route == "apptools":
-            new_conversations.os.startfile("codex://threads/" + data["id"])
             apptools = self._apptools_for(svc.bridge)
-            trace.phase("desktop_owner", "等待新版 Codex 接管对话")
+            trace.phase("desktop_owner", "后台确认新对话记录")
             deadline = new_conversations.time.monotonic() + new_conversations.TAKEOVER_SECONDS
-            reopen = new_conversations.time.monotonic() + new_conversations.REOPEN_SECONDS
             while True:
                 try:
                     apptools.client.read_thread(data["id"], include_turns=False)
                     break
-                except Exception:
-                    now = new_conversations.time.monotonic()
-                    if now >= deadline:
+                except codex_apptools.AppToolsError as exc:
+                    if exc.code in ("unauthorized", "protocol_incompatible", "codex_not_running", "window_not_ready"):
+                        raise new_conversations.chats.InputNotSubmitted(str(exc)) from exc
+                    if new_conversations.time.monotonic() >= deadline:
                         raise new_conversations.chats.InputNotSubmitted(
-                            f"新对话已创建，桌面端 {new_conversations.TAKEOVER_SECONDS} 秒内没有接管；请打开该对话后发送保留的草稿"
-                        )
-                    if now >= reopen:
-                        trace.phase("desktop_reopen", "再次在桌面打开新对话")
-                        new_conversations.os.startfile("codex://threads/" + data["id"])
-                        reopen = now + new_conversations.REOPEN_SECONDS
-                    new_conversations.time.sleep(0.5)
+                            f"新对话已创建，后台 {new_conversations.TAKEOVER_SECONDS} 秒内未能读取该对话；请稍后发送保留的草稿"
+                        ) from exc
+                    new_conversations.time.sleep(0.3)
+                except Exception as exc:
+                    if new_conversations.time.monotonic() >= deadline:
+                        raise new_conversations.chats.InputNotSubmitted(
+                            f"新对话已创建，后台 {new_conversations.TAKEOVER_SECONDS} 秒内未能读取该对话；请稍后发送保留的草稿"
+                        ) from exc
+                    new_conversations.time.sleep(0.3)
             settings = {}
             if data.get("settings"):
                 settings = svc._picked({"model": data.get("default_model"), "effort": data.get("default_effort"),
@@ -1233,6 +1241,7 @@ class CodexAgent(Agent):
             if codex_apptools.PLAN_MODE_IGNORED_NOTE in str(answer.get("text") or ""):
                 data["accepted_message"] = str(answer["text"])
             return
+        trace.phase("desktop_open", "在桌面打开新对话")
         new_conversations.chats.require_send_desktop()
         new_conversations.os.startfile("codex://threads/" + data["id"])
         trace.phase("desktop_owner", "等待桌面接管对话")

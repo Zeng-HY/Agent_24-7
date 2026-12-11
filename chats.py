@@ -571,39 +571,41 @@ _transcript_cache: dict[str, Path] = {}
 def claude_sessions(limit: int = 60, pending: bool = False) -> list[dict]:
     """pending: also sessions Claude has not yet linked to their record (cliSessionId; cli is None then). A new one
     stays unlinked for 6-7 s after its record holds the first message (10-12); only the new-conversation check wants it."""
+    import claude_headless
     out, seen = [], set()
-    for base in claude_index_dirs():  # %APPDATA%\Claude can be a second view of the package folder
-        for f in base.glob("*/*/local_*.json"):
+    sources = [f for base in claude_index_dirs() for f in base.glob("*/*/local_*.json")]
+    sources.extend(claude_headless.headless_index_files())
+    for f in sources:
+        try:
+            mtime = f.stat().st_mtime_ns
+        except OSError:
+            continue
+        hit = _index_cache.get(str(f))
+        if hit and hit[0] == mtime:
+            d = hit[1]
+        else:
             try:
-                mtime = f.stat().st_mtime_ns
-            except OSError:
+                raw = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
                 continue
-            hit = _index_cache.get(str(f))
-            if hit and hit[0] == mtime:
-                d = hit[1]
-            else:
-                try:
-                    raw = json.loads(f.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    continue
-                d = {k: raw.get(k) for k in ("sessionId", "cliSessionId", "cwd", "originCwd", "title",
-                                             "lastActivityAt", "isArchived", "spawnedFrom",
-                                             "forkedFromSessionId", "lineageDetached")}
-                _index_cache[str(f)] = (mtime, d)
-            if d.get("isArchived") or not d.get("sessionId") or not (d.get("cliSessionId") or pending) or d["sessionId"] in seen:
-                continue
-            seen.add(d["sessionId"])
-            cwd = d.get("cwd") or d.get("originCwd") or ""
-            entry = {"app": "claude", "id": d["sessionId"], "title": (d.get("title") or "").strip() or "（无标题）",
-                     "cwd": cwd, "folder": Path(cwd).name if cwd else "", "updated": int(d.get("lastActivityAt") or 0),
-                     "cli": d.get("cliSessionId"), "origin": d.get("originCwd") or cwd, "pinned": False}
-            if isinstance(d.get("spawnedFrom"), dict):
-                entry["spawned_from"] = d["spawnedFrom"]
-            if isinstance(d.get("forkedFromSessionId"), str) and d["forkedFromSessionId"].strip():
-                entry["forked_from"] = d["forkedFromSessionId"].strip()
-            if d.get("lineageDetached"):
-                entry["lineage_detached"] = True
-            out.append(entry)
+            d = {k: raw.get(k) for k in ("sessionId", "cliSessionId", "cwd", "originCwd", "title",
+                                         "lastActivityAt", "isArchived", "spawnedFrom",
+                                         "forkedFromSessionId", "lineageDetached")}
+            _index_cache[str(f)] = (mtime, d)
+        if d.get("isArchived") or not d.get("sessionId") or not (d.get("cliSessionId") or pending) or d["sessionId"] in seen:
+            continue
+        seen.add(d["sessionId"])
+        cwd = d.get("cwd") or d.get("originCwd") or ""
+        entry = {"app": "claude", "id": d["sessionId"], "title": (d.get("title") or "").strip() or "（无标题）",
+                 "cwd": cwd, "folder": Path(cwd).name if cwd else "", "updated": int(d.get("lastActivityAt") or 0),
+                 "cli": d.get("cliSessionId"), "origin": d.get("originCwd") or cwd, "pinned": False}
+        if isinstance(d.get("spawnedFrom"), dict):
+            entry["spawned_from"] = d["spawnedFrom"]
+        if isinstance(d.get("forkedFromSessionId"), str) and d["forkedFromSessionId"].strip():
+            entry["forked_from"] = d["forkedFromSessionId"].strip()
+        if d.get("lineageDetached"):
+            entry["lineage_detached"] = True
+        out.append(entry)
     out.sort(key=lambda x: -x["updated"])
     return out[:limit]
 

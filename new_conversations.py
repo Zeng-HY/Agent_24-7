@@ -218,6 +218,7 @@ class NewConversations:
                 supplied.pop('permission');supplied.pop('permission_confirmed')
             if not supplied['projectless']:supplied.pop('projectless')  # as stored before projectless existed
             if not supplied['settings']:supplied.pop('settings')  # and before the model could be picked
+            if body.get('silent') is True:supplied['silent']=True
             if state!='draft':
                 if data.get('submitted')!=supplied:raise chats.ChatError('此请求已经提交，不能用同一编号发送不同内容')
                 return self.status(rid)
@@ -241,6 +242,7 @@ class NewConversations:
             compiled,native=self.references.compose(app,'',text,refs,cwd=folder)
             # Store the complete immutable submission before any desktop effect.
             data={'submitted':supplied,'app':app,'folder':folder,'projectless':projectless,'text':text,'compiled':compiled,'native':native,'attachments':ids,'references':refs,'started':int(time.time()*1000)}
+            if body.get('silent') is True:data['silent']=True
             if chosen:data['settings']=chosen
             agent.prepare_new_submission(self,rid,data,body)
             self._save(rid,'creating',data,{'message':'正在创建对话…'})

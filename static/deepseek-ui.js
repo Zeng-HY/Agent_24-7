@@ -95,7 +95,7 @@
     const map=new Map(subs.map(v=>[v.id,v]));
     document.querySelectorAll('.sub-card[data-subagent]').forEach(n=>{const v=map.get(n.dataset.subagent);if(!v)return;const st=v.running?'running':'done';if(n.dataset.status===st)return;n.dataset.status=st;n.classList.toggle('running',st==='running');const chip=n.querySelector('.sub-state');if(chip)chip.textContent=st==='running'?'运行中':'已完成';});
   }
-  subBar.onclick=()=>{subsBody.replaceChildren();for(const v of subs){const row=el('div','codex-card');row.append(el('b','',v.label||'子智能体'));row.append(el('span','hint',v.running?'运行中':'已完成'));subsBody.append(row);}subsBody.append(el('p','hint','子智能体自己的过程记录只在电脑上能打开；这里显示的是这个对话开过哪些、现在什么状态。'));openSheet('deepseekSubList');};
+  subBar.onclick=()=>{subsBody.replaceChildren();for(const v of subs){const row=el('div','codex-card');row.append(el('b','',v.label||'子智能体'));row.append(el('span','hint',v.running?'运行中':'已完成'));subsBody.append(row);}subsBody.append(el('p','hint',document.documentElement.dataset.console==='1'?'子智能体的详细过程记录仅在 DeepSeek Harness 原窗口内查看；这里列出当前会话启动过的子智能体与状态。':'子智能体自己的过程记录只在电脑上能打开；这里显示的是这个对话开过哪些、现在什么状态。'));openSheet('deepseekSubList');};
   function pendingKey(me){return 'lbr_deepseek_pending_'+me.id;}
   function paintRun(me){
     // pending: a send whose outcome is not known; not while one is going out (it is noted just before), the bubble says so
@@ -202,7 +202,7 @@
     const key=pendingKey(me);let previous;try{previous=JSON.parse(localStorage.getItem(key)||'null');}catch{}
     if(previous){await checkPending(me,true);return;}
     const references=window.referencesUI?.snapshot(me)||[],body={id:me.id,request_id:uid(),text,attachments:images.map(v=>v.meta.id),references,intent};
-    try{localStorage.setItem(key,JSON.stringify(body));}catch{showNote('无法保存发送记录，请先释放手机存储空间','bad');return;}
+    try{localStorage.setItem(key,JSON.stringify(body));}catch{showNote(document.documentElement.dataset.console==='1'?'无法保存发送记录，本地浏览器存储空间不足':'无法保存发送记录，请先释放手机存储空间','bad');return;}
     // The message shows at once as the blue bubble, 发送中… under it, as Codex's and Claude's do (workspace-ui.js, 10-22).
     // It used to stay in the box until DeepSeek had it, and only then appear in the conversation.
     const ticket={text:text.trim()||(images.length?images.length+' 张图片':'附带的文件'),started:Date.now(),state:'sending',note:'',request_id:body.request_id};

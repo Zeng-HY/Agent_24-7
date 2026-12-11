@@ -140,7 +140,8 @@
   function editableQueue(me,id){const item=outbox.get(id);return !!item&&item.app===me?.app&&item.id===me?.id&&!!item.body;}
   function draftOccupied(){return composing||!!input.value.trim()||!!window.codexUI?.attachmentCount()||!!window.referencesUI?.count();}
   async function editQueued(me,id,cancel){
-    const item=outbox.get(id);if(!editableQueue(me,id)){toast('这条消息没有完整的手机草稿，请在电脑端编辑',true);return;}
+    const onDesktop=document.documentElement.dataset.console==='1';
+    const item=outbox.get(id);if(!editableQueue(me,id)){toast(onDesktop?'当前没有可编辑的完整本地草稿':'这条消息没有完整的手机草稿，请在电脑端编辑',true);return;}
     if(draftOccupied()){toast('输入框已有草稿，请先处理；排队消息未改变',true);return;}
     const version=editVersion;
     if(!await cancel())return;
@@ -152,9 +153,9 @@
   }
   function queueMenu(me,q,cancel){
     let panel=$('queueActionsSheet');if(!panel){panel=el('div','sheet dialog-sheet');panel.id='queueActionsSheet';panel.innerHTML='<div class="box"><div class="sh-head"><b>待发送消息</b><button class="icon-btn" aria-label="关闭">×</button></div><div class="sh-body"></div></div>';panel.querySelector('button').onclick=()=>closeSheet(panel.id);document.body.append(panel);}
-    const body=panel.querySelector('.sh-body');body.replaceChildren();
+    const body=panel.querySelector('.sh-body'),onDesktop=document.documentElement.dataset.console==='1';body.replaceChildren();
     const edit=el('button','menu-row','编辑草稿'),remove=el('button','menu-row danger','删除');edit.type=remove.type='button';
-    edit.disabled=!editableQueue(me,q.id);if(edit.disabled)edit.title='这条消息没有完整的手机草稿，请在电脑端编辑';
+    edit.disabled=!editableQueue(me,q.id);if(edit.disabled)edit.title=onDesktop?'当前没有可编辑的完整本地草稿':'这条消息没有完整的手机草稿，请在电脑端编辑';
     edit.onclick=()=>{closeSheet(panel.id);editQueued(me,q.id,cancel);};remove.onclick=()=>{closeSheet(panel.id);cancel();};body.append(edit,remove);openSheet(panel.id);
   }
   function queued(me){return [...outbox.values()].filter(v=>v.app===me?.app&&v.id===me?.id&&v.state==='queued').map(v=>({rid:v.rid,text:v.originalText||v.text||''}));}

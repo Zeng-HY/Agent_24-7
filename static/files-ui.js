@@ -151,7 +151,8 @@
   function upload(files,{list,changed,params}){
     const room=MAX_FILES-list().filter(isFile).length,phone=list().filter(v=>v.from_phone).length;
     if(files.length>room){toast(room>0?'这条消息最多再附 '+room+' 个文件':'这条消息已经附满 '+MAX_FILES+' 个文件或文件夹',true);files=files.slice(0,Math.max(0,room));}
-    if(phone+files.length>MAX_PHONE){toast('一条消息最多从手机传 '+MAX_PHONE+' 个文件',true);files=files.slice(0,Math.max(0,MAX_PHONE-phone));}
+    const onDesktop=()=>document.documentElement.dataset.console==='1';
+    if(phone+files.length>MAX_PHONE){toast(onDesktop()?'一条消息最多添加 '+MAX_PHONE+' 个文件':'一条消息最多从手机传 '+MAX_PHONE+' 个文件',true);files=files.slice(0,Math.max(0,MAX_PHONE-phone));}
     for(const f of files){
       if(f.size>MAX_UPLOAD){toast('「'+f.name+'」超过 '+uploadLimitMB+' MB，传不了',true);continue;}
       if(!f.size){toast('「'+f.name+'」是空文件',true);continue;}
@@ -162,7 +163,7 @@
   async function start(v,file,{list,changed,params}){
     if(live.has(v.localId))return;
     if(!file)try{file=await blob('get',v.localId);}catch(e){}
-    if(!file){v.status='failed';v.error='手机上的原文件找不到了，请去掉它再重新选';changed();return;}
+    if(!file){v.status='failed';v.error=document.documentElement.dataset.console==='1'?'所选文件无法读取，请去掉后重新选择':'手机上的原文件找不到了，请去掉它再重新选';changed();return;}
     v.status='uploading';v.progress=0;v.error='';changed();let painted=0;
     const job=sendUp(file,typeof params==='function'?await params():params,p=>{v.progress=p;const now=Date.now();if(now-painted>200){painted=now;changed(true);}});
     live.set(v.localId,job);
@@ -193,8 +194,9 @@
   }
   // ＋ menus: after 从相册选择 in the conversation's (codex-ui.js) and in the new conversation's (new-chat-ui.js)
   function menuRow(id,text,act){const b=el('button','menu-row',text);b.id=id;b.type='button';b.onclick=act;return b;}
-  $('choosePhoto').after(menuRow('pickPhoneFiles','手机上的文件',()=>{const me=cur;closeSheet('attachmentMenu');if(me)choosePhone(files=>addPhone(me,files));}),
-                         menuRow('pickPcFiles','电脑上的文件',()=>{const me=cur;dismissOverlays();if(me)setTimeout(()=>openFor(me),0);}));
+  const isDesktopConsole=()=>document.documentElement.dataset.console==='1';
+  $('choosePhoto').after(menuRow('pickPhoneFiles',isDesktopConsole()?'上传本机文件':'手机上的文件',()=>{const me=cur;closeSheet('attachmentMenu');if(me)choosePhone(files=>addPhone(me,files));}),
+                         menuRow('pickPcFiles',isDesktopConsole()?'浏览工作目录':'电脑上的文件',()=>{const me=cur;dismissOverlays();if(me)setTimeout(()=>openFor(me),0);}));
   const menu=$('attachmentMenu');menu.querySelector('b').textContent='添加';menu.setAttribute('aria-label','添加');
   $('addImageBtn').setAttribute('aria-label','添加图片或文件');
   function addPhone(me,files){

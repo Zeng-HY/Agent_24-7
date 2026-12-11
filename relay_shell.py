@@ -1,5 +1,6 @@
 import json
 import threading
+import webbrowser
 from urllib.parse import urlsplit
 from app_paths import ASSETS, DATA
 from relay_controller import local_action, SITE_ACTIONS
@@ -14,6 +15,8 @@ TOPBAR_WIN_ACTIONS = {
     'drag', 'resize-top', 'resize-top-left', 'resize-top-right',
     'minimize', 'toggle-maximize', 'close', 'sysmenu',
 }
+
+
 def parse_action(uri, allowed):
     p = urlsplit(uri)
     if p.scheme == 'agentremote-action' and p.netloc in allowed and not p.path and not p.query and not p.fragment:
@@ -22,7 +25,7 @@ def parse_action(uri, allowed):
 
 
 class Shell:
-    def __init__(self, controller, profile_dir=DATA):
+    def __init__(self, controller, profile_dir=DATA, *, lazy_remote=False, enable_console=False):
         import clr
         dll = ASSETS / 'AgentRemote.Chrome.dll'
         if not dll.is_file():
@@ -33,29 +36,39 @@ class Shell:
 
         from AgentRemoteChrome import FramelessHost
         from System import Action
-        from System.Drawing import Color, Icon
-        from System.Windows.Forms import TableLayoutPanel, Panel, RowStyle, SizeType, DockStyle, Padding
+        from System.Drawing import Color, Icon, Size
+        from System.Windows.Forms import TableLayoutPanel, Panel, RowStyle, SizeType, DockStyle, Padding, FormWindowState, Screen
         from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind
         from Microsoft.Web.WebView2.WinForms import WebView2, CoreWebView2CreationProperties
 
         self.Action = Action
         self.Color = Color
+        self.Size = Size
+        self.FormWindowState = FormWindowState
+        self.Screen = Screen
         self.AccessKind = CoreWebView2HostResourceAccessKind
+        self._WebView2 = WebView2
+        self._CreationProps = CoreWebView2CreationProperties
+        self.profile_dir = profile_dir
+        self.enable_console = bool(enable_console)
+
         self.c = controller
         self.window = controller.window
         self.form = self.window.native
         self.local = self.form.webview
         self.ui_dir = ASSETS / 'desktop_ui'
         self.pending_url = None
+        self.console_url = None
         self.remote_showing = False
+        self.console_showing = False
         self.disposed = False
 
         self.dark = bool(FramelessHost.IsDarkMode())
-        self.maximized = False
+        self.maximized = self.form.WindowState == FormWindowState.Maximized
         self.topbar_ready = threading.Event()
         self.local_ready = threading.Event()
         self.remote_ready = threading.Event()
-
+        self.console_ready = threading.Event()
 
         self.app_icon = Icon(str(ASSETS / 'static' / 'app.ico'))
         self.form.Icon = self.app_icon
@@ -94,7 +107,7 @@ class Shell:
         top_props.set_IsInPrivateModeEnabled(True)
         self.topbar.CreationProperties = top_props
 
-        # Content container hosting isolated local & remote WebView2 controls
+        # Content container hosting isolated local, console & remote WebView2 controls
         self.center = Panel()
         self.center.Dock = DockStyle.Fill
         self.center.BackColor = bg
@@ -106,21 +119,32 @@ class Shell:
         self.local.DefaultBackgroundColor = bg
         self.center.Controls.Add(self.local)
 
-        self.remote = WebView2()
-        self.remote.Dock = DockStyle.Fill
-        self.remote.Visible = False
-        self.remote.DefaultBackgroundColor = bg
-        remote_props = CoreWebView2CreationProperties()
-        remote_props.UserDataFolder = str(profile_dir / 'account-webview')
-        remote_props.set_IsInPrivateModeEnabled(False)
-        self.remote.CreationProperties = remote_props
-        self.center.Controls.Add(self.remote)
+        self.console = None
+        if self.enable_console:
+            self.console = WebView2()
+            self.console.Dock = DockStyle.Fill
+            self.console.Visible = False
+            self.console.DefaultBackgroundColor = bg
+            con_props = CoreWebView2CreationProperties()
+            con_props.UserDataFolder = str(profile_dir / 'console-webview-client')
+            con_props.set_IsInPrivateModeEnabled(False)
+            self.console.CreationProperties = con_props
+            self.center.Controls.Add(self.console)
+
+        self.remote = None
+        if not lazy_remote:
+            self._create_remote_control(bg)
 
         root.Controls.Add(self.topbar, 0, 0)
         root.Controls.Add(self.center, 0, 1)
         self.form.Controls.Add(root)
         root.BringToFront()
         self.root = root
+
+        if self.enable_console:
+            self.form.ResizeEnd += self._on_bounds_changed
+            if not getattr(self.c, 'step', 0) and getattr(self.c, 'page', '') == 'console':
+                self._apply_console_bounds()
 
         # Hook up WebView2 initialization
         self.topbar.CoreWebView2InitializationCompleted += self._init_topbar
@@ -130,8 +154,74 @@ class Shell:
         if self.local.CoreWebView2 is not None:
             self._configure_local(self.local.CoreWebView2)
 
+        if self.console is not None:
+            self.console.CoreWebView2InitializationCompleted += self._init_console
+            self.console.EnsureCoreWebView2Async(None)
+
+        if self.remote is not None:
+            self.remote.CoreWebView2InitializationCompleted += self._init_remote
+            self.remote.EnsureCoreWebView2Async(None)
+
+    def _create_remote_control(self, bg=None):
+        if self.remote is not None:
+            return
+        from System.Windows.Forms import DockStyle
+        if bg is None:
+            bg = self.Color.FromArgb(9, 9, 11) if self.dark else self.Color.FromArgb(246, 247, 249)
+        self.remote = self._WebView2()
+        self.remote.Dock = DockStyle.Fill
+        self.remote.Visible = False
+        self.remote.DefaultBackgroundColor = bg
+        remote_props = self._CreationProps()
+        remote_props.UserDataFolder = str(self.profile_dir / 'account-webview')
+        remote_props.set_IsInPrivateModeEnabled(False)
+        self.remote.CreationProperties = remote_props
+        self.center.Controls.Add(self.remote)
+
+    def _ensure_remote_on_ui(self):
+        if self.remote is not None:
+            return
+        self._create_remote_control()
         self.remote.CoreWebView2InitializationCompleted += self._init_remote
         self.remote.EnsureCoreWebView2Async(None)
+
+    def _apply_console_bounds(self):
+        try:
+            prefs = desktop.preferences().get('console_window') or {}
+            area = self.Screen.FromControl(self.form).WorkingArea
+            min_w = min(self._scaled(920), max(640, area.Width - 40))
+            min_h = min(self._scaled(580), max(480, area.Height - 40))
+            self.form.MinimumSize = self.Size(min_w, min_h)
+            want_w = int(prefs.get('width') or self._scaled(1360))
+            want_h = int(prefs.get('height') or self._scaled(860))
+            w = max(min_w, min(want_w, area.Width))
+            h = max(min_h, min(want_h, area.Height))
+            if self.form.WindowState == self.FormWindowState.Normal and (self.form.Width < min_w or self.form.Height < min_h):
+                x = area.Left + max(0, (area.Width - w) // 2)
+                y = area.Top + max(0, (area.Height - h) // 2)
+                self.form.SetBounds(x, y, w, h)
+            if prefs.get('maximized') is True and self.form.WindowState != self.FormWindowState.Maximized:
+                self.form.WindowState = self.FormWindowState.Maximized
+        except Exception:
+            pass
+
+    def _save_console_bounds(self):
+        if not self.enable_console or getattr(self.c, 'step', 0):
+            return
+        try:
+            is_max = self.form.WindowState == self.FormWindowState.Maximized
+            bounds = self.form.RestoreBounds if is_max else self.form.Bounds
+            if bounds.Width >= 800 and bounds.Height >= 520:
+                desktop.update_preferences(console_window={
+                    'width': int(bounds.Width),
+                    'height': int(bounds.Height),
+                    'maximized': bool(is_max),
+                })
+        except Exception:
+            pass
+
+    def _on_bounds_changed(self, sender, args):
+        self._save_console_bounds()
 
     def _scaled(self, px, dpi=None):
         return max(1, round(px * (dpi or self.dpi) / 96.0))
@@ -144,14 +234,14 @@ class Shell:
         if not self.disposed and not self.form.IsDisposed:
             self.form.BeginInvoke(self.Action(fn))
 
-    def _harden_core(self, core):
+    def _harden_core(self, core, *, allow_zoom=False):
         s = core.Settings
         s.IsWebMessageEnabled = False
         s.AreHostObjectsAllowed = False
         s.AreDevToolsEnabled = False
         s.IsPasswordAutosaveEnabled = False
         s.AreDefaultContextMenusEnabled = False
-        s.IsZoomControlEnabled = False
+        s.IsZoomControlEnabled = bool(allow_zoom)
         s.IsStatusBarEnabled = False
 
     def _init_topbar(self, sender, args):
@@ -192,8 +282,48 @@ class Shell:
             if hasattr(self.c, 'render_now'):
                 self.c.render_now()
 
+    def _init_console(self, sender, args):
+        if not args.IsSuccess or self.console is None:
+            return
+        core = self.console.CoreWebView2
+        self._harden_core(core, allow_zoom=True)
+        core.NavigationStarting += self._console_nav
+        core.NewWindowRequested += self._console_new_window
+        self.console_ready.set()
+        if self.console_url:
+            core.Navigate(self.console_url)
+            if getattr(self.c, 'page', '') == 'console' and not getattr(self.c, 'step', 0) and not self.remote_showing:
+                self._show_console_on_ui()
+
+    def _allowed_console_origin(self):
+        cfg = getattr(self.c, 'cfg', None) or {}
+        port = cfg.get('port')
+        return f'http://127.0.0.1:{port}' if port else ''
+
+    def _console_nav(self, sender, args):
+        uri = str(args.Uri)
+        if uri == 'about:blank' or uri.startswith('blob:'):
+            return
+        allowed = self._allowed_console_origin()
+        p = urlsplit(uri)
+        origin = p.scheme + '://' + p.netloc
+        if allowed and origin == allowed:
+            return
+        args.Cancel = True
+        if p.scheme in ('http', 'https') and p.netloc:
+            threading.Thread(target=webbrowser.open, args=(uri,), daemon=True).start()
+
+    def _console_new_window(self, sender, args):
+        args.Handled = True
+        uri = str(args.Uri or '')
+        p = urlsplit(uri)
+        if p.scheme in ('http', 'https') and p.netloc:
+            allowed = self._allowed_console_origin()
+            if not allowed or (p.scheme + '://' + p.netloc) != allowed:
+                threading.Thread(target=webbrowser.open, args=(uri,), daemon=True).start()
+
     def _init_remote(self, sender, args):
-        if not args.IsSuccess:
+        if not args.IsSuccess or self.remote is None:
             return
         core = self.remote.CoreWebView2
         self._harden_core(core)
@@ -297,17 +427,48 @@ class Shell:
 
     def sync(self):
         step = self.c.step
-        title = ('欢迎','登录并绑定','检查本机助手','手机装 App 并登录','发一条测试通知')[step-1] if step else ''
+        title = ('欢迎', '登录并绑定', '检查本机助手', '手机装 App 并登录', '发一条测试通知')[step - 1] if step else ''
         page = self.c.page
-        state = dict(theme='dark' if self.dark else 'light', maximized=self.maximized,
-                     step=step, backVisible=bool(step > 1 or self.remote_showing or page!='status'),
-                     title=f'{step} / 5 · {title}' if step else ('账号与电脑' if self.remote_showing else
-                           {'settings':'设置','update':'检查更新'}.get(page,'遥应')), settingsActive=page=='settings')
+        if self.enable_console:
+            back_visible = bool(step > 1 or self.remote_showing or page not in ('console', 'status'))
+        else:
+            back_visible = bool(step > 1 or self.remote_showing or page != 'status')
+        online = bool(getattr(self.c, 'online', False))
+        raw_state = getattr(self.c, 'state', '') or ''
+        relay_label = '已连接' if online else ('断线重连' if raw_state in ('断线重连', '连接失败', '连接中') else '手机连接')
+        relay_warn = not online and raw_state in ('断线重连', '连接失败', '需要重新绑定')
+        has_update = bool(getattr(self.c, 'update', None))
+        state = dict(
+            theme='dark' if self.dark else 'light',
+            maximized=self.maximized,
+            step=step,
+            backVisible=back_visible,
+            workspaceEnabled=self.enable_console,
+            consoleActive=bool(self.enable_console and not step and not self.remote_showing and page == 'console'),
+            online=online,
+            relayLabel=relay_label,
+            relayWarn=relay_warn,
+            hasUpdate=has_update,
+            title=f'{step} / 5 · {title}' if step else ('账号与电脑' if self.remote_showing else
+                  {'settings': '客户端设置', 'update': '检查更新'}.get(page, '遥应')),
+            settingsActive=page == 'settings',
+        )
+
         def render():
             if self.topbar_ready.is_set():
-                self.topbar.CoreWebView2.ExecuteScriptAsync('window.renderTopbar('+json.dumps(state)+')')
+                payload = json.dumps(state, sort_keys=True)
+                if getattr(self, '_last_topbar_payload', None) != payload:
+                    self._last_topbar_payload = payload
+                    self.topbar.CoreWebView2.ExecuteScriptAsync('window.renderTopbar(' + payload + ')')
+            else:
+                self._last_topbar_payload = None
             if self.local_ready.is_set():
-                self.local.CoreWebView2.ExecuteScriptAsync('document.documentElement.dataset.theme='+json.dumps(state['theme']))
+                theme_val = state['theme']
+                if getattr(self, '_last_local_theme', None) != theme_val:
+                    self._last_local_theme = theme_val
+                    self.local.CoreWebView2.ExecuteScriptAsync('document.documentElement.dataset.theme=' + json.dumps(theme_val))
+            else:
+                self._last_local_theme = None
         self.invoke(render)
 
     def _on_theme_changed(self, dark):
@@ -318,7 +479,10 @@ class Shell:
         self.center.BackColor = bg
         self.topbar.DefaultBackgroundColor = bg
         self.local.DefaultBackgroundColor = bg
-        self.remote.DefaultBackgroundColor = bg
+        if self.console is not None:
+            self.console.DefaultBackgroundColor = bg
+        if self.remote is not None:
+            self.remote.DefaultBackgroundColor = bg
         self.sync()
 
     def _on_dpi_changed(self, dpi):
@@ -328,39 +492,94 @@ class Shell:
 
     def _on_maximized_changed(self, maximized):
         self.maximized = bool(maximized)
+        self._save_console_bounds()
         self.sync()
 
-    def load_account(self,url):
+    def ensure_console_loaded(self, url):
+        if not self.enable_console or self.console is None or not url:
+            return
         def load():
-            self.pending_url=url
-            if self.remote_ready.is_set():self.remote.CoreWebView2.Navigate(url)
-            self.local.Visible=False;self.remote.Visible=True;self.remote.BringToFront();self.remote.Focus();self.remote_showing=True
+            changed = self.console_url != url
+            self.console_url = url
+            if self.console_ready.is_set() and self.console.CoreWebView2 is not None:
+                cur_src = str(self.console.CoreWebView2.Source or '')
+                allowed = self._allowed_console_origin()
+                if changed or not allowed or not cur_src.startswith(allowed):
+                    self.console.CoreWebView2.Navigate(url)
+            if getattr(self.c, 'page', '') == 'console' and not getattr(self.c, 'step', 0) and not self.remote_showing:
+                self._show_console_on_ui()
         self.invoke(load)
 
-    def show_account(self):
-        def show():
+    def _show_console_on_ui(self):
+        if not self.enable_console or self.console is None:
+            return
+        self._apply_console_bounds()
+        if self.remote is not None:
+            self.remote.Visible = False
+        self.local.Visible = False
+        self.console.Visible = True
+        self.console.BringToFront()
+        self.console.Focus()
+        self.remote_showing = False
+        self.console_showing = True
+
+    def console_view(self):
+        if not self.enable_console or self.console is None:
+            self.local_view()
+            return
+        self.invoke(self._show_console_on_ui)
+
+    def load_account(self, url):
+        def load():
+            self.pending_url = url
+            self._ensure_remote_on_ui()
+            if self.remote_ready.is_set() and self.remote.CoreWebView2 is not None:
+                self.remote.CoreWebView2.Navigate(url)
+            if self.console is not None:
+                self.console.Visible = False
             self.local.Visible = False
             self.remote.Visible = True
             self.remote.BringToFront()
             self.remote.Focus()
             self.remote_showing = True
+            self.console_showing = False
+        self.invoke(load)
+
+    def show_account(self):
+        def show():
+            self._ensure_remote_on_ui()
+            if self.console is not None:
+                self.console.Visible = False
+            self.local.Visible = False
+            self.remote.Visible = True
+            self.remote.BringToFront()
+            self.remote.Focus()
+            self.remote_showing = True
+            self.console_showing = False
         self.invoke(show)
 
     def local_view(self):
         def show():
-            self.remote.Visible = False
+            if self.remote is not None:
+                self.remote.Visible = False
+            if self.console is not None:
+                self.console.Visible = False
             self.local.Visible = True
             self.local.BringToFront()
             self.remote_showing = False
+            self.console_showing = False
         self.invoke(show)
 
     def clear_account(self):
         self.pending_url = None
         def clear():
-            if self.remote_ready.is_set() and self.remote.CoreWebView2 is not None:
+            if self.remote is not None and self.remote_ready.is_set() and self.remote.CoreWebView2 is not None:
                 self.remote.CoreWebView2.Navigate('about:blank')
         self.invoke(clear)
-        self.local_view()
+        if self.enable_console and getattr(self.c, 'page', '') == 'console' and not getattr(self.c, 'step', 0):
+            self.console_view()
+        else:
+            self.local_view()
 
     def close(self):
         if self.disposed:
@@ -368,11 +587,15 @@ class Shell:
         self.invoke(self._dispose)
 
     def _dispose(self):
+        self._save_console_bounds()
         self.disposed = True
         try:
             self.host.Dispose()
             self.topbar.Dispose()
-            self.remote.Dispose()
+            if self.console is not None:
+                self.console.Dispose()
+            if self.remote is not None:
+                self.remote.Dispose()
             self.app_icon.Dispose()
         except Exception:
             pass

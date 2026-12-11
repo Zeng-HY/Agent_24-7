@@ -344,6 +344,7 @@ def harden_window(window,origin,local_uri=None):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--serve',action='store_true');parser.add_argument('--tray',action='store_true')
+    parser.add_argument('--console',action='store_true')
     parser.add_argument('--dismiss-worker',action='store_true');parser.add_argument('--self-test',action='store_true')
     parser.add_argument('--webview-smoke',action='store_true')
     parser.add_argument('--rebind',action='store_true')
@@ -393,7 +394,7 @@ def main():
             assert (ASSETS/'remote.html').is_file()
             from message_files import references
             assert references('[file](<D:/candidate/file (1).md>)')==['D:/candidate/file (1).md']
-            for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js'):
+            for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js','console-ui.js','console.css','console-preview.js','console-preview.css','console-sidechat.js','console-sidechat.css','katex/katex.min.js','fonts/source-serif-4-latin-normal.woff2'):
                 assert (ASSETS/'static'/asset).is_file()
             import relay_controller,relay_updates,relay_instance,relay_shell
             # relay_controller loads the relay link only when it connects; 12-04 that import failed in the frozen
@@ -413,6 +414,9 @@ def main():
     if args.serve:
         import remote
         return remote.main([])
+    if args.console:
+        import desktop_console
+        return desktop_console.run_window()
     if args.dismiss_worker:
         import codex_question_dismiss
         sys.argv=[sys.argv[0],'--worker']

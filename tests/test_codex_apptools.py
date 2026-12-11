@@ -914,6 +914,37 @@ class AppToolsBridgeTests(unittest.TestCase):
             self.assertEqual(st_legacy["message"], "首条消息已送达")
             self.assertNotIn(ca.PLAN_MODE_IGNORED_NOTE, st_legacy["message"])
 
+    def test_apptools_new_chat_is_silent_without_startfile_or_unlocked_desktop(self) -> None:
+        from unittest.mock import Mock
+        import new_conversations
+
+        proj = self.root / "silent_proj"
+        proj.mkdir()
+        history = SimpleNamespace(catalog=lambda: [{"app": "codex", "id": TID, "cwd": str(proj), "folder": "silent_proj", "updated": 1}])
+        refs = composer_references.References(history, home=self.root)
+        self.legacy._apptools_bridge = self.bridge
+        svc = new_conversations.NewConversations(history, refs, self.legacy, Mock(), root=self.root / "silent_db")
+        rid = svc.create_draft()["request_id"]
+        with patch("new_conversations.codex_control.catalog", return_value=self.catalog), \
+             patch("new_conversations.threading.Thread"):
+            svc.submit({
+                "request_id": rid,
+                "app": "codex",
+                "folder": str(proj),
+                "text": "后台静默新建，禁止弹窗",
+                "attachments": [],
+                "references": [],
+            })
+        with patch("new_conversations.chats.require_send_desktop", side_effect=chats.InputNotSubmitted("电脑已锁屏")), \
+             patch("new_conversations.os.startfile") as startfile, \
+             patch.object(svc, "_empty_codex", side_effect=lambda _r, d: d.update(id=TID, title="静默测试", default_model="gpt-test", default_effort="medium")), \
+             patch("new_conversations.codex_control.catalog", return_value=self.catalog):
+            svc._run(rid)
+        startfile.assert_not_called()
+        st = svc.status(rid)
+        self.assertEqual(st["state"], "accepted")
+        self.assertEqual(st["message"], "首条消息已送达")
+
 
 class TimingAndStatusCacheTests(AppToolsBridgeTests):
     """11-27 S4: one numbers-only timing line per request, and no second read_thread when a fresh

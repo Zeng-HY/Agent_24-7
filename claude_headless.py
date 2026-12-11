@@ -1,0 +1,1262 @@
+"""Headless background Claude Code runner via embedded claude.exe stream-json.
+
+Uses Claude Desktop's own bundled `claude-code/<version>/<hash>/claude.exe` with
+`CREATE_NO_WINDOW` and `--input-format stream-json --output-format stream-json`
+when `claude auth status` reports `loggedIn: true`.
+
+Guarantees:
+- Never touches Windows UI Automation, foreground focus, or system clipboard.
+- Works even when the Windows desktop is locked.
+- Automatically fires Teleply's HTTP hooks in `~/.claude/settings.json` because the
+  process runs from `\\Claude\\claude-code\\...\\claude.exe`.
+- Writes/updates `local_<cliSessionId>.json` in Teleply's `DATA/claude-headless-sessions`
+  so Teleply lists it immediately without colliding with a running Claude Desktop's
+  in-memory session map, and supports one-click import into Claude Desktop via
+  `claude://resume?session=<cliSessionId>`.
+- Checks running `claude.exe --resume=<id>` processes before resuming an existing
+  session so two processes never write to the same active desktop tab concurrently.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import chats
+import claude_control
+import codex_control
+
+AUTH_CACHE_TTL = 30.0
+OCCUPANCY_CACHE_TTL = 1.5
+DELIVERY_WAIT_SECONDS = 25.0
+CLAUDE_PROJECTLESS = chats.HOME / "Documents" / "Claude"
+
+_EFFORT_TO_CLI = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "extra": "xhigh",
+    "xhigh": "xhigh",
+    "max": "max",
+    "ultracode": "max",
+}
+_PERMISSION_TO_CLI = {
+    "auto": "auto",
+    "manual": "manual",
+    "default": "manual",
+    "ask": "manual",
+    "plan": "plan",
+    "acceptedits": "acceptEdits",
+    "accept": "acceptEdits",
+    "accept_edits": "acceptEdits",
+}
+_INTERACTIVE_ONLY_COMMANDS = {"/login", "/logout", "/vim", "/terminal-setup", "/theme", "/config", "/doctor", "/bug"}
+
+NATIVE_MODES = [
+    {"name": "Auto Recommended Claude handles permission decisions", "type": "MenuItemControl"},
+    {"name": "Plan Claude plans before making changes", "type": "MenuItemControl"},
+    {"name": "Accept edits Auto-accept file edits", "type": "MenuItemControl"},
+    {"name": "Manual Ask before every action", "type": "MenuItemControl"},
+]
+_MODE_WORD_MAP = {
+    "auto": ("auto", "Auto"),
+    "plan": ("plan", "Plan"),
+    "accept": ("acceptEdits", "Accept edits"),
+    "acceptedits": ("acceptEdits", "Accept edits"),
+    "manual": ("default", "Manual"),
+    "ask": ("default", "Manual"),
+    "default": ("default", "Manual"),
+}
+_EFFORT_STEPS = [
+    (0, "low", "Low"),
+    (1, "medium", "Medium"),
+    (2, "high", "High"),
+    (3, "xhigh", "Extra high"),
+    (4, "max", "Max"),
+]
+_RESUME_RE = re.compile(r"--resume(?:=|\s+)([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+
+_LOCK = threading.Lock()
+_AUTH_CACHE: tuple[float, str, tuple[bool, int], bool] | None = None
+_OCCUPANCY_CACHE: tuple[float, set[str]] | None = None
+_ACTIVE_PIDS: set[int] = set()
+_ACTIVE_CLIS: set[str] = set()
+_ACTIVE_PROCS: dict[str, subprocess.Popen] = {}
+
+
+def reset_caches() -> None:
+    global _AUTH_CACHE, _OCCUPANCY_CACHE
+    with _LOCK:
+        _AUTH_CACHE = None
+        _OCCUPANCY_CACHE = None
+
+
+def _version_key(exe: Path) -> tuple:
+    """Sort key preferring higher semantic version folders, then newer mtime."""
+    parts: list[int] = []
+    for seg in exe.parts:
+        if re.fullmatch(r"\d+(?:\.\d+)+", seg):
+            parts = [int(x) for x in seg.split(".")]
+    try:
+        mtime = exe.stat().st_mtime_ns
+    except OSError:
+        mtime = 0
+    return (tuple(parts), mtime)
+
+
+def find_claude_exe() -> Path | None:
+    """Locate the newest embedded Claude Code `claude.exe` shipped by Claude Desktop."""
+    roots: list[Path] = []
+    d = chats.APPDATA / "Claude" / "claude-code"
+    if d.is_dir():
+        roots.append(d)
+    packages = chats.LOCALAPPDATA / "Packages"
+    if packages.is_dir():
+        for pkg in packages.glob("Claude_*"):
+            cand = pkg / "LocalCache" / "Roaming" / "Claude" / "claude-code"
+            if cand.is_dir():
+                roots.append(cand)
+    found: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        try:
+            for exe in root.rglob("claude.exe"):
+                key = str(exe.resolve()).casefold()
+                if key not in seen and exe.is_file():
+                    seen.add(key)
+                    found.append(exe)
+        except OSError:
+            continue
+    if not found:
+        return None
+    found.sort(key=_version_key, reverse=True)
+    return found[0]
+
+
+def _credentials_stamp() -> tuple[bool, int]:
+    cfg_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    cred = cfg_dir / ".credentials.json"
+    try:
+        st = cred.stat()
+        return (True, st.st_mtime_ns)
+    except OSError:
+        return (False, 0)
+
+
+def is_logged_in(*, force: bool = False) -> bool:
+    """Return True when `claude.exe auth status` reports `loggedIn: true`."""
+    global _AUTH_CACHE
+    exe = find_claude_exe()
+    if exe is None:
+        return False
+    exe_str = str(exe)
+    stamp = _credentials_stamp()
+    now = time.monotonic()
+    with _LOCK:
+        if (
+            not force
+            and _AUTH_CACHE is not None
+            and _AUTH_CACHE[1] == exe_str
+            and _AUTH_CACHE[2] == stamp
+            and now - _AUTH_CACHE[0] < AUTH_CACHE_TTL
+        ):
+            return _AUTH_CACHE[3]
+    logged = False
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            [exe_str, "auth", "status"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5.0,
+            creationflags=flags,
+        )
+        raw = (proc.stdout or "").strip()
+        if raw.startswith("{"):
+            parsed = json.loads(raw)
+            logged = bool(isinstance(parsed, dict) and parsed.get("loggedIn") is True)
+    except Exception:
+        logged = False
+    with _LOCK:
+        _AUTH_CACHE = (time.monotonic(), exe_str, stamp, logged)
+    return logged
+
+
+def can_run_headless() -> bool:
+    """Whether Teleply can spawn headless Claude Code directly without touching the GUI."""
+    return is_logged_in()
+
+
+def desktop_occupied_cli_ids(*, force: bool = False) -> set[str]:
+    """Return lowercase cliSessionIds currently held open by a non-Teleply `claude.exe --resume` process."""
+    global _OCCUPANCY_CACHE
+    now = time.monotonic()
+    with _LOCK:
+        if not force and _OCCUPANCY_CACHE is not None and now - _OCCUPANCY_CACHE[0] < OCCUPANCY_CACHE_TTL:
+            return set(_OCCUPANCY_CACHE[1])
+        own_pids = set(_ACTIVE_PIDS)
+    occupied: set[str] = set()
+    me = os.getpid()
+    try:
+        import pythoncom
+        import win32com.client
+
+        pythoncom.CoInitialize()
+        try:
+            wmi = win32com.client.GetObject("winmgmts:")
+            rows = wmi.ExecQuery(
+                "SELECT ProcessId, ParentProcessId, ExecutablePath, CommandLine "
+                "FROM Win32_Process WHERE Name = 'claude.exe'"
+            )
+            for row in rows:
+                try:
+                    pid = int(row.ProcessId or 0)
+                    ppid = int(row.ParentProcessId or 0)
+                except (TypeError, ValueError):
+                    continue
+                if pid in own_pids or ppid == me:
+                    continue
+                exe = str(getattr(row, "ExecutablePath", "") or "").replace("/", "\\").lower()
+                cmd = str(getattr(row, "CommandLine", "") or "")
+                if "\\claude\\claude-code\\" in exe or "claude" in exe:
+                    for match in _RESUME_RE.finditer(cmd):
+                        occupied.add(match.group(1).lower())
+            row = None
+            rows = None
+            wmi = None
+        finally:
+            pythoncom.CoUninitialize()
+    except Exception:
+        pass
+    with _LOCK:
+        _OCCUPANCY_CACHE = (time.monotonic(), set(occupied))
+    return occupied
+
+
+def is_busy_headless(cli_id: str) -> bool:
+    with _LOCK:
+        return str(cli_id or "").strip().lower() in _ACTIVE_CLIS
+
+
+def stop_headless(cli_id: str) -> bool:
+    """Terminate an active headless `claude.exe` subprocess for `cli_id` without touching any window."""
+    key = str(cli_id or "").strip().lower()
+    if not key:
+        return False
+    with _LOCK:
+        proc = _ACTIVE_PROCS.get(key)
+    if proc is None or proc.poll() is not None:
+        return False
+    try:
+        proc.terminate()
+        try:
+            proc.wait(timeout=1.5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        return True
+    except Exception:
+        return False
+
+
+def default_new_models() -> list[dict]:
+    """Standard Claude Code models and effort steps for headless creation when desktop UIA catalogs are empty."""
+    efforts = [
+        {"id": 0, "label": "Low"},
+        {"id": 1, "label": "Medium"},
+        {"id": 2, "label": "High"},
+        {"id": 3, "label": "Extra high"},
+        {"id": 4, "label": "Max"},
+    ]
+    return [
+        {"id": "Opus 5.5", "label": "Opus 5.5", "model_id": "claude-opus-5-5", "efforts": efforts, "default_effort": None},
+        {"id": "Sonnet 5.5", "label": "Sonnet 5.5", "model_id": "claude-sonnet-5-5", "efforts": efforts[:3], "default_effort": None},
+        {"id": "Haiku 4.5", "label": "Haiku 4.5", "model_id": "claude-haiku-4-5", "efforts": [], "default_effort": None},
+    ]
+
+
+def _native_settings_path() -> Path:
+    import app_paths
+    return Path(app_paths.DATA) / "claude-native-settings.json"
+
+
+def _load_all_overrides() -> dict[str, dict]:
+    p = _native_settings_path()
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_all_overrides(data: dict[str, dict]) -> None:
+    p = _native_settings_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    # Keep newest 400 session overrides
+    if len(data) > 400:
+        keys = sorted(data.keys(), key=lambda k: int((data[k] or {}).get("updated_at") or 0))
+        for k in keys[:-400]:
+            data.pop(k, None)
+    tmp = p.with_suffix(f".json.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def get_session_overrides(tid: str) -> dict[str, Any]:
+    if not tid:
+        return {}
+    with _LOCK:
+        row = _load_all_overrides().get(tid)
+        return dict(row) if isinstance(row, dict) else {}
+
+
+def _merged_model_definitions(fallback_catalogs: dict | None = None) -> list[dict]:
+    models = [dict(m) for m in default_new_models()]
+    seen_labels = {m["label"].lower() for m in models}
+    seen_ids = {m["model_id"].lower() for m in models}
+    if isinstance(fallback_catalogs, dict):
+        for entry in reversed(list(fallback_catalogs.values())):
+            if not isinstance(entry, dict) or not isinstance(entry.get("model"), list):
+                continue
+            for m in entry["model"]:
+                if not isinstance(m, dict) or not m.get("name"):
+                    continue
+                label = claude_control.model_label(str(m["name"]))
+                slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
+                mid = f"claude-{slug}" if slug else ""
+                if label.lower() in seen_labels or (mid and mid.lower() in seen_ids):
+                    continue
+                seen_labels.add(label.lower())
+                if mid:
+                    seen_ids.add(mid.lower())
+                effs = default_new_models()[0]["efforts"][:3] if "haiku" not in label.lower() else []
+                models.append({"id": label, "label": label, "model_id": mid, "efforts": effs, "default_effort": None})
+    return models
+
+
+def _match_model_def(models: list[dict], model_id_or_label: str | None) -> dict:
+    raw = str(model_id_or_label or "").strip().lower()
+    if raw:
+        for m in models:
+            if m["model_id"].lower() == raw or m["label"].lower() == raw:
+                return m
+        for m in models:
+            slug = re.sub(r"[^a-z0-9]+", "-", m["label"].lower()).strip("-")
+            if slug and slug in raw:
+                return m
+    return models[0]
+
+
+def _effort_step_for(model_def: dict, effort_val: Any) -> tuple[int | None, str, str]:
+    efforts = model_def.get("efforts") or []
+    if not efforts:
+        return None, "", ""
+    max_step = len(efforts) - 1
+    if isinstance(effort_val, (int, float)) and not isinstance(effort_val, bool):
+        idx = max(0, min(max_step, int(effort_val)))
+        _, key, label = _EFFORT_STEPS[idx]
+        return idx, key, label
+    raw = str(effort_val or "").strip().lower()
+    for idx, key, label in _EFFORT_STEPS[:len(efforts)]:
+        if raw in (key, label.lower(), str(idx)):
+            return idx, key, label
+    if raw in ("extra", "xhigh", "extra high") and max_step >= 3:
+        return 3, "xhigh", "Extra high"
+    if raw in ("ultracode", "max") and max_step >= 4:
+        return 4, "max", "Max"
+    # Default step: High (2) when available
+    default_idx = min(2, max_step)
+    _, key, label = _EFFORT_STEPS[default_idx]
+    return default_idx, key, label
+
+
+def effective_native_state(tid: str, recorded: dict | None, fallback_catalogs: dict | None = None) -> dict[str, Any]:
+    rec = dict(recorded or {})
+    ov = get_session_overrides(tid)
+    models = _merged_model_definitions(fallback_catalogs)
+    chosen_model_raw = ov.get("model") or rec.get("model") or "claude-opus-5-5"
+    mdef = _match_model_def(models, chosen_model_raw)
+
+    raw_effort = ov.get("effort") if "effort" in ov else rec.get("effort")
+    step, eff_key, eff_label = _effort_step_for(mdef, raw_effort)
+
+    raw_mode = str(ov.get("mode") or rec.get("mode") or "auto").strip()
+    mode_first = raw_mode.split()[0].lower() if raw_mode else "auto"
+    mode_key, mode_label = _MODE_WORD_MAP.get(mode_first, ("auto", "Auto"))
+
+    settings_out = {
+        **rec,
+        "model": mdef["model_id"],
+        **({"effort": eff_key} if eff_key else {}),
+        "mode": mode_key,
+    }
+    return {
+        "settings": settings_out,
+        "model_id": mdef["model_id"],
+        "model_label": mdef["label"],
+        "effort_step": step,
+        "effort_key": eff_key,
+        "effort_label": eff_label,
+        "mode": mode_key,
+        "mode_label": mode_label,
+        "fast": bool(ov.get("fast", False)),
+        "has_override": bool(ov),
+    }
+
+
+def build_native_catalog(tid: str, recorded: dict | None, fallback_catalogs: dict | None = None) -> dict[str, Any]:
+    models = _merged_model_definitions(fallback_catalogs)
+    eff = effective_native_state(tid, recorded, fallback_catalogs)
+    mdef = _match_model_def(models, eff["model_id"])
+    model_rows = [
+        {"name": m["label"], "type": "MenuItemControl", "selected": m["model_id"] == mdef["model_id"]}
+        for m in models
+    ]
+    efforts_list = mdef.get("efforts") or []
+    effort_rows: list[dict] = []
+    if efforts_list:
+        labels_map = {str(i): _EFFORT_STEPS[i][2] for i in range(len(efforts_list))}
+        step = eff["effort_step"] if eff["effort_step"] is not None else min(2, len(efforts_list) - 1)
+        effort_rows.append({
+            "name": "Effort",
+            "type": "SliderControl",
+            "selected": False,
+            "range": {
+                "min": 0,
+                "max": len(efforts_list) - 1,
+                "step": 1,
+                "value": step,
+                "label": labels_map.get(str(step), "High"),
+                "labels": labels_map,
+            },
+        })
+    return {
+        "model_id": mdef["model_id"],
+        "model": model_rows,
+        "effort": effort_rows,
+        **({} if effort_rows else {"effort_reason": "当前模型固定推理强度，无需单独调节。"}),
+        "fast": [],
+        "updated_at": int(time.time() * 1000),
+        "cached": False,
+        "native": True,
+    }
+
+
+def build_native_menu(tid: str, recorded: dict | None, kind: str, fallback_catalogs: dict | None = None) -> dict[str, Any]:
+    eff = effective_native_state(tid, recorded, fallback_catalogs)
+    if kind == "mode":
+        items = []
+        for m in NATIVE_MODES:
+            w = m["name"].split()[0].lower()
+            mk, _ = _MODE_WORD_MAP.get(w, ("auto", "Auto"))
+            items.append({**m, "selected": mk == eff["mode"], "token": f"native:mode:{w}"})
+        return {"items": items, "notice": "本机原生模式切换：选好后下条消息直接在后台按所选模式执行，不唤起 Claude 桌面窗口。"}
+    cat = build_native_catalog(tid, recorded, fallback_catalogs)
+    if kind == "model":
+        return {
+            "items": [{**m, "token": f"native:model:{m['name']}"} for m in cat["model"]],
+            "notice": "本机原生模型切换：选好后下条消息直接在后台使用新模型，无需读取或打开桌面窗口。",
+        }
+    if kind == "effort":
+        return {
+            "items": [{**e, "token": "native:effort:slider"} for e in cat["effort"]],
+            "notice": "本机原生推理强度设置：选好后下条消息直接在后台生效。",
+        }
+    return {"items": [], "notice": ""}
+
+
+def apply_native_setting(
+    tid: str,
+    recorded: dict | None,
+    kind: str,
+    name: str = "",
+    value: Any = None,
+    fallback_catalogs: dict | None = None,
+) -> dict[str, Any]:
+    if kind not in ("model", "effort", "mode", "fast"):
+        raise chats.ChatError("未知设置项")
+    models = _merged_model_definitions(fallback_catalogs)
+    cur_eff = effective_native_state(tid, recorded, fallback_catalogs)
+    with _LOCK:
+        all_ov = _load_all_overrides()
+        row = dict(all_ov.get(tid) or {})
+        row.setdefault("model", cur_eff["model_id"])
+        row.setdefault("mode", cur_eff["mode"])
+        if cur_eff["effort_key"]:
+            row.setdefault("effort", cur_eff["effort_key"])
+
+        if kind == "model":
+            picked = _match_model_def(models, name)
+            if picked["label"].lower() != claude_control.model_label(name).lower() and picked["model_id"].lower() != str(name).strip().lower():
+                raise chats.ChatError(f"未找到模型「{name}」")
+            row["model"] = picked["model_id"]
+            row["model_label"] = picked["label"]
+            step, eff_key, eff_label = _effort_step_for(picked, row.get("effort"))
+            if eff_key:
+                row["effort"] = eff_key
+                row["effort_label"] = eff_label
+            else:
+                row.pop("effort", None)
+                row.pop("effort_label", None)
+
+        elif kind == "effort":
+            mdef = _match_model_def(models, row.get("model") or cur_eff["model_id"])
+            target_val = value if value is not None else name
+            step, eff_key, eff_label = _effort_step_for(mdef, target_val)
+            if not eff_key:
+                raise chats.ChatError("当前模型不支持调节推理强度")
+            row["effort"] = eff_key
+            row["effort_label"] = eff_label
+
+        elif kind == "mode":
+            first = str(name or "").strip().split()[0].lower() if str(name or "").strip() else ""
+            if first not in _MODE_WORD_MAP:
+                raise chats.ChatError(f"不支持的模式：{name}")
+            mk, ml = _MODE_WORD_MAP[first]
+            row["mode"] = mk
+            row["mode_label"] = ml
+
+        elif kind == "fast":
+            row["fast"] = bool(value)
+
+        row["updated_at"] = int(time.time() * 1000)
+        all_ov[tid] = row
+        _save_all_overrides(all_ov)
+    return effective_native_state(tid, recorded, fallback_catalogs)
+
+
+def projectless_folder() -> str:
+    """Allocate a clean local folder for a projectless Claude conversation."""
+    day = CLAUDE_PROJECTLESS / time.strftime("%Y-%m-%d")
+    for n in range(1, 200):
+        path = day / ("new-chat" if n == 1 else f"new-chat-{n}")
+        try:
+            path.mkdir(parents=True, exist_ok=False)
+            return str(path)
+        except FileExistsError:
+            continue
+    raise chats.ChatError("今天的无项目对话文件夹已满，尚未创建对话")
+
+
+def resolve_cli_settings(
+    svc_claude: Any,
+    chosen: dict | None,
+    permission: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    """Map Teleply's `(settings, permission)` into `(model_id, effort_level, permission_mode)` for `claude.exe`."""
+    model_id: str | None = None
+    effort_cli: str | None = None
+    perm_cli: str | None = None
+
+    if permission:
+        perm_cli = _PERMISSION_TO_CLI.get(str(permission).strip().lower())
+        if not perm_cli:
+            raise chats.InputNotSubmitted("Claude 权限选项无效，尚未发送")
+
+    if isinstance(chosen, dict):
+        raw_model = chosen.get("model")
+        raw_effort = chosen.get("effort")
+        options_models: list[dict] = []
+        if svc_claude is not None and hasattr(svc_claude, "new_options"):
+            try:
+                options_models = svc_claude.new_options().get("models") or []
+            except Exception:
+                options_models = []
+        matched_model: dict | None = None
+        if isinstance(raw_model, str) and raw_model.strip():
+            want = raw_model.strip()
+            matched_model = next((m for m in options_models if m.get("id") == want or m.get("model_id") == want), None)
+            if matched_model and isinstance(matched_model.get("model_id"), str) and matched_model["model_id"]:
+                model_id = matched_model["model_id"]
+            elif want.startswith("claude-"):
+                model_id = want
+            elif svc_claude is not None and hasattr(svc_claude, "_model_id"):
+                model_id = svc_claude._model_id(want)
+            else:
+                slug = re.sub(r"[^a-z0-9]+", "-", claude_control.model_label(want).lower()).strip("-")
+                model_id = f"claude-{slug}" if slug else None
+        if raw_effort not in (None, ""):
+            label = ""
+            if matched_model:
+                hit = next((e for e in (matched_model.get("efforts") or []) if e.get("id") == raw_effort), None)
+                if hit and isinstance(hit.get("label"), str):
+                    label = hit["label"]
+            if not label:
+                if isinstance(raw_effort, int) and not isinstance(raw_effort, bool) and 0 <= raw_effort < len(claude_control.EFFORT_LABELS):
+                    label = claude_control.EFFORT_LABELS[raw_effort]
+                else:
+                    label = str(raw_effort)
+            effort_cli = _EFFORT_TO_CLI.get(label.strip().lower())
+    return model_id, effort_cli, perm_cli
+
+
+def _encode_image_block(image_meta: dict) -> dict:
+    """Convert a Teleply uploaded image metadata dict into a stream-json base64 image block."""
+    path = Path(image_meta["path"])
+    if not path.is_file():
+        raise chats.InputNotSubmitted("图片已移除或不存在，尚未发送")
+    from PIL import Image
+
+    with Image.open(path) as img:
+        fmt = (img.format or "PNG").upper()
+        if fmt == "JPEG":
+            mime = "image/jpeg"
+            raw = path.read_bytes()
+        elif fmt == "WEBP":
+            mime = "image/webp"
+            raw = path.read_bytes()
+        elif fmt == "PNG":
+            mime = "image/png"
+            raw = path.read_bytes()
+        else:
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="PNG")
+            mime = "image/png"
+            raw = buf.getvalue()
+    return {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": mime,
+            "data": base64.b64encode(raw).decode("ascii"),
+        },
+    }
+
+
+def build_stream_user_message(text: str, images: list[dict] | None = None) -> dict:
+    """Build one `stream-json` stdin user message carrying optional base64 images and text."""
+    content: list[dict] = []
+    for image in images or []:
+        content.append(_encode_image_block(image))
+    if text:
+        content.append({"type": "text", "text": text})
+    elif not content:
+        content.append({"type": "text", "text": ""})
+    return {
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": content,
+        },
+    }
+
+
+def transcript_path_for(cwd: str, cli_id: str) -> Path:
+    slug = re.sub(r"[^A-Za-z0-9]", "-", cwd)
+    return chats.CLAUDE_PROJECTS / slug / f"{cli_id}.jsonl"
+
+
+def _headless_index_dir() -> Path:
+    import app_paths
+    d = Path(app_paths.DATA) / "claude-headless-sessions"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def headless_index_files() -> list[Path]:
+    import app_paths
+    d = Path(app_paths.DATA) / "claude-headless-sessions"
+    if not d.is_dir():
+        return []
+    try:
+        return list(d.glob("local_*.json"))
+    except OSError:
+        return []
+
+
+def is_owned_by_desktop(cli_id: str) -> bool:
+    """Return True if Claude Desktop's own `claude-code-sessions` folder already tracks `cli_id`."""
+    want = str(cli_id or "").strip().lower()
+    if not want:
+        return False
+    roots = chats.claude_index_dirs()
+    if not roots:
+        return False
+    target_name = f"local_{want}.json"
+    for root in roots:
+        try:
+            for p in root.rglob("local_*.json"):
+                if p.name.lower() == target_name:
+                    return True
+                try:
+                    meta = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(meta, dict) and str(meta.get("cliSessionId") or "").strip().lower() == want:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def open_in_desktop(item: dict) -> bool:
+    """Import and open a headless-created Claude session in Claude Desktop via official deep link.
+
+    Returns True when handled via `claude://resume?session=<cli_id>`, or False when the
+    session is already tracked by Claude Desktop and should use standard desktop sidebar navigation.
+    """
+    cli_id = str(item.get("cli") or "").strip()
+    if not cli_id:
+        sid = str(item.get("id") or "").strip()
+        if sid.startswith("local_"):
+            cli_id = sid[6:]
+    if not cli_id or not re.fullmatch(r"[0-9a-fA-F-]{36}", cli_id):
+        return False
+    if is_owned_by_desktop(cli_id):
+        return False
+    os.startfile(f"claude://resume?session={cli_id}")
+    return True
+
+
+def write_session_index(
+    cli_id: str,
+    *,
+    cwd: str,
+    title: str,
+    model_id: str | None = None,
+    permission_mode: str | None = None,
+    spawned_from: dict[str, Any] | None = None,
+) -> Path | None:
+    """Create or update `local_<cli_id>.json` in Teleply's own headless index directory.
+
+    Never writes into Claude Desktop's private `claude-code-sessions` folder while Desktop
+    is running, so Claude Desktop's built-in `CliSessionDiscovery` can discover and adopt
+    `~/.claude/projects/.../<cli_id>.jsonl` live in its sidebar without `alreadyOwned`
+    in-memory mismatches.
+    """
+    session_id = f"local_{cli_id}"
+    now_ms = int(time.time() * 1000)
+    target = _headless_index_dir() / f"{session_id}.json"
+    if target.is_file():
+        try:
+            payload = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        payload.setdefault("sessionId", session_id)
+        payload.setdefault("cliSessionId", cli_id)
+        payload.setdefault("cwd", cwd)
+        payload.setdefault("originCwd", cwd)
+        payload.setdefault("createdAt", now_ms)
+        payload["lastActivityAt"] = now_ms
+        if model_id:
+            payload["model"] = model_id
+        if permission_mode:
+            payload["permissionMode"] = permission_mode
+        if title and not payload.get("title"):
+            payload["title"] = title
+        if isinstance(spawned_from, dict) and spawned_from:
+            payload["spawnedFrom"] = spawned_from
+    else:
+        payload = {
+            "sessionId": session_id,
+            "cliSessionId": cli_id,
+            "cwd": cwd,
+            "originCwd": cwd,
+            "createdAt": now_ms,
+            "lastActivityAt": now_ms,
+            "model": model_id or "claude-opus-5-5",
+            "isArchived": False,
+            "title": title or "新对话",
+            "permissionMode": permission_mode or "default",
+            "interruptedAwaitingPerson": None,
+            "indexedAt": now_ms,
+            "steeredByRemoteClient": None,
+            "alwaysAllowedReasons": [],
+            "sessionPermissionUpdates": [],
+            "fromCliTranscript": True,
+        }
+        if isinstance(spawned_from, dict) and spawned_from:
+            payload["spawnedFrom"] = spawned_from
+    tmp = target.with_suffix(f".json.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, target)
+        return target
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None
+
+
+def _spawn_turn(
+    exe: Path,
+    *,
+    cli_id: str,
+    cwd: str,
+    resume: bool,
+    user_msg: dict,
+    model_id: str | None = None,
+    effort_cli: str | None = None,
+    perm_cli: str | None = None,
+    title: str = "",
+    fork_from_cli: str | None = None,
+    spawned_from: dict[str, Any] | None = None,
+) -> tuple[subprocess.Popen, list[str], threading.Event, threading.Event]:
+    args = [
+        str(exe),
+        "-p",
+        "--verbose",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--permission-prompts",
+        "host",
+    ]
+    if fork_from_cli:
+        args.extend(["--resume", fork_from_cli, "--fork-session", "--session-id", cli_id])
+        if title:
+            args.extend(["--name", title[:80]])
+    elif resume:
+        args.extend(["--resume", cli_id])
+    else:
+        args.extend(["--session-id", cli_id])
+        if title:
+            args.extend(["--name", title[:80]])
+    if model_id:
+        args.extend(["--model", model_id])
+    if effort_cli:
+        args.extend(["--effort", effort_cli])
+    if perm_cli:
+        args.extend(["--permission-mode", perm_cli])
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.Popen(
+        args,
+        cwd=cwd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=flags,
+    )
+    with _LOCK:
+        _ACTIVE_PIDS.add(proc.pid)
+        _ACTIVE_CLIS.add(cli_id.lower())
+        _ACTIVE_PROCS[cli_id.lower()] = proc
+
+    errors: list[str] = []
+    exited = threading.Event()
+    got_result = threading.Event()
+
+    def _drain() -> None:
+        try:
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    raw = line.strip()
+                    if not raw.startswith("{"):
+                        continue
+                    try:
+                        evt = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(evt, dict):
+                        if evt.get("is_error") and isinstance(evt.get("result"), str):
+                            errors.append(evt["result"])
+                        elif evt.get("type") == "result" and not evt.get("is_error"):
+                            got_result.set()
+            if proc.stderr is not None:
+                err_txt = proc.stderr.read().strip()
+                if err_txt:
+                    errors.append(err_txt)
+            proc.wait(timeout=5)
+            if proc.returncode == 0 and not errors:
+                got_result.set()
+        except Exception:
+            pass
+        finally:
+            exited.set()
+            with _LOCK:
+                _ACTIVE_PIDS.discard(proc.pid)
+                _ACTIVE_CLIS.discard(cli_id.lower())
+                if _ACTIVE_PROCS.get(cli_id.lower()) is proc:
+                    _ACTIVE_PROCS.pop(cli_id.lower(), None)
+            write_session_index(
+                cli_id,
+                cwd=cwd,
+                title=title,
+                model_id=model_id,
+                permission_mode=perm_cli,
+                spawned_from=spawned_from,
+            )
+
+    try:
+        assert proc.stdin is not None
+        proc.stdin.write(json.dumps(user_msg, ensure_ascii=False) + "\n")
+        proc.stdin.flush()
+        proc.stdin.close()
+    except Exception as exc:
+        with _LOCK:
+            _ACTIVE_PIDS.discard(proc.pid)
+            _ACTIVE_CLIS.discard(cli_id.lower())
+            if _ACTIVE_PROCS.get(cli_id.lower()) is proc:
+                _ACTIVE_PROCS.pop(cli_id.lower(), None)
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise chats.InputNotSubmitted("未能向后台 Claude 进程写入消息，尚未发送") from exc
+
+    threading.Thread(target=_drain, name=f"claude-headless-{cli_id[:8]}", daemon=True).start()
+    return proc, errors, exited, got_result
+
+
+def _wait_transcript_delivery(
+    path: Path,
+    offset: int,
+    expected_text: str,
+    has_images: bool,
+    exited: threading.Event,
+    errors: list[str],
+    got_result: threading.Event | None = None,
+    timeout: float = DELIVERY_WAIT_SECONDS,
+) -> bool:
+    is_slash = expected_text.lstrip().startswith("/")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.is_file():
+            if expected_text:
+                stage = chats.claude_delivery_stage(path, offset, expected_text)
+                if stage == "received":
+                    return True
+                if is_slash and chats.file_size(path) > offset:
+                    return True
+            elif has_images:
+                for raw in chats.read_from(path, offset):
+                    try:
+                        rec = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(rec, dict) and rec.get("type") == "user":
+                        return True
+        if got_result is not None and got_result.is_set() and not errors:
+            return True
+        if exited.is_set():
+            # Give filesystem one final check right after exit
+            if path.is_file() and expected_text and chats.claude_delivery_stage(path, offset, expected_text) == "received":
+                return True
+            if is_slash and not errors and (path.is_file() and chats.file_size(path) >= offset):
+                return True
+            detail = (errors[0].splitlines()[0][:160] if errors else "后台进程提前退出")
+            raise chats.InputNotSubmitted(f"后台 Claude 未接收消息（{detail}），尚未发送")
+        time.sleep(0.15)
+    return False
+
+
+def run_new_headless(svc: Any, rid: str, data: dict, trace: Any) -> None:
+    """Create and send a new Claude conversation completely in the background without touching any GUI window."""
+    exe = find_claude_exe()
+    if exe is None:
+        raise chats.InputNotSubmitted("未找到本机 Claude Code 核心程序，尚未创建对话")
+    if data.get("projectless") and not data.get("folder"):
+        data["folder"] = projectless_folder()
+    cwd = data["folder"]
+    if not cwd or not Path(cwd).is_dir():
+        raise chats.InputNotSubmitted("项目文件夹不存在，尚未创建对话")
+
+    cli_id = data.get("cli_id")
+    resume = bool(cli_id and transcript_path_for(cwd, cli_id).is_file())
+    if not cli_id:
+        cli_id = str(uuid.uuid4())
+        data["cli_id"] = cli_id
+        data["id"] = f"local_{cli_id}"
+        data["title"] = chats.one_line(data.get("text") or "新对话", 60) or "新对话"
+        svc._save(rid, "prepared", data, {"message": "正在后台启动 Claude 新对话…"})
+
+    model_id, effort_cli, perm_cli = resolve_cli_settings(
+        getattr(svc, "claude", None),
+        data.get("settings"),
+        data.get("permission"),
+    )
+    images = [svc.bridge.attachment(v, "new:" + rid) for v in (data.get("attachments") or [])]
+    user_msg = build_stream_user_message(data["compiled"], images)
+    tpath = transcript_path_for(cwd, cli_id)
+    offset = chats.file_size(tpath)
+
+    trace.phase("claude_headless_spawn", "后台启动 Claude 会话")
+    write_session_index(
+        cli_id,
+        cwd=cwd,
+        title=data.get("title") or "新对话",
+        model_id=model_id,
+        permission_mode=perm_cli,
+    )
+    svc._save(rid, "dispatching", data, {"message": "已后台提交，正在确认新对话记录…"})
+    _proc, errors, exited, got_result = _spawn_turn(
+        exe,
+        cli_id=cli_id,
+        cwd=cwd,
+        resume=resume,
+        user_msg=user_msg,
+        model_id=model_id,
+        effort_cli=effort_cli,
+        perm_cli=perm_cli,
+        title=data.get("title") or "新对话",
+    )
+
+    trace.phase("claude_record", "等待首条消息记录")
+    if not _wait_transcript_delivery(tpath, offset, data["compiled"], bool(images), exited, errors, got_result):
+        raise chats.ChatError("尚未在 Claude 记录中确认新对话，请稍后核对；不会重复发送")
+
+    trace.phase("receipt", "保存送达回执")
+    write_session_index(
+        cli_id,
+        cwd=cwd,
+        title=data.get("title") or "新对话",
+        model_id=model_id,
+        permission_mode=perm_cli,
+    )
+    svc._bind(rid, data)
+    svc._record_claude(rid, data)
+
+
+def send_existing_headless(
+    handler: Any,
+    item: dict,
+    tid: str,
+    text: str,
+    images: list[dict],
+    body: dict,
+) -> dict | None:
+    """Try to send to an idle existing Claude session headlessly.
+
+    Returns a delivery result dict when handled headlessly, or None when the caller
+    should use the legacy desktop UIA path (for example CLI not logged in, slash
+    command, or session currently open in Claude Desktop while `silent` is not forced).
+    Raises `chats.InputNotSubmitted` when `body['silent']` is True and the session
+    cannot be sent without popping up the desktop window.
+    """
+    silent_required = body.get("silent") is True
+    stripped = text.lstrip()
+    if stripped.startswith("/"):
+        cmd_word = stripped.split()[0].lower()
+        if cmd_word in _INTERACTIVE_ONLY_COMMANDS:
+            raise chats.InputNotSubmitted(f"命令 {cmd_word} 属于交互终端专用设置，无需在对话里发送")
+        if not silent_required:
+            return None
+
+    cli_id = str(item.get("cli") or "").strip()
+    if not cli_id and tid.startswith("local_"):
+        cli_id = tid[6:]
+    if not cli_id:
+        if silent_required:
+            raise chats.InputNotSubmitted("该 Claude 会话尚未关联本地记录编号，尚未发送")
+        return None
+
+    cwd = str(item.get("cwd") or item.get("origin") or "").strip()
+    if not cwd or not Path(cwd).is_dir():
+        if silent_required:
+            raise chats.InputNotSubmitted("该 Claude 会话的工作目录不存在，尚未发送")
+        return None
+
+    if not can_run_headless():
+        if silent_required:
+            raise chats.InputNotSubmitted("本机 Claude 命令行尚未登录（运行一次 claude auth login 后即可全程后台静默收发），尚未发送")
+        return None
+
+    if is_busy_headless(cli_id):
+        raise chats.InputNotSubmitted("这个 Claude 对话正在后台处理上一条消息，请稍候或通过钩子排队")
+
+    if cli_id.lower() in desktop_occupied_cli_ids():
+        if silent_required:
+            raise chats.InputNotSubmitted(
+                "这个对话当前正在电脑上的 Claude 窗口里打开着；为避免弹窗抢焦点，请先关闭 Claude 窗口中的这个标签页（或分叉新对话）再发"
+            )
+        return None
+
+    exe = find_claude_exe()
+    if exe is None:
+        return None
+
+    request_id = str(body.get("request_id", ""))
+    recorded = False
+    if images or codex_control.recordable(request_id):
+        previous = handler.server.codex._begin(request_id, tid, body)
+        if previous:
+            return previous
+        recorded = True
+
+    tpath = chats.conv_path(item) or transcript_path_for(cwd, cli_id)
+    offset = chats.file_size(tpath)
+
+    # Apply any per-conversation native model / effort / permission-mode settings configured in Teleply
+    ov = get_session_overrides(tid)
+    model_id: str | None = str(ov["model"]).strip() if ov.get("model") else None
+    effort_cli: str | None = _EFFORT_TO_CLI.get(str(ov.get("effort") or "").strip().lower()) if ov.get("effort") else None
+    perm_cli: str | None = _PERMISSION_TO_CLI.get(str(ov.get("mode") or "").strip().lower()) if ov.get("mode") else None
+
+    try:
+        user_msg = build_stream_user_message(text, images)
+        _proc, errors, exited, got_result = _spawn_turn(
+            exe,
+            cli_id=cli_id,
+            cwd=cwd,
+            resume=True,
+            user_msg=user_msg,
+            model_id=model_id,
+            effort_cli=effort_cli,
+            perm_cli=perm_cli,
+            title=str(item.get("title") or ""),
+        )
+        delivered = _wait_transcript_delivery(tpath, offset, text, bool(images), exited, errors, got_result)
+    except chats.SendNotSubmitted as exc:
+        if recorded:
+            codex_control.reject_delivery(handler.server.codex, request_id, exc)
+        raise
+
+    for image in images:
+        image["used"] = True
+        handler.server.codex._write_meta(image)
+
+    result: dict[str, Any] = {
+        "ok": True,
+        "pressed": True,
+        "offset": offset,
+        "delivered": delivered,
+        "running": True,
+        "text": "已在后台交给 Claude",
+        "accepted_at": int(time.time() * 1000),
+    }
+    if body.get("references") or images:
+        result["check_text"] = text
+    if recorded:
+        handler.server.codex._finish(request_id, result)
+    return result
+
+
+def create_sidechat_headless(
+    server: Any,
+    *,
+    parent_item: dict | None,
+    parent_id: str,
+    cwd: str,
+    text: str,
+    quote: str = "",
+    mode: str = "side_chat",
+    settings: dict | None = None,
+) -> dict[str, Any]:
+    """Create and send a native Claude SideChat (`btw`) or Fork (`--fork-session`) headlessly."""
+    exe = find_claude_exe()
+    if exe is None or not can_run_headless():
+        raise chats.InputNotSubmitted("未找到已登录的本机 Claude Code 核心程序，尚未创建侧边对话")
+    if not cwd or not Path(cwd).is_dir():
+        cwd = projectless_folder()
+
+    clean_text = chats.clean_text(text)
+    if not clean_text:
+        raise chats.InputNotSubmitted("请输入侧边对话内容")
+
+    prompt_text = clean_text
+    clean_quote = str(quote or "").strip()
+    if clean_quote:
+        quoted_lines = "\n".join("> " + line for line in clean_quote[:2400].splitlines())
+        prompt_text = f"{quoted_lines}\n\n{clean_text}"
+
+    new_cli_id = str(uuid.uuid4())
+    new_tid = f"local_{new_cli_id}"
+    title = chats.one_line(clean_text, 60) or "侧边提问"
+
+    fork_from_cli: str | None = None
+    spawned_from: dict[str, Any] | None = None
+    actual_kind = "side_chat"
+
+    if parent_id:
+        parent_cli = str((parent_item or {}).get("cli") or (parent_id[6:] if parent_id.startswith("local_") else "")).strip()
+        parent_path = chats.conv_path(parent_item) if parent_item else (transcript_path_for(cwd, parent_cli) if parent_cli else None)
+        if mode == "fork" and parent_cli and parent_path and Path(parent_path).is_file():
+            fork_from_cli = parent_cli
+            spawned_from = {"sessionId": parent_id, "sideSession": True, "userFork": True}
+            actual_kind = "fork"
+        else:
+            spawned_from = {"sessionId": parent_id, "btw": True}
+            actual_kind = "side_chat"
+
+    model_id, effort_cli, perm_cli = resolve_cli_settings(
+        getattr(server, "claude", None),
+        settings,
+        (settings or {}).get("permission") if isinstance(settings, dict) else None,
+    )
+    if isinstance(settings, dict) and (settings.get("model") or settings.get("effort") or settings.get("permission")):
+        all_ov = _load_all_overrides()
+        entry: dict[str, Any] = {"updated_at": int(time.time() * 1000)}
+        if model_id:
+            entry["model"] = model_id
+        if effort_cli:
+            entry["effort"] = effort_cli
+        if perm_cli:
+            entry["mode"] = perm_cli
+        all_ov[new_tid] = entry
+        _save_all_overrides(all_ov)
+
+    tpath = transcript_path_for(cwd, new_cli_id)
+    offset = chats.file_size(tpath)
+    write_session_index(
+        new_cli_id,
+        cwd=cwd,
+        title=title,
+        model_id=model_id,
+        permission_mode=perm_cli,
+        spawned_from=spawned_from,
+    )
+    user_msg = build_stream_user_message(prompt_text, [])
+    _proc, errors, exited, got_result = _spawn_turn(
+        exe,
+        cli_id=new_cli_id,
+        cwd=cwd,
+        resume=False,
+        user_msg=user_msg,
+        model_id=model_id,
+        effort_cli=effort_cli,
+        perm_cli=perm_cli,
+        title=title,
+        fork_from_cli=fork_from_cli,
+        spawned_from=spawned_from,
+    )
+    _wait_transcript_delivery(tpath, offset, prompt_text, False, exited, errors, got_result)
+    write_session_index(
+        new_cli_id,
+        cwd=cwd,
+        title=title,
+        model_id=model_id,
+        permission_mode=perm_cli,
+        spawned_from=spawned_from,
+    )
+    history = getattr(server, "history", None)
+    if history is not None and hasattr(history, "invalidate"):
+        try:
+            history.invalidate()
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "app": "claude",
+        "id": new_tid,
+        "cli": new_cli_id,
+        "title": title,
+        "cwd": cwd,
+        "folder": Path(cwd).name,
+        "kind": actual_kind,
+        "parent": parent_id,
+        "parent_app": "claude",
+    }

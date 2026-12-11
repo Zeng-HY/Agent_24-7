@@ -44,7 +44,8 @@
   const appButtons=new Map();
   const appGroup=box.querySelector('.new-apps');
   for(const app of newApps()){
-    const b=el('button','',Agents.name(app));b.id=btnId(app);b.setAttribute('role','radio');b.dataset.app=app;
+    const b=el('button','');b.id=btnId(app);b.setAttribute('role','radio');b.dataset.app=app;
+    b.innerHTML=Agents.icon(app)+'<span class="new-app-name">'+esc(Agents.name(app))+'</span>';
     appGroup.append(b);appButtons.set(app,b);
   }
   if(!appButtons.has(d.app))d.app=newApps()[0]||d.app;
@@ -189,7 +190,7 @@
     $('convView').classList.add('new-provisional');$('convView').style.display='flex';$('cvTitle').textContent=cur.title;$('cvMeta').textContent=Agents.name(j.app);
     $('cvOpts').replaceChildren();$('cvMsgs').replaceChildren();delete $('cvMsgs').dataset.ready;$('newMessages').hidden=true;hideNote();renderRuntime(null);updateConnection();
     $('cvText').value=readDraft(cur);$('cvText').placeholder='可以先写下一条，创建完成后发送';autoGrow();updateSendButton();
-    window.readingUI?.onOpen(cur,cur);renderMsgs([]);if(window.navigationUI?.openFromDrawer)navigationUI.openFromDrawer(()=>navigationUI.onOpen());else window.navigationUI?.onOpen();fitView();syncInert();if(!fromHistory)pushUIState();window.workspaceUI?.saveScene();renderProgress();
+    window.readingUI?.onOpen(cur,cur);renderMsgs([]);if(window.navigationUI?.openFromDrawer)navigationUI.openFromDrawer(()=>navigationUI.onOpen());else window.navigationUI?.onOpen();window.consoleUI?.onConversationActivated?.();fitView();syncInert();if(!fromHistory)pushUIState();window.workspaceUI?.saveScene();renderProgress();
   }
   function decorateRows(rows){
     const job=currentJob(),delivered=!job&&handoff&&cur?.id===handoff.id&&cur?.app===handoff.app;
@@ -200,7 +201,7 @@
     rows.unshift({key:'new-first:'+item.request_id,newCreation:{text:item.text||'',images:(item.images||[]).map(v=>v.meta).filter(Boolean),references:item.references||[],status:job?inlineText(job):'',problem:problem(job)}});
   }
   function renderFirst(node,item){
-    node.className='new-first-message';node.replaceChildren();const bubble=el('div','bub user');bubble.innerHTML=md(item.text||'请查看这些图片或引用。');
+    node.className='new-first-message';node.replaceChildren();const bubble=el('div','bub user');bubble.textContent=(item.text||'').replace(/\s+$/,'')||'请查看这些图片或引用。';
     if(item.images.length)window.codexUI?.renderImages(bubble,item.images);
     if(item.references.length)bubble.append(el('small','',item.references.map(r=>isFile(r)&&window.filesUI?filesUI.label(r):(r.kind==='skill'?'$':'@')+(r.name||r.title)).join(' · ')));
     node.append(bubble);if(item.status){const note=el('button','new-inline-status'+(item.problem?' problem':''),item.status);note.id='newInlineStatus';note.onclick=()=>{const j=currentJob();if(problem(j))openJobSheet(j);};node.append(note);}
@@ -224,9 +225,15 @@
     $('newCaption').hidden=true;
     $('newText').placeholder='想做什么？';
     $('newAdd').setAttribute('aria-label',skills?'添加照片、文件、技能或对话':'添加照片、文件或对话');
-    const folder=folders.find(v=>v.path===d.folder);$('newFolderName').textContent=d.projectless?'无项目':d.label||folder?.name||(d.folder?d.folder.split(/[\\/]/).pop():'选择项目文件夹');$('newFolderPath').textContent=d.projectless?'不放进任何项目':d.folder||'电脑端的项目与对话目录';
+    const onDesktop=document.documentElement.dataset.console==='1';
+    const newPhoneBtn=$('newPhoneFiles'),newPcBtn=$('newPcFiles'),newCamBtn=$('newCamera'),newPhotoBtn=$('newPhoto');
+    if(newPhoneBtn)newPhoneBtn.textContent=onDesktop?'上传本机文件':'手机上的文件';
+    if(newPcBtn)newPcBtn.textContent=onDesktop?'浏览工作目录':'电脑上的文件';
+    if(newCamBtn)newCamBtn.hidden=onDesktop;
+    if(newPhotoBtn)newPhotoBtn.textContent=onDesktop?'选择图片':'从相册选择';
+    const folder=folders.find(v=>v.path===d.folder);$('newFolderName').textContent=d.projectless?'无项目':d.label||folder?.name||(d.folder?d.folder.split(/[\\/]/).pop():'选择项目文件夹');$('newFolderPath').textContent=d.projectless?'不放进任何项目':d.folder||(onDesktop?'选择本机工作目录':'电脑端的项目与对话目录');
     const pick=chosen();$('newModelName').textContent=pick?pick.modelLabel+(pick.effortLabel?' · '+pick.effortLabel:''):modelOptions[d.app]?.default_model_label||'默认模型';
-    $('newModelDetail').textContent=pick?'新对话用这个模型；点这里换':'跟电脑当前设置走；点这里选';
+    $('newModelDetail').textContent=pick?'新对话用这个模型；点这里换':(onDesktop?'使用当前默认模型；点这里选':'跟电脑当前设置走；点这里选');
     $('newBtn').disabled=unsupportedAttachments||starting||composing||uploading>0||d.images.some(v=>!v.meta)||d.references.some(v=>isFile(v)&&v.status)||!(d.folder||d.projectless)||(!d.text.trim()&&!d.images.length&&!d.references.length);
     $('newRefs').replaceChildren();$('newRefs').hidden=!d.references.length;
     for(const r of d.references){
@@ -236,7 +243,7 @@
     $('newImages').replaceChildren();$('newImages').hidden=!d.images.length;
     for(const v of d.images){const tile=el('div','attachment-tile'),img=el('img'),remove=el('button','remove-image');img.src=v.meta?.thumbnail||v.url||'';img.alt=v.name;remove.innerHTML='<span>×</span>';remove.setAttribute('aria-label','移除 '+v.name);remove.onclick=()=>{d.images=d.images.filter(i=>i!==v);fileStore('delete',v.localId).catch(()=>{});if(v.url)URL.revokeObjectURL(v.url);save();paint();};tile.append(img,remove,el('small','',v.meta?'待发送':v.uploading?'上传中…':'未上传'));
       if(v.error){const err=el('div','new-upload-error',v.error),retry=el('button','retry-image','重试上传');retry.onclick=()=>upload(v);tile.append(err,retry);} $('newImages').append(tile);}
-    $('newStatus').textContent=unsupportedAttachments?'这个助手新建时不能带附件，请移除后发送。':d.app==='claude'?(pick?'':'使用 Claude 桌面端当前设置。')+'新文件夹可能需要在电脑上确认信任。':pick?'创建后还可以在输入区调整。':'使用 '+Agents.name(d.app)+' 当前默认设置；创建后可在输入区调整。';
+    $('newStatus').textContent=unsupportedAttachments?'这个助手新建时不能带附件，请移除后发送。':onDesktop?(pick?'创建后还可以在输入区切换模型或模式。':'使用 '+Agents.name(d.app)+' 当前默认设置；创建后可在输入区调整。'):d.app==='claude'?(pick?'':'使用 Claude 桌面端当前设置。')+'新文件夹可能需要在电脑上确认信任。':pick?'创建后还可以在输入区调整。':'使用 '+Agents.name(d.app)+' 当前默认设置；创建后可在输入区调整。';
     renderProgress();
   }
   async function upload(v){if(v.uploading)return;v.uploading=true;v.error='';uploading++;paint();try{const rid=await ensureDraft();
@@ -281,7 +288,7 @@
       if(r.state==='accepted'){rememberTiming(j,r);if(!settle())window.sidebarUI?.load(true);return;}
       if(r.state==='failed'){rememberTiming(j,r);return;}
       if(r.state==='unconfirmed')delay=Date.now()-(j.created||0)<120000?6000:30000;else if(currentJob()!==j)delay=1500;
-    }catch(e){notes[rid]='暂时无法核对，内容还在手机上；恢复连接后继续核对';renderProgress();delay=5000;}
+    }catch(e){notes[rid]=document.documentElement.dataset.console==='1'?'暂时无法核对，草稿已保存在本地；恢复连接后继续核对':'暂时无法核对，内容还在手机上；恢复连接后继续核对';renderProgress();delay=5000;}
     finally{checking.delete(rid);if(jobs.includes(j)&&j.pending&&!['accepted','failed'].includes(j.pending.state)&&!document.hidden)timers[rid]=setTimeout(()=>check(j),delay);}
   }
   function settle(){  // an accepted job on screen becomes its conversation, unless something is open over it or being typed
@@ -294,7 +301,7 @@
     if(wasPreview)saveDraft();const following=readDraft({app:j.app,id:j.preview_id});if(following)writeDraft(next,following);
     handoff={...next,preview_id:j.preview_id,request_id:j.request_id,text:j.text,images:j.images,references:j.references};localStorage.setItem('lbr_new_handoff_v1',JSON.stringify(handoff));
     drop(j);if(sheetJob===j)sheetJob=null;
-    $('newInlineStatus')?.remove();dismissOverlays();openConv(next,wasPreview);if(wasPreview)replaceUIState();if(focused){input.focus({preventScroll:true});input.setSelectionRange(...selection);}window.workspaceUI?.saveScene();window.sidebarUI?.highlight?.(next.app+':'+next.id);window.sidebarUI?.load(true);renderProgress();
+    $('newInlineStatus')?.remove();dismissOverlays();openConv(next,wasPreview);window.consoleUI?.onConversationActivated?.();if(wasPreview)replaceUIState();if(focused){input.focus({preventScroll:true});input.setSelectionRange(...selection);}window.workspaceUI?.saveScene();window.sidebarUI?.highlight?.(next.app+':'+next.id);window.sidebarUI?.load(true);renderProgress();
   }
   async function send(){
     if(composing||starting||$('newBtn').disabled)return;
@@ -329,11 +336,12 @@
     const wasPreview=currentJob()===j;drop(j,true);if(sheetJob===j)sheetJob=null;
     d={...fresh(j),settings:d.settings||{},text:j.text,references:j.references,images:j.images.map(v=>({...v,meta:null,uploading:false,error:''}))};save();$('newText').value=d.text;
     closeSheet('newJobSheet');if(wasPreview)closeConv(true);
-    openSheet('newSheet');paint();refreshDefaults();grow();for(const v of d.images)await upload(v);
+    if(window.consoleUI?.isDesktop?.())window.consoleUI.openNewStage();else openSheet('newSheet');
+    paint();refreshDefaults();grow();for(const v of d.images)await upload(v);
   }
   async function remove(j){  // the phone stops following it; nothing on the computer changes
-    const s=j.pending?.state;
-    if(!(await askConfirm(s==='failed'?'这条首条消息没发出去。移除后手机上不再留着它的内容。移除吗？':s==='accepted'?'对话已经建好，在对话列表里能找到。移除这条提示吗？':'移除只是手机不再跟踪这一条，不会重复发送。电脑上如果已经建好对话，会照常出现在对话列表里。移除吗？')))return;
+    const s=j.pending?.state,onDesktop=document.documentElement.dataset.console==='1';
+    if(!(await askConfirm(s==='failed'?(onDesktop?'这条首条消息没发出去。移除后本地不再保留它的内容。移除吗？':'这条首条消息没发出去。移除后手机上不再留着它的内容。移除吗？'):s==='accepted'?'对话已经建好，在对话列表里能找到。移除这条提示吗？':(onDesktop?'移除只是不再跟踪这一条请求，不会重复发送。如果对话已经建好，会照常出现在对话列表里。移除吗？':'移除只是手机不再跟踪这一条，不会重复发送。电脑上如果已经建好对话，会照常出现在对话列表里。移除吗？'))))return;
     const wasPreview=currentJob()===j;drop(j);if(sheetJob===j)sheetJob=null;closeSheet('newJobSheet');if(wasPreview)closeConv();renderProgress();
   }
   $('newBtn').onclick=send;
@@ -343,16 +351,28 @@
   $('newRestore').onclick=()=>{if(sheetJob)restore(sheetJob);};
   $('newDismiss').onclick=()=>{if(sheetJob)remove(sheetJob);};
   window.openNewSheet=async function(place){
-    // place {app, folder, projectless, name}: a project's ＋ in the sidebar. A job under way no longer holds the sheet (10-16).
+    // place {app, folder, projectless, name, text, reference}: a project's ＋ in the sidebar or desktop agent switcher.
     if(!appButtons.size){toast('这台电脑上没找到 Codex、Claude 或 DeepSeek Harness 桌面版',true);return;}
-    if(place){const folder=place.projectless?'':place.folder||'';if(d.app!==place.app||d.folder!==folder||d.projectless!==!!place.projectless){d.references=d.references.filter(v=>v.kind!=='skill');searchSeq++;$('newSuggestions').hidden=true;}
-      if(appButtons.has(place.app)&&d.app!==place.app)d.permission=null;
-      d.app=appButtons.has(place.app)?place.app:d.app;d.folder=folder;d.projectless=!!place.projectless&&canProjectless(d.app);d.label=d.projectless?'':place.name||'';save();}
-    openSheet('newSheet');paint();refreshDefaults();
+    if(place){const folder=place.projectless?'':place.folder||'';
+      const nextApp=place.app&&appButtons.has(place.app)?place.app:d.app;
+      const nextFolder=place.folder!==undefined||place.projectless!==undefined?folder:d.folder;
+      const nextProjectless=place.projectless!==undefined?(!!place.projectless&&canProjectless(nextApp)):(d.projectless&&canProjectless(nextApp));
+      if(d.app!==nextApp||d.folder!==nextFolder||d.projectless!==nextProjectless){d.references=d.references.filter(v=>v.kind!=='skill');searchSeq++;$('newSuggestions').hidden=true;}
+      if(d.app!==nextApp)d.permission=null;
+      d.app=nextApp;d.folder=nextFolder;d.projectless=nextProjectless;
+      if(place.name!==undefined||place.projectless)d.label=d.projectless?'':place.name||'';
+      if(typeof place.text==='string'&&place.text.trim()){d.text=place.text;$('newText').value=d.text;grow();}
+      if(place.reference&&place.reference.id){
+        const ref=place.reference,id=v=>v.kind+':'+v.app+':'+v.id;
+        if(!d.references.some(v=>id(v)===id(ref)))d.references.push(ref);
+      }
+      save();}
+    if(window.consoleUI?.isDesktop?.())window.consoleUI.openNewStage();else openSheet('newSheet');
+    paint();refreshDefaults();
     ensureDraft().catch(()=>{});
     await loadFolders();};
   for(const id of ['newPickerResults','newSuggestions'])$(id).addEventListener('keydown',e=>{if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;const rows=[...$(id).querySelectorAll('button')];if(!rows.length)return;e.preventDefault();const index=rows.indexOf(document.activeElement);rows[e.key==='Home'?0:e.key==='End'?rows.length-1:(index+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length].focus();});
-  window.sendNew=send;window.newChatUI={open:window.openNewSheet,sync:renderProgress,isPreview,openPreview:()=>openPreview(jobs.at(-1)),decorateRows,renderFirst,route(c,fromHistory){
+  window.sendNew=send;window.newChatUI={open:window.openNewSheet,sync:renderProgress,isPreview,openPreview:()=>openPreview(jobs.at(-1)),decorateRows,renderFirst,addFiles,selectApp(app){appButtons.get(app)?.click();},currentApp:()=>d.app,route(c,fromHistory){
     if(!isPreview(c)){const done=jobs.find(j=>j.pending?.state==='accepted'&&j.pending.id===c.id&&j.app===c.app);if(done){drop(done);renderProgress();}return false;}  // opened from the list
     const j=jobs.find(v=>v.preview_id===c.id);if(j)openPreview(j,fromHistory);else if(handoff?.preview_id===c.id)openConv(handoff,fromHistory);else toast('这个创建请求已处理，请从对话列表打开');return true;}};
   $('cvText').addEventListener('compositionend',()=>setTimeout(settle,0));

@@ -72,6 +72,7 @@ import composer_references
 import composer_commands  # what the box offers after / and how a typed command runs (0.6.6)
 import pc_files  # files on this computer attached by their path, and files sent up from the phone (10-20)
 import archives  # a left swipe archives a conversation; 设置 → 已归档对话 restores or deletes (10-20)
+import console_layout  # desktop central console sidebar groups, docking and manual ordering (12-10)
 import usage_limits  # Codex's and Claude's limits and when they reset, and one Codex reset from the phone (11-17)
 import new_conversations
 import voice  # the microphone button: recordings from the phone turned into text with VoiceAnywhere's key
@@ -90,7 +91,7 @@ VERSION = desktop_metadata()["version"]
 # Static files are cached for a day, so each script's URL carries the service's version and an update is
 # fetched at once. remote.html holds no version of its own (it used to, once per script, and drifted);
 # the page is served without a cache, so stamp_page fills the version in as it goes out (10-19).
-SCRIPT_SRC = re.compile(rb'(<script src="(/[A-Za-z0-9_.\-]+\.js))(?:\?[^"]*)?"')
+SCRIPT_SRC = re.compile(rb'(<script src="(/[A-Za-z0-9_.\-/]+\.js))(?:\?[^"]*)?"')
 
 # 11-29: a phone request may look at the app list again, but not more often than this per computer. An assistant
 # installed after the service started (or one whose data file only appears when it is first used) used to show up
@@ -135,8 +136,18 @@ STATIC_FILES = {
     '/markdown-ui.js': ('markdown-ui.js','application/javascript; charset=utf-8'),
     '/scroll-anchor.js': ('scroll-anchor.js','application/javascript; charset=utf-8'),
     '/message-projection.js': ('message-projection.js','application/javascript; charset=utf-8'),
-    '/interaction-ui.js': ('interaction-ui.js','application/javascript; charset=utf-8'),
-    '/interaction.css': ('interaction.css','text/css; charset=utf-8'),
+    "/interaction-ui.js": ("interaction-ui.js", "application/javascript; charset=utf-8"),
+    "/interaction.css": ("interaction.css", "text/css; charset=utf-8"),
+    "/console-ui.js": ("console-ui.js", "application/javascript; charset=utf-8"),
+    "/console.css": ("console.css", "text/css; charset=utf-8"),
+    "/console-preview.js": ("console-preview.js", "application/javascript; charset=utf-8"),
+    "/console-preview.css": ("console-preview.css", "text/css; charset=utf-8"),
+    "/console-sidechat.js": ("console-sidechat.js", "application/javascript; charset=utf-8"),
+    "/console-sidechat.css": ("console-sidechat.css", "text/css; charset=utf-8"),
+    "/fonts/source-serif-4-latin-normal.woff2": ("fonts/source-serif-4-latin-normal.woff2", "font/woff2"),
+    "/fonts/source-serif-4-latin-italic.woff2": ("fonts/source-serif-4-latin-italic.woff2", "font/woff2"),
+    "/katex/katex.min.js": ("katex/katex.min.js", "application/javascript; charset=utf-8"),
+    "/katex/katex.min.css": ("katex/katex.min.css", "text/css; charset=utf-8"),
     '/deepseek-ui.js': ('deepseek-ui.js','application/javascript; charset=utf-8'),
     "/navigation-ui.js": ("navigation-ui.js", "application/javascript; charset=utf-8"),
     "/claude-ui.js": ("claude-ui.js", "application/javascript; charset=utf-8"),
@@ -165,6 +176,8 @@ STATIC_FILES = {
     "/icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
 }
+for _kf in (HERE / "static" / "katex" / "fonts").glob("*.woff2"):
+    STATIC_FILES[f"/katex/fonts/{_kf.name}"] = (f"katex/fonts/{_kf.name}", "font/woff2")
 
 
 def load_config() -> dict:
@@ -762,6 +775,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/settings/delegation':
             self._json({'delegation_infer':self.cfg.get('delegation_infer') is True})
             return
+        if path == '/api/console/layout':
+            store = getattr(self.server, 'console_layout', None) or console_layout.ConsoleLayoutStore()
+            self._json(store.get())
+            return
         if path in ('/api/chat/new/state','/api/chat/new/references'):
             try:
                 q=self._query()
@@ -895,6 +912,8 @@ class Handler(BaseHTTPRequestHandler):
         if body.get("_bad"):
             self._json({"error": body["_bad"]}, 400)
             return
+        if self.headers.get("X-Teleply-Silent") == "1" and "silent" not in body:
+            body["silent"] = True
         self._log_client_timing(body)
         if path.startswith("/api/agents/"):
             agent, sub = self._agent_for_unified(path)
@@ -1004,6 +1023,93 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in ('/api/files/image','/api/files/remove'):
             self._files_post(path,body)
+            return
+        if path == '/api/console/layout':
+            store = getattr(self.server, 'console_layout', None) or console_layout.ConsoleLayoutStore()
+            try:
+                self._json(store.apply(body))
+            except ValueError as exc:
+                self._json({'error': str(exc)}, 400)
+            except OSError:
+                self._json({'error': '保存侧栏布局失败'}, 500)
+            return
+        if path == '/api/console/open-local':
+            peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+            try:
+                res = console_layout.open_local_target(
+                    body,
+                    client_ip=peer_ip,
+                    headers=self.headers,
+                    history=getattr(self.server, 'history', None),
+                )
+                self._json(res)
+            except PermissionError as exc:
+                self._json({'error': str(exc)}, 403)
+            except FileNotFoundError as exc:
+                self._json({'error': str(exc)}, 404)
+            except ValueError as exc:
+                self._json({'error': str(exc)}, 400)
+            except OSError as exc:
+                self._json({'error': f'打开失败：{exc}'}, 500)
+            return
+        if path == '/api/console/preview-binary':
+            peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+            try:
+                stream_path, mime_type = console_layout.resolve_preview_binary(
+                    body,
+                    client_ip=peer_ip,
+                    headers=self.headers,
+                    history=self.history,
+                )
+                fsize = int(stream_path.stat().st_size)
+                self.send_response(200)
+                self.send_header('Content-Type', mime_type)
+                self.send_header('Content-Length', str(fsize))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                with stream_path.open('rb') as fh:
+                    shutil.copyfileobj(fh, self.wfile, 65536)
+            except PermissionError as exc:
+                self._json({'error': str(exc)}, 403)
+            except FileNotFoundError as exc:
+                self._json({'error': str(exc)}, 404)
+            except ValueError as exc:
+                self._json({'error': str(exc)}, 400)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            except Exception as exc:
+                self._json({'error': f'二进制预览失败：{exc}'}, 500)
+            return
+        if path == '/api/console/preview-local':
+            peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+            try:
+                res = console_layout.preview_local_target(
+                    body,
+                    client_ip=peer_ip,
+                    headers=self.headers,
+                    history=self.history,
+                )
+                self._json(res)
+            except PermissionError as exc:
+                self._json({'error': str(exc)}, 403)
+            except FileNotFoundError as exc:
+                self._json({'error': str(exc)}, 404)
+            except ValueError as exc:
+                self._json({'error': str(exc)}, 400)
+            except Exception as exc:
+                self._json({'error': f'预览读取失败：{exc}'}, 500)
+            return
+        if path == '/api/console/sidechat/create':
+            try:
+                res = console_layout.create_console_sidechat(self.server, body)
+                self._json(res)
+            except (chats.ChatError, ValueError) as exc:
+                self._json({'error': str(exc), 'not_submitted': bool(getattr(exc, 'not_submitted', True))}, 400)
+            except TimeoutError as exc:
+                self._json({'error': str(exc)}, 504)
+            except Exception as exc:
+                self.log.write(traceback.format_exc())
+                self._json({'error': f'创建侧边对话失败：{exc}'}, 500)
             return
         if path in ('/api/chat/archive','/api/chat/unarchive','/api/chat/delete'):  # a left swipe, 撤销, 已归档对话 (archives.py)
             try:
@@ -1434,6 +1540,7 @@ def main(argv: list[str] | None = None) -> int:
     server.claude_reads = collections.deque(maxlen=60)  # when the page last read Claude's state, and from what (10-12)
     server.tasks = activity.TaskCenter(server.codex)
     server.delegations = delegations.Delegations()
+    server.console_layout = console_layout.ConsoleLayoutStore()  # type: ignore[attr-defined]
     server.history = chat_history.History(cfg.get('roots',[]),cfg['token'],delegations=server.delegations)
     server.files = pc_files.Files(cfg['token'], inbox=cfg.get('phone_files') or None)  # type: ignore[attr-defined]
     server.references = composer_references.References(server.history, files=server.files)

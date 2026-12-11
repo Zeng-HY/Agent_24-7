@@ -32,7 +32,10 @@ from composer_references import References
 from new_conversations import NewConversations
 from agents import antigravity, claude as claude_agent, codex as codex_agent, deepseek as deepseek_agent, registry
 from agents.base import NotFound
-import antigravity_fixtures as fake
+if __package__:
+    from . import antigravity_fixtures as fake
+else:
+    import antigravity_fixtures as fake
 
 WORKSPACE = '["file:///c%3A/%E6%B5%8B%E8%AF%95/%E9%A1%B9%E7%9B%AE"]'
 NEWEST = "2026-11-20 12:00:00.1234567+08:00"
@@ -498,6 +501,7 @@ class PlaceholderTimeTests(Base):
 class RouteTests(Base):
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(patch.object(deepseek_agent.DeepSeekAgent, "ungrouped", return_value=[]))
         self.build(rows=[fake.row("a", title="测试对话 A", status="CASCADE_RUN_STATUS_IDLE")],
                    transcripts={"a": [fake.record(1, "USER_INPUT", "USER_EXPLICIT", "你好"),
                                       fake.record(2, "PLANNER_RESPONSE", "MODEL", "你也好")]})
@@ -1564,25 +1568,30 @@ class LiveChoiceTests(Base):
         self.agent = antigravity.AGENT()
         self.handler = FakeUploadHandler(None, tid="a")
         self.enterContext(patch.object(antigravity, "_hub", return_value={"fake":True}))
-        replies = model_replies()
+        self.replies = model_replies()
+        self.replies["GetCascadeTrajectory"] = {"trajectory": {"executorMetadatas": [
+            {"cascadeConfig": {"toolConfig": {"tools": ["test"]}, "plannerConfig": {"existing": True}}}]}}
         self.rpc = self.enterContext(patch.object(antigravity,"_rpc",
-            side_effect=lambda method, body, **kw: replies.get(method, {})))
+            side_effect=lambda method, body, **kw: self.replies.get(method, {})))
 
-    def test_without_a_live_model_switch_only_the_permission_is_offered(self):
-        # 12-04 live check: configOverrides.model did not change the answering model, so it is off by default.
-        self.assertFalse(antigravity.LIVE_MODEL_SWITCH)
+    def test_live_switch_and_effortless_model(self):
+        self.replies.pop("GetCascadeTrajectory")
+        self.assertTrue(antigravity.LIVE_MODEL_SWITCH)
         self.agent.http_get(self.handler, "choices")
         code, choices = self.handler.sent[-1]
         self.assertEqual(code, 200)
-        self.assertNotIn("model", choices)
+        self.assertIn("model", choices)
         self.assertEqual([o["value"] for o in choices["permission"]["options"]], ["turbo", "auto"])
-        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": "sample", "effort": "high"})
-        self.assertEqual(self.handler.sent[-1][0], 400)
+        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": "plain"})
+        self.assertEqual(self.handler.sent[-1][1]["message"], "已切换为 Plain，下一条消息起生效")
         antigravity._send_user_message("a", "测试")
-        self.assertNotIn("configOverrides", self.rpc.call_args.args[1])
+        self.assertEqual(self.rpc.call_args.args[1]["cascadeConfig"]["plannerConfig"],
+                         {"planModel": "C", "requestedModel": {"model": "C"}, "modelName": "plain"})
+        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": ""})
+        antigravity._send_user_message("a", "测试")
+        self.assertNotIn("cascadeConfig", self.rpc.call_args.args[1])
 
     def test_recorded_and_persisted_choices_apply_only_to_the_selected_chat(self):
-        self.enterContext(patch.object(antigravity, "LIVE_MODEL_SWITCH", True))
         self.agent.http_get(self.handler, "choices")
         code, choices = self.handler.sent[-1]
         annotation = antigravity._annotations_path("a")
@@ -1593,11 +1602,40 @@ class LiveChoiceTests(Base):
         self.assertEqual((code,choices["model"]["effort"]), (200,"low"))
         self.agent.http_post(self.handler,"choose", {"id":"a","kind":"model","value":"sample","effort":"high"})
         self.assertEqual(self.handler.sent[-1][1]["choices"]["model"]["current"], "sample")
+        self.assertEqual(self.handler.sent[-1][1]["message"], "已切换为 Sample (Strong)，下一条消息起生效")
         antigravity.reset()
         antigravity._send_user_message("a","测试")
-        self.assertEqual(self.rpc.call_args.args[1]["configOverrides"], {"model":"A"})
-        antigravity._send_user_message("b","测试")
-        self.assertNotIn("configOverrides",self.rpc.call_args.args[1])
+        self.assertEqual(self.rpc.call_args.args[1]["cascadeConfig"], {
+            "toolConfig": {"tools": ["test"]},
+            "plannerConfig": {"existing": True, "planModel": "A", "requestedModel": {"model": "A"},
+                              "modelName": "sample-high"}})
+        self.assertNotIn("configOverrides", self.rpc.call_args.args[1])
+        antigravity._send_user_message("b", "测试")
+        self.assertNotIn("cascadeConfig", self.rpc.call_args.args[1])
+
+    def test_trajectory_current_model_without_transcript(self):
+        for metadata, expected in [
+            ({"generatorMetadata": [{"chatModel": {"model": "B"}}]}, "low"),
+            ({"executorMetadatas": [{"cascadeConfig": {"plannerConfig": {"planModel": "A"}}}]}, "high"),
+        ]:
+            antigravity.reset()
+            self.replies["GetCascadeTrajectory"] = {"trajectory": metadata}
+            model = self.agent._choices("b")["model"]
+            self.assertEqual((model["current"], model["effort"]), ("sample", expected))
+
+        # Consecutive sends with a model override must reuse cached trajectory metadata instead of pulling GetCascadeTrajectory every time.
+        antigravity.reset()
+        self.replies["GetCascadeTrajectoryExecutorMetadatas"] = {"executorMetadata": [
+            {"cascadeConfig": {"toolConfig": {"tools": ["fast_meta"]}, "plannerConfig": {"existing": True}}}]}
+        self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "model", "value": "sample", "effort": "high"})
+        self.rpc.reset_mock()
+        antigravity._send_user_message("a", "第一条")
+        antigravity._send_user_message("a", "第二条")
+        methods = [c.args[0] for c in self.rpc.call_args_list]
+        self.assertEqual(methods.count("GetCascadeTrajectory"), 0)
+        self.assertEqual(methods.count("GetCascadeTrajectoryExecutorMetadatas"), 1)
+        self.assertEqual(methods.count("SendUserCascadeMessage"), 2)
+        self.replies.pop("GetCascadeTrajectoryExecutorMetadatas", None)
 
     def test_the_default_row_puts_the_conversation_back_on_the_computers_setting(self):
         self.agent.http_post(self.handler, "choose", {"id": "a", "kind": "permission", "value": ""})

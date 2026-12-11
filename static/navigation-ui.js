@@ -193,6 +193,7 @@ body.chat-motion.chat-open>header,body.chat-motion.chat-open>[data-mode]{visibil
   }
   function finishChat(){if(!cur&&chat.exiting)view.style.display='none';chatRest();}
   function onOpen(){
+    if(document.documentElement.dataset.console==='1'){chat.shown=true;chat.leaving=false;epoch++;busy=false;cancelGesture();sync();syncInert();finishChat();return;}
     const fromList=!chat.shown||chat.exiting,from=chat.exiting?chatNow():0;
     chat.shown=true;chat.leaving=false;epoch++;busy=false;cancelGesture();
     // Picked in the drawer (sidebar-ui.js): the chat is already in place under the drawer, whose own closing (started by
@@ -208,6 +209,7 @@ body.chat-motion.chat-open>header,body.chat-motion.chat-open>[data-mode]{visibil
   // left before it shows: when a back drag starts, and right away on close (the next frame checks again).
   function listBack(){if(Math.abs(scrollY-rootScroll)>1)window.scrollTo(0,rootScroll);}
   function onClose(){
+    if(document.documentElement.dataset.console==='1'){chat.leaving=false;chat.shown=false;epoch++;busy=false;cancelGesture();sync();syncInert();finishChat();return;}
     const dragged=chat.leaving;chat.leaving=false;chat.shown=false;epoch++;busy=false;cancelGesture();sync();syncInert();
     if(!cur){listBack();requestAnimationFrame(()=>{if(!cur)listBack();});}
     if(dragged||cur||!animOK()){finishChat();return;}
@@ -251,7 +253,7 @@ body.chat-motion.chat-open>header,body.chat-motion.chat-open>[data-mode]{visibil
   function reset(){cancelGesture();finishNav();finishChat();}
   // The 20 px left edge: drags the chat back, or pulls the drawer out on the list. Cancelling touchstart here
   // is what keeps Safari's own back swipe away (iOS 13.4+).
-  edge.addEventListener('touchstart',e=>{if(e.touches.length!==1||(!cur&&mode!=='chat')||overlays.length||busy||drag||workspaceUI?.composing||!e.cancelable)return;
+  edge.addEventListener('touchstart',e=>{if(document.documentElement.dataset.console==='1'||e.touches.length!==1||(!cur&&mode!=='chat')||overlays.length||busy||drag||workspaceUI?.composing||!e.cancelable)return;
     e.preventDefault();const t=e.touches[0];drag=cur?chatBegin(t):navBegin(t);
   },{passive:false});
   edge.addEventListener('touchmove',e=>{if(!drag)return;if(e.touches.length!==1){endDrag(false);return;}const t=e.touches[0],dx=t.clientX-drag.x,dy=t.clientY-drag.y;
@@ -262,7 +264,7 @@ body.chat-motion.chat-open>header,body.chat-motion.chat-open>[data-mode]{visibil
   // Anywhere on the list: a mostly rightward first move pulls the drawer out; anything else stays a scroll or a tap.
   const boundPage=new WeakSet();
   function bindPage(n){if(boundPage.has(n))return;boundPage.add(n);
-    n.addEventListener('touchstart',e=>{swipe=null;if(e.touches.length!==1||cur||overlays.length||busy||drag||mode!=='chat'||workspaceUI?.composing)return;
+    n.addEventListener('touchstart',e=>{swipe=null;if(document.documentElement.dataset.console==='1'||e.touches.length!==1||cur||overlays.length||busy||drag||mode!=='chat'||workspaceUI?.composing)return;
       const t=e.touches[0],target=e.target;if(target.closest?.('input:not(.tap-tick),textarea,select,[contenteditable]'))return; // a row's tick switch still swipes
       for(let p=target;p&&p!==n.parentNode;p=p.parentElement)if(p.scrollWidth>p.clientWidth+1&&['auto','scroll'].includes(getComputedStyle(p).overflowX))return; // a strip scrolled sideways keeps its swipe
       swipe={x:t.clientX,y:t.clientY};},{passive:true});

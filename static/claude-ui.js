@@ -5,7 +5,8 @@ function initializeclaudeUI(){
   const model=el('button','composer-chip','读取模型'),effort=el('button','composer-chip','强度'),modeButton=el('button','composer-chip','模式');
   model.setAttribute('aria-label','选择 Claude 模型');effort.setAttribute('aria-label','选择 Claude 推理强度');modeButton.setAttribute('aria-label','选择 Claude 模式');controls.append(model,modeButton);$('cvBtn').before(controls);
   const sheet=el('div','sheet');sheet.id='claudeSettingSheet';sheet.setAttribute('aria-label','Claude 设置');sheet.innerHTML='<div class="box"><div class="sh-head"><b>Claude 设置</b><button class="icon-btn" aria-label="关闭">'+icon('close')+'</button></div><div class="sh-body"></div></div>';document.body.append(sheet);sheet.querySelector('button').onclick=()=>closeSheet(sheet.id);sheet.onclick=e=>{if(e.target===sheet)closeSheet(sheet.id);};
-  const note=el('div','codex-control-note');note.id='claudeControlNote';note.hidden=true;const label=el('span'),open=el('button','','电脑上打开');note.append(label,open);$('runtimeBar').before(note);
+  const isDesktopConsole=()=>document.documentElement.dataset.console==='1';
+  const note=el('div','codex-control-note');note.id='claudeControlNote';note.hidden=true;const label=el('span'),open=el('button','',isDesktopConsole()?'重试连接':'电脑上打开');note.append(label,open);$('runtimeBar').before(note);
   const isClaude=me=>Agents.cardLayout(me?.app)==='claude.v1';
   const active=me=>isClaude(cur)&&cur.id===me.id;
   const stop=el('button','stop-turn','停止这一轮');stop.hidden=true;document.querySelector('.cv-top .cv-title').after(stop);window.navigationUI?.tapTick?.(stop);
@@ -78,7 +79,8 @@ function initializeclaudeUI(){
     const s=data.settings||{},away=!data.available&&!s.model;model.classList.toggle('is-away',away);modeButton.hidden=away;
     const name=data.model_label||data.recorded_label||(s.model?modelLabel(s.model):'');
     const plan=data.mode_label?/^plan/i.test(data.mode_label):s.mode==='plan';if(data.mode_options?.length)keepModes(data.mode_options); // the desktop's own mode button first
-    model.textContent=away?'电脑上打开':name?name+' · '+(EFFORT[s.effort]||s.effort||data.effort_label||'默认'):'模型';effort.textContent=EFFORT[s.effort]||s.effort||'强度';modeButton.textContent=plan?'计划模式':modeShown(data,s);modeButton.classList.toggle('is-plan',plan);
+    open.textContent=isDesktopConsole()?'重试连接':'电脑上打开';
+    model.textContent=away?(isDesktopConsole()?'重试读取':'电脑上打开'):name?name+' · '+(EFFORT[s.effort]||s.effort||data.effort_label||'默认'):'模型';effort.textContent=EFFORT[s.effort]||s.effort||'强度';modeButton.textContent=plan?'计划模式':modeShown(data,s);modeButton.classList.toggle('is-plan',plan);
     note.hidden=true;
     stop.hidden=!Agents.can(me.app,'stop')||!data.stop_token;stop.disabled=false;stop.onclick=()=>{stop.textContent='正在核对停止…';choose(me,{token:data.stop_token},stop);};if(!data.running)stop.textContent='停止这一轮';
     renderQueue(me);document.querySelectorAll('#cvMsgs .task-card').forEach(markTask);
@@ -91,7 +93,7 @@ function initializeclaudeUI(){
   // the timed read already under way came back with the old state, and the chip needed a second tap (10-12).
   let again=false;
   async function refresh(me=cur,force=false){if(!me||window.newChatUI?.isPreview(me)||!isClaude(me)||choosing||(!force&&!workspaceUI.canPoll()))return;if(loading){again=again||force;return;}loading=true;
-    try{const data=await api('/api/claude/state?id='+encodeURIComponent(me.id)+(force?'&fresh=1':''),undefined,20000);cache.set(me.id,data);paint(me,data);}catch(e){if(active(me)){note.hidden=false;label.textContent='Claude 状态读取失败：'+e.message;}}finally{loading=false;if(again){again=false;refresh(cur,true);}}}
+    try{const data=await api('/api/claude/state?id='+encodeURIComponent(me.id)+(force?'&fresh=1':''),undefined,20000);cache.set(me.id,data);paint(me,data);}catch(e){if(active(me)){open.textContent=isDesktopConsole()?'重试连接':'电脑上打开';note.hidden=false;label.textContent='Claude 状态读取失败：'+e.message;}}finally{loading=false;if(again){again=false;refresh(cur,true);}}}
   async function choose(me,choice,button,value){if(!active(me))return;button.disabled=true;
     try{const result=await api('/api/claude/choose',{id:me.id,token:choice.token,...(value!==undefined?{value}: {})});if(active(me)){if(overlays.some(o=>o.id===sheet.id))closeSheet(sheet.id);if(result.state)paint(me,result.state);toast(result.text||'已操作，正在核对');if(!result.state)await refresh(me,true);}}
     catch(e){toast(e.message,true);button.disabled=true;button.textContent='结果未确认，请刷新选项';}
@@ -113,6 +115,10 @@ function initializeclaudeUI(){
     const efforts=el('div','effort-choices');efforts.setAttribute('role','radiogroup');efforts.setAttribute('aria-label','推理强度');
     for(const choice of data.effort||[]){if(choice.range){const r=choice.range;for(let v=r.min;r.step>0&&v<=r.max&&v<r.min+20*r.step;v+=r.step){const b=el('button','',r.labels?.[String(v)]||(v===r.value?r.label:'第 '+(Math.round((v-r.min)/r.step)+1)+' 档'));b.setAttribute('role','radio');b.setAttribute('aria-checked',String(v===r.value));b.disabled=busy;b.onclick=()=>change('effort',choice,v);efforts.append(b);}}else{const b=el('button','',choice.name);b.disabled=busy;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(choice.selected));b.onclick=()=>change('effort',choice);efforts.append(b);}}
     body.append(efforts);if(!data.effort?.length)body.append(el('p','hint',data.effort_reason||'当前模型未提供推理强度设置。'));
+    if(data.native){
+      body.append(el('p','settings-notice','本机原生切换：选好后下条消息直接通过本机 Claude 核心程序在后台按新模型与强度执行，无需读取或唤起原厂桌面窗口。'));
+      return;
+    }
     body.append(el('div','setting-heading','速度'));const speeds=el('div','effort-choices');speeds.setAttribute('role','radiogroup');speeds.setAttribute('aria-label','速度');
     const fast=data.fast?.[0];for(const [value,name] of [[false,'标准'],[true,'Fast']]){const b=el('button','',name);b.disabled=busy||!fast;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(!!fast&&fast.selected===value));b.onclick=()=>change('fast',fast,value);speeds.append(b);}body.append(speeds,el('p','settings-notice',fast?'Fast 模式可能增加用量；推理强度独立设置。':'当前桌面未提供可操作的 Fast 开关。'));
     if(currentData&&!currentData.on_screen)body.append(el('p','settings-notice','电脑上现在开着别的对话；选了以后，电脑上的 Claude 会先切到这个对话再改。'));
@@ -141,10 +147,10 @@ function initializeclaudeUI(){
       const [word,...rest]=String(m.name||'').trim().split(/\s+/),about=rest.join(' ').replace(/^Recommended\s*/i,'');
       const row=el('button','option-card mode-choice'),cap=el('span','ask-caption');cap.append(el('b','',word));if(about)cap.append(el('small','',about));
       row.type='button';row.setAttribute('role','radio');row.setAttribute('aria-checked',String(modeNow(m.name)));row.disabled=!!modeBusy;
-      if(modeBusy===m.name){row.classList.add('is-choosing');cap.append(el('small','ask-status','正在电脑上切换…'));}
+      if(modeBusy===m.name){row.classList.add('is-choosing');cap.append(el('small','ask-status',currentData?.native_control?'正在切换…':'正在电脑上切换…'));}
       row.append(el('span','choice-dot'),cap);row.onclick=()=>pickMode(me,m);body.append(row);}
     if(error)body.append(el('p','card-note error',error));
-    if(currentData&&!currentData.on_screen)body.append(el('p','hint','电脑上现在开着别的对话；选了以后，电脑上的 Claude 会先切到这个对话再改。'));
+    if(currentData&&!currentData.on_screen&&!currentData.native_control)body.append(el('p','hint','电脑上现在开着别的对话；选了以后，电脑上的 Claude 会先切到这个对话再改。'));
     body.append(el('p','hint','Plan 先出计划，确认后再改；Manual 每次改动前都先问你；Auto 自己做，遇到看起来不安全的操作才停下来问。'));
   }
   function openModes(){if(cur?.app!=='claude')return;if(unknown()){open.onclick();return;}
@@ -153,7 +159,7 @@ function initializeclaudeUI(){
     try{const result=await api('/api/claude/setting',{id:me.id,kind:'mode',name:m.name});modeBusy=null;if(result.state)paint(me,result.state);if(active(me)&&menuTarget===me)closeSheet(sheet.id);toast('已切换到「'+m.name+'」');}
     catch(e){modeBusy=null;await refresh(me,true);renderModes(me,e.message);}}
   model.onclick=openModels;effort.onclick=openModels;modeButton.onclick=openModes;
-  open.onclick=async()=>{const me=cur;try{await openOnPC();await refresh(me,true);}catch(e){toast(e.message,true);}};
+  open.onclick=async()=>{const me=cur;try{if(!isDesktopConsole())await openOnPC();await refresh(me,true);}catch(e){toast(e.message,true);}};
   function onOpen(me){actionSig='';currentData=null;ask=null;controls.hidden=!isClaude(me);note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';if(isClaude(me)){paint(me,cache.get(me.id)||{settings:{},available:true});refresh(me,true);}}
   function closeMenu(){const target=menuTarget;menuTarget=null;if(target)api('/api/claude/close-menu',{id:target.id}).catch(()=>{});}
   // A button of Claude's next-step box (10-16), as if clicked on the PC: the same button pressed there, or, where the box

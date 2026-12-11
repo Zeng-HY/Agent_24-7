@@ -39,8 +39,14 @@ body.maximized .resize-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   background: var(--page);
+  border-bottom: 1px solid transparent;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+body.console-mode .bar {
+  border-bottom-color: var(--divider);
 }
 
 .bar.back-visible {
@@ -50,7 +56,7 @@ body.maximized .resize-strip {
 .left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
   flex: 1;
   height: 100%;
@@ -65,15 +71,15 @@ body.maximized .resize-strip {
 }
 
 .brand-svg {
-  width: 22px;
-  height: 18px;
+  width: 21px;
+  height: 17px;
   display: block;
   color: var(--text);
   flex-shrink: 0;
 }
 
 .title {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -81,6 +87,75 @@ body.maximized .resize-strip {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2.5px;
+  margin-left: 4px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.055);
+  border: 1px solid var(--divider);
+}
+
+:root[data-theme="dark"] .mode-switch {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.mode-switch[hidden] {
+  display: none !important;
+}
+
+.mode-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7.5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+.mode-tab:hover:not([aria-selected="true"]) {
+  color: var(--text);
+}
+
+.mode-tab[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme="dark"] .mode-tab[aria-selected="true"] {
+  background: #242730;
+  box-shadow: none;
+}
+
+.relay-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+
+.relay-dot.online {
+  background: var(--online, #16a34a);
+  box-shadow: 0 0 0 2.5px var(--online-ring, rgba(22, 163, 74, 0.18));
+}
+
+.relay-dot.warn {
+  background: var(--warn, #d97706);
 }
 
 .right {
@@ -91,8 +166,8 @@ body.maximized .resize-strip {
 }
 
 .win-btn .tp-icon {
-  width: 17px;
-  height: 17px;
+  width: 16.5px;
+  height: 16.5px;
 }
 
 .skip-btn {
@@ -113,6 +188,24 @@ body.maximized .resize-strip {
   border-color: var(--border);
   color: var(--text);
 }
+
+.update-pill {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  background: rgba(37, 99, 235, 0.09);
+  color: #2563eb;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+:root[data-theme="dark"] .update-pill {
+  background: rgba(138, 180, 255, 0.16);
+  border-color: rgba(138, 180, 255, 0.3);
+  color: #a8c7ff;
+}
 </style>
 </head>
 <body>
@@ -132,10 +225,18 @@ body.maximized .resize-strip {
       </svg>
       <span id="title" class="title">遥应</span>
     </div>
+    <nav id="modeSwitch" class="mode-switch" role="tablist" aria-label="主界面切换" hidden>
+      <button id="tabConsole" class="mode-tab" type="button" role="tab" aria-selected="true">对话中控台</button>
+      <button id="tabStatus" class="mode-tab" type="button" role="tab" aria-selected="false">
+        <span id="relayDot" class="relay-dot"></span>
+        <span id="tabStatusLabel">手机连接</span>
+      </button>
+    </nav>
   </div>
   <div class="right">
+    <button id="updateBtn" class="update-pill" type="button" hidden>有新版本</button>
     <button id="skip" class="skip-btn" type="button" hidden>跳过</button>
-    <button id="settingsBtn" class="tp-icon-btn" type="button" aria-label="设置" title="设置" aria-pressed="false">
+    <button id="settingsBtn" class="tp-icon-btn" type="button" aria-label="客户端设置" title="客户端与账号设置" aria-pressed="false">
       <svg class="tp-icon" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="3.1"/>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -144,7 +245,10 @@ body.maximized .resize-strip {
     <button id="minBtn" class="tp-icon-btn win-btn" type="button" aria-label="最小化" title="最小化">
       <svg class="tp-icon" viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
     </button>
-    <button id="closeBtn" class="tp-icon-btn win-btn close-btn" type="button" aria-label="关闭" title="关闭">
+    <button id="maxBtn" class="tp-icon-btn win-btn" type="button" aria-label="最大化" title="最大化">
+      <svg id="maxIcon" class="tp-icon" viewBox="0 0 24 24"><rect x="6.2" y="6.2" width="11.6" height="11.6" rx="1.6"/></svg>
+    </button>
+    <button id="closeBtn" class="tp-icon-btn win-btn close-btn" type="button" aria-label="关闭" title="隐藏到托盘">
       <svg class="tp-icon" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
     </button>
   </div>
@@ -152,10 +256,14 @@ body.maximized .resize-strip {
 <script>
 const send = action => { location.href = 'agentremote-action://' + action; };
 
-document.getElementById('skip').onclick=()=>send('skip');
+document.getElementById('skip').onclick = () => send('skip');
 document.getElementById('backBtn').addEventListener('click', () => send('back'));
+document.getElementById('tabConsole').addEventListener('click', () => send('open-console'));
+document.getElementById('tabStatus').addEventListener('click', () => send('show-status'));
+document.getElementById('updateBtn').addEventListener('click', () => send('check-update'));
 document.getElementById('settingsBtn').addEventListener('click', () => send('toggle-settings'));
 document.getElementById('minBtn').addEventListener('click', () => send('minimize'));
+document.getElementById('maxBtn').addEventListener('click', () => send('toggle-maximize'));
 document.getElementById('closeBtn').addEventListener('click', () => send('close'));
 
 for (const el of document.querySelectorAll('.resize-strip > div')) {
@@ -184,15 +292,35 @@ window.renderTopbar = state => {
   if (state.theme === 'dark' || state.theme === 'light') {
     document.documentElement.dataset.theme = state.theme;
   }
-  document.body.classList.toggle('maximized', !!state.maximized);
-  document.getElementById('skip').hidden=!state.step;
-  document.getElementById('settingsBtn').hidden=!!state.step;
+  const max = !!state.maximized;
+  document.body.classList.toggle('maximized', max);
+  document.body.classList.toggle('console-mode', !!state.consoleActive);
+  document.getElementById('maxBtn').title = max ? '向下还原' : '最大化';
+  document.getElementById('maxBtn').setAttribute('aria-label', max ? '向下还原' : '最大化');
+  document.getElementById('maxIcon').innerHTML = max
+    ? '<path d="M9 6.2h7.2A1.6 1.6 0 0 1 17.8 7.8V15M6.2 9.4h8.4a1.4 1.4 0 0 1 1.4 1.4v7a1.4 1.4 0 0 1-1.4 1.4H6.2a1.4 1.4 0 0 1-1.4-1.4v-7a1.4 1.4 0 0 1 1.4-1.4z"/>'
+    : '<rect x="6.2" y="6.2" width="11.6" height="11.6" rx="1.6"/>';
+
+  document.getElementById('skip').hidden = !state.step;
+  document.getElementById('settingsBtn').hidden = !!state.step;
   const backVisible = !!state.backVisible;
   document.getElementById('backBtn').hidden = !backVisible;
   document.getElementById('brandMark').hidden = backVisible;
   document.getElementById('bar').classList.toggle('back-visible', backVisible);
   document.getElementById('title').textContent = state.title || '遥应';
   document.getElementById('settingsBtn').setAttribute('aria-pressed', state.settingsActive ? 'true' : 'false');
+
+  const showSwitch = !!state.workspaceEnabled && !state.step && !backVisible;
+  document.getElementById('modeSwitch').hidden = !showSwitch;
+  if (showSwitch) {
+    const onConsole = !!state.consoleActive;
+    document.getElementById('tabConsole').setAttribute('aria-selected', onConsole ? 'true' : 'false');
+    document.getElementById('tabStatus').setAttribute('aria-selected', onConsole ? 'false' : 'true');
+    const dot = document.getElementById('relayDot');
+    dot.className = 'relay-dot' + (state.online ? ' online' : state.relayWarn ? ' warn' : '');
+    document.getElementById('tabStatusLabel').textContent = state.relayLabel || '手机连接';
+  }
+  document.getElementById('updateBtn').hidden = !state.hasUpdate || !!state.step;
 };
 </script>
 </body>

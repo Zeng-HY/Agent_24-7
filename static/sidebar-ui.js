@@ -135,11 +135,42 @@
     const branches = Array.isArray(c.branches) ? c.branches : [];
     if (branches.length) {
       const bKey = 'br:' + c.app + ':' + c.id;
-      const autoOpen = branches.some(b => b.status === 'running' || b.status === 'waiting' || (window.cur && cur.app === b.app && cur.id === b.id));
+      const activeCur = typeof cur !== 'undefined' ? cur : null;
+      const autoOpen = branches.some(b => b.status === 'running' || b.status === 'waiting' || (activeCur && activeCur.app === b.app && activeCur.id === b.id));
       const open = bKey in folds ? !!folds[bKey] : autoOpen;
       const boxWrap = el('div', 'tree-item-wrap');
       const list = el('div', 'tree-branches'); list.hidden = !open; list.setAttribute('role', 'group');
+      const loadedIds = new Set(branches.map(b => b.id));
+      let loadedCount = branches.length;
+      const totalCount = Math.max(c.branch_count || 0, loadedCount);
       branches.forEach(b => list.append(branchRow(b, c)));
+      if (totalCount > loadedCount) {
+        const moreBtn = el('button', 'tree-more', '加载其余 ' + (totalCount - loadedCount) + ' 条支线');
+        moreBtn.type = 'button';
+        moreBtn.style.paddingLeft = '44px';
+        moreBtn.onclick = async ev => {
+          ev.stopPropagation();
+          moreBtn.disabled = true;
+          moreBtn.textContent = '读取中…';
+          try {
+            const res = await api('/api/chat/children?app=' + encodeURIComponent(c.app) + '&id=' + encodeURIComponent(c.id) + '&offset=0&limit=' + Math.max(50, totalCount));
+            const items = Array.isArray(res?.items) ? res.items : [];
+            for (const extra of items) {
+              if (!extra?.id || loadedIds.has(extra.id)) continue;
+              loadedIds.add(extra.id);
+              loadedCount++;
+              moreBtn.before(branchRow({...extra, app: extra.app || c.app}, c));
+            }
+            if (loadedCount >= (res?.total || totalCount) || !res?.has_more) moreBtn.remove();
+            else { moreBtn.disabled = false; moreBtn.textContent = '加载其余 ' + ((res?.total || totalCount) - loadedCount) + ' 条支线'; }
+          } catch (err) {
+            moreBtn.disabled = false;
+            moreBtn.textContent = '重试加载其余支线';
+            toast(err.message || '读取支线失败', true);
+          }
+        };
+        list.append(moreBtn);
+      }
       const btn = el('span', 'tree-branch-toggle', (open ? '▾ ' : '▸ ') + (c.branch_count || branches.length));
       btn.setAttribute('role', 'button'); btn.tabIndex = 0;
       btn.setAttribute('aria-expanded', String(open));
