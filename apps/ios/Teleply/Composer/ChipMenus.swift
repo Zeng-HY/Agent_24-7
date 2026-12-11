@@ -88,7 +88,7 @@ struct AgentChoiceMenus: View {
                                 workspace.chooseAgent(kind, value: state.activeModelID, effort: level)
                             })) {
                                 ForEach(state.efforts, id: \.id) { effort in
-                                    Text(effort.label).tag(effort.id)
+                                    Text(effort.label.isEmpty ? effort.id : effort.label).tag(effort.id)
                                 }
                             }
                             .pickerStyle(.palette)

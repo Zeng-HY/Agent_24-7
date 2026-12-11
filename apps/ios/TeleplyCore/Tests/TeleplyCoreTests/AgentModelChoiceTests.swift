@@ -3,13 +3,14 @@ import TeleplyModel
 
 struct AgentModelChoiceTests {
     let options: JSONValue = [
-        ["id": "gemini-3-pro", "default_effort": "low", "efforts": [["id": "low"], ["id": "high"]]],
-        ["id": "claude-sonnet", "efforts": [["id": "low"]]]
+        ["id": "gemini-3-pro", "default_effort": "low", "efforts": [["id": "low", "label": "低"], ["id": "high", "label": "高"]]],
+        ["id": "claude-sonnet", "efforts": [["id": "low", "label": "低"]]]
     ]
 
     @Test func unoverriddenAntigravityUsesDetectedModelAndEffort() {
         let state = agentModelChoiceState(["options": options, "current": "", "effort": .null, "overridden": false,
                                            "detected": "gemini-3-pro", "detected_effort": "high"])
+        #expect(state.efforts.map(\.label) == ["低", "高"])
         #expect(state.inherited && state.activeModelID == "gemini-3-pro")
         #expect(state.activeEffort == "high" && state.efforts.map(\.id) == ["low", "high"])
     }

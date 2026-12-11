@@ -3,6 +3,16 @@ import Testing
 @testable import TeleplyModel
 
 struct MarkdownReaderTests {
+    @Test func calloutKeepsPictureInFirstParagraph() {
+        let file = FileRef(id: "picture", name: "a.png", path: "D:/fixture/a.png", view: "image", thumb: true)
+        let blocks = MarkdownReader.answerBlocks("> [!NOTE] 前文 ![图](D:/fixture/a.png)", files: [file])
+        #expect(blocks == [.callout(.note, [.pictureParagraph([.words([InlineRun("前文 ")]), .picture(file)])])])
+    }
+
+    @Test func calloutWithoutBodyHasNoChildren() {
+        #expect(MarkdownReader.blocks("> [!TIP]") == [.callout(.tip, [])])
+    }
+
     @Test func calloutRecognizesAllFiveKindsCaseInsensitively() {
         let body = MarkdownBlock.paragraph([InlineRun("正文")])
         let cases: [(String, CalloutKind, MarkdownBlock)] = [

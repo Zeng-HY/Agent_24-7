@@ -4,17 +4,71 @@ import Testing
 import TeleplyModel
 @testable import TeleplyState
 
+private actor ModeStateTransport: RelayStreamingTransport {
+    let watched = WatchedTransport()
+    let arrived = HistoryGate()
+    let resume = HistoryGate()
+    var held = false
+
+    func holdState() { held = true }
+
+    func send(_ request: RelayRequest) async throws -> RelayResponse {
+        if held, request.url.path.hasSuffix("/api/codex/state") {
+            await arrived.release()
+            await resume.wait()
+        }
+        return try await watched.send(request)
+    }
+
+    func stream(_ request: RelayRequest) async throws -> RelayStream {
+        try await watched.stream(request)
+    }
+}
+
 /// A new assistant through the whole app on the local demo: the fake `testing` helper only exists when the demo was
 /// opened with it (handoff 3.7), and its own addresses then answer state, send, receipt, stop, answer, the three
 /// new-conversation steps and the upload.
 @MainActor
 struct AgentUnifiedFlowTests {
+    @Test func modeChipRemembersLastLiveAnswer() async throws {
+        let server = ModeStateTransport()
+        let model = makeSideBySideApp(transport: server)
+        await enterA(model)
+        let row = try #require(model.chats.first { $0.app == "codex" })
+        model.open(row)
+        await model.settle()
+        await until { model.conversation.ready && model.conversation.control.available }
+        let key = try #require(model.conversation.key)
+        model.conversation.applyState(key, ["capabilities_now": ["settings": ["model", "effort"]]])
+        #expect(!model.offersMode("codex"))
+        #expect(model.modeSeen[key.device + ":codex"] == false)
+        model.back()
+        await model.settle()
+        await server.holdState()
+        model.open(row)
+        await server.arrived.wait()
+        #expect(!model.conversation.control.hasCapabilitiesNow)
+        #expect(!model.offersMode("codex"))
+        await server.resume.release()
+        await model.settle()
+        await until { model.conversation.ready && model.conversation.control.available }
+        #expect(model.conversation.ready && model.conversation.control.available)
+        #expect(!model.offersMode("codex"))
+
+        let (fresh, _) = makeModel(DemoWorld())
+        await enterA(fresh)
+        fresh.open(row)
+        await fresh.settle()
+        await until { fresh.conversation.ready && fresh.conversation.control.available }
+        #expect(fresh.offersMode("codex"))
+    }
+
     @Test func newCodexCapabilitiesNowHidesModeChipWhileOldComputerKeepsIt() async throws {
         let (model, _) = makeModel(DemoWorld())
         await enterA(model)
         model.open(try #require(model.chats.first { $0.app == "codex" }))
         await model.settle()
-        await until { model.conversation.ready }
+        await until { model.conversation.ready && model.conversation.control.available }
         let key = try #require(model.conversation.key)
         // This demo's old manifest omits mode. Exercise the built-in fallback with both live capability sets.
         model.catalog = .builtin

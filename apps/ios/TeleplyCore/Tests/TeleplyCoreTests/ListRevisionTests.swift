@@ -5,8 +5,11 @@ import TeleplyModel
 @testable import TeleplyState
 
 private struct RevisionPacer: Pacer {
+    let waits = Mutexed<[Duration]>([])
+
     func wait(_ duration: Duration) async throws {
-        if duration == .seconds(3) { try await FastPacer().wait(duration) }
+        waits.withLock { $0.append(duration) }
+        if duration == .seconds(3) || duration == .seconds(1) { try await FastPacer().wait(duration) }
         else { try await IdlePacer().wait(duration) }
     }
 }
@@ -38,6 +41,42 @@ private actor RevisionListTransport: RelayTransport {
 
 @MainActor
 struct ListRevisionTests {
+    @Test func firstAskComesAtOnce() async throws {
+        let server = RevisionListTransport(1)
+        let model = makeSideBySideApp(transport: server, pacer: IdlePacer())
+        model.listJustRead = true
+        await signInOnA(model)
+        defer { model.setForeground(false) }
+        let deadline = ContinuousClock.now + .seconds(1)
+        while model.listRevision != 1 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.listRevision == 1)
+        #expect(await server.checks == 1)
+    }
+
+    @Test func heldListWaitsOneSecondAndDoesNotAsk() async throws {
+        let server = RevisionListTransport(1)
+        let pacer = RevisionPacer()
+        let model = makeSideBySideApp(transport: server, pacer: pacer)
+        model.listJustRead = true
+        await signInOnA(model)
+        model.busyLanes.insert(.list)
+        defer {
+            model.busyLanes.remove(.list)
+            model.setForeground(false)
+        }
+        try await Task.sleep(for: .milliseconds(60))
+        let baseline = await server.checks
+        pacer.waits.withLock { $0.removeAll() }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await server.checks == baseline)
+        #expect(pacer.waits.withLock { $0.contains(.seconds(1)) })
+        model.busyLanes.remove(.list)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await server.checks > baseline)
+    }
+
     @Test func revisionChangeRefreshesListImmediately() async throws {
         let server = RevisionListTransport(1)
         let model = makeSideBySideApp(transport: server, pacer: RevisionPacer())
@@ -58,6 +97,7 @@ struct ListRevisionTests {
     @Test func missingRevisionOnOldComputerDoesNothingExtra() async throws {
         let server = RevisionListTransport(nil)
         let model = makeSideBySideApp(transport: server, pacer: RevisionPacer())
+        model.listJustRead = true
         await signInOnA(model)
         defer { model.setForeground(false) }
         for _ in 0..<100 {
@@ -75,8 +115,10 @@ struct ListRevisionTests {
         let server = RevisionListTransport(1)
         let model = makeSideBySideApp(transport: server, pacer: RevisionPacer())
         await signInOnA(model)
+        defer { model.setForeground(false) }
         model.open(try demoChat(model))
         await model.settle()
+        try await Task.sleep(for: .milliseconds(60))
         let narrow = await server.checks
         try await Task.sleep(for: .milliseconds(150))
         #expect(await server.checks == narrow)
@@ -85,7 +127,9 @@ struct ListRevisionTests {
         let wide = await server.checks
         #expect(wide > narrow)
         model.setForeground(false)
+        try await Task.sleep(for: .milliseconds(60))
+        let background = await server.checks
         try await Task.sleep(for: .milliseconds(150))
-        #expect(await server.checks == wide)
+        #expect(await server.checks == background)
     }
 }
