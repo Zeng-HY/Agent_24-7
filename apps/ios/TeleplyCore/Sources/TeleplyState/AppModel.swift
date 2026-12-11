@@ -250,6 +250,7 @@ public final class AppModel {
     @ObservationIgnored var listPoll: Task<Void, Never>?
     /// Back from a conversation the list is read by back() itself; the 10 s read then starts with a wait.
     @ObservationIgnored var listJustRead = false
+    @ObservationIgnored var listRefreshTask: Task<Void, Never>?
     @ObservationIgnored var listRevisionPoll: Task<Void, Never>?
     @ObservationIgnored var listRevision: Int64?
     @ObservationIgnored var listRevisionDevice = ""
@@ -329,6 +330,7 @@ public final class AppModel {
         // A send the computer took: the island for that conversation starts (阶段一), and it counts towards the
         // rating prompt (12-04), as does an approval or answer the computer accepted.
         conversation.acknowledgedSend = { [weak self] record in
+            self?.promoteChat(device: record.device, app: record.app, chat: record.chat)
             self?.islandSendStarted(record)
             self?.noteSuccess()
         }
@@ -339,6 +341,15 @@ public final class AppModel {
         }
         // 0.6.2: a first message from 新建对话 is a send too, so its conversation gets an island when it is accepted.
         jobs.accepted = { [weak self] job in
+            let made = job.pending["app"].string()
+            let app = made.isEmpty ? job.app : made
+            let title = job.pending["title"].string()
+            var row = Chat(id: job.createdID, title: title.isEmpty ? oneLine(job.text, limit: 50) : title)
+            let folder = job.pending["folder"].string()
+            row.folder = folder.isEmpty ? job.label : folder
+            row.app = app
+            row.status = "running"
+            self?.promoteChat(device: self?.device?.id ?? "", app: app, chat: job.createdID, createdRow: row)
             self?.islandNewChatStarted(job)
             self?.noteSuccess()
         }
@@ -449,6 +460,7 @@ public final class AppModel {
             await running.value
             if listWork == running { break }
         }
+        await listRefreshTask?.value
         await treeTask?.value
         while let running = agentsTask {
             await running.value
@@ -486,6 +498,8 @@ public final class AppModel {
 
     /// Back to nothing held for another account, service or the demo; the appearance and source stay.
     func clearAll() {
+        listRefreshTask?.cancel()
+        listRefreshTask = nil
         resetListRevision()
         recording?.close()
         recording = nil
@@ -853,6 +867,8 @@ public final class AppModel {
             let stored = await self.rememberedListSource(scope: self.scope, device: computer.id)
             guard self.current(g) else { return }
             let filter = fittedListSource(stored ?? self.listSource, known: known, multi: self.agentCatalog.snapshotIfAny(for: computer.id)?.multiList ?? true)
+            self.listRefreshTask?.cancel()
+            self.listRefreshTask = nil
             self.resetListRevision()
             // Old content goes before selecting, even if the new selection fails.
             self.delegationRevision += 1

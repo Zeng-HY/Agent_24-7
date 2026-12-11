@@ -139,9 +139,11 @@ public final class NewChatJobs {
             self.sending.remove(rid)
             self.working[rid] = nil
             guard self.owner == owner, var now = self.current(rid) else { return }
+            let was = now.state
             now.pending = pending
             now.note = ""
             self.put(now)
+            if was != "accepted", now.accepted { self.accepted(now) }
             if now.state != "failed" { self.check(now) }
         }
     }
@@ -257,8 +259,10 @@ public final class NewChatJobs {
             self.sending.remove(rid)
             self.working[rid] = nil
             guard self.owner == owner, var now = self.current(rid) else { return }
+            let was = now.state
             now.pending = pending
             self.put(now)
+            if was != "accepted", now.accepted { self.accepted(now) }
             self.check(now)
         }
     }

@@ -104,6 +104,34 @@ extension AppModel {
         }
     }
 
+    func promoteChat(device id: String, app: String, chat chatID: String, createdRow: Chat? = nil) {
+        guard device?.id == id, !app.isEmpty, !chatID.isEmpty else { return }
+        let now = services.now()
+        let sort = listSort
+        let latest = chats.map(\.updated).max() ?? 0
+        let stamped = sort == "created" ? now : max(now, latest == .max ? latest : latest + 1)
+        if let index = chats.firstIndex(where: { $0.app == app && $0.id == chatID }) {
+            chats[index].updated = stamped
+        } else if var row = createdRow, !hidden.contains(rowKey(row)),
+                  listSource == "all" || listSourceIDs(listSource).contains(app),
+                  query.isEmpty || row.title.localizedCaseInsensitiveContains(query) || row.folder.localizedCaseInsensitiveContains(query),
+                  listStatus == "all" || listStatus == row.status {
+            row.updated = stamped
+            row.created = now
+            chats.append(row)
+        }
+        chats.sort { sortsAfter($1, $0, sort: sort) }
+        if listRevisionDevice == id && listRevision != nil { refreshListAfterActivity() }
+    }
+
+    func refreshListAfterActivity() {
+        listRefreshTask?.cancel()
+        listRefreshTask = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.foreground, !self.expired, self.device != nil, !self.listPollHeld else { return }
+            try? await self.mergeFirstPage()
+        }
+    }
+
     /// The list is read again every 10 s while it is in front (web loadConvs): rows merge, nothing is reset.
     /// 10-30: it is also read at once whenever it comes (back) to the front: from the background, from 设置 or 我的电脑.
     /// Rows read before going away could still say 运行中 for a turn that ended meanwhile, and their timers kept ticking
