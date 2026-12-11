@@ -18,9 +18,16 @@ private class ListApi(private val size: Int = 2) : TestApi() {
         return org.json.JSONObject().put("ok", true).put("list_revision", listRevision)
     }
     var rows = listOf<Chat>()
+    var readGate: CompletableDeferred<Unit>? = null
+    var failNextRead = false
     val asked = mutableListOf<Pair<String, String?>>()
     override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
         asked += status to cursor
+        readGate?.await()
+        if (failNextRead) {
+            failNextRead = false
+            throw java.io.IOException("列表暂不可读")
+        }
         if (status !in setOf("all", "running", "waiting", "idle")) throw ServiceFailure(400, detail = "状态筛选无效")
         val order = compareBy<Chat>({ -(if (sort == "created") it.created else it.updated) }, { it.app }, { it.id })
         val shown = rows.filter { status == "all" || it.status == status }.sortedWith(order)
@@ -224,6 +231,51 @@ class ListFilterTest {
             assertEquals(Screen.Reading, vm.state.value.screen)
             assertEquals(count, api.statusQueries.size)
         } finally { vm.live(false) }
+    }
+
+
+    @Test fun revisionBaselineMovesOnlyAfterTheFirstPageWasRead() = runTest(dispatcher) {
+        val api = ListApi().apply { listRevision = 10 }
+        api.rows = rows("a")
+        val vm = onComputer(api)
+        try {
+            vm.live(true); runCurrent()
+            val before = api.asked.size
+            api.rows = rows("n")
+            api.listRevision = 11
+            api.failNextRead = true
+            advanceTimeBy(3000); runCurrent()
+            assertEquals(before + 1, api.asked.size)
+            assertEquals("a", ids(vm))
+            advanceTimeBy(3000); runCurrent()
+            assertEquals(before + 2, api.asked.size)
+            assertEquals("n", vm.state.value.chats.first().id)
+            advanceTimeBy(3000); runCurrent()
+            assertEquals(before + 2, api.asked.size)
+        } finally { vm.live(false) }
+    }
+
+
+    @Test fun busyListAsksAgainAfterOneSecond() = runTest(dispatcher) {
+        val api = ListApi()
+        api.rows = rows("a")
+        val vm = onComputer(api)
+        val gate = CompletableDeferred<Unit>()
+        try {
+            vm.open(api.rows.single()); runCurrent()
+            api.readGate = gate
+            vm.back(); runCurrent()
+            assertTrue(vm.state.value.busy)
+            assertEquals(Screen.Chats, vm.state.value.screen)
+            vm.live(true); runCurrent()
+            assertTrue(api.statusQueries.isEmpty())
+            gate.complete(Unit); runCurrent()
+            assertFalse(vm.state.value.busy)
+            advanceTimeBy(999); runCurrent()
+            assertTrue(api.statusQueries.isEmpty())
+            advanceTimeBy(1); runCurrent()
+            assertEquals(listOf(mapOf("list" to "1")), api.statusQueries)
+        } finally { gate.complete(Unit); vm.live(false) }
     }
 
 }

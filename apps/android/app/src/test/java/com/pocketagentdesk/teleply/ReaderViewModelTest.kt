@@ -50,7 +50,7 @@ open class TestApi:ReadApi {
 }
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderViewModelTest {
-    private class ActivityApi(val revision: Long? = 1) : TestApi() {
+    private class ActivityApi(var revision: Long? = 1) : TestApi() {
         var reads = 0
         var failSend = false
         var hold = false
@@ -59,8 +59,9 @@ class ReaderViewModelTest {
             Chat("b", "b", app = "codex", updated = 1000, created = 1000))
         override suspend fun chatList(device: String, app: String, query: String, cursor: String?, sort: String, status: String, groupDelegated: Boolean): Page<Chat> {
             reads++
+            val page = Page(rows)
             if (hold) release.await()
-            return Page(rows)
+            return page
         }
         override suspend fun detail(device: String, route: String, query: Map<String, String?>, body: org.json.JSONObject?) = when (route) {
             "status" -> org.json.JSONObject().put("list_revision", revision)
@@ -124,6 +125,43 @@ class ReaderViewModelTest {
             api.rows = listOf(a.copy(updated = 4000), n, b); pollFirstPage()
             assertEquals("a", vm.state.value.chats.first().id)
         } finally { vm.live(false) }
+    }
+
+    @Test fun promotionsDoNotFollowToAnotherComputer() = runTest(dispatcher) {
+        val api = ActivityApi()
+        val vm = ready(api, now = { testScheduler.currentTime })
+        try {
+            vm.live(true); runCurrent()
+            vm.jobs.submit(NewJob("request", "codex", "", true, "", "消息", body = "{}", pending = "{}")); runCurrent()
+            assertEquals("n1", vm.state.value.chats.first().id)
+            val key = ChatKey(vm.state.value.scope, api.b.id, "chat-b")
+            vm.openNotification(WatchTarget(vm.state.value.origin, key, "test")); runCurrent()
+            assertEquals(api.b.id, vm.state.value.device?.id)
+            vm.live(true); runCurrent(); vm.back(); runCurrent(); vm.live(true); runCurrent()
+            val before = api.reads
+            pollFirstPage()
+            assertEquals(before + 1, api.reads)
+            assertEquals(api.rows, vm.state.value.chats)
+        } finally { vm.live(false) }
+    }
+
+    @Test fun olderFirstPageArrivingLateIsDropped() = runTest(dispatcher) {
+        val api = ActivityApi()
+        val vm = ready(api)
+        try {
+            vm.live(true); runCurrent()
+            val before = api.reads
+            api.hold = true; api.revision = 2
+            advanceTimeBy(3000); runCurrent()
+            assertEquals(before + 1, api.reads)
+            api.rows = api.rows.reversed()
+            api.hold = false
+            advanceTimeBy(7000); runCurrent()
+            assertEquals(before + 2, api.reads)
+            assertEquals(api.rows, vm.state.value.chats)
+            api.release.complete(Unit); runCurrent()
+            assertEquals(api.rows, vm.state.value.chats)
+        } finally { api.release.complete(Unit); vm.live(false) }
     }
 
     private fun TestScope.sendAndReturn(vm: ReaderViewModel, api: ActivityApi) {

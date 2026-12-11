@@ -305,6 +305,9 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         if(!state.value.fixture) store.selection(scope,device,chat,title)
     }
     private var bumpRefreshJob: Job? = null
+    private var promotionDevice = ""
+    private var mergeAsked = 0L
+    private var mergeApplied = 0L
     private val promotions = mutableMapOf<String, ChatPromotion>()
     init { launch() }
     /** Starts as the app opens: the saved service, or the default one, with the mark shown meanwhile (web booting). */
@@ -886,7 +889,12 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
         if (listPoll?.isActive != true) listPoll=viewModelScope.launch { while(isActive) { delay(10_000);refreshList() } }
         if (statusPoll?.isActive != true) {
-            statusPoll = viewModelScope.launch { while (isActive) { checkListRevision(); delay(3_000) } }
+            statusPoll = viewModelScope.launch {
+                while (isActive) {
+                    val asked = checkListRevision()
+                    delay(if (asked) 3_000 else 1_000)
+                }
+            }
         }
     }
     private suspend fun refreshList() {
@@ -894,35 +902,39 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         if(s.busy || s.screen!=Screen.Chats || s.expired) return
         try { mergeFirstPage() } catch(e:CancellationException) { throw e } catch(_:Exception) { }
     }
-    private suspend fun checkListRevision() {
+    private suspend fun checkListRevision(): Boolean {
         val s = state.value
-        val device = s.device ?: return
-        val service = api ?: return
-        if (s.busy || s.screen != Screen.Chats || s.expired) return
+        val device = s.device ?: return true
+        val service = api ?: return true
+        if (s.screen != Screen.Chats || s.expired) return true
+        if (s.busy) return false
         val result = try { service.detail(device.id, "status", mapOf("list" to "1")) }
-            catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { return true }
         val after = state.value
-        if (after.device?.id != device.id || after.screen != Screen.Chats || after.expired) return
-        val rev = parseListRevision(result) ?: return
+        if (after.device?.id != device.id || after.screen != Screen.Chats || after.expired) return true
+        val rev = parseListRevision(result) ?: return true
         if (lastListRevisionDevice != device.id) {
             lastListRevisionDevice = device.id
             lastListRevision = null
         }
         val previous = lastListRevision
-        lastListRevision = rev
-        if (previous != null && rev != previous) {
-            try { mergeFirstPage() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
-        }
+        if (previous == null) { lastListRevision = rev; return true }
+        if (rev == previous) return true
+        try { mergeFirstPage() } catch (e: CancellationException) { throw e } catch (_: Exception) { return true }
+        if (state.value.device?.id == device.id && lastListRevisionDevice == device.id) lastListRevision = rev
+        return true
     }
 
     /** The list's first page again, merged into what shows (web loadList): its rows first, the others kept below. */
     private suspend fun mergeFirstPage(g:Int?=null) {
         val s=state.value;val device=s.device ?: return;val service=api ?: return
         val revision=treeRevision
+        val serial = ++mergeAsked
         val page=service.chatList(device.id,s.listSource,s.query,null,s.listSort,s.listStatus,s.groupDelegated)
         val merge:(ReaderState)->ReaderState={ now ->
-            if(revision!=treeRevision || now.groupDelegated!=s.groupDelegated || now.device?.id!=device.id || listOf(now.listSource,now.query,now.listSort,now.listStatus)!=listOf(s.listSource,s.query,s.listSort,s.listStatus)) now
+            if(revision!=treeRevision || now.groupDelegated!=s.groupDelegated || now.device?.id!=device.id || listOf(now.listSource,now.query,now.listSort,now.listStatus)!=listOf(s.listSource,s.query,s.listSort,s.listStatus) || serial < mergeApplied) now
             else {
+                mergeApplied = serial
                 // Pages read past the first stay as they were, with where the next one starts. 11-02: in a list of one state the
                 // first page speaks for every row up to its last. One of those it leaves out has left that state (运行中: it
                 // ended). Kept, nothing would read it again: it said 运行中, its timer ticking, hours after the turn ended.
@@ -952,6 +964,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
      *  itself, for 30 s at most: the computer's list can be seconds behind a send, and a new conversation is not in it at first. */
     private fun withPromotions(rows: List<Chat>, page: List<Chat>, s: ReaderState): List<Chat> {
         if (promotions.isEmpty()) return rows
+        if (promotionDevice != s.device?.id) { promotions.clear(); return rows }
         val at = now()
         var out = rows
         for (p in promotions.values.sortedBy { it.stamp }) {
@@ -964,6 +977,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     internal fun onChatActivity(deviceId: String, app: String, chatId: String, fallback: Chat? = null) {
         val current = state.value
         if (current.device?.id != deviceId || app.isBlank() || chatId.isBlank()) return
+        if (promotionDevice != deviceId) { promotions.clear(); promotionDevice = deviceId }
         val at = now()
         val stamp = maxOf(at, (current.chats.maxOfOrNull { it.updated } ?: 0L) + 1)
         val listed = current.chats.firstOrNull { it.app == app && it.id == chatId }
