@@ -17,6 +17,15 @@ TOPBAR_WIN_ACTIONS = {
 }
 
 
+SW_RESTORE = 9
+
+
+def _show_window(hwnd, command):
+    import ctypes
+    from ctypes import wintypes
+    ctypes.windll.user32.ShowWindow(wintypes.HWND(hwnd), command)
+
+
 def parse_action(uri, allowed):
     p = urlsplit(uri)
     if p.scheme == 'agentremote-action' and p.netloc in allowed and not p.path and not p.query and not p.fragment:
@@ -144,7 +153,7 @@ class Shell:
         if self.enable_console:
             self.form.ResizeEnd += self._on_bounds_changed
             if not getattr(self.c, 'step', 0) and getattr(self.c, 'page', '') == 'console':
-                self._apply_console_bounds()
+                self._apply_console_bounds(startup=True)
 
         # Hook up WebView2 initialization
         self.topbar.CoreWebView2InitializationCompleted += self._init_topbar
@@ -185,22 +194,26 @@ class Shell:
         self.remote.CoreWebView2InitializationCompleted += self._init_remote
         self.remote.EnsureCoreWebView2Async(None)
 
-    def _apply_console_bounds(self):
+    def _apply_console_bounds(self, startup=False):
         try:
-            prefs = desktop.preferences().get('console_window') or {}
+            record = desktop.console_window_record(desktop.preferences().get('console_window'))
+            scale = self.dpi / 96.0
             area = self.Screen.FromControl(self.form).WorkingArea
-            min_w = min(self._scaled(920), max(640, area.Width - 40))
-            min_h = min(self._scaled(580), max(480, area.Height - 40))
-            self.form.MinimumSize = self.Size(min_w, min_h)
-            want_w = int(prefs.get('width') or self._scaled(1360))
-            want_h = int(prefs.get('height') or self._scaled(860))
-            w = max(min_w, min(want_w, area.Width))
-            h = max(min_h, min(want_h, area.Height))
-            if self.form.WindowState == self.FormWindowState.Normal and (self.form.Width < min_w or self.form.Height < min_h):
-                x = area.Left + max(0, (area.Width - w) // 2)
-                y = area.Top + max(0, (area.Height - h) // 2)
-                self.form.SetBounds(x, y, w, h)
-            if prefs.get('maximized') is True and self.form.WindowState != self.FormWindowState.Maximized:
+            minimum = desktop.console_min_px(area.Width, area.Height, scale)
+            target = desktop.console_target_px(record, area.Width, area.Height, scale)
+            normal = self.form.WindowState == self.FormWindowState.Normal
+            fit = None
+            if normal:
+                def box(rect):
+                    return rect.Left, rect.Top, rect.Width, rect.Height
+
+                screens = [box(screen.WorkingArea) for screen in self.Screen.AllScreens]
+                fit = desktop.console_fit(box(self.form.Bounds), target, minimum, box(area),
+                                          screens, box(self.Screen.PrimaryScreen.WorkingArea), startup)
+            self.form.MinimumSize = self.Size(*minimum)
+            if fit is not None:
+                self.form.SetBounds(*fit)
+            if record and record['maximized'] and normal:
                 self.form.WindowState = self.FormWindowState.Maximized
         except Exception:
             pass
@@ -209,12 +222,16 @@ class Shell:
         if not self.enable_console or getattr(self.c, 'step', 0):
             return
         try:
+            if self.form.WindowState == self.FormWindowState.Minimized:
+                return
             is_max = self.form.WindowState == self.FormWindowState.Maximized
             bounds = self.form.RestoreBounds if is_max else self.form.Bounds
             if bounds.Width >= 800 and bounds.Height >= 520:
+                w, h = desktop.console_logical_size(bounds.Width, bounds.Height, self.dpi / 96.0)
                 desktop.update_preferences(console_window={
-                    'width': int(bounds.Width),
-                    'height': int(bounds.Height),
+                    'unit': 'logical',
+                    'width': w,
+                    'height': h,
                     'maximized': bool(is_max),
                 })
         except Exception:
@@ -222,6 +239,12 @@ class Shell:
 
     def _on_bounds_changed(self, sender, args):
         self._save_console_bounds()
+
+    def restore_if_minimized(self):
+        def restore():
+            if self.form.WindowState == self.FormWindowState.Minimized:
+                _show_window(self.form.Handle.ToInt64(), SW_RESTORE)
+        self.invoke(restore)
 
     def _scaled(self, px, dpi=None):
         return max(1, round(px * (dpi or self.dpi) / 96.0))

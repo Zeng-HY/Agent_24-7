@@ -214,6 +214,84 @@ class ControllerRecoveryTests(unittest.TestCase):
         c.link=link_log(lines)
         return c
 
+    def check_owned_backend(self, replies, *, exited=False, restart=False):
+        lines = []
+        c = self.make_controller(lines)
+        old = c.local_backend = FakeProcess()
+        old.terminated = exited
+        answers = iter(replies)
+        new = FakeProcess()
+        with patch.object(relay_controller, 'BACKEND_PROBE_GAP', 0), \
+             patch.object(desktop, 'healthy', side_effect=lambda cfg: next(answers, False)) as healthy, \
+             patch.object(desktop, 'backend', return_value=new) as backend:
+            got = c._acquire_local_backend(c.agent_stop)
+        self.assertEqual(healthy.call_count, len(replies))
+        self.assertEqual(backend.call_count, int(restart))
+        self.assertIs(got, new if restart else old)
+        self.assertIs(c.local_backend, got)
+        self.assertEqual(old.terminated, restart)
+        expected = ['本机服务：进程还在但连探 3 次都没回应，先结束再重新启动'] if restart and not exited else []
+        self.assertEqual(lines, expected)
+
+    def test_acquire_keeps_a_live_backend_that_answers(self):
+        self.check_owned_backend([True])
+
+    def test_acquire_gives_a_live_backend_three_probes(self):
+        self.check_owned_backend([False, False, True])
+
+    def test_acquire_ends_a_live_backend_after_three_failed_probes(self):
+        self.check_owned_backend([False, False, False], restart=True)
+
+    def test_acquire_restarts_an_exited_backend_without_probing(self):
+        self.check_owned_backend([], exited=True, restart=True)
+
+    def test_acquire_without_own_backend_goes_straight_to_start(self):
+        error = ValueError('端口已被其他程序占用，未启动重复服务')
+        for result, cancelled in [(FakeProcess(), False), (None, False), (error, False), (None, True)]:
+            c = self.make_controller([])
+            if cancelled:
+                c.agent_stop.set()
+            with patch.object(relay_controller, 'BACKEND_PROBE_GAP', 0), \
+                 patch.object(desktop, 'healthy') as healthy, \
+                 patch.object(desktop, 'backend', return_value=result) as backend:
+                if result is error:
+                    backend.side_effect = error
+                    with self.assertRaises(ValueError) as raised:
+                        c._acquire_local_backend(c.agent_stop)
+                    self.assertIs(raised.exception, error)
+                else:
+                    self.assertIs(c._acquire_local_backend(c.agent_stop), result)
+                    if not cancelled:
+                        self.assertIs(c.local_backend, result)
+                healthy.assert_not_called()
+                self.assertEqual(backend.call_count, 0 if cancelled else 1)
+
+    def test_console_page_failure_does_not_stop_the_phone_link(self):
+        lines = []
+        c = self.make_controller(lines)
+        c.cfg = {'port': 8765, 'token': 'SECRET'}
+        c.shell = Mock(enable_console=True)
+        c.shell.ensure_console_loaded.side_effect = RuntimeError('http://127.0.0.1:8765/?t=SECRET')
+        with patch.object(relay_controller, 'HEALTH_INTERVAL', 0.01), \
+             patch.object(relay_controller, 'BACKEND_PROBE_GAP', 0, create=True), \
+             patch.object(desktop, 'healthy', return_value=True), \
+             patch.object(desktop, 'backend', return_value=FakeProcess()), \
+             patch('relay_agent.Agent', fake_agent([])):
+            worker = threading.Thread(target=lambda: asyncio.run(c.run_agent(c.agent_stop)), daemon=True)
+            c.worker = worker
+            worker.start()
+            try:
+                self.assertTrue(wait_until(lambda: '中转：连上了' in lines, 5), (c.state, c.detail))
+                self.assertEqual(c.state, '已连接')
+                self.assertTrue(worker.is_alive())
+                self.assertEqual(lines.count('中控台：页面没能载入（RuntimeError），手机连接照常'), 1)
+                self.assertFalse(any('SECRET' in line for line in lines))
+                c.shell.ensure_console_loaded.assert_called_once()
+            finally:
+                c.agent_stop.set()
+                c.stop.set()
+                worker.join(2)
+
     def test_one_or_two_health_failures_do_not_stop_the_connection(self):
         lines=[];c=self.make_controller(lines);instances=[];processes=[];calls=[0]
         values=[False,True,False,False,True]
