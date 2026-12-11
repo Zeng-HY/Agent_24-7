@@ -4,9 +4,10 @@ The phone turns a turn's start into "运行中 · N 分 N 秒" by subtracting it
 computer whose clock is behind shows every turn that much longer. It is behind on this PC: Windows' time service is
 off (11-27: 46 s slow; 19 s on 11-17, so it keeps drifting). Every answer the relay sends carries an HTTP Date
 header, and relay_agent's ClientSession reads it: one sample per answer is the relay's time minus this computer's
-time when the answer arrived. The median of the newest SAMPLES is the offset; under DEAD_ZONE seconds it counts as
-0, and it is only published once it moves by more than STEP. Date has whole seconds, so a sample is up to a second
-out, which the dead zone swallows.
+time when the answer arrived. Only the relay's answers: that session also forwards each phone request to this
+computer's own service, whose Date is this computer's own clock (see relay_hook). The median of the newest SAMPLES
+is the offset; under DEAD_ZONE seconds it counts as 0, and it is only published once it moves by more than STEP.
+Date has whole seconds, so a sample is up to a second out, which the dead zone swallows.
 
 Nothing here opens a connection, reads a setting or changes the system clock. With no sample the offset is 0, and
 every time goes out exactly as it did before.
@@ -17,6 +18,7 @@ import collections
 import statistics
 import time
 from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 
 SAMPLES = 15      # answers kept for the median
 DEAD_ZONE = 3.0   # seconds; an offset smaller than this counts as 0
@@ -135,9 +137,38 @@ def sample_response(response, received=None) -> None:
         _CLOCK.add(relay, received)
 
 
-async def on_request_end(session, context, params) -> None:
-    """aiohttp TraceConfig callback: every relay answer is one sample. Never raises into the session."""
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url):
+    """(scheme, host, port) of [url], or None. ws and wss count as http and https; no port is the scheme's own."""
     try:
-        sample_response(params.response)
-    except Exception:
-        pass
+        parts = urlsplit(str(url))
+        scheme = parts.scheme.lower()
+        scheme = {"ws": "http", "wss": "https"}.get(scheme, scheme)
+        host = parts.hostname or ""
+        port = parts.port or _DEFAULT_PORTS.get(scheme)
+    except (TypeError, ValueError):
+        return None
+    return (scheme, host, port) if scheme and host else None
+
+
+def relay_hook(origin):
+    """aiohttp TraceConfig callback for relay_agent's ClientSession: an answer from [origin], the relay, is one sample.
+
+    12-11: the same session forwards every phone request to this computer's own service on 127.0.0.1, and that
+    answer's Date is this computer's own clock. Sampled as well, it put a 0 after every relay sample; the median of
+    the newest SAMPLES then turned over with each one, and every phone request wrote two 「时钟：」 lines, one
+    「慢 9 秒」 and one 「对上了」 (2,932 of that day's 3,577 log lines). Only the relay's answers say what the relay's
+    clock reads. Never raises into the session.
+    """
+    want = _origin(origin)
+
+    async def on_request_end(session, context, params) -> None:
+        try:
+            if want is not None and _origin(params.url) == want:
+                sample_response(params.response)
+        except Exception:
+            pass
+
+    return on_request_end

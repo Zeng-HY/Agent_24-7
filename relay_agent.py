@@ -232,8 +232,10 @@ class Agent:
         delay=1
         # 11-27: every answer the relay sends carries a Date header; those samples say how far this computer's clock
         # is off, which is what the phone subtracts its own now from. No extra connection, no time server.
+        # 12-11: only answers from self.origin. This session also forwards each phone request to the local service,
+        # whose Date is this computer's own clock; sampled too, it flipped the offset with every request.
         trace=TraceConfig()
-        trace.on_request_end.append(pc_clock.on_request_end)
+        trace.on_request_end.append(pc_clock.relay_hook(self.origin))
         if self.link: pc_clock.set_log(self.link.write)
         async with ClientSession(timeout=ClientTimeout(total=None,sock_connect=15,sock_read=120),
                                  auto_decompress=False,trust_env=False,trace_configs=[trace]) as client:
