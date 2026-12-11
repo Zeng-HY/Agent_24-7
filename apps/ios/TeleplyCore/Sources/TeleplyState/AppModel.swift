@@ -257,6 +257,12 @@ public final class AppModel {
     @ObservationIgnored var agentsTask: Task<Void, Never>?
     /// The computer [catalog] belongs to; "" before one is entered.
     @ObservationIgnored var agentsFor = ""
+    /// When that computer was last asked for its assistant list (services.now(), ms); nil: not since the app came to
+    /// the front. 12-10: a list that is missing is asked for again (AppModel+List.askAgentsAgainIfMissing).
+    @ObservationIgnored var agentsAskedAt: Int64?
+    /// That ask is still under way (up to 30 s: 10 for the computer's version, 20 for the list): the next is not
+    /// started over it, so a slow answer is never cut short.
+    @ObservationIgnored var agentsAsking = false
     @ObservationIgnored var treeMore: [String: Int] = [:]
     @ObservationIgnored var treeAt: Date?
     /// Clears the page just left once its slide-out is over.
@@ -504,6 +510,8 @@ public final class AppModel {
         agentsTask?.cancel()
         agentsTask = nil
         agentsFor = ""
+        agentsAskedAt = nil
+        agentsAsking = false
         catalog = AgentCatalogSnapshot.builtin
         AgentCatalogSnapshot.current = catalog
         shareCatalog()
@@ -936,7 +944,13 @@ public final class AppModel {
     /// The app came to the front or went to the background (not a brief pull of Control Center).
     public func setForeground(_ active: Bool) {
         if active { recording?.resume() } else { recording?.background() }
-        if active && !foreground { willComeToFront() }
+        if active && !foreground {
+            willComeToFront()
+            // 12-10: back at the front, a missing assistant list is asked for at once, not after the 30 s wait; an ask
+            // left from before going away (its connection just flushed) does not hold the new one up.
+            agentsAskedAt = nil
+            agentsAsking = false
+        }
         if !active { renewedSinceBackground = false }
         foreground = active
         if active { requestVoiceRenewal() } else { voiceRenewal?.cancel() }
