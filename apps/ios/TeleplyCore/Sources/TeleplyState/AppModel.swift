@@ -250,6 +250,9 @@ public final class AppModel {
     @ObservationIgnored var listPoll: Task<Void, Never>?
     /// Back from a conversation the list is read by back() itself; the 10 s read then starts with a wait.
     @ObservationIgnored var listJustRead = false
+    @ObservationIgnored var listRevisionPoll: Task<Void, Never>?
+    @ObservationIgnored var listRevision: Int64?
+    @ObservationIgnored var listRevisionDevice = ""
     @ObservationIgnored var treeTask: Task<Void, Never>?
     @ObservationIgnored var treeToken = 0
     /// The catalog kept for each computer this phone entered (AppModel+List), and the read under way for the one in use.
@@ -483,6 +486,7 @@ public final class AppModel {
 
     /// Back to nothing held for another account, service or the demo; the appearance and source stay.
     func clearAll() {
+        resetListRevision()
         recording?.close()
         recording = nil
         termCache = nil
@@ -849,6 +853,7 @@ public final class AppModel {
             let stored = await self.rememberedListSource(scope: self.scope, device: computer.id)
             guard self.current(g) else { return }
             let filter = fittedListSource(stored ?? self.listSource, known: known, multi: self.agentCatalog.snapshotIfAny(for: computer.id)?.multiList ?? true)
+            self.resetListRevision()
             // Old content goes before selecting, even if the new selection fails.
             self.delegationRevision += 1
             self.delegationInfer = nil
@@ -902,6 +907,7 @@ public final class AppModel {
             guard self.current(g) else { return }
             self.account = account
             if self.device?.id == computer.id {
+                self.resetListRevision()
                 self.device = nil
                 self.chats = []
             }
@@ -970,6 +976,7 @@ public final class AppModel {
         if screen == .reading, !expired, let device, let chat { key = ChatKey(scope: scope, device: device.id, app: app, chat: chat.id) }
         let newPage = isNewPage(key?.chat)
         pollList(foreground && listShown && device != nil && !expired)
+        pollListRevision(foreground && listShown && device != nil && !expired)
         pollDevices(foreground && screen == .devices && account != nil && !fixture)
         conversation.bind(key, client: client, clientGeneration: clientGeneration, active: foreground && !newPage, synthetic: fixture) { [weak self] frame, key in
             self?.apply(frame, for: key)

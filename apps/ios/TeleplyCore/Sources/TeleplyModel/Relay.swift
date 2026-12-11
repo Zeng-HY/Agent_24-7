@@ -276,6 +276,11 @@ public struct RelayClient: Sendable {
         }
     }
 
+    public func status(device: String, list: Bool = false) async throws -> JSONValue {
+        try await json(get(Self.devicePath(device, "/api/status"),
+                           query: [("list", list ? "1" : nil)], deadline: 10))
+    }
+
     /// The web list (spec 4.1): [app] is "all" or one or more comma-joined sources; [sort] updated / created; [status]
     /// all / running / waiting / idle. Every row must belong to a source the computer named, and to [app] when it is
     /// filtered; an assistant this app does not know yet is a legal source too, drawn generically and read-only

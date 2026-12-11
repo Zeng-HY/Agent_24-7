@@ -142,6 +142,48 @@ extension AppModel {
         }
     }
 
+    func resetListRevision() {
+        pollListRevision(false)
+        listRevisionDevice = ""
+        listRevision = nil
+    }
+
+    func pollListRevision(_ on: Bool) {
+        guard on else {
+            listRevisionPoll?.cancel()
+            listRevisionPoll = nil
+            return
+        }
+        guard listRevisionPoll == nil else { return }
+        listRevisionPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let pacer = self?.services.pacer else { return }
+                if let self, self.foreground, self.listShown, !self.expired, !self.listPollHeld, let id = self.device?.id {
+                    await self.checkListRevision(device: id)
+                }
+                do { try await pacer.wait(.seconds(3)) } catch { return }
+            }
+        }
+    }
+
+    func checkListRevision(device id: String) async {
+        guard let reply = try? await client.status(device: id, list: true),
+              !Task.isCancelled, device?.id == id,
+              case .number(let number) = reply["list_revision"], let revision = Int64(exactly: number) else { return }
+        guard listRevisionDevice == id, let previous = listRevision else {
+            listRevisionDevice = id
+            listRevision = revision
+            return
+        }
+        guard revision != previous, foreground, listShown, !expired, !listPollHeld else { return }
+        let grouping = groupingRevision
+        let filters = (listSource, query, listSort, listStatus)
+        do { try await mergeFirstPage() } catch { return }
+        guard !Task.isCancelled, device?.id == id, grouping == groupingRevision,
+              filters == (listSource, query, listSort, listStatus) else { return }
+        listRevision = revision
+    }
+
     public func searchChats(_ words: String) {
         operation(.list) { [weak self] g in
             guard let self else { return }
