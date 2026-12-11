@@ -374,6 +374,7 @@ public struct DemoTransport: RelayFileTransport {
     func action(_ route: String, _ body: JSONValue, device: String) -> RelayResponse? {
         let reply: (status: Int, reply: JSONValue)
         switch route {
+        case "/api/console/sidechat/create": reply = world.createSideChat(device: device, body: body)
         case "/api/console/layout": reply = world.mutateConsoleLayout(device: device, body: body)
         case "/api/settings/delegation":
             guard case .bool(let flag) = body["delegation_infer"] else { return Self.json([:], status: 400) }

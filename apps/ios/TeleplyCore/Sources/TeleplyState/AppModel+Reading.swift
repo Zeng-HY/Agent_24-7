@@ -13,6 +13,60 @@ extension AppModel {
         open(parent)
     }
 
+    public var sideChatApps: [String] {
+        let pool = knownApps ?? (app.isEmpty ? [] : [app])
+        return pool.filter { catalog.can($0, { $0.new }) }
+    }
+
+    public var defaultSideChatApp: String {
+        sideChatApps.contains(app) ? app : (sideChatApps.first ?? app)
+    }
+
+    public var canOpenSideChat: Bool {
+        guard layoutRevision != nil, let device, let chat, !chat.id.isEmpty, !chat.group,
+              let key = conversation.key, key.device == device.id, key.scope == scope,
+              key.chat == chat.id, key.app == app, key.chat != "@new", !isNewPage(key.chat) else { return false }
+        return !sideChatApps.isEmpty
+    }
+
+    public func createSideChat(app targetApp: String, text: String, quote: String, requestID: String) async throws {
+        let invalid = SideChatFailure(kind: .badRequest, message: "没建成，请改一下再试")
+        guard let device, let source = chat, canOpenSideChat else { throw invalid }
+        let origin = ChatKey(scope: scope, device: device.id, app: app, chat: source.id)
+        let body = sideChatRequestBody(parent: source, parentCwd: pageMeta["cwd"].string(), app: targetApp,
+                                       text: text, quote: quote, requestID: requestID)
+        let result: JSONValue
+        do {
+            result = try await client.createSideChat(device: device.id, body: body)
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw SideChatFailure.classify(error)
+        }
+        let childID = result["id"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !childID.isEmpty else { throw invalid }
+        let rawTitle = result["title"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackTitle = oneLine(text, limit: 50)
+        var child = Chat(id: childID, title: rawTitle.isEmpty ? (fallbackTitle.isEmpty ? "侧边对话" : fallbackTitle) : rawTitle)
+        child.app = result["app"].string().isEmpty ? targetApp : result["app"].string()
+        child.folder = result["folder"].string().isEmpty ? source.folder : result["folder"].string()
+        child.kind = result["kind"].string().isEmpty ? "side_chat" : result["kind"].string()
+        child.parent = result["parent"].string().isEmpty ? source.id : result["parent"].string()
+        child.parentApp = result["parent_app"].string().isEmpty ? source.app : result["parent_app"].string()
+        child.parentTitle = source.title
+        child.status = "running"
+        promoteChat(device: device.id, app: child.app, chat: child.id, createdRow: child)
+        guard conversation.key == origin, chat?.id == source.id, screen == .reading, self.device?.id == device.id else { return }
+        loadTree(force: true)
+        operation(.reading) { [weak self] g in
+            guard let self else { return }
+            await self.useSource(child.app)
+            try await self.readChat(g, child)
+            guard self.current(g) else { return }
+            self.live()
+        }
+    }
+
     public var canFork: Bool {
         guard let key = conversation.key, key.chat == chat?.id, key.app == app,
               key.device == device?.id, key.scope == scope else { return false }

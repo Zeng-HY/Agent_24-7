@@ -106,6 +106,7 @@ public struct RelayClient: Sendable {
     public static let defaultDeadline: TimeInterval = 40
     /// Seconds the computer may take: Claude's buttons wait for its window (web 65 s), archiving for its records.
     public static let slowRoutes: [String: TimeInterval] = [
+        "console/sidechat/create": 100,
         "claude/next": 65, "claude/task": 65, "chat/archive": 65, "chat/unarchive": 95, "chat/delete": 125,
         "chat/archived": 25, "notify": 35, "notify/ntfy": 35, "notify/test": 35, "voice/tidy": 65, "status": 10,
         // 用量 (11-17): Codex's live read starts its own app-server, and one reset asks it twice.
@@ -289,6 +290,10 @@ public struct RelayClient: Sendable {
         try await json(post(Self.devicePath(device, "/api/console/layout"), json: body, deadline: 15))
     }
 
+    public func createSideChat(device: String, body: JSONValue) async throws -> JSONValue {
+        try await json(post(Self.devicePath(device, "/api/console/sidechat/create"), json: body, deadline: 100))
+    }
+
     /// The web list (spec 4.1): [app] is "all" or one or more comma-joined sources; [sort] updated / created; [status]
     /// all / running / waiting / idle. Every row must belong to a source the computer named, and to [app] when it is
     /// filtered; an assistant this app does not know yet is a legal source too, drawn generically and read-only
@@ -461,6 +466,7 @@ public struct RelayClient: Sendable {
 
     /// The computer routes the phone calls besides reading (Android RelayApi DetailRoutes).
     public static let detailRoutes: Set<String> = [
+        "console/sidechat/create",
         "console/layout",
         "chat/new/options", "chat/folders", "chat/new/draft", "chat/new", "chat/new/state", "chat/new/retry", "chat/new/references",
         "composer/references", "composer/commands", "files/places", "files/list", "files/image", "files/remove", "codex/remove-attachment", "codex/attachments",

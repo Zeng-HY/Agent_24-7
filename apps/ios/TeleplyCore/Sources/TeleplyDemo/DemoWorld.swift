@@ -80,6 +80,8 @@ public final class DemoWorld: Sendable {
         // New conversations: requests by id, and the conversations they made (newest last).
         var newRequests: [String: JSONValue] = [:]
         var drafts = 0
+        var sideChatRequests: [String: (signature: String, result: JSONValue)] = [:]
+        var sideChatCount = 0
         var created: [(row: JSONValue, text: String)] = []
         // Archived and deleted conversations, as "app:id".
         var archived: [String] = []
@@ -573,6 +575,44 @@ public final class DemoWorld: Sendable {
                 fields["revision"] = .number(Double(state.layoutRevision))
             }
             return .object(fields)
+        }
+    }
+
+    func createSideChat(device: String, body: JSONValue) -> (status: Int, reply: JSONValue) {
+        let requestID = body["request_id"].string()
+        guard body["request_id"] == .null || body["request_id"] == .string("") ||
+                (body["request_id"] == .string(requestID) && isValidSideChatRequestID(requestID)) else {
+            return (400, ["error": "请求编号格式不对，尚未创建侧边对话", "not_submitted": true])
+        }
+        let text = body["text"].string()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return (400, ["error": "请输入侧边对话内容", "not_submitted": true])
+        }
+        let parent = body["parent"]
+        let app = body["app"].string()
+        let parts = [parent["app"].string(), parent["id"].string(), app, body["mode"].string(), text, body["quote"].string()]
+        let signature = parts.map { "\($0.utf8.count):\($0)" }.joined()
+        return state.withLock { state in
+            let key = device + ":" + requestID
+            if !requestID.isEmpty, let previous = state.sideChatRequests[key] {
+                guard previous.signature == signature else {
+                    return (400, ["error": "此请求已经提交，不能用同一编号发送不同内容", "not_submitted": true])
+                }
+                var fields = previous.result.object
+                fields["repeated"] = true
+                return (200, .object(fields))
+            }
+            state.sideChatCount += 1
+            let id = "side-\(state.sideChatCount)"
+            let title = oneLine(text, limit: 50)
+            let result: JSONValue = ["ok": true, "app": .string(app), "id": .string(id),
+                                     "title": .string(title.isEmpty ? "侧边对话" : title), "cwd": parent["cwd"],
+                                     "folder": parent["folder"], "kind": "side_chat", "parent": parent["id"], "parent_app": parent["app"]]
+            var row = result.object
+            row["status"] = "running"
+            state.created.append((.object(row), text))
+            if !requestID.isEmpty { state.sideChatRequests[key] = (signature, result) }
+            return (200, result)
         }
     }
 
