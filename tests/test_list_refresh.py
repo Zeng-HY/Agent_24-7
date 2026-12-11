@@ -2,6 +2,7 @@ import json
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -200,6 +201,47 @@ class CatalogTests(unittest.TestCase):
             other.stop_refreshing(timeout=3)
         self.assertFalse(other.refresher.is_alive())
 
+    def test_an_invalidate_during_a_partial_read_still_returns_every_agent(self):
+        self.h.catalog()
+        self.due('a')
+        self.a.started.clear()
+        self.a.gate = threading.Event()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(self.h.catalog)
+            try:
+                self.assertTrue(self.a.started.wait(1))
+                self.h.invalidate()
+            finally:
+                self.a.gate.set()
+            rows = result.result(timeout=3)
+        self.assertEqual({r['app'] for r in rows}, {'a', 'b'})
+        self.assertEqual(self.calls(), (3, 2))
+        self.assertNotEqual(self.h.catalog_cache[0], 0)
+
+    def test_the_refresher_rests_after_a_costly_read(self):
+        self.h.catalog()
+        self.h.parts['a']['took'] = 5.0
+        self.h.parts['b']['took'] = 0.0
+        self.h.refresh_once()
+        self.assertEqual(self.calls(), (1, 2))
+        self.h.parts['a']['at'] -= 101
+        self.h.refresh_once()
+        self.assertEqual(self.calls(), (2, 3))
+        self.h.parts['a']['took'] = 5.0
+        self.due('a')
+        self.h.catalog()
+        self.assertEqual(self.calls(), (3, 3))
+
+    def test_refresh_once_reads_a_slow_agent_that_has_no_part(self):
+        self.slow_load()
+        self.h.invalidate()
+        with patch.object(self.h, '_read_soon', wraps=self.h._read_soon) as background:
+            self.h.refresh_once()
+        background.assert_not_called()
+        self.assertEqual(self.calls(), (2, 2))
+        self.assertEqual({r['app'] for r in self.h.catalog_cache[1]}, {'a', 'b'})
+        self.assertNotIn('b', self.h.reading)
+
 
 class RouteTests(unittest.TestCase):
     def test_activity_target_table(self):
@@ -260,3 +302,19 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(body['list_revision'], 0 if watching is None else history.revision())
                 if watching is not None:
                     self.assertEqual(history._refresh_due(), watching)
+
+    def test_the_project_tree_counts_as_watching(self):
+        real = History()
+        stand_in = SimpleNamespace(catalog=lambda: [], ungrouped=lambda: [])
+        for history in (real, stand_in):
+            with self.subTest(real=history is real):
+                h = self.handler()
+                h.server.history = history
+                h.path = '/api/chat/projects?t=secret'
+                h._send = Mock()
+                with patch('agents.registry.load', return_value=[]), patch.object(
+                        remote.chat_projects, 'tree', return_value={'apps': [], 'now': 0}):
+                    h.do_GET()
+                self.assertEqual(h._send.call_args.args[0], 200)
+                if history is real:
+                    self.assertTrue(real._refresh_due())

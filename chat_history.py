@@ -18,11 +18,12 @@ class HistoryError(Exception):
     def __init__(self,message,status=400):super().__init__(message);self.status=status
 
 UNGROUPED='ungrouped'  # the list row standing for DeepSeek's Ungrouped bucket (10-20)
-CATALOG_TTL=10.0
-REFRESH_EVERY=2.0
-WATCH_SECONDS=30.0
-SLOW_AGENT=1.0
-TOUCH_KEEP=180.0
+CATALOG_TTL=10.0     # an assistant's part of the list older than this is read again at the next ask
+REFRESH_EVERY=2.0    # the refresher's pause between two rounds
+WATCH_SECONDS=30.0   # the refresher goes on working this long after the last ask for a list
+SLOW_AGENT=1.0       # one read this long marks the assistant slow: from then on it is read in the background
+TOUCH_KEEP=180.0     # a sent-to row keeps its place this long at most, unless the assistant's own time catches up first
+REFRESH_REST=20      # after a read that took t seconds the refresher leaves that assistant alone for 20 t
 CHILDREN_SHOWN=30      # children sent with a row; the rest on request (/api/chats/children)
 # 11-16: parsed transcripts kept in memory. A ninth conversation used to throw the oldest away, so opening it again
 # parsed a 114 MB file from its first line.
@@ -483,12 +484,13 @@ class History:
             if not due:return self.catalog_cache[1:]
         parts={}
         for agent in due:
-            items,stray,_=self._read_agent(agent)
-            parts[agent.id]=dict(at=time.monotonic(),items=items,stray=stray)
+            items,stray,took=self._read_agent(agent)
+            parts[agent.id]=dict(at=time.monotonic(),items=items,stray=stray,took=took)
         with self.lock:
             if generation==self.catalog_generation:
                 self._store_parts(parts)
                 return self.catalog_cache[1:]
+        if len(due)<len(agents):return self._load_catalog()  # a partial read overtaken by invalidate(): read every assistant now
         items=[v for p in parts.values() for v in p['items']]
         items.sort(key=lambda v:(-v['updated'],v['app'],v['id']))
         return items,[v for p in parts.values() for v in p['stray']]
@@ -498,10 +500,10 @@ class History:
             self.reading.add(agent.id);generation=self.catalog_generation
         def read():
             try:
-                items,stray,_=self._read_agent(agent)
+                items,stray,took=self._read_agent(agent)
                 with self.lock:
                     if generation==self.catalog_generation:
-                        self._store_parts({agent.id:dict(at=time.monotonic(),items=items,stray=stray)})
+                        self._store_parts({agent.id:dict(at=time.monotonic(),items=items,stray=stray,took=took)})
             finally:
                 with self.lock:self.reading.discard(agent.id)
         threading.Thread(target=read,name='remote-list-read',daemon=True).start()
@@ -514,12 +516,16 @@ class History:
             for agent in agents:
                 with self.lock:
                     if generation!=self.catalog_generation:return
-                    if agent.id in self.slow:
-                        part=self.parts.get(agent.id)
-                        if part is None or time.monotonic()-part['at']>=CATALOG_TTL:self._read_soon(agent)
-                        continue
-                items,stray,_=self._read_agent(agent)
-                parts[agent.id]=dict(at=time.monotonic(),items=items,stray=stray)
+                    part=self.parts.get(agent.id)
+                    if part is not None:
+                        age=time.monotonic()-part['at']
+                        if agent.id in self.slow:
+                            if age>=CATALOG_TTL:self._read_soon(agent)
+                            continue
+                        rest=REFRESH_REST*part['took']
+                        if rest>REFRESH_EVERY and age<rest:continue
+                items,stray,took=self._read_agent(agent)
+                parts[agent.id]=dict(at=time.monotonic(),items=items,stray=stray,took=took)
             with self.lock:
                 if generation==self.catalog_generation:
                     self._store_parts(parts)

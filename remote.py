@@ -887,6 +887,9 @@ class Handler(BaseHTTPRequestHandler):
             q = self._query()
             try:
                 # DeepSeek sessions in no workspace go under 其他对话, as in the desktop's Ungrouped (10-20)
+                watch = getattr(self.history, "watch", None)  # a stand-in history in the tests has none
+                if callable(watch):
+                    watch()
                 rows = self.history.catalog() + [dict(v, ungrouped=True) for v in self.history.ungrouped()]
                 if q.get("key"):
                     app=q.get("app", "")
