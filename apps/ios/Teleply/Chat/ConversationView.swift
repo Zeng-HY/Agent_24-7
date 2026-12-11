@@ -621,25 +621,23 @@ private struct ConversationMenu: View {
     }
 }
 
-/// 停止这一轮 (web .stop-turn): a light red capsule with red text in the title bar, kept apart from the ring and ⋯.
+/// 停止这一轮 (web .stop-turn): a red square on a light red circle in the title bar, kept apart from the ring and ⋯.
 private struct StopPill: View {
     let enabled: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text("停止这一轮")
-                .captionFont(.medium)
-                .foregroundStyle(Palette.stopInk.opacity(enabled ? 1 : 0.45))
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 12)
-                .frame(minHeight: 36)
-                .background(Palette.stopFill, in: Capsule())
-                .contentShape(Capsule())
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(Palette.stopInk.opacity(enabled ? 1 : 0.45))
+                .frame(width: 12, height: 12)
+                .frame(width: 36, height: 36)
+                .background(Palette.stopFill, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(PressScaleStyle())
         .disabled(!enabled)
+        .accessibilityLabel(Text("停止这一轮"))
         .accessibilityHint(Text(L(enabled ? "" : "暂时不能控制这个来源")))
     }
 }
