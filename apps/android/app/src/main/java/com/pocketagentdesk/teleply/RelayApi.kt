@@ -77,6 +77,9 @@ interface ReadApi {
     suspend fun filePdf(device:String,chat:String,file:String,limit:Long):ByteArray = throw ServiceFailure(404,detail="这里不能把文件转成 PDF")
     fun events(device: String, chat: String): kotlinx.coroutines.flow.Flow<LiveFrame> = kotlinx.coroutines.flow.emptyFlow()
     /** [fresh]: read the desktop now; otherwise the computer may answer from its read of the last 4 s (web state polls). */
+    suspend fun createSideChat(device: String, body: JSONObject): JSONObject =
+        throw ServiceFailure(404, detail = "这台电脑的遥应版本还不支持开侧边对话，请先更新电脑端")
+
     suspend fun fork(device: String, app: String, body: JSONObject): JSONObject = throw IllegalArgumentException("电脑端版本较旧，暂不支持分叉对话")
     suspend fun control(device: String, chat: String, fresh: Boolean = true): Control = Control()
     suspend fun command(device: String, route: String, body: JSONObject): JSONObject = error("当前来源不支持操作")
@@ -499,6 +502,17 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
      * they change on every read while it works and the phone shows none of them (it uses `queued`). Left out, a poll
      * that finds nothing new is the same state, and the page is not drawn again (10-27, every 2.5 s).
      */
+    override suspend fun createSideChat(device: String, body: JSONObject): JSONObject {
+        val json = body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val once = object : RequestBody() {
+            override fun contentType() = json.contentType()
+            override fun contentLength() = json.contentLength()
+            override fun writeTo(sink: okio.BufferedSink) = json.writeTo(sink)
+            override fun isOneShot() = true
+        }
+        return request(devicePath(device, "/api/console/sidechat/create"), stream = once, timeout = 100)
+    }
+
     override suspend fun fork(device: String, app: String, body: JSONObject): JSONObject {
         require(isValidAgentId(app)) { "来源应用无效" }
         return try {

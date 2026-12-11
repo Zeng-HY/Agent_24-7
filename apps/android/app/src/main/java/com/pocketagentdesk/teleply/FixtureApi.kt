@@ -20,6 +20,8 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         if (network.delay > 0) kotlinx.coroutines.delay(network.delay)
     }
 
+    override suspend fun createSideChat(device: String, body: JSONObject) = net().let { world.createSideChat(body) }
+
     override suspend fun fork(device: String, app: String, body: JSONObject): JSONObject {
         net()
         return world.fork(app, body)
@@ -401,6 +403,44 @@ class FixtureWorld {
         Chat("fixture-fork", "另一种方案", app = "codex", parent = "plan-demo", kind = "fork", readable = true, status = "running"),
         Chat("fixture-session", "独立子会话", app = "codex", parent = "plan-demo", kind = "side_session", readable = true, status = "idle"),
     )
+    private val sideRequests = mutableMapOf<String, Pair<List<Any>, String>>()
+    private var sideChatCount = 0
+
+    // JSONObject and JSONArray use reference equality. Compare settings by JSON content.
+    private fun sideChatSetting(value: Any): Any = when (value) {
+        is JSONObject -> value.keys().asSequence().associateWith { sideChatSetting(value.get(it)) }
+        is JSONArray -> (0 until value.length()).map { sideChatSetting(value.get(it)) }
+        else -> value
+    }
+
+    @Synchronized
+    fun createSideChat(body: JSONObject): JSONObject {
+        val requestId = body.opt("request_id") as? String ?: ""
+        if (!Regex("[0-9a-f]{32}").matches(requestId))
+            throw ServiceFailure(400, detail = "请求编号格式不对，尚未创建侧边对话", notSubmitted = true)
+        val parent = body.optJSONObject("parent") ?: JSONObject()
+        val app = body.string("app")
+        val text = body.string("text")
+        val settings = body.optJSONObject("settings") ?: JSONObject()
+        val signature = listOf(parent.string("app"), parent.string("id"), app, body.string("mode"),
+            text, body.string("quote"), sideChatSetting(settings))
+        sideRequests[requestId]?.let { (original, response) ->
+            if (signature != original) throw ServiceFailure(400, detail = "此请求已经提交，不能用同一编号发送不同内容", notSubmitted = true)
+            return JSONObject(response).put("repeated", true)
+        }
+        if (text.isBlank()) throw ServiceFailure(400, detail = "请输入侧边对话内容", notSubmitted = true)
+        val id = "fixture-side-${++sideChatCount}"
+        val title = text.replace(Regex("\\s+"), " ").trim().take(50)
+        val row = Chat(id, title, app = app, folder = parent.string("folder"), parent = parent.string("id"),
+            parentApp = parent.string("app"), parentTitle = parent.string("title"), kind = "side_chat", status = "running")
+        created += row to text
+        val response = JSONObject().put("ok", true).put("app", app).put("id", id).put("title", title)
+            .put("cwd", parent.string("cwd")).put("folder", row.folder).put("kind", row.kind)
+            .put("parent", row.parent).put("parent_app", row.parentApp)
+        sideRequests[requestId] = signature to response.toString()
+        return response
+    }
+
     private val forkRequests = mutableMapOf<Pair<String, String>, JSONObject>()
     private val forkPrompts = mutableMapOf<String, String>()
     fun fork(app: String, body: JSONObject): JSONObject = forkRequests.getOrPut(app to body.getString("request_id")) {

@@ -77,6 +77,23 @@ class RelayApiTest {
         }
     }
 
+    @Test fun createSideChatPostsToConsoleEndpointWithoutRetry() = runTest {
+        val id = newSideChatRequestId()
+        val body = buildSideChatRequestBody("codex", "parent", "标题", "cwd", "folder", "claude", "问题", "引用", id)
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+        response("""{"ok":true,"id":"unexpected"}""")
+        assertTrue(runCatching { api.createSideChat(device, body) }.exceptionOrNull() is ServiceFailure)
+        assertEquals(1, server.requestCount)
+        val call = server.takeRequest()
+        assertEquals("POST", call.method)
+        assertEquals("/d/$device/api/console/sidechat/create", call.requestUrl!!.encodedPath)
+        val sent = JSONObject(call.body.readUtf8())
+        assertEquals(setOf("parent", "app", "mode", "text", "quote", "settings", "request_id"), sent.keys().asSequence().toSet())
+        assertEquals(listOf("claude", "side_chat", "问题", "引用", id), listOf("app","mode","text","quote","request_id").map(sent::getString))
+        assertEquals(0, sent.getJSONObject("settings").length())
+        assertEquals(listOf("codex","parent","标题","cwd","folder"), listOf("app","id","title","cwd","folder").map(sent.getJSONObject("parent")::getString))
+    }
+
     @Test fun forkUsesSinglePostAndExplainsMissingRoute() = runTest {
         val body = JSONObject().put("id", "parent").put("prompt", "问题").put("request_id", "fixed").put("environment", "same-directory")
         response("""{"ok":true,"id":"child","prompt_sent":true}""")

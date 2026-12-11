@@ -376,7 +376,83 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
     }
 
+    private val sideChatState = MutableStateFlow(SideChatState())
+    internal val sideChat = sideChatState.asStateFlow()
+    private var sideChatJob: Job? = null
+
     init { launch() }
+
+    private fun resetSideChat() {
+        sideChatJob?.cancel()
+        sideChatJob = null
+        sideChatState.value = SideChatState()
+    }
+
+    fun openSideChat(quote: String = "") {
+        val s = state.value
+        if (!canOpenSideChat(s)) return
+        sideChatJob?.cancel()
+        sideChatState.value = SideChatState(open = true, targetApp = defaultSideChatApp(s), quote = truncateSideChatQuote(quote))
+    }
+
+    fun closeSideChat() {
+        if (!sideChatState.value.submitting) sideChatState.value = SideChatState()
+    }
+
+    private fun editSideChat(edit: (SideChatState) -> SideChatState) {
+        val cur = sideChatState.value
+        if (!cur.submitting && !cur.locked) sideChatState.value = edit(cur).copy(error = null)
+    }
+
+    fun updateSideChatApp(app: String) = editSideChat { it.copy(targetApp = app) }
+    fun updateSideChatQuestion(text: String) = editSideChat { it.copy(question = text) }
+    fun updateSideChatQuote(quote: String) = editSideChat { it.copy(quote = quote) }
+
+    fun submitSideChat(generateId: () -> String = ::newSideChatRequestId) {
+        val s = state.value
+        val cur = sideChatState.value
+        val device = s.device ?: return
+        val parent = s.chat ?: return
+        val service = api ?: return
+        val text = cur.question.trim()
+        if (!cur.open || cur.submitting || !canOpenSideChat(s) || text.isEmpty()) return
+        val (id, tracker) = cur.tracker.nextRequestId(cur.targetApp, text, cur.quote, generateId)
+        val meta = runCatching { JSONObject(s.runtime) }.getOrDefault(JSONObject())
+        val folder = parent.folder.ifBlank { meta.string("folder") }
+        val body = buildSideChatRequestBody(s.app, parent.id, parent.title, meta.string("cwd"), folder, cur.targetApp, text, cur.quote, id)
+        val submitted = cur.copy(submitting = true, error = null, tracker = tracker)
+        sideChatState.value = submitted
+        sideChatJob = viewModelScope.launch {
+            try {
+                val result = service.createSideChat(device.id, body)
+                currentCoroutineContext().ensureActive()
+                val childId = result.string("id")
+                if (!result.optBoolean("ok") || childId.isBlank()) throw ServiceFailure(400, detail = result.string("error"))
+                val app = result.string("app").ifBlank { cur.targetApp }
+                val title = result.string("title").ifBlank { text.replace(Regex("\\s+"), " ").trim().take(50) }
+                val child = Chat(childId, title, folder = result.string("folder").ifBlank { folder }, status = "running",
+                    app = app, parent = parent.id, parentTitle = parent.title, parentApp = s.app, kind = result.string("kind").ifBlank { "side_chat" })
+                sideChatState.value = SideChatState()
+                onChatActivity(device.id, app, childId, child)
+                operation { g -> useSource(app); readChat(g, child) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                val failed = submitted.copy(submitting = false)
+                sideChatState.value = when ((e as? ServiceFailure)?.status) {
+                    401 -> {
+                        mutable.value = state.value.copy(screen = Screen.Login, expired = true, error = e.message)
+                        SideChatState()
+                    }
+                    400 -> failed.copy(locked = false, error = e.detail.ifBlank { "没建成，请改一下再试" }, tracker = tracker.copy(forceNewAfter400 = true))
+                    404 -> failed.copy(locked = false, error = "这台电脑的遥应版本还不支持开侧边对话，请先更新电脑端")
+                    504 -> failed.copy(locked = true, error = "电脑还在创建，稍后点「再试一次」查看结果（不会重复建）")
+                    else -> failed.copy(locked = true, error = "没收到电脑的回复。点「再试一次」，不会重复建。")
+                }
+            }
+        }
+    }
     /** Starts as the app opens: the saved service, or the default one, with the mark shown meanwhile (web booting). */
     private fun launch() = operation { g ->
         // A move that fails (the phone's storage) is tried again at the next start; the app starts all the same.
@@ -433,6 +509,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
      * it is online, the only computer when there is one, otherwise 我的电脑. A server out of reach leaves 登录 with why.
      */
     private suspend fun restore(g: Int) {
+        resetSideChat()
         lastListRevision = null; lastListRevisionDevice = ""
         promotions.clear()
         resetLayout()
@@ -556,6 +633,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     }
     /** What 退出登录 leaves: 登录 on the same service, nothing of the account or of where it was; [note] under the form. */
     private suspend fun signedOut(g:Int,s:ReaderState,note:String?=null) {
+        resetSideChat()
         lastListRevision = null; lastListRevisionDevice = ""
         promotions.clear()
         resetLayout()
@@ -711,6 +789,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
     }
     fun select(device: Computer) = operation { g ->
+        resetSideChat()
         lastListRevision = null; lastListRevisionDevice = ""
         promotions.clear()
         resetLayout()
@@ -1405,6 +1484,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
     }
     fun fixture() {
+        resetSideChat()
         lastListRevision = null; lastListRevisionDevice = ""
         promotions.clear()
         resetLayout()
