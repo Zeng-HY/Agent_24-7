@@ -109,6 +109,33 @@ struct ChatListView: View {
 
     @ViewBuilder
     private var rows: some View {
+        let sections = model.visibleConsoleSections(query: query)
+        if !sections.isEmpty {
+            ForEach(consoleItems(sections)) { item in
+                switch item {
+                case .header(let section):
+                    consoleHeader(section).plainRow()
+                case .entry(let section, let entry, let first):
+                    if let chat = entry.chat {
+                        row(ListItem(id: item.id, kind: .chat(chat, first: first))).plainRow()
+                    } else {
+                        MissingConsoleRow(title: entry.fallbackTitle, app: entry.app, first: first, catalog: model.catalog)
+                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                if section.isPinned && model.consoleLayout != nil {
+                                    Button { model.unpinChat(key: entry.key) } label: {
+                                        Label("取消置顶", systemImage: "pin.slash")
+                                    }
+                                    .tint(.orange)
+                                }
+                            }
+                            .plainRow()
+                    }
+                }
+            }
+            Text("全部对话").noteFont().foregroundStyle(Palette.muted)
+                .padding(.leading, 8).padding(.top, 16).padding(.bottom, 4)
+                .accessibilityAddTraits(.isHeader).plainRow().id("console:all")
+        }
         if model.chats.isEmpty {
             if !model.listPageBusy && failure == nil {
                 EmptyList(model: model, searching: !query.trimmingCharacters(in: .whitespaces).isEmpty) {
@@ -130,6 +157,73 @@ struct ChatListView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 24)
                     .plainRow()
+            }
+        }
+    }
+
+    private enum ConsoleListItem: Identifiable {
+        case header(ConsoleSection)
+        case entry(ConsoleSection, ConsoleSectionEntry, Bool)
+
+        var id: String {
+            switch self {
+            case .header(let section): "console:head:" + section.id
+            case .entry(let section, let entry, _): "console:row:" + section.id + ":" + entry.key
+            }
+        }
+    }
+
+    private func consoleItems(_ sections: [ConsoleSection]) -> [ConsoleListItem] {
+        var items: [ConsoleListItem] = []
+        for section in sections {
+            items.append(.header(section))
+            if !model.isConsoleSectionCollapsed(section) {
+                for (index, entry) in section.entries.enumerated() {
+                    items.append(.entry(section, entry, index == 0))
+                }
+            }
+        }
+        return items
+    }
+
+    private static let groupColors = ["slate": "#64748B", "blue": "#3B82F6", "green": "#10B981",
+                                      "amber": "#F59E0B", "coral": "#EF4444", "purple": "#8B5CF6"]
+
+    private func consoleHeader(_ section: ConsoleSection) -> some View {
+        let collapsed = model.isConsoleSectionCollapsed(section)
+        return Button(action: chrome.tap {
+            withAnimation(.easeOut(duration: 0.2)) { model.toggleConsoleSection(section) }
+        }) {
+            HStack(spacing: 8) {
+                if section.isPinned {
+                    Image(systemName: "pin.fill").font(.caption).foregroundStyle(Palette.accent)
+                } else {
+                    Circle().fill(Palette.color(hex: Self.groupColors[section.color] ?? "#3B82F6") ?? Palette.accent)
+                        .frame(width: 8, height: 8)
+                }
+                Text(section.isPinned ? L("置顶") : (section.title == "未命名分组" ? L("未命名分组") : section.title))
+                    .noteFont(.semibold).foregroundStyle(Palette.ink).lineLimit(1)
+                Text("\(section.entries.count)").captionFont().foregroundStyle(Palette.muted)
+                Spacer()
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.caption).foregroundStyle(Palette.muted)
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPressStyle())
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityHint(Text(L(collapsed ? "展开分组" : "收起分组")))
+    }
+
+    @ViewBuilder
+    private func pinSwipeButton(for chat: Chat) -> some View {
+        if !chat.group && chat.kind.isEmpty && model.consoleLayout != nil {
+            if model.isChatPinned(chat) {
+                Button { model.unpinChat(chat) } label: { Label("取消置顶", systemImage: "pin.slash") }
+                    .tint(.orange)
+            } else {
+                Button { model.pinChat(chat) } label: { Label("置顶", systemImage: "pin") }
+                    .tint(Palette.accent)
             }
         }
     }
@@ -174,6 +268,9 @@ struct ChatListView: View {
                     }
                     .tint(Color(red: 0x63 / 255, green: 0x66 / 255, blue: 0xF1 / 255))
                 }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                pinSwipeButton(for: chat)
             }
         case .fold(let chat, let depth):
             let key = rowKey(chat)

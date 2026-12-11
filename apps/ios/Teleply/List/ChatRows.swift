@@ -244,3 +244,30 @@ struct ChildRow: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+struct MissingConsoleRow: View {
+    let title: String
+    let app: String
+    var first = false
+    var catalog: AgentCatalogSnapshot = .current
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !first {
+                Rectangle().fill(scheme == .dark ? Palette.line : Palette.panel).frame(height: 1)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    if !app.isEmpty { SourceBadge(app: app, catalog: catalog).opacity(0.45) }
+                    Text(title).bodyFont(.semibold).foregroundStyle(Palette.muted).lineLimit(1)
+                }
+                Text("找不到了").noteFont().foregroundStyle(Palette.muted)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 14)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
