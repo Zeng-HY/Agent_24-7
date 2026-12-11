@@ -38,13 +38,10 @@ function initializeConsoleUI() {
   const forcedConsole = params.get('console') === '1';
   const forcedMobile = params.get('mobile') === '1';
   const embeddedNative = params.get('embedded') === '1';
-  const wideMedia = matchMedia('(min-width: 960px)');
   if (embeddedNative) root.dataset.embedded = '1';
 
   function shouldUseConsole() {
-    if (forcedMobile) return false;
-    if (forcedConsole) return true;
-    return wideMedia.matches && phoneSystem() === '';
+    return forcedConsole && !forcedMobile;
   }
 
   function isDesktop() {
@@ -2688,8 +2685,6 @@ function initializeConsoleUI() {
     else unmountDesktop();
   }
 
-  wideMedia.addEventListener('change', syncLayoutMode);
-
   // ---- Sidebar width drag resizer (rAF-throttled for 60fps resizing)
   resizer.addEventListener('pointerdown', e => {
     if (e.button !== 0 || !isDesktop()) return;
@@ -2761,8 +2756,10 @@ function initializeConsoleUI() {
   }
 
   document.addEventListener('paste', e => {
+    if (!isDesktop()) return;
     const target = e.target;
     if (!target || !e.clipboardData) return;
+    if ((e.clipboardData.getData('text/plain') || '').trim()) return;
     if (target.id === 'newText' || target.closest?.('#newSheet .new-composer')) {
       const imgs = extractImages(e.clipboardData.items);
       if (imgs.length && window.newChatUI?.addFiles) {

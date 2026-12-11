@@ -93,48 +93,77 @@
   // ---- Safe LaTeX Math Tokenization (protects fenced code, inline code, escaped \$, and $100 currency)
   const TOKEN_PREFIX = 'TPMATHSLOT';
   const TOKEN_RE = /TPMATHSLOT(\d+)END/g;
+  // What may stand in front of a display formula or a code fence on its line: indent, quote marks, one list marker.
+  const LINE_PREFIX = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?/;
+  const QUOTE_PREFIX = /^[ \t]*(?:>[ \t]?)+/;
+
+  // The content test every formula must pass: something in it has to look like maths.
+  function mathLike(tex) {
+    const t = tex.trim();
+    if (!t || t.includes('`')) return false;
+    if (/\\[A-Za-z]/.test(t) || /[\^_=+\-<>|0-9]/.test(t) || /^[A-Za-zα-ωΑ-Ω][0-9']*$/.test(t)) return true;
+    // Plain letters count only in a short bracket, factorial or fraction form: f(x), (a, b), n!, a/b.
+    // Running text between two marks ("or so") and a Makefile path ("(OBJ)/") are not that.
+    return t.length <= 40 && /^[A-Za-z(][A-Za-z0-9()\[\],.!\/*' ]*$/.test(t) && /[()!\/]/.test(t) &&
+      !/[A-Za-z]{4,}/.test(t) && !/\/$/.test(t) && !/[A-Za-z] +[A-Za-z]/.test(t) &&
+      (t.match(/\(/g) || []).length === (t.match(/\)/g) || []).length;
+  }
 
   function extractMath(src) {
     if (!src || (!src.includes('$') && !src.includes('\\(') && !src.includes('\\['))) {
       return {text: src, slots: []};
     }
     const slots = [];
-    const put = (tex, display) => {
+    // block: a display formula on a line with nothing in front (and not a table row) becomes its own paragraph;
+    // any other formula stays exactly where it was typed, so lists, quotes and tables keep their shape.
+    const put = (tex, display, block, raw) => {
       const id = slots.length;
-      slots.push({tex, display});
-      return display ? `\n\n${TOKEN_PREFIX}${id}END\n\n` : `${TOKEN_PREFIX}${id}END`;
+      slots.push({tex, display, block, raw});
+      return block ? `\n\n${TOKEN_PREFIX}${id}END\n\n` : `${TOKEN_PREFIX}${id}END`;
+    };
+    const n = src.length;
+    const lineStartOf = i => src.lastIndexOf('\n', i - 1) + 1;
+    const lineEndOf = i => { const e = src.indexOf('\n', i); return e < 0 ? n : e; };
+    const fenceOpen = line => {
+      const m = line.slice(line.match(LINE_PREFIX)[0].length).match(/^(`{3,}|~{3,})(.*)$/);
+      if (!m || (m[1][0] === '`' && m[2].includes('`'))) return null;
+      return {ch: m[1][0], len: m[1].length};
+    };
+    const fenceClose = (line, f) => {
+      const m = line.match(/^[ \t>]*(`{3,}|~{3,})[ \t]*$/);
+      return !!m && m[1][0] === f.ch && m[1].length >= f.len;
+    };
+    // A display formula from a (after the opening mark) to b (before the closing mark); null when a rule is broken.
+    const displayTex = (a, b, prefix, maxLines) => {
+      const body = src.slice(a, b);
+      if (body.includes('`')) return null;
+      const lines = body.split('\n');
+      if (maxLines && lines.length > maxLines) return null;
+      for (let k = 1; k < lines.length - 1; k++) {
+        if (/^[ \t>]*$/.test(lines[k]) || fenceOpen(lines[k])) return null;
+      }
+      if (prefix.includes('>')) for (let k = 1; k < lines.length; k++) lines[k] = lines[k].replace(QUOTE_PREFIX, '');
+      const tex = lines.join('\n').trim();
+      return tex.length <= 4000 && mathLike(tex) ? tex : null;
     };
 
     let out = '';
     let i = 0;
-    const n = src.length;
 
     while (i < n) {
-      // 1) Fenced code block at start of line (``` or ~~~)
-      if ((i === 0 || src[i - 1] === '\n') && /^[ \t]{0,3}(`{3,}|~{3,})/.test(src.slice(i, i + 12))) {
-        const m = src.slice(i).match(/^[ \t]{0,3}(`{3,}|~{3,})/);
-        if (m) {
-          const fence = m[1];
-          const ch = fence[0];
-          const len = fence.length;
-          const lineEnd = src.indexOf('\n', i);
-          if (lineEnd < 0) { out += src.slice(i); break; }
-          let j = lineEnd + 1;
-          let closedEnd = n;
+      // 1) Fenced code block (``` or ~~~), checked at every line start; copied through its closing fence untouched
+      if (i === 0 || src[i - 1] === '\n') {
+        const le = lineEndOf(i);
+        const fence = fenceOpen(src.slice(i, le));
+        if (fence) {
+          let j = le < n ? le + 1 : n, end = n;
           while (j < n) {
-            const nextNl = src.indexOf('\n', j);
-            const endLine = nextNl < 0 ? n : nextNl;
-            const line = src.slice(j, endLine);
-            const cm = line.match(/^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/);
-            if (cm && cm[1][0] === ch && cm[1].length >= len) {
-              closedEnd = nextNl < 0 ? n : nextNl + 1;
-              break;
-            }
-            if (nextNl < 0) break;
-            j = nextNl + 1;
+            const e = lineEndOf(j);
+            if (fenceClose(src.slice(j, e), fence)) { end = e < n ? e + 1 : n; break; }
+            j = e < n ? e + 1 : n;
           }
-          out += src.slice(i, closedEnd);
-          i = closedEnd;
+          out += src.slice(i, end);
+          i = end;
           continue;
         }
       }
@@ -162,51 +191,59 @@
         continue;
       }
 
-      // 4) Display math \[ ... \]
+      // 4) Display math \[ ... \]: \[ first on its line (after the prefix), \] last on its line
       if (src[i] === '\\' && src[i + 1] === '[') {
+        const head = src.slice(lineStartOf(i), i);
         const closeAt = src.indexOf('\\]', i + 2);
-        if (closeAt > i + 2) {
-          const tex = src.slice(i + 2, closeAt).trim();
+        if (head.match(LINE_PREFIX)[0].length === head.length && closeAt >= 0 &&
+            /^[ \t]*$/.test(src.slice(closeAt + 2, lineEndOf(closeAt)))) {
+          const tex = displayTex(i + 2, closeAt, head, 60);
           if (tex) {
-            out += put(tex, true);
+            out += put(tex, true, head === '', src.slice(i, closeAt + 2));
             i = closeAt + 2;
             continue;
           }
         }
       }
 
-      // 5) Inline math \( ... \)
+      // 5) Inline math \( ... \) on one line
       if (src[i] === '\\' && src[i + 1] === '(') {
+        const prev = i > 0 ? src[i - 1] : '';
         const closeAt = src.indexOf('\\)', i + 2);
-        if (closeAt > i + 2 && !src.slice(i + 2, closeAt).includes('\n\n')) {
+        if (!/[A-Za-z0-9_\\]/.test(prev) && closeAt >= 0 && closeAt < lineEndOf(i)) {
           const tex = src.slice(i + 2, closeAt).trim();
-          if (tex) {
-            out += put(tex, false);
+          if (mathLike(tex)) {
+            out += put(tex, false, false, src.slice(i, closeAt + 2));
             i = closeAt + 2;
             continue;
           }
         }
       }
 
-      // 6) Display math $$ ... $$
+      // 6) Display math $$ ... $$ inside one paragraph; a pair that is no formula stays as typed
       if (src[i] === '$' && src[i + 1] === '$') {
         const closeAt = src.indexOf('$$', i + 2);
         if (closeAt > i + 2) {
-          const tex = src.slice(i + 2, closeAt).trim();
+          const ls = lineStartOf(i);
+          const line = src.slice(ls, lineEndOf(i));
+          const prefix = line.match(LINE_PREFIX)[0];
+          const tex = displayTex(i + 2, closeAt, prefix, 0);
           if (tex) {
-            out += put(tex, true);
+            out += put(tex, true, prefix === '' && line[0] !== '|', src.slice(i, closeAt + 2));
             i = closeAt + 2;
             continue;
           }
         }
+        out += '$$';
+        i += 2;
+        continue;
       }
 
-      // 7) Single-dollar inline math $ ... $
-      if (src[i] === '$' && src[i + 1] !== '$') {
+      // 7) Single-dollar inline math $ ... $ on one line
+      if (src[i] === '$') {
         const prevCh = i > 0 ? src[i - 1] : '';
         const nextCh = i + 1 < n ? src[i + 1] : '';
-        // Do not open inline math if preceded by alphanumeric/dollar or followed by whitespace
-        if (!/[0-9A-Za-z$]/.test(prevCh) && nextCh && !/\s/.test(nextCh)) {
+        if (!/[A-Za-z0-9$\\]/.test(prevCh) && nextCh && !/\s/.test(nextCh)) {
           let j = i + 1;
           let found = -1;
           while (j < n) {
@@ -216,18 +253,15 @@
             if (ch === '$') {
               const beforeClose = src[j - 1];
               const afterClose = j + 1 < n ? src[j + 1] : '';
-              if (!/\s/.test(beforeClose) && !/[0-9]/.test(afterClose)) {
-                found = j;
-              }
+              if (!/\s/.test(beforeClose) && beforeClose !== '\\' && !/[A-Za-z0-9$({]/.test(afterClose)) found = j;
               break;
             }
             j++;
           }
-          if (found > i + 1 || (found === i + 2 && /[A-Za-zα-ωΑ-Ω]/.test(src[i + 1]))) {
+          if (found > i + 1) {
             const inner = src.slice(i + 1, found);
-            // Skip plain currency lookalikes such as "$100" when another $ occurred on the line
-            if (!/^\d+(?:[.,]\d+)*$/.test(inner)) {
-              out += put(inner, false);
+            if (inner.length <= 300 && mathLike(inner)) {
+              out += put(inner, false, false, src.slice(i, found + 1));
               i = found + 1;
               continue;
             }
@@ -279,11 +313,16 @@
 
     // 2) Hydrate KaTeX math slots safely into sanitized text nodes (skipping <code> / <pre>)
     if (slots.length) {
+      // A placeholder that was not turned into a formula goes back to what was typed (code, attribute values).
+      const restore = value => value.replace(TOKEN_RE, (m, id) => slots[Number(id)]?.raw ?? m);
+      for (const node of tpl.content.querySelectorAll('*')) {
+        for (const attr of [...node.attributes]) {
+          if (attr.value.includes(TOKEN_PREFIX)) attr.value = restore(attr.value);
+        }
+      }
       const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_TEXT, {
         acceptNode(node) {
           if (!node.nodeValue || !node.nodeValue.includes(TOKEN_PREFIX)) return NodeFilter.FILTER_REJECT;
-          const p = node.parentElement;
-          if (p && p.closest('code, pre, .code-wrap')) return NodeFilter.FILTER_REJECT;
           return NodeFilter.FILTER_ACCEPT;
         },
       });
@@ -291,6 +330,10 @@
       while (walker.nextNode()) targets.push(walker.currentNode);
 
       for (const textNode of targets) {
+        if (textNode.parentElement?.closest('code, pre, .code-wrap')) {
+          textNode.nodeValue = restore(textNode.nodeValue);
+          continue;
+        }
         const raw = textNode.nodeValue;
         TOKEN_RE.lastIndex = 0;
         let last = 0;
@@ -300,8 +343,9 @@
           if (match.index > last) frag.append(document.createTextNode(raw.slice(last, match.index)));
           const slot = slots[Number(match[1])];
           if (slot) {
-            const holder = document.createElement(slot.display ? 'div' : 'span');
+            const holder = document.createElement(slot.block ? 'div' : 'span');
             holder.className = slot.display ? 'tp-math-block' : 'tp-math-inline';
+            if (slot.display && !slot.block) holder.style.display = 'block';
             if (window.katex && typeof window.katex.renderToString === 'function') {
               try {
                 holder.innerHTML = window.katex.renderToString(slot.tex, {
@@ -338,6 +382,7 @@
     return tpl.innerHTML;
   }
 
+  window.extractMarkdownMath = extractMath;
   window.renderMarkdown = (text, copyable = false) => {
     const {text: prepared, slots} = extractMath(String(text));
     const sanitized = DOMPurify.sanitize(parser.render(prepared, {referenceIndex: 0, codeIndex: 0, copyable}), {

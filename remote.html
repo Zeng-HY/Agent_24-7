@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script src="/theme.js"></script>
-<script>(()=>{try{const p=new URLSearchParams(location.search),ua=navigator.userAgent,phone=/iPhone|iPad|iPod|Android/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);if(p.get('mobile')!=='1'&&(p.get('console')==='1'||(matchMedia('(min-width: 960px)').matches&&!phone)))document.documentElement.dataset.console='1';const pf=window.fetch.bind(window);window.__arSilentFetchWrapped=true;window.fetch=function(input,init){if(document.documentElement.dataset.console==='1'){try{const r=typeof input==='string'||input instanceof URL?String(input):input?.url||'',u=new URL(r,location.href),open=u.pathname==='/api/chat/open'||/^\/api\/agents\/[^/]+\/open$/.test(u.pathname);if(u.origin===location.origin&&u.pathname.startsWith('/api/')&&!open){const h=new Headers(init?.headers||(input instanceof Request?input.headers:undefined)||{});if(!h.has('X-Teleply-Silent'))h.set('X-Teleply-Silent','1');init={...(init||{}),headers:h};}}catch(e){}}return pf(input,init);};}catch(e){}})();</script>
+<script>(()=>{try{const p=new URLSearchParams(location.search);if(p.get('mobile')!=='1'&&p.get('console')==='1')document.documentElement.dataset.console='1';const pf=window.fetch.bind(window);window.__arSilentFetchWrapped=true;window.fetch=function(input,init){if(document.documentElement.dataset.console==='1'){try{const r=typeof input==='string'||input instanceof URL?String(input):input?.url||'',u=new URL(r,location.href),open=u.pathname==='/api/chat/open'||/^\/api\/agents\/[^/]+\/open$/.test(u.pathname);if(u.origin===location.origin&&u.pathname.startsWith('/api/')&&!open){const h=new Headers(init?.headers||(input instanceof Request?input.headers:undefined)||{});if(!h.has('X-Teleply-Silent'))h.set('X-Teleply-Silent','1');init={...(init||{}),headers:h};}}catch(e){}}return pf(input,init);};}catch(e){}})();</script>
 <script src="/markdown-it.min.js"></script>
 <script src="/purify.min.js"></script>
 <link rel="stylesheet" href="/katex/katex.min.css?v=__TELEPLY_VERSION__">
@@ -602,7 +602,7 @@ function delegationQuery() {
     const saved = localStorage.getItem('lbr_group_delegated');
     if (saved === '1') return '&group_delegated=1';
     if (saved === '0') return '';
-    const isDesktop = document.documentElement.dataset.console === '1' || new URLSearchParams(location.search).get('console') === '1';
+    const isDesktop = document.documentElement.dataset.console === '1';
     return isDesktop ? '&group_delegated=1' : '';
   }
   catch (_) { return ''; }
@@ -1082,7 +1082,7 @@ function showNote(text, cls, withEnter) {
   if (withEnter) { const b = el('button', 'tiny', '再按一次回车'); b.style.marginLeft = '8px'; b.onclick = pressEnterAgain; n.appendChild(b); }
 }
 function hideNote() { $('cvNote').style.display = 'none'; }
-function autoGrow() { const t = $('cvText'); t.style.height = 'auto'; const maxH = Math.round(window.innerHeight * (document.documentElement.dataset.console === '1' ? 0.28 : 0.4)); const rawH = t.scrollHeight + 2; t.style.height = Math.min(rawH, maxH) + 'px'; t.style.overflowY = rawH > maxH ? 'auto' : 'hidden'; }
+function autoGrow() { const t = $('cvText'); t.style.height = 'auto'; if (document.documentElement.dataset.console !== '1') { t.style.height = Math.min(t.scrollHeight + 2, window.innerHeight * 0.4) + 'px'; return; } const maxH = Math.round(window.innerHeight * 0.28); const rawH = t.scrollHeight + 2; t.style.height = Math.min(rawH, maxH) + 'px'; t.style.overflowY = rawH > maxH ? 'auto' : 'hidden'; }
 $('cvText').addEventListener('input', () => { autoGrow(); clearTimeout($('cvText')._d); $('cvText')._d = setTimeout(saveDraft, 600); });
 $('cvText').addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendConv(); }
