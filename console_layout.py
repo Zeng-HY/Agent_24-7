@@ -459,11 +459,15 @@ class ConsoleLayoutStore:
             raise ValueError(f"不支持的布局操作：{action}")
 
 
-RUNNABLE_EXTS = {
-    ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".vbe",
-    ".js", ".jse", ".wsf", ".wsh", ".scr", ".com", ".hta",
-    ".reg", ".lnk", ".cpl", ".msc", ".jar",
-}
+# Assistant links can point anywhere. Only hand listed document and media types to the default app.
+# Reveal scripts, active browser formats, macro-enabled Office extensions, archives and shortcuts instead.
+LOOPBACK_IPS = ("127.0.0.1", "::1")
+OPENABLE_EXTS = frozenset({
+    ".txt", ".md", ".markdown", ".log", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".toml", ".ini",
+    ".pdf", ".rtf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico",
+    ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".mp4", ".mov", ".mkv", ".avi", ".webm",
+})
 PROXY_HEADERS = (
     "Tailscale-User-Login",
     "X-Forwarded-For",
@@ -517,7 +521,7 @@ def open_local_target(
     explorer_runner: Any = None,
 ) -> dict[str, Any]:
     """Open a local file or folder directly on this Windows PC (strictly loopback-only)."""
-    if client_ip not in ("127.0.0.1", "::1"):
+    if client_ip not in LOOPBACK_IPS:
         raise PermissionError("仅允许在电脑本机中控台打开本地路径")
     if headers is not None:
         for h in PROXY_HEADERS:
@@ -558,7 +562,7 @@ def open_local_target(
         run_explorer(["explorer.exe", str(target)])
         return {"ok": True, "opened": "folder", "path": str(target), "text": f"已打开文件夹「{target.name or str(target)}」"}
 
-    if mode == "reveal" or target.suffix.lower() in RUNNABLE_EXTS or run_open is None:
+    if mode == "reveal" or target.suffix.lower() not in OPENABLE_EXTS or run_open is None:
         run_explorer(["explorer.exe", f"/select,{target}"])
         return {"ok": True, "opened": "reveal", "path": str(target), "text": f"已在文件夹中定位「{target.name}」"}
 
@@ -619,7 +623,7 @@ def preview_local_target(
     import file_text
     import office_preview
 
-    if client_ip not in ("127.0.0.1", "::1"):
+    if client_ip not in LOOPBACK_IPS:
         raise PermissionError("仅允许在电脑本机中控台预览本地文件")
     if headers is not None:
         for h in PROXY_HEADERS:
@@ -829,7 +833,7 @@ def resolve_preview_binary(
     import file_policy
     import office_preview
 
-    if client_ip and client_ip not in LOOPBACK_IPS:
+    if client_ip not in LOOPBACK_IPS:
         raise PermissionError("仅允许本机桌面端预览本地文件")
     if headers is not None:
         for h in PROXY_HEADERS:

@@ -302,7 +302,8 @@ class Handler(BaseHTTPRequestHandler):
     def upstream(self):
         return self.server.backend_port, {
             'Host': f'127.0.0.1:{self.server.backend_port}',
-            'Cookie': 'lbr=' + self.server.backend_token, 'Connection': 'close'}
+            'Cookie': 'lbr=' + self.server.backend_token, 'Connection': 'close',
+            'X-AgentRemote-Relay': '1'}
 
     def do_GET(self):
         self.handle_request()
