@@ -13,6 +13,17 @@ import androidx.compose.ui.unit.dp
 @Config(sdk=[35],qualifiers="w412dp-h892dp-xxhdpi",application=android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReaderRobolectricTest:ReaderUiScenarios() {
+    @Test fun calloutRendersChineseTitleWithoutRawMarker() {
+        val theme = mutableStateOf("light")
+        compose.setContent { TeleplyTheme(theme.value) { Markdown("> [!WARNING]\n> 检查配置") } }
+        for (mode in listOf("light", "dark")) {
+            compose.runOnIdle { theme.value = mode }
+            compose.onNodeWithText("注意").assertIsDisplayed()
+            compose.onNodeWithText("检查配置").assertIsDisplayed()
+            compose.onNodeWithText("[!WARNING]", substring = true).assertDoesNotExist()
+        }
+    }
+
     /** The page drawn anew for another window width goes back where it stood (in memory, for the same read). */
     @Test @Config(qualifiers="w1200dp-h800dp-xhdpi") fun resizingMovesReaderWithoutDiscardingDraftOrPlace() {
         val width=mutableStateOf(1200.dp);launch(windowWidth=width);fixtureList()

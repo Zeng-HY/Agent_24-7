@@ -301,6 +301,10 @@ private fun wrappedImage(node: Node): Image? {
  */
 internal fun paragraphPieces(node: Node, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>): List<ParagraphPiece> {
     if (!containsImage(node)) return listOf(ParagraphPiece.Words(inline(node, ink, files, notes)))
+    return paragraphPieces(children(node), ink, files, notes)
+}
+
+internal fun paragraphPieces(nodes: List<Node>, ink: MdInk, files: List<FileRef>?, notes: List<FileNote>): List<ParagraphPiece> {
     val out = mutableListOf<ParagraphPiece>()
     var words = AnnotatedString.Builder()
     val links = mutableListOf<IntRange>()
@@ -312,7 +316,7 @@ internal fun paragraphPieces(node: Node, ink: MdInk, files: List<FileRef>?, note
             links.clear()
         }
     }
-    children(node).forEach { child ->
+    nodes.forEach { child ->
         val image = wrappedImage(child)
         val file = image?.let { files?.let { list -> pictureForImage(list, it.destination) } }
         val relative = image?.destination?.takeIf { files == null && localPath(it) == null && relativeResource(it) }
@@ -361,20 +365,17 @@ internal fun paragraphPieces(node: Node, ink: MdInk, files: List<FileRef>?, note
         }
         is org.commonmark.node.Paragraph -> {
             val pieces=remember(node,ink,files,notes) { paragraphPieces(node,ink,files,notes) }
-            if(pieces.size==1 && pieces[0] is ParagraphPiece.Words) Text((pieces[0] as ParagraphPiece.Words).text,style=body,modifier=textModifier)
-            else Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { pieces.forEach { piece ->
-                when(piece) {
-                    is ParagraphPiece.Words -> if(piece.text.isNotBlank()) Text(piece.text,style=body,modifier=textModifier)
-                    is ParagraphPiece.Picture -> MarkdownPicture(piece.file)
-                    is ParagraphPiece.Resource -> MarkdownResourcePicture(piece.source)
-                }
-            } }
+            ParagraphContent(pieces, body, textModifier)
         }
         is FencedCodeBlock -> CodePanel(node.info.ifBlank { "代码" },node.literal.removeSuffix("\n"),if(node.info.isBlank()) "复制代码" else "复制 ${node.info} 代码")
         is IndentedCodeBlock -> CodePanel("代码",node.literal.removeSuffix("\n"),"复制代码")
-        is BlockQuote -> Row(Modifier.height(IntrinsicSize.Min)) {
+        is BlockQuote -> {
+            val callout = remember(node) { parseCallout(node) }
+            if (callout != null) MarkdownCallout(callout, textModifier, ink, reader, files, notes)
+            else Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().background(p.line))
             Column(Modifier.padding(start=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) { children(node).forEach { MarkdownBlock(it,textModifier,ink,reader=reader,files=files,notes=notes) } }
+        }
         }
         is BulletList, is OrderedList -> Column(verticalArrangement=Arrangement.spacedBy(6.dp)) { children(node).forEachIndexed { index,item ->
             Row {
@@ -386,6 +387,64 @@ internal fun paragraphPieces(node: Node, ink: MdInk, files: List<FileRef>?, note
         is ThematicBreak -> HorizontalDivider(color=p.line)
         is HtmlBlock -> Text(node.literal,style=type.bodyMedium,modifier=textModifier) // Native text, never executable HTML.
         else -> children(node).forEach { MarkdownBlock(it,textModifier,ink,reader=reader,files=files,notes=notes) }
+    }
+}
+@Composable private fun ParagraphContent(pieces: List<ParagraphPiece>, body: TextStyle, textModifier: Modifier) {
+    if(pieces.size==1 && pieces[0] is ParagraphPiece.Words) Text((pieces[0] as ParagraphPiece.Words).text,style=body,modifier=textModifier)
+    else Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { pieces.forEach { piece ->
+        when(piece) {
+            is ParagraphPiece.Words -> if(piece.text.isNotBlank()) Text(piece.text,style=body,modifier=textModifier)
+            is ParagraphPiece.Picture -> MarkdownPicture(piece.file)
+            is ParagraphPiece.Resource -> MarkdownResourcePicture(piece.source)
+        }
+    } }
+}
+
+private val CalloutHeader = Regex("""^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\n?""", RegexOption.IGNORE_CASE)
+
+internal enum class CalloutKind(val title: String, val accent: Color, val lightBg: Color, val darkBg: Color, val lightTitle: Color, val darkTitle: Color) {
+    NOTE("说明", Color(0xFF3B82F6), Color(0xFF3B82F6).copy(alpha = 0.06f), Color(0xFF3B82F6).copy(alpha = 0.11f), Color(0xFF2563EB), Color(0xFF8AB4FF)),
+    TIP("提示", Color(0xFF10B981), Color(0xFF10B981).copy(alpha = 0.06f), Color(0xFF10B981).copy(alpha = 0.11f), Color(0xFF059669), Color(0xFF6EE7B7)),
+    IMPORTANT("重点", Color(0xFF8B5CF6), Color(0xFF8B5CF6).copy(alpha = 0.06f), Color(0xFF8B5CF6).copy(alpha = 0.12f), Color(0xFF7C3AED), Color(0xFFC4B5FD)),
+    WARNING("注意", Color(0xFFF59E0B), Color(0xFFF59E0B).copy(alpha = 0.07f), Color(0xFFF59E0B).copy(alpha = 0.12f), Color(0xFFD97706), Color(0xFFFCD34D)),
+    CAUTION("风险提示", Color(0xFFEF4444), Color(0xFFEF4444).copy(alpha = 0.07f), Color(0xFFEF4444).copy(alpha = 0.12f), Color(0xFFDC2626), Color(0xFFFCA5A5))
+}
+
+internal data class CalloutParts(val kind: CalloutKind, val firstParagraphInlines: List<Node>, val restBlocks: List<Node>)
+
+internal fun parseCallout(quote: BlockQuote): CalloutParts? {
+    val blocks = children(quote)
+    val paragraph = blocks.firstOrNull() as? org.commonmark.node.Paragraph ?: return null
+    val inlines = children(paragraph)
+    val text = inlines.firstOrNull() as? MdText ?: return null
+    val match = CalloutHeader.find(text.literal) ?: return null
+    val rest = text.literal.substring(match.range.last + 1)
+    val body = when {
+        rest.isNotEmpty() -> listOf(MdText(rest)) + inlines.drop(1)
+        inlines.getOrNull(1) is SoftLineBreak || inlines.getOrNull(1) is HardLineBreak -> inlines.drop(2)
+        else -> inlines.drop(1)
+    }
+    return CalloutParts(CalloutKind.valueOf(match.groupValues[1].uppercase()), body, blocks.drop(1))
+}
+
+@Composable private fun MarkdownCallout(parts: CalloutParts, textModifier: Modifier, ink: MdInk, reader: Boolean, files: List<FileRef>?, notes: List<FileNote>) {
+    val dark = LocalTeleply.current.dark
+    val kind = parts.kind
+    val type = MaterialTheme.typography
+    val hasBody = parts.firstParagraphInlines.isNotEmpty() || parts.restBlocks.isNotEmpty()
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (dark) kind.darkBg else kind.lightBg).height(IntrinsicSize.Min)) {
+        Box(Modifier.width(3.5.dp).fillMaxHeight().background(kind.accent))
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(kind.title, style = type.labelMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight(650)),
+                color = if (dark) kind.darkTitle else kind.lightTitle, modifier = Modifier.padding(bottom = if (hasBody) 4.dp else 0.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (parts.firstParagraphInlines.isNotEmpty()) {
+                    val pieces = remember(parts, ink, files, notes) { paragraphPieces(parts.firstParagraphInlines, ink, files, notes) }
+                    ParagraphContent(pieces, if (reader) type.reader else type.reading, textModifier)
+                }
+                parts.restBlocks.forEach { MarkdownBlock(it, textModifier, ink, reader = reader, files = files, notes = notes) }
+            }
+        }
     }
 }
 @Composable private fun MarkdownTable(node:TableBlock,ink:MdInk,files:List<FileRef>? = null,notes:List<FileNote> = emptyList()) {
