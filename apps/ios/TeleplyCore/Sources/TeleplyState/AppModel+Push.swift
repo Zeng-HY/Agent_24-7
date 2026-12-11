@@ -221,6 +221,7 @@ extension AppModel {
             let stored = await rememberedListSource(scope: scope, device: computer.id)
             guard current(g) else { return }
             let filter = fittedListSource(stored ?? listSource, known: known, multi: agentCatalog.snapshotIfAny(for: computer.id)?.multiList ?? true)
+            resetListRevision()
             device = nil
             chats = []
             clearReading()

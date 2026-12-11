@@ -149,6 +149,59 @@ public func sortsAfter(_ a: Chat, _ b: Chat, sort: String) -> Bool {
     return (a.app, a.id) > (b.app, b.id)
 }
 
+/// How long a row this phone moved to the front keeps that place when the computer's list does not show the change.
+public let promotionKeepMs: Int64 = 30_000
+
+/// A row this phone moved to the front itself (it sent to it, or made it) before the computer's list said so.
+/// [before] is the row's `updated` as the computer last gave it (nil for a conversation the list did not have);
+/// [created] is the row shown until the computer lists the new conversation.
+public struct ChatPromotion: Sendable, Equatable {
+    public var app: String
+    public var id: String
+    public var stamp: Int64
+    public var before: Int64?
+    public var created: Chat?
+    public var expires: Int64
+
+    public init(app: String, id: String, stamp: Int64, before: Int64?, created: Chat?, expires: Int64) {
+        self.app = app
+        self.id = id
+        self.stamp = stamp
+        self.before = before
+        self.created = created
+        self.expires = expires
+    }
+
+    public var key: String { app + ":" + id }
+}
+
+/// Whether the computer's first page already shows what the promotion stood in for.
+public func promotionCaughtUp(_ promotion: ChatPromotion, page: [Chat]) -> Bool {
+    guard let row = page.first(where: { $0.app == promotion.app && $0.id == promotion.id }) else { return false }
+    guard let before = promotion.before else { return true }
+    return row.updated > before
+}
+
+/// [rows] with the promoted row in front: first under 更新时间; under 创建时间 a listed row keeps its place and only
+/// a new one ([created], when [insert]) goes first. The other rows keep their order.
+public func promotedRows(_ rows: [Chat], _ promotion: ChatPromotion, sort: String, insert: Bool) -> [Chat] {
+    var rows = rows
+    if let index = rows.firstIndex(where: { $0.app == promotion.app && $0.id == promotion.id }) {
+        var row = rows[index]
+        if row.updated < promotion.stamp { row.updated = promotion.stamp }
+        if sort == "created" {
+            rows[index] = row
+        } else {
+            rows.remove(at: index)
+            rows.insert(row, at: 0)
+        }
+    } else if insert, var row = promotion.created {
+        if row.updated < promotion.stamp { row.updated = promotion.stamp }
+        rows.insert(row, at: 0)
+    }
+    return rows
+}
+
 /// The computer broke the contract (wrong identity, source or path), with Android's words for it.
 public struct ReadFailure: Error, Sendable, Equatable {
     public let message: String

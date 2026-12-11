@@ -32,6 +32,7 @@ extension AppModel {
         undoSerial += 1
         let serial = undoSerial
         hidden.insert(key)
+        promotions[key] = nil
         chats.removeAll { rowKey($0) == key }
         undo = ArchiveUndo(chat: chat, index: index, waiting: chat.app == "claude", serial: serial)
         let client = client

@@ -81,9 +81,13 @@ extension AppModel {
         let revision = groupingRevision
         let grouped = groupDelegated
         let asked = (listSource, query, listSort, listStatus)
+        listMergeAsked += 1
+        let serial = listMergeAsked
         let page = try await client.chatList(device: device.id, app: asked.0, query: asked.1, sort: asked.2, status: asked.3, groupDelegated: grouped)
         if let g, !current(g) { return }
         guard revision == groupingRevision, grouped == groupDelegated, self.device?.id == device.id, (listSource, query, listSort, listStatus) == asked else { return }
+        guard serial > listMergeApplied else { return }
+        listMergeApplied = serial
         let fresh = Set(page.items.map(rowKey))
         // 11-02: in a list of one state the first page speaks for every row up to its last. One of those it leaves out has
         // left that state (运行中: it ended). Kept, nothing would read it again: it said 运行中, its timer ticking, hours
@@ -96,7 +100,7 @@ extension AppModel {
         }
         let beyond = !kept.isEmpty
         // The 10 s read mostly brings the same rows: equal values are not written again (as ChatModel.take).
-        let merged = (page.items + kept).filter { !hidden.contains(rowKey($0)) }
+        let merged = withPromotions((page.items + kept).filter { !hidden.contains(rowKey($0)) }, page: page.items, device: device.id)
         if merged != chats { chats = merged }
         if !beyond {
             if listCursor != page.cursor { listCursor = page.cursor }
@@ -104,24 +108,61 @@ extension AppModel {
         }
     }
 
+    func fitsList(_ row: Chat) -> Bool {
+        !hidden.contains(rowKey(row)) && (listSource == "all" || listSourceIDs(listSource).contains(row.app))
+            && (query.isEmpty || row.title.localizedCaseInsensitiveContains(query) || row.folder.localizedCaseInsensitiveContains(query))
+            && (listStatus == "all" || listStatus == row.status)
+    }
+
     func promoteChat(device id: String, app: String, chat chatID: String, createdRow: Chat? = nil) {
         guard device?.id == id, !app.isEmpty, !chatID.isEmpty else { return }
-        let now = services.now()
-        let sort = listSort
-        let latest = chats.map(\.updated).max() ?? 0
-        let stamped = sort == "created" ? now : max(now, latest == .max ? latest : latest + 1)
-        if let index = chats.firstIndex(where: { $0.app == app && $0.id == chatID }) {
-            chats[index].updated = stamped
-        } else if var row = createdRow, !hidden.contains(rowKey(row)),
-                  listSource == "all" || listSourceIDs(listSource).contains(app),
-                  query.isEmpty || row.title.localizedCaseInsensitiveContains(query) || row.folder.localizedCaseInsensitiveContains(query),
-                  listStatus == "all" || listStatus == row.status {
-            row.updated = stamped
-            row.created = now
-            chats.append(row)
+        if promotionDevice != id {
+            promotions = [:]
+            promotionDevice = id
         }
-        chats.sort { sortsAfter($1, $0, sort: sort) }
+        let now = services.now()
+        let key = app + ":" + chatID
+        let latest = chats.map(\.updated).max() ?? 0
+        let stamp = max(now, latest == .max ? latest : latest + 1)
+        let listed = chats.first { $0.app == app && $0.id == chatID }
+        let earlier = promotions[key]
+        var made = earlier?.created
+        if made == nil, listed == nil, var row = createdRow {
+            row.created = now
+            made = row
+        }
+        guard listed != nil || made != nil else { return }
+        let before: Int64?
+        if let earlier { before = earlier.before } else { before = listed?.updated }
+        let promotion = ChatPromotion(app: app, id: chatID, stamp: stamp, before: before, created: made, expires: now + promotionKeepMs)
+        promotions[key] = promotion
+        var insert = false
+        if let made { insert = fitsList(made) }
+        let rows = promotedRows(chats, promotion, sort: listSort, insert: insert)
+        if rows != chats { chats = rows }
         if listRevisionDevice == id && listRevision != nil { refreshListAfterActivity() }
+    }
+
+    /// Rows this phone moved to the front stay there through a read of the first page until that page shows the change
+    /// itself, for 30 s at most: the computer's list can be seconds behind a send, and a new conversation is not in it at first.
+    func withPromotions(_ rows: [Chat], page: [Chat], device id: String) -> [Chat] {
+        guard !promotions.isEmpty else { return rows }
+        guard promotionDevice == id else {
+            promotions = [:]
+            return rows
+        }
+        let now = services.now()
+        var rows = rows
+        for promotion in promotions.values.sorted(by: { $0.stamp < $1.stamp }) {
+            if now >= promotion.expires || hidden.contains(promotion.key) || promotionCaughtUp(promotion, page: page) {
+                promotions[promotion.key] = nil
+                continue
+            }
+            var insert = false
+            if let made = promotion.created { insert = fitsList(made) }
+            rows = promotedRows(rows, promotion, sort: listSort, insert: insert)
+        }
+        return rows
     }
 
     func refreshListAfterActivity() {
@@ -172,8 +213,12 @@ extension AppModel {
 
     func resetListRevision() {
         pollListRevision(false)
+        listRefreshTask?.cancel()
+        listRefreshTask = nil
         listRevisionDevice = ""
         listRevision = nil
+        promotions = [:]
+        promotionDevice = ""
     }
 
     func pollListRevision(_ on: Bool) {
@@ -186,10 +231,11 @@ extension AppModel {
         listRevisionPoll = Task { [weak self] in
             while !Task.isCancelled {
                 guard let pacer = self?.services.pacer else { return }
-                if let self, self.foreground, self.listShown, !self.expired, !self.listPollHeld, let id = self.device?.id {
+                let held = self?.listPollHeld == true
+                if !held, let self, self.foreground, self.listShown, !self.expired, let id = self.device?.id {
                     await self.checkListRevision(device: id)
                 }
-                do { try await pacer.wait(.seconds(3)) } catch { return }
+                do { try await pacer.wait(held ? .seconds(1) : .seconds(3)) } catch { return }
             }
         }
     }

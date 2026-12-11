@@ -254,6 +254,10 @@ public final class AppModel {
     @ObservationIgnored var listRevisionPoll: Task<Void, Never>?
     @ObservationIgnored var listRevision: Int64?
     @ObservationIgnored var listRevisionDevice = ""
+    @ObservationIgnored var promotions: [String: ChatPromotion] = [:]
+    @ObservationIgnored var promotionDevice = ""
+    @ObservationIgnored var listMergeAsked = 0
+    @ObservationIgnored var listMergeApplied = 0
     @ObservationIgnored var treeTask: Task<Void, Never>?
     @ObservationIgnored var treeToken = 0
     /// The catalog kept for each computer this phone entered (AppModel+List), and the read under way for the one in use.
@@ -344,7 +348,8 @@ public final class AppModel {
             let made = job.pending["app"].string()
             let app = made.isEmpty ? job.app : made
             let title = job.pending["title"].string()
-            var row = Chat(id: job.createdID, title: title.isEmpty ? oneLine(job.text, limit: 50) : title)
+            let words = oneLine(job.text, limit: 50)
+            var row = Chat(id: job.createdID, title: !title.isEmpty ? title : words.isEmpty ? "新对话" : words)
             let folder = job.pending["folder"].string()
             row.folder = folder.isEmpty ? job.label : folder
             row.app = app
@@ -498,8 +503,6 @@ public final class AppModel {
 
     /// Back to nothing held for another account, service or the demo; the appearance and source stay.
     func clearAll() {
-        listRefreshTask?.cancel()
-        listRefreshTask = nil
         resetListRevision()
         recording?.close()
         recording = nil
@@ -848,6 +851,7 @@ public final class AppModel {
             let account = try await self.client.account()
             guard self.current(g) else { return }
             if let device = self.device, !account.devices.contains(where: { $0.id == device.id }) {
+                self.resetListRevision()
                 self.device = nil
                 self.chats = []
                 self.clearReading()
@@ -867,8 +871,6 @@ public final class AppModel {
             let stored = await self.rememberedListSource(scope: self.scope, device: computer.id)
             guard self.current(g) else { return }
             let filter = fittedListSource(stored ?? self.listSource, known: known, multi: self.agentCatalog.snapshotIfAny(for: computer.id)?.multiList ?? true)
-            self.listRefreshTask?.cancel()
-            self.listRefreshTask = nil
             self.resetListRevision()
             // Old content goes before selecting, even if the new selection fails.
             self.delegationRevision += 1
