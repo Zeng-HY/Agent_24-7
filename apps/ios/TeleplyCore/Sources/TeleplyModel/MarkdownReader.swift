@@ -40,6 +40,10 @@ public enum MarkdownPiece: Sendable, Equatable {
     case resource(String)
 }
 
+public enum CalloutKind: String, Sendable, Equatable, CaseIterable {
+    case note, tip, important, warning, caution
+}
+
 /// Markdown in the shapes the native renderer draws, the same set as Android's Markdown.kt: headings,
 /// paragraphs, code, quotes, lists, tables and rules. HTML stays literal text; a picture is drawn only when the
 /// computer listed it as one it can thumb ([pictureParagraph]); otherwise it stays a line of words, as in 0.9.0.
@@ -50,6 +54,7 @@ public indirect enum MarkdownBlock: Sendable, Equatable {
     case pictureParagraph([MarkdownPiece])
     case code(language: String, text: String)
     case quote([MarkdownBlock])
+    case callout(CalloutKind, [MarkdownBlock])
     case list(ordered: Bool, start: Int, items: [[MarkdownBlock]])
     case table(header: [String], rows: [[String]])
     case rule
@@ -174,13 +179,13 @@ public enum MarkdownReader {
             // A paragraph with a picture the computer can thumb is split around it; one without stays exactly as
             // 0.9.0 drew it.
             if containsImage(paragraph) && (look.files != nil || look.resources) {
-                return .pictureParagraph(paragraphPieces(paragraph, look))
+                return .pictureParagraph(paragraphPieces(Array(paragraph.children), look))
             }
             return .paragraph(runs(paragraph.children, look))
         case let code as CodeBlock:
             return .code(language: code.language ?? "", text: code.code)
         case let quote as BlockQuote:
-            return .quote(quote.children.compactMap { block($0, look) })
+            return callout(quote, look) ?? .quote(quote.children.compactMap { block($0, look) })
         case let list as UnorderedList:
             return .list(ordered: false, start: 1, items: list.listItems.map { $0.children.compactMap { block($0, look) } })
         case let list as OrderedList:
@@ -197,6 +202,33 @@ public enum MarkdownReader {
         default:
             return nil
         }
+    }
+
+    static func callout(_ quote: BlockQuote, _ look: Look) -> MarkdownBlock? {
+        var quoted = quote.children.makeIterator()
+        guard let paragraph = quoted.next() as? Paragraph else { return nil }
+        var inline = paragraph.children.makeIterator()
+        guard let first = inline.next() as? Text else { return nil }
+        let text = first.string
+        guard let prefix = text.range(of: #"^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\n?"#,
+                                      options: [.regularExpression, .caseInsensitive]),
+              let tag = text[prefix].split(separator: "!").last?.prefix(while: { $0 != "]" }),
+              let kind = CalloutKind(rawValue: tag.lowercased()) else { return nil }
+
+        let rest = String(text[prefix.upperBound...])
+        var nodes = Array(paragraph.children.dropFirst())
+        if rest.isEmpty, nodes.first is SoftBreak || nodes.first is LineBreak { nodes.removeFirst() }
+        let prefixRuns = rest.isEmpty ? [] : [InlineRun(rest)]
+        var body: [MarkdownBlock] = []
+        if !prefixRuns.isEmpty || !nodes.isEmpty {
+            if containsImage(paragraph) && (look.files != nil || look.resources) {
+                body.append(.pictureParagraph(paragraphPieces(nodes, look, prefix: prefixRuns)))
+            } else {
+                body.append(.paragraph(prefixRuns + runs(nodes: nodes, look: look)))
+            }
+        }
+        body += quote.children.dropFirst().compactMap { block($0, look) }
+        return .callout(kind, body)
     }
 
     struct Look {
@@ -233,16 +265,18 @@ public enum MarkdownReader {
 
     /// A paragraph split around the pictures drawn where it put them (§6.1). The test is by node, not by its words: an
     /// image's alt text never contains `![`, and a code sample does.
-    static func paragraphPieces(_ paragraph: Paragraph, _ look: Look) -> [MarkdownPiece] {
+    static func paragraphPieces(_ nodes: [any Markup], _ look: Look, prefix: [InlineRun] = []) -> [MarkdownPiece] {
         var pieces: [MarkdownPiece] = []
         var words: [any Markup] = []
+        var leading = prefix
         func flush() {
-            guard !words.isEmpty else { return }
-            let runs = runs(nodes: words, look: look)
+            guard !words.isEmpty || !leading.isEmpty else { return }
+            let runs = leading + runs(nodes: words, look: look)
+            leading = []
             if !runs.isEmpty { pieces.append(.words(runs)) }
             words.removeAll()
         }
-        for child in paragraph.children {
+        for child in nodes {
             let image = wrappedImage(child)
             let destination = image?.source ?? ""
             let file = image.flatMap { _ in look.files.flatMap { fileForLink($0, destination) } }

@@ -41,6 +41,8 @@ struct AnswerFilesTests {
                     }
                 case .quote(let children):
                     walk(children)
+                case .callout(_, let children):
+                    walk(children)
                 case .list(_, _, let items):
                     for item in items { walk(item) }
                 default:

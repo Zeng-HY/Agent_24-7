@@ -298,6 +298,8 @@ public func messagePictures(_ message: Message) -> [FileRef] {
                 }
             case .quote(let children):
                 walk(children)
+            case .callout(_, let children):
+                walk(children)
             case .list(_, _, let items):
                 for item in items { walk(item) }
             default:
@@ -318,6 +320,8 @@ private func collectPictures(_ blocks: [MarkdownBlock], into ids: inout Set<Stri
                 if case .picture(let file) = piece { ids.insert(file.id) }
             }
         case .quote(let children):
+            collectPictures(children, into: &ids)
+        case .callout(_, let children):
             collectPictures(children, into: &ids)
         case .list(_, _, let items):
             for item in items { collectPictures(item, into: &ids) }

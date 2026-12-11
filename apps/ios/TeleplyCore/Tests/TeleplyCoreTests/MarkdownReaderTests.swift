@@ -3,6 +3,25 @@ import Testing
 @testable import TeleplyModel
 
 struct MarkdownReaderTests {
+    @Test func calloutRecognizesAllFiveKindsCaseInsensitively() {
+        let body = MarkdownBlock.paragraph([InlineRun("正文")])
+        let cases: [(String, CalloutKind, MarkdownBlock)] = [
+            ("> [!NOTE]\n> 正文", .note, body), ("> [!tip]\n> 正文", .tip, body),
+            ("> [!Important]\n>\n> 正文", .important, body), ("> [!WARNING] 正文", .warning, body),
+            ("> [!caution]\n> - 正文", .caution, .list(ordered: false, start: 1, items: [[body]]))
+        ]
+        for (source, kind, block) in cases {
+            #expect(MarkdownReader.blocks(source) == [.callout(kind, [block])])
+        }
+    }
+
+    @Test func plainAndUnknownQuotesStayPlainQuotes() {
+        for text in ["普通引用", "[!UNKNOWN]\n未知", "**[!NOTE]**\n粗体不算"] {
+            let quote = text.replacingOccurrences(of: "\n", with: "\n> ")
+            #expect(MarkdownReader.blocks("> " + quote) == [.quote(MarkdownReader.blocks(text))])
+        }
+    }
+
     @Test func tableCellsLoseTheirMarks() {
         let blocks = MarkdownReader.blocks("| 文件 | 改动 |\n|---|---|\n| `list.py` | **加了** 3 个测试 |")
         #expect(blocks == [.table(header: ["文件", "改动"], rows: [["list.py", "加了 3 个测试"]])])

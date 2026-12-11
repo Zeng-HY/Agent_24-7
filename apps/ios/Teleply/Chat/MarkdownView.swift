@@ -172,6 +172,9 @@ private struct MarkdownBlockView: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+        case .callout(let kind, let children):
+            CalloutBlockView(kind: kind, children: children, look: look, files: files, notes: notes,
+                             thumb: thumb, openPicture: openPicture, resource: resource)
         case .list(let ordered, let start, let items):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
@@ -296,5 +299,52 @@ struct CodePanel: View {
         }
         .background(Palette.codeFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Palette.codeEdge, lineWidth: 1))
+    }
+}
+
+private struct CalloutBlockView: View {
+    @Environment(\.colorScheme) private var scheme
+    let kind: CalloutKind
+    let children: [MarkdownBlock]
+    let look: MarkdownLook
+    let files: [FileRef]?
+    let notes: [FileNote]
+    let thumb: ((FileRef, Int) async -> Data?)?
+    let openPicture: ((FileRef) -> Bool)?
+    let resource: ((String) async -> Data?)?
+
+    private var style: (label: String, bar: String, title: String, opacity: Double) {
+        let dark = scheme == .dark
+        switch kind {
+        case .note: return (L("说明"), "3b82f6", dark ? "8ab4ff" : "2563eb", dark ? 0.11 : 0.06)
+        case .tip: return (L("提示"), "10b981", dark ? "6ee7b7" : "059669", dark ? 0.11 : 0.06)
+        case .important: return (L("重点"), "8b5cf6", dark ? "c4b5fd" : "7c3aed", dark ? 0.12 : 0.06)
+        case .warning: return (L("注意"), "f59e0b", dark ? "fcd34d" : "d97706", dark ? 0.12 : 0.07)
+        case .caution: return (L("风险提示"), "ef4444", dark ? "fca5a5" : "dc2626", dark ? 0.12 : 0.07)
+        }
+    }
+
+    var body: some View {
+        let style = self.style
+        let bar = Palette.color(hex: style.bar) ?? .accentColor
+        VStack(alignment: .leading, spacing: 0) {
+            Text(style.label)
+                .scaledFont(12.5, .semibold, relativeTo: .caption)
+                .foregroundStyle(Palette.color(hex: style.title) ?? bar)
+                .padding(.bottom, children.isEmpty ? 0 : 4)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(children.enumerated()), id: \.offset) { index, child in
+                    MarkdownBlockView(block: child, first: index == 0, look: look, files: files, notes: notes,
+                                      thumb: thumb, openPicture: openPicture, resource: resource)
+                }
+            }
+        }
+        .padding(.vertical, 10)
+        .padding(.leading, 17.5)
+        .padding(.trailing, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(bar.opacity(style.opacity))
+        .overlay(alignment: .leading) { Rectangle().fill(bar).frame(width: 3.5) }
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
