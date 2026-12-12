@@ -251,7 +251,10 @@
   }
   const normalize = text => String(text||'').replace(/\s/g,'');
   function observations(){return states.get(chatKey(current()))||{};}
-  function renderImages(node,images){const box=el('div','sent-images');for(const meta of images){const b=el('button');b.setAttribute('aria-label','查看 '+meta.name);const img=el('img');img.src=meta.thumbnail;img.alt=meta.name;img.loading='lazy';b.append(img);b.onclick=()=>previewImage(meta);box.append(b);}node.append(box);}
+  function renderImages(node,images){
+    // A text-only outbox entry can still have images: [] after reconciliation.
+    if (!images?.length) return;
+    const box=el('div','sent-images');for(const meta of images){const b=el('button');b.setAttribute('aria-label','查看 '+meta.name);const img=el('img');img.src=meta.thumbnail;img.alt=meta.name;img.loading='lazy';b.append(img);b.onclick=()=>previewImage(meta);box.append(b);}node.append(box);}
   const questionExpanded=new Map();
   function renderCard(node,custom){
     node.innerHTML='';node.className='codex-card';

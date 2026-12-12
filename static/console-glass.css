@@ -131,10 +131,13 @@ html[data-console="1"][data-console-skin="glass"] {
   &[data-cg-strip="1"] #cvAgentSwitch > :not(.cv-agent-caret) { display:none }
   & #convView #cvMsgs { padding-inline:max(18px,calc((100% - 680px) / 2)) }
   & #convView #cvMsgs .bub.user {
-    background:#0868db; color:white; border-color:transparent; border-radius:20px 20px 6px 20px;
-    box-shadow:inset 0 1px 0 #ffffff55,0 8px 20px -10px #1267ca77;
+    background:#0868db; color:white; border-color:transparent; border-radius:19px;
+    padding:8px 15px; line-height:1.55; text-wrap:pretty;
+    box-shadow:inset 0 1px 0 #ffffff30,0 4px 12px -6px #1267ca50;
     font-family:var(--console-ui-font)
   }
+  & #convView #cvMsgs .bub.user .sent-images {margin:7px 0 0}
+  & :is(#consoleAuxPane,#consoleWall) .cside-user {border-radius:17px; padding:7px 13px;line-height:1.55}
   & #convView .cv-bottom { width:min(100%,740px); padding:0 20px 16px }
   & #convView .cv-row, & #consoleMain #newSheet .new-composer { border-radius:26px !important }
   & #consoleMain #newSheet .new-apps { border-radius:20px }

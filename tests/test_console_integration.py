@@ -117,5 +117,29 @@ def test_desktop_switch_drop_and_send():
               const row=document.querySelector('.cv-row');
               return strip.right<=tools.left && row.scrollWidth<=row.clientWidth+1;
             }"""), width
+        # Acknowledged text-only messages previously acquired an empty .sent-images
+        # flex box whose block margins made them 16px taller than their originals.
+        metrics = page.evaluate("""() => {
+            const text='好，推送吧', rid='test-bubble';
+            workspaceUI.observations=()=>[{rid,images:[],state:'delivered',recorded:true}];
+            renderMsgs([
+              {id:'plain',role:'user',text},
+              {id:'acked',role:'user',text,client_request_id:rid},
+              {id:'long',role:'user',text:text.repeat(30)},
+              {id:'photo',role:'user',text,images:[{name:'icon',thumbnail:'/apple-touch-icon.png'}]}
+            ]);
+            return [...document.querySelectorAll('#cvMsgs .bub.user')].map(el=>{
+              const style=getComputedStyle(el);
+              return {height:el.offsetHeight, images:el.querySelectorAll('.sent-images').length,
+                overflow:el.scrollWidth-el.clientWidth, key:el.dataset.key,
+                compact:el.offsetHeight <= parseFloat(style.lineHeight)+20,
+                rounded:style.borderBottomRightRadius===style.borderTopLeftRadius};
+            });
+        }""")
+        plain, acked, long, photo = metrics
+        assert acked["key"] == "outbox:test-bubble"
+        assert acked["height"] == plain["height"] and acked["compact"] and acked["rounded"]
+        assert acked["images"] == 0 and photo["images"] == 1
+        assert long["height"] > plain["height"] and not any(m["overflow"] for m in metrics)
         assert not errors
         browser.close()
