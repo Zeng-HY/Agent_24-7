@@ -37,7 +37,32 @@
     const preferred = parent?.app || agents.ids()[0];
     let app = conv?.app || (available.some(a => a.id === preferred) ? preferred : available[0]?.id);
     let quote = options.quoteText || '', mode = options.initialMode || '', picked = {};
-    let createId = '', createSig = '';
+    let createId = '', createSig = '', control = null, unconfirmed = null;
+    const expanded = new Map();
+    const expanding = new Set();
+    async function readFull(m, row) {
+      if (!m.id || expanding.has(m.id) || m.streaming || !conv) return;
+      expanding.add(m.id);
+      const owner=conv;
+      try {
+        const full=await window.api('/api/chat/message?app='+enc(owner.app)+'&id='+enc(owner.id)+'&message='+enc(m.id));
+        if (dead || owner!==conv || !row.isConnected || full.id!==m.id || full.truncated || typeof full.text!=='string')return;
+        expanded.set(m.id,full);
+        records=records.map(v=>v.id===m.id?{...v,...full,truncated:false}:v);
+        paint();
+      } catch { /* The explicit expand action remains available. */ }
+      finally{expanding.delete(m.id);}
+    }
+    const visibleMessages=new IntersectionObserver(entries=>{
+      for(const entry of entries) if(entry.isIntersecting){
+        visibleMessages.unobserve(entry.target);
+        if(entry.target.isConnected)readFull(entry.target._short,entry.target);
+      }
+    },{rootMargin:'140px'});
+    function releaseRow(row) {
+      visibleMessages.unobserve(row);
+      row._disposeImages?.();
+    }
     let dead = false, busy = false, source, timer, boost = 0;
     let loading, queued = false, records = [], pending, lastTitle, lastStatus, slashVersion = 0;
     let openPop = null, isVisible = true, dirty = false, lastRefreshAt = 0, liveSettingsSeq = 0;
@@ -58,10 +83,13 @@
     input.setAttribute('aria-label', '侧边对话消息');
     const composerFoot = node('div', 'cside-composer-foot');
     const settingsBar = node('div', 'cside-settings');
-    const send = button('发送', submit, 'cside-send');
+    const send = button('发送', () => submit(conv && window.consoleInput?.decision(app,control).ordinary ? 'next_invocation' : null), 'cside-send');
+    const queueBtn = button('排队', () => submit('queue'), 'cside-queue');
+    queueBtn.title = '排队 (Ctrl+Enter)';
+    queueBtn.hidden = true;
     const stop = button('停止', interrupt, 'cside-stop');
     const controls = node('div', 'cside-actions');
-    controls.append(stop, send);
+    controls.append(stop, queueBtn, send);
     composerFoot.append(settingsBar, controls);
     composer.append(menu, input, composerFoot);
     pane.append(msgs, latest);
@@ -397,16 +425,42 @@
           if (window.renderMarkdown) row.innerHTML = window.renderMarkdown(m.text || '', true);
           else row.textContent = m.text;
           for (const a of row.querySelectorAll('a[data-result-key],a[data-file-href]')) a.setAttribute('href', '#');
+          const pictures = (m.files || []).filter(f => f.view==='image' && f.path && f.state!=='missing');
+          for (const f of pictures) {
+            const existing=[...row.querySelectorAll('.local-image')].some(a=>{
+              try {return decodeURIComponent(a.dataset.resultKey).replace(/^file:\/\/\//i,'').replaceAll('\\','/')===f.path.replaceAll('\\','/');}
+              catch{return false;}
+            });
+            if(existing)continue;
+            const a=node('a','local-image'),img=node('img');img.alt=f.name||'图片';
+            a.dataset.resultKey=f.path;a.append(img,node('span','','读取图片'));row.append(a);
+          }
+          row._disposeImages=window.consolePreviewUI?.attachImages?.(row,{...conv},conv?.cwd||'',m.files||[]);
         } else row = node('div', m.role === 'user' ? 'cside-user' : 'cside-note', m.text);
         if (m === pending) row.append(node('small', 'cside-pending-tag', pending.label));
+        if(m.truncated && !m.streaming && m.id && ['assistant','user'].includes(m.role)){
+          row._short=m;
+          const last=row.querySelector('.code-wrap:last-child .code-copy');
+          if(last)last.disabled=true;
+          row.append(button('展开全文',()=>readFull(m,row),'cside-expand'));
+          visibleMessages.observe(row);
+        }
         row._signature = signature;
-        if (old) old.replaceWith(row); else msgs.append(row);
+        if (old) {releaseRow(old);old.replaceWith(row);} else msgs.append(row);
         changed = true;
       }
-      while (msgs.children.length > index) { msgs.lastChild.remove(); changed = true; }
+      while (msgs.children.length > index) { releaseRow(msgs.lastChild); msgs.lastChild.remove(); changed = true; }
       if (changed && follow) bottom();
       else if (changed) latest.hidden = false;
     }
+
+    msgs.addEventListener('contextmenu', event => {
+      const link = event.target.closest('a[data-file-href],a[data-result-key]');
+      if (!conv || !link || !window.consoleFileMenu?.open) return;
+      event.preventDefault();
+      window.consoleFileMenu.open(event, {origin:'sidechat', owner:{app:conv.app,id:conv.id,cwd:conv.cwd||''},
+        href:link.dataset.fileHref || link.dataset.resultKey});
+    });
 
     msgs.addEventListener('click', event => {
       const copy = event.target.closest('button.code-copy[data-copy-fragment]');
@@ -440,11 +494,28 @@
         do {
           queued = false;
           try {
-            const page = await window.api('/api/chat?app=' + enc(conv.app) + '&id=' + enc(conv.id) + '&limit=60');
-            if (dead) return;
+            const target = conv;
+            const page = await window.api('/api/chat?app=' + enc(conv.app) + '&id=' + enc(conv.id) + '&n=' + (options.monitor ? 30 : 60));
+            if (dead || conv !== target) return;
+            const needsState = !options.monitor || !control || target.status!==page.status || page.status==='running' || root.contains(document.activeElement);
+            const state = needsState ? await window.api('/api/agents/' + enc(target.app) + '/state?id=' + enc(target.id) + '&silent=1').catch(() => null) : control;
+            if (dead || conv !== target) return;
+            control = state;
+            const action = window.consoleInput?.decision(app, control);
+            send.textContent = action?.mode === 'steer' ? '插话' : '发送';
+            send.title = action?.ordinary ? '普通发送 · 助手下一次调用时读取' : action?.reason || send.textContent;
+            input.placeholder = options.monitor ? '发给 '+agents.name(app)+' · '+(conv.title || '当前对话') :
+              action?.mode === 'steer' ? 'Enter 插话，Ctrl+Enter 排队' :
+              action?.ordinary ? '点发送按钮，下次调用时读取' : '继续追问…';
+            queueBtn.hidden = !!window.consoleInput?.decision(app, control, 'queue').reason;
             lastRefreshAt = Date.now();
             dirty = false;
-            records = page.messages || [];
+            records = (page.messages || []).map(m=>{
+              const full=expanded.get(m.id);
+              return full && m.truncated && !m.streaming && full.text.startsWith(m.text) && full.text.length>=(m.length||0)
+                ? {...m,...full,truncated:false} : m;
+            });
+            for(const id of expanded.keys())if(!records.some(m=>m.id===id))expanded.delete(id);
             if (pending && records.filter(m => m.role === 'user' && m.text === pending.text).length > pending.previousCount) pending = null;
             for (const key of ['title', 'status', 'cwd', 'folder', 'kind']) if (page[key]) conv[key] = page[key];
             liveHeader(); paint();
@@ -603,6 +674,11 @@
               try { await window.api('/api/deepseek/permission', {id: target.id, preset: val, confirmed: !!opt?.confirm}); }
               catch (err) { fail(err); }
             });
+            const trigger = pDd.wrap.querySelector('button');
+            if (trigger) {
+              const label = trigger.querySelector('span') || trigger;
+              label.textContent = window.genericCards?.permissionLabel?.({...perms,current_label:label.textContent}) ?? label.textContent;
+            }
             settingsBar.append(pDd.wrap);
           }
           settingsBar.hidden = !settingsBar.childElementCount;
@@ -642,7 +718,11 @@
             }
           }
           if (ch.permission?.options?.length) {
-            const pOpts = [{value: '', label: '默认权限'}, ...ch.permission.options.map(p => ({value: p.value, label: p.name, confirm: p.confirm, desc: p.description}))];
+            const inherited = ch.permission.source && window.genericCards?.globalPermissionOption?.(ch.permission);
+            const globalChoice = inherited
+              ? {value:'', label:inherited.name, desc:inherited.description, confirm:inherited.confirm}
+              : {value:'', label:'默认权限'};
+            const pOpts = [globalChoice, ...ch.permission.options.map(p => ({value: p.value, label: p.name, confirm: p.confirm, desc: p.description}))];
             const pDd = makeCapsuleDropdown('', pOpts, ch.permission.current || '', async val => {
               const hit = pOpts.find(p => p.value === val);
               if (hit?.confirm && window.askConfirm && !(await window.askConfirm(hit.label + '？' + (hit.desc || '')))) {
@@ -653,6 +733,11 @@
                 if (res?.choices) paintGeneric(res.choices);
               } catch (err) { fail(err); }
             });
+            const trigger = pDd.wrap.querySelector('button');
+            if (trigger) {
+              const label = trigger.querySelector('.cside-picker-val') || trigger;
+              label.textContent = window.genericCards?.permissionLabel?.(ch.permission) ?? label.textContent;
+            }
             settingsBar.append(pDd.wrap);
           }
           settingsBar.hidden = !settingsBar.childElementCount;
@@ -669,13 +754,29 @@
       settingsBar.hidden = true;
       codexLiveSettings = null;
       codexBaseSettings = null;
+      control = null;
+      queueBtn.hidden = true;
       pane.hidden = false;
       input.placeholder = '继续追问（Enter 发送）…';
       liveHeader();
       if (dead) return;
-      loadLiveSettings({...conv});
+      if(!options.monitor)loadLiveSettings({...conv});
       source?.close();
       clearInterval(timer);
+      if(options.monitor) {
+        // EventSource is intentionally reserved for the primary conversation:
+        // six SSE connections would starve other HTTP/1 requests on localhost.
+        input.placeholder='发给 '+agents.name(app)+' · '+(conv.title||'当前对话');
+        input.rows=1;
+        const poll=async()=>{
+          if(dead)return;
+          if(isVisible && !document.hidden && !busy) await refresh();
+          if(dead)return;
+          timer=setTimeout(poll, conv.status==='running' || root.contains(document.activeElement) ? 3000 : 15000);
+        };
+        timer=setTimeout(poll, options.delay||0);
+        return;
+      }
       const onStreamEvent = () => {
         if (dead) return;
         const panel = root.closest('.console-aux-panel');
@@ -713,9 +814,20 @@
       } catch (err) { fail(err); } finally { stop.disabled = false; }
     }
 
-    async function submit() {
+    async function submit(requested=null) {
       const draft = input.value, text = draft.trim(), originalQuote = quote;
       if (!text || busy || !app || dead) return;
+      if (conv && unconfirmed?.id === conv.id && unconfirmed.app === app) {
+        try {
+          const result = await window.api('/api/agents/' + enc(app) + '/receipt?id=' + enc(conv.id) + '&request_id=' + enc(unconfirmed.rid));
+          if (!['accepted','queued','delivered','rejected','cancelled'].includes(result.state))
+            return fail(Error('上一条消息尚待核对，草稿已保留'));
+          unconfirmed = null;
+          return fail(Error('上一条消息的状态为 ' + result.state + '，请核对草稿后再提交'));
+        } catch { return fail(Error('上一条消息尚待核对，草稿已保留')); }
+      }
+      const action = conv ? window.consoleInput.decision(app, control, requested) : {mode:'send'};
+      if (action.reason || (!conv && requested === 'queue')) return fail(Error(action.reason || '当前没有可排队任务'));
       closePop();
       busy = true; send.disabled = true; setup.inert = true; input.readOnly = true;
       ++slashVersion; menu.hidden = true;
@@ -738,21 +850,28 @@
           options.onCreated?.({...conv});
           if (!dead) live();
         } else {
+          const target = conv;
+          await window.consoleInput.verify(target, action);
+          if (dead || conv !== target) return;
           const outgoing = quote ? quote.split(/\r?\n/).map(line => '> ' + line).join('\n') + '\n\n' + text : text;
-          pending = {role: 'user', text: outgoing, previousCount: records.filter(m => m.role === 'user' && m.text === outgoing).length, label: '发送中…'};
+          pending = action.mode === 'queue' ? null : {role: 'user', text: outgoing, previousCount: records.filter(m => m.role === 'user' && m.text === outgoing).length, label: '发送中…'};
           input.value = ''; paint();
           boost = Date.now() + 45000;
           const sendPayload = {
             id: conv.id,
             request_id: (crypto.randomUUID?.().replace(/-/g, '') || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')),
             text: outgoing,
-            intent: 'auto',
+            intent: action.mode === 'send' && app === 'codex' ? 'auto' :
+              action.mode === 'send' && app === 'deepseek' ? 'steer' : action.mode,
+            desktop_intent: action.mode, expected_turn: action.turn,
             silent: true,
             ...(app === 'codex' && codexLiveSettings ? {settings: {...codexLiveSettings}, expected_settings: {...(codexBaseSettings || codexLiveSettings)}} : {})
           };
+          unconfirmed = {app, id:conv.id, rid:sendPayload.request_id};
           const res = await window.api('/api/agents/' + enc(app) + '/send', sendPayload);
           if (res?.ok === false || res?.accepted === false || res?.state === 'failed') throw Error(res.error || res.text || '发送失败');
           if (dead) return;
+          unconfirmed = null;
           if (app === 'codex' && codexLiveSettings) codexBaseSettings = {...codexLiveSettings};
           if (pending) pending.label = '已提交';
           paint(); refresh();
@@ -760,6 +879,7 @@
         input.value = '';
         if (quote === originalQuote) quote = '';
       } catch (err) {
+        if (err.notSubmitted) unconfirmed = null;
         if (!dead) { input.value = draft; pending = null; paint(); fail(err); }
       } finally {
         busy = false; input.readOnly = false; setup.inert = false; send.disabled = false;
@@ -791,7 +911,10 @@
         if (openPop) { e.preventDefault(); closePop(); return; }
         if (!menu.hidden) { e.preventDefault(); ++slashVersion; menu.hidden = true; return; }
       }
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+      if (!menu.hidden && e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault(); if (!e.repeat) menu.querySelector('button')?.click(); return;
+      }
+      window.consoleInput?.key(e, submit, !menu.hidden);
     };
 
     drawQuote();
@@ -802,12 +925,15 @@
       destroy() {
         dead = true;
         closePop();
+        visibleMessages.disconnect();
+        for (const row of msgs.children)releaseRow(row);
         document.removeEventListener('pointerdown', onDocPointerDown, true);
         source?.close();
         clearInterval(timer);
         root.remove();
       },
       setVisible(vis) {
+        if (options.monitor && !isVisible && vis) dirty=true;
         isVisible = !!vis;
         if (isVisible && dirty && conv && !dead) {
           dirty = false;
@@ -816,6 +942,7 @@
       },
       setQuote(value) { quote = String(value || ''); drawQuote(); },
       getQuote() { return quote; },
+      get busy() { return busy; },
       getDraft() { return input.value; },
       setDraftIfEmpty(value) { if (!input.value.trim() && value) { input.value = String(value); sizeInput(); } },
       setMode(nextMode) { if (!conv && nextMode) { mode = nextMode; startup(); } },

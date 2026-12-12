@@ -459,6 +459,38 @@ def codex_db() -> Path | None:
     return max(found)[1] if found else None
 
 
+_codex_title_cache = (None, {})
+_codex_title_lock = threading.Lock()
+
+
+def _codex_titles():
+    """Codex's sidebar index is append-only between compactions. Last name wins."""
+    global _codex_title_cache
+    path = CODEX_HOME / "session_index.jsonl"
+    try:
+        with _codex_title_lock:
+            st = path.stat()
+            key = (path, st.st_ino, st.st_size, st.st_mtime_ns)
+            if _codex_title_cache[0] == key:
+                return _codex_title_cache[1]
+            names = {}
+            with path.open("rb") as source:
+                for raw in source:
+                    try:
+                        row = json.loads(raw)
+                    except (ValueError, UnicodeError):
+                        continue
+                    if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+                        continue
+                    name = row.get("thread_name")
+                    if isinstance(name, str):
+                        names[row["id"]] = name.strip()
+            _codex_title_cache = key, names
+            return names
+    except OSError:
+        return {}
+
+
 def _codex_rows(where: str, args: tuple, limit: int) -> list[dict]:
     db = codex_db()
     if db is None:
@@ -479,9 +511,10 @@ def _codex_rows(where: str, args: tuple, limit: int) -> list[dict]:
     finally:
         con.close()
     out = []
+    titles = _codex_titles()
     for tid, name, title, cwd, rollout, updated, pinned, created, attached_parent in rows:
         cwd = _strip_unc(cwd or "")
-        label = (name or "").strip()
+        label = titles.get(tid) or (name or "").strip()
         if not label:
             first = clean_codex_user(title or "").strip().splitlines()
             label = one_line(first[0], 60) if first else ""

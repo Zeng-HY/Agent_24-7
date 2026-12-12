@@ -440,6 +440,12 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
     """End-to-end headless Chromium verification of Phase 2 & Phase 3 two-pane console, 4-agent switcher, custom groups & drag-and-drop."""
 
     def test_two_pane_console_grouping_drag_drop_and_four_agent_switching_in_chromium(self):
+        self.check_console(glass=False)
+
+    def test_glass_console_in_chromium(self):
+        self.check_console(glass=True)
+
+    def check_console(self, *, glass):
         try:
             from playwright.sync_api import sync_playwright
         except Exception as exc:
@@ -677,6 +683,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 if browser is None:
                     self.skipTest(f"No Chromium/Edge executable available: {last_err}")
                 context = browser.new_context(viewport={"width": 1360, "height": 860})
+                if not glass:
+                    context.add_init_script("localStorage.setItem('teleply.console.skin','classic')")
                 page = context.new_page()
                 page.on("pageerror", lambda err: page_errors.append(str(err)))
 
@@ -704,7 +712,11 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 }""")
                 self.assertEqual(layout_metrics["consoleAttr"], "1")
                 self.assertEqual(layout_metrics["stage"], "new")
-                self.assertGreaterEqual(layout_metrics["sidebarWidth"], 280)
+                if glass:
+                    self.assertAlmostEqual(layout_metrics["sidebarWidth"], 252, delta=1)
+                    self.assertEqual(page.locator("#consoleAgentStrip button").count(), 4)
+                else:
+                    self.assertGreaterEqual(layout_metrics["sidebarWidth"], 280)
                 self.assertGreater(layout_metrics["mainWidth"], 700)
                 self.assertEqual(layout_metrics["newApps"], ["codex", "claude", "deepseek", "antigravity"])
                 self.assertEqual(layout_metrics["chipRowCount"], 1, "Filter chips must fit cleanly on one single row")
@@ -820,7 +832,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertIn("Claude", chat_state["agentPillText"])
 
                 # 8b) Verify Source Serif 4 prose font, offline KaTeX math, [!IMPORTANT] callout, and NO phone-only notes!
-                page.wait_for_selector("#cvMsgs .bub.assistant .reply-text")
+                page.wait_for_selector("#cvMsgs .bub.assistant .reply-text .tp-math-inline .katex")
                 prose_check = page.evaluate("""() => {
                     const reply = document.querySelector('#cvMsgs .bub.assistant .reply-text');
                     return {
@@ -897,7 +909,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertTrue(menu_audit["convOpenHidden"], "Mobile '电脑上打开' item must be hidden on PC console")
                 self.assertTrue(menu_audit["noTopVendorBtn"], "Top toolbar must not expose '在电脑原厂应用中打开' button")
                 # Click outside #convMenu -> must dismiss immediately!
-                page.mouse.click(520, 260)
+                page.mouse.click(90, 260)
                 page.wait_for_function("() => !overlays.length")
 
                 # Open #cvBranchesPill -> categorized popover opens -> click outside dismisses!
@@ -906,13 +918,13 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 page.wait_for_selector("#consoleBranchesPopover.is-open")
                 branch_pop_text = page.text_content("#consoleBranchesPopover") or ""
                 self.assertIn("侧边", branch_pop_text)
-                page.mouse.click(520, 260)
+                page.mouse.click(90, 260)
                 page.wait_for_function("() => !overlays.length")
 
                 # Open #cvAgentSwitch -> click outside dismisses cleanly, then reopen to switch!
                 page.click("#cvAgentSwitch")
                 page.wait_for_selector("#agentSwitchMenu.is-open")
-                page.mouse.click(520, 260)
+                page.mouse.click(90, 260)
                 page.wait_for_function("() => !overlays.length")
 
                 # Verify new SideChat launcher uses custom capsule pickers (zero raw <select> dropdowns!)
@@ -962,8 +974,12 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                         codexColor: codexMark ? getComputedStyle(codexMark).color : '',
                     };
                 }""")
-                self.assertIn("20, 20, 20", dark_check["sidebarBg"])
-                self.assertIn("0, 0, 0", dark_check["mainBg"])
+                if glass:
+                    self.assertIn("radial-gradient", page.evaluate("getComputedStyle(document.body).backgroundImage"))
+                    self.assertNotEqual(page.evaluate("getComputedStyle(document.querySelector('#consoleSidebar')).backdropFilter"), "none")
+                else:
+                    self.assertIn("20, 20, 20", dark_check["sidebarBg"])
+                    self.assertIn("0, 0, 0", dark_check["mainBg"])
                 self.assertIn("243, 244, 246", dark_check["codexColor"])
 
                 # 11) The console follows the address (?console=1) alone: a narrow window stays in it, without errors

@@ -24,7 +24,7 @@
   // Before 10-16 the draft itself carried the request under way (d.pending) and the sheet stayed locked until it was
   // accepted: one left unconfirmed (10-15 19:09) locked it for good. Such a request becomes a job; the draft starts afresh.
   if(d.pending){jobs.push(jobOf(d,d.pending));d=fresh(d);save();saveJobs();}
-  let folders=[],composing=false,uploading=0,opening=null,searchSeq=0,pickerKind='',offset=0,trigger=null;
+  let folders=[],composing=false,uploading=0,searchSeq=0,pickerKind='',offset=0,trigger=null;
   let starting=false,lastTiming=null,handoff=null,modelOptions={},sheetJob=null,dockSig='';
   // per request id, on this page only: the next look, a look or a send under way, when the send started, a note
   const timers={},checking=new Set(),sending=new Set(),clocks={},notes={};
@@ -39,7 +39,7 @@
     <div id="newSuggestions" class="new-suggestions" hidden></div><div class="new-composer-bar"><button id="newAdd" class="icon-btn" aria-label="添加照片、文件、技能或对话">＋</button><span class="hint"></span><button id="newBtn" class="icon-btn new-send" aria-label="创建并发送">${icon('send')}</button></div></div>
     <button id="newFolderChoice" class="new-folder"><span>${icon('folder')}</span><span><strong id="newFolderName">选择项目文件夹</strong><small id="newFolderPath">读取电脑上的项目…</small></span><span>⌄</span></button>
     <button id="newModelChoice" class="new-folder"><span>${SPARK}</span><span><strong id="newModelName">默认模型</strong><small id="newModelDetail">跟电脑当前设置走；点这里选</small></span><span>⌄</span></button>
-    <button id="newPermissionChoice" class="new-folder" hidden><span>${icon('settings')}</span><span><strong id="newPermissionName">默认权限</strong><small>首条消息发送前设置并核对</small></span><span>⌄</span></button>
+    <button id="newPermissionChoice" class="new-folder" hidden><span>${icon('settings')}</span><span><strong id="newPermissionName">默认权限</strong><small id="newPermissionDetail">首条消息发送前设置并核对</small></span><span>⌄</span></button>
     <p class="hint new-caption" id="newStatus" role="status" aria-live="polite"></p>`;
   const appButtons=new Map();
   const appGroup=box.querySelector('.new-apps');
@@ -82,7 +82,8 @@
       if(d.app!==app)return;
       rows.replaceChildren();
       if(result?.note)rows.append(el('p','hint',result.note));
-      for(const option of [{value:'',name:result?.default_label||'默认权限'},...(result?.options||[])]){
+      const inherited=result?.source&&window.genericCards?genericCards.globalPermissionOption(result):{value:'',name:result?.default_label||'默认权限'};
+      for(const option of [inherited,...(result?.options||[])]){
         const button=el('button','new-pick-row',option.name);button.append(el('small','',option.description||''));
         button.setAttribute('aria-selected',String((d.permission?.value||'')===option.value));
         button.onclick=async()=>{
@@ -220,9 +221,21 @@
     lastTiming={app:j.app,server:r.timing,client:j.clientTiming};localStorage.setItem('lbr_new_timing_v1',JSON.stringify(lastTiming));saveJobs();
     if(rid&&!j.timingReported){j.timingReported=true;saveJobs();api('/api/chat/new/timing',{request_id:rid,timing:j.clientTiming||{}}).catch(()=>{j.timingReported=false;saveJobs();});}
   }
-  async function ensureDraft(){if(d.request_id)return d.request_id;if(!opening)opening=api('/api/chat/new/draft',{}).then(v=>{d.request_id=v.request_id;save();return v.request_id;}).finally(()=>opening=null);return opening;}
+  const openings=new WeakMap();
+  async function ensureDraft(owner=d){
+    if(owner.request_id)return owner.request_id;
+    if(!openings.has(owner))openings.set(owner,api('/api/chat/new/draft',{}).then(v=>{
+      owner.request_id=v.request_id;if(owner===d)save();return v.request_id;
+    }).finally(()=>openings.delete(owner)));
+    return openings.get(owner);
+  }
   function paint(){
-    $('newPermissionChoice').hidden=!canPermission(d.app);$('newPermissionName').textContent=d.permission?.name||modelOptions[d.app]?.permissions?.default_label||'默认权限';
+    const permissions=modelOptions[d.app]?.permissions;
+    $('newPermissionChoice').hidden=!canPermission(d.app);
+    $('newPermissionName').textContent=d.permission?.name||window.genericCards?.permissionLabel(permissions)||permissions?.default_label||'默认权限';
+    const inherited=permissions?.source&&!d.permission&&window.genericCards?.globalPermissionOption(permissions);
+    $('newPermissionDetail').textContent=d.permission?.description||
+      (inherited?'跟随全局 · '+inherited.description:'首条消息发送前设置并核对');
     $('newModelChoice').hidden=!Agents.settings(d.app).includes('model');
     for(const [app,b] of appButtons)b.setAttribute('aria-checked',String(d.app===app));
     const apps=box.querySelector('.new-apps');apps.hidden=[...apps.children].filter(b=>!b.hidden).length<2;  // one app: nothing to pick
@@ -242,7 +255,7 @@
     if(newPhotoBtn)newPhotoBtn.textContent=onDesktop?'选择图片':'从相册选择';
     const folder=folders.find(v=>v.path===d.folder);$('newFolderName').textContent=d.projectless?'无项目':d.label||folder?.name||(d.folder?d.folder.split(/[\\/]/).pop():'选择项目文件夹');$('newFolderPath').textContent=d.projectless?'不放进任何项目':d.folder||(onDesktop?'选择本机工作目录':'电脑端的项目与对话目录');
     const pick=chosen();$('newModelName').textContent=pick?pick.modelLabel+(pick.effortLabel?' · '+pick.effortLabel:''):modelOptions[d.app]?.default_model_label||'默认模型';
-    $('newModelDetail').textContent=pick?'新对话用这个模型；点这里换':(onDesktop?'使用当前默认模型；点这里选':'跟电脑当前设置走；点这里选');
+    $('newModelDetail').textContent=onDesktop?'':pick?'新对话用这个模型；点这里换':'跟电脑当前设置走；点这里选';
     $('newBtn').disabled=unsupportedAttachments||starting||composing||uploading>0||d.images.some(v=>!v.meta)||d.references.some(v=>isFile(v)&&v.status)||!(d.folder||d.projectless)||(!d.text.trim()&&!d.images.length&&!d.references.length);
     $('newRefs').replaceChildren();$('newRefs').hidden=!d.references.length;
     for(const r of d.references){
@@ -250,15 +263,36 @@
       if(isFile(r)&&window.filesUI){$('newRefs').append(filesUI.chip(r,{remove:drop,retry:()=>filesUI.retry(r,fileTarget())}));continue;}
       const chip=el('div','reference-chip'),b=el('button','','×');b.type='button';b.setAttribute('aria-label','移除 '+(r.name||r.title));b.onclick=drop;chip.append(el('span','',(r.kind==='skill'?'$':'@')+(r.name||r.title)),b);$('newRefs').append(chip);}
     $('newImages').replaceChildren();$('newImages').hidden=!d.images.length;
-    for(const v of d.images){const tile=el('div','attachment-tile'),img=el('img'),remove=el('button','remove-image');img.src=v.meta?.thumbnail||v.url||'';img.alt=v.name;remove.innerHTML='<span>×</span>';remove.setAttribute('aria-label','移除 '+v.name);remove.onclick=()=>{d.images=d.images.filter(i=>i!==v);fileStore('delete',v.localId).catch(()=>{});if(v.url)URL.revokeObjectURL(v.url);save();paint();};tile.append(img,remove,el('small','',v.meta?'待发送':v.uploading?'上传中…':'未上传'));
+    for(const v of d.images){const tile=el('div','attachment-tile'),img=el('img'),remove=el('button','remove-image');img.src=v.meta?.thumbnail||v.url||'';img.alt=v.name;remove.innerHTML='<span>×</span>';remove.setAttribute('aria-label','移除 '+v.name);remove.onclick=()=>{d.images=d.images.filter(i=>i!==v);fileStore('delete',v.localId).catch(()=>{});if(v.url)URL.revokeObjectURL(v.url);save();paint();};if(onDesktop){
+        const preview=el('button','attachment-open');preview.type='button';preview.setAttribute('aria-label','预览 '+v.name);
+        preview.append(img);preview.onclick=()=>window.codexUI.previewImage({name:v.name,url:v.meta?.url||v.url||v.meta?.thumbnail});
+        tile.append(preview,remove);
+        if(!v.meta)tile.append(el('small','',v.uploading?'上传中…':'未上传'));
+      }else tile.append(img,remove,el('small','',v.meta?'待发送':v.uploading?'上传中…':'未上传'));
       if(v.error){const err=el('div','new-upload-error',v.error),retry=el('button','retry-image','重试上传');retry.onclick=()=>upload(v);tile.append(err,retry);} $('newImages').append(tile);}
-    $('newStatus').textContent=unsupportedAttachments?'这个助手新建时不能带附件，请移除后发送。':onDesktop?(pick?'创建后还可以在输入区切换模型或模式。':'使用 '+Agents.name(d.app)+' 当前默认设置；创建后可在输入区调整。'):d.app==='claude'?(pick?'':'使用 Claude 桌面端当前设置。')+'新文件夹可能需要在电脑上确认信任。':pick?'创建后还可以在输入区调整。':'使用 '+Agents.name(d.app)+' 当前默认设置；创建后可在输入区调整。';
+    $('newStatus').textContent=unsupportedAttachments?'这个助手新建时不能带附件，请移除后发送。':onDesktop?'':d.app==='claude'?(pick?'':'使用 Claude 桌面端当前设置。')+'新文件夹可能需要在电脑上确认信任。':pick?'创建后还可以在输入区调整。':'使用 '+Agents.name(d.app)+' 当前默认设置；创建后可在输入区调整。';
     renderProgress();
   }
-  async function upload(v){if(v.uploading)return;v.uploading=true;v.error='';uploading++;paint();try{const rid=await ensureDraft();
+  async function upload(v,owner=d){if(v.uploading)return;v.uploading=true;v.error='';uploading++;paint();try{const rid=await ensureDraft(owner);
       if(v.pc&&!v.file){v.meta=await api('/api/files/image',{ref:v.pc,draft:rid},30000);return;}  // a picture on the computer: read in again from there
       const file=v.file||await fileStore('get',v.localId);if(!file)throw Error('原图已不在浏览器中，请移除后重新选择');const res=await fetch('/api/codex/upload?draft='+rid+'&name='+encodeURIComponent(v.name),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Teleply-Protocol':'2'},body:file});const out=await res.json();if(!res.ok||out.error)throw Error(out.error||'上传失败');v.meta=out;}catch(e){v.error=e.message;}finally{v.uploading=false;uploading--;save();paint();}}
-  async function addFiles(files){for(const file of files){if(d.images.length>=5){toast('最多添加 5 张图片',true);break;}if(file.size>20*1024*1024){toast('单张图片不能超过 20 MB',true);continue;}if(d.images.reduce((n,v)=>n+v.size,0)+file.size>50*1024*1024){toast('图片合计不能超过 50 MB',true);break;}const v={localId:'new-'+hex(),name:file.name,size:file.size,file,url:URL.createObjectURL(file)};try{await fileStore('put',v.localId,file);d.images.push(v);save();upload(v);}catch(e){toast('图片草稿未能保存：'+e.message,true);}}paint();}
+  async function addFiles(files){
+    const owner=d;
+    for(const file of files){
+      if(owner!==d)return;
+      if(owner.images.length>=5){toast('最多添加 5 张图片',true);break;}
+      if(file.size>20*1024*1024){toast('单张图片不能超过 20 MB',true);continue;}
+      if(owner.images.reduce((n,v)=>n+v.size,0)+file.size>50*1024*1024){toast('图片合计不能超过 50 MB',true);break;}
+      const v={localId:'new-'+hex(),name:file.name,size:file.size,file,url:URL.createObjectURL(file)};
+      owner.images.push(v);paint();
+      try{
+        await fileStore('put',v.localId,file);
+        if(owner!==d||!owner.images.includes(v)){await fileStore('delete',v.localId);continue;}
+        save();upload(v,owner);
+      }catch(e){v.error='图片草稿未能保存：'+e.message;toast(v.error,true);save();}
+    }
+    paint();
+  }
   function chooseRef(ref){if(composing)return;const id=v=>v.kind+':'+v.app+':'+v.id;if(d.references.some(v=>id(v)===id(ref))){toast('已经选过这一项');return;}if(d.references.filter(v=>!isFile(v)).length>=8||(ref.kind==='chat'&&d.references.filter(v=>v.kind==='chat').length>=3)){toast('最多引用 8 项，其中对话最多 3 段',true);return;}d.references.push(ref);if(trigger){const n=$('newText');if(n.value.slice(trigger.start,trigger.end)===trigger.text){n.setRangeText('',trigger.start,trigger.end,'end');d.text=n.value;}trigger=null;}$('newSuggestions').hidden=true;save();paint();}
   function pickRow(v,kind){const b=el('button','new-pick-row',kind==='folder'?v.name:(v.kind==='skill'?'$':'@')+(v.name||v.title));b.setAttribute('role','option');b.setAttribute('aria-selected',String(kind==='folder'?d.folder===v.path:d.references.some(r=>r.id===v.id&&r.app===v.app)));b.append(el('small','',kind==='folder'?v.path+' · '+v.sources.join(' / '):v.kind==='skill'?v.scope+' · '+v.description:Agents.name(v.app)+' · '+v.folder+' · '+v.id.slice(-6)));b.onclick=()=>{if(kind==='folder'){if(d.folder!==v.path||d.projectless){d.folder=v.path;d.projectless=false;d.label='';searchSeq++;$('newSuggestions').hidden=true;d.references=d.references.filter(v=>v.kind!=='skill');save();paint();}}else chooseRef(v);closeSheet('newPicker');};return b;}
   function noProjectRow(){const b=el('button','new-pick-row','无项目');b.setAttribute('role','option');b.setAttribute('aria-selected',String(!!d.projectless));b.append(el('small','',d.app==='claude'?'Claude 不选文件夹，电脑上显示 No folder':d.app==='codex'?'在「文档\\Codex」下新建一个文件夹':'不选项目文件夹，直接新建对话'));b.onclick=()=>{if(!d.projectless){d.projectless=true;d.folder='';d.label='';searchSeq++;$('newSuggestions').hidden=true;d.references=d.references.filter(v=>v.kind!=='skill');save();paint();}closeSheet('newPicker');};return b;}
@@ -268,7 +302,7 @@
     }catch(e){if(seq===searchSeq)results.textContent=e.message;}}
   function openPicker(kind){if(kind!=='folder'&&!d.folder&&!d.projectless){toast('先选择项目文件夹',true);kind='folder';}trigger=null;pickerKind=kind;offset=0;$('newPicker').querySelector('b').textContent=kind==='folder'?'项目文件夹':kind==='skill'?'使用技能':'引用对话';$('newSearch').value='';openSheet('newPicker');loadPicker();}
   let debounce;async function suggestions(){if(composing)return;const n=$('newText'),end=n.selectionStart,m=n.value.slice(0,end).match(/(?:^|\s)([@$])([^\s@$\n]{0,60})$/u),seq=++searchSeq;if(!m||end!==n.selectionEnd||!(d.folder||d.projectless)||(m[1]==='$'&&!hasSkills(d.app))){$('newSuggestions').hidden=true;trigger=null;return;}const token={start:end-m[1].length-m[2].length,end,text:m[1]+m[2]};try{const r=await api('/api/chat/new/references?'+new URLSearchParams({app:d.app,folder:d.folder,projectless:d.projectless?'1':'',kind:m[1]==='@'?'chat':'skill',query:m[2]}));if(seq!==searchSeq||composing)return;trigger=token;const list=$('newSuggestions');list.replaceChildren();for(const v of r.items.slice(0,8)){const b=pickRow(v,v.kind);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>chooseRef(v);list.append(b);}list.hidden=false;if(!r.items.length)list.textContent='没有匹配项';}catch(e){if(seq===searchSeq){$('newSuggestions').textContent=e.message;$('newSuggestions').hidden=false;}}}
-  $('newText').value=d.text;$('newText').addEventListener('input',e=>{d.text=e.target.value;save();grow();paint();clearTimeout(debounce);if(!e.isComposing)debounce=setTimeout(suggestions,180);});$('newText').addEventListener('compositionstart',()=>{composing=true;searchSeq++;$('newSuggestions').hidden=true;paint();});$('newText').addEventListener('compositionend',()=>{composing=false;d.text=$('newText').value;save();paint();suggestions();});$('newText').addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing&&!composing){e.preventDefault();send();}});
+  $('newText').value=d.text;$('newText').addEventListener('input',e=>{d.text=e.target.value;save();grow();paint();clearTimeout(debounce);if(!e.isComposing)debounce=setTimeout(suggestions,180);});$('newText').addEventListener('compositionstart',()=>{composing=true;searchSeq++;$('newSuggestions').hidden=true;paint();});$('newText').addEventListener('compositionend',()=>{composing=false;d.text=$('newText').value;save();paint();suggestions();});$('newText').addEventListener('keydown',e=>{if(document.documentElement.dataset.console==='1'&&window.consoleInput)return;if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing&&!composing){e.preventDefault();send();}});
   for(const [app,b] of appButtons)b.onclick=()=>{if(d.app===app)return;const was=d.app;d.app=app;d.permission=null;refreshDefaults();d.references=d.references.filter(v=>v.kind!=='skill');if(!canProjectless(app))d.projectless=false;searchSeq++;$('newSuggestions').hidden=true;save();paint();
     loadFolders();};
   async function loadFolders(){
@@ -279,8 +313,21 @@
   $('newAdd').onclick=()=>openSheet('newAddMenu',$('newAdd'));$('newCamera').onclick=()=>{closeSheet('newAddMenu');camera.click();};$('newPhoto').onclick=()=>{closeSheet('newAddMenu');photo.click();};$('newChatRef').onclick=()=>{closeSheet('newAddMenu');openPicker('chat');};$('newSkillRef').onclick=()=>{closeSheet('newAddMenu');openPicker('skill');};$('newFolderChoice').onclick=()=>openPicker('folder');$('newModelChoice').onclick=openModels;$('newModelDone').onclick=()=>closeSheet('newModelSheet');$('newSearch').oninput=e=>{if(!e.isComposing){clearTimeout(debounce);debounce=setTimeout(()=>loadPicker(),180);}};$('newSearch').oncompositionend=()=>loadPicker();$('newMore').onclick=()=>loadPicker(true);
   // ---- files (10-20, files-ui.js): from the phone, sent up into the computer's inbox; or picked among its folders.
   // Photos and pictures go with the photos; the rest are references whose paths go under the first message.
-  function fileTarget(){return {list:()=>d.references,changed(progressOnly){if(!progressOnly)save();paint();},params:async()=>({app:d.app,draft:await ensureDraft().catch(()=>'')})};}
-  $('newPhoneFiles').onclick=()=>{closeSheet('newAddMenu');filesUI.choosePhone(files=>{const {photos,others}=filesUI.splitPhone(files);if(photos.length)addFiles(photos);if(others.length)filesUI.upload(others,fileTarget());});};
+  function fileTarget(owner=d){
+    const app=owner.app;
+    return {list:()=>owner.references,changed(progressOnly){if(owner===d){if(!progressOnly)save();paint();}},
+      params:async()=>({app,draft:await ensureDraft(owner)})};
+  }
+  function addDesktopFiles(files){
+    if(starting||!(Agents.isLegacy(d.app)||Agents.can(d.app,'new_attachments'))){
+      toast('当前新对话无法添加附件',true);return false;
+    }
+    const {photos,others}=filesUI.splitPhone(Array.from(files));
+    if(photos.length)addFiles(photos);
+    if(others.length)filesUI.upload(others,fileTarget());
+    return true;
+  }
+  $('newPhoneFiles').onclick=()=>{closeSheet('newAddMenu');filesUI.choosePhone(addDesktopFiles);};
   $('newPcFiles').onclick=()=>{closeSheet('newAddMenu');filesUI.open({folder:d.projectless?'':d.folder||'',room:()=>filesUI.MAX_FILES-d.references.filter(isFile).length,onPick:async entries=>{
     for(const v of entries){
       let meta=null;if(d.images.length<5){try{meta=await filesUI.importPicture(v,{draft:await ensureDraft()});}catch(e){}}
@@ -342,6 +389,8 @@
     if(j.pending?.state!=='failed')return;
     if((d.text.trim()||d.images.length||d.references.length)&&!(await askConfirm('新建窗口里有一份还没发的草稿。换成这条没发出去的内容吗？')))return;
     for(const v of d.images){fileStore('delete',v.localId).catch(()=>{});if(v.url)URL.revokeObjectURL(v.url);}
+    for(const ref of d.references)window.filesUI?.discard(ref);
+    d.references=[];
     const wasPreview=currentJob()===j;drop(j,true);if(sheetJob===j)sheetJob=null;
     d={...fresh(j),settings:d.settings||{},text:j.text,references:j.references,images:j.images.map(v=>({...v,meta:null,uploading:false,error:''}))};save();$('newText').value=d.text;
     closeSheet('newJobSheet');if(wasPreview)closeConv(true);
@@ -381,7 +430,7 @@
     ensureDraft().catch(()=>{});
     await loadFolders();};
   for(const id of ['newPickerResults','newSuggestions'])$(id).addEventListener('keydown',e=>{if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;const rows=[...$(id).querySelectorAll('button')];if(!rows.length)return;e.preventDefault();const index=rows.indexOf(document.activeElement);rows[e.key==='Home'?0:e.key==='End'?rows.length-1:(index+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length].focus();});
-  window.sendNew=send;window.newChatUI={open:window.openNewSheet,sync:renderProgress,isPreview,openPreview:()=>openPreview(jobs.at(-1)),decorateRows,renderFirst,addFiles,selectApp(app){appButtons.get(app)?.click();},currentApp:()=>d.app,route(c,fromHistory){
+  window.sendNew=send;window.newChatUI={open:window.openNewSheet,sync:renderProgress,isPreview,openPreview:()=>openPreview(jobs.at(-1)),decorateRows,renderFirst,addFiles,addDesktopFiles,selectApp(app){appButtons.get(app)?.click();},currentApp:()=>d.app,route(c,fromHistory){
     if(!isPreview(c)){const done=jobs.find(j=>j.pending?.state==='accepted'&&j.pending.id===c.id&&j.app===c.app);if(done){drop(done);renderProgress();}return false;}  // opened from the list
     const j=jobs.find(v=>v.preview_id===c.id);if(j)openPreview(j,fromHistory);else if(handoff?.preview_id===c.id)openConv(handoff,fromHistory);else toast('这个创建请求已处理，请从对话列表打开');return true;}};
   $('cvText').addEventListener('compositionend',()=>setTimeout(settle,0));

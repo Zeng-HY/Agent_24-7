@@ -1486,6 +1486,12 @@ class Bridge:
                 raise ControlError("无效的发送方式", 400)
             running = is_running(state)
             turn_id = ordered_turns(state)[-1].get("turnId") if running else None
+            if "desktop_intent" in body:
+                mode = body["desktop_intent"]
+                if not ((mode == "send" and intent == "auto" and not running) or
+                        (mode in ("steer", "queue") and intent == mode and running and turn_id
+                         and body.get("expected_turn") == turn_id)):
+                    raise ControlError("当前轮次已变化，内容已保留；请重新发送")
             if body.get("expected_turn") and body["expected_turn"] != turn_id:
                 raise ControlError("当前轮次已变化，内容已保留；请重新发送")
             if intent == "steer" and (not turn_id or not body.get("expected_turn")):

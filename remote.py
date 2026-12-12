@@ -144,6 +144,14 @@ STATIC_FILES = {
     '/message-projection.js': ('message-projection.js','application/javascript; charset=utf-8'),
     "/interaction-ui.js": ("interaction-ui.js", "application/javascript; charset=utf-8"),
     "/interaction.css": ("interaction.css", "text/css; charset=utf-8"),
+    "/console-file-menu.js": ("console-file-menu.js", "application/javascript; charset=utf-8"),
+    "/console-file-menu.css": ("console-file-menu.css", "text/css; charset=utf-8"),
+    "/console-glass.js": ("console-glass.js", "application/javascript; charset=utf-8"),
+    "/console-glass.css": ("console-glass.css", "text/css; charset=utf-8"),
+    "/console-input.js": ("console-input.js", "application/javascript; charset=utf-8"),
+    "/console-composer.css": ("console-composer.css", "text/css; charset=utf-8"),
+    "/console-wall.js": ("console-wall.js", "application/javascript; charset=utf-8"),
+    "/console-wall.css": ("console-wall.css", "text/css; charset=utf-8"),
     "/console-ui.js": ("console-ui.js", "application/javascript; charset=utf-8"),
     "/console.css": ("console.css", "text/css; charset=utf-8"),
     "/console-preview.js": ("console-preview.js", "application/javascript; charset=utf-8"),
@@ -1105,17 +1113,16 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._json({'error': '保存侧栏布局失败'}, 500)
             return
-        if path == '/api/console/open-local':
+        if path in ('/api/console/open-local', '/api/console/resolve-local'):
             if not self._console_local_only():
                 return
             peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
             try:
-                res = console_layout.open_local_target(
-                    body,
-                    client_ip=peer_ip,
-                    headers=self.headers,
-                    history=getattr(self.server, 'history', None),
-                )
+                context = dict(client_ip=peer_ip, headers=self.headers, history=getattr(self.server, 'history', None))
+                if path == '/api/console/resolve-local':
+                    res = console_layout.resolve_local_target(body, files=getattr(self.server, 'files', None), **context)
+                else:
+                    res = console_layout.open_local_target(body, **context)
                 self._json(res)
             except PermissionError as exc:
                 self._json({'error': str(exc)}, 403)
@@ -1255,7 +1262,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "没有这个来源"}, 404)
                 return
             try:
-                if 'parent' not in body and 'X-Teleply-Parent' in self.headers:
+                if 'parent' not in body and 'X-Teleply-Parent' in (getattr(self, 'headers', None) or {}):
                     parent_app,_,parent_id=self.headers['X-Teleply-Parent'].partition(':')
                     body['parent']={'app':parent_app,'id':parent_id}
                 self._json(self.server.new_chats.submit(body))

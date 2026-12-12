@@ -165,9 +165,11 @@
     if(!file)try{file=await blob('get',v.localId);}catch(e){}
     if(!file){v.status='failed';v.error=isDesktopConsole()?'所选文件无法读取，请去掉后重新选择':'手机上的原文件找不到了，请去掉它再重新选';changed();return;}
     v.status='uploading';v.progress=0;v.error='';changed();let painted=0;
-    const job=sendUp(file,typeof params==='function'?await params():params,p=>{v.progress=p;const now=Date.now();if(now-painted>200){painted=now;changed(true);}});
-    live.set(v.localId,job);
     try{
+      const destination=typeof params==='function'?await params():params;
+      if(!list().includes(v))return;
+      const job=sendUp(file,destination,p=>{v.progress=p;const now=Date.now();if(now-painted>200){painted=now;changed(true);}});
+      live.set(v.localId,job);
       const ref=await job.done,at=list().indexOf(v);
       if(at<0){api('/api/files/remove',{upload:ref.upload}).catch(()=>{});return;}  // taken off while it went up
       list().splice(at,1,ref);blob('delete',v.localId).catch(()=>{});changed();
@@ -182,6 +184,7 @@
   // a chip for an attached file: name, progress or failure with 重试, ×; tapping the name shows where the file is
   function chip(v,{remove,retry:again}){
     const c=el('div','reference-chip is-file'+(v.status==='failed'?' is-failed':'')),name=el('span','',label(v));name.title=v.path||v.name;
+    if(isDesktopConsole())name.prepend(v.upload||v.from_phone?'上传副本 · ':'路径引用 · ');
     name.onclick=()=>toast(v.status==='failed'?v.error:v.path||(v.status==='uploading'?'正在传到电脑…':v.name));c.append(name);
     if(v.status==='uploading')c.append(el('span','chip-progress',v.progress>0?Math.round(v.progress*100)+'%':'上传中'));
     if(v.status==='failed'){const r=el('button','chip-retry','重试');r.type='button';r.setAttribute('aria-label','重新上传 '+v.name);r.onclick=again;c.append(r);}
@@ -213,5 +216,16 @@
       if(refs.length)window.referencesUI?.addFiles(me,refs);
     }});
   }
-  window.filesUI={open,choosePhone,splitPhone,upload,retry,discard,settle,chip,label,importPicture,isFile,isPending,MAX_FILES};
+  function addDesktopFiles(me,files){
+    if(!me||sending||window.newChatUI?.isPreview(me)||
+       !(window.genericAgentUI?.lastControl(me)?.capabilities_now?.attachments ?? Agents.can(me.app,'attachments'))){
+      toast('当前对话无法添加附件',true);return false;
+    }
+    const {photos,others}=splitPhone(Array.from(files));
+    // Reserve each image slot immediately so concurrent drops see the same five-image limit.
+    for(const photo of photos)window.codexUI?.addPhotos(me,[photo]);
+    if(others.length)window.referencesUI?.uploadFiles(me,others);
+    return true;
+  }
+  window.filesUI={addDesktopFiles,open,choosePhone,splitPhone,upload,retry,discard,settle,chip,label,importPicture,isFile,isPending,MAX_FILES};
 })();

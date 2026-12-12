@@ -1091,6 +1091,11 @@ class ClaudeAgent(Agent):
         hooks = self._hook_bridge(handler)
         if hooks is None or not text or text.lstrip().startswith("/") or not self._hook_running(handler, item):
             return None
+        if body.get("desktop_intent") == "queue":
+            current = handler.server.claude._hook_status(item)
+            if (not current or not current.get("running") or not body.get("expected_turn")
+                    or current.get("anchor") != body["expected_turn"]):
+                raise chats.InputNotSubmitted("当前轮次已变化，消息未排队")
         base = text
         offset = chats.file_size(chats.conv_path(item))
         request_id = str(body.get("request_id", ""))
@@ -1254,12 +1259,20 @@ class ClaudeAgent(Agent):
             text, _ = handler.server.references.compose(self.id, tid, text, body["references"])
         sdk = self._owned_sdk(handler, tid)
         hooks = None if sdk is not None else self._hook_bridge(handler)
+        requested = body.get("desktop_intent")
+        if requested and requested not in ("send", "queue"):
+            raise chats.InputNotSubmitted("此请求需要使用独立的插话入口")
         if hooks is not None and text and not text.lstrip().startswith("/") and hooks.is_active(tid):
             item = chats.find(self.id, tid)
             if self._hook_running(handler, item):
+                if requested == "send":
+                    raise chats.InputNotSubmitted("Claude 已开始新一轮，消息未发送")
                 queued = self._hook_queue_send(handler, item, tid, text, images, body)
                 if queued is not None:
                     return self._with_server_ms(handler, started, queued)
+        if requested == "queue":
+            # A queue request must never fall through to an immediate idle send.
+            raise chats.InputNotSubmitted("当前轮次已结束或不支持排队")
         if sdk is None:
             silent = body.get("silent") is True
             btw = _is_btw_session(tid)

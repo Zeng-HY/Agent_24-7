@@ -75,3 +75,53 @@ html[data-theme="dark"] .cprev {
 }
 .cprev-entry-name { overflow-wrap: anywhere; }
 .cprev button.cprev-entry:hover { background: var(--cp-tint); }
+
+/* Desktop reading surfaces. Keep the block inside the column even in wide windows. */
+html[data-console="1"] :is(#convView,#consoleAuxPane,#consoleMain) .reply-text :is(p,li,blockquote,td,th,h1,h2,h3,h4,h5,h6),
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text :is(h1,h2,h3,h4) {
+  font-family:var(--console-prose-font);
+  font-optical-sizing:auto;
+  overflow-wrap:anywhere;
+}
+html[data-console="1"] :is(.reply-text,.activity-body) .code-wrap {
+  margin:14px 0; padding:0 0 0 14px; width:100%; max-width:100%;
+  border:0; border-left:3px solid color-mix(in srgb,var(--blue) 48%,var(--line));
+  border-radius:2px 10px 10px 2px; background:color-mix(in srgb,var(--text) 3%,transparent);
+  overflow:visible;
+}
+html[data-console="1"] .reply-text blockquote:not(.tp-callout) {
+  margin:12px 0; padding:5px 14px; border-left:3px solid var(--muted); color:var(--text);
+}
+html[data-console="1"] :is(.reply-text,.activity-body) .code-wrap>.code-head {
+  border:0; padding:4px 8px 0 0; gap:4px; font-size:12px;
+}
+html[data-console="1"] :is(.reply-text,.activity-body) .code-wrap>.code-head>button {
+  font-size:12px; min-height:28px; padding:3px 8px;
+}
+html[data-console="1"] .code-head>button:hover {color:var(--blue);background:var(--console-side-hover)}
+html[data-console="1"] :is(.reply-text,.activity-body) .code-wrap>pre {
+  margin:0; padding:5px 12px 12px 0; width:100%; max-width:100%; min-width:0;
+  white-space:pre-wrap; word-break:normal; overflow-wrap:anywhere; overflow:auto;
+  font:400 13.5px/1.65 var(--console-mono-font);
+}
+html[data-console="1"] .reply-text .code-wrap>pre {max-height:none}
+html[data-console="1"] .reply-text .prose-fence>pre {font:400 16px/1.65 var(--console-prose-font)}
+html[data-console="1"] :is(.reply-text,.activity-body) .code-wrap.original-lines>pre {
+  white-space:pre;overflow-wrap:normal;
+}
+html[data-console="1"] :is(.reply-text,.activity-body) .code-wrap>pre>code {
+  font:inherit;white-space:inherit;overflow-wrap:inherit;word-break:inherit;
+}
+html[data-console="1"] #consoleAuxPane .cprev {padding:0;margin:0;border:0}
+html[data-console="1"] #consoleAuxPane .cprev-markdown {font-size:16px; padding:18px 20px}
+html[data-console="1"] .cprev-markdown :is(ul,ol) {padding-inline-start:1.4em}
+html[data-console="1"] .cprev-markdown :is(h1,h2,h3) {line-height:1.35;margin:1.05em 0 .5em}
+html[data-console="1"] .cprev-markdown > :first-child {margin-top:0}
+html[data-console="1"] .cprev-markdown .table-scroll {overflow-x:auto}
+html[data-console="1"] .cprev-markdown table {border-collapse:collapse}
+html[data-console="1"] .cprev-markdown :is(td,th) {padding:5px 10px;border:1px solid var(--line)}
+.cprev-markdown .local-image,.cside .local-image {display:block; width:fit-content;max-width:100%; margin:10px 0;cursor:zoom-in;color:var(--blue)}
+.cprev-markdown .local-image img,.cside .local-image img {display:block;max-width:100%;height:auto;max-height:55dvh;object-fit:contain;border-radius:10px}
+.cprev-markdown .local-image span,.cside .local-image span {font:12px/1.5 var(--console-ui-font)}
+.cprev-markdown .local-image img:not([src]),.cside .local-image img:not([src]) {display:none}
+.cprev .cprev-line code {min-width:0}

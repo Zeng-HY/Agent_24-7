@@ -101,7 +101,8 @@
     // pending: a send whose outcome is not known; not while one is going out (it is noted just before), the bubble says so
     const on=!!me&&active(me),running=on&&!!state?.running,pending=on&&!sending&&!!localStorage.getItem(pendingKey(me));
     runBar.hidden=!pending;check.hidden=!pending;
-    if(on)$('cvBtn').setAttribute('aria-label',running?'发送并排队':'发送');
+    if(on&&window.consoleInput?.desktop())updateSendButton();
+    else if(on)$('cvBtn').setAttribute('aria-label',running?'发送并排队':'发送');
     const native=on?state?.queued||[]:[],local=on?(window.workspaceUI?.pendingQueue(me)||[]).filter(q=>q.status!=='queued'):[],rows=[...native,...local.filter(q=>!native.some(n=>n.id===q.id))];const sig=JSON.stringify([on&&me.id,rows,running]);
     if(tray.dataset.sig===sig)return;tray.dataset.sig=sig;  // rebuilt only when it changes: a tap on a row is not lost
     tray.replaceChildren();tray.hidden=!rows.length;
@@ -194,22 +195,26 @@
     part.append(submit);return part;
   }
   $('cvText').addEventListener('input',()=>{if(cur?.app==='deepseek')paintRun(cur);});
-  async function send(intent='auto'){
+  async function send(intent='auto',action=null){
     const me=cur;if(!me||!active(me)||busy||sending||window.workspaceUI?.composing)return;if(intent==='auto')intent=state?.running?'queue':'steer';
     if(window.referencesUI?.pendingCount(me)){showNote('文件还在传到电脑，传完再发；没传上的点「重试」或去掉','warn');return;}
     if(codexUI.blocked())return;
     const text=$('cvText').value,images=codexUI.imageSnapshot(me);if(!text.trim()&&!images.length&&!window.referencesUI?.fileCount(me))return;  // files alone are a message
     const key=pendingKey(me);let previous;try{previous=JSON.parse(localStorage.getItem(key)||'null');}catch{}
+    if(previous&&action){showNote("请先核对上一条消息","warn");return;}
     if(previous){await checkPending(me,true);return;}
-    const references=window.referencesUI?.snapshot(me)||[],body={id:me.id,request_id:uid(),text,attachments:images.map(v=>v.meta.id),references,intent};
+    const references=window.referencesUI?.snapshot(me)||[],body={id:me.id,request_id:uid(),text,attachments:images.map(v=>v.meta.id),references,intent:intent==="send"?"steer":intent,...(action?{desktop_intent:action.mode,expected_turn:action.turn}:{})};
     try{localStorage.setItem(key,JSON.stringify(body));}catch{showNote(document.documentElement.dataset.console==='1'?'无法保存发送记录，本地浏览器存储空间不足':'无法保存发送记录，请先释放手机存储空间','bad');return;}
     // The message shows at once as the blue bubble, 发送中… under it, as Codex's and Claude's do (workspace-ui.js, 10-22).
     // It used to stay in the box until DeepSeek had it, and only then appear in the conversation.
     const ticket={text:text.trim()||(images.length?images.length+' 张图片':'附带的文件'),started:Date.now(),state:'sending',note:'',request_id:body.request_id};
-    try{workspaceUI.capture(me,ticket,{transport:'deepseek',body,images,references,originalText:text});}catch(e){localStorage.removeItem(key);toast(e.message,true);return;}
+    let captured, version;
+    try{captured=workspaceUI.capture(me,ticket,{transport:'deepseek',body,images,references,originalText:text});}catch(e){localStorage.removeItem(key);toast(e.message,true);return;}
+    version=workspaceUI.version;
     codexUI.clearImages(me);busy=true;sending=true;controls();updateSendButton();renderMsgs(currentMessages);
     try{const result=await api('/api/deepseek/send',body);localStorage.removeItem(key);ticket.state=intent==='queue'?'queued':'delivered';ticket.note=result.text||'';window.listTouched?.();}
-    catch(e){ticket.state='unconfirmed';ticket.note='发送结果待核对：'+e.message;if(active(me))showNote(ticket.note+'。不会自动重发，可点「核对待发送消息」。','warn');}
+    catch(e){if(action && e.notSubmitted){localStorage.removeItem(key);ticket.state='rejected';ticket.note=e.message;if(active(me))showNote(ticket.note,'warn');await window.consoleInput.restoreRejected(me,captured,version);}
+    else {ticket.state='unconfirmed';ticket.note='发送结果待核对：'+e.message;if(active(me))showNote(ticket.note+'。不会自动重发，可点「核对待发送消息」。','warn');}}
     finally{workspaceUI.update(me,ticket);busy=false;sending=false;updateSendButton();controls();if(active(me)){await loadConv(true);await refresh(me);}}
   }
   async function checkPending(me,explicit){

@@ -521,20 +521,20 @@ PROXY_HEADERS = (
 
 
 def _parse_local_href(raw_href: str, cwd: str = "") -> Path:
-    s = unquote(str(raw_href or "").strip())
+    s = str(raw_href or "").strip()
     if not s:
         raise ValueError("路径为空")
+    s = re.sub(r"#L\d+(?:C\d+)?(?:-L?\d+)?$", "", s, flags=re.IGNORECASE)
     if s.lower().startswith("file:"):
         sp = urlsplit(s)
         if sp.netloc and sp.netloc.lower() not in ("localhost", "127.0.0.1"):
             raise ValueError("不支持打开远程网络共享路径")
-        p = unquote(sp.path or "")
-        if re.match(r"^/[A-Za-z]:[\\/]", p):
-            p = p[1:]
-        s = p
+        s = unquote(sp.path)
+        if re.match(r"^/[A-Za-z]:[\\/]", s):
+            s = s[1:]
+    else:
+        s = unquote(s)
     s = s.replace("/", "\\").strip()
-    # Strip trailing #L10-L20 or :line[:col] anchor without stripping Windows drive letter C:\
-    s = re.sub(r"#L\d+(?:C\d+)?(?:-L?\d+)?$", "", s, flags=re.IGNORECASE)
     if re.match(r"^[A-Za-z]:\\", s):
         drive, rest = s[:2], s[2:]
         rest = re.sub(r"(?::\d+){1,2}(?:-\d+)?$", "", rest)
@@ -549,10 +549,56 @@ def _parse_local_href(raw_href: str, cwd: str = "") -> Path:
         raise ValueError("不支持打开网络共享路径")
     cand = Path(s)
     if not cand.is_absolute():
-        if not cwd or not Path(cwd).is_dir():
+        if not cwd or not Path(cwd).is_absolute() or Path(cwd).drive.startswith(chr(92)):
             raise ValueError("相对路径缺少对话工作目录，无法直接定位")
         cand = Path(cwd) / cand
-    return cand.resolve()
+    return Path(os.path.normpath(cand))
+
+
+def _menu_path(body, history):
+    file_id = body.get("file_id")
+    if file_id:
+        reg = getattr(history, "files", {}).get((body.get("app"), body.get("id"), file_id))
+        if not reg or not reg.get("path"):
+            raise FileNotFoundError("文件引用已失效，请刷新来源对话")
+        return Path(reg["path"]), reg
+    if body.get("literal"):
+        path = Path(str(body.get("href") or ""))
+        if not path.is_absolute():
+            raise ValueError("需要完整路径")
+        return Path(os.path.normpath(path)), None
+    return _parse_local_href(body.get("href") or body.get("path"), body.get("cwd") or ""), None
+
+
+def _inspect_menu_path(path):
+    import file_policy
+    reason, st = file_policy.inspect(str(path), fresh=True)
+    if reason not in (None, "folder", "missing"):
+        raise PermissionError("此位置不允许本机文件操作")
+    return reason, st
+
+
+def resolve_local_target(body, *, client_ip, headers, history=None, files=None):
+    import chat_history
+    import office_preview
+    if client_ip not in LOOPBACK_IPS or any((headers or {}).get(h) for h in PROXY_HEADERS):
+        raise PermissionError("仅允许电脑本机解析文件")
+    if not isinstance(body, dict):
+        raise ValueError("请求参数无效")
+    target, reg = _menu_path(body, history)
+    reason, st = _inspect_menu_path(target)
+    if reason == "missing" and not reg:
+        raise FileNotFoundError("文件已移动或删除")
+    folder = reason == "folder"
+    project = Path(body.get("project", body.get("cwd")) or ".")
+    suffix = target.suffix.lower()
+    view = (reg or {}).get("view") or chat_history._file_view(suffix)
+    return {"path": str(target), "name": target.name or str(target), "parent": str(target.parent),
+            "relative": str(target.relative_to(project)) if project.is_absolute() and target.is_relative_to(project) else None,
+            "missing": reason == "missing", "folder": folder, "can_open": folder or suffix in OPENABLE_EXTS,
+            "can_preview": folder or suffix == ".zip" or bool(office_preview.offers(target))
+                           or view in ("code", "text", "table", "pdf", "markdown", "svg", "image", "html"),
+            "reference": files.entry(target, st) if files and st else None}
 
 
 def open_local_target(
@@ -579,19 +625,8 @@ def open_local_target(
     if mode not in ("open", "reveal"):
         mode = "open"
 
-    target: Path | None = None
-    file_id = str(body.get("file_id") or "").strip()
-    app = str(body.get("app") or "").strip()
-    cid = str(body.get("id") or "").strip()
-    if file_id and app and cid and history is not None and hasattr(history, "files"):
-        reg = history.files.get((app, cid, file_id))
-        if isinstance(reg, dict) and reg.get("path"):
-            target = Path(reg["path"]).resolve()
-
-    if target is None:
-        raw_href = str(body.get("href") or body.get("path") or "").strip()
-        cwd = str(body.get("cwd") or "").strip()
-        target = _parse_local_href(raw_href, cwd)
+    target, _ = _menu_path(body, history)
+    _inspect_menu_path(target)
 
     if not target.exists():
         raise FileNotFoundError(f"电脑上没找到：{target}")
@@ -615,10 +650,10 @@ def open_local_target(
 
 
 def _extract_line_anchor(raw_href: str) -> int | None:
-    s = unquote(str(raw_href or "").strip())
+    s = str(raw_href or "").strip()
     if not s:
         return None
-    m = re.search(r"#L(\d+)", s, flags=re.IGNORECASE)
+    m = re.search(r"#L(\d+)(?:C\d+)?(?:-L?\d+)?$", s, flags=re.IGNORECASE)
     if m:
         return int(m.group(1))
     # Match trailing :line or :line:col (not Windows drive C:\)
@@ -677,27 +712,13 @@ def preview_local_target(
     if not isinstance(body, dict):
         raise ValueError("请求参数无效")
 
-    target: Path | None = None
-    reg: dict[str, Any] | None = None
-    file_id = str(body.get("file_id") or "").strip()
-    app = str(body.get("app") or "").strip()
-    cid = str(body.get("id") or "").strip()
-    if file_id and app and cid and history is not None and hasattr(history, "files"):
-        hit = history.files.get((app, cid, file_id))
-        if isinstance(hit, dict) and hit.get("path"):
-            reg = hit
-            target = Path(hit["path"]).resolve()
-
+    target, reg = _menu_path(body, history)
     raw_href = str(body.get("href") or body.get("path") or "").strip()
     line = body.get("line")
     if isinstance(line, (int, float)) and not isinstance(line, bool) and int(line) > 0:
         line_num: int | None = int(line)
     else:
         line_num = _extract_line_anchor(raw_href) or (int(reg["line"]) if reg and reg.get("line") else None)
-
-    if target is None:
-        cwd = str(body.get("cwd") or "").strip()
-        target = _parse_local_href(raw_href, cwd)
 
     reason, st = file_policy.inspect(str(target), fresh=True)
     if reason == "denied":
@@ -886,18 +907,7 @@ def resolve_preview_binary(
     if not isinstance(body, dict):
         raise ValueError("请求参数无效")
 
-    target: Path | None = None
-    file_id = str(body.get("file_id") or "").strip()
-    app = str(body.get("app") or "").strip()
-    cid = str(body.get("id") or "").strip()
-    if file_id and app and cid and history is not None and hasattr(history, "files"):
-        hit = history.files.get((app, cid, file_id))
-        if isinstance(hit, dict) and hit.get("path"):
-            target = Path(hit["path"]).resolve()
-    if target is None:
-        raw_href = str(body.get("href") or body.get("path") or "").strip()
-        cwd = str(body.get("cwd") or "").strip()
-        target = _parse_local_href(raw_href, cwd)
+    target, _ = _menu_path(body, history)
 
     reason, st = file_policy.inspect(str(target), fresh=True)
     if reason == "denied":

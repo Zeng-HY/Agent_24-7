@@ -68,7 +68,13 @@
         const detail=el('details','activity-item'),title=el('summary');
         detail.dataset.messageId=item.id||item.source_id||'';const toolKey=storageKey+':'+(item.id||item.source_id||item.time+':'+item.text);detail.dataset.panelScope=toolKey;detail.open=toolExpanded.get(toolKey)||false;detail.addEventListener('toggle',()=>{if(!node.contains(detail))return;toolExpanded.set(toolKey,detail.open);codePanels.restore(node);if(toolExpanded.size>1000)toolExpanded.delete(toolExpanded.keys().next().value);});
         const mark=item.role!=='tool'?'·':item.tool_status==='running'?'◌':item.tool_status==='no_matches'?'∅':item.tool_status==='completed'?'✓':'·';
-        title.append(el('span','activity-mark',mark),el('span','activity-title',item.thinking?'思考摘要':item.role==='assistant'?'进度说明':toolTitle(item)));
+        const desktop=document.documentElement.dataset.console==='1';
+        const status=el('span','activity-mark',desktop?'':mark);
+        if(desktop){
+          status.dataset.status=item.tool_status||'unknown';
+          status.setAttribute('aria-label',({running:'进行中',completed:'已完成',failed:'执行失败',no_matches:'无匹配'})[item.tool_status]||'工具');
+        }
+        title.append(status,el('span','activity-title',item.thinking?'思考摘要':item.role==='assistant'?'进度说明':toolTitle(item)));
         if(item.tool_status==='failed')title.append(el('span','activity-error','执行失败'));
         detail.append(title,codePanels.create(item.detail||item.text,'命令','command'));if(item.result)detail.append(codePanels.create(item.result,'结果','result'));
         if(Array.isArray(item.files))window.readingUI?.decorateFilesOnly?.(detail,item);
@@ -89,6 +95,10 @@
     const end=g.endedAt||t.paused_at||t.ended_at||(s.running&&!s.offline?Date.now():null);
     const paused=Array.isArray(t.pauses)?t.pauses.reduce((n,[start,stop])=>n+Math.max(0,Math.min(end,stop)-start),0):(g.endedAt?null:t.paused_ms||0);
     clock.textContent=paused!==null&&!unreliableTimes[storageKey]&&t.started_at&&end?' · '+formatDuration(Math.max(0,Math.floor((end-t.started_at-paused)/1000))):'';
+    if(document.documentElement.dataset.console==='1'){
+      const tools=g.items.filter(m=>m.role==='tool');
+      if(tools.length)clock.textContent+=' · '+tools.length+' 步';
+    }
     const count=new Set(g.items.flatMap(m=>(m.changes||[]).map(c=>c.path))).size;if(count)clock.textContent+=' · 修改 '+count+' 个文件';
   }
   function formatDuration(seconds){const h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;return h?h+'小时'+String(m).padStart(2,'0')+'分'+String(s).padStart(2,'0')+'秒':m?m+'分'+String(s).padStart(2,'0')+'秒':s+'秒';}

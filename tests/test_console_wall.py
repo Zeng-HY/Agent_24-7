@@ -1,0 +1,144 @@
+"""Desktop split monitoring, preview typography, and long Codex runs."""
+import json
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
+
+from playwright.sync_api import sync_playwright, expect
+
+from agents import registry
+import chats
+import codex_apptools
+import chat_history
+from test_web_antigravity import ORIGIN, render_page, serve_static
+
+
+def test_rollout_recovers_turn_and_tracks_public_commands(tmp_path):
+    path = tmp_path / "rollout.jsonl"
+    def event(kind, **data):
+        with path.open('a', encoding='utf8') as f:
+            f.write(json.dumps({'timestamp':'2026-12-12T14:00:00Z','type':kind,'payload':data})+'\n')
+    event('event_msg',type='task_started',turn_id='current')
+    event('response_item',type='custom_tool_call',name='exec',input="tools.exec_command({cmd:'rg secret_value test.py'})",call_id='id-1')
+    entry = chat_history.Transcript(path, 'codex').refresh()
+    assert entry.messages[-1]['tool_status']=='running'
+    event('response_item',type='custom_tool_call_output',call_id='id-1',output='x' * (2<<20))
+    event('response_item', type='message',role='assistant',phase='commentary',content=[])
+    assert codex_apptools.latest_turn_state(path)['turn_id']=='current'
+    entry.refresh()
+    assert entry.messages[-1]['tool_status']=='completed'
+    assert 'test.py' in entry.messages[-1]['text']
+    assert 'secret_value' not in json.dumps(entry.messages)
+    event('event_msg',type='task_complete',turn_id='current')
+    assert not codex_apptools.latest_turn_state(path)['running']
+
+
+def test_sidebar_title_index(tmp_path, monkeypatch):
+    monkeypatch.setattr(chats,'CODEX_HOME',tmp_path)
+    p=tmp_path/'session_index.jsonl'
+    p.write_text('{"id":"abc","thread_name":"original"}\n',encoding='utf8')
+    assert chats._codex_titles()['abc']=='original'
+    with p.open('a',encoding='utf8') as f:
+        f.write('invalid\n{"id":"abc","thread_name":"renamed"}\n')
+    assert chats._codex_titles()['abc']=='renamed'
+
+
+def test_workspace_in_edge():
+    apps=['codex','claude','deepseek','antigravity']
+    machine=dict(name="测试",apps=apps,agents=registry.manifests_for(apps),voice=False)
+    conversations=[dict(app=apps[i%4],id=str(i),title='对话 '+str(i+1),cwd='D:/work',folder='work',
+                        status='idle',updated=1796890000000-i) for i in range(7)]
+    full='~~~text\nFirst '+('very long English text. '*350)+'Last word\n~~~'
+    def message(text,short=False):
+        return dict(id='reply',role='assistant',text=text,length=len(full),truncated=short)
+    errors, sends, pictures=[],[],[]
+    def route(r):
+        u=urlsplit(r.request.url)
+        path=u.path
+        if path=='/':
+            return r.fulfill(content_type='text/html; charset=utf-8',body=render_page(machine))
+        if serve_static(r,path):return
+        if path=='/api/chats':return r.fulfill(json={'items': conversations,'total':len(conversations)})
+        if path=='/api/chat':
+            n=int(parse_qs(u.query)['id'][0])
+            return r.fulfill(json={**conversations[n], 'messages':[message(full[:6000],True)]})
+        if path=='/api/chat/message':return r.fulfill(json=message(full))
+        if path.endswith('/state'):
+            return r.fulfill(json=dict(available=True, running=False, settings={'model':'test'}))
+        if path.endswith('/send'):sends.append(path)
+        if path.endswith('/preview-local'):
+            html=r.request.post_data_json['href'].endswith('.html')
+            return r.fulfill(json=dict(name='read.html' if html else 'read.md',kind='text',
+                path='D:/work/docs/read.'+('html' if html else 'md'),text=(
+                '<h1>Preview</h1><p>Source Serif Sample</p><img src="figure.png">' if html else
+                '# Preview\n\nSource Serif Sample\n\n![图](figure.png)\n\n'+full)))
+        if path.endswith('/preview-binary'):
+            pictures.append(r.request.post_data_json)
+            return r.fulfill(content_type='image/png',body=Path('static/apple-touch-icon.png').read_bytes())
+        return r.fulfill(json={'ok':True,'items':[]})
+
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(channel='msedge',headless=True)
+        p=browser.new_page(viewport={'width':1540,'height':900})
+        p.set_default_timeout(6500)
+        p.on('pageerror',lambda e:errors.append(str(e)))
+        p.route('**/*',route)
+        p.goto(ORIGIN+'/?console=1&embedded=1')
+        p.locator('#convList .conv').first.click()
+        pre=p.locator('#cvMsgs .prose-fence pre')
+        expect(pre).to_contain_text('Last word')
+        assert pre.evaluate('el=>el.scrollWidth<=el.clientWidth+1 && el.clientHeight>=el.scrollHeight-1')
+        p.evaluate("consoleAuxUI.openPreview({target:{...cur},href:'D:/work/docs/read.md'})")
+        p.wait_for_function("document.querySelector('.cprev-markdown img')?.naturalWidth>0")
+        assert pictures[0]['cwd']=='D:/work/docs'
+        p.evaluate("document.fonts.ready")
+        session=p.context.new_cdp_session(p)
+        session.send('DOM.enable')
+        session.send('CSS.enable')
+        for selector in ['.cprev-markdown p','#cvMsgs .prose-fence code']:
+            node=session.send('DOM.querySelector',dict(nodeId=session.send('DOM.getDocument')['root']['nodeId'],selector=selector))
+            fonts=session.send('CSS.getPlatformFontsForNode',node)['fonts']
+            assert any(font['familyName'].startswith('Source Serif') and font['glyphCount'] for font in fonts),fonts
+        p.evaluate("consoleAuxUI.openPreview({target:{...cur},href:'D:/work/docs/read.html'})")
+        frame=p.frame_locator('.cprev-frame')
+        expect(frame.locator('p')).to_have_text('Source Serif Sample')
+        assert frame.locator('p').evaluate('async e=>{await document.fonts.ready;return [...document.fonts].some(f=>f.family.includes("Source Serif")&&f.status==="loaded")}')
+        assert frame.locator('img').evaluate("async img=>{await img.decode();return img.naturalWidth>0}")
+        p.evaluate('consoleAuxUI.closeAll()')
+        p.evaluate("renderRuntime({model:'demo',context_state:'available',percent:67,used_tokens:670,context_window:1000})")
+        p.locator('#ctxRing').click()
+        expect(p.locator('#runtimeSheet .runtime-meter')).to_have_text('67%')
+        p.keyboard.press('Escape')
+        p.evaluate("codexUI.previewImage({url:'/apple-touch-icon.png',name:'image.png'})")
+        expect(p.locator('#fullImage')).to_be_visible()
+        p.wait_for_timeout(350)
+        r=p.locator('#fullImage').bounding_box()
+        assert abs(r['y'] + r['height']/2 - 450) < 15, r
+        p.keyboard.press('Escape')
+        def drag(n):
+            src=p.locator('#convList .conv').nth(n).bounding_box()
+            p.mouse.move(src['x']+50,src['y']+src['height']/2)
+            p.mouse.down()
+            p.mouse.move(1480,830,steps=10)
+        for n in range(1,6):
+            drag(n)
+            expect(p.locator('.cw-outline')).to_have_count(n+1)
+            p.mouse.up()
+            expect(p.locator('.cw-tile')).to_have_count(n+1)
+            sizes=[x.bounding_box() for x in p.locator('.cw-tile').all()]
+            if n==2:assert sizes[2]['width']>1.9*sizes[0]['width']
+            if n==4:assert sizes[4]['height']>1.9*sizes[0]['height']
+        drag(6)
+        p.mouse.up()
+        expect(p.locator('.cw-tile')).to_have_count(6)
+        p.keyboard.press('Control+2')
+        p.keyboard.type('draft')
+        p.locator('.cw-tile').nth(1).locator('.cw-name').dblclick()
+        expect(p.locator('.cw-tile:visible')).to_have_count(1)
+        p.keyboard.press('Escape')
+        expect(p.locator('.cw-tile:visible')).to_have_count(6)
+        expect(p.locator('.cw-tile').nth(1).locator('textarea')).to_have_value('draft')
+        p.locator('.cw-main .cw-btn').first.click()
+        expect(p.locator('#cvText')).to_be_visible()
+        assert not errors, errors
+        assert not sends
+        browser.close()

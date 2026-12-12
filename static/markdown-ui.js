@@ -11,7 +11,8 @@
   // One panel contract for fenced text and public tool command/result details.
   const panelStates = new WeakMap();
   function panelHTML(raw, label, key) {
-    return '<div class="code-wrap" data-panel-key="' + escape(key) + '"><div class="code-head"><span>' + escape(label) + '</span><button class="code-lines" type="button" aria-pressed="false">保持原始行</button><button type="button" class="code-copy" data-copy-fragment="' + escape(JSON.stringify(raw)) + '">复制原文</button></div><pre tabindex="0" aria-label="' + escape(label) + '内容"><code>' + escape(raw) + '</code></pre></div>';
+    const prose = /^(?:文本|text|plain|plaintext|txt|markdown|md|prompt)$/i.test(label);
+    return '<div class="code-wrap' + (prose && document.documentElement.dataset.console === '1' ? ' prose-fence' : '') + '" data-panel-key="' + escape(key) + '"><div class="code-head"><span>' + escape(label) + '</span><button class="code-lines" type="button" aria-pressed="false">保持原始行</button><button type="button" class="code-copy" data-copy-fragment="' + escape(JSON.stringify(raw)) + '">复制原文</button></div><pre tabindex="0" aria-label="' + escape(label) + '内容"><code>' + escape(raw) + '</code></pre></div>';
   }
   const panelKey = (n, root) => {
     const scope = n.closest('[data-panel-scope],[data-message-id]');
@@ -59,8 +60,16 @@
   };
 
   const reference = (token, env) => { const index = env.referenceIndex++; return 'data-result-index="' + index + '"'; };
-  parser.renderer.rules.html_block = parser.renderer.rules.html_inline = (tokens, i) =>
-    tokens[i].content.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '').replace(/<[^>]*>/g, tag => /^<\/?(?:details|summary)\s*>$/i.test(tag) ? tag : '');
+  parser.renderer.rules.html_block = parser.renderer.rules.html_inline = (tokens, i, options, env) =>
+    tokens[i].content.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '').replace(/<[^>]*>/g, tag => {
+      if (/^<\/?(?:details|summary)\s*>$/i.test(tag)) return tag;
+      if (document.documentElement.dataset.console !== '1' || !/^<img\s/i.test(tag)) return '';
+      // Extract only the two text attributes, never copy style, events or srcset.
+      const attr=name=>tag.match(new RegExp('\\s'+name+'\\s*=\\s*(?:"([^"]*)"|\\x27([^\\x27]*)\\x27|([^\\s>]+))','i'))?.slice(1).find(Boolean)||'';
+      const src=attr('src');
+      if (!src || /^(?:https?:|\/\/)/i.test(src)) return escape(attr('alt'));
+      return parser.renderer.rules.image([{attrGet:()=>src,content:attr('alt')}],0,options,env);
+    });
 
   parser.renderer.rules.link_open = (tokens, i, options, env) => {
     const token = tokens[i], href = token.attrGet('href') || '';
@@ -78,7 +87,9 @@
 
   parser.renderer.rules.image = (tokens, i, options, env) => {
     const token = tokens[i], src = token.attrGet('src') || '', alt = escape(token.content);
-    if (local(src)) return '<a href="#" class="local-image" data-result-key="' + escape(src) + '" ' + reference(token, env) + '><img loading="lazy" alt="' + alt + '"><span>读取图片</span></a>';
+    const desktopImage = document.documentElement.dataset.console === '1' && src &&
+      !/^(?:#|\/\/|\\\\)/.test(src) && (!/^[a-z][\w+.-]*:/i.test(src) || /^file:/i.test(src));
+    if (local(src) || desktopImage) return '<a href="#" class="local-image" data-result-key="' + escape(src) + '" ' + reference(token, env) + '><img loading="lazy" alt="' + alt + '"><span>读取图片</span></a>';
     if (/^https:\/\//i.test(src)) return '<img loading="lazy" referrerpolicy="no-referrer" src="' + escape(src) + '" alt="' + alt + '">';
     return alt;
   };
@@ -456,6 +467,7 @@
     if (!button) return;
     const wrap = button.closest('.code-wrap');
     wrap.classList.toggle('original-lines');
+    wrap.querySelector('pre').scrollLeft = 0;
     const original = wrap.classList.contains('original-lines');
     button.textContent = original ? '自动换行' : '保持原始行';
     button.setAttribute('aria-pressed', String(original));

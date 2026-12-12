@@ -1621,27 +1621,26 @@ def _set_permission(conv_id, permission):
     }, timeout=ANSWER_TIMEOUT)
 
 
-def _fetch_permission_label() -> str:
-    label = "跟电脑上的设置"
+def _fetch_global_permission():
     reply = _rpc("GetPermissionSettings", {})
     preset = reply.get("response", reply).get("globalPreset")
-    name = next((name for value, name, _ in PRESETS.values() if value == preset), "")
-    return label + (f"（现在是：{name}）" if name else "")
+    return next((key for key, row in PRESETS.items() if row[0] == preset), None)
 
 
 def _refresh_permission_label() -> None:
     global _PERMISSION_REFRESHING
     try:
-        result = _fetch_permission_label()
+        result = _fetch_global_permission()
     except Exception:
-        result = None
+        with _LOCK:
+            _PERMISSION_REFRESHING = False
+        return
     with _LOCK:
-        if result is not None:
-            _PERMISSION_LABEL.update(label=result, at=_now())
+        _PERMISSION_LABEL.update(value=result, at=_now())
         _PERMISSION_REFRESHING = False
 
 
-def _default_permission_label() -> str:
+def _global_permission():
     """跟电脑上的设置, with the computer's global preset named when it is one the phone knows."""
     global _PERMISSION_REFRESHING, _LAST_REFRESH
     now = _now()
@@ -1650,10 +1649,10 @@ def _default_permission_label() -> str:
     use_cached = False
     with _LOCK:
         if _PERMISSION_LABEL:
-            cached = _PERMISSION_LABEL["label"]
+            cached = _PERMISSION_LABEL["value"]
             age = now - _PERMISSION_LABEL["at"]
             if age < PERMISSION_FRESH_SECONDS:
-                return cached
+                return cached, "fresh"
             if age < OPTION_STALE_SECONDS:
                 use_cached = True
                 if not _PERMISSION_REFRESHING:
@@ -1664,14 +1663,31 @@ def _default_permission_label() -> str:
     if refresh_thread is not None:
         refresh_thread.start()
     if use_cached:
-        return cached
+        return cached, "stale"
     try:
-        result = _fetch_permission_label()
+        result = _fetch_global_permission()
     except (ControlError, AttributeError):
-        return cached if cached is not None else "跟电脑上的设置"
+        return cached, "stale" if cached else "unknown"
     with _LOCK:
-        _PERMISSION_LABEL.update(label=result, at=_now())
-    return result
+        _PERMISSION_LABEL.update(value=result, at=_now())
+    return result, "fresh"
+
+
+def _permission_details(current="", applies="next_message"):
+    global_value, freshness = _global_permission()
+    effective = current or global_value
+    label = PRESETS[effective][1] if effective else ""
+    default_label = "跟电脑上的设置"
+    if global_value:
+        default_label += f"（现在是：{PRESETS[global_value][1]}）"
+    return {"source": "conversation" if current else "global", "global_value": global_value,
+            "effective_value": effective, "effective_label": label, "freshness": freshness if global_value else "unknown",
+            "applies": applies, "current": current, "current_label": label if current else default_label,
+            "default_label": default_label, "options": _permissions()}
+
+
+def _default_permission_label() -> str:
+    return _permission_details()["default_label"]
 
 
 def _first_permission(conv_id, permission):
@@ -2172,8 +2188,9 @@ class AntigravityAgent(Agent):
             text = "请查看这些图片。"
         rid = str(payload.get("request_id") or "")
         digest = request_digest or _digest(payload)
+        desktop = {"desktop": payload} if "desktop_intent" in payload else {}
         if not rid:
-            return self._dispatch(conv_id, text, media, rid)
+            return self._dispatch(conv_id, text, media, rid, **desktop)
         # Review 11-30: the row says "dispatching" until Antigravity has taken the message, so a desktop that stops
         # between writing it and sending never reports a send that did not happen as accepted. The lock covers only
         # the check and the write: one slow send (up to SEND_TIMEOUT) does not hold up the others.
@@ -2190,7 +2207,7 @@ class AntigravityAgent(Agent):
             if not inserted:
                 return _previous(rid, digest)
         try:
-            result = self._dispatch(conv_id, text, media, rid)
+            result = self._dispatch(conv_id, text, media, rid, **desktop)
         except Exception as exc:
             with closing(_delivery_db()) as db, db:
                 db.execute("UPDATE requests SET state='rejected', result=?, status=? WHERE rid=?",
@@ -2203,11 +2220,19 @@ class AntigravityAgent(Agent):
         _log_delivery(result["delivery_state"])
         return result
 
-    def _dispatch(self, conv_id, text, media, rid):
+    def _dispatch(self, conv_id, text, media, rid, *, desktop=None):
         if _hub(0) is None:
             raise ControlError(f"{NOT_OPEN}，开了再发", 409)
         item = self._find(conv_id, fresh=True)
         status = item.get("status")
+        if desktop is not None:
+            mode = desktop.get("desktop_intent")
+            if mode == "next_invocation" and status == "running":
+                started = pc_clock.to_true_seconds(int(item.get("turn_started") or 0)) or None
+                if started != desktop.get("expected_turn") or _waiting_cards(str(item["id"])):
+                    raise ControlError("当前轮次已变化，请重新核对", 409)
+            elif mode != "send" or status != "idle":
+                raise ControlError("当前会话状态已变化，请重新核对", 409)
         if status in ("running", "waiting"):
             strategy, state, note = "next_invocation", "accepted", NEXT_SEND
         elif status == "idle":
@@ -2323,7 +2348,7 @@ class AntigravityAgent(Agent):
         # 12-04 live check: with no model named, agentapi picked gemini-4-hydrogen-tiered-high, which is not in the
         # app's own model menu: so the default is Antigravity's own choice, not "the computer's setting".
         return {"models": models, "note": note, "default_model_label": "默认（Antigravity 自己定）",
-                "permissions": {"options": _permissions(), "default_label": _default_permission_label(), "note": ""},
+                "permissions": {**_permission_details(applies="first_message"), "note": ""},
                 "projects": projects,
                 "default_project": projects[0]["id"] if projects else ""}
 
@@ -2432,7 +2457,7 @@ class AntigravityAgent(Agent):
             raise ControlError(NOT_OPEN, 409)
         return item["id"]
 
-    def _choices(self, tid):
+    def _choices(self, tid, permission=None):
         current = ""
         try:
             annotation = _annotations_path(tid).read_text("utf-8")
@@ -2441,9 +2466,7 @@ class AntigravityAgent(Agent):
                     current = key
         except FileNotFoundError:
             pass
-        choices = {"applies": "next_message", "note": "", "permission": {
-            "current": current, "current_label": PRESETS[current][1] if current else _default_permission_label(),
-            "options": _permissions()}}
+        choices = {"applies": "next_message", "note": "", "permission": _permission_details(current if permission is None else permission)}
         if LIVE_MODEL_SWITCH:
             models, variants, choices["note"] = _model_catalog()
             with closing(_delivery_db()) as db:
@@ -2489,7 +2512,6 @@ class AntigravityAgent(Agent):
                 if value != "":
                     self.validate_new_permission(value, body.get("confirmed"))
                 _set_permission(tid, value)
-                label = PRESETS[value][1] if value else _default_permission_label()
             elif kind == "model" and LIVE_MODEL_SWITCH and isinstance(value, str):
                 effort = body.get("effort")
                 with closing(_delivery_db()) as db, db:
@@ -2503,10 +2525,8 @@ class AntigravityAgent(Agent):
                 label = "默认模型"
             else:
                 raise ControlError("设置选项无效", 400)
-            choices = self._choices(tid)
-            if kind == "permission":
-                choices[kind].update(current=value, current_label=label)
-            elif value:
+            choices = self._choices(tid, permission=value if kind == "permission" else None)
+            if kind == "permission" or value:
                 label = choices[kind]["current_label"]
             handler._json({"ok": True, "message": f"已切换为 {label}，下一条消息起生效", "choices": choices})
         except Exception as exc:

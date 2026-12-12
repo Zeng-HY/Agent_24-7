@@ -9,8 +9,8 @@ import remote
 from motion_check import ORIGIN, handle
 from test_web_antigravity import render_page, serve_static
 
-STYLES = ["console.css", "console-preview.css", "console-sidechat.css"]
-SCRIPTS = ["console-preview.js", "console-sidechat.js", "console-ui.js"]
+STYLES = ["console.css", "console-preview.css", "console-sidechat.css", "console-glass.css", "console-composer.css", "console-file-menu.css", "console-wall.css"]
+SCRIPTS = ["console-preview.js", "console-sidechat.js", "console-glass.js", "console-file-menu.js", "console-wall.js", "console-ui.js", "console-input.js"]
 
 
 def test_p1_console_assets_are_conditional():

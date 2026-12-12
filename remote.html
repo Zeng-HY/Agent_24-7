@@ -30,7 +30,8 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
 // conversation then read 「读取对话失败：Can't find variable: messageProjection」 with no retry and no notice.
 (()=>{
   const names={interactionUI:'interaction-ui',codexUI:'codex-ui',navigationUI:'navigation-ui',workspaceUI:'workspace-ui',activityUI:'activity-ui',readingUI:'reading-ui',claudeUI:'claude-ui',referencesUI:'references-ui',newChatUI:'new-chat-ui',filesUI:'files-ui',voiceUI:'voice-ui',sidebarUI:'sidebar-ui',deepseekUI:'deepseek-ui',archiveUI:'archive-ui',consoleUI:'console-ui',
-    messageScroll:'scroll-anchor',messageProjection:'message-projection',artifactPreview:'artifact-preview',delegationUI:'delegation-ui',genericCards:'generic-ui'};
+    messageScroll:'scroll-anchor',messageProjection:'message-projection',artifactPreview:'artifact-preview',delegationUI:'delegation-ui',genericCards:'generic-ui',
+    consoleGlass:'console-glass',consoleWall:'console-wall',consoleFileMenu:'console-file-menu',consoleInput:'console-input'};
   const records=new Map(),pending=new Map(),dismissed=new Set();let finished=false,retrying=false,pumping=false,wired=false;
   const record=k=>{if(!records.has(k))records.set(k,{key:k,name:names[k],status:'loading',attempts:0,since:Date.now(),url:'',error:''});return records.get(k);};
   function keyFor(url){try{const file=new URL(url,location.href).pathname.split('/').pop();return Object.keys(names).find(k=>names[k]+'.js'===file);}catch{return null;}}
@@ -345,7 +346,20 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
 </style>
 <link rel="stylesheet" href="/theme.css?v=__TELEPLY_VERSION__">
 <link rel="stylesheet" href="/artifact-preview.css?v=__TELEPLY_VERSION__">
-<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__">');</script>
+<script>
+if (document.documentElement.dataset.console === '1') {
+  const desktop = document.documentElement.dataset;
+  desktop.consoleSkin = 'glass';
+  desktop.glassQuality = 'full';
+  desktop.consoleSummary = '0';
+  try {
+    if (localStorage.getItem('teleply.console.skin') === 'classic') desktop.consoleSkin = 'classic';
+    if (localStorage.getItem('teleply.console.quality') === 'lite') desktop.glassQuality = 'lite';
+    if (localStorage.getItem('teleply.console.summary') === '1') desktop.consoleSummary = '1';
+  } catch {}
+}
+</script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-glass.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-file-menu.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-wall.css?v=__TELEPLY_VERSION__">');</script>
 </head>
 <body>
 <header>
@@ -372,7 +386,7 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
   <div class="cv-top">
     <button class="icon-btn back" aria-label="返回对话列表" onclick="window.navigationUI?navigationUI.back():closeConv()" data-icon="back"></button>
     <div class="cv-title"><div id="cvTitle"></div><div id="cvMeta"></div></div>
-    <button id="ctxRing" class="ctx-ring" hidden onclick="openRuntime()" aria-label="上下文用量"><i><span></span></i></button>
+    <button id="ctxRing" class="ctx-ring" hidden onclick="openRuntime(this)" aria-label="上下文用量"><i><span></span></i></button>
     <button class="icon-btn" aria-label="对话菜单" onclick="openSheet('convMenu', this)" data-icon="more"></button>
   </div>
   <button id="cvParent" class="cv-parent-bar" hidden onclick="openParentConv()"><span id="cvParentText"></span><span>›</span></button>
@@ -384,7 +398,7 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
   <div id="cvOpts"></div>
   <div class="cv-bottom">
     <div id="cvNote" role="status" aria-live="polite"></div>
-    <button id="runtimeBar" class="runtime-bar" onclick="openRuntime()" aria-label="查看模型和上下文状态"><span class="runtime-label"><span id="runtimeModel">模型暂无数据</span><small id="runtimeScope">最近一轮记录</small></span><span id="runtimeContext">上下文暂无数据</span></button>
+    <button id="runtimeBar" class="runtime-bar" onclick="openRuntime(this)" aria-label="查看模型和上下文状态"><span class="runtime-label"><span id="runtimeModel">模型暂无数据</span><small id="runtimeScope">最近一轮记录</small></span><span id="runtimeContext">上下文暂无数据</span></button>
     <div class="cv-row">
       <div id="attachmentPreviews" class="attachment-previews" hidden></div>
       <textarea id="cvText" rows="1" enterkeyhint="enter" aria-label="消息" placeholder="输入消息…"></textarea>
@@ -396,7 +410,8 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
       <div id="genericComposerTools" class="composer-tools" hidden>
         <button class="icon-btn" id="genericAddBtn" aria-label="添加图片、文件或引用" onclick="codexUI.openAttachments(this)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
       </div>
-      <button id="cvBtn" class="icon-btn big" aria-label="发送消息" onclick="sendConv()" data-icon="send"></button>
+      <button id="cvBtn" class="icon-btn big" aria-label="发送消息" onclick="window.consoleInput ? consoleInput.primary() : sendConv()" data-icon="send"></button>
+      <button type="button" id="cvQueueBtn" hidden onclick="sendConv('queue')">排队</button>
     </div>
   </div>
 </div>
@@ -876,7 +891,7 @@ async function loadConv(force) {
         const check = await api('/api/chat/check', {app:me.app,id:me.id,offset:pending.offset,text:pending.text});
         if (check.delivered) {
           pending.state='delivered'; pending.note='已送达 ✓';
-          persistPending(); window.workspaceUI?.update(me,pending); if (cur === me) showNote(pending.note,'ok');
+          persistPending(); window.workspaceUI?.update(me,pending); if (cur === me) document.documentElement.dataset.console === '1' ? hideNote() : showNote(pending.note,'ok');
         }
       } catch (e) {}
       if (cur !== me) return;
@@ -1084,6 +1099,7 @@ function hideNote() { $('cvNote').style.display = 'none'; }
 function autoGrow() { const t = $('cvText'); t.style.height = 'auto'; if (document.documentElement.dataset.console !== '1') { t.style.height = Math.min(t.scrollHeight + 2, window.innerHeight * 0.4) + 'px'; return; } const maxH = Math.round(window.innerHeight * 0.28); const rawH = t.scrollHeight + 2; t.style.height = Math.min(rawH, maxH) + 'px'; t.style.overflowY = rawH > maxH ? 'auto' : 'hidden'; }
 $('cvText').addEventListener('input', () => { autoGrow(); clearTimeout($('cvText')._d); $('cvText')._d = setTimeout(saveDraft, 600); });
 $('cvText').addEventListener('keydown', e => {
+  if (window.consoleInput?.desktop()) return;
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendConv(); }
 });
 
@@ -1091,14 +1107,15 @@ $('cvText').addEventListener('keydown', e => {
 // replacing exactly that text (workspace-ui.js sets this for the next send to the same conversation).
 let replaceDraftNext = null;
 function sendReplacing(me, draft) { replaceDraftNext = {key: chatKey(me), draft}; return sendConv(); }
-async function sendConv(deliveryMode=null) {
+async function sendConv(deliveryMode=null, action=null) {
+  if (window.consoleInput?.desktop() && !action) return consoleInput.main(deliveryMode);
   if(window.newChatUI?.isPreview(cur))return;
   if (!cur || sending || window.workspaceUI?.composing) return;
   if (cur && !sending && Agents.isGenericLayout(cur.app)) {
-    return sendGenericConv(deliveryMode);
+    return sendGenericConv(deliveryMode,action);
   }
-  if (Agents.cardLayout(cur.app) === 'deepseek.v1') return window.deepseekUI?.send(deliveryMode||'auto');
-  if (window.codexUI?.shouldSendEnhanced()) return codexUI.send();
+  if (Agents.cardLayout(cur.app) === 'deepseek.v1') return window.deepseekUI?.send(deliveryMode||'auto',action);
+  if (window.codexUI?.shouldSendEnhanced()) return codexUI.send(null,deliveryMode||'auto',action);
   const replaceDraft = replaceDraftNext?.key === chatKey(cur) && cur.app === 'claude' ? replaceDraftNext.draft : null; replaceDraftNext = null;
   const images=cur.app==='claude'?(window.codexUI?.imageSnapshot(cur)||[]):[];
   const text = $('cvText').value.trim(); if (!text&&!images.length&&!window.referencesUI?.fileCount(cur)) return;  // files alone are a message (10-20)
@@ -1107,16 +1124,22 @@ async function sendConv(deliveryMode=null) {
   if(images.length&&deliveryMode==='steer'){toast('图片请使用普通发送，文字可立即补充',true);return;}
   const me = cur, key = chatKey(me), previous = pendingSends.get(key);
   const references=window.referencesUI?.snapshot(me)||[];
-  const steer=me.app==='claude'&&deliveryMode==='steer',expectedTurn=steer?window.claudeUI?.turnAnchor():null;
+  const steer=me.app==='claude'&&deliveryMode==='steer',expectedTurn=steer?(action?.turn || window.claudeUI?.turnAnchor()):null;
   if(steer&&!expectedTurn){toast('当前没有可核实的运行轮次，请刷新 Claude 状态',true);return;}
   if (previous?.state === 'unconfirmed' && !(await askConfirm('上一条消息尚未确认送达。再次发送可能重复，仍要发送这条消息吗？'))) return;
-  const ticket = {text,started:Date.now(),state:'sending',note:steer?'正在提交补充指令…':'正在打开电脑对话并发送…'};
-  try { window.workspaceUI?.capture(me,ticket,{originalText:$('cvText').value,references,images}); } catch(e) {toast(e.message,true);return;}
+  const ticket = {text,started:Date.now(),state:'sending',note:steer?'正在提交补充指令…':action?'发送中…':'正在打开电脑对话并发送…'};
+  let captured, version;
+  try { captured = window.workspaceUI?.capture(me,ticket,{originalText:$('cvText').value,references,images,body:action ? {intent:action.mode} : null}); } catch(e) {toast(e.message,true);return;}
+  version = window.workspaceUI?.version;
   if(images.length)codexUI.clearImages(me);
   sending = true; pendingSends.set(key,ticket); persistPending();
   autoGrow(); updateSendButton(); renderMsgs(currentMessages); showNote(ticket.note);
   try {
-    const pressed = await api(steer?'/api/claude/steer':'/api/chat/send', {app:me.app,id:me.id,text,...(images.length?{attachments:images.map(v=>v.meta.id),request_id:ticket.rid}:{}),...(references.length?{references}: {}),...(steer?{expected_turn:expectedTurn,request_id:ticket.rid}: {}),...(replaceDraft&&!steer?{replace_draft:replaceDraft}:{})});
+    const pressed = await api(steer?'/api/claude/steer':'/api/chat/send', {app:me.app,id:me.id,text,...(action?{intent:action.mode,desktop_intent:action.mode,expected_turn:action.turn,request_id:ticket.rid}:{}),...(images.length?{attachments:images.map(v=>v.meta.id),request_id:ticket.rid}:{}),...(references.length?{references}: {}),...(steer?{expected_turn:expectedTurn,request_id:ticket.rid}: {}),...(replaceDraft&&!steer?{replace_draft:replaceDraft}:{})});
+    if (action?.mode === 'queue' && pressed.queued) {
+      ticket.state='queued'; ticket.offset=pressed.offset; ticket.check_text=pressed.check_text||text;
+      ticket.note='已排队'; listTouched(); return;
+    }
     ticket.state = 'pressed'; ticket.offset = pressed.offset;ticket.check_text=pressed.check_text||text; ticket.note = me.app==='claude'?(pressed.text||'已提交，等待 Claude 读取'):'已按回车，等待送达确认…'; persistPending(); window.workspaceUI?.update(me,ticket); listTouched();
     if (cur && chatKey(cur) === key) showNote(ticket.note);
     boostUntil = Date.now() + 90000;
@@ -1132,7 +1155,7 @@ async function sendConv(deliveryMode=null) {
     // A lost HTTP response does not prove that Enter was never pressed. Never retry automatically.
     ticket.state = e.notSubmitted?'rejected':'unconfirmed'; ticket.note = e.notSubmitted?e.message:'未确认发送结果：' + e.message + '。请检查电脑对话，避免重复发送。';
     ticket.draft = e.code === 'desktop_draft' ? e.draft : null; // what sits in Claude's box: the card can replace it
-    // The failed send is retained in the outbox; never overwrite the new draft.
+    if (action && e.notSubmitted) await consoleInput.restoreRejected(me,captured,version);
   } finally {
     persistPending(); window.workspaceUI?.update(me,ticket); sending = false; updateSendButton();
     if (ticket.state === 'rejected') toast(ticket.note, true); // the message stays on screen with 恢复草稿
@@ -1164,6 +1187,7 @@ window.genericAgentUI = (() => {
       const data = await api('/api/agents/' + encodeURIComponent(me.app) + '/state?id=' + encodeURIComponent(me.id) + (force ? '&fresh=1' : ''), null, timeoutMs);
       if (!cur || cur.app !== me.app || cur.id !== me.id) return;
       lastStates.set(me.app + ':' + me.id, data);
+      if (window.consoleInput?.desktop()) updateSendButton();
       if (data.status) {
         me.status = data.status;
         $('cvMeta').textContent = Agents.name(me.app) + (me.folder ? ' · ' + me.folder : '') + ' · ' + (STATUS[me.status] || me.status);
@@ -1179,6 +1203,9 @@ window.genericAgentUI = (() => {
   return {
     onOpen(me) {
       stopTimer();
+      // A direct list switch doesn't call onClose. Retire choices and invalidate
+      // late responses before exposing another conversation's controls.
+      window.genericCards?.clear();
       const generic = !!me && Agents.isGenericLayout(me.app);
       const box = $('genericComposerTools');
       if (box) box.hidden = !generic || !Agents.can(me.app, 'attachments');
@@ -1195,7 +1222,7 @@ window.genericAgentUI = (() => {
   };
 })();
 
-async function sendGenericConv(deliveryMode = null) {
+async function sendGenericConv(deliveryMode = null, action = null) {
   if (!cur || sending || window.workspaceUI?.composing) return;
   const me = cur;
   // 能不能发按最近一次控制态判断（第一批的 capabilities_now）；没有控制态时退回说明书。
@@ -1210,7 +1237,9 @@ async function sendGenericConv(deliveryMode = null) {
   const references = window.referencesUI?.snapshot(me) || [];
   const key = chatKey(me);
   const ticket = {text: text || (images.length ? images.length + ' 张图片' : '附带的文件'), started: Date.now(), state: 'sending', note: '正在发送…'};
-  try { window.workspaceUI?.capture(me, ticket, {transport: 'agent', originalText: $('cvText').value, references, images}); } catch (e) { toast(e.message, true); return; }
+  let captured, version;
+  try { captured = window.workspaceUI?.capture(me, ticket, {transport: 'agent', originalText: $('cvText').value, references, images}); } catch (e) { toast(e.message, true); return; }
+  version = window.workspaceUI?.version;
   if (images.length) codexUI.clearImages(me);
   sending = true; pendingSends.set(key, ticket); persistPending();
   autoGrow(); updateSendButton(); renderMsgs(currentMessages);
@@ -1218,6 +1247,7 @@ async function sendGenericConv(deliveryMode = null) {
     const body = {
       id: me.id, text, request_id: ticket.rid,
       ...(deliveryMode ? {intent: deliveryMode} : {}),
+      ...(action ? {desktop_intent:action.mode,expected_turn:action.turn} : {}),
       ...(images.length ? {attachments: images.map(v => v.meta.id)} : {}),
       ...(references.length ? {references} : {}),
     };
@@ -1229,6 +1259,7 @@ async function sendGenericConv(deliveryMode = null) {
   } catch (e) {
     ticket.state = e.notSubmitted ? 'rejected' : 'unconfirmed';
     ticket.note = e.notSubmitted ? e.message : '未确认发送结果：' + e.message;
+    if (action && e.notSubmitted) await consoleInput.restoreRejected(me,captured,version);
   } finally {
     persistPending(); window.workspaceUI?.update(me, ticket); sending = false; updateSendButton();
     if (ticket.state === 'rejected') toast(ticket.note, true);
@@ -1521,6 +1552,7 @@ function updateSendButton() {
   const sendIcon=sending ? 'more' : 'send';
   if($('cvBtn').dataset.sendIcon!==sendIcon){$('cvBtn').innerHTML=icon(sendIcon);$('cvBtn').dataset.sendIcon=sendIcon;}
   $('cvBtn').setAttribute('aria-label', sending ? '发送中' : '发送消息');
+  window.consoleInput?.paint();
 }
 $('cvText').addEventListener('input', () => { updateSendButton(); const ticket=pendingSends.get(chatKey(cur)); if(ticket?.restored) { ticket.restored=false; persistPending(); } });
 
@@ -1549,7 +1581,8 @@ function fitOverlays() {
       box.style.left = Math.max(12,Math.min(r.right-box.offsetWidth,innerWidth-box.offsetWidth-12))+'px';
       const below = r.bottom-top+8, above = r.top-top-box.offsetHeight-8;
       box.style.top = Math.max(12,below+box.offsetHeight <= h-12 ? below : above)+'px';
-      box.style.transformOrigin = below+box.offsetHeight <= h-12 ? 'top right' : 'bottom right';
+      const x=Math.max(10,Math.min(box.offsetWidth-10,r.left+r.width/2-parseFloat(box.style.left)));
+      box.style.transformOrigin = x+'px '+(below+box.offsetHeight <= h-12 ? 'top' : 'bottom');
     }
   }
 }
@@ -1662,12 +1695,43 @@ function renderRuntime(runtime) {
 }
 function fillRuntime(scope) {
   const r=lastRuntime || {}, body=$('runtimeBody'); body.innerHTML='';
+  if (document.documentElement.dataset.console === '1') {
+    const pct = r.context_state==='available' && Number.isFinite(r.percent) ? Math.max(0,Math.min(100,r.percent)) : null;
+    const meter=el('div','runtime-meter');
+    meter.style.setProperty('--amount',(pct || 0)+'%');
+    meter.append(el('b','',pct===null?'—':Math.round(pct)+'%'));
+    const summary=el('div','runtime-summary');
+    const info=el('div','runtime-usage');
+    info.append(el('strong','',pct===null?'上下文用量暂不可用':'上下文用量'),
+      el('small','', r.used_tokens!=null ? number(r.used_tokens)+(r.context_window?' / '+number(r.context_window):'')+' tokens' : '暂无统计'));
+    summary.append(meter,info);body.append(summary);
+    for(const [label,value] of [['模型',r.model],['推理强度',EFFORT[r.effort]||r.effort],['更新于',r.usage_time && stamp(r.usage_time)]]){
+      if(!value)continue;
+      const row=el('div','runtime-field');row.append(el('span','',label),el('strong','',value));body.append(row);
+    }
+    return;
+  }
   body.append(el('div','hint',scope || $('runtimeBar').title));
   const fields=[['模型',r.model||'暂无数据'],['推理强度',r.effort ? (EFFORT[r.effort]||r.effort)+' ('+r.effort+')' : '暂无数据'],['模型记录时间',stamp(r.model_time)],['上下文',r.context_state==='waiting'?'等待更新':r.context_state==='available'?'约 '+r.percent+'%':'暂无数据'],['最近用量 / 窗口容量',number(r.used_tokens)+' / '+number(r.context_window)],['用量记录时间',stamp(r.usage_time)]];
   for(const [label,value] of fields) {const row=el('div','runtime-field'); row.append(el('span','',label),el('strong','',value)); body.append(row);}
   body.append(el('p','hint',cur?.app==='claude'?(r.source==='desktop'?'直接读取桌面显示，数值可能经过取整。':'日志仅提供最近请求的输入量，含缓存输入；没有窗口容量时不计算百分比。')+'模型、推理强度和计划模式通过输入区按钮操作。':'来自最近的会话记录，可能晚于电脑界面；上下文比例是估算值。可在输入区选择下条消息的模型、推理强度和模式。'));
 }
-function openRuntime() { fillRuntime(); openSheet('runtimeSheet'); }
+function openRuntime(anchor) {
+  const desktop=document.documentElement.dataset.console==='1';
+  if(desktop) {
+    const panel=$('runtimeSheet');
+    panel.classList.add('popover');
+    panel.onclick=e=>{if(e.target===panel)closeSheet(panel.id);};
+    anchor=anchor || (!$('ctxRing').hidden ? $('ctxRing') : $('runtimeBar'));
+  }
+  fillRuntime();
+  openSheet('runtimeSheet', desktop ? anchor : null);
+}
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||e.isComposing||document.documentElement.dataset.console!=='1')return;
+  const top=overlays.at(-1)?.id;
+  if(top==='runtimeSheet'||top==='imagePreviewSheet'){e.preventDefault();closeSheet(top);}
+});
 function updateConnection() {
   $('serviceDot').className='dot '+(serviceOnline===true?'on':serviceOnline===false?'error':'starting');
   const label=serviceOnline===true?'已连接'+(MACHINE.name||'电脑'):serviceOnline===false?'连接已断开':'正在连接电脑…', outdated=pageOutdated&&serviceOnline===true, status=$('serviceStatus');
@@ -1793,6 +1857,6 @@ setMode('chat'); replaceUIState();
 <script src="/archive-ui.js"></script>
 <script src="/interaction-ui.js"></script>
 <script src="/generic-ui.js"></script>
-<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-preview.js"><\/script><script src="/console-sidechat.js"><\/script><script src="/console-ui.js"><\/script>');</script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-preview.js"><\/script><script src="/console-sidechat.js"><\/script><script src="/console-glass.js"><\/script><script src="/console-file-menu.js"><\/script><script src="/console-wall.js"><\/script><script src="/console-ui.js"><\/script><script src="/console-input.js"><\/script>');</script>
 </body>
 </html>

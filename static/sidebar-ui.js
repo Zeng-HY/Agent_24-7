@@ -115,6 +115,7 @@
   function branchRow(b, parent) {
     const r = row('tree-branch', 4, () => openItem({...b, parent_title: parent.title}));
     r.dataset.id = b.app + ':' + b.id;
+    r._consoleConversation = b;
     if (b.status === 'running' || b.status === 'waiting') {
       const dot = el('span', 'tree-dot');
       dot.setAttribute('aria-label', b.status === 'waiting' ? '等待你处理' : '运行中');
@@ -129,6 +130,7 @@
   function item(c) {
     const r = row('tree-item', 3, () => openItem(c)), name = el('span', 'tree-name', c.title);
     r.dataset.id = c.app + ':' + c.id;
+    r._consoleConversation = c;
     if (c.place) name.append(el('small', '', c.place));
     if (c.status === 'running' || c.status === 'waiting') { const dot = el('span', 'tree-dot'); dot.setAttribute('aria-label', c.status==='waiting'?'等待你处理':'运行中');if(c.status==='waiting')dot.style.background='var(--amber)';r.append(dot); }
     r.append(name);

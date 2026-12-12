@@ -1,0 +1,265 @@
+/* Keep generated controls out of the classic and mobile layouts. */
+#consoleAgentStrip, .cg-navigation, .cg-shade { display:none }
+html[data-console="1"][data-console-skin="glass"] {
+  --cg-base:#f5f5fa;
+  --cg-peach:#ffddc7;
+  --cg-sky:#d5e5ff;
+  --cg-mint:#d6f5f1;
+  --cg-violet:#e4dbfa;
+  --cg-sheet:#f5f6fb;
+  --cg-gradient:linear-gradient(160deg,#ffffffaa,#ffffff43);
+  --cg-edge:#ffffffba;
+  --cg-active:#ffffffe0;
+  --cg-shadow:inset 0 1px 1px #fff, inset 0 -1px 1px #ffffff59, 0 0 0 .5px #25275317, 0 14px 34px -12px #29296738;
+  --cg-surface:var(--cg-sheet);
+  --cg-filter:none;
+  --console-main-canvas:transparent;
+  --cg-left:calc(var(--console-sidebar-w,252px) + 10px);
+  --cg-gap:6px;
+  &[data-theme="dark"] {
+    --cg-base:#191c24;
+    --cg-peach:#443432;
+    --cg-sky:#273852;
+    --cg-mint:#203a39;
+    --cg-violet:#332e45;
+    --cg-sheet:#292d39;
+    --cg-gradient:linear-gradient(160deg,#484c59bb,#252935aa);
+    --cg-edge:#ffffff24;
+    --cg-active:#464b58;
+    --cg-shadow:inset 0 1px 1px #ffffff20,0 12px 30px -12px #0009;
+    --console-main-canvas:transparent;
+  }
+  & body, & body[data-current-mode="chat"] {
+    background:radial-gradient(42% 52% at 0 0,var(--cg-peach),transparent),
+      radial-gradient(46% 48% at 100% 0,var(--cg-sky),transparent),
+      radial-gradient(33% 35% at 0 100%,var(--cg-mint),transparent),
+      radial-gradient(50% 38% at 65% 100%,var(--cg-violet),transparent),var(--cg-base);
+    grid-template-columns:var(--cg-left) var(--cg-gap) minmax(0,1fr);
+  }
+  &[data-sidebar-collapsed="1"], &[data-cg-drawer="1"] { --cg-left:0px; --cg-gap:0px }
+  &[data-console-aux="1"]:not([data-cg-aux-overlay="1"]) body {
+    grid-template-columns:var(--cg-left) var(--cg-gap) minmax(560px,1fr) 6px
+      clamp(320px,var(--console-aux-w,460px),calc(100% - var(--cg-left) - var(--cg-gap) - 566px));
+  }
+  & :is(#consoleSidebar,#consoleAgentStrip,#consoleAuxPane),
+  & #convView .cv-row, & #consoleMain #newSheet :is(.new-apps,.new-composer),
+  & .sheet.popover > .box {
+    border:1px solid var(--cg-edge) !important;
+    background:var(--cg-surface) !important;
+    box-shadow:var(--cg-shadow) !important;
+    backdrop-filter:var(--cg-filter);
+  }
+  & .sheet.popover > .box { background-color:var(--cg-sheet) !important; border-radius:17px }
+  & #consoleSidebar, &[data-console-aux="1"] #consoleAuxPane {
+    margin:10px 0 10px 10px;
+    height:calc(100dvh - 20px);
+    border-radius:22px;
+  }
+  &[data-console-aux="1"] #consoleAuxPane { margin-inline:0 10px }
+  & #consoleAuxPane :is(.console-aux-head,.cside,.cprev),
+  & #consoleSidebar :is(.console-side-foot,.console-brand-mark) { background:transparent }
+  & :is(#consoleAuxResizer,#consoleResizer) { background:transparent }
+  & :is(#consoleAuxResizer,#consoleResizer):not(:hover):not(.is-dragging)::after { opacity:0 }
+  &[data-sidebar-collapsed="1"]:not([data-cg-drawer="1"]) #consoleSidebar,
+  &:is([data-sidebar-collapsed="1"],[data-cg-drawer="1"]) #consoleResizer,
+  &[data-cg-drawer="1"]:not([data-cg-drawer-open="1"]) #consoleSidebar { display:none }
+  &[data-cg-drawer="1"][data-cg-drawer-open="1"] #consoleSidebar {
+    position:fixed; inset:0 auto 0 0; width:min(var(--console-sidebar-w,252px),85vw);
+    z-index:52; background-color:var(--cg-sheet) !important;
+  }
+  &[data-cg-drawer="1"][data-cg-drawer-open="1"] .cg-shade {
+    display:block; position:fixed; inset:0; z-index:51; background:#171b292f; border:0;
+  }
+  &[data-cg-aux-overlay="1"] #consoleAuxResizer { display:none }
+  &[data-console-aux="1"][data-cg-aux-overlay="1"] #consoleAuxPane {
+    position:fixed; inset:58px 0 0 auto; width:min(var(--console-aux-w,460px),calc(100vw - 20px));
+    height:auto; z-index:40; background-color:var(--cg-sheet) !important;
+  }
+  & #consoleSidebar .conv.console-conv-row { align-items:center; min-height:34px; padding-block:4px }
+  & #consoleSidebar :is(.conv.console-conv-row,.tree-row).is-current {
+    background:var(--cg-active); box-shadow:0 2px 8px #323c5b16; border-color:var(--cg-edge)
+  }
+  &:not([data-console-summary="1"]) #consoleSidebar .console-conv-row {
+    & .c3, & .console-meta-folder { display:none }
+    & .c2 { font-size:0 }
+    & .c2:not(:has(.console-meta-status,button)) { display:none }
+    & .console-meta-status { font-size:11px }
+  }
+  & #consoleMain { container-type:inline-size }
+  & #convView .cv-top {
+    position:relative; align-items:center; justify-content:center; flex-wrap:wrap;
+    gap:4px 8px; min-height:92px; padding:58px 12px 6px;
+    border:0; backdrop-filter:none;
+  }
+  & #convView .cv-top .cv-title { flex:0 1 auto; min-width:0; max-width:55% }
+  & #convView .cv-top #cvTitle { font-size:13px }
+  & #convView .cv-top #cvMeta { font-size:11px }
+  & .cg-navigation {
+    display:grid; place-items:center; position:absolute; top:13px; left:8px; z-index:5;
+    width:36px; height:38px; min-height:38px; padding:0; background:var(--cg-active); color:var(--text);
+    border:1px solid var(--cg-edge); border-radius:14px; cursor:pointer;
+  }
+  & #convView .cv-console-tools {
+    position:absolute; right:12px; top:12px; display:flex;
+    gap:2px; padding:3px; border-radius:22px; background:var(--cg-surface);
+    border:1px solid var(--cg-edge); box-shadow:var(--cg-shadow); backdrop-filter:var(--cg-filter)
+  }
+  & #convView .cv-console-tools button { background:transparent; border-color:transparent; box-shadow:none }
+  & #cvAgentSwitch { max-width:38%; min-width:0; overflow:hidden }
+  & #consoleAgentStrip {
+    display:none; position:absolute; left:50%; top:12px; transform:translateX(-50%);
+    align-items:stretch; isolation:isolate; height:42px; padding:4px; border-radius:22px;
+    box-sizing:border-box;
+  }
+  &[data-cg-strip="1"] #consoleAgentStrip { display:flex }
+  & #consoleAgentStrip button {
+    position:relative; flex:1 1 0; min-width:0; min-height:0; height:32px; padding:0 3px; display:flex; align-items:center;
+    justify-content:center; gap:6px; border:0; border-radius:16px; background:none;
+    color:var(--text); font:500 13px var(--console-ui-font); cursor:pointer; white-space:nowrap
+  }
+  & #consoleAgentStrip button[aria-pressed="true"] { font-weight:650 }
+  & #consoleAgentStrip :is(.mark,.mark-img,svg,img) { width:13px; height:13px }
+  & #consoleAgentStrip[data-selected="true"]::before {
+    content:""; position:absolute; top:4px; bottom:4px; left:4px;
+    width:calc((100% - 8px) / var(--cg-count)); border-radius:16px;
+    transform:translateX(calc(var(--cg-index) * 100%)); background:var(--cg-active);
+    box-shadow:0 2px 6px #373a6020; transition:transform .18s ease-out
+  }
+  &[data-cg-strip="1"] #cvAgentSwitch {
+    width:24px; padding:0; justify-content:center; background:none; border:0; box-shadow:none
+  }
+  &[data-cg-strip="1"] #cvAgentSwitch > :not(.cv-agent-caret) { display:none }
+  & #convView #cvMsgs { padding-inline:max(18px,calc((100% - 680px) / 2)) }
+  & #convView #cvMsgs .bub.user {
+    background:#0868db; color:white; border-color:transparent; border-radius:20px 20px 6px 20px;
+    box-shadow:inset 0 1px 0 #ffffff55,0 8px 20px -10px #1267ca77;
+    font-family:var(--console-ui-font)
+  }
+  & #convView .cv-bottom { width:min(100%,740px); padding:0 20px 16px }
+  & #convView .cv-row, & #consoleMain #newSheet .new-composer { border-radius:26px !important }
+  & #consoleMain #newSheet .new-apps { border-radius:20px }
+  & #convView .cv-row:focus-within, & #consoleMain #newSheet .new-composer:focus-within {
+    outline:1px solid var(--tp-focus); outline-offset:1px
+  }
+  & :is(.cg-navigation,#consoleAgentStrip button):focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+}
+@container (max-width:520px) {
+  html[data-console-skin="glass"] #convView .cv-top { padding-inline:5px; column-gap:4px }
+  html[data-console-skin="glass"] #convView .cv-bottom { padding-inline:8px }
+}
+@supports (backdrop-filter:blur(1px)) {
+  @media (prefers-reduced-motion:no-preference) {
+    html[data-console="1"][data-console-skin="glass"][data-glass-quality="full"] {
+      --cg-surface:var(--cg-gradient); --cg-filter:blur(26px) saturate(2)
+    }
+  }
+}
+html[data-console="1"][data-console-skin="glass"][data-glass-quality="lite"] *,
+html[data-console="1"][data-console-skin="glass"][data-glass-quality="lite"] *::before,
+html[data-console="1"][data-console-skin="glass"][data-glass-quality="lite"] *::after {
+  animation:none !important; transition:none !important; backdrop-filter:none !important
+}
+@media (prefers-reduced-motion:reduce) {
+  html[data-console="1"][data-console-skin="glass"] *,
+  html[data-console="1"][data-console-skin="glass"] *::before,
+  html[data-console="1"][data-console-skin="glass"] *::after {
+    animation:none !important; transition:none !important; backdrop-filter:none !important
+  }
+}
+/* The text column stays centered while wide artifacts use the outside gutter. */
+@container (min-width:744px) {
+  html[data-console-skin="glass"] #convView #cvMsgs .bub.assistant .reply-text > .table-scroll {
+    --cg-bleed:min(80px,calc((100cqi - 728px) / 2));
+    margin-inline:calc(-1 * var(--cg-bleed));
+    width:calc(100% + 2 * var(--cg-bleed));
+    max-width:none;
+    box-sizing:border-box;
+    overflow-x:auto;
+  }
+}
+
+/* Keep the multi-source filter visible in the compact sidebar, including at 125% DPI. */
+html[data-console="1"]:not([data-console-skin="glass"]) #consoleSidebar .chip .mark,
+html[data-console="1"]:not([data-console-skin="glass"]) #consoleSidebar .chip .mark-img {display:none}
+html[data-console="1"][data-console-skin="glass"] {
+  & #consoleSidebar .chips {justify-content:space-between; gap:2px}
+  & #consoleSidebar .chip:not([data-app="all"]) {
+    display:inline-flex; justify-content:center; align-items:center; width:30px;
+    font-size:0; padding:0; color:var(--text); flex:none;
+  }
+  & #consoleSidebar .chip :is(.mark,.mark-img,svg,img) {width:16px; height:16px; font-size:14px}
+  & #consoleSidebar .chip.on {background:var(--cg-active);box-shadow:0 2px 5px #26345b14}
+  & #consoleSidebar .chip.on:not([data-app="all"]) {border-color:var(--blue)}
+  & #consoleSidebar .console-view-switch, & .cside-seg {
+    background:transparent; border:0; border-radius:20px; padding:2px;
+  }
+  & #consoleSidebar .console-view-switch button, & .cside .cside-seg-btn {
+    border-radius:20px; min-height:32px; white-space:nowrap; background:transparent;
+  }
+  & #consoleSidebar .console-view-switch button[aria-checked="true"],
+  & .cside .cside-seg-btn[aria-pressed="true"] {
+    background:var(--cg-active); box-shadow:var(--cg-shadow);
+  }
+  & #consoleSidebar:not(:has(.is-dragging-source)) .console-new-group-drop:not(.is-drop-over) {display:none}
+  & #consoleSidebar .console-row-avatar {
+    background:transparent; border:none; box-shadow:none; width:19px; height:19px;
+  }
+  & #consoleSidebar .conv.console-conv-row {grid-template-columns:19px minmax(0,1fr);column-gap:6px;padding-inline:7px}
+  & #consoleSidebar .console-conv-row .ct {font-size:13px}
+  & #consoleSidebar .console-conv-row .c1 > .console-meta-status {font-size:11px}
+  & #consoleSidebar .console-conv-row:is(:hover,:focus-within) .c1 > :is(.console-meta-status,.console-branch-pill) {margin-right:26px}
+  & #consoleSidebar :is(.console-row-avatar svg,.console-row-avatar .mark,.console-row-avatar img){width:16px;height:16px}
+  & #consoleSidebar .console-search-kbd {display:none}
+  & #consoleSidebar :is(.console-head-btn,.list-display,.conversation-search input,header button[aria-label="新建对话"]) {
+    background:var(--cg-surface); border-color:var(--cg-edge); box-shadow:0 1px 4px #2130520c;
+  }
+  & #consoleSidebar .app-heading button {background:transparent}
+  & .cside-launch-card {background:var(--cg-surface);border-color:var(--cg-edge);border-radius:18px}
+  & .cside .cside-agent-chip {background:transparent; border:1px solid transparent}
+  & .cside .cside-agent-chip[aria-pressed="true"] {background:var(--cg-active);box-shadow:var(--cg-shadow)}
+  & #consoleSidebar .console-conv-row:is(:hover,:focus-within) .c1 > .console-meta-status + button.console-row-more {
+    margin-right:0;
+  }
+  & #consoleSidebar .conversation-search input {padding-right:8px}
+  & #consoleMain #newSheet .new-folder {
+    border-radius:16px; background:var(--cg-surface); border-color:var(--cg-edge);
+    box-shadow:0 2px 8px #33436a0e;
+  }
+  & #consoleMain #newSheet .new-apps button {border-radius:18px}
+  & #consoleMain #newSheet .new-apps button[aria-checked="true"] {
+    background:var(--cg-active); box-shadow:0 2px 8px #152d551c;
+  }
+  & #newModelDetail:empty, & #newStatus:empty {display:none}
+  & #convView .cv-top > button[aria-label="对话菜单"] {
+    width:31px; height:31px; min-height:31px; background:transparent; box-shadow:none; border:0; padding:6px
+  }
+  & .cg-navigation, & #cvAgentSwitch {background:var(--cg-surface); border-color:var(--cg-edge);box-shadow:var(--cg-shadow)}
+  & .cside-composer textarea {border-radius:18px; border-color:var(--cg-edge);background:var(--cg-active);box-shadow:var(--cg-shadow)}
+  & .cside-composer textarea:focus {outline:1px solid var(--tp-focus);outline-offset:1px}
+  & .cside .cside-queue {color:var(--blue);border:none;padding:4px 10px;border-radius:18px;min-height:30px}
+}
+@media (prefers-reduced-transparency:reduce),(forced-colors:active) {
+  html[data-console="1"][data-console-skin="glass"][data-glass-quality] {
+    --cg-filter:none; --cg-surface:var(--cg-sheet); --cg-shadow:none;
+  }
+}
+
+/* <section> and <header> normally use the mobile shell's card/toolbar rules. */
+html[data-console="1"][data-console-skin="glass"] #consoleAuxPane {
+  & section.cside {
+    margin:0; padding:0; border:0; border-radius:0; background:transparent;
+    --cs-panel:var(--cg-surface); --cs-card:var(--cg-active);
+  }
+  & :is(.cside-header,.cside-setup,.cside-pane,.cside-composer,.console-aux-panel) {background:transparent}
+  & :is(.cside-picker-btn,.cside .cside-agent-chip,.cside-ghost-btn,.console-aux-tab-close,.console-aux-head-actions button) {
+    background:transparent; border-color:var(--cg-edge); color:var(--text);
+  }
+  & :is(.cside-agent-chip[aria-pressed="true"],.console-aux-tab.is-active) {background:var(--cg-active)}
+  & .cside .cside-send {background:#0868db;color:white;border-color:transparent}
+  & .cside .cside-seg-btn {color:var(--muted)}
+  & .cside .cside-seg-btn[aria-pressed="true"] {color:var(--text)}
+  & .cside-pop {background:var(--cg-sheet)}
+}
+html[data-console="1"][data-console-skin="glass"] #convView .cv-top {padding-top:64px; padding-bottom:8px}
+html[data-console="1"][data-console-skin="glass"] #convView .cv-top .cv-title {text-align:center}
+html[data-console="1"][data-console-skin="glass"] #convView .cv-row:focus-within {outline:none}

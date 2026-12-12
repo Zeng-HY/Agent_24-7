@@ -43,6 +43,73 @@ def validate_permission(permission, confirmed):
         raise chats.InputNotSubmitted("完全权限需要先确认")
 
 
+def _command_summary(payload):
+    """Describe a command without forwarding the program, tool output or credentials."""
+    name = str(payload.get("name") or "").rsplit(".", 1)[-1]
+    if name not in ("exec", "exec_command", "shell", "shell_command", "apply_patch", "write_stdin", "wait"):
+        return ""
+    if name in ("wait", "write_stdin"):
+        return "等待任务返回"
+    raw = payload.get("arguments") or payload.get("input") or ""
+    if isinstance(raw, str):
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            obj = None
+    else:
+        obj = raw
+    if isinstance(obj, dict):
+        cmd = obj.get("cmd") or obj.get("command") or ""
+        if isinstance(cmd, list):
+            cmd = cmd[-1] if cmd else ""
+    else:
+        cmd = str(raw)
+    cmd = str(cmd)[:12000]
+    if name == "apply_patch" or "*** Begin Patch" in cmd or "tools.apply_patch(" in cmd:
+        return "编辑文件"
+    if "tools.web__run" in cmd:
+        return "查询资料"
+    if "view_image(" in cmd:
+        return "查看图片"
+    # Only publish allowlisted operation names and source basenames. Never
+    # execute the wrapper or send arbitrary JS, shell arguments or stdout.
+    parts = re.findall(r'(?i)(?<![\w.-])(Get-Content|Get-ChildItem|Select-String|Get-Process|Get-FileHash|Test-Path|git\s+(?:status|diff|log|show)|rg|pytest|python(?:\.exe)?|node\s+--check|node|Start-Process|Invoke-RestMethod|pyinstaller|ISCC)(?![\w.-])', cmd)
+    ops = list(dict.fromkeys(parts))[:3]
+    source = re.search(r'(?i)(?<![\w.-])([\w.-]{1,65}\.(?:py|js|css|html|md|tsx?|swift|kt|cs|rs|sh|ps1|go))\b', cmd)
+    if ops:
+        return ' · '.join(ops) + ('  ' + source[1] if source else '')
+    return "运行工具" if name == "exec" else "运行脚本"
+
+
+def _command_activity(payload, messages, context, ts):
+    calls = context.setdefault("public_command_calls", {})
+    kind = payload.get("type")
+    call = payload.get("call_id")
+    if not isinstance(call, str) or not call:
+        return
+    if kind in ("function_call", "custom_tool_call"):
+        label = _command_summary(payload)
+        if not label or call in calls:
+            return
+        row = dict(role="tool", source_id="exec:" + call, time=ts, text=label,
+                   activity_title=label, tool_status="running")
+        calls[call] = row
+        messages.append(row)
+    elif kind in ("function_call_output", "custom_tool_call_output"):
+        row = calls.pop(call, None)
+        if row is None:
+            return
+        out = payload.get("output")
+        code = out.get("exit_code") if isinstance(out, dict) else None
+        if isinstance(out, str):
+            hit = re.search(r'(?i)(?:process exited with code|exit code:|exit_code["\x27]?\s*:)\s*(-?\d+)', out[:1800])
+            if hit:
+                code = int(hit[1])
+        row["tool_status"] = "failed" if code not in (None, 0, "0") or payload.get("status") == "failed" else "completed"
+        if code is not None:
+            row["result"] = "退出码 " + str(code)[:12]
+
+
 CODEX_STEPS = {
     "exec": "run",
     "shell": "run",
@@ -481,6 +548,7 @@ class CodexAgent(Agent):
         kind = p.get("type")
         current = context.get("activity_turn")
         if record.get("type") == "response_item" and current:
+            _command_activity(p, messages, context, ts)
             timing = context.get("activity_turns", {}).get(current, {})
             if kind == "function_call" and str(p.get("name", "")).split(".")[-1] == "request_user_input":
                 context.setdefault("activity_waits", {})[p.get("call_id")] = current
@@ -494,7 +562,10 @@ class CodexAgent(Agent):
                     if start is not None and end is not None:
                         clock["paused_ms"] = clock.get("paused_ms", 0) + max(0, end - start)
                         clock.setdefault("pauses", []).append([start, end])
-            return None
+            return current
+        if kind in ("task_started", "task_complete", "turn_aborted"):
+            for pending in context.pop("public_command_calls", {}).values():
+                pending["tool_status"] = "unknown"
         if kind == "task_started":
             context["activity_turn"] = p.get("turn_id") or "start:" + ts
             context.setdefault("activity_turns", {})[context["activity_turn"]] = {

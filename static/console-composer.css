@@ -1,0 +1,160 @@
+/* Desktop: the controls share one line in flow, including voice and queue.
+   Leave recording mode to voice-ui's native hold/cancel layout. */
+html[data-console="1"] #convView .cv-row:not(.is-recording) {
+  display:flex; flex-flow:row wrap; align-items:center;
+  gap:5px; padding:10px 12px; min-width:0;
+}
+html[data-console="1"] #convView .cv-row:not(.is-recording) > :is(
+  #cvText, .attachment-previews, .attachment-errors, .reference-chips
+) { flex:0 0 100%; min-width:0; max-width:100% }
+html[data-console="1"] #convView .cv-row:not(.is-recording) .composer-tools {
+  position:static; flex:1 1 180px; min-width:0;
+  height:auto; gap:3px; align-items:center; flex-wrap:wrap;
+}
+html[data-console="1"] #convView .composer-tools .composer-chip {
+  min-width:0; min-height:32px; height:32px; padding:4px 9px;
+  max-width:100%; flex:0 1 auto; text-overflow:ellipsis;
+  background-color:transparent; color:var(--text);
+}
+html[data-console="1"] #convView .composer-tools :is(.composer-chip.is-plan,.composer-chip.is-full) {
+  background:var(--cg-active, var(--console-side-active));color:var(--blue)
+}
+html[data-console="1"] #convView .composer-tools .composer-chip.is-full { color:var(--red) }
+html[data-console="1"] #convView .composer-tools .icon-btn,
+html[data-console="1"] #convView .cv-row:not(.is-recording) > :is(#cvBtn,.mic-btn) {
+  position:relative; inset:auto; flex:none; padding:7px; min-height:34px; width:34px; height:34px;
+}
+html[data-console="1"] #convView .composer-tools .icon-btn svg,
+html[data-console="1"] #convView .cv-row .mic-btn svg { width:19px; height:19px }
+html[data-console="1"] #convView .cv-row:not(.is-recording) > #cvBtn {
+  order:3; border-radius:50%; display:grid; place-items:center;
+}
+html[data-console="1"] #convView .cv-row #cvBtn:not(:disabled) {
+  background:#066cde; color:white;
+  box-shadow:inset 0 1px 0 #ffffff69,0 4px 12px -4px #096ad683;
+}
+html[data-console="1"] #convView .cv-row:not(.is-recording) > .mic-btn { order:1; margin-left:auto }
+html[data-console="1"] #convView .cv-row:not(.has-mic) #cvQueueBtn:not([hidden]),
+html[data-console="1"] #convView .cv-row:not(.has-mic):not(:has(#cvQueueBtn:not([hidden]))) #cvBtn {
+  margin-left:auto;
+}
+html[data-console="1"] #cvQueueBtn {
+  order:2; min-height:32px; border:0; border-radius:18px;
+  font-size:12px; color:var(--blue); background:var(--cg-active,var(--console-side-canvas)); padding:0 10px;
+}
+html[data-console="1"] .cv-row.is-recording #cvQueueBtn {display:none}
+html[data-console="1"] #convView .composer-tools button:hover,
+html[data-console="1"] #convView #cvQueueBtn:hover {background:var(--console-side-hover)}
+html[data-console="1"] #convView .queue-strip {
+  background:var(--cg-active, var(--console-side-canvas)); border-radius:16px; margin-inline:4px;
+  max-height:22dvh; overflow-y:auto;
+}
+html[data-console="1"] .composer-drop-target::after {
+  content:'松开以添加到草稿'; position:absolute; inset:0; display:grid; place-items:center;
+  z-index:6; pointer-events:none; border-radius:inherit; background:var(--cg-sheet,var(--console-composer-bg));
+  color:var(--blue); font-size:15px; font-weight:600;
+}
+html[data-console="1"] .new-composer.composer-drop-target {position:relative}
+html[data-console="1"] .console-preference {
+  display:flex; align-items:center; justify-content:space-between;
+  min-height:36px; cursor:pointer; font-size:14px; padding:4px 2px;
+}
+html[data-console="1"] .console-preference input {width:17px; height:17px; accent-color:var(--blue)}
+html[data-console="1"] .console-row-preview,
+html[data-console="1"] .console-selection {
+  position:fixed; z-index:55; background:var(--cg-sheet,var(--console-side-surface));
+  color:var(--text); border:1px solid var(--console-side-border);
+  box-shadow:var(--cg-shadow,0 4px 15px #0002);
+}
+.console-row-preview {
+  width:min(280px,calc(100vw - 16px)); pointer-events:none; border-radius:15px; padding:12px 15px;
+  font-size:13px; line-height:1.6; overflow-wrap:anywhere;
+}
+.console-row-preview b,.console-row-preview div {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.console-row-preview small {color:var(--muted); margin:4px 0;display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+html[data-console="1"] .console-selection {display:flex; padding:3px; border-radius:21px; width:max-content}
+html[data-console="1"] .console-selection > button {
+  display:inline-flex; position:static; align-items:center; gap:5px; flex:none; width:max-content;
+  height:auto; min-height:32px; padding:4px 11px; white-space:nowrap; border-radius:18px;
+  background:transparent; border:0; box-shadow:none; font:500 13px/1.4 var(--console-ui-font);
+}
+html[data-console="1"] .console-selection > button:hover {background:var(--console-side-hover)}
+html[data-console="1"] .console-selection > button svg {width:16px; height:16px; flex:none}
+html[data-console="1"] .console-selection #consoleSelSideChatBtn {color:var(--blue)}
+html[data-console="1"] :is([id^="generic-choice-"],#attachmentMenu,#newAddMenu) .sh-body {
+  display:flex; flex-direction:column; gap:2px; padding:6px; max-height:65dvh;
+}
+html[data-console="1"] :is([id^="generic-choice-"],#attachmentMenu,#newAddMenu) :is(.option-card,.menu-row) {
+  display:flex; width:100%; justify-content:flex-start; min-height:34px; margin:0; border:0;
+  background:transparent; padding:7px 11px; font:500 13px/1.5 var(--console-ui-font);border-radius:10px;
+}
+html[data-console="1"] [id^="generic-choice-"] .option-card[aria-pressed=true]{color:var(--blue);background:var(--console-side-hover)}
+html[data-console="1"] :is([id^="generic-choice-"],#attachmentMenu,#newAddMenu) :is(.option-card,.menu-row):hover {
+  background:var(--blue);color:var(--console-side-surface)
+}
+html[data-console="1"] #cvMsgs .bub.user .send-receipt:not(.done) { color:inherit }
+@media (pointer:coarse) {
+  html[data-console="1"] #convView .composer-tools .composer-chip,
+  html[data-console="1"] .console-selection > button { min-height:44px }
+}
+
+.console-permission-source {padding:6px 11px;font-size:12px;color:var(--muted)}
+html[data-console="1"] #convView .cv-row .composer-tools [data-choice-kind="permission"] {flex-shrink:0}
+html[data-console="1"] #convView .cv-row .composer-tools [data-choice-kind="model"] {min-width:0;max-width:min(220px,100%)}
+html[data-console="1"] #convView .cv-row .composer-tools #claudeReferenceAdd,
+html[data-console="1"] #convView .cv-row .composer-tools #deepseekAdd {font-size:20px;font-weight:400}
+html[data-console="1"] #cvMsgs .bub.user :is(.outbox-state,.message-actions button) {color:inherit}
+
+/* Status is anchored to the context ring. Draft photos use a separate lightbox. */
+html[data-console="1"] #runtimeSheet.popover .box {
+  width:min(312px,calc(100vw - 24px));border-radius:21px; padding:13px 16px;
+  background:color-mix(in srgb,var(--cg-sheet,var(--card)) 82%,transparent)!important;
+  border:1px solid var(--cg-edge,var(--line));box-shadow:var(--cg-shadow);
+  backdrop-filter:var(--cg-filter,none);
+}
+html[data-console="1"] #runtimeSheet .sh-head {padding:0 0 7px;border:0}
+html[data-console="1"] #runtimeSheet .sh-head b {font-size:14px}
+html[data-console="1"] #runtimeSheet .icon-btn {width:28px;height:28px;min-height:28px;padding:5px}
+html[data-console="1"] #runtimeBody {padding:0;gap:0;display:block;overflow:auto}
+html[data-console="1"] #runtimeBody .runtime-field {min-height:30px;font-size:13px;gap:8px;padding:7px 0;overflow-wrap:anywhere}
+.runtime-summary {display:flex;align-items:center;gap:12px;margin:4px 0 14px}
+.runtime-meter {display:grid;place-items:center;flex:none;width:60px;height:60px;border-radius:50%;
+  background:conic-gradient(var(--blue) var(--amount),var(--line) 0)}
+.runtime-meter b {display:grid;place-items:center;width:51px;height:51px;border-radius:50%;font-size:14px;background:var(--cg-sheet,var(--card))}
+.runtime-usage {display:grid;gap:3px;min-width:0;font-size:14px}
+.runtime-usage small {font-size:12px;color:var(--muted)}
+html[data-console="1"] #imagePreviewSheet.dialog-sheet {align-items:center;justify-content:center;background:#090d19b8}
+html[data-console="1"] #imagePreviewSheet.dialog-sheet .box {
+  position:relative;inset:auto;width:fit-content;height:fit-content;max-width:94vw;max-height:94dvh;
+  border:0;box-shadow:none;padding:0;background:transparent;overflow:visible;transform:none
+}
+html[data-console="1"] #imagePreviewSheet .sh-body {overflow:visible;padding:0;display:block;max-height:none}
+html[data-console="1"] #imagePreviewSheet .sh-head {position:absolute;right:0;top:-42px;border:0;padding:0;background:none;min-height:0;z-index:2}
+html[data-console="1"] #imagePreviewSheet .sh-head b {display:none}
+html[data-console="1"] #imagePreviewSheet .sh-head button {
+  height:34px;width:34px;min-height:34px;padding:7px;background:#151721a8;color:white;border:1px solid #ffffff54;border-radius:50%
+}
+html[data-console="1"] #imagePreviewSheet #fullImage {
+  display:block;max-height:calc(100dvh - 112px);width:auto;max-width:92vw;object-fit:contain;border-radius:10px;box-shadow:0 20px 80px #0005
+}
+html[data-console="1"] :is(#newImages,#attachmentPreviews) .attachment-tile {min-height:64px}
+html[data-console="1"] :is(#newImages,#attachmentPreviews) {min-height:0}
+html[data-console="1"] .activity-item summary {display:flex;align-items:center;gap:9px;cursor:pointer;list-style:none;padding:5px 3px;color:var(--muted)}
+html[data-console="1"] .activity-item summary::-webkit-details-marker {display:none}
+html[data-console="1"] .activity-item .activity-mark {display:inline-block;width:8px;height:8px;flex:none;border-radius:50%;background:var(--muted);opacity:.6}
+html[data-console="1"] .activity-item .activity-mark[data-status="completed"] {background:var(--green)}
+html[data-console="1"] .activity-item .activity-mark[data-status="failed"] {background:var(--red);opacity:1}
+html[data-console="1"] .activity-item .activity-mark[data-status="running"] {background:var(--blue);opacity:1;box-shadow:0 0 0 3px #548eff25}
+html[data-console="1"] .activity-item summary::after {content:'›';font-size:15px;opacity:.6}
+html[data-console="1"] .activity-item[open] summary::after {transform:rotate(90deg)}
+@media(prefers-reduced-motion:no-preference) {
+  html[data-console="1"][data-glass-quality="full"] #runtimeSheet.is-open .box,
+  html[data-console="1"][data-glass-quality="full"] #imagePreviewSheet.is-open .box {
+    animation:tp-glass-in .29s cubic-bezier(.2,.8,.25,1) both
+  }
+}
+@keyframes tp-glass-in {
+  0% {transform:translateY(-4px) scale(.9);opacity:.16}
+  68% {transform:translateY(0) scale(1.018);opacity:1}
+  100% {transform:scale(1);opacity:1}
+}

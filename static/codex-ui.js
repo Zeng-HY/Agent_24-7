@@ -10,15 +10,27 @@
   const current = () => cur && (isCodex(cur) || Agents.can(cur.app, 'attachments')) ? cur : null;
   const storageKey = id => 'lbr_codex_draft_'+id;
   const localGet = (key,fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch(e) { return fallback; } };
-  function draft(id) {
+  function draft(me) {
+    // Image drafts and model settings belong to one assistant and conversation.
+    const id=chatKey(me);
     if (!drafts.has(id)) {
-      const saved=localGet(storageKey(id),{});
+      let saved=localGet(storageKey(id),null);
+      if(!saved){
+        const previous=storageKey(me.id);
+        saved=localGet(previous,null);
+        if(saved){
+          try{
+            localStorage.setItem(storageKey(id),JSON.stringify(saved));
+            localStorage.removeItem(previous);
+          }catch{} // keep the old copy if the new one could not be written
+        }else saved={};
+      }
       drafts.set(id,{settings:canonicalSettings(saved.settings),base:canonicalSettings(saved.base),images:(saved.images||[]).map(v=>({...v,status:v.meta?'ready':'failed',error:v.meta?'':'图片尚未上传，请重试'}))});
     }
     return drafts.get(id);
   }
-  function save(id) {
-    const d=draft(id);
+  function save(me) {
+    const id=chatKey(me),d=draft(me);
     // pc: a picture picked on the computer (files-ui.js), read in again from there when its upload has to be redone
     try {localStorage.setItem(storageKey(id),JSON.stringify({settings:d.settings,base:d.base,images:d.images.map(v=>({localId:v.localId,name:v.name,size:v.size,meta:v.meta||null,...(v.pc?{pc:v.pc}:{})}))}));} catch(e) {toast('浏览器未能保存草稿，请保持页面打开',true);}
   }
@@ -74,13 +86,23 @@
   let dbPromise=null;
   function filesDB(){return dbPromise ||= new Promise((resolve,reject)=>{const req=indexedDB.open('agent-remote-image-drafts',1);req.onupgradeneeded=()=>req.result.createObjectStore('files');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
   async function fileStore(op,key,value){const db=await filesDB();return new Promise((resolve,reject)=>{const tx=db.transaction('files',op==='get'?'readonly':'readwrite');const req=op==='put'?tx.objectStore('files').put(value,key):tx.objectStore('files')[op](key);let result;req.onsuccess=()=>{result=req.result;};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);});}
-  function previewImage(meta){$('fullImage').src=meta.url;$('imagePreviewSheet').querySelector('b').textContent=meta.name||'查看图片';openSheet('imagePreviewSheet');}
+  function previewImage(meta){
+    const panel=$('imagePreviewSheet'), img=$('fullImage');
+    img.src=meta.url || meta.thumbnail || '';
+    img.alt=meta.name||'图片预览';
+    panel.querySelector('b').textContent=meta.name||'查看图片';
+    if(document.documentElement.dataset.console==='1'){
+      panel.classList.add('dialog-sheet');
+      panel.onclick=e=>{if(!e.target.closest('img,button'))closeSheet(panel.id);};
+    }
+    openSheet(panel.id);
+  }
   // The queue is visible only after sending; the ordinary send button queues during a running turn.
   const codexQueue=el('div','queue-strip');codexQueue.id='codexQueue';codexQueue.hidden=true;
   document.querySelector('.cv-row').before(codexQueue);
   const fileRefs=me=>window.referencesUI?.fileCount(me)||0,filesGoingUp=me=>window.referencesUI?.pendingCount(me)||0;
   async function queueAction(message,action){
-    const me=current(),s=states.get(me?.id);if(!isCodex(me)||!Agents.canNow(me.app,'queue',s))return false;
+    const me=current(),s=states.get(chatKey(me));if(!isCodex(me)||!Agents.canNow(me.app,'queue',s))return false;
     const key='lbr_queue_action_'+me.id+':'+message.id+':'+action;
     let body=localGet(key,null)||{id:me.id,message_id:message.id,action,expected_turn:s?.active_turn_id,request_id:uid()};
     try{localStorage.setItem(key,JSON.stringify(body));const result=await api('/api/codex/queue-action',body);toast(result.text||'已处理');await refresh(me,true);await workspaceUI.pollReceipts();return true;}
@@ -88,7 +110,7 @@
   }
   function paintQueue(me,s){
     const codex=isCodex(me)&&Agents.canNow(me?.app,'queue',s),native=codex?(s?.queued||[]).filter(q=>!window.workspaceUI?.delivered(q.id)):[],local=codex?window.workspaceUI?.pendingQueue(me)||[]:[],rows=[...native,...local.filter(q=>!native.some(n=>n.id===q.id))];
-    if(isCodex(me))$('cvBtn').setAttribute('aria-label',s?.running?'发送并排队':'发送');
+    if(isCodex(me)&&!window.consoleInput?.desktop())$('cvBtn').setAttribute('aria-label',s?.running?'发送并排队':'发送');
     // rebuilt only when it changes (this runs on every refresh): a tap on a button in it is not lost
     const sig=JSON.stringify([rows.map(q=>[q.id,q.text,q.status,!!q.local]),!!s?.running]);if(codexQueue.dataset.sig===sig)return;codexQueue.dataset.sig=sig;
     codexQueue.replaceChildren();codexQueue.hidden=!rows.length;
@@ -100,8 +122,8 @@
   }
   function paintComposer(){
     const me=current();$('codexComposerTools').hidden=!isCodex(me);$('attachmentPreviews').hidden=true;attachmentErrors.hidden=true;controlNote.hidden=true;
-    paintQueue(me,states.get(me?.id));if(!me)return;
-    const d=draft(me.id),s=states.get(me.id),settings=d.settings||s?.settings;
+    paintQueue(me,states.get(chatKey(me)));if(!me)return;
+    const d=draft(me),s=states.get(chatKey(me)),settings=d.settings||s?.settings;
     const onDesktop=document.documentElement.dataset.console==='1';
     const away=isCodex(me) && !!s && !s.available;
     const modelName=s?.catalog?.models?.find(m=>m.id===settings?.model)?.name || modelLabel(settings?.model);
@@ -116,7 +138,7 @@
       const tile=el('div','attachment-tile'),open=el('button','attachment-open');open.type='button';open.setAttribute('aria-label','预览 '+image.name);
       const img=el('img');img.alt=image.name;img.src=image.meta?.thumbnail||image.localUrl||'';open.append(img);open.onclick=()=>previewImage(image.meta||{url:image.localUrl,name:image.name});tile.append(open);
       const remove=el('button','remove-image');remove.innerHTML='<span>×</span>';remove.setAttribute('aria-label','移除 '+image.name);remove.disabled=sending;remove.onclick=()=>removeImage(me,image.localId);tile.append(remove);
-      tile.append(el('small','',image.status==='uploading'?'上传中…':image.status==='ready'?'待发送':image.error||'上传失败'));
+      if(!onDesktop || image.status!=='ready')tile.append(el('small','',image.status==='uploading'?'上传中…':image.status==='ready'?'待发送':image.error||'上传失败'));
       if(image.status==='failed'){const retry=el('button','retry-image','重试上传');retry.onclick=()=>uploadImage(me,image);tile.append(retry);}box.append(tile);
     }
     const failures=new Map();d.images.forEach((image,index)=>{if(image.status==='failed'){const text=image.error||'上传失败';if(!failures.has(text))failures.set(text,[]);failures.get(text).push(index+1);}});
@@ -126,17 +148,17 @@
     updateSendButton();
   }
   async function addFiles(files,me){
-    if(!me||sending)return;const d=draft(me.id);
+    if(!me||sending)return;const d=draft(me);
     if(d.images.length+files.length>5){toast('每条消息最多 5 张图片',true);return;}
     if(files.some(f=>f.size>20*1024*1024)||d.images.reduce((n,v)=>n+v.size,0)+files.reduce((n,f)=>n+f.size,0)>50*1024*1024){toast('单张最多 20 MB，合计最多 50 MB',true);return;}
-    for(const f of files){const image={localId:uid(),name:f.name||'照片',size:f.size,file:f,localUrl:URL.createObjectURL(f),status:'uploading'};d.images.push(image);save(me.id);paintComposer();try{await fileStore('put',image.localId,f);}catch(e){toast('图片草稿无法持久保存，请保持页面打开',true);}await uploadImage(me,image);}
+    for(const f of files){const image={localId:uid(),name:f.name||'照片',size:f.size,file:f,localUrl:URL.createObjectURL(f),status:'uploading'};d.images.push(image);save(me);paintComposer();try{await fileStore('put',image.localId,f);}catch(e){toast('图片草稿无法持久保存，请保持页面打开',true);}await uploadImage(me,image);}
   }
   async function uploadImage(me,image){
     if(image.inflight)return;image.inflight=true;image.status='uploading';if(active(me))paintComposer();
     try{
       if(image.pc&&!image.file){  // a picture on the computer: read in again from where it is
         const data=await api('/api/files/image',{ref:image.pc,app:me.app,id:me.id},30000);
-        if(!draft(me.id).images.includes(image)){await api('/api/codex/remove-attachment',{id:me.id,attachment:data.id});return;}
+        if(!draft(me).images.includes(image)){await api('/api/codex/remove-attachment',{id:me.id,attachment:data.id});return;}
         image.meta=data;image.status='ready';image.error='';return;
       }
       const file=image.file||await fileStore('get',image.localId);if(!file)throw Error('图片草稿不存在，请重新选择');
@@ -144,36 +166,36 @@
       const uploadUrl=Agents.isLegacy(me.app)?'/api/codex/upload?app='+encodeURIComponent(me.app)+'&id='+encodeURIComponent(me.id)+'&name='+encodeURIComponent(image.name):'/api/agents/'+encodeURIComponent(me.app)+'/upload?id='+encodeURIComponent(me.id)+'&name='+encodeURIComponent(image.name);
       const response=await fetch(uploadUrl,{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','X-Teleply-Protocol':'2'},body:file});
       const data=await response.json();if(!response.ok)throw Error(data.error||'上传失败');
-      if(!draft(me.id).images.includes(image)){if(Agents.isLegacy(me.app))await api('/api/codex/remove-attachment',{id:me.id,attachment:data.id});return;}
+      if(!draft(me).images.includes(image)){if(Agents.isLegacy(me.app))await api('/api/codex/remove-attachment',{id:me.id,attachment:data.id});return;}
       image.meta=data;image.status='ready';image.error='';
     }catch(e){image.status='failed';image.error=e.message;}
-    finally{image.inflight=false;save(me.id);if(active(me))paintComposer();}
+    finally{image.inflight=false;save(me);if(active(me))paintComposer();}
   }
-  async function removeImage(me,id){const d=draft(me.id),image=d.images.find(v=>v.localId===id);d.images=d.images.filter(v=>v.localId!==id);save(me.id);paintComposer();if(image?.localUrl)URL.revokeObjectURL(image.localUrl);fileStore('delete',id).catch(()=>{});if(image?.meta&&Agents.isLegacy(me.app))try{await api('/api/codex/remove-attachment',{id:me.id,attachment:image.meta.id});}catch(e){toast('已从草稿移除；电脑临时文件将过期清理',true);}}
+  async function removeImage(me,id){const d=draft(me),image=d.images.find(v=>v.localId===id);d.images=d.images.filter(v=>v.localId!==id);save(me);paintComposer();if(image?.localUrl)URL.revokeObjectURL(image.localUrl);fileStore('delete',id).catch(()=>{});if(image?.meta&&Agents.isLegacy(me.app))try{await api('/api/codex/remove-attachment',{id:me.id,attachment:image.meta.id});}catch(e){toast('已从草稿移除；电脑临时文件将过期清理',true);}}
   async function refresh(me,force=false){
     if(window.newChatUI?.isPreview(me))return;
     if(!isCodex(me) || (!force && window.workspaceUI && !workspaceUI.canPoll()))return;if(requests.has(me.id)){if(!force)return requests.get(me.id);await requests.get(me.id);}
     const task=(async()=>{try{
-      const data=await api('/api/codex/state?id='+encodeURIComponent(me.id)+(force?'&fresh=1':''));states.set(me.id,data);
+      const data=await api('/api/codex/state?id='+encodeURIComponent(me.id)+(force?'&fresh=1':''));states.set(chatKey(me),data);
       window.activityUI?.onControl(me,data);
       await applyState(me,data);}
 
-      catch(e){states.set(me.id,{available:false,reason:e.message});if(active(me))paintComposer();}finally{requests.delete(me.id);}})();requests.set(me.id,task);return task;
+      catch(e){states.set(chatKey(me),{available:false,reason:e.message});if(active(me))paintComposer();}finally{requests.delete(me.id);}})();requests.set(me.id,task);return task;
   }
   async function applyState(me,data){
     if(!isCodex(me)||!data)return;
-    states.set(me.id,data);window.activityUI?.onControl(me,data);if(active(me)){window.updateConvBranchUI?.();updateSendButton();}
+    states.set(chatKey(me),data);window.activityUI?.onControl(me,data);if(active(me)){window.updateConvBranchUI?.();updateSendButton();}
       const pending=pendingSends.get(chatKey(me));
       if(pending?.request_id && pending.state==='unconfirmed'){
         try{const receipt=await api('/api/codex/receipt?id='+encodeURIComponent(me.id)+'&request_id='+encodeURIComponent(pending.request_id));if(receipt.state==='accepted')settleReceipt(me,pending,receipt.result);}catch(e){}
       }
-      if(active(me) && !document.hidden && !window.workspaceUI?.composing && states.get(me.id)===data){
+      if(active(me) && !document.hidden && !window.workspaceUI?.composing && states.get(chatKey(me))===data){
         if(data.available && typeof data.running==='boolean'){me.status=data.running?'running':'idle';$('cvMeta').textContent=Agents.name(me.app)+(me.folder?' · '+me.folder:'')+' · '+STATUS[me.status];}
         paintComposer();renderMsgs(currentMessages);renderAsk(me,data);
       }
   }
-  function chooseSettings(me,values){const d=draft(me.id),s=states.get(me.id);if(!s?.available)return;d.base={...s.settings};d.settings={...(d.settings||s.settings),...values};save(me.id);paintComposer();hideNote();}
-  function modelList(){return states.get(current()?.id)?.catalog?.models||[];}
+  function chooseSettings(me,values){const d=draft(me),s=states.get(chatKey(me));if(!s?.available)return;d.base={...s.settings};d.settings={...(d.settings||s.settings),...values};save(me);paintComposer();hideNote();}
+  function modelList(){return states.get(chatKey(current()))?.catalog?.models||[];}
   function renderModels(){
     const rows=$('modelRows');rows.innerHTML='';for(const m of modelList()){
       const b=el('button','model-list-row');b.setAttribute('role','radio');b.setAttribute('aria-checked',String(modelEdit.model===m.id));b.append(el('span','',m.name));if(modelEdit.model===m.id){const mark=el('span');mark.innerHTML=icon('check');b.append(mark);}
@@ -184,19 +206,19 @@
     const speeds=$('speedRows');speeds.replaceChildren();
     for(const tier of [{id:null,name:'标准'},...(m?.service_tiers||[])]){const b=el('button','',tier.name);b.setAttribute('role','radio');b.setAttribute('aria-checked',String((modelEdit.service_tier??null)===tier.id));b.onclick=()=>{modelEdit.service_tier=tier.id;renderModels();};speeds.append(b);}
     $('speedNotice').textContent=m?.service_tiers?.find(t=>t.id===modelEdit.service_tier)?.description||'速度与推理强度分别设置。Fast 模式可能增加用量。';
-    $('applyModel').disabled=!m||!m.efforts.includes(modelEdit.effort);$('modelNotice').textContent='使用桌面最近的模型目录。目录更新时间：'+stamp(states.get(cur.id)?.catalog?.updated_at)+'。设置在下条消息发送时生效。';
+    $('applyModel').disabled=!m||!m.efforts.includes(modelEdit.effort);$('modelNotice').textContent='使用桌面最近的模型目录。目录更新时间：'+stamp(states.get(chatKey(cur))?.catalog?.updated_at)+'。设置在下条消息发送时生效。';
   }
   $('applyModel').onclick=()=>{if(!current())return;chooseSettings(cur,modelEdit);closeSheet('modelSheet');toast('已选择下条消息的模型与推理强度');};
-  async function openModels(){const me=current();if(!me)return;const onDesktop=document.documentElement.dataset.console==='1';if(me.app==='codex'&&states.get(me.id)?.available===false){if(!onDesktop){await openOnPC();if(active(me))await refresh(me,true);return;}await refresh(me,true);const retryState=states.get(me.id);if(!active(me))return;if(!retryState?.available){showNote(retryState?.reason||'Codex 状态暂时无法读取，请稍后重试','warn');return;}modelEdit={...(draft(me.id).settings||retryState.settings)};renderModels();openSheet('modelSheet');return;}await refresh(me,true);const s=states.get(me.id);if(!active(me)||!s?.available)return;modelEdit={...(draft(me.id).settings||s.settings)};renderModels();openSheet('modelSheet');}
-  function openModes(){const me=current(),s=states.get(me?.id);if(!s?.available||!Agents.settingsNow(me.app,s).includes('mode'))return;const selected=draft(me.id).settings||s.settings,box=$('modeRows');box.innerHTML='';for(const [value,name,description] of [['default','普通执行','分析问题并完成你要求的操作。'],['plan','计划模式','先分析和制定计划，确认后再开始执行。']]){const b=el('button','option-card');b.setAttribute('role','radio');b.setAttribute('aria-checked',String(selected.mode===value));b.append(el('span','choice-dot'));const text=el('span','',name);text.append(el('small','',description));b.append(text);b.onclick=()=>{chooseSettings(me,{mode:value});closeSheet('modeSheet');toast('下条消息使用'+name);};box.append(b);}openSheet('modeSheet');}
-  function hasChanges(me){const d=draft(me.id),s=states.get(me.id);return d.images.length>0||!!d.settings||!!window.referencesUI?.count();}
+  async function openModels(){const me=current();if(!me)return;const onDesktop=document.documentElement.dataset.console==='1';if(me.app==='codex'&&states.get(chatKey(me))?.available===false){if(!onDesktop){await openOnPC();if(active(me))await refresh(me,true);return;}await refresh(me,true);const retryState=states.get(chatKey(me));if(!active(me))return;if(!retryState?.available){showNote(retryState?.reason||'Codex 状态暂时无法读取，请稍后重试','warn');return;}modelEdit={...(draft(me).settings||retryState.settings)};renderModels();openSheet('modelSheet');return;}await refresh(me,true);const s=states.get(chatKey(me));if(!active(me)||!s?.available)return;modelEdit={...(draft(me).settings||s.settings)};renderModels();openSheet('modelSheet');}
+  function openModes(){const me=current(),s=states.get(chatKey(me));if(!s?.available||!Agents.settingsNow(me.app,s).includes('mode'))return;const selected=draft(me).settings||s.settings,box=$('modeRows');box.innerHTML='';for(const [value,name,description] of [['default','普通执行','分析问题并完成你要求的操作。'],['plan','计划模式','先分析和制定计划，确认后再开始执行。']]){const b=el('button','option-card');b.setAttribute('role','radio');b.setAttribute('aria-checked',String(selected.mode===value));b.append(el('span','choice-dot'));const text=el('span','',name);text.append(el('small','',description));b.append(text);b.onclick=()=>{chooseSettings(me,{mode:value});closeSheet('modeSheet');toast('下条消息使用'+name);};box.append(b);}openSheet('modeSheet');}
+  function hasChanges(me){const d=draft(me),s=states.get(chatKey(me));return d.images.length>0||!!d.settings||!!window.referencesUI?.count();}
   function settleReceipt(me,ticket,result){
     ticket.state='delivered';ticket.note='已确认送达';persistPending();workspaceUI?.update(me,ticket);
-    if(active(me)){if(ticket.state==='queued')hideNote();else showNote(ticket.note,'ok');}
+    if(active(me)){if(ticket.state==='queued'||window.consoleInput?.desktop())hideNote();else showNote(ticket.note,'ok');}
   }
-  async function send(planId=null,intent='auto'){
-    const me=current();if(!me||sending||window.workspaceUI?.composing)return;const d=draft(me.id);
-    const s=states.get(me.id);if(intent==='auto'&&s?.running&&!planId)intent='queue';if(!s?.available){showNote(s?.reason||'Codex 控制连接不可用','bad');return;}
+  async function send(planId=null,intent='auto',action=null){
+    const me=current();if(!me||sending||window.workspaceUI?.composing)return;const d=draft(me);
+    const s=states.get(chatKey(me));if(intent==='auto'&&s?.running&&!planId)intent='queue';if(!s?.available){showNote(s?.reason||'Codex 控制连接不可用','bad');return;}
     if(s.running&&intent!=='queue'&&d.settings){showNote('新模型设置需要排队；草稿已保留','warn');return;}
     if(d.images.some(v=>v.status!=='ready')){showNote('请先完成图片上传','warn');return;}
     if(!planId&&filesGoingUp(me)){showNote('文件还在传到电脑，传完再发；没传上的点「重试」或去掉','warn');return;}
@@ -206,26 +228,29 @@
     if(planId)settings.mode='default';
     const imageIds=d.images.map(v=>v.meta.id),ticket={text:text||(d.images.length?d.images.length+' 张图片':'附带的文件'),started:Date.now(),state:'sending',note:'正在发送给 Codex…',request_id:rid,originalText,draftSettings:d.settings?{...d.settings}:null};
     const sentImages=d.images.map(v=>({localId:v.localId,name:v.name,size:v.size,meta:v.meta,...(v.pc?{pc:v.pc}:{})}));
-    const body={id:me.id,request_id:rid,text,attachments:imageIds,settings,expected_settings:base,intent,expected_turn:s.running?s.active_turn_id:null};if(planId)body.plan_id=planId;
+    const body={id:me.id,request_id:rid,text,attachments:imageIds,settings,expected_settings:base,intent:intent==="send"?"auto":intent,...(action?{desktop_intent:action.mode}:{}),expected_turn:action?action.turn:(s.running?s.active_turn_id:null)};if(planId)body.plan_id=planId;
     const references=planId?[]:window.referencesUI?.snapshot(me)||[];if(references.length)body.references=references;
     ticket.submission={text,attachments:imageIds,settings,plan_id:planId,references};
-    try{workspaceUI.capture(me,ticket,{transport:'codex',body,images:sentImages,settings,base,originalText,plan:!!planId,references});}catch(e){toast(e.message,true);return;}
-    d.images=[];d.settings=null;d.base=null;save(me.id);pendingSends.set(chatKey(me),ticket);persistPending();sending=true;paintComposer();if(intent!=='queue')showNote(ticket.note);else hideNote();renderMsgs(currentMessages);
+    let captured, version;
+    try{captured=workspaceUI.capture(me,ticket,{transport:'codex',body,images:sentImages,settings,base,originalText,plan:!!planId,references});}catch(e){toast(e.message,true);return;}
+    version=workspaceUI.version;
+    d.images=[];d.settings=null;d.base=null;save(me);pendingSends.set(chatKey(me),ticket);persistPending();sending=true;paintComposer();if(intent!=='queue')showNote(ticket.note);else hideNote();renderMsgs(currentMessages);
     try{
       const result=await api('/api/codex/send',body);if(!result.accepted)throw Error(result.text||'Codex 尚未确认接收');
       ticket.state=result.delivery_state==='queued'?'queued':'delivered';ticket.note=result.text||'已交给 Codex';
       window.listTouched?.();
       // Preserve the live composer. The accepted send is independent of its new draft.
-      if(active(me)){if(ticket.state==='queued')hideNote();else showNote(ticket.note,'ok');}
+      if(active(me)){if(ticket.state==='queued'||window.consoleInput?.desktop())hideNote();else showNote(ticket.note,'ok');}
     }catch(e){
       let receipt=null;try{receipt=await api('/api/codex/receipt?id='+encodeURIComponent(me.id)+'&request_id='+rid);}catch(ignore){}
       if(['accepted','queued','cancelled'].includes(receipt?.state)){
-        ticket.state=receipt.state==='accepted'?'delivered':receipt.state;ticket.note=receipt.result?.text||'已交给 Codex';if(active(me)){if(ticket.state==='queued')hideNote();else showNote(ticket.note,'ok');}
+        ticket.state=receipt.state==='accepted'?'delivered':receipt.state;ticket.note=receipt.result?.text||'已交给 Codex';if(active(me)){if(ticket.state==='queued'||window.consoleInput?.desktop())hideNote();else showNote(ticket.note,'ok');}
       }else{ticket.state=e.notSubmitted||['unknown','rejected'].includes(receipt?.state)?'rejected':'unconfirmed';ticket.note=ticket.state==='rejected'?'未发送：'+e.message:'尚未确认送达；会继续按请求编号核对，不会自动重发。';if(active(me))showNote(ticket.note,ticket.state==='rejected'?'bad':'warn');}
+      if(action && e.notSubmitted && ticket.state==="rejected") await window.consoleInput.restoreRejected(me,captured,version);
     }finally{persistPending();window.workspaceUI?.update(me,ticket);sending=false;updateSendButton();if(active(me)){paintComposer();await loadConv(true);await refresh(me,true);schedulePoll();}}
   }
   const normalize = text => String(text||'').replace(/\s/g,'');
-  function observations(){return states.get(current()?.id)||{};}
+  function observations(){return states.get(chatKey(current()))||{};}
   function renderImages(node,images){const box=el('div','sent-images');for(const meta of images){const b=el('button');b.setAttribute('aria-label','查看 '+meta.name);const img=el('img');img.src=meta.thumbnail;img.alt=meta.name;img.loading='lazy';b.append(img);b.onclick=()=>previewImage(meta);box.append(b);}node.append(box);}
   const questionExpanded=new Map();
   function renderCard(node,custom){
@@ -245,7 +270,7 @@
       const p=custom.plan;const title=el('div','card-title','计划');title.append(el('span','card-state',p.ready?'待确认':'历史计划'));node.append(title);
       const preview=el('div','plan-preview');preview.innerHTML=md(p.text);node.append(preview);const read=el('button','plan-read','展开完整计划');read.onclick=()=>{preview.classList.toggle('expanded');read.textContent=preview.classList.contains('expanded')?'收起计划':'展开完整计划';};node.append(read);
       const actions=el('div','card-actions'),run=el('button','big','执行计划'),edit=el('button','','继续修改');run.disabled=!p.ready||sending;edit.disabled=!p.ready||sending;
-      run.onclick=()=>send(p.id);edit.onclick=()=>{const me=current();if(!me)return;if(Agents.settingsNow(me.app,states.get(me.id)).includes('mode'))chooseSettings(me,{mode:'plan'});$('cvText').focus();$('cvText').placeholder='写下需要调整的地方…';};actions.append(run,edit);node.append(actions);
+      run.onclick=()=>send(p.id);edit.onclick=()=>{const me=current();if(!me)return;if(Agents.settingsNow(me.app,states.get(chatKey(me))).includes('mode'))chooseSettings(me,{mode:'plan'});$('cvText').focus();$('cvText').placeholder='写下需要调整的地方…';};actions.append(run,edit);node.append(actions);
       if(!p.ready)node.append(el('div','card-note','这份计划已进入后续对话，或当前任务尚未结束。'));return;
     }
   }
@@ -347,37 +372,37 @@
       localStorage.setItem(attemptKey,JSON.stringify(savedAttempt));
       const result=await api('/api/codex/answer',attempt);if(!result.ok)throw Error(result.text||'答复未提交');
       localStorage.removeItem(attemptKey);
-    }catch(e){error=e;if(e.notSubmitted){localStorage.removeItem(attemptKey);const fresh=states.get(me.id)?.questions?.find(q=>q.id===card.id);if(fresh)card.answer_revision=fresh.answer_revision;}}
+    }catch(e){error=e;if(e.notSubmitted){localStorage.removeItem(attemptKey);const fresh=states.get(chatKey(me))?.questions?.find(q=>q.id===card.id);if(fresh)card.answer_revision=fresh.answer_revision;}}
     if(ask?.card.id!==card.id)return;ask.busy=null;
     if(error){ask.error='提交结果未确认：'+error.message+'。请先刷新查看，不会重复提交。';paintAsk();if(active(me))refresh(me,true);return;}
     sentCards.set(card.id,me.id);try{localStorage.removeItem(askKey(me,card));}catch(e){}
     const only=card.questions.length===1&&!card.questions[0].isSecret;toast(only?'已选：'+answers[String(card.questions[0].id)].join('、'):'答案已提交给 Codex');
-    if(askOpen())closeSheet(askSheet.id);if(active(me)){renderAsk(me,states.get(me.id));await refresh(me,true);}
+    if(askOpen())closeSheet(askSheet.id);if(active(me)){renderAsk(me,states.get(chatKey(me)));await refresh(me,true);}
   }
   const showPendingBase=window.showPending; // the bar under the title opens the sheet too
   window.showPending=()=>{if(ask&&cur?.app==='codex'&&cur.id===ask.me.id)openAsk();else showPendingBase?.();};
   async function onOpen(me){
     if(ask&&ask.me.id!==me.id){ask=null;if(askOpen())closeSheet(askSheet.id);}
     $('codexComposerTools').hidden=!isCodex(me);$('attachmentPreviews').hidden=true;attachmentErrors.hidden=true;controlNote.hidden=true;if(!isCodex(me)&&!Agents.can(me.app,'attachments'))return;
-    const d=draft(me.id);paintComposer();
-    for(const image of d.images)if(!image.meta)try{const f=await fileStore('get',image.localId);if(f){image.file=f;image.localUrl=URL.createObjectURL(f);}}catch(e){}
-    const ready=d.images.filter(v=>v.meta);if(ready.length&&Agents.isLegacy(me.app))try{const data=await api('/api/codex/attachments?id='+encodeURIComponent(me.id)+'&ids='+ready.map(v=>v.meta.id).join(','));const valid=new Map(data.items.map(v=>[v.id,v]));for(const image of ready)if(!valid.has(image.meta.id)){image.meta=null;image.status='failed';image.error='图片已过期，请重试或重新选择';}save(me.id);}catch(e){}
+    const d=draft(me);paintComposer();
+    for(const image of d.images)if(!image.meta&&!image.localUrl)try{const f=await fileStore('get',image.localId);if(f){image.file=f;image.localUrl=URL.createObjectURL(f);}}catch(e){}
+    const ready=d.images.filter(v=>v.meta);if(ready.length&&Agents.isLegacy(me.app))try{const data=await api('/api/codex/attachments?id='+encodeURIComponent(me.id)+'&ids='+ready.map(v=>v.meta.id).join(','));const valid=new Map(data.items.map(v=>[v.id,v]));for(const image of ready)if(!valid.has(image.meta.id)){image.meta=null;image.status='failed';image.error='图片已过期，请重试或重新选择';}save(me);}catch(e){}
     if(active(me))paintComposer();if(isCodex(me))await refresh(me,true);
   }
-  window.codexUI={onOpen,applyState,lastControl(me){return me&&states.get(me.id)||null;},setClaudeImages(me,images){states.set(me.id,{images});},saveCurrentDraft(){if(current())save(cur.id);},
-    async restoreSubmission(item){const d=draft(item.id);d.images=(item.images||[]).map(v=>({...v,status:'ready'}));d.settings=canonicalSettings(item.settings);d.base=canonicalSettings(item.base);save(item.id);if(current()?.id===item.id)await onOpen(cur);},
-    onClose(){if(current())save(cur.id);ask=null;if(askOpen())closeSheet(askSheet.id);},refresh,observations,renderCard,renderImages,openModels,openModes,
+  window.codexUI={previewImage,onOpen,applyState,lastControl(me){return me&&states.get(chatKey(me))||null;},setClaudeImages(me,images){states.set(chatKey(me),{images});},saveCurrentDraft(){if(current())save(cur);},
+    async restoreSubmission(item){const d=draft(item);d.images=(item.images||[]).map(v=>({...v,status:'ready'}));d.settings=canonicalSettings(item.settings);d.base=canonicalSettings(item.base);save(item);if(active(item))await onOpen(cur);},
+    onClose(){if(current())save(cur);ask=null;if(askOpen())closeSheet(askSheet.id);},refresh,observations,renderCard,renderImages,openModels,openModes,
     openAttachments(anchor){if(current())openSheet('attachmentMenu',anchor);},
-    imageSnapshot(me=cur){return draft(me.id).images.map(v=>({localId:v.localId,name:v.name,size:v.size,meta:v.meta,...(v.pc?{pc:v.pc}:{})}));},
-    clearImages(me){draft(me.id).images=[];save(me.id);if(active(me))paintComposer();},
+    imageSnapshot(me=cur){return draft(me).images.map(v=>({localId:v.localId,name:v.name,size:v.size,meta:v.meta,...(v.pc?{pc:v.pc}:{})}));},
+    clearImages(me){draft(me).images=[];save(me);if(active(me))paintComposer();},
     // pictures and attached files (files-ui.js): either is enough to send
-    attachmentCount(){return current()?draft(cur.id).images.length+fileRefs(cur):0;},
+    attachmentCount(){return current()?draft(cur).images.length+fileRefs(cur):0;},
     // A running thread's images/settings cannot be submitted, but let Send explain why instead of looking frozen.
-    blocked(){if(!current())return false;return draft(cur.id).images.some(v=>v.status!=='ready')||filesGoingUp(cur)>0;},
+    blocked(){if(!current())return false;return draft(cur).images.some(v=>v.status!=='ready')||filesGoingUp(cur)>0;},
     shouldSendEnhanced(){return isCodex(current());},send,
     // files-ui.js: photos among the files picked on the phone; a picture on the computer the service read in (pc: where it is)
-    addPhotos(me,files){return addFiles(files,me);},photoRoom(me){return 5-draft(me.id).images.length;},
-    addImported(me,meta,pc){const d=draft(me.id);if(d.images.length>=5)return false;d.images.push({localId:uid(),name:meta.name||pc.name,size:meta.original_size||pc.size||0,meta,pc,status:'ready',error:''});save(me.id);if(active(me))paintComposer();updateSendButton();return true;}};
+    addPhotos(me,files){return addFiles(files,me);},photoRoom(me){return 5-draft(me).images.length;},
+    addImported(me,meta,pc){const d=draft(me);if(d.images.length>=5)return false;d.images.push({localId:uid(),name:meta.name||pc.name,size:meta.original_size||pc.size||0,meta,pc,status:'ready',error:''});save(me);if(active(me))paintComposer();updateSendButton();return true;}};
   // Match keyboard navigation used by existing sheet controls.
   document.addEventListener('keydown',e=>{const top=overlays.at(-1)?.id;if(!['modelSheet','modeSheet','claudeSettingSheet'].includes(top)||!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))return;const group=document.activeElement.closest('[role=radiogroup]');if(!group)return;const rows=[...group.querySelectorAll('[role=radio]:not(:disabled)')],i=rows.indexOf(document.activeElement);if(i<0)return;e.preventDefault();rows[(i+(['ArrowDown','ArrowRight'].includes(e.key)?1:-1)+rows.length)%rows.length].focus();});
   updateSendButton();

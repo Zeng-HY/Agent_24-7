@@ -1,0 +1,65 @@
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+import console_layout as layout
+
+
+class ResolveTests(TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.path = self.root / "中文 空格 (v1) # %23.txt"
+        self.path.touch()
+        self.local = dict(client_ip="127.0.0.1", headers={})
+
+    def test_uri_relative_and_literal(self):
+        for args in (dict(href=self.path.as_uri() + "#L42C8"),
+                     dict(href=self.path.as_uri().split("/")[-1] + ":42:8"),
+                     dict(href=str(self.path), literal=True)):
+            meta = layout.resolve_local_target({**args, "cwd": str(self.root)}, **self.local)
+            self.assertEqual(meta["path"], str(self.path))
+            self.assertEqual(meta["relative"], self.path.name)
+
+    def test_owner_missing_and_reveal(self):
+        body = dict(app="antigravity", id="chat", file_id="id", href="wrong.txt", cwd=str(self.root))
+        history = SimpleNamespace(files={("antigravity", "chat", "id"): {"path": self.path}})
+        explorer = Mock()
+        args = dict(**self.local, history=history)
+        with patch("os.startfile") as opener, patch("subprocess.Popen") as process:
+            self.assertEqual(layout.resolve_local_target(body, **args)["path"], str(self.path))
+            opener.assert_not_called()
+            process.assert_not_called()
+        layout.open_local_target({**body, "mode": "reveal"}, explorer_runner=explorer, **args)
+        explorer.assert_called_once_with(["explorer.exe", f"/select,{self.path}"])
+        for action in (layout.open_local_target, layout.resolve_local_target):
+            with self.assertRaises(FileNotFoundError):
+                action({**body, "id": "wrong", "href": str(self.root)}, **args)
+        self.path.unlink()
+        self.assertTrue(layout.resolve_local_target(body, **args)["missing"])
+
+    def test_restrictions_before_disclosure(self):
+        for args in (dict(client_ip="10.0.0.1", headers={}),
+                     dict(client_ip="127.0.0.1", headers={"X-AgentRemote-Relay": "1"})):
+            with self.assertRaises(PermissionError):
+                layout.resolve_local_target({"href": str(self.root)}, **args)
+        with self.assertRaises(PermissionError):
+            layout.resolve_local_target({"href": str(self.root / ".env")}, **self.local)
+        with self.assertRaises(ValueError):
+            layout.resolve_local_target({"href": "file://server/share/a.txt"}, **self.local)
+        self.assertTrue(layout.resolve_local_target({"href": str(self.root)}, **self.local)["folder"])
+
+    def test_same_name_and_project_boundary(self):
+        sibling = self.root / "sibling"
+        sibling.mkdir()
+        duplicate = sibling / self.path.name
+        duplicate.touch()
+        meta = layout.resolve_local_target({"href": duplicate.as_uri(), "project": str(self.root / "project")},
+                                           **self.local)
+        self.assertEqual(meta["path"], str(duplicate))
+        self.assertIsNone(meta["relative"])
+        self.assertIsNone(layout.resolve_local_target({"href": duplicate.as_uri(), "cwd": str(sibling),
+                                                        "project": ""}, **self.local)["relative"])

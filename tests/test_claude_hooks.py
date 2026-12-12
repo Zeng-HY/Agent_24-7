@@ -1331,6 +1331,28 @@ class HookQueueStateAndSendTests(unittest.TestCase):
             self.assertEqual(self.bridge.list_queued("local_test"), [])
             self.assertEqual([v["text"] for v in self.bridge.queues._load("local_test")["steer"]], ["排队的话"])
 
+    def test_explicit_desktop_queue_never_falls_through_to_immediate_send(self):
+        from agents.claude import ClaudeAgent
+        handler, calls = self.fake_handler()
+        self.run_event("UserPromptSubmit")
+        agent = ClaudeAgent()
+        state = {"running": True, "anchor": "turn-1"}
+        handler.server.claude._hook_status = lambda item: state
+        body = {"id": "local_test", "text": "下轮消息", "desktop_intent": "queue",
+                "expected_turn": "turn-1"}
+        with patch("chats.find", return_value=ITEM):
+            self.assertTrue(agent.chat_send_with_references(handler, body)["queued"])
+            with self.assertRaises(chats.InputNotSubmitted):
+                agent.chat_send_with_references(handler, {**body, "desktop_intent": "send"})
+            state["anchor"] = "turn-2"
+            with self.assertRaises(chats.InputNotSubmitted):
+                agent.chat_send_with_references(handler, body)
+            state["running"] = False
+            with self.assertRaises(chats.InputNotSubmitted):
+                agent.chat_send_with_references(handler, body)
+        self.assertEqual(len(self.bridge.list_queued("local_test")), 1)
+        self.assertFalse(any(v[0] == "desktop.send" for v in calls))
+
     def test_a_message_sent_while_running_goes_to_the_queue_not_the_window(self):
         from agents.claude import ClaudeAgent
         self.run_event("UserPromptSubmit")

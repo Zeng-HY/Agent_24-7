@@ -692,6 +692,18 @@ class Bridge:
                 if detail:line+=f'；{detail}'
                 self.log(line)
         except Exception:pass
+    def _check_desktop_intent(self, sid, body):
+        if 'desktop_intent' not in body:
+            return
+        state = self.state(sid)
+        mode = body['desktop_intent']
+        if mode == 'send' and body.get('intent') == 'steer' and state['status'] == 'idle':
+            return
+        if (mode in ('steer', 'queue') and body.get('intent') == mode and state['status'] == 'running'
+                and body.get('expected_turn') and body['expected_turn'] == state.get('turn_id')):
+            return
+        raise DeepSeekError('当前轮次已变化，请核对后再发送', 409, not_submitted=True)
+
     def send(self,body):
         started=time.monotonic()
         sid=body.get('id');self.find(sid);text=body.get('text','');ids=body.get('attachments',[])
@@ -718,8 +730,11 @@ class Bridge:
         command=composer_commands.parse(text)
         if command and not ids and not body.get('references') and command[0][1:] not in composer_commands.DEEPSEEK_HIDDEN \
                 and any(c['name']==command[0][1:] for c in self.commands(sid)):
+            if body.get('desktop_intent') in ('queue', 'steer'):
+                raise DeepSeekError('原厂命令需要在空闲时执行', 409, not_submitted=True)
             return self.command(sid,body,text.strip())
         def operation():
+            self._check_desktop_intent(sid, body)
             try:
                 result=self.client.call('session/prompt',{'request':{'sessionId':sid,'requestId':rid,'mode':mode,'content':content,'clientTimeZone':'Asia/Taipei'}})
             except DeepSeekError as exc:
@@ -761,6 +776,7 @@ class Bridge:
         """A slash command typed on the phone (0.6.6): commands/execute, as the desktop's box runs it."""
         name=line.split()[0]
         def operation():
+            self._check_desktop_intent(sid, body)
             result=self.client.call('commands/execute',{'agentId':sid,'line':line,'submittedAttachments':[]})
             if isinstance(result,dict) and result.get('kind')=='error':
                 raise DeepSeekError('DeepSeek 没有执行 '+name+'：'+str(result.get('text') or '')[:160],409,not_submitted=True)

@@ -2,7 +2,22 @@
 (() => {
   let listKey='',listCursor=null,listHasMore=false,listBusy=false,query='',loadGeneration=0,listSig='';
   let me=null,loaded=[],cursor=null,hasMore=false,historyWindow=false,initialPage=null,fetching=null,source=null,streamActive=false,streamSeq=0,streamGeneration=0,retryTimer=null,bufferedEvent=null;
-  const expanded=new Map();
+  const expanded=new Map(), fullPending=new Map();
+  // Only fetch full text for visible desktop messages. The mobile feed keeps
+  // its short transport synopsis and explicit expand action.
+  const fullObserver = document.documentElement.dataset.console==='1' && new IntersectionObserver(entries=>{
+    for(const entry of entries) {
+      if(!entry.isIntersecting)continue;
+      const node=entry.target;
+      fullObserver.unobserve(node);
+      const mid=node.dataset.messageId;
+      if(!mid || !node.isConnected || !cur)continue;
+      expandMessage(mid).catch(()=>{
+        const retry=node.querySelector('.expand-full-text');
+        if(retry && node.dataset.messageId===mid)retry.textContent='全文未加载，点击重试';
+      });
+    }
+  },{root:$('cvMsgs'),rootMargin:'160px'});
   const css=el('style');css.textContent=`.history-tools{display:flex;justify-content:center;gap:8px;padding:4px 12px;flex:none}.history-tools button{font-size:12px;font-weight:400;min-height:36px;border:0;background:transparent;color:var(--blue);padding:6px 10px}.conversation-search{display:flex;gap:8px;margin:4px 0 12px}.conversation-search input{min-width:0;flex:1;font:inherit;font-size:16px;padding:10px 14px;border:1px solid var(--line);border-radius:16px;background:var(--bg)}.message-actions{display:flex;gap:8px;margin-top:8px}.message-actions button{font-size:12px;font-weight:400;min-height:36px;padding:6px 10px;border:0;background:var(--bg);border-radius:999px;color:var(--muted)}.bub .inline-copy{display:inline-flex;align-items:center;gap:5px;vertical-align:baseline;min-height:28px;margin:0 2px;padding:2px 5px;border:0;border-radius:5px;background:#f3f4f6;color:inherit;font:inherit;max-width:100%;text-align:left}.inline-copy svg{width:13px;height:13px;flex:none;opacity:.55}.bub .inline-copy code{padding:0;background:none;overflow-wrap:anywhere}.search-hit{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;font-size:14px;font-weight:400;padding:12px;background:transparent;white-space:pre-wrap}.search-hit small{display:block;color:var(--muted);font-size:12px}.file-row{padding:12px;border:1px solid var(--line);border-radius:16px;overflow-wrap:anywhere}.file-actions{display:flex;gap:8px;margin-top:8px}.file-actions button{font-size:13px;padding:8px 12px;border-radius:999px}.file-preview{width:100%;height:65dvh;border:0}.text-preview{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 ui-monospace,monospace;max-height:65dvh;overflow:auto}.template-row{display:flex;align-items:center;gap:4px}.template-row .insert{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis}.template-row button{font-size:13px;padding:8px;min-height:44px}.template-editor input,.template-editor textarea{box-sizing:border-box;width:100%;font:inherit;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:12px;margin:4px 0}.template-editor textarea{min-height:140px}.list-more{display:block;margin:16px auto;font-size:14px;padding:10px 20px;border-radius:999px}.history-note{font-size:12px;text-align:center;color:var(--muted)}`;document.head.append(css);
   // ---- answer files in a message (docs/handoff-file-preview.md §5.1, §6.1, §6.4)
   const answerCss=el('style');answerCss.textContent=`
@@ -68,7 +83,7 @@
   function reconcileLive(ids){loaded=messageProjection.reconcileLive(loaded,ids);}
   function render(){if(!cur||!me||chatKey(cur)!==chatKey(me))return;renderMsgs(loaded);painted=true;older.hidden=!hasMore;latest.hidden=!historyWindow;}
   function applyMeta(j){if(!cur)return;window.interactionUI?.meta(j);chatReadError='';updateConnection();cur.status=j.status||cur.status;cur.title=j.title||cur.title;if(j.cwd){cur.cwd=j.cwd;if($('convFolder'))$('convFolder').textContent=j.cwd;}$('cvTitle').textContent=cur.title;$('cvMeta').textContent=Agents.name(cur.app)+(cur.folder?' · '+cur.folder:'')+' · '+(STATUS[cur.status]||'');window.updateConvBranchUI?.(j);window.consoleUI?.syncActiveHeader?.();if(j.runtime!==undefined)renderRuntime(j.runtime);}
-  function onOpen(original,current){closeMenu(true);pauseStream();loadGeneration++;fetching=null;me=current;loaded=[];expanded.clear();cursor=null;hasMore=false;historyWindow=!!original.has_newer;initialPage=Array.isArray(original.messages)?original:null;streamSeq=0;flows.clear();cancelAnimationFrame(frame);frame=0;keysSeen=null;painted=false;}
+  function onOpen(original,current){closeMenu(true);pauseStream();loadGeneration++;fetching=null;me=current;loaded=[];expanded.clear();fullPending.clear();fullObserver?.disconnect?.();cursor=null;hasMore=false;historyWindow=!!original.has_newer;initialPage=Array.isArray(original.messages)?original:null;streamSeq=0;flows.clear();cancelAnimationFrame(frame);frame=0;keysSeen=null;painted=false;}
   async function loadConversation(force=false){
     if(window.newChatUI?.isPreview(cur))return;
     if(!cur)return;if(!me||chatKey(me)!==chatKey(cur))onOpen({},cur);
@@ -89,7 +104,20 @@
   }
   async function loadOlder(){if(!cur||!cursor||older.disabled)return;const target={...cur};older.disabled=true;try{const j=await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n=60&before='+encodeURIComponent(cursor));if(!cur||chatKey(cur)!==chatKey(target))return;if(j.reset){toast('记录位置已变化，请回到最新位置再试',true);return;}cursor=j.next_cursor;hasMore=!!j.has_more;merge(j.messages||[],true);render();}catch(e){toast(e.message,true);}finally{older.disabled=false;}}
   async function jump(mid){const target={...cur};const j=await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n=60&around='+encodeURIComponent(mid));if(!cur||chatKey(cur)!==chatKey(target))return;loaded=j.messages;cursor=j.next_cursor;hasMore=!!j.has_more;historyWindow=!!j.has_newer;render();const n=[...$('cvMsgs').querySelectorAll('[data-key],[data-message-id]')].find(n=>n.dataset.key===mid||n.dataset.messageId===mid);if(n){const group=n.closest('.activity-group');if(group?.querySelector('.activity-body').hidden)group.querySelector('.activity-heading').click();if(n.tagName==='DETAILS')n.open=true;n.scrollIntoView({block:'center'});n.animate?.([{background:'#eef2ff'},{background:'transparent'}],{duration:900});}await expandMessage(mid);}
-  async function expandMessage(mid){if(!cur)return;const target={...cur},j=await api('/api/chat/message?app='+target.app+'&id='+encodeURIComponent(target.id)+'&message='+encodeURIComponent(mid));if(!cur||chatKey(cur)!==chatKey(target))return;expanded.set(mid,j);merge([j]);render();}
+  async function expandMessage(mid) {
+    if (!cur) return;
+    if(fullPending.has(mid))return fullPending.get(mid);
+    const target=cur, generation=loadGeneration;
+    const task=api('/api/chat/message?app='+target.app+'&id='+encodeURIComponent(target.id)+'&message='+encodeURIComponent(mid)).then(j=>{
+      if(cur!==target || loadGeneration!==generation)return;
+      if(j.id!==mid || j.truncated || typeof j.text!=='string')throw Error('未取得完整消息');
+      const old=loaded.find(m=>m.id===mid);
+      if(!old || old.streaming)return;
+      expanded.set(mid,j);merge([j]);render();
+    }).finally(()=>{if(fullPending.get(mid)===task)fullPending.delete(mid);});
+    fullPending.set(mid,task);
+    return task;
+  }
   function publicText(text){return assistantMarkdown(text).markdown;}
 
   // The clipboard is written in the tap itself, as Safari wants it: words still to be read from the computer (a long
@@ -97,7 +125,7 @@
   // shown to pick from (选择文字), with 复制全部.
   function copyText(text){
     const done=()=>toast('已复制'),c=navigator.clipboard,secure=!!c&&window.isSecureContext;
-    const fail=()=>Promise.resolve(text).then(t=>openReader(t,'没能直接复制。长按文字选出要的部分，或点「复制全部」。'),e=>toast(e.message,true));
+    const fail=()=>Promise.resolve(text).then(t=>openReader(t,isDesktopConsole()?'未能自动复制，请选中文字后按 Ctrl+C。':'没能直接复制。长按文字选出要的部分，或点「复制全部」。'),e=>toast(e.message,true));
     try{
       if(typeof text==='string'){if(secure&&c.writeText)c.writeText(text).then(done,()=>execCopy(text)?done():fail());else if(execCopy(text))done();else fail();return;}
       if(secure&&c.write&&window.ClipboardItem)c.write([new ClipboardItem({'text/plain':text.then(t=>new Blob([t],{type:'text/plain'}))})]).then(done,()=>text.then(t=>c.writeText(t)).then(done,fail));
@@ -138,10 +166,27 @@
     table:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11M15 9v11"/></svg>'
   };
   function answerHref(value){const raw=String(value??'');try{return decodeURIComponent(raw);}catch{return raw;}}
-  function answerPath(value){let s=answerHref(value).replace(/\\/g,'/').trim();
-    s=s.replace(/#L\d+(?:C\d+)?(?:-L?\d+)?$/i,'').replace(/(?::\d+){1,2}(?:-\d+)?$/,'');
-    return s.replace(/\/{2,}/g,'/').toLowerCase();}
-  function answerFileFor(files,href){const key=answerPath(href);return key?(files||[]).find(f=>f&&f.id&&answerPath(f.path)===key)||null:null;}
+  function answerFileFor(files,href){
+    if(!isDesktopConsole()){
+      const keyOf=value=>answerHref(value).replace(/\\/g,'/').trim().replace(/#L\d+(?:C\d+)?(?:-L?\d+)?$/i,'')
+        .replace(/(?::\d+){1,2}(?:-\d+)?$/,'').replace(/\/{2,}/g,'/').toLowerCase();
+      const key=keyOf(href);
+      return key?(files||[]).find(f=>f?.id&&keyOf(f.path)===key)||null:null;
+    }
+    // Registry paths are literal. Only the link may contain URL escapes or a line anchor.
+    const normal=value=>String(value||'').replace(/\\/g,'/').toLowerCase();
+    const raw=String(href||'').replace(/#L\d+(?:C\d+)?(?:-L?\d+)?$/i,'').replace(/(?::\d+){1,2}(?:-\d+)?$/,'');
+    let path=normal(answerHref(raw)).replace(/^file:\/\/(?:localhost|127\.0\.0\.1)?\/(?=[a-z]:\/)/i,'');
+    if(cur?.cwd && path && !/^(?:[a-z]:|\/|[a-z]+:)/i.test(path)){
+      const segments=normal(cur.cwd).replace(/\/$/,'').split('/');
+      for(const part of path.split('/')){
+        if(part==='..'){if(segments.length>1)segments.pop();}
+        else if(part && part!=='.')segments.push(part);
+      }
+      path=segments.join('/');
+    }
+    return path?(files||[]).find(f=>f?.id&&normal(f.path)===path)||null:null;
+  }
   function answerNoteFor(notes,href){const key=answerHref(href);return (notes||[]).find(n=>n&&n.href!=null&&answerHref(n.href)===key)||null;}
   function answerReasonInfo(reason,text){
     if(isDesktopConsole()){
@@ -238,11 +283,17 @@
     card.onclick=e=>{e.preventDefault();e.stopPropagation();if(answerDialog?.open)answerDialog.close();
       if(e.altKey&&isDesktopConsole()){openAnswerFile(file,{reveal:true});return;}
       if(owner&&(file.view==='image'||file.view==='svg')&&file.state!=='missing')openImageAt(owner,file);else openAnswerFile(file);};
-    card.oncontextmenu=e=>{
-      if(!isDesktopConsole()||file.state==='missing')return;
-      e.preventDefault();e.stopPropagation();
-      openAnswerFile(file,{reveal:true});
-    };
+    if(isDesktopConsole()){
+      const target={origin:'main',owner:{...cur},file,anchor:card};
+      const more=el('span','console-file-more','⋯');
+      more.setAttribute('aria-label','更多文件操作');more.setAttribute('role','button');more.tabIndex=0;
+      more.onclick=e=>window.consoleFileMenu?.open(e,target);
+      more.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')more.onclick(e);};
+      card.append(more);
+      card.title='右键查看文件操作，Alt+单击定位';
+      card.oncontextmenu=e=>window.consoleFileMenu?.open(e,target);
+      card.onkeydown=e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))window.consoleFileMenu?.open(e,target);};
+    }
     return card;
   }
   function answerNoteChip(note){const info=answerReasonInfo(note.reason,note.text);
@@ -269,6 +320,7 @@
         img.src=answerImageUrl(target,file,answerImageWidth())+'&retry='+(++fig._retries||1);};
       state.replaceChildren(el('span','','图片读取失败'),retry);};
     fig._answerFile=file;fig._owner=node;
+    if(isDesktopConsole())fig.tabIndex=0;
     fig.onclick=e=>{if(e.target.closest('button'))return;e.preventDefault();e.stopPropagation();openImageAt(node,file);};
     img.src=answerImageUrl(target,file,answerImageWidth());
     return fig;
@@ -399,6 +451,7 @@
       if(!href||a.dataset.noteReason)continue;
       const matchedFile=answerFileFor(fileList,href);
       if(matchedFile){
+        if(isDesktopConsole())a._answerFile=matchedFile;
         a.classList.add('inline-file');
         continue;
       }
@@ -409,7 +462,7 @@
         const looksFolder=note?note.reason==='folder':(/[\\/]$/.test(answerHref(href))||!/\.[A-Za-z0-9]{1,12}$/.test(baseSeg));
         a.classList.add('inline-file',looksFolder?'is-folder':'is-local-open');
         a.dataset.consoleHref=href;
-        a.title=looksFolder?'点击在资源管理器中打开文件夹':'点击在电脑上打开（右键在文件夹中定位）';
+        a.title='点击在右侧预览，右键查看文件操作';
         continue;
       }
       if(!note)continue;
@@ -422,12 +475,17 @@
   function decorateMessage(node,m){
     const f=flows.get(node.dataset.key);if(f)f.node=node;
     if(pick?.b===node)node.classList.add('picked');  // redrawn while its menu is open
+    if(fullObserver && m.truncated && !m.streaming && ['assistant','user'].includes(m.role)) {
+      fullObserver.observe(node);
+      const tail=node.querySelector('.code-wrap:last-child .code-copy');
+      if(tail){tail.disabled=true;tail.title='全文加载后可复制';}
+    }
     if(m.role==='user'&&m.truncated){const actions=el('div','message-actions'),expand=el('button','','展开全文（'+m.length+' 字）');expand.onclick=()=>expandMessage(m.id).catch(e=>toast(e.message,true));actions.append(expand);node.append(actions);return;}
     if(m.role!=='assistant')return;
     decorateWebLinks(node);
     if(m.phase==='commentary'){decorateAnswerFiles(node,m);return;}
     const actions=el('div','message-actions'),copy=el('button','','复制正文');copy.onclick=()=>copyText(m.truncated&&!m.streaming?api('/api/chat/message?app='+cur.app+'&id='+encodeURIComponent(cur.id)+'&message='+encodeURIComponent(m.id)).then(full=>publicText(full.text)):publicText(m.text));actions.append(copy);
-    if(m.truncated){const expand=el('button','',m.streaming?'生成中，完成后可展开':'展开全文（'+m.length+' 字）');expand.disabled=!!m.streaming;expand.onclick=()=>expandMessage(m.id).catch(e=>toast(e.message,true));actions.append(expand);}
+    if(m.truncated){const expand=el('button','expand-full-text',m.streaming?'生成中，完成后可展开':'展开全文（'+m.length+' 字）');expand.disabled=!!m.streaming;expand.onclick=()=>expandMessage(m.id).catch(e=>toast(e.message,true));actions.append(expand);}
     node.append(actions);
     decorateAnswerFiles(node,m,{strip:true});
   }
@@ -577,7 +635,13 @@
       btn.onclick=()=>{closeMenu();act();};msgMenu.append(btn);window.navigationUI?.tapTick?.(btn);};
     // in the tap itself (Safari writes the clipboard nowhere else): the words, or the promise of them
     item('复制','copy',()=>copyText(p.words??p.full??textOf(b,m)));
-    item('选择文字','select',()=>Promise.resolve(p.words??p.full??textOf(b,m)).then(t=>openReader(t),e=>toast(e.message,true)));
+    if (isDesktopConsole()) {
+      item('选中正文','select',()=>{
+        const range=document.createRange(), selection=getSelection();
+        range.selectNodeContents(b.querySelector('.reply-text') || b);
+        selection.removeAllRanges();selection.addRange(range);
+      });
+    } else item('选择文字','select',()=>Promise.resolve(p.words??p.full??textOf(b,m)).then(t=>openReader(t),e=>toast(e.message,true)));
     if(navigator.share)item('分享','share',async()=>{try{await navigator.share({text:p.words??await(p.full??textOf(b,m))});}catch(e){if(e.name!=='AbortError')toast(e.message,true);}});
     msgMenu.getAnimations().forEach(a=>a.cancel());msgMenu.classList.remove('closing');msgMenu.hidden=false;b.classList.add('picked');
     if(!place())return;
@@ -610,11 +674,27 @@
   },true);
   $('cvMsgs').addEventListener('click',e=>{
     const b=tappable(e.target),d=down;down=null;
+    if(isDesktopConsole() && d?.type==='mouse') return;
     // not a press held (the phone's own selection), nor one that moved
     if(!b||!d||d.busy||e.defaultPrevented||e.detail>1||overlays.length||picking()||performance.now()-dismissed<600||performance.now()-d.t>500||Math.hypot(e.clientX-d.x,e.clientY-d.y)>12)return;
     if(d.type==='mouse')opening=setTimeout(()=>openMenu(b,e.clientX,e.clientY),240);  // a double click picks a word instead
     else openMenu(b,e.clientX,e.clientY);
   });
+  function mainFileMenu(e){
+    if(!isDesktopConsole()||!cur)return;
+    const link=e.target.closest?.('a,.local-image,.answer-file');if(!link)return;
+    const owner={...cur},data=link.dataset;
+    if(data.noteReason && !['folder','too_large','unsupported'].includes(data.noteReason))return;
+    const href=data.consoleHref||data.fileHref||data.resultKey||link.getAttribute('href')||'';
+    const answer=answerMessageFiles.get(link.closest('[data-message-id]'));
+    const file=link._answerFile||answerFileFor(answer?.files,href);
+    const legacy=!file&&data.resultIndex&&!data.resultKey&&!data.fileHref;
+    if(!file&&!legacy&&!data.consoleHref&&!data.fileHref&&!data.resultKey&&!/^https?:/i.test(href))return;
+    window.consoleFileMenu?.open(e,{origin:'main',owner,anchor:link,href,file,
+      loadFile:legacy?()=>referencedFile(owner,link,true):null});
+  }
+  $('cvMsgs').addEventListener('contextmenu',mainFileMenu,true);
+  $('cvMsgs').addEventListener('keydown',e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))mainFileMenu(e);},true);
   // a right-click; a long press on a phone (Android sends one too) is left to the phone's own selection
   $('cvMsgs').addEventListener('contextmenu',e=>{
     if((e.pointerType||down?.type)!=='mouse'||picking()||overlays.length)return;const b=tappable(e.target);if(!b)return;
@@ -631,11 +711,11 @@
     go.onclick=()=>search();more.onclick=()=>search(true);input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)search();};searchBody.append(input,go,results,more);openSheet('historySearch');}
   function fileUrl(target,file,extra=''){return '/api/file?app='+target.app+'&id='+encodeURIComponent(target.id)+'&file='+file.id+extra;}
   function messageId(node){return node.closest('[data-message-id]')?.dataset.messageId||node.closest('#cvMsgs>[data-key]')?.dataset.key;}
-  async function referencedFile(target,link){
+  async function referencedFile(target,link,allowMissing=false){
     const mid=messageId(link);if(!mid)throw Error('找不到这条消息的文件引用');
     const result=await api('/api/chat/files?app='+target.app+'&id='+encodeURIComponent(target.id)+'&message='+encodeURIComponent(mid));
     const file=result.items.find(f=>f.index===Number(link.dataset.resultIndex||0));
-    if(!file)throw Error('文件引用无效');if(file.state==='missing')throw Error('文件已移动或删除');return file;
+    if(!file)throw Error('文件引用无效');if(!allowMissing&&file.state==='missing')throw Error('文件已移动或删除');return file;
   }
   document.addEventListener('click',async e=>{
     const localDirect=isDesktopConsole()?e.target.closest?.('a[data-console-href]'):null;

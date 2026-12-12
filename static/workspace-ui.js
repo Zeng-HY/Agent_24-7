@@ -33,28 +33,47 @@
   let sceneTimer; $('cvMsgs').addEventListener('scroll',()=>{clearTimeout(sceneTimer);sceneTimer=setTimeout(saveScene,200);},{passive:true});
   function capture(me,ticket,extra={}){
     if(composing)throw Error('请先完成当前输入');
+    const box = $('cvMsgs'), from = box.scrollTop;
+    const follow = !desktop() || (box.scrollHeight - box.clientHeight - from < 52 && extra.body?.intent !== 'queue');
     const rid=ticket.request_id||ticket.rid||('legacy-'+Date.now()+'-'+Math.random().toString(36).slice(2));ticket.rid=rid;
     const item={position_version:2,rid,app:me.app,id:me.id,started:ticket.started,state:'sending',note:ticket.note,text:ticket.text,originalText:extra.originalText??input.value,transport:extra.transport||'legacy',body:extra.body||null,images:extra.images||[],settings:extra.settings||null,base:extra.base||null,references:extra.references||[]};
     const tail=[...$('cvMsgs').children].filter(n=>!['empty','notice'].includes(n.dataset.key)).at(-1);item.predecessor=tail?._activity?.items.at(-1)?.id||tail?.dataset.key||currentMessages.at(-1)?.id||null;
     outbox.set(rid,item);try{saveOutbox();}catch(e){outbox.delete(rid);throw Error('无法保存发送副本，未发送。请释放浏览器存储空间后重试');}
     if(!extra.plan){input.value='';editVersion++;writeDraft(me,'');window.referencesUI?.clear(me);autoGrow();updateSendButton();}
-    // The caller draws the bubble next: it springs up out of the send button's corner while the list glides up to it,
-    // as WhatsApp's and iMessage's do (10-22). The list used to jump.
-    // (a microtask: it runs once the caller has drawn the bubble, before the frame is painted)
-    justSent.set(rid,performance.now());const box=$('cvMsgs'),from=box.scrollTop;
-    queueMicrotask(()=>{if(cur&&chatKey(cur)===chatKey(me))glide(box,from);});
+    if (follow) {
+      for (const [id,at] of justSent) if (performance.now()-at >= 1500) justSent.delete(id);
+      justSent.set(rid,performance.now());
+      queueMicrotask(()=>{if(cur&&chatKey(cur)===chatKey(me))glide(box,from);});
+    }
     saveScene();return item;
   }
-  const justSent=new Map(),still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function pop(node){if(still()||!node.animate)return;node.animate([{opacity:0,transform:'translateY(24px) scale(.78)'},{opacity:1,offset:.3},{opacity:1,transform:'none'}],{duration:460,easing:'cubic-bezier(.2,1.3,.32,1)'});}
-  let gliding=0;$('cvMsgs').addEventListener('touchstart',()=>{gliding=0;},{passive:true});  // a finger takes over
+  const desktop = () => document.documentElement.dataset.console === '1';
+  const justSent=new Map(),still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches ||
+    (desktop() && (document.hidden || document.documentElement.dataset.glassQuality === 'lite'));
+  function pop(node) {
+    if(still() || !node.animate || !node.isConnected)return;
+    if (desktop()) {
+      node.animate([{opacity:.25,transform:'translateY(8px) scale(.986)',transformOrigin:'bottom right'},
+        {opacity:1,transform:'none',transformOrigin:'bottom right'}],{duration:185,easing:'cubic-bezier(.18,.72,.25,1)'});
+      return;
+    }
+    node.animate([{opacity:0,transform:'translateY(24px) scale(.78)'},{opacity:1,offset:.3},{opacity:1,transform:'none'}],{duration:460,easing:'cubic-bezier(.2,1.3,.32,1)'});
+  }
+  let gliding=0;
+  for (const type of ['touchstart','wheel','pointerdown','keydown']) {
+    $('cvMsgs').addEventListener(type,()=>{gliding++;},{passive:true});
+  }
   function glide(box,from){
     const end=()=>box.scrollHeight-box.clientHeight;
-    if(still()||end()-from>box.clientHeight*1.5||end()<=from+1){jumpToLatest();return;}  // from far up: straight there
-    const id=++gliding,start=performance.now();box.scrollTop=from;
-    const step=now=>{if(gliding!==id)return;const t=Math.min(1,Math.max(0,now-start)/320);
-      box.scrollTop=Math.max(box.scrollTop,Math.round(from+(end()-from)*(1-Math.pow(1-t,3))));  // never back up: a redraw may be at the end already
-      if(t<1)requestAnimationFrame(step);else{gliding=0;jumpToLatest();}};
+    if(still()||end()-from>box.clientHeight*1.5||end()<=from+1){jumpToLatest();return;}
+    const id=++gliding,start=performance.now(),owner=cur,duration=desktop()?180:320;
+    box.scrollTop=from;
+    const step=now=>{
+      if(gliding!==id||cur!==owner||document.hidden)return;
+      const t=Math.min(1,Math.max(0,now-start)/duration);
+      box.scrollTop=Math.max(box.scrollTop,Math.round(from+(end()-from)*(1-Math.pow(1-t,3))));
+      if(t<1)requestAnimationFrame(step);else jumpToLatest();
+    };
     requestAnimationFrame(step);
   }
   // receivedAt: when the PC confirmed it; the bubble stands in until the conversation's own copy of it comes
@@ -118,7 +137,9 @@
   $('convMenu').querySelector('.sh-body').append(unresolvedButton);
   function setUnresolved(items){unresolved=items;unresolvedButton.hidden=!items.length;unresolvedButton.textContent='待核对发送记录（'+items.length+'）';if(Date.now()-lastResolution>4000)queueMicrotask(resolveLocations);}
   unresolvedButton.onclick=()=>{dismissOverlays();let sheet=$('unresolvedSends');if(!sheet){sheet=el('div','sheet');sheet.id='unresolvedSends';sheet.innerHTML='<div class="box"><div class="sh-head"><b>待核对发送记录</b><button class="tp-icon-button" aria-label="关闭">'+icon('close')+'</button></div><div class="sh-body"></div></div>';sheet.querySelector('button').onclick=()=>closeSheet(sheet.id);document.body.append(sheet);}const body=sheet.querySelector('.sh-body');body.replaceChildren(el('p','hint','这些记录缺少可靠的来源位置，暂不插入对话。原内容和草稿仍保留，不会自动重发。'));for(const item of unresolved){const row=el('div','unresolved-send');row.append(el('p','',item.originalText||item.text||'图片或引用消息'));const check=el('button','tp-button','重新核对');check.onclick=async()=>{await resolveLocations();if(!unresolved.some(v=>v.rid===item.rid))row.remove();};const back=el('button','tp-button','恢复草稿');back.onclick=()=>restore(outbox.get(item.rid));row.append(check,back);body.append(row);}openSheet(sheet.id);};
-  function paintReceipt(node,said){node.classList.add('has-receipt');node.append(el('span','send-receipt '+said.k,said.text));}
+  function paintReceipt(node,said){
+    if (desktop() && said.k === 'done') return;
+    node.classList.add('has-receipt');node.append(el('span','send-receipt '+said.k,said.text));}
   function renderOutbox(node,item){
     const sent=justSent.get(item.rid);justSent.delete(item.rid);if(performance.now()-sent<1500)queueMicrotask(()=>pop(node));  // drawn for the first time, just sent (and by then in the page)
     node.className='bub user outbox'+(item.line?'':' problem');node.replaceChildren();

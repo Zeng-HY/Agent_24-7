@@ -12,7 +12,7 @@ function initializeConsoleUI() {
   const SIDEBAR_VIEW_KEY = 'lbr_console_sidebar_view';
   const LAYOUT_CACHE_KEY = 'lbr_console_layout_v1';
   const DOCK_FOLDS_KEY = 'lbr_console_dock_folds';
-  const MIN_W = 280, MAX_W = 520, DEFAULT_W = 364;
+  const MIN_W = 224, MAX_W = 520, DEFAULT_W = 252;
 
   const BRAND_SVG = '<svg viewBox="0 0 1000 822" aria-hidden="true"><path fill="currentColor" d="M952.29 309.99C971.64 360.41 950.3 394.33 930.26 439.36L829.81 664.97C813.37 701.89 801.23 742.69 764.78 764.89C737.69 781.39 704.59 786.56 674.16 777.12C660.58 772.91 647.68 766.24 634.71 760.47L576.24 734.43C531.76 714.63 494.65 703.75 475.56 654.04C456.21 603.63 477.55 569.7 497.59 524.67L598.04 299.06C614.48 262.14 626.62 221.35 663.07 199.15C690.16 182.65 723.26 177.47 753.69 186.91C767.27 191.13 780.17 197.79 793.14 203.56L851.61 229.6C896.09 249.4 933.2 260.28 952.29 309.99ZM680.54 141.66C655.54 148.78 631.82 161.42 612.97 179.49L606.82 150.56C603.85 136.61 602.91 119.77 586.75 115.01C576.82 112.08 564.83 116.96 555.11 119.03L483.53 134.24L227.89 188.58L152.91 204.52C141.71 206.9 126.92 207.23 119.25 216.97C116.42 220.55 114.54 224.88 114.17 229.44C113.45 238.47 122.47 273.05 124.84 284.18L159.02 445C161.28 455.64 166.61 488.21 170.82 495.92C172.63 499.25 175.32 502 178.49 504.06C189.95 511.5 204.19 505.52 216.31 502.94L301.4 484.86L481.79 446.51L444.61 530.03C366.84 546.56 289.17 563.74 211.26 579.63C169.84 588.08 125.73 569 105.56 531.16C94.69 510.75 90.83 479.91 85.95 456.96L56.86 320.09L47.4 275.61C41.89 249.7 35.97 226.69 44.98 200.63C54.89 171.95 77.67 148.55 106.68 139.27C119.97 135.02 134.12 132.9 147.76 130L215.93 115.51L474.97 60.45L536.33 47.41C548.85 44.74 561.5 41.25 574.3 40.3C583.38 39.62 592.54 40.22 601.42 42.22C633.03 49.32 660.49 72.84 671.44 103.38C675.85 115.68 677.83 128.91 680.54 141.66ZM544.61 627.54C551.23 644.76 568.12 649.86 583.59 656.74L674.54 697.24C692.18 705.09 707.12 713.47 725.72 701.94C736.41 695.31 740.4 683.95 745.27 673.02L766.49 625.35L855.62 425.16L876.84 377.5C882.9 363.89 888.98 351.45 883.24 336.5C876.63 319.27 859.73 314.17 844.27 307.29L753.31 266.79C735.67 258.94 720.73 250.57 702.13 262.1C691.44 268.72 687.45 280.08 682.59 291.01L661.36 338.68L572.23 538.87L551.01 586.53C544.95 600.14 538.87 612.58 544.61 627.54ZM429.34 566.36C421.14 591.08 419.3 617.46 424.37 643.03L151.16 701.1L120.43 707.63C102.59 711.42 87.83 714.89 73.12 700.79C66.92 694.85 63.29 686.82 62.29 678.34C60.42 662.6 69.66 646.55 84.31 640.39C91.84 637.22 100.51 636.25 108.46 634.56L142.59 627.31L429.34 566.36ZM277.59 333.97L231.58 308.02C223.32 303.36 213.19 299.36 207.2 291.71C196.39 277.91 199.85 256.71 214.76 247.34C230.98 237.14 243.72 245.24 258.21 253.41L316.02 286.01C325.27 291.23 337.02 295.77 344.46 303.49C352.79 312.11 355.13 325.68 350.23 336.58C345.8 346.46 308.11 394.62 298.9 407.03C291.6 416.86 284.56 430.68 273.04 436.06C252.39 445.69 228.7 429.6 229.64 406.97C230.18 393.87 240.82 383.52 248.21 373.56L277.59 333.97ZM497.63 358.08C500.35 370.9 494.33 384.65 482.72 390.98C473.29 396.11 454.1 398.34 443.07 400.68L391.07 411.73C381.61 413.74 371.05 417.57 361.31 416.78C348.13 415.73 337.03 405.61 334.31 392.8C331.59 379.99 337.61 366.23 349.22 359.91C357.8 355.23 369 354.42 378.46 352.41L430.46 341.36C441.49 339.02 459.93 333.24 470.63 334.1C483.81 335.16 494.9 345.27 497.63 358.08ZM840.91 349.25C848.14 368.08 833.52 389.04 813.22 388.51C803.59 388.26 794.31 382.4 785.72 378.58L736.15 356.5C725.48 351.76 715.52 347.76 711.04 336.08C703.8 317.24 718.42 296.28 738.72 296.81C748.35 297.07 757.63 302.92 766.22 306.75L815.79 328.82C826.46 333.56 836.42 337.57 840.91 349.25Z"/></svg>';
   const REFRESH_SVG = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-1.7L20 8M4 16l2.4 2.7A7 7 0 0 0 18 17"/></svg>';
@@ -349,7 +349,7 @@ function initializeConsoleUI() {
   const agentPill = el('button', 'cv-agent-pill');
   agentPill.id = 'cvAgentSwitch';
   agentPill.type = 'button';
-  agentPill.title = '切换助手或在当前目录换另一家助手新建对话';
+  agentPill.title = '在此目录新建对话';
   agentPill.setAttribute('aria-label', '切换助手');
 
   const agentMenu = el('div', 'sheet popover');
@@ -440,7 +440,139 @@ function initializeConsoleUI() {
     return cur.cwd || '';
   }
 
-  function openSameDirNew(targetApp, withRef = false, targetGroupId = '', overrideFolder = '') {
+  function toggleSidebar() {
+    if (root.dataset.sidebarCollapsed === '1') delete root.dataset.sidebarCollapsed;
+    else root.dataset.sidebarCollapsed = '1';
+    window.consoleGlass?.sync();
+  }
+
+  // Remember only conversations visited in this window. Never infer a project
+  // from just a display name: unrelated folders often have the same basename.
+  const visited = new Map();
+  function projectKey(c) {
+    return String(c?.cwd || '').replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
+  }
+  function switchAgent(app) {
+    if (root.dataset.consoleStage === 'new') return window.newChatUI?.selectApp(app);
+    if (!cur || app === cur.app) return;
+    const dir = projectKey(cur);
+    const recent = (convItems || []).filter(c => c.app === app && !c.group && !c.kind)
+      .sort((a,b) => Number(b.updated || 0) - Number(a.updated || 0));
+    const target = dir && (visited.get(app + ':' + dir) || recent.find(c => projectKey(c) === dir));
+    if (target) return openConv(target);
+
+    // No match in the loaded conversations: new chats are always explicit.
+    const trigger = document.activeElement?.closest?.('button') || agentPill;
+    agentMenuBox.replaceChildren();
+    if (Agents.can(app, 'new')) {
+      const add = el('button', 'agent-switch-item', '用 ' + Agents.name(app) + (dir ? ' 在此目录新建' : ' 新建对话'));
+      add.onclick = () => {
+        closeSheet(agentMenu.id);
+        openSameDirNew(app, false, groupForConvKey(cur.app + ':' + cur.id)?.id || '', '', false);
+      };
+      agentMenuBox.append(add);
+    }
+    for (const c of recent.slice(0, 6)) {
+      const btn = el('button', 'agent-switch-item');
+      const label = el('span', 'agent-switch-text');
+      label.append(el('strong', '', c.title || '未命名对话'), el('small', '', c.cwd || c.folder || Agents.name(app)));
+      btn.append(label);
+      btn.onclick = () => { closeSheet(agentMenu.id); openConv(c); };
+      agentMenuBox.append(btn);
+    }
+    if (!agentMenuBox.childElementCount) return toast('没有可切换的对话');
+    openSheet(agentMenu.id, trigger);
+  }
+
+  function mountGlass() {
+    if (root.dataset.consoleSkin !== 'glass') return;
+    try {
+      if (!window.consoleGlass?.mount) throw Error('玻璃界面模块未加载');
+      window.consoleGlass.mount({switchAgent, toggleSidebar});
+    } catch (error) {
+      root.dataset.consoleSkin = 'classic';
+      console.warn('已使用经典界面', error);
+    }
+  }
+
+  function desktopSetting(label, name, key, on, off, change) {
+    const row = el('label', 'console-preference');
+    const input = el('input');
+    input.type = 'checkbox';
+    input.name = name;
+    input.checked = root.dataset[name] === on;
+    input.onchange = () => {
+      const value = input.checked ? on : off;
+      root.dataset[name] = value;
+      try { localStorage.setItem('teleply.console.' + key, value); } catch {}
+      change?.(input.checked);
+      input.checked = root.dataset[name] === on;
+    };
+    row.append(el('span','',label), input);
+    return row;
+  }
+
+  function addDesktopSettings() {
+    if (!$('settingsBody') || $('consolePreferences')) return;
+    const group = el('div', 'console-preferences');
+    group.id = 'consolePreferences';
+    group.append(el('h2', 'theme-title', '桌面中控台'),
+      desktopSetting('液态玻璃外观', 'consoleSkin', 'skin', 'glass', 'classic', enabled => {
+        if (enabled) mountGlass();
+        else {
+          window.consoleGlass?.destroy();
+          delete root.dataset.sidebarCollapsed;
+        }
+        applySavedWidth();
+        renderDesktopConvs();
+      }),
+      desktopSetting('轻量效果', 'glassQuality', 'quality', 'lite', 'full'),
+      desktopSetting('显示对话摘要', 'consoleSummary', 'summary', '1', '0', () => renderDesktopConvs()));
+    $('settingsBody').prepend(group);
+  }
+
+  const rowPreviews = new WeakMap();
+  const previewTip = el('div', 'console-row-preview');
+  previewTip.id = 'consoleRowPreview';
+  previewTip.hidden = true;
+  previewTip.setAttribute('role', 'tooltip');
+  document.body.append(previewTip);
+  let previewTimer, previewRow;
+  function hideRowPreview() {
+    clearTimeout(previewTimer);
+    previewRow?.removeAttribute('aria-describedby');
+    previewRow = null;
+    previewTip.hidden = true;
+  }
+  function scheduleRowPreview(event) {
+    const row = event.target.closest?.('.console-conv-row');
+    if (row && row === previewRow && !event.target.closest('button')) return;
+    hideRowPreview();
+    const c = rowPreviews.get(row);
+    if (!c || event.target.closest('button') || event.buttons || event.pointerType === 'touch' ||
+        root.dataset.consoleSummary === '1' || root.dataset.consoleSkin !== 'glass') return;
+    previewRow = row;
+    previewTimer = setTimeout(() => {
+      if (!row.isConnected || !row.offsetWidth || dragState || overlays.length || document.hidden) return;
+      previewTip.replaceChildren(el('b', '', c.title || '未命名对话'),
+        el('small', '', [Agents.name(c.app), c.folder, c.updated && ago(c.updated)].filter(Boolean).join(' · ')));
+      if (c.preview) previewTip.append(el('div', '', c.preview.slice(0, 320)));
+      previewTip.hidden = false;
+      row.setAttribute('aria-describedby', previewTip.id);
+      const r = row.getBoundingClientRect();
+      const w = previewTip.offsetWidth, h = previewTip.offsetHeight;
+      previewTip.style.left = Math.max(8, Math.min(r.right + 10, innerWidth - w - 8)) + 'px';
+      previewTip.style.top = Math.max(8, Math.min(r.top, innerHeight - h - 8)) + 'px';
+    }, 450);
+  }
+  sideScroll.addEventListener('pointerover', scheduleRowPreview);
+  sideScroll.addEventListener('focusin', scheduleRowPreview);
+  for (const type of ['pointerleave','pointerdown','focusout','contextmenu']) sideScroll.addEventListener(type, hideRowPreview);
+  sideScroll.addEventListener('scroll', hideRowPreview, true);
+  window.addEventListener('blur', hideRowPreview);
+  window.addEventListener('resize', hideRowPreview);
+
+  function openSameDirNew(targetApp, withRef = false, targetGroupId = '', overrideFolder = '', carryText = true) {
     const app = targetApp || cur?.app || Agents.ids()[0];
     const folder = overrideFolder || currentFolderForNew();
     const unsent = ($('cvText')?.value || '').trim();
@@ -449,7 +581,7 @@ function initializeConsoleUI() {
     const payload = {
       app,
       ...(folder ? {folder, name: (!overrideFolder && cur?.folder) || folder.split(/[\\/]/).pop()} : {}),
-      ...(unsent && !overrideFolder ? {text: $('cvText').value} : {}),
+      ...(unsent && carryText && !overrideFolder ? {text: $('cvText').value} : {}),
       ...(withRef && cur ? {
         reference: {
           kind: 'chat',
@@ -477,7 +609,7 @@ function initializeConsoleUI() {
       row.insertAdjacentHTML('afterbegin', Agents.icon(a.id));
       const textWrap = el('span', 'agent-switch-text');
       textWrap.append(
-        el('strong', '', isCurrent ? '用 ' + Agents.name(a.id) + ' 新建对话' : '切换到 ' + Agents.name(a.id)),
+        el('strong', '', '用 ' + Agents.name(a.id) + ' 新建对话'),
         el('small', '', '在「' + dirLabel + '」开启新对话' + (curGrp ? ' · 自动归入「' + curGrp.name + '」' : '') + (($('cvText')?.value || '').trim() ? '（保留草稿）' : ''))
       );
       row.append(textWrap);
@@ -724,6 +856,8 @@ function initializeConsoleUI() {
     agentPill.innerHTML = Agents.icon(cur.app) + '<span>' + esc(Agents.name(cur.app)) + '</span><span class="cv-agent-caret">⌄</span>';
     syncBranchesTopPill();
     syncActiveMetaLine();
+    window.consoleGlass?.sync();
+    window.consoleWall?.sync();
   }
 
   const cvMetaNode = $('cvMeta');
@@ -1007,6 +1141,7 @@ function initializeConsoleUI() {
 
     rowMenuBox.replaceChildren();
 
+    if (window.consoleWall) addMenuButton(rowMenuBox, consoleWall.has(c) ? '定位到分屏' : '加入分屏（最多 6 个）', () => consoleWall.add(c));
     addMenuButton(rowMenuBox, '在右侧副窗格并排打开', () => {
       openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...c}});
     });
@@ -1167,6 +1302,11 @@ function initializeConsoleUI() {
   function wireMultiSelectChips(chipsBox) {
     if (!chipsBox || chipsBox._consoleMultiWired) return;
     chipsBox._consoleMultiWired = true;
+    for (const chip of chipsBox.querySelectorAll('.chip[data-app]:not([data-app="all"])')) {
+      chip.title = Agents.name(chip.dataset.app);
+      chip.setAttribute('aria-label', chip.title);
+      chip.insertAdjacentHTML('afterbegin', Agents.icon(chip.dataset.app));
+    }
     chipsBox.addEventListener('click', e => {
       if (!isDesktop()) return;
       const chip = e.target.closest('.chip[data-app]');
@@ -1216,6 +1356,9 @@ function initializeConsoleUI() {
     const row = el('div', 'conv console-conv-row' + (isChild ? ' is-child conv-child' : c.group ? ' conv-group' : '') + (isLive ? ' is-live' : ''));
     row.dataset.key = key;
     row.dataset.zone = zone;
+    row.tabIndex = 0;
+    row.setAttribute('aria-label', [Agents.name(c.app), c.title, isLive && (c.status === 'waiting' ? '等待处理' : '运行中')].filter(Boolean).join('，'));
+    rowPreviews.set(row, c);
     if (groupId) row.dataset.groupId = groupId;
     if (manualChild) row.dataset.manualDocked = '1';
 
@@ -1237,7 +1380,12 @@ function initializeConsoleUI() {
       l1.append(el('span', 'console-child-tag ' + kindMeta.cls, kindMeta.tag));
     }
     l1.append(el('span', 'ct', c.title || '无标题对话'));
-    if (c.updated) l1.append(el('span', 'cm', ago(c.updated)));
+    const singleLine = root.dataset.consoleSkin === 'glass' && root.dataset.consoleSummary !== '1';
+    if (singleLine && c.status === 'waiting') l1.append(el('span', 'console-meta-status waiting', '待处理'));
+    else if (c.updated && !(singleLine && branchSummary)) {
+      const time = ago(c.updated);
+      l1.append(el('span', 'cm', singleLine && /^\d{2}-\d{2} /.test(time) ? time.slice(0,5) : time));
+    }
 
     if (isChild && !c.group && c.kind !== 'subagent') {
       const sideOpenBtn = el('button', 'console-row-sideopen');
@@ -1296,16 +1444,20 @@ function initializeConsoleUI() {
           e.stopPropagation();
           onToggleBranches();
         };
-        l2.append(pill);
+        if (singleLine) {
+          pill.textContent = (branchSummary.open ? '▾ ' : '▸ ') + branchSummary.total;
+          l1.append(pill);
+        } else l2.append(pill);
       }
 
-      body.append(l1, l2);
-      if (c.preview) {
+      body.append(l1);
+      if (!singleLine || c.group) body.append(l2);
+      if (c.preview && (root.dataset.consoleSkin !== 'glass' || root.dataset.consoleSummary === '1')) {
         body.append(el('div', 'c3', c.preview));
       }
     } else {
       body.append(l1);
-      if (c.status === 'running' || c.status === 'waiting') {
+      if (!singleLine && (c.status === 'running' || c.status === 'waiting')) {
         const l2 = el('div', 'c2');
         l2.append(el('span', 'console-meta-status ' + (c.status === 'waiting' ? 'waiting' : 'running'), c.status === 'waiting' ? '等待处理' : '运行中'));
         body.append(l2);
@@ -1326,6 +1478,10 @@ function initializeConsoleUI() {
       else if (c.kind && !manualChild) openChild(c, null);
       else openConv(c);
     };
+    row.addEventListener('keydown', ev => {
+      if (ev.target !== row || ev.isComposing || ev.repeat) return;
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); activate(ev); }
+    });
     row.addEventListener('click', ev => {
       if (ev.target.closest('button, a, input')) return;
       activate(ev);
@@ -1426,6 +1582,21 @@ function initializeConsoleUI() {
   }
 
   const baseRenderConvs = window.renderConvs;
+  // The recent list can span many pages. Keep ordinary rows (and their focus)
+  // across status-only polls, rebuilding the less common branch trees as needed.
+  const rowSignatures = new WeakMap();
+  function reconcileList(box, rows) {
+    let cursor = box.firstChild;
+    for (const node of rows) {
+      if (node === cursor) cursor = cursor.nextSibling;
+      else box.insertBefore(node, cursor);
+    }
+    while (cursor) {
+      const next = cursor.nextSibling;
+      cursor.remove();
+      cursor = next;
+    }
+  }
 
   function renderDesktopConvs() {
     if (dragState) {
@@ -1476,7 +1647,7 @@ function initializeConsoleUI() {
         head.append(chev);
         head.onclick = () => mutateLayout({action: 'toggle_group', group_id: '__pinned__'});
         const body = el('div', 'console-group-body');
-        for (const c of pinnedConvs) {
+        if (!layout.pinned_collapsed) for (const c of pinnedConvs) {
           appendConversationWithChildren(body, c, {zone: 'pinned', dockedChildrenMap, liveMap});
         }
         sec.append(head, body);
@@ -1553,11 +1724,11 @@ function initializeConsoleUI() {
         });
 
         const body = el('div', 'console-group-body');
-        if (!groupConvs.length) {
+        if (!g.collapsed && !groupConvs.length) {
           const filterLabel = convApp === 'all' ? '' : convApp.split(',').map(id => Agents.name(id)).join(' / ');
           body.append(el('div', 'console-group-empty', convApp === 'all' ? '把任意助手的对话拖进来挂靠，或点右上角 + 新建' : '这个分组下暂无 ' + filterLabel + ' 对话'));
         } else {
-          for (const c of groupConvs) {
+          if (!g.collapsed) for (const c of groupConvs) {
             appendConversationWithChildren(body, c, {zone: 'group', groupId: g.id, dockedChildrenMap, liveMap});
           }
         }
@@ -1571,7 +1742,7 @@ function initializeConsoleUI() {
         const newGrpBar = el('button', 'console-new-group-drop');
         newGrpBar.type = 'button';
         newGrpBar.dataset.dropNewGroup = '1';
-        newGrpBar.innerHTML = '+ 新建自定义分组（可把不同助手对话拖进同一组）';
+        newGrpBar.textContent = '+ 新建分组';
         newGrpBar.onclick = () => openGroupDialog(null);
         frag.append(newGrpBar);
       }
@@ -1594,21 +1765,43 @@ function initializeConsoleUI() {
       frag.append(streamHead);
     }
 
+    const nextRows = Array.from(frag.childNodes);
+    const reusable = new Map();
+    for (const row of box.children) {
+      if (rowSignatures.has(row)) reusable.set(row.dataset.key, row);
+    }
     if (!remaining.length && !hasOrganizedSections) {
-      frag.append(el('div', 'hint', NO_APPS || '没有匹配的对话。'));
+      nextRows.push(el('div', 'hint', NO_APPS || '没有匹配的对话。'));
     } else {
       let previousGroup = null;
       for (const c of remaining) {
         const heading = window.interactionUI?.groupName(c);
         if (heading && heading !== previousGroup) {
-          frag.append(el('h3', 'display-group', heading));
+          nextRows.push(el('h3', 'display-group', heading));
           previousGroup = heading;
         }
-        appendConversationWithChildren(frag, c, {zone: 'ungrouped', dockedChildrenMap, liveMap});
+        const key = convKey(c);
+        if (c.group || c.child_count || c.children?.length || c.branches?.length ||
+            dockedChildrenMap.has(key) || convMoreKids.get(key)?.length) {
+          const tree = document.createDocumentFragment();
+          appendConversationWithChildren(tree, c, {zone: 'ungrouped', dockedChildrenMap, liveMap});
+          nextRows.push(...tree.childNodes);
+          continue;
+        }
+        const sig = JSON.stringify([c, root.dataset.consoleSkin, root.dataset.consoleSummary, c.updated && ago(c.updated)]);
+        let row = reusable.get(key);
+        if (!row || rowSignatures.get(row) !== sig) {
+          row = buildDesktopConvRow(c);
+          rowSignatures.set(row, sig);
+        }
+        nextRows.push(row);
       }
     }
 
-    box.replaceChildren(frag);
+    const focusedKey = box.contains(document.activeElement) && document.activeElement.closest('.console-conv-row')?.dataset.key;
+    hideRowPreview();
+    reconcileList(box, nextRows);
+    if (focusedKey) box.querySelector('.conv[data-key="' + CSS.escape(focusedKey) + '"]')?.focus({preventScroll:true});
     if ($('convHint')) $('convHint').textContent = '';
     syncActiveRowHighlight();
   }
@@ -1671,12 +1864,14 @@ function initializeConsoleUI() {
     if (!isDesktop() || e.button !== 0) return;
     if (e.target.closest('button, input, textarea, select, a, .console-dock-pill, .console-row-more, .tree-add, .tree-branch-toggle')) return;
 
-    const convRow = e.target.closest('.console-conv-row[data-key]');
+    const projectRow=e.target.closest('.tree-row[data-id]');
+    const convRow = projectRow || e.target.closest('.console-conv-row[data-key]');
     const groupHead = !convRow ? e.target.closest('.console-group-head[data-group-id]') : null;
     const projHead = (!convRow && !groupHead && sidebarView === 'projects') ? e.target.closest('.tree-group[data-key^="p:"] > .tree-proj') : null;
 
     if (!convRow && !groupHead && !projHead) return;
-    if (convRow && (convRow.classList.contains('conv-group') || convRow.dataset.zone === 'auto-child')) return;
+    if (convRow?.classList.contains('conv-group')) return;
+    const splitOnly=!!projectRow || convRow?.dataset.zone === 'auto-child';
 
     const startX = e.clientX, startY = e.clientY;
     let started = false;
@@ -1689,8 +1884,10 @@ function initializeConsoleUI() {
 
     const kind = convRow ? 'conv' : groupHead ? 'group' : 'project';
     const sourceNode = convRow || (groupHead ? groupHead.closest('.console-section') : projHead.closest('.tree-group'));
-    const sourceKey = convRow ? convRow.dataset.key : groupHead ? groupHead.dataset.groupId : projHead.closest('.tree-group').dataset.key;
+    const sourceKey = convRow ? (convRow.dataset.key || convRow.dataset.id) : groupHead ? groupHead.dataset.groupId : projHead.closest('.tree-group').dataset.key;
 
+    const draggedConversation = convRow && (rowPreviews.get(convRow) || convRow._consoleConversation ||
+      resolveConvByKey(sourceKey,buildLiveConvMap()));
     function stopHoverExpand() {
       clearTimeout(hoverExpandTimer);
       hoverExpandTimer = 0;
@@ -1706,7 +1903,7 @@ function initializeConsoleUI() {
       if (kind === 'conv') {
         const appId = sourceKey.split(':')[0];
         top.insertAdjacentHTML('afterbegin', Agents.icon(appId));
-        top.append(el('span', 'console-drag-ghost-title', convRow.querySelector('.ct')?.textContent || '对话'));
+        top.append(el('span', 'console-drag-ghost-title', draggedConversation?.title || '对话'));
       } else if (kind === 'group') {
         top.append(el('span', 'console-drag-ghost-title', '分组：' + (groupHead.querySelector('.console-group-title')?.textContent || '')));
       } else {
@@ -1737,7 +1934,17 @@ function initializeConsoleUI() {
       ghost.style.transform = `translate3d(${Math.min(window.innerWidth - 260, clientX + 14)}px, ${Math.min(window.innerHeight - 64, clientY + 10)}px, 0)`;
 
       const hit = document.elementFromPoint(clientX, clientY);
-      if (!hit || !sidebar.contains(hit)) {
+      if (draggedConversation && hit && main.contains(hit)) {
+        stopHoverExpand();
+        const result = window.consoleWall?.display(draggedConversation,clientX,clientY);
+        if (result) {
+          ghost._hint.textContent = result.hint;
+          if (!result.blocked) dropTarget={type:'wall',slot:result.slot};
+          return;
+        }
+      }
+      window.consoleWall?.clear();
+      if (splitOnly || !hit || !sidebar.contains(hit)) {
         ghost._hint.textContent = '松开取消移动';
         stopHoverExpand();
         return;
@@ -1901,6 +2108,7 @@ function initializeConsoleUI() {
       window.removeEventListener('keydown', onKey, true);
       stopHoverExpand();
       cancelAnimationFrame(autoScrollFrame);
+      window.consoleWall?.clear();
       clearDropVisuals();
       sourceNode.classList.remove('is-dragging-source');
       if (ghost) { ghost.remove(); ghost = null; }
@@ -1922,6 +2130,7 @@ function initializeConsoleUI() {
 
     async function commitDrop(chosen) {
       const liveMap = buildLiveConvMap();
+      if (chosen.type === 'wall') { window.consoleWall?.add(draggedConversation,chosen.slot); return; }
       if (chosen.type === 'reorder-group') {
         const ids = (layout.groups || []).map(g => g.id).filter(id => id !== sourceKey);
         const at = ids.indexOf(chosen.targetGroupId);
@@ -2063,6 +2272,7 @@ function initializeConsoleUI() {
     if (!isDesktop()) return;
     dismissOverlays();
     root.dataset.consoleStage = 'new';
+    window.consoleWall?.sync();
     root.dataset.hasCur = cur ? '1' : '0';
     const closeBtn = $('newSheet')?.querySelector('.sh-head > button');
     if (closeBtn) closeBtn.textContent = cur ? '返回当前对话' : '关闭';
@@ -2227,8 +2437,12 @@ function initializeConsoleUI() {
     if (req.file?.id && req.target?.app && req.target?.id) {
       return 'fileid:' + req.target.app + ':' + req.target.id + ':' + req.file.id;
     }
-    const raw = String(req.href || req.path || req.file?.path || '').trim().replace(/#.*$/, '').replace(/\\/g, '/').toLowerCase();
-    return raw ? 'href:' + raw : '';
+    let raw = String(req.href || req.path || req.file?.path || '').trim().replace(/\\/g, '/');
+    if (!req.literal) raw = raw.replace(/#L\d+(?:C\d+)?(?:-L?\d+)?$/i, '');
+    if (raw && !/^(?:file:|[A-Za-z]:\/|\/)/i.test(raw)) {
+      raw = (req.cwd || req.target?.cwd || '').replace(/\\/g,'/').replace(/\/$/,'') + '/' + raw;
+    }
+    return raw ? 'href:' + raw.toLowerCase() : '';
   }
 
   const MAX_PREVIEW_TABS = 6;
@@ -2236,7 +2450,7 @@ function initializeConsoleUI() {
     if (!isDesktop() || !window.consolePreviewUI?.openInContainer) return null;
     const dedupeKey = normPreviewKey(req);
     if (dedupeKey) {
-      const existing = auxTabs.find(t => t.kind === 'preview' && t.dedupeKey === dedupeKey);
+      const existing = auxTabs.find(t => t.kind === 'preview' && t.dedupeKey === dedupeKey && t.ownerKey === chatKey(req.target));
       if (existing) {
         activateAuxTab(existing.id);
         existing.controller?.refresh?.();
@@ -2256,6 +2470,7 @@ function initializeConsoleUI() {
     const tab = {
       id,
       kind: 'preview',
+      ownerKey: chatKey(req.target),
       dedupeKey,
       title: initTitle,
       subtitle: rawHref,
@@ -2393,57 +2608,74 @@ function initializeConsoleUI() {
     promoteToMain: c => openConv(c),
   };
 
-  // Floating "💬 侧边追问" button when selecting text inside #cvMsgs
+  // The popover belongs to the selection and to its original conversation.
+  const selectionBar = el('div', 'console-selection');
   const selSideBtn = el('button', 'console-sel-sidechat');
+  const copySelection = el('button', '', '复制');
   selSideBtn.id = 'consoleSelSideChatBtn';
-  selSideBtn.type = 'button';
-  selSideBtn.hidden = true;
+  selSideBtn.type = copySelection.type = 'button';
   selSideBtn.innerHTML = SIDECHAT_SVG + '<span>侧边追问</span>';
-  document.body.append(selSideBtn);
-  let pendingSelectedQuote = '';
-
-  function updateSelectionPill() {
-    if (!isDesktop() || !cur || root.dataset.consoleStage !== 'chat') {
-      selSideBtn.hidden = true;
-      return;
-    }
-    const sel = window.getSelection?.();
-    const txt = (sel?.toString() || '').trim();
-    if (!sel || sel.isCollapsed || txt.length < 4 || !sel.rangeCount) {
-      selSideBtn.hidden = true;
-      return;
-    }
-    const range = sel.getRangeAt(0);
-    const msgsRoot = $('cvMsgs');
-    if (!msgsRoot || !msgsRoot.contains(range.commonAncestorContainer)) {
-      selSideBtn.hidden = true;
-      return;
-    }
-    const rect = range.getBoundingClientRect();
-    if (!rect || (!rect.width && !rect.height)) {
-      selSideBtn.hidden = true;
-      return;
-    }
-    pendingSelectedQuote = txt;
-    selSideBtn.hidden = false;
-    const top = Math.max(54, rect.top - 38);
-    const left = Math.min(window.innerWidth - 130, Math.max(380, rect.left + rect.width / 2 - 48));
-    selSideBtn.style.top = top + 'px';
-    selSideBtn.style.left = left + 'px';
+  selectionBar.append(copySelection, selSideBtn);
+  selectionBar.hidden = true;
+  document.body.append(selectionBar);
+  let selectedText = '', selectedSource = null, selectionFrame;
+  function hideSelection() {
+    cancelAnimationFrame(selectionFrame);
+    selectedText = '';
+    selectedSource = null;
+    selectionBar.hidden = true;
   }
-
-  selSideBtn.addEventListener('pointerdown', e => {
-    e.preventDefault();
-    e.stopPropagation();
-    const q = pendingSelectedQuote;
-    selSideBtn.hidden = true;
-    window.getSelection?.()?.removeAllRanges?.();
-    if (q) openSideChatTab({parentConv: cur ? {...cur} : null, quoteText: q});
+  function updateSelectionPill() {
+    hideSelection();
+    if (!isDesktop() || !cur || root.dataset.consoleStage !== 'chat' || overlays.length) return;
+    const sel = window.getSelection();
+    if (!sel?.rangeCount || sel.isCollapsed) return;
+    const range = sel.getRangeAt(0);
+    const host = $('cvMsgs');
+    if (!host.contains(range.commonAncestorContainer)) return;
+    const text = sel.toString().trim();
+    if (!text) return;
+    const rect = range.getBoundingClientRect();
+    const bounds = host.getBoundingClientRect();
+    if (rect.bottom < bounds.top || rect.top > bounds.bottom || !rect.width) return;
+    selectionBar.hidden = false;
+    const w = selectionBar.offsetWidth, h = selectionBar.offsetHeight;
+    const left = Math.max(0, bounds.left) + 8;
+    const right = Math.min(innerWidth, bounds.right) - w - 8;
+    const top = rect.top - h - 8 >= bounds.top ? rect.top - h - 8 : rect.bottom + 8;
+    if (left > right || top + h > Math.min(innerHeight, bounds.bottom)) return hideSelection();
+    selectedText = text;
+    selectedSource = cur;
+    selectionBar.style.left = Math.min(right, Math.max(left, rect.left + (rect.width - w) / 2)) + 'px';
+    selectionBar.style.top = top + 'px';
+  }
+  selectionBar.onmousedown = e => e.preventDefault();
+  selSideBtn.onclick = () => {
+    if (cur !== selectedSource || !selectedText) return hideSelection();
+    const quoteText = selectedText;
+    hideSelection();
+    window.getSelection()?.removeAllRanges();
+    openSideChatTab({parentConv: {...cur}, quoteText, forceNew: true});
+  };
+  copySelection.onclick = async () => {
+    if (cur !== selectedSource || !selectedText) return hideSelection();
+    try { await navigator.clipboard.writeText(selectedText); }
+    catch { toast('请按 Ctrl+C 复制选中的文字', true); }
+    hideSelection();
+  };
+  $('cvMsgs').addEventListener('mouseup', e => {
+    if (e.button === 0) selectionFrame = requestAnimationFrame(updateSelectionPill);
   });
-
-  document.addEventListener('mouseup', () => setTimeout(updateSelectionPill, 20));
-  document.addEventListener('keyup', e => { if (e.key === 'Escape') selSideBtn.hidden = true; });
-  $('cvMsgs')?.addEventListener('scroll', () => { selSideBtn.hidden = true; }, {passive: true});
+  document.addEventListener('keyup', e => {
+    if (e.key === 'Escape') { hideSelection(); hideRowPreview(); }
+    else if (e.shiftKey && /^(Arrow|Home|End)/.test(e.key)) updateSelectionPill();
+  });
+  $('cvMsgs').addEventListener('scroll', hideSelection, {passive:true});
+  window.addEventListener('resize', hideSelection);
+  window.addEventListener('blur', hideSelection);
+  document.addEventListener('selectionchange', () => {
+    if (!selectionBar.hidden && window.getSelection()?.isCollapsed) hideSelection();
+  });
 
   auxResizer.addEventListener('pointerdown', e => {
     if (!isDesktop()) return;
@@ -2478,7 +2710,7 @@ function initializeConsoleUI() {
   });
 
   function applySavedWidth() {
-    let w = DEFAULT_W;
+    let w = root.dataset.consoleSkin === 'classic' ? 364 : DEFAULT_W;
     try {
       const saved = Number(localStorage.getItem(SIDEBAR_W_KEY));
       if (Number.isFinite(saved) && saved >= MIN_W && saved <= MAX_W) w = Math.round(saved);
@@ -2606,6 +2838,8 @@ function initializeConsoleUI() {
       main.append(newSheet);
     }
 
+    mountGlass();
+    addDesktopSettings();
     applySidebarView(sidebarView);
     renderDesktopConvs();
     if (convApp !== 'all' && convApp.includes(',')) {
@@ -2622,13 +2856,16 @@ function initializeConsoleUI() {
   }
 
   function unmountDesktop() {
+    window.consoleWall?.exit();
+    window.consoleGlass?.destroy();
+    hideRowPreview();
     delete root.dataset.console;
     delete root.dataset.consoleStage;
     delete root.dataset.consoleAux;
     delete root.dataset.hasCur;
     if (!mounted) return;
     mounted = false;
-    selSideBtn.hidden = true;
+    hideSelection();
 
     const header = sidebar.querySelector('header');
     const homeSec = sideScroll.querySelector('section.conversation-home');
@@ -2719,7 +2956,13 @@ function initializeConsoleUI() {
   // ---- Hook openConv & closeConv so switching chats updates stage & active row highlight cleanly
   const baseOpenConv = window.openConv;
   window.openConv = function (c, fromHistory = false) {
+    hideSelection();
+    if (isDesktop() && window.consoleWall?.focusExisting(c)) return;
     const res = baseOpenConv.call(this, c, fromHistory);
+    if (cur && projectKey(cur) && !cur.kind && !window.newChatUI?.isPreview(cur)) {
+      visited.set(cur.app + ':' + projectKey(cur), {...cur});
+      if (visited.size > 80) visited.delete(visited.keys().next().value);
+    }
     if (isDesktop() && cur) {
       showChatStage();
     }
@@ -2741,93 +2984,72 @@ function initializeConsoleUI() {
     syncActiveRowHighlight();
   }).observe(projectHost, {childList: true, subtree: true});
 
-  // ---- Clipboard screenshot paste (Ctrl+V) & Drag-and-Drop image support on PC
-  function extractImages(itemsOrFiles) {
-    const out = [];
-    for (const item of itemsOrFiles || []) {
-      if (item instanceof File && item.type.startsWith('image/')) {
-        out.push(item);
-      } else if (item && typeof item.getAsFile === 'function' && String(item.type || '').startsWith('image/')) {
-        const f = item.getAsFile();
-        if (f) out.push(f);
-      }
+  // File intake is shared with the + picker. Only claim OS files, never the
+  // sidebar's pointer-based ordering or an ordinary selection/text paste.
+  function fileZone(target) {
+    if (!isDesktop() || overlays.length || document.querySelector('dialog[open]')) return null;
+    if (root.dataset.consoleStage === 'new' && target.closest?.('#newSheet')) return $('newText')?.closest('.new-composer');
+    if (root.dataset.consoleStage === 'chat' && cur && target.closest?.('#convView .message-region, #convView .cv-bottom')) {
+      return $('cvText')?.closest('.cv-row');
     }
-    return out;
+    return null;
   }
-
+  function receiveFiles(zone, files) {
+    if (!zone || !files.length) return;
+    const fresh = zone.classList.contains('new-composer');
+    const add = fresh ? window.newChatUI?.addDesktopFiles : window.filesUI?.addDesktopFiles;
+    if (!add) return toast('附件功能未能加载，请重新打开中控台', true);
+    if (fresh ? add(files) : add(cur, files)) $(fresh ? 'newText' : 'cvText').focus({preventScroll:true});
+  }
   document.addEventListener('paste', e => {
-    if (!isDesktop()) return;
-    const target = e.target;
-    if (!target || !e.clipboardData) return;
-    if ((e.clipboardData.getData('text/plain') || '').trim()) return;
-    if (target.id === 'newText' || target.closest?.('#newSheet .new-composer')) {
-      const imgs = extractImages(e.clipboardData.items);
-      if (imgs.length && window.newChatUI?.addFiles) {
-        e.preventDefault();
-        window.newChatUI.addFiles(imgs);
-      }
-    } else if (target.id === 'cvText' || target.closest?.('#convView .cv-row')) {
-      if (!cur || !Agents.can(cur.app, 'attachments')) return;
-      const imgs = extractImages(e.clipboardData.items);
-      if (imgs.length && window.codexUI?.addPhotos) {
-        e.preventDefault();
-        window.codexUI.addPhotos(cur, imgs);
-      }
-    }
-  });
-
-  function bindDropZone(zoneSelector, onImages) {
-    let depth = 0;
-    document.addEventListener('dragenter', e => {
-      const z = e.target?.closest?.(zoneSelector);
-      if (!z || !e.dataTransfer?.types?.includes?.('Files')) return;
-      depth++;
-      z.classList.add('composer-drop-target');
-    });
-    document.addEventListener('dragover', e => {
-      const z = e.target?.closest?.(zoneSelector);
-      if (!z || !e.dataTransfer?.types?.includes?.('Files')) return;
-      e.preventDefault();
-    });
-    document.addEventListener('dragleave', e => {
-      const z = e.target?.closest?.(zoneSelector);
-      if (!z) return;
-      if (--depth <= 0) { depth = 0; z.classList.remove('composer-drop-target'); }
-    });
-    document.addEventListener('drop', e => {
-      const z = e.target?.closest?.(zoneSelector);
-      if (!z) return;
-      depth = 0;
-      z.classList.remove('composer-drop-target');
-      const imgs = extractImages(e.dataTransfer?.files);
-      if (imgs.length) {
-        e.preventDefault();
-        onImages(imgs);
-      }
-    });
-  }
-
-  bindDropZone('#newSheet .new-composer', imgs => window.newChatUI?.addFiles?.(imgs));
-  bindDropZone('#convView .cv-row', imgs => {
-    if (cur && Agents.can(cur.app, 'attachments')) window.codexUI?.addPhotos?.(cur, imgs);
-  });
-
-  // ---- Right-click on inline file pills in chat replies reveals them in Windows Explorer
-  document.addEventListener('contextmenu', e => {
-    if (!isDesktop()) return;
-    const pill = e.target.closest?.('#cvMsgs a.inline-file');
-    if (!pill) return;
-    const href = pill.dataset.consoleHref || pill.dataset.resultKey || pill.dataset.fileHref || '';
-    const fileId = pill.dataset.fileId || '';
-    if (!href && !fileId) return;
+    if (e.defaultPrevented || !['newText','cvText'].includes(e.target.id)) return;
+    const data = e.clipboardData;
+    if (!data || data.getData('text/plain')) return;
+    const files = data.files?.length ? [...data.files] : Array.from(data.items || [])
+      .filter(item => item.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
+    if (!files.length) return;
+    const zone = fileZone(e.target);
+    if (!zone) return;
     e.preventDefault();
-    e.stopPropagation();
-    api('/api/console/open-local', {
-      ...(fileId && cur ? {app: cur.app, id: cur.id, file_id: fileId} : {}),
-      ...(href ? {href} : {}),
-      cwd: cur?.cwd || '',
-      mode: 'reveal',
-    }).then(r => { if (r?.text) toast(r.text); }).catch(err => toast(err.message || '定位失败', true));
+    if (!data.files && e.target.id === 'newText' && files.every(f => f.type.startsWith('image/'))) {
+      window.newChatUI?.addFiles(files);
+    } else receiveFiles(zone, files);
+  });
+
+  let highlighted = null;
+  function highlight(zone) {
+    if (highlighted === zone) return;
+    highlighted?.classList.remove('composer-drop-target');
+    highlighted = zone;
+    zone?.classList.add('composer-drop-target');
+  }
+  function isFileDrag(e) {
+    return isDesktop() && e.dataTransfer?.types.includes('Files');
+  }
+  for (const type of ['dragenter','dragover']) document.addEventListener(type, e => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    const zone = fileZone(e.target);
+    e.dataTransfer.dropEffect = zone ? 'copy' : 'none';
+    highlight(zone);
+  });
+  window.addEventListener('dragleave', e => {
+    if (highlighted && !e.relatedTarget) highlight(null);
+  });
+  for (const type of ['dragend','blur']) window.addEventListener(type, () => highlight(null));
+  document.addEventListener('drop', e => {
+    highlight(null);
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    const zone = fileZone(e.target);
+    if (!zone) return toast('请把文件拖到主对话或新建对话中');
+    const items = [...e.dataTransfer.items].filter(item => item.kind === 'file');
+    const folders = items.filter(item => item.webkitGetAsEntry?.()?.isDirectory);
+    const files = items.length ? items.filter(item => !folders.includes(item)).map(item => item.getAsFile()).filter(Boolean)
+      : [...e.dataTransfer.files];
+    if (folders.length) toast('文件夹请通过「浏览工作目录」添加');
+    if (!files.length && !folders.length) return toast('未能读取拖入的文件', true);
+    receiveFiles(zone, files);
   });
 
   // ---- Native Slash Command & Local Skill Autocomplete Palette (/ in #cvText & #newText)
@@ -2998,9 +3220,7 @@ function initializeConsoleUI() {
     if (!slashPalette.hidden && e.target !== slashTargetInput && !slashPalette.contains(e.target)) {
       hideSlashPalette();
     }
-    if (!selSideBtn.hidden && !selSideBtn.contains(e.target)) {
-      selSideBtn.hidden = true;
-    }
+    if (!selectionBar.contains(e.target)) hideSelection();
   }, true);
 
   // ---- Desktop keyboard shortcuts
@@ -3032,6 +3252,8 @@ function initializeConsoleUI() {
     // Ctrl+K: Focus left sidebar search input
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
+      if (root.dataset.cgDrawer === '1') document.querySelector('.cg-navigation')?.click();
+      else if (root.dataset.sidebarCollapsed === '1') toggleSidebar();
       if (sidebarView !== 'recent') applySidebarView('recent');
       const searchInput = document.querySelector('.conversation-search input');
       searchInput?.focus();

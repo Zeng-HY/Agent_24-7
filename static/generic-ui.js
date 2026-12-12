@@ -233,6 +233,7 @@
   }
 
   function clearChoices() {
+    $('genericAddBtn').hidden = false;
     choiceGeneration++;
     choiceKey = '';
     removeChoiceNodes();
@@ -254,12 +255,34 @@
     return result;
   }
 
+  function permissionLabel(item) {
+    if (!item?.source) {
+      const raw = item?.current_label || item?.default_label || '默认权限';
+      return desktop() && /^跟电脑(?:上的)?设置/.test(raw) ? '跟随全局' : raw;
+    }
+    if (!item.effective_label) return '全局权限未确认';
+    return item.source === 'global' && item.freshness === 'stale'
+      ? item.effective_label + '（上次读取）' : item.effective_label;
+  }
+
+  function globalPermissionOption(item) {
+    const risk = item.global_value === 'turbo' || !item.global_value || item.freshness !== 'fresh';
+    return {value: '', name: '跟随全局', confirm: risk,
+      description: risk ? '全局设置可能允许运行命令、修改文件而不询问。' : '全局权限变更后，此对话也随之变更。'};
+  }
+
   async function showChoices(me, control) {
     const settings = control?.capabilities_now?.settings ?? Agents.settings(me.app);
     const kinds = ['model', 'permission'].filter(kind => settings.includes(kind));
+    const tools = $('genericComposerTools');
+    const attachments = control?.capabilities_now?.attachments ?? Agents.can(me.app, 'attachments');
+    $('genericAddBtn').hidden = !attachments;
+    tools.hidden = !attachments && !choiceBox?.childElementCount;
     const key = chatKeyOf(me) + '|' + kinds.join(',');
     if (choiceKey === key) return;
     clearChoices();
+    $('genericAddBtn').hidden = !attachments;
+    tools.hidden = !attachments;
     choiceKey = key;
     if (!kinds.length) return;
     const generation = choiceGeneration;
@@ -267,7 +290,7 @@
     function draw(choices) {
       if (generation !== choiceGeneration) return;
       removeChoiceNodes();
-      choiceBox = el('div', 'composer-tools generic-choice-tools');
+      choiceBox = el('div', 'generic-choice-tools');
 
       function chip(kind, title, label, rows) {
         const btn = el('button', 'composer-chip');
@@ -284,6 +307,7 @@
         for (const row of rows) {
           const option = el('button', 'option-card', (row.selected ? '✓ ' : '') + row.name);
           option.type = 'button';
+          if (desktop() && row.description) option.title = row.description;
           option.setAttribute('aria-pressed', String(!!row.selected));
           option.onclick = async () => {
             closeSheet(sheet.id);
@@ -298,8 +322,8 @@
               if (generation !== choiceGeneration) return;
               if (!result) { removeChoiceNodes(); return; }
               draw(result.choices);
-              const message = desktop() && kind === 'permission'
-                ? result.message.replace('跟电脑上的设置', '默认权限') : result.message;
+              const message = kind === 'permission' && result.choices.permission?.source
+                ? '已切换为' + permissionLabel(result.choices.permission) + '，下一条消息起生效' : result.message;
               toast(message);
             } catch (error) {
               if (generation !== choiceGeneration) return;
@@ -308,6 +332,12 @@
             }
           };
           list.append(option);
+        }
+        if (desktop() && kind === 'permission' && choices.permission?.source) {
+          const meta = choices.permission;
+          const globalName = meta.options?.find(o => o.value === meta.global_value)?.name;
+          const label = globalName ? (meta.freshness === 'fresh' ? '全局 · ' : '上次读取 · ') + globalName : '全局权限未确认';
+          list.prepend(el('small', 'console-permission-source', label));
         }
         box.append(list);
         sheet.append(box);
@@ -326,8 +356,8 @@
         const rows = [{name: defaultLabel, value: '', selected: inherited}];
         if (kind === 'permission') {
           for (const opt of item.options || []) rows.push({...opt, selected: item.current === opt.value});
-          const label = item.current_label || defaultLabel;
-          chip(kind, title, desktop() ? label.replace(/跟电脑(?:上的)?设置/, defaultLabel) : label, rows);
+          if (item.source) rows[0] = {...globalPermissionOption(item), selected: item.source === 'global'};
+          chip(kind, title, permissionLabel(item), rows);
           continue;
         }
         const models = item.options || [];
@@ -344,7 +374,11 @@
             shown.efforts.map(e => ({name: e.label, value: shown.id, effort: e.id, selected: e.id === effort})));
         }
       }
-      if (choiceBox.children.length) $('genericComposerTools')?.after(choiceBox);
+      if (choiceBox.children.length) {
+        tools.hidden = false;
+        choiceBox.style.display = 'contents';
+        tools.append(choiceBox);
+      }
     }
     try {
       const result = await choiceRequest(path+'/choices?id='+encodeURIComponent(me.id));
@@ -401,5 +435,5 @@
   ].join('');
   document.head.append(css);
 
-  window.genericCards = { paint, clear() { clear(); clearChoices(); } };
+  window.genericCards = { paint, permissionLabel, globalPermissionOption, clear() { clear(); clearChoices(); } };
 })();

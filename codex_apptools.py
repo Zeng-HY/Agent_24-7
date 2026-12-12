@@ -709,6 +709,40 @@ class AppToolsClient:
 # ---------------------------------------------------------------- transcript helpers
 
 
+def _prior_turn_marker(path: Path, end: int) -> bytes | None:
+    """Recover the last actual lifecycle event before a large command or image.
+    Scan fixed blocks backwards; never materialize a multi-MB output line.
+    """
+    size = 256 << 10
+    overlap = b""
+    with path.open("rb") as f:
+        while end > 0:
+            start = max(0, end - size)
+            f.seek(start)
+            data = f.read(end - start) + overlap
+            if any(word in data for word in (b'"task_started"', b'"task_complete"', b'"turn_aborted"')):
+                pos = len(data)
+                while pos > 0:
+                    pos = data.rfind(b'"event_msg"', 0, pos)
+                    if pos < 0:
+                        break
+                    prefix = data.rfind(b'\n', 0, pos) + 1
+                    if (not prefix and start) or pos - prefix > 160:
+                        continue
+                    f.seek(start + prefix)
+                    raw = f.readline()
+                    try:
+                        record = json.loads(raw)
+                    except (ValueError, UnicodeError):
+                        continue
+                    if (isinstance(record,dict) and record.get("type") == "event_msg"
+                            and (record.get("payload") or {}).get("type") in ("task_started", "task_complete", "turn_aborted")):
+                        return raw
+            overlap = data[:400]
+            end = start
+    return None
+
+
 def latest_turn_state(path: Path | None) -> dict[str, Any]:
     """Read tail of a Codex rollout JSONL to find latest turn id, running status, timestamps, step and command."""
     info: dict[str, Any] = {
@@ -725,7 +759,13 @@ def latest_turn_state(path: Path | None) -> dict[str, Any]:
         return info
     try:
         st = path.stat()
-        lines, _ = chats.read_tail(path, 256 << 10)
+        lines, first, _ = chats.read_tail_span(path, 256 << 10)
+        if first and not any(b'"event_msg"' in row[:160] and
+                             any(k in row[:330] for k in (b'"task_started"', b'"task_complete"', b'"turn_aborted"'))
+                             for row in lines):
+            prior = _prior_turn_marker(path, first)
+            if prior:
+                lines.insert(0, prior)
     except OSError:
         return info
 
@@ -1819,7 +1859,18 @@ class AppToolsBridge:
                 item = chats.find("codex", tid)
                 path = Path(item["path"]) if item.get("path") else None
                 file_state = latest_turn_state(path)
-                running = self._running_for_send(tid, path, file_state, intent, times)
+                if "desktop_intent" in body:
+                    snapshot = self._timed_read_thread(tid, turn_id=file_state.get("turn_id"), times=times)
+                    running, flags, kind = self._parse_pipe_status(snapshot, file_state)
+                    mode = body["desktop_intent"]
+                    valid = ((mode == "send" and intent == "auto" and kind == "idle")
+                             or (mode in ("steer", "queue") and mode == intent and running
+                                 and body.get("expected_turn") and body["expected_turn"] == file_state.get("turn_id")))
+                    if not valid or any(q.get("status") == "pending" for q in
+                                        self._build_questions(tid, file_state.get("turn_id"), flags)):
+                        raise AppToolsError("当前轮次已变化，请核对后再发送", 409, code="turn_changed", not_submitted=True)
+                else:
+                    running = self._running_for_send(tid, path, file_state, intent, times)
 
                 current_settings = self._read_settings(path)
                 desired = self._validate_settings(body.get("settings"), current_settings)

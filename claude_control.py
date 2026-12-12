@@ -641,6 +641,8 @@ class Controller:
         self._hook_queued(item,result)
         anchor=result.get('turn_anchor') or hs['anchor']
         result['turn_anchor']=anchor
+        # Only an active Hook bridge can guarantee queue delivery on Stop.
+        result['hook_queue_available']=bool(hs['running'] and anchor and anchor == hs['anchor'])
         if hs['running'] and anchor:
             result['stop_revision']=signature([item['id'],anchor])
             result['stop_token']=self._ticket(item['id'],'stop',{'name':'Stop'},result['stop_revision'])
