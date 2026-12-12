@@ -59,8 +59,16 @@ class DesktopTests(unittest.TestCase):
             with patch.object(relay_desktop,'DATA',data),patch.object(relay_desktop,'command',return_value=[sys.executable,'--tray']):
                 relay_desktop.startup(True,shell=facade);relay_desktop.startup(True,shell=facade)
                 self.assertEqual(len(list(startup.glob('*.lnk'))),1)
-                shortcut=real.CreateShortcut(str(startup/'遥应.lnk'))
-                self.assertEqual(shortcut.Arguments,'--tray')
+                import pythoncom
+                from win32com.shell import shell as win_shell
+                link = startup / '遥应.lnk'
+                self.assertTrue(link.is_file())
+                shortcut = pythoncom.CoCreateInstance(win_shell.CLSID_ShellLink, None,
+                                                      pythoncom.CLSCTX_INPROC_SERVER, win_shell.IID_IShellLinkW)
+                shortcut.QueryInterface(pythoncom.IID_IPersistFile).Load(str(link))
+                self.assertEqual(shortcut.GetArguments(), '--tray')
+                self.assertEqual(shortcut.GetShowCmd(), 7)
+                self.assertEqual(Path(shortcut.GetWorkingDirectory()).resolve(), data.resolve())
                 self.assertTrue((data/'migration-backup/Agent Remote.lnk').exists())
                 self.assertFalse(old_link.exists())
                 self.assertTrue(relay_desktop.startup_enabled(startup))

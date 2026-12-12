@@ -109,13 +109,18 @@ def startup(enabled, *, shell=None):
     folder=Path(shell.SpecialFolders('Startup'))
     target=folder/STARTUP_LINK
     if enabled:
-        shortcut=shell.CreateShortcut(str(target))
-        args=command('--tray')
-        shortcut.TargetPath=args[0]
-        shortcut.Arguments=subprocess.list2cmdline(args[1:])
-        shortcut.WorkingDirectory=str(DATA)
-        shortcut.WindowStyle=7
-        shortcut.Save()
+        # WScript.Shell loses the Chinese link name on non-Chinese Windows.
+        # Use the Unicode Shell Link interface for both the target and .lnk path.
+        import pythoncom
+        from win32com.shell import shell as win_shell
+        shortcut = pythoncom.CoCreateInstance(win_shell.CLSID_ShellLink, None,
+                                              pythoncom.CLSCTX_INPROC_SERVER, win_shell.IID_IShellLinkW)
+        args = command('--tray')
+        shortcut.SetPath(args[0])
+        shortcut.SetArguments(subprocess.list2cmdline(args[1:]))
+        shortcut.SetWorkingDirectory(str(DATA))
+        shortcut.SetShowCmd(7)
+        shortcut.QueryInterface(pythoncom.IID_IPersistFile).Save(str(target), True)
         # Only retire our known, same-user legacy launchers, never arbitrary links.
         for name in SCRIPT_LINKS:
             old=folder/name

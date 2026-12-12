@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -187,7 +188,8 @@ class WebAntigravityTests(unittest.TestCase):
                 return js({"error": str(exc)}, exc.status)
             with (fake.data_root(self.home) / "brain" / body["id"] / ".system_generated" / "logs"
                   / "transcript.jsonl").open("a", encoding="utf-8") as file:
-                file.write(json.dumps(fake.record(9, "USER_INPUT", "USER_EXPLICIT", body["text"]),
+                file.write(json.dumps(fake.record(9, "USER_INPUT", "USER_EXPLICIT", body["text"],
+                                                  created_at=datetime.now(timezone.utc).isoformat()),
                                       ensure_ascii=False) + "\n")
             return js(result)
         if path == "/api/agents/antigravity/answer":
@@ -275,6 +277,29 @@ class WebAntigravityTests(unittest.TestCase):
         page.goto(ORIGIN + address, wait_until="load")
         page.wait_for_function("(document.documentElement.dataset.console !== '1' || !!window.consoleUI) && document.querySelectorAll('#convList .conv').length === 1")
         return page, errors
+
+    def test_desktop_ack_replaces_the_local_bubble_even_after_restart(self):
+        browser = self.pw.chromium.launch(channel="msedge", headless=True)
+        try:
+            page, errors = self.wide_page(browser, "/?console=1")
+            page.set_default_timeout(6000)
+            page.locator('#convList .conv[data-key="antigravity:a"]').click()
+            page.wait_for_selector('#cvMsgs .bub.assistant')
+            for count in (1, 2):
+                page.locator("#cvText").fill("同一条测试消息")
+                page.locator("#cvBtn").click()
+                page.wait_for_function("""n => workspaceUI.observations().filter(m => m.recorded).length === n""",
+                                       arg=count)
+                bubbles = page.locator("#cvMsgs .bub.user").filter(has_text="同一条测试消息")
+                self.assertEqual(bubbles.count(), count)
+                self.assertEqual(len(self.sent), count)
+            page.reload()
+            page.wait_for_function("document.querySelectorAll('#cvMsgs .bub.user').length >= 3")
+            self.assertEqual(page.locator("#cvMsgs .bub.user").filter(has_text="同一条测试消息").count(), 2)
+            self.assertEqual(len(self.sent), 2)
+            self.assertEqual(errors, [])
+        finally:
+            browser.close()
 
     def test_only_the_address_mark_turns_the_console_on(self):
         mode = "[document.documentElement.dataset.console || '', window.consoleUI ? window.consoleUI.isDesktop() : false]"

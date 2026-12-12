@@ -792,6 +792,43 @@ class SendTests(ControlBase):
         self.build([fake.row("a", status="CASCADE_RUN_STATUS_IDLE")],
                    transcripts={"a": [fake.record(1, "USER_INPUT", "USER_EXPLICIT", "旧消息")]})
 
+    def test_delivery_ids_join_paged_history_without_collapsing_repeat_sends(self):
+        agent = antigravity.AGENT()
+        self.hub()
+        with patch.object(antigravity.time, "time", return_value=epoch(OLDER)):
+            for rid in ("request-one", "request-two"):
+                agent.send({"id": "a", "text": "相同内容", "request_id": rid})
+        self.build([fake.row("a")], transcripts={"a": [
+            fake.record(1, "USER_INPUT", "USER_EXPLICIT", "相同内容", created_at=OLDEST),
+            fake.record(2, "PLANNER_RESPONSE", "MODEL", "已处理", created_at=OLDER),
+            fake.record(3, "USER_INPUT", "USER_EXPLICIT", "相同内容", created_at=OLDER),
+            fake.record(4, "USER_INPUT", "USER_EXPLICIT", "相同内容", created_at=OLDER),
+        ]})
+        all_msgs = agent.read("a")["messages"]
+        self.assertEqual([m.get("client_request_id") for m in all_msgs if m["role"] == "user"],
+                         [None, "request-one", "request-two"])
+        self.assertEqual(agent.read("a", limit=1)["messages"][0]["client_request_id"], "request-two")
+        _, transcript = agent.transcript("a")
+        self.assertEqual(transcript.messages[-2]["client_request_id"], "request-one")
+        resolved = chat_history.History().resolve_requests("antigravity", "a", ["request-one", "request-two"])
+        self.assertEqual([m["message_id"] for m in resolved["items"]], [m["id"] for m in all_msgs[-2:]])
+
+    def test_delivery_ids_reject_ambiguous_or_unrelated_rows(self):
+        when = epoch(OLDER)
+        db = antigravity._delivery_db()
+        try:
+            for rid, target, sent, state in (("other", "b", when, "accepted"),
+                    ("expired", "a", when-7200, "accepted"), ("bad", "a", when, "rejected"),
+                    ("later", "a", when+7200, "accepted")):
+                db.execute("INSERT INTO requests(rid,tid,digest,text,offset,sent,state,result) VALUES(?,?,?,?,?,?,?,?)",
+                           (rid,target,"digest","hello",0,sent,state,"{}"))
+            db.commit()
+        finally:
+            db.close()
+        msg = dict(role="user", text="hello", time=OLDER)
+        antigravity._link_deliveries("a", [msg], [msg])
+        self.assertNotIn("client_request_id", msg)
+
     def test_an_idle_conversation_takes_the_message_through_the_app(self):
         hub = self.hub()
         result = antigravity.AGENT().send({"id": "a", "text": "  帮我看看  ", "request_id": "r-1"})

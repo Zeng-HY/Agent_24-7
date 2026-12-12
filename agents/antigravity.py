@@ -1363,6 +1363,52 @@ def _delivery_db():
     return db
 
 
+def _link_deliveries(tid, messages, page, start=0):
+    """Recover client request ids omitted from Antigravity USER_INPUT records.
+
+    The ledger stores the transcript length immediately before dispatch. Pair
+    each accepted send with at most one subsequent user turn, never by a
+    text match against the whole conversation. Work on page copies only.
+    """
+    if not any(m.get("role") == "user" for m in page):
+        return
+    path = app_paths.DATA / "antigravity-delivery.sqlite"
+    if not path.is_file():
+        return
+    end = start + len(page)
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
+            rows = db.execute("""
+                SELECT rid, offset, sent, text FROM requests
+                WHERE tid=? AND offset>=0 AND offset<? AND state IN ('accepted','queued','dispatching')
+                ORDER BY offset, sent, rowid
+            """, (tid, end)).fetchall()
+    except sqlite3.Error:
+        return  # A missing/locked ledger must never prevent reading the chat.
+    cursor = 0
+    for rid, offset, sent, text in rows:
+        if not isinstance(offset, int) or not rid or not text:
+            continue
+        cursor = max(offset, cursor)
+        while cursor < end and messages[cursor].get("role") != "user":
+            cursor += 1
+        if cursor >= end:
+            break
+        m = page[cursor-start] if cursor >= start else messages[cursor]
+        # Both timestamps come from this machine. Allow second precision and
+        # delayed delivery, but never claim an unrelated resend hours later.
+        at = _millis(m.get("time"))
+        if not at or not -2000 <= at - sent * 1000 <= 300000:
+            continue
+        observed = str(m.get("text") or "").strip().replace("\r\n", "\n")
+        expected = text.strip().replace("\r\n", "\n")
+        if not expected or observed not in (expected, expected + "\n[图片]"):
+            continue
+        if cursor >= start and not m.get("client_request_id"):
+            m["client_request_id"] = rid
+        cursor += 1
+
+
 def _digest(payload):
     fields = {key: payload.get(key) for key in ("id", "text", "attachments", "references", "intent")}
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
@@ -2078,6 +2124,7 @@ class AntigravityAgent(Agent):
             raise NotFound("没找到这个对话的记录文件")
         messages = [dict(message) for message in _records(path)]
         _fill_cut(messages, item["id"])
+        _link_deliveries(item["id"], messages, messages)
         for message in messages:
             message.pop("_truncated", None)
             message.pop("_finish_cut", None)
@@ -2134,6 +2181,7 @@ class AntigravityAgent(Agent):
         start = max(0, end - size)
         page = [dict(message) for message in messages[start:end]]
         _fill_cut(page, item["id"])
+        _link_deliveries(item["id"], messages, page, start)
         for message in page:
             message.pop("_truncated", None)
             message.pop("_finish_cut", None)
