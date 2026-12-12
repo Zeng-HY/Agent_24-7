@@ -25,6 +25,32 @@ class ReferenceTests(unittest.TestCase):
         text,native=self.refs.compose('codex','target','请处理',[row,hits[0]])
         self.assertIn('PUBLIC ANSWER',text);self.assertNotIn('PRIVATE TOOL',text);self.assertIn('"id": "other"',text)
         self.assertEqual(native,[{'type':'skill','name':'clear-chinese','path':str(self.path.resolve())}])
+    def test_quoting_a_conversation_of_an_assistant_without_record_files(self):
+        # 12-11: quoting an Antigravity conversation from the phone failed with 「Unsupported: 这个助手没有可读的记录文件」
+        from agents.base import Agent,Unsupported
+        record=self.home/'brain'/'ag-1'/'transcript.jsonl'
+        self.source={'app':'antigravity','id':'ag-1','title':'提速方案','folder':'work','updated':1000}
+        ref={'kind':'chat','app':'antigravity','id':'ag-1'}
+        with patch('agents.antigravity._transcript_path',return_value=record):
+            text,_=self.refs.compose('codex','target','看一下这段',[ref])     # no file yet: the excerpt goes, the path is empty
+            self.assertIn('PUBLIC ANSWER',text);self.assertIn('"record_path": null',text)
+            record.parent.mkdir(parents=True);record.write_text('{}\n',encoding='utf-8')
+            text,_=self.refs.compose('codex','target','看一下这段',[ref])     # the file is there: the quoting assistant may open it
+            self.assertIn(json.dumps(str(record),ensure_ascii=False),text)
+        class Plain(Agent):
+            id='plain'
+            def build_manifest(self):return {}
+        plain=Plain();self.assertIsNone(plain.reference_path({'id':'x'}))      # an assistant with no file at all
+        with self.assertRaises(Unsupported):plain.transcript_path({'id':'x'})  # the readers still get the refusal they check for
+    def test_a_quoted_conversation_that_cannot_be_read_is_refused_in_plain_words(self):
+        from chat_history import HistoryError
+        def gone(*_a):raise HistoryError('没有找到这段对话的记录',404)
+        self.history.conversation=gone
+        with self.assertRaises(chats.ChatError) as ctx:self.refs.compose('codex','target','看一下',[{'kind':'chat','app':'codex','id':'other'}])
+        self.assertIn('引用的对话读不出来',str(ctx.exception));self.assertIn('没有找到这段对话的记录',str(ctx.exception))
+        def broken(*_a):raise RuntimeError('a bug stays loud')
+        self.history.conversation=broken
+        with self.assertRaises(RuntimeError):self.refs.compose('codex','target','看一下',[{'kind':'chat','app':'codex','id':'other'}])
     def test_stale_forged_cross_app_and_disabled_skill_rejected(self):
         row=self.refs.skills('codex','target')[0]
         for changed in ({**row,'id':'forged'},{**row,'app':'claude'},{**row,'version':'old'}):

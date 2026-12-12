@@ -246,10 +246,13 @@ class WebAntigravityTests(unittest.TestCase):
             self.assertFalse(page.evaluate("document.getElementById('genericComposerTools').hidden"))
             self.assertTrue(page.evaluate("document.querySelector('.cv-top button[aria-label=\"停止当前轮\"]').hidden"))
 
-            permission = page.get_by_role("combobox", name="权限")
-            permission.select_option(label="全自动")
+            chip = page.locator('.generic-choice-tools button[data-choice-kind="permission"]')
+            chip.click()
+            page.locator('#generic-choice-permission button.option-card').filter(has_text="全自动").click()
             page.locator("#confirmSheet").get_by_text("确定", exact=True).click()
-            page.wait_for_function("document.querySelector('select[aria-label=权限]')?.options[0].text.includes('全自动')")
+            page.wait_for_function(
+                "document.querySelector('.generic-choice-tools button[data-choice-kind=\"permission\"] .composer-label')"
+                "?.textContent.includes('全自动')")
             self.assertEqual(self.last_choice, {"id":"a","kind":"permission","value":"turbo","confirmed":True})
 
             page.locator("#cvText").fill("手机发来的消息")
@@ -261,6 +264,70 @@ class WebAntigravityTests(unittest.TestCase):
             body = self.hub.calls("SendUserCascadeMessage")[-1]["body"]
             self.assertEqual(body["items"], [{"text": "手机发来的消息"}])
             self.assertEqual(errors, [])
+
+    def wide_page(self, browser, address=""):
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.route(ORIGIN + "/**", self.router)
+        page.goto(ORIGIN + address, wait_until="load")
+        page.wait_for_function("(document.documentElement.dataset.console !== '1' || !!window.consoleUI) && document.querySelectorAll('#convList .conv').length === 1")
+        return page, errors
+
+    def test_only_the_address_mark_turns_the_console_on(self):
+        mode = "[document.documentElement.dataset.console || '', window.consoleUI ? window.consoleUI.isDesktop() : false]"
+        for _engine, browser in self.engines():
+            page, errors = self.wide_page(browser)
+            self.assertEqual(page.evaluate(mode), ["", False])
+            page, marked_errors = self.wide_page(browser, "/?console=1")
+            self.assertEqual(page.evaluate(mode), ["1", True])
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_timeout(300)
+            self.assertEqual(page.evaluate(mode), ["1", True])
+            page, phone_errors = self.wide_page(browser, "/?console=1&mobile=1")
+            self.assertEqual(page.evaluate(mode), ["", False])
+            self.assertEqual(errors + marked_errors + phone_errors, [])
+
+    def test_a_twelve_line_draft_scrolls_on_a_phone(self):
+        for _engine, browser in self.engines():
+            self.build_scene(status="CASCADE_RUN_STATUS_IDLE")
+            page, errors = self.page_for(browser)
+            page.locator('#convList .conv[data-key="antigravity:a"]').click()
+            page.wait_for_function("document.getElementById('cvMsgs').textContent.includes('看完了，没有问题。')")
+            page.locator("#cvText").fill("\n".join(str(n) for n in range(1, 13)))
+            state = page.evaluate("""() => {
+                const t = document.getElementById('cvText');
+                return {inline: t.style.overflowY, shown: getComputedStyle(t).overflowY,
+                        taller: t.scrollHeight > t.clientHeight + 1};
+            }""")
+            self.assertTrue(state["taller"], state)
+            self.assertEqual(state["inline"], "", state)
+            self.assertIn(state["shown"], ("auto", "scroll"), state)
+            self.assertEqual(errors, [])
+
+    PASTE = """(text) => {
+        window.newChatUI.addFiles = files => { window.pastedPictures = (window.pastedPictures || 0) + files.length; };
+        const picture = new File([new Uint8Array([137, 80, 78, 71])], 'a.png', {type: 'image/png'});
+        const event = new Event('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(event, 'clipboardData', {value: {
+            items: [{kind: 'file', type: 'image/png', getAsFile: () => picture}],
+            getData: kind => kind === 'text/plain' ? text : '',
+        }});
+        document.getElementById('newText').dispatchEvent(event);
+        return [event.defaultPrevented, window.pastedPictures || 0];
+    }"""
+
+    def test_a_paste_is_taken_over_only_in_the_console_and_only_without_text(self):
+        for _engine, browser in self.engines():
+            page, errors = self.page_for(browser)
+            self.assertEqual(page.evaluate(self.PASTE, ""), [False, 0])
+            self.assertEqual(page.evaluate(self.PASTE, "带图的文字"), [False, 0])
+            page, wide_errors = self.wide_page(browser, "/?console=1")
+            self.assertEqual(page.evaluate(self.PASTE, "带图的文字"), [False, 0])
+            self.assertEqual(page.evaluate(self.PASTE, ""), [True, 1])
+            self.assertEqual(errors + wide_errors, [])
 
     def test_the_new_sheet_asks_for_antigravity_projects(self):
         for _engine, browser in self.engines():
@@ -314,7 +381,7 @@ class WebAntigravityTests(unittest.TestCase):
             page.locator("#cvText").fill("现在能发吗")
             page.locator("#cvBtn").click()
             page.wait_for_function("document.getElementById('cvMsgs').textContent.includes('现在能发吗')")
-            self.assertEqual(page.get_by_role("combobox", name="权限").count(), 0)
+            self.assertEqual(page.locator('.generic-choice-tools button[data-choice-kind="permission"]').count(), 0)
             self.assertEqual(self.sent[-1]["text"], "现在能发吗")
             self.assertEqual(self.runner.calls, [])
             body = self.hub.calls("SendUserCascadeMessage")[-1]["body"]

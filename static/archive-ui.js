@@ -283,7 +283,7 @@
     const extraNotes = apps.filter(a => !['codex', 'deepseek', 'claude'].includes(a)).map(a =>
       Agents.name(a) + (deletable.has(a) ? ' 可以恢复或勾选后删除。' : ' 可以恢复，暂不支持删除。'));
     $('arcNote').textContent = !data ? '' : [apps.includes('codex') ? 'Codex 的可以恢复，也可以勾选后删除；删除后电脑上也找不回来。' : '',
-      apps.includes('deepseek') ? 'DeepSeek 没有删除对话的功能，只能恢复。' : '', hasApp('claude') ? (apps.includes('claude') ? 'Claude 可以归档和恢复，需电脑解锁；有工作副本的会话请在电脑上归档。暂不支持删除。' : '此服务尚未启用 Claude 归档。') : '', ...extraNotes].filter(Boolean).join('');
+      apps.includes('deepseek') ? 'DeepSeek 没有删除对话的功能，只能恢复。' : '', hasApp('claude') ? (apps.includes('claude') ? (document.documentElement.dataset.console === '1' ? 'Claude 可以归档和恢复；有工作副本的会话请在 Claude 原窗口内归档。暂不支持删除。' : 'Claude 可以归档和恢复，需电脑解锁；有工作副本的会话请在电脑上归档。暂不支持删除。') : '此服务尚未启用 Claude 归档。') : '', ...extraNotes].filter(Boolean).join('');
     if (!data) { box.append(el('div', 'arc-empty', '读取中…')); paintFoot(); return; }
     for (const p of data.problems || []) box.append(el('div', 'arc-empty', '读不到 ' + p));
     if (!data.items.length && !(data.problems || []).length) box.append(el('div', 'arc-empty', '没有已归档的对话。\n在对话列表里把一行往左滑，就能归档。'));

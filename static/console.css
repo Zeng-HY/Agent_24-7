@@ -1,0 +1,2825 @@
+/* Teleply PC Unified Central Console (Phase 2 & Phase 3).
+ * Visual hierarchy refinement, two-pane desktop workspace, 4-agent switcher,
+ * custom cross-agent grouping, hierarchical conversation docking, and mouse drag-and-drop.
+ * Only active when html[data-console="1"] (wide desktop >= 960px or ?console=1).
+ * Mobile (< 960px) retains its original single-column layout untouched.
+ */
+
+/* Bundled offline Source Serif 4 variable font for English/Latin conversation prose */
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url('/fonts/source-serif-4-latin-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: italic;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url('/fonts/source-serif-4-latin-italic.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+html[data-console="1"] {
+  --console-sidebar-w: 364px;
+  --console-prose-font: 'Source Serif 4', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --console-ui-font: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --console-mono-font: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  --console-side-canvas: #f3f4f6;
+  --console-side-surface: #ffffff;
+  --console-side-hover: rgba(15, 23, 42, 0.045);
+  --console-side-active: #ffffff;
+  --console-side-border: rgba(15, 23, 42, 0.075);
+  --console-main-canvas: #ffffff;
+  --console-composer-bg: #ffffff;
+  --console-composer-border: rgba(15, 23, 42, 0.13);
+  --console-user-bub-bg: #eef3ff;
+  --console-user-bub-ink: #172554;
+  --console-user-bub-border: rgba(37, 99, 235, 0.14);
+  height: 100%;
+  overflow: hidden;
+}
+
+html[data-console="1"][data-theme="dark"] {
+  --console-side-canvas: #141414;
+  --console-side-surface: #1c1d21;
+  --console-side-hover: #1e2025;
+  --console-side-active: #232732;
+  --console-side-border: rgba(255, 255, 255, 0.075);
+  --console-main-canvas: #000000;
+  --console-composer-bg: #141518;
+  --console-composer-border: #2c2e35;
+  --console-user-bub-bg: #182030;
+  --console-user-bub-ink: #ecf2ff;
+  --console-user-bub-border: rgba(138, 180, 255, 0.2);
+}
+
+/* Fix Codex monochrome logo contrast in dark mode across all console surfaces */
+html[data-console="1"][data-theme="dark"] .mark.codex,
+:root[data-theme="dark"] .agent-switch-item .mark.codex,
+:root[data-theme="dark"] .console-drag-ghost .mark.codex {
+  color: #f3f4f6 !important;
+}
+
+html[data-console="1"] body {
+  display: grid;
+  grid-template-columns: var(--console-sidebar-w, 364px) 6px minmax(0, 1fr);
+  grid-template-rows: 100dvh;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0 !important;
+  margin: 0;
+  overflow: hidden !important;
+  background: var(--console-main-canvas);
+}
+
+html[data-console="1"][data-console-aux="1"] body {
+  grid-template-columns: var(--console-sidebar-w, 364px) 6px minmax(360px, 1fr) 6px var(--console-aux-w, 460px);
+}
+
+/* Prevent mobile navigation-ui from hiding sidebar when a conversation is open */
+html[data-console="1"] body.chat-open > header,
+html[data-console="1"] body.chat-open > [data-mode],
+html[data-console="1"] body.chat-open > #consoleSidebar {
+  visibility: visible !important;
+  transform: none !important;
+}
+
+html[data-console="1"] #chatBackdrop,
+html[data-console="1"] #backGestureEdge,
+html[data-console="1"] .tap-label,
+html[data-console="1"] .tap-tick {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+/* ==================== Column 1: Left Sidebar ==================== */
+#consoleSidebar {
+  display: none;
+}
+
+html[data-console="1"] #consoleSidebar {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-width: 0;
+  background: var(--console-side-canvas);
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Compact Top Header */
+html[data-console="1"] #consoleSidebar > header {
+  position: static;
+  flex: none;
+  padding: 12px 12px 6px;
+  background: transparent !important;
+  border-bottom: 0;
+}
+
+html[data-console="1"] #consoleSidebar > header .app-top {
+  gap: 10px;
+  min-height: 38px;
+}
+
+html[data-console="1"] #consoleSidebar > header button[aria-label="打开导航"] {
+  display: none !important;
+}
+
+.console-brand-mark {
+  display: none;
+}
+
+html[data-console="1"] .console-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--console-side-surface);
+  color: var(--text, #1d2330);
+  border: 1px solid var(--console-side-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  flex: none;
+}
+
+html[data-console="1"][data-theme="dark"] .console-brand-mark {
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.console-brand-mark svg {
+  width: 19px;
+  height: 16px;
+  display: block;
+}
+
+html[data-console="1"] #consoleSidebar .app-heading {
+  gap: 1px;
+}
+
+html[data-console="1"] #consoleSidebar .app-heading strong {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+html[data-console="1"] #consoleSidebar .machine-pick {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.console-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+html[data-console="1"] .console-head-btn,
+html[data-console="1"] #consoleSidebar > header button[aria-label="新建对话"] {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--console-side-border);
+  background: var(--console-side-surface);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: background-color 120ms ease, transform 100ms ease;
+}
+
+html[data-console="1"][data-theme="dark"] .console-head-btn,
+html[data-console="1"][data-theme="dark"] #consoleSidebar > header button[aria-label="新建对话"] {
+  box-shadow: none;
+}
+
+html[data-console="1"] .console-head-btn:hover,
+html[data-console="1"] #consoleSidebar > header button[aria-label="新建对话"]:hover {
+  background: var(--console-side-hover);
+}
+
+html[data-console="1"] .console-head-btn svg,
+html[data-console="1"] #consoleSidebar > header button[aria-label="新建对话"] svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* Segmented sidebar view switch: 最近对话 | 按项目 */
+.console-view-bar {
+  padding: 2px 12px 6px;
+  flex: none;
+}
+
+.console-view-switch {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.055);
+}
+
+html[data-console="1"][data-theme="dark"] .console-view-switch {
+  background: #1d1e22;
+}
+
+.console-view-switch button {
+  flex: 1;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.console-view-switch button[aria-checked="true"] {
+  background: var(--console-side-surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+html[data-console="1"][data-theme="dark"] .console-view-switch button[aria-checked="true"] {
+  background: #2b2d34;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+/* Unified Search + Display Options Row & Single-Line Source Filter Strip */
+.console-filter-stack {
+  flex: none;
+  padding: 0 12px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.console-filter-stack[hidden] {
+  display: none !important;
+}
+
+.console-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.console-search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.console-search-icon {
+  position: absolute;
+  left: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  pointer-events: none;
+  opacity: 0.75;
+}
+
+.console-search-kbd {
+  position: absolute;
+  right: 8px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--console-side-border);
+  background: var(--console-side-canvas);
+  color: var(--muted);
+  font: 500 10.5px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace;
+  pointer-events: none;
+  opacity: 0.8;
+}
+
+.console-search-wrap:focus-within .console-search-kbd,
+.console-search-wrap.has-value .console-search-kbd {
+  display: none;
+}
+
+html[data-console="1"] #consoleSidebar .conversation-search {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-console="1"] #consoleSidebar .conversation-search input {
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  font-size: 13px;
+  padding: 0 54px 0 31px;
+  border-radius: 10px;
+  background: var(--console-side-surface);
+  border: 1px solid var(--console-side-border);
+  color: var(--text);
+  outline: none !important;
+  box-shadow: none !important;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+html[data-console="1"] #consoleSidebar .conversation-search input:focus {
+  border-color: var(--tp-focus);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12) !important;
+}
+
+html[data-console="1"][data-theme="dark"] #consoleSidebar .conversation-search input:focus {
+  border-color: #8ab4ff;
+  box-shadow: 0 0 0 2px rgba(138, 180, 255, 0.16) !important;
+}
+
+html[data-console="1"] #consoleSidebar .list-display {
+  margin: 0;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--console-side-border);
+  background: var(--console-side-surface);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+html[data-console="1"] #consoleSidebar .list-display:hover {
+  color: var(--text);
+  background: var(--console-side-hover);
+}
+
+html[data-console="1"] #consoleSidebar .list-display svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* Single-line compact agent filter strip (never wraps to 2 rows) */
+html[data-console="1"] #consoleSidebar .chips {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html[data-console="1"] #consoleSidebar .chips::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-console="1"] #consoleSidebar .chip {
+  flex: none;
+  height: 27px;
+  min-height: 27px;
+  padding: 0 8.5px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+html[data-console="1"] #consoleSidebar .chip:hover:not(.on) {
+  background: var(--console-side-hover);
+  color: var(--text);
+}
+
+html[data-console="1"] #consoleSidebar .chip.on {
+  background: var(--console-side-surface);
+  color: var(--text);
+  font-weight: 600;
+  border-color: var(--console-side-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+html[data-console="1"] #consoleSidebar .chip[data-app]:not([data-app="all"]).on {
+  background: rgba(37, 99, 235, 0.11);
+  color: #1d4ed8;
+  border-color: rgba(37, 99, 235, 0.24);
+  box-shadow: none;
+}
+
+html[data-console="1"][data-theme="dark"] #consoleSidebar .chip.on {
+  background: #282a31;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+html[data-console="1"][data-theme="dark"] #consoleSidebar .chip[data-app]:not([data-app="all"]).on {
+  background: rgba(138, 180, 255, 0.16);
+  color: #b7d2ff;
+  border-color: rgba(138, 180, 255, 0.32);
+}
+
+/* Sidebar scrollable body */
+.console-side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 8px 16px;
+}
+
+html[data-console="1"] #consoleSidebar .conversation-home {
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0 2px 10px;
+  background: transparent !important;
+}
+
+html[data-console="1"] #consoleSidebar #convHint {
+  font-size: 11.5px;
+  padding: 2px 8px 4px;
+  margin: 0;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+html[data-console="1"] #consoleSidebar #convHint:empty {
+  display: none;
+}
+
+/* ==================== Sidebar Section & Custom Group Hierarchy ==================== */
+.console-section {
+  margin-bottom: 8px;
+}
+
+.console-group-head,
+.console-sec-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 6px 2px 8px;
+  margin: 6px 0 2px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.console-group-head:hover,
+.console-sec-head:hover {
+  background: var(--console-side-hover);
+  color: var(--text);
+}
+
+.console-group-grip {
+  width: 10px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  opacity: 0;
+  cursor: grab;
+  flex: none;
+  transition: opacity 120ms ease;
+}
+
+.console-group-head:hover .console-group-grip {
+  opacity: 0.65;
+}
+
+.console-group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #3b82f6;
+}
+
+.console-group-dot[data-color="slate"] { background: #64748b; }
+.console-group-dot[data-color="blue"] { background: #3b82f6; }
+.console-group-dot[data-color="green"] { background: #10b981; }
+.console-group-dot[data-color="amber"] { background: #f59e0b; }
+.console-group-dot[data-color="coral"] { background: #ea580c; }
+.console-group-dot[data-color="purple"] { background: #8b5cf6; }
+
+.console-group-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.console-sec-head .console-group-title {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.console-group-count {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.05);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-console="1"][data-theme="dark"] .console-group-count {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.console-group-live {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--green, #16a34a);
+}
+
+.console-group-live.waiting {
+  background: var(--amber, #d97706);
+}
+
+.console-group-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.console-group-head:hover .console-group-actions,
+.console-group-head:focus-within .console-group-actions,
+.console-sec-head:hover .console-group-actions {
+  opacity: 1;
+}
+
+.console-mini-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.console-mini-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--text);
+}
+
+html[data-console="1"][data-theme="dark"] .console-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.console-mini-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.console-group-chev {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  transition: transform 160ms ease;
+  flex: none;
+}
+
+.console-group-chev svg {
+  width: 13px;
+  height: 13px;
+}
+
+.console-section.is-collapsed .console-group-chev {
+  transform: rotate(-90deg);
+}
+
+.console-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.console-section.is-collapsed .console-group-body {
+  display: none;
+}
+
+.console-group-empty {
+  margin: 2px 6px 6px 14px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px dashed var(--console-side-border);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+/* Quick "+ 新建分组" bar when no groups exist or during drag */
+.console-new-group-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 4px 4px 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px dashed var(--console-side-border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.console-new-group-drop:hover,
+.console-new-group-drop.is-drop-over {
+  border-color: var(--tp-focus);
+  background: rgba(37, 99, 235, 0.06);
+  color: var(--tp-focus);
+}
+
+html[data-console="1"][data-theme="dark"] .console-new-group-drop:hover,
+html[data-console="1"][data-theme="dark"] .console-new-group-drop.is-drop-over {
+  border-color: #8ab4ff;
+  background: rgba(138, 180, 255, 0.1);
+  color: #8ab4ff;
+}
+
+/* ==================== Tier 2: Refined Zero-Jitter Desktop Conversation Row ==================== */
+html[data-console="1"] #consoleSidebar .console-group-head,
+html[data-console="1"] #consoleSidebar .console-sec-head {
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
+  transform: none !important;
+}
+
+html[data-console="1"] #consoleSidebar .conv.console-conv-row {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  column-gap: 9px;
+  align-items: start;
+  padding: 8px 9px 8px 10px;
+  margin: 1px 0;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  cursor: pointer;
+  transform: none !important;
+  transition: background-color 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+
+html[data-console="1"] #consoleSidebar .conv.console-conv-row:hover {
+  background: var(--console-side-surface);
+  border-color: var(--console-side-border);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+html[data-console="1"][data-theme="dark"] #consoleSidebar .conv.console-conv-row:hover {
+  background: #1d1f25;
+  border-color: rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+}
+
+html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-current,
+html[data-console="1"] #consoleSidebar .tree-row.is-current {
+  background: var(--console-side-active);
+  border-color: var(--console-side-border);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+html[data-console="1"][data-theme="dark"] #consoleSidebar .conv.console-conv-row.is-current,
+html[data-console="1"][data-theme="dark"] #consoleSidebar .tree-row.is-current {
+  box-shadow: none;
+}
+
+/* Left accent indicator bar on active selected conversation */
+html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-current::after,
+html[data-console="1"] #consoleSidebar .tree-row.is-current::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--blue);
+}
+
+/* Crisp Brand Icon Avatar replacing loud colored text pill */
+.console-row-avatar {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  margin-top: 1px;
+  border-radius: 8px;
+  background: var(--console-side-surface);
+  border: 1px solid var(--console-side-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+html[data-console="1"] #consoleSidebar .conv.is-current .console-row-avatar {
+  background: var(--console-side-canvas);
+}
+
+.console-row-avatar .mark,
+.console-row-avatar .mark-img {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.console-avatar-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--console-side-canvas);
+  background: #16a34a;
+}
+
+html[data-console="1"][data-theme="dark"] .console-avatar-dot {
+  background: #66d997;
+}
+
+.console-avatar-dot.waiting {
+  background: #d97706;
+}
+
+html[data-console="1"][data-theme="dark"] .console-avatar-dot.waiting {
+  background: #efbd6a;
+}
+
+.console-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html[data-console="1"] #consoleSidebar .console-conv-row .c1 {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 19px;
+  min-height: 19px;
+}
+
+html[data-console="1"] #consoleSidebar .console-conv-row .ct {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 19px;
+  color: var(--text);
+}
+
+html[data-console="1"] #consoleSidebar .console-conv-row.is-current .ct,
+html[data-console="1"] #consoleSidebar .console-conv-row.is-live .ct {
+  font-weight: 600;
+}
+
+html[data-console="1"] #consoleSidebar .console-conv-row .cm {
+  flex: none;
+  font-size: 11px;
+  line-height: 19px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  transition: opacity 100ms ease;
+}
+
+/* Absolute overlay hover menu button: zero flow impact, 0.00px vertical shift on neighboring rows! */
+.console-row-more {
+  position: absolute;
+  right: -2px;
+  top: 50%;
+  transform: translateY(-50%) !important;
+  display: inline-flex;
+  width: 24px;
+  height: 20px;
+  min-width: 24px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease, background-color 100ms ease;
+}
+
+.console-row-more:hover {
+  background: rgba(15, 23, 42, 0.09);
+  color: var(--text);
+}
+
+html[data-console="1"][data-theme="dark"] .console-row-more:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.console-row-more svg {
+  width: 14px;
+  height: 14px;
+}
+
+html[data-console="1"] #consoleSidebar .console-conv-row:hover .cm,
+html[data-console="1"] #consoleSidebar .console-conv-row:focus-within .cm {
+  opacity: 0;
+  pointer-events: none;
+}
+
+html[data-console="1"] #consoleSidebar .console-conv-row:hover .console-row-more,
+html[data-console="1"] #consoleSidebar .console-conv-row:focus-within .console-row-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+html[data-console="1"] #consoleSidebar .console-conv-row .c2 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.console-meta-status {
+  flex: none;
+  font-weight: 600;
+  color: #15803d;
+}
+
+html[data-console="1"][data-theme="dark"] .console-meta-status {
+  color: #66d997;
+}
+
+.console-meta-status.waiting {
+  color: #b45309;
+}
+
+html[data-console="1"][data-theme="dark"] .console-meta-status.waiting {
+  color: #efbd6a;
+}
+
+.console-meta-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-dock-pill {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  height: 18px;
+  min-height: 18px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-console="1"][data-theme="dark"] .console-dock-pill {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.console-dock-pill:hover {
+  color: var(--text);
+  background: rgba(15, 23, 42, 0.11);
+}
+
+html[data-console="1"] #consoleSidebar .console-conv-row .c3 {
+  margin-top: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+  opacity: 0.78;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==================== Tier 3: Indented Docked Child & Subagent Tree Rail ==================== */
+.console-children-rail {
+  margin: 1px 0 4px 22px;
+  padding-left: 9px;
+  border-left: 1.5px solid var(--console-side-border);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child {
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 7px;
+  padding: 6px 8px;
+  border-radius: 9px;
+}
+
+html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-row-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-row-avatar .mark,
+html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-row-avatar .mark-img {
+  width: 12.5px;
+  height: 12.5px;
+}
+
+html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-avatar-dot {
+  width: 6.5px;
+  height: 6.5px;
+  right: -1.5px;
+  bottom: -1.5px;
+}
+
+html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .ct {
+  font-size: 12.5px;
+}
+
+/* ==================== Drag-and-Drop Indicators & Ghost Pill ==================== */
+.console-conv-row.is-dragging-source,
+.console-section.is-dragging-source,
+.tree-group.is-dragging-source {
+  opacity: 0.38;
+}
+
+.console-conv-row.is-drop-parent {
+  border-color: var(--tp-focus) !important;
+  background: rgba(37, 99, 235, 0.08) !important;
+  box-shadow: inset 0 0 0 1px var(--tp-focus) !important;
+}
+
+html[data-console="1"][data-theme="dark"] .console-conv-row.is-drop-parent {
+  border-color: #8ab4ff !important;
+  background: rgba(138, 180, 255, 0.14) !important;
+  box-shadow: inset 0 0 0 1px #8ab4ff !important;
+}
+
+.console-group-head.is-drop-over,
+.console-sec-head.is-drop-over {
+  background: rgba(37, 99, 235, 0.1) !important;
+  outline: 1.5px solid var(--tp-focus);
+  outline-offset: -1px;
+}
+
+html[data-console="1"][data-theme="dark"] .console-group-head.is-drop-over,
+html[data-console="1"][data-theme="dark"] .console-sec-head.is-drop-over {
+  background: rgba(138, 180, 255, 0.14) !important;
+  outline-color: #8ab4ff;
+}
+
+.console-drop-line {
+  position: fixed;
+  height: 2px;
+  background: var(--tp-focus, #2563eb);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 9998;
+  display: none;
+}
+
+.console-drop-line::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tp-focus, #2563eb);
+}
+
+.console-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  max-width: 290px;
+  padding: 7px 12px 7px 9px;
+  border-radius: 11px;
+  background: var(--console-side-surface);
+  color: var(--text);
+  border: 1px solid var(--tp-focus);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+  z-index: 9999;
+  font-size: 12.5px;
+}
+
+:root[data-theme="dark"] .console-drag-ghost {
+  background: #22252e;
+  color: #ffffff;
+  border-color: #8ab4ff;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.console-drag-ghost-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.console-drag-ghost-top .mark,
+.console-drag-ghost-top .mark-img {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.console-drag-ghost-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-drag-ghost-hint {
+  font-size: 11px;
+  color: var(--tp-focus);
+  font-weight: 500;
+}
+
+:root[data-theme="dark"] .console-drag-ghost-hint {
+  color: #8ab4ff;
+}
+
+/* Project tree hosted in left sidebar */
+.console-project-host {
+  padding: 2px 0 12px;
+}
+
+html[data-console="1"] #consoleSidebar .tree-proj {
+  position: relative;
+}
+
+html[data-console="1"] #consoleSidebar .tree-row:hover {
+  background: var(--console-side-hover);
+}
+
+/* Left Sidebar Footer */
+.console-side-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 4px 10px 4px 14px;
+  border-top: 1px solid var(--console-side-border);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.console-side-foot #serviceStatus {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-side-foot .console-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.console-side-foot .console-foot-actions .icon-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 6px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.console-side-foot .console-foot-actions .icon-btn:hover {
+  background: var(--console-side-hover);
+  color: var(--text);
+}
+
+.console-side-foot .console-foot-actions .icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* ==================== Column 2: Resizer ==================== */
+#consoleResizer {
+  display: none;
+}
+
+html[data-console="1"] #consoleResizer {
+  grid-column: 2;
+  grid-row: 1;
+  display: block;
+  width: 6px;
+  height: 100dvh;
+  cursor: col-resize;
+  position: relative;
+  background: transparent;
+  z-index: 10;
+}
+
+html[data-console="1"] #consoleResizer::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--console-side-border);
+  transition: background-color 140ms ease, width 140ms ease;
+}
+
+html[data-console="1"] #consoleResizer:hover::before,
+html[data-console="1"] #consoleResizer.dragging::before {
+  width: 2px;
+  background: var(--blue);
+}
+
+/* ==================== Column 3: Unified Main Chat & Agent Workspace ==================== */
+#consoleMain {
+  display: none;
+}
+
+html[data-console="1"] #consoleMain {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-width: 0;
+  position: relative;
+  background: var(--console-main-canvas);
+  overflow: hidden;
+}
+
+html[data-console="1"] #convView {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  width: 100%;
+  height: 100% !important;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  box-shadow: none !important;
+  transform: none !important;
+  background: var(--console-main-canvas) !important;
+}
+
+html[data-console="1"][data-console-stage="new"] #convView {
+  display: none !important;
+}
+
+html[data-console="1"]:not([data-console-stage="new"]) #convView {
+  display: flex !important;
+}
+
+html[data-console="1"] #convView .cv-top .back {
+  display: none !important;
+}
+
+html[data-console="1"] #convView .cv-top {
+  max-width: none;
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 22px;
+  border-bottom: 1px solid var(--console-side-border);
+  gap: 12px;
+  background: var(--console-main-canvas) !important;
+}
+
+html[data-console="1"] #convView .cv-top #cvTitle {
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+html[data-console="1"] #convView .cv-top #cvMeta {
+  font-size: 12px;
+  margin-top: 1px;
+}
+
+/* In-window Agent Switcher Pill inside active conversation header */
+.cv-agent-pill {
+  display: none;
+}
+
+html[data-console="1"] .cv-agent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--console-side-border);
+  border-radius: 999px;
+  background: var(--console-side-canvas);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+html[data-console="1"] .cv-agent-pill:hover {
+  background: var(--console-side-hover);
+}
+
+html[data-console="1"][data-theme="dark"] .cv-agent-pill {
+  background: #1a1b1f;
+}
+
+html[data-console="1"][data-theme="dark"] .cv-agent-pill:hover {
+  background: #25272e;
+}
+
+.cv-agent-pill .mark,
+.cv-agent-pill .mark-img {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.cv-agent-pill .cv-agent-caret {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.cv-console-tools {
+  display: none;
+}
+
+html[data-console="1"] .cv-console-tools {
+  display: inline-flex;
+  background: var(--console-side-canvas);
+  border: 1px solid var(--console-side-border);
+  box-shadow: none;
+}
+
+html[data-console="1"][data-theme="dark"] .cv-console-tools {
+  background: #1a1b1f;
+}
+
+html[data-console="1"] #convView .cv-top .tp-icon-button {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 8px;
+  box-shadow: none;
+}
+
+html[data-console="1"] #convView .cv-top > button[aria-label="对话菜单"] {
+  background: var(--console-side-canvas);
+  border: 1px solid var(--console-side-border);
+}
+
+html[data-console="1"][data-theme="dark"] #convView .cv-top > button[aria-label="对话菜单"] {
+  background: #1a1b1f;
+}
+
+/* ==================== Antigravity-Inspired Reading Prose, Source Serif 4, KaTeX & Callouts ==================== */
+html[data-console="1"] #convView #cvMsgs {
+  max-width: none;
+  width: 100%;
+  padding: 22px max(28px, calc((100% - 840px) / 2)) 32px;
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.user {
+  font-family: var(--console-prose-font);
+  font-optical-sizing: auto;
+  background: var(--console-user-bub-bg);
+  color: var(--console-user-bub-ink);
+  border: 1px solid var(--console-user-bub-border);
+  border-radius: 18px 18px 5px 18px;
+  padding: 11px 16px;
+  font-size: 15px;
+  line-height: 1.66;
+  max-width: 78%;
+  box-shadow: none;
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant {
+  font-size: 15.5px;
+  line-height: 1.74;
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text,
+html[data-console="1"] #convView #cvMsgs .activity-progress {
+  font-family: var(--console-prose-font);
+  font-optical-sizing: auto;
+  letter-spacing: 0.004em;
+  color: var(--text);
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text :is(h1, h2, h3, h4) {
+  font-family: var(--console-ui-font);
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  line-height: 1.38;
+  color: var(--text);
+  margin: 1.25em 0 0.45em;
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text :is(h1, h2, h3, h4):first-child {
+  margin-top: 0.15em;
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h1 { font-size: 19.5px; }
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h2 { font-size: 17.5px; }
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h3 { font-size: 16px; }
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h4 { font-size: 15px; }
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text p {
+  margin: 0.6em 0;
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text p:first-child {
+  margin-top: 0;
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text :is(ul, ol) {
+  margin: 0.55em 0 0.75em;
+  padding-left: 1.45em;
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text li {
+  margin: 0.28em 0;
+}
+
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text strong {
+  font-weight: 650;
+  color: var(--text);
+}
+
+/* Antigravity-style crisp inline code span */
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text :not(pre) > code {
+  font-family: var(--console-mono-font);
+  font-size: 0.855em;
+  padding: 1.5px 6px;
+  margin: 0 1px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.055);
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  color: #1e293b;
+}
+
+html[data-console="1"][data-theme="dark"] #convView #cvMsgs .bub.assistant .reply-text :not(pre) > code {
+  background: #181a20;
+  border-color: #2d313b;
+  color: #e2e8f0;
+}
+
+/* Antigravity-style clickable file & folder reference pills */
+html[data-console="1"] #convView #cvMsgs a.inline-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--console-ui-font);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 1px 8px;
+  margin: 0 1px;
+  border-radius: 6px;
+  background: rgba(37, 99, 235, 0.075);
+  border: 1px solid rgba(37, 99, 235, 0.16);
+  color: #1d4ed8;
+  text-decoration: none !important;
+  vertical-align: baseline;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+html[data-console="1"] #convView #cvMsgs a.inline-file:hover {
+  background: rgba(37, 99, 235, 0.13);
+  border-color: rgba(37, 99, 235, 0.28);
+}
+
+html[data-console="1"][data-theme="dark"] #convView #cvMsgs a.inline-file {
+  background: rgba(138, 180, 255, 0.12);
+  border-color: rgba(138, 180, 255, 0.24);
+  color: #a4c6ff;
+}
+
+html[data-console="1"][data-theme="dark"] #convView #cvMsgs a.inline-file:hover {
+  background: rgba(138, 180, 255, 0.2);
+}
+
+html[data-console="1"] #convView #cvMsgs a.inline-file code {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  color: inherit !important;
+  font-size: 12.5px !important;
+}
+
+html[data-console="1"] #convView #cvMsgs a.inline-file.is-folder::before {
+  content: '📁';
+  font-size: 11.5px;
+}
+
+/* Tables inside assistant answers */
+html[data-console="1"] #convView #cvMsgs .table-scroll {
+  margin: 12px 0;
+  border: 1px solid var(--console-side-border);
+  border-radius: 11px;
+  overflow-x: auto;
+}
+
+html[data-console="1"] #convView #cvMsgs .table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--console-ui-font);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+html[data-console="1"] #convView #cvMsgs .table-scroll th,
+html[data-console="1"] #convView #cvMsgs .table-scroll td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--console-side-border);
+  text-align: left;
+}
+
+html[data-console="1"] #convView #cvMsgs .table-scroll th {
+  background: var(--console-side-canvas);
+  font-weight: 600;
+}
+
+html[data-console="1"] #convView #cvMsgs .table-scroll tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Blockquotes & GitHub-style Callout Alerts (> [!NOTE] / [!IMPORTANT] / [!WARNING]) */
+html[data-console="1"] #convView #cvMsgs blockquote {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--line);
+  background: rgba(15, 23, 42, 0.025);
+  border-radius: 0 10px 10px 0;
+  color: var(--muted);
+}
+
+html[data-console="1"][data-theme="dark"] #convView #cvMsgs blockquote {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* Slash Command & Local Skill Palette above Desktop Composer */
+.console-slash-palette {
+  position: fixed;
+  z-index: 90;
+  max-height: 270px;
+  overflow-y: auto;
+  border-radius: 14px;
+  border: 1px solid var(--console-composer-border);
+  background: var(--card, #fff);
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.16);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+:root[data-theme="dark"] .console-slash-palette {
+  background: #1b1d22;
+  border-color: #32353f;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.6);
+}
+
+.console-slash-palette[hidden] {
+  display: none !important;
+}
+
+.console-slash-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--console-ui-font);
+}
+
+.console-slash-item:hover,
+.console-slash-item[aria-selected="true"] {
+  background: rgba(37, 99, 235, 0.09);
+}
+
+:root[data-theme="dark"] .console-slash-item:hover,
+:root[data-theme="dark"] .console-slash-item[aria-selected="true"] {
+  background: rgba(138, 180, 255, 0.16);
+}
+
+.console-slash-cmd {
+  flex: none;
+  font-family: var(--console-mono-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tp-focus);
+}
+
+:root[data-theme="dark"] .console-slash-cmd {
+  color: #93bcff;
+}
+
+.console-slash-desc {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-slash-scope {
+  flex: none;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.055);
+  color: var(--muted);
+}
+
+:root[data-theme="dark"] .console-slash-scope {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-console="1"] #convView #cvOpts,
+html[data-console="1"] #convView .cv-bottom {
+  max-width: 896px;
+  width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 28px;
+  padding-right: 28px;
+}
+
+html[data-console="1"] #convView .cv-bottom {
+  padding-bottom: 18px;
+  background: transparent !important;
+}
+
+/* Unified bottom composer without harsh inner focus outline or bright #767676 dark border */
+html[data-console="1"] #convView .cv-row {
+  background: var(--console-composer-bg) !important;
+  border: 1px solid var(--console-composer-border) !important;
+  border-radius: 20px !important;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+html[data-console="1"][data-theme="dark"] #convView .cv-row {
+  box-shadow: none !important;
+}
+
+html[data-console="1"] #convView .cv-row:focus-within {
+  border-color: var(--tp-focus) !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1), 0 4px 16px rgba(15, 23, 42, 0.05) !important;
+}
+
+html[data-console="1"][data-theme="dark"] #convView .cv-row:focus-within {
+  border-color: rgba(138, 180, 255, 0.65) !important;
+  box-shadow: 0 0 0 3px rgba(138, 180, 255, 0.12) !important;
+}
+
+html[data-console="1"] #convView #cvText,
+html[data-console="1"] #convView #cvText:focus {
+  background: transparent !important;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* ==================== Docked Right-Pane New Conversation & 4-Agent Switcher Stage ==================== */
+
+html[data-console="1"] #consoleMain #newSheet {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 2 !important;
+  background: var(--console-main-canvas) !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  overflow-y: auto;
+  display: none;
+}
+
+html[data-console="1"][data-console-stage="new"] #consoleMain #newSheet {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 36px 44px;
+}
+
+html[data-console="1"] #consoleMain #newSheet .box {
+  position: relative !important;
+  inset: auto !important;
+  left: auto !important;
+  bottom: auto !important;
+  width: 100% !important;
+  max-width: 740px !important;
+  max-height: none !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  transform: none !important;
+  padding: 0 !important;
+}
+
+html[data-console="1"] #consoleMain #newSheet .sh-head {
+  border-bottom: 0;
+  padding: 0 2px 14px;
+  align-items: center;
+  gap: 10px;
+}
+
+html[data-console="1"] #consoleMain #newSheet .sh-head b {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.console-new-group-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--tp-focus);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+html[data-console="1"][data-theme="dark"] .console-new-group-target {
+  background: rgba(138, 180, 255, 0.14);
+  color: #8ab4ff;
+}
+
+.console-new-group-target button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0 2px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+html[data-console="1"]:not([data-has-cur="1"]) #consoleMain #newSheet .sh-head > button {
+  display: none !important;
+}
+
+html[data-console="1"][data-has-cur="1"] #consoleMain #newSheet .sh-head > button {
+  margin-left: auto;
+  border-radius: 999px;
+  padding: 0 14px;
+  min-height: 34px;
+  height: 34px;
+  font-size: 12.5px;
+  background: var(--console-side-canvas);
+  color: var(--text);
+  border: 1px solid var(--console-side-border);
+}
+
+html[data-console="1"] #consoleMain #newSheet .sh-body {
+  padding: 0;
+  gap: 14px;
+  overflow: visible;
+}
+
+html[data-console="1"] #consoleMain #newSheet .new-apps {
+  padding: 4px;
+  gap: 4px;
+  border-radius: 14px;
+  background: var(--console-side-canvas);
+  border: 1px solid var(--console-side-border);
+}
+
+html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-apps {
+  background: #141518;
+  border-color: #282a30;
+}
+
+html[data-console="1"] #consoleMain #newSheet .new-apps button {
+  min-height: 40px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+html[data-console="1"] #consoleMain #newSheet .new-apps button[aria-checked="true"] {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--console-side-surface);
+  border-color: transparent;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-apps button[aria-checked="true"] {
+  background: #252830;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+/* Single unified surface for New Chat Composer (no inner textarea box!) */
+html[data-console="1"] #consoleMain #newSheet .new-composer {
+  background: var(--console-composer-bg) !important;
+  border: 1px solid var(--console-composer-border) !important;
+  border-radius: 20px !important;
+  padding: 14px 16px 12px !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03), 0 10px 28px rgba(15, 23, 42, 0.05) !important;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-composer {
+  box-shadow: none !important;
+}
+
+html[data-console="1"] #consoleMain #newSheet .new-composer:focus-within {
+  border-color: var(--tp-focus) !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1), 0 12px 32px rgba(15, 23, 42, 0.06) !important;
+}
+
+html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-composer:focus-within {
+  border-color: rgba(138, 180, 255, 0.65) !important;
+  box-shadow: 0 0 0 3px rgba(138, 180, 255, 0.12) !important;
+}
+
+html[data-console="1"] #consoleMain #newSheet .new-composer textarea,
+html[data-console="1"] #consoleMain #newSheet .new-composer textarea:focus {
+  min-height: 128px;
+  font-size: 15px;
+  line-height: 1.6;
+  background: transparent !important;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.console-new-options-grid {
+  display: contents;
+}
+
+html[data-console="1"] #consoleMain #newSheet .console-new-options-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+html[data-console="1"] #consoleMain #newSheet .new-folder {
+  margin-top: 0 !important;
+  padding: 10px 14px;
+  min-height: 54px;
+  border-radius: 14px;
+  background: var(--console-side-canvas);
+  border: 1px solid var(--console-side-border);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder {
+  background: #141518;
+  border-color: #282a30;
+}
+
+html[data-console="1"] #consoleMain #newSheet .new-folder:hover {
+  background: var(--console-side-hover);
+}
+
+html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hover {
+  background: #1c1e23;
+}
+
+/* Drag-over visual cue for dropping images/files onto composers */
+.composer-drop-target {
+  outline: 2px dashed var(--blue) !important;
+  outline-offset: 2px;
+}
+
+/* ==================== Popovers & Group / Dock Dialogs ==================== */
+.agent-switch-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 9px 15px;
+  border: 0;
+  background: transparent;
+  color: var(--tp-control-ink);
+  text-align: left;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.agent-switch-item:hover {
+  background: rgba(29, 35, 48, 0.055);
+}
+
+:root[data-theme="dark"] .agent-switch-item:hover {
+  background: #292a30;
+}
+
+.agent-switch-item .mark,
+.agent-switch-item .mark-img {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+
+.agent-switch-item .agent-switch-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-switch-item .agent-switch-text strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.agent-switch-item .agent-switch-text small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-switch-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 12px;
+}
+
+.console-menu-head {
+  padding: 8px 15px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.console-menu-danger {
+  color: var(--danger, #dc2626) !important;
+}
+
+/* Native <dialog> for Create/Edit Custom Group & Dock-Under-Conversation Picker */
+.console-dialog {
+  width: min(420px, calc(100vw - 32px));
+  border: 1px solid var(--console-side-border);
+  border-radius: 20px;
+  padding: 0;
+  background: var(--card, #fff);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
+}
+
+:root[data-theme="dark"] .console-dialog {
+  background: #1b1c20;
+  border-color: #32343c;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+.console-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.36);
+}
+
+.console-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 18px 11px;
+  border-bottom: 1px solid var(--line);
+}
+
+.console-dialog-head b {
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.console-dialog-body {
+  padding: 14px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.console-field-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+
+.console-dialog-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--page-bg, #fff);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+:root[data-theme="dark"] .console-dialog-input {
+  background: #121316;
+  border-color: #34363e;
+}
+
+.console-color-picks {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.console-color-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+
+.console-color-btn[aria-checked="true"] {
+  border-color: var(--text);
+  transform: scale(1.08);
+}
+
+.console-color-btn span {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+
+.console-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 18px 15px;
+  border-top: 1px solid var(--line);
+}
+
+.console-parent-list {
+  max-height: 300px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -6px;
+}
+
+.console-parent-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.console-parent-option:hover {
+  background: rgba(15, 23, 42, 0.055);
+}
+
+:root[data-theme="dark"] .console-parent-option:hover {
+  background: #262830;
+}
+
+.console-parent-option .mark,
+.console-parent-option .mark-img {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.console-parent-option span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-parent-option small {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Notices banner inside desktop grid */
+html[data-console="1"] #partsNotice {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  z-index: 80;
+  max-width: 440px;
+  box-shadow: var(--shadow);
+}
+
+/* ==================== Column 4 & 5: Right Resizable Auxiliary Pane (Preview + SideChat) ==================== */
+#consoleAuxResizer,
+#consoleAuxPane {
+  display: none;
+}
+
+html[data-console="1"][data-console-aux="1"] #consoleAuxResizer {
+  grid-column: 4;
+  grid-row: 1;
+  display: block;
+  width: 6px;
+  height: 100dvh;
+  cursor: col-resize;
+  position: relative;
+  background: var(--console-side-canvas);
+  z-index: 15;
+}
+
+html[data-console="1"][data-console-aux="1"] #consoleAuxResizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--console-side-border);
+  transition: background-color 140ms ease, width 140ms ease;
+}
+
+html[data-console="1"][data-console-aux="1"] #consoleAuxResizer:hover::after,
+html[data-console="1"][data-console-aux="1"] #consoleAuxResizer.is-dragging::after {
+  left: 1px;
+  width: 3px;
+  background: var(--blue);
+}
+
+html[data-console="1"][data-console-aux="1"] #consoleAuxPane {
+  grid-column: 5;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-width: 0;
+  min-height: 0;
+  background: var(--console-side-surface);
+  overflow: hidden;
+}
+
+.console-aux-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  background: var(--console-side-canvas);
+  border-bottom: 1px solid var(--console-side-border);
+  user-select: none;
+}
+
+.console-aux-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.console-aux-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.console-aux-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 196px;
+  height: 30px;
+  padding: 0 7px 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--console-ui-font);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.console-aux-tab:hover {
+  background: var(--console-side-hover);
+  color: var(--text);
+}
+
+.console-aux-tab.is-active {
+  background: var(--console-side-surface);
+  border-color: var(--console-side-border);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+html[data-console="1"][data-theme="dark"] .console-aux-tab.is-active {
+  box-shadow: none;
+}
+
+.console-aux-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  font-size: 12px;
+}
+
+.console-aux-tab-icon svg,
+.console-aux-tab-icon img {
+  width: 13.5px;
+  height: 13.5px;
+}
+
+.console-aux-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-aux-tab-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: #16a34a;
+  flex: none;
+}
+
+.console-aux-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border: 0;
+  border-radius: 5px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.65;
+}
+
+.console-aux-tab-close:hover {
+  opacity: 1;
+  background: rgba(15, 23, 42, 0.1);
+  color: var(--text);
+}
+
+html[data-console="1"][data-theme="dark"] .console-aux-tab-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.console-aux-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.console-aux-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.console-aux-panel {
+  display: none;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.console-aux-panel.is-active {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Harmonize docked preview & sidechat colors inside #consoleAuxPane */
+html[data-console="1"] #consoleAuxPane .cprev,
+html[data-console="1"] #consoleAuxPane .cside {
+  --cp-canvas: var(--console-main-canvas);
+  --cp-border: var(--console-side-border);
+  --cs-bg: var(--console-main-canvas);
+  --cs-panel: var(--console-side-canvas);
+  --cs-line: var(--console-side-border);
+  --cs-ink: var(--text);
+  --cs-dim: var(--muted);
+}
+
+html[data-console="1"][data-theme="dark"] #consoleAuxPane .cside {
+  --cs-bg: #0c0d10;
+  --cs-panel: #17181d;
+  --cs-line: rgba(255, 255, 255, 0.085);
+  --cs-tint: rgba(138, 180, 255, 0.15);
+}
+
+html[data-console="1"] #consoleAuxPane .cside-reply,
+html[data-console="1"] #consoleAuxPane .cprev-markdown {
+  font-family: var(--console-prose-font);
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+
+html[data-console="1"] #consoleAuxPane :is(.cside-reply, .cprev-markdown) code:not(pre code) {
+  font-family: var(--console-mono-font);
+  font-size: 0.87em;
+  padding: 1.5px 5px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.055);
+  border: 1px solid rgba(15, 23, 42, 0.065);
+}
+
+html[data-console="1"][data-theme="dark"] #consoleAuxPane :is(.cside-reply, .cprev-markdown) code:not(pre code) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+/* Header pill button for SideChat in #convView .cv-top */
+html[data-console="1"] #convView .cv-top .cv-sidechat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--console-ui-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+html[data-console="1"] #convView .cv-top .cv-sidechat-btn:hover {
+  background: var(--console-side-hover);
+}
+
+html[data-console="1"] #convView .cv-top .cv-sidechat-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Floating "侧边追问" selection action pill over #cvMsgs */
+.console-sel-sidechat {
+  position: fixed;
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--console-composer-border);
+  background: var(--card, #ffffff);
+  color: var(--text);
+  font-family: var(--console-ui-font);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+}
+
+.console-sel-sidechat:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+html[data-theme="dark"] .console-sel-sidechat {
+  background: #20222a;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* ==================== v0.6 Polish: Bubbles, Scrollbars, Branches, Motion & Embedded Shell ==================== */
+
+/* 1) Never allow provisional or markdown <p> margins + pre-wrap to inflate user bubbles */
+html[data-console="1"] .new-first-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+html[data-console="1"] .new-first-message .bub.user {
+  margin: 6px 0 0;
+}
+
+/* 2) Remove ugly Windows ▲/▼ scrollbar arrows & keep thin unobtrusive scrollbars across desktop console */
+html[data-console="1"] #cvText,
+html[data-console="1"] #newText {
+  overflow-y: hidden;
+}
+
+html[data-console="1"] ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+html[data-console="1"] ::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+html[data-console="1"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html[data-console="1"] ::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.24);
+  border-radius: 999px;
+}
+
+html[data-console="1"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.42);
+}
+
+html[data-console="1"][data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+}
+
+html[data-console="1"][data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.38);
+}
+
+/* 3) Fix squished #ctxRing circle in desktop conversation header & hide mobile "电脑上打开" */
+html[data-console="1"] #convOpenBtn {
+  display: none !important;
+}
+
+html[data-console="1"] #convView .cv-top .ctx-ring {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 999px;
+  flex: none;
+}
+
+html[data-console="1"] #convView .cv-top .ctx-ring i {
+  display: block;
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
+html[data-console="1"][data-theme="dark"] #convView .cv-top .ctx-ring span {
+  background: #141519;
+  color: #a3adc2;
+}
+
+/* 4) Unified Branch / Fork / SideChat Header Pill, Popover & Left-Sidebar Tree */
+html[data-console="1"] #convView .cv-top .cv-branches-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  border-radius: 9px;
+  background: rgba(37, 99, 235, 0.06);
+  color: #1d4ed8;
+  font-family: var(--console-ui-font);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+html[data-console="1"] #convView .cv-top .cv-branches-pill:hover {
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+html[data-console="1"][data-theme="dark"] #convView .cv-top .cv-branches-pill {
+  background: rgba(138, 180, 255, 0.12);
+  border-color: rgba(138, 180, 255, 0.24);
+  color: #a8c7ff;
+}
+
+html[data-console="1"] #convView .cv-top .cv-branches-pill svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.cv-branch-live-dot,
+.console-branch-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #16a34a;
+  flex: none;
+}
+
+.console-branches-popover-box {
+  width: min(360px, calc(100vw - 28px)) !important;
+  max-height: min(460px, calc(100dvh - 80px)) !important;
+  overflow-y: auto;
+  padding: 6px !important;
+}
+
+.console-branches-empty {
+  padding: 16px 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.console-branch-group + .console-branch-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--console-side-border);
+}
+
+.console-branch-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px;
+}
+
+.console-branch-pop-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.console-branch-pop-main:hover {
+  background: var(--console-side-hover);
+}
+
+.console-branch-pop-main .mark,
+.console-branch-pop-main .mark-img {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.console-branch-pop-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.console-branch-pop-text strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-branch-pop-text small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.console-branch-pop-alt {
+  flex: none;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--console-side-border);
+  border-radius: 7px;
+  background: var(--console-side-canvas);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.console-branch-pop-alt:hover {
+  color: var(--text);
+  border-color: var(--blue);
+}
+
+.console-branches-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 6px 2px;
+  border-top: 1px solid var(--console-side-border);
+}
+
+.console-branch-foot-btn {
+  flex: 1;
+  min-height: 31px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--console-side-border);
+  background: var(--console-side-canvas);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.console-branch-foot-btn:hover {
+  background: var(--console-side-hover);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+/* Crisp Color-Coded Child Type Chips in Sidebar & Branch Popover */
+.console-child-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5.5px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
+}
+
+.console-child-tag.kind-fork {
+  background: rgba(124, 58, 237, 0.11);
+  color: #7c3aed;
+}
+
+.console-child-tag.kind-delegated {
+  background: rgba(13, 148, 136, 0.12);
+  color: #0f766e;
+}
+
+.console-child-tag.kind-sub {
+  background: rgba(100, 116, 139, 0.12);
+  color: #475569;
+}
+
+.console-child-tag.kind-dock {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+
+html[data-console="1"][data-theme="dark"] .console-child-tag {
+  background: rgba(138, 180, 255, 0.15);
+  color: #a8c7ff;
+}
+
+html[data-console="1"][data-theme="dark"] .console-child-tag.kind-fork {
+  background: rgba(196, 181, 253, 0.15);
+  color: #d8b4fe;
+}
+
+html[data-console="1"][data-theme="dark"] .console-child-tag.kind-delegated {
+  background: rgba(45, 212, 191, 0.15);
+  color: #5eead4;
+}
+
+html[data-console="1"][data-theme="dark"] .console-child-tag.kind-sub {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+html[data-console="1"][data-theme="dark"] .console-child-tag.kind-dock {
+  background: rgba(251, 191, 36, 0.15);
+  color: #fcd34d;
+}
+
+.console-row-sideopen {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 110ms ease, background-color 110ms ease;
+}
+
+.console-conv-row.is-child:hover .console-row-sideopen,
+.console-conv-row.is-child:focus-within .console-row-sideopen {
+  opacity: 0.85;
+}
+
+.console-row-sideopen:hover {
+  opacity: 1 !important;
+  background: rgba(37, 99, 235, 0.1);
+  color: var(--blue);
+}
+
+.console-row-sideopen svg {
+  width: 13px;
+  height: 13px;
+}
+
+.console-branch-pill.is-open {
+  background: rgba(37, 99, 235, 0.11);
+  color: #1d4ed8;
+}
+
+html[data-console="1"][data-theme="dark"] .console-branch-pill.is-open {
+  background: rgba(138, 180, 255, 0.16);
+  color: #a8c7ff;
+}
+
+.console-children-more {
+  align-self: flex-start;
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--blue);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.console-children-more:hover {
+  background: var(--console-side-hover);
+}
+
+/* 5) Crisp GPU Popover Motion & Fast Large-List Rendering */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-console="1"] .sheet.popover {
+    transition: opacity 120ms cubic-bezier(0.2, 0.9, 0.25, 1);
+  }
+  html[data-console="1"] .sheet.popover .box {
+    transition: transform 145ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 120ms ease;
+  }
+  html[data-console="1"] #consoleAuxPane {
+    animation: console-aux-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes console-aux-enter {
+  from { opacity: 0.72; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+html[data-console="1"] #convList > .console-conv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}
+
+/* 6) Seamless Native Embedded Mode inside AgentRemote.exe Frameless Shell (?embedded=1) */
+html[data-console="1"][data-embedded="1"] .console-brand-mark {
+  display: none !important;
+}
+
+html[data-console="1"][data-embedded="1"] #consoleSidebar > header {
+  padding-top: 8px;
+}

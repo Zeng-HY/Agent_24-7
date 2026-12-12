@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import closing
+import copy
 import ctypes
 import hashlib
 import io
@@ -64,6 +65,7 @@ SERVICE = "exa.language_server_pb.LanguageServerService"
 HUB_SECONDS = 2.0         # capabilities_now asks again at most this often
 WAITING_SECONDS = 3.0     # one conversation's waiting steps read at most this often
 LIST_WAITING_SECONDS = 15.0  # the list only uses a result this recent, never reads for itself
+RECORD_TIME_ROWS = 60        # the newest rows whose record file's time is looked at (plus every running one)
 WAITING_TIMEOUT = 5.0     # reading the waiting steps
 QUOTA_TIMEOUT = 10.0      # RetrieveUserQuotaSummary
 SEND_TIMEOUT = 60.0       # SendUserCascadeMessage / agentapi / CancelCascadeInvocation
@@ -81,13 +83,18 @@ QUOTA_GROUPS = {"Gemini Models": "Gemini 模型", "Claude and GPT models": "Clau
 QUOTA_MINUTES = {"5h": 300, "weekly": 10080}
 QUOTA_ORDER = {"5h": 0, "weekly": 1}  # within a group, as in Codex's: the five hours, then the week
 
-# New conversations (the same defaults ag.py uses).
-# 12-04 live check: SendUserCascadeMessage's configOverrides.model did not change the model of the answer (nor of the
-# next one), so a conversation keeps the model it was made with; the phone offers a model for new conversations only.
-LIVE_MODEL_SWITCH = False
+LIVE_MODEL_SWITCH = True
 MODEL_FRESH_SECONDS = 600.0
 PERMISSION_FRESH_SECONDS = 60.0
 OPTION_STALE_SECONDS = 86400.0
+CONFIG_FRESH_SECONDS = 60.0  # settings read this recently may stand in when a new read fails
+TAIL_CHECK_BYTES = 64        # bytes before the read position that must be unchanged to read on from it
+MODEL_CONFIG_UNREAD = "没能读取这个对话当前的模型设置，尚未发送；请稍后重试，或在模型菜单里选回「默认」再发"
+PERMISSION_PATHS = (
+    ("plannerConfig", "toolConfig", "permissionConfig"),
+    ("plannerConfig", "toolConfig", "runCommand", "autoCommandConfig", "autoExecutionPolicy"),
+    ("executorConfig", "commandAssessorConfig", "activeTags"),
+)
 _MODEL_CACHE = {}
 _MODEL_REFRESHING = False
 _PERMISSION_LABEL = {}
@@ -156,9 +163,10 @@ _TIME_FRACTION = re.compile(r"(\.\d{6})\d")
 _ISO_FRACTION = re.compile(r"(\.\d{3})\d+")
 
 _LOCK = threading.Lock()
-_LIST_CACHE: dict = {"path": None, "stamp": None, "at": 0.0, "rows": None}
+_LIST_CACHE: dict = {"path": None, "stamp": None, "at": 0.0, "rows": None, "by_id": None}
 _MESSAGE_CACHE: dict[str, tuple] = {}
 _FULL_CACHE: dict[str, tuple] = {}
+_TRAJECTORY_META_CACHE: dict[str, dict] = {}
 _HUB_CACHE: dict = {"at": 0.0, "data": None}
 _USAGE_CACHE: dict = {"at": 0.0, "data": None}
 _USAGE_LOCK = threading.Lock()
@@ -195,13 +203,21 @@ def _full_path(conv_id: str) -> Path:
     return _root() / "brain" / str(conv_id) / ".system_generated" / "logs" / "transcript_full.jsonl"
 
 
+def _record_ms(conv_id: str) -> int:
+    try:
+        return _transcript_path(conv_id).stat().st_mtime_ns // 1_000_000
+    except OSError:
+        return 0
+
+
 def reset() -> None:
     """Forget everything kept in memory (tests build their own data folder)."""
     global _MODEL_REFRESHING, _PERMISSION_REFRESHING, _LAST_REFRESH
     with _LOCK:
-        _LIST_CACHE.update(path=None, stamp=None, at=0.0, rows=None)
+        _LIST_CACHE.update(path=None, stamp=None, at=0.0, rows=None, by_id=None)
         _MESSAGE_CACHE.clear()
         _FULL_CACHE.clear()
+        _TRAJECTORY_META_CACHE.clear()
         _HUB_CACHE.update(at=0.0, data=None)
         _USAGE_CACHE.update(at=0.0, data=None)
         _MODEL_CACHE.clear()
@@ -482,6 +498,22 @@ def _read_rows() -> list[dict]:
         con.close()
 
 
+def _read_one_row(conv_id: str) -> dict | None:
+    path = _db_path()
+    if not path.is_file():
+        return None
+    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=1)
+    con.row_factory = sqlite3.Row
+    try:
+        row = con.execute(
+            "SELECT * FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+            (conv_id,),
+        ).fetchone()
+        return _item_of(row) if row is not None else None
+    finally:
+        con.close()
+
+
 def _all_rows(fresh: bool = False) -> list[dict]:
     path = str(_db_path())
     stamp = _stamp()
@@ -499,8 +531,9 @@ def _all_rows(fresh: bool = False) -> list[dict]:
         with _LOCK:
             if _LIST_CACHE["rows"] is not None and _LIST_CACHE["path"] == path and _LIST_CACHE["stamp"] == stamp:
                 return [dict(row) for row in _LIST_CACHE["rows"]]
+    by_id = {row["id"]: row for row in rows if row.get("id")}
     with _LOCK:
-        _LIST_CACHE.update(path=path, stamp=stamp, at=now, rows=rows)
+        _LIST_CACHE.update(path=path, stamp=stamp, at=now, rows=rows, by_id=by_id)
     return [dict(row) for row in rows]
 
 
@@ -655,8 +688,35 @@ def _finish_result(calls) -> str:
     return _plain_result(_finish_value(calls))
 
 
+def _parse_jsonl_chunk(chunk: bytes) -> tuple[list[dict], int]:
+    """Parse complete newline-terminated lines from chunk; return (raw_messages, consumed_bytes)."""
+    last_nl = chunk.rfind(b"\n")
+    if last_nl < 0:
+        return [], 0
+    consumed = last_nl + 1
+    out: list[dict] = []
+    for raw in chunk[:consumed].splitlines():
+        if not raw.strip():
+            continue
+        try:
+            record = json.loads(raw)
+        except (ValueError, UnicodeError):
+            continue
+        if isinstance(record, dict):
+            out.extend(_records_one(record))
+    return out, consumed
+
+
+def _finalize_records(raw_messages: list[dict], hide_warm_up: bool) -> list[dict]:
+    messages = [dict(m) for m in raw_messages]
+    if hide_warm_up:
+        _hide_warm_up(messages)
+    _number_messages(messages)
+    return messages
+
+
 def _records(path: Path, hide_warm_up: bool = True) -> list[dict]:
-    """Every step of the transcript, in file order; unreadable lines are left out."""
+    """Every step of the transcript, in file order; append-only updates parse only new lines."""
     try:
         stat = path.stat()
     except OSError:
@@ -666,28 +726,62 @@ def _records(path: Path, hide_warm_up: bool = True) -> list[dict]:
         hit = _MESSAGE_CACHE.get(key)
         if hit and hit[0] == stat.st_size and hit[1] == stat.st_mtime_ns:
             return hit[2]
-    messages: list[dict] = []
+        prev = hit if hit and len(hit) == 7 else None
+
     try:
         with path.open("rb") as file:
-            for raw in file:
-                if not raw.strip():
-                    continue
-                try:
-                    record = json.loads(raw)
-                except (ValueError, UnicodeError):
-                    continue
-                if isinstance(record, dict):
-                    messages.extend(_records_one(record))
+            head = file.read(256)
+            resume = prev is not None and stat.st_size >= prev[3] > 0 and head[:len(prev[4])] == prev[4]
+            if resume:
+                file.seek(prev[3] - len(prev[6]))
+                resume = file.read(len(prev[6])) == prev[6]
+            if resume:
+                file.seek(prev[3])
+                tail = file.read()
+                if not tail:
+                    messages = prev[2]
+                    with _LOCK:
+                        _MESSAGE_CACHE[key] = (stat.st_size, stat.st_mtime_ns, messages, prev[3], prev[4], prev[5], prev[6])
+                    return messages
+                added, consumed = _parse_jsonl_chunk(tail)
+                raw_all = prev[5] + added
+                consumed_offset = prev[3] + consumed
+            else:
+                file.seek(0)
+                body = file.read()
+                if body and not body.endswith(b"\n"):
+                    body_nl = body + b"\n"
+                    raw_all, _ = _parse_jsonl_chunk(body_nl)
+                    consumed_offset = len(body) if body.rfind(b"\n") < 0 else (body.rfind(b"\n") + 1)
+                    # Include trailing line without newline on full read so small single-line test fixtures work.
+                    last_nl = body.rfind(b"\n")
+                    raw_all = []
+                    for raw in body.splitlines():
+                        if not raw.strip():
+                            continue
+                        try:
+                            rec = json.loads(raw)
+                        except (ValueError, UnicodeError):
+                            continue
+                        if isinstance(rec, dict):
+                            raw_all.extend(_records_one(rec))
+                    consumed_offset = last_nl + 1 if last_nl >= 0 and body.endswith(b"\n") else 0
+                else:
+                    raw_all, consumed_offset = _parse_jsonl_chunk(body)
+            check_from = max(0, consumed_offset - TAIL_CHECK_BYTES)
+            file.seek(check_from)
+            tail_check = file.read(consumed_offset - check_from)
     except OSError:
         return []
-    if hide_warm_up:
-        _hide_warm_up(messages)
-    _number_messages(messages)
+
+    messages = _finalize_records(raw_all, hide_warm_up)
     with _LOCK:
-        if len(_MESSAGE_CACHE) >= CACHE_LIMIT:
+        if key in _MESSAGE_CACHE:
+            _MESSAGE_CACHE.pop(key, None)
+        elif len(_MESSAGE_CACHE) >= CACHE_LIMIT:
             for old in list(_MESSAGE_CACHE)[:len(_MESSAGE_CACHE) - CACHE_LIMIT + 1]:
                 _MESSAGE_CACHE.pop(old, None)
-        _MESSAGE_CACHE[key] = (stat.st_size, stat.st_mtime_ns, messages)
+        _MESSAGE_CACHE[key] = (stat.st_size, stat.st_mtime_ns, messages, consumed_offset, head, raw_all, tail_check)
     return messages
 
 
@@ -841,33 +935,83 @@ def _full_records(path: Path, steps: set[int]) -> dict:
     key = str(path)
     with _LOCK:
         hit = _FULL_CACHE.get(key)
-        if hit and hit[0] == stat.st_size and hit[1] == stat.st_mtime_ns and steps <= hit[2]:
-            return hit[3]
+        prev_offset, prev_head, offsets, cached_vals, prev_tail = hit if (hit and len(hit) == 5) else (0, b"", {}, {}, b"")
+
     found: dict[int, dict] = {}
     try:
         with path.open("rb") as file:
-            for raw in file:
+            head = file.read(256)
+            resume = prev_offset > 0 and stat.st_size >= prev_offset and head[:len(prev_head)] == prev_head
+            if resume:
+                file.seek(prev_offset - len(prev_tail))
+                resume = file.read(len(prev_tail)) == prev_tail
+            if resume:
+                offsets = dict(offsets)
+                cached_vals = dict(cached_vals)
+                file.seek(prev_offset)
+            else:
+                offsets = {}
+                cached_vals = {}
+                file.seek(0)
+            complete_end = file.tell()
+            while True:
+                line_pos = file.tell()
+                raw = file.readline()
+                if not raw:
+                    break
+                if raw.endswith(b"\n"):
+                    complete_end = line_pos + len(raw)
                 if not raw.strip():
                     continue
                 try:
                     record = json.loads(raw)
                 except (ValueError, UnicodeError):
                     continue
-                if not isinstance(record, dict):
-                    continue
-                index = record.get("step_index")
-                if isinstance(index, int) and index in steps:
-                    content = record.get("content")
-                    calls = record.get("tool_calls")
-                    found[index] = {"content": content if isinstance(content, str) else None,
-                                    "tool_calls": calls if isinstance(calls, list) else None}
+                if isinstance(record, dict):
+                    index = record.get("step_index")
+                    if isinstance(index, int):
+                        offsets[index] = (line_pos, len(raw))
+                        if index in steps:
+                            content = record.get("content")
+                            calls = record.get("tool_calls")
+                            cached_vals[index] = {
+                                "content": content if isinstance(content, str) else None,
+                                "tool_calls": calls if isinstance(calls, list) else None,
+                            }
+            new_offset = complete_end
+            check_from = max(0, new_offset - TAIL_CHECK_BYTES)
+            file.seek(check_from)
+            tail_check = file.read(new_offset - check_from)
+            for idx in steps:
+                if idx in cached_vals:
+                    found[idx] = cached_vals[idx]
+                elif idx in offsets:
+                    off, length = offsets[idx]
+                    file.seek(off)
+                    raw = file.read(length)
+                    try:
+                        record = json.loads(raw)
+                    except (ValueError, UnicodeError):
+                        continue
+                    if isinstance(record, dict):
+                        content = record.get("content")
+                        calls = record.get("tool_calls")
+                        val = {
+                            "content": content if isinstance(content, str) else None,
+                            "tool_calls": calls if isinstance(calls, list) else None,
+                        }
+                        found[idx] = val
+                        if len(cached_vals) < 64:
+                            cached_vals[idx] = val
     except OSError:
         return {}
     with _LOCK:
-        if len(_FULL_CACHE) >= FULL_CACHE_LIMIT:
+        if key in _FULL_CACHE:
+            _FULL_CACHE.pop(key, None)
+        elif len(_FULL_CACHE) >= FULL_CACHE_LIMIT:
             for old in list(_FULL_CACHE)[:len(_FULL_CACHE) - FULL_CACHE_LIMIT + 1]:
                 _FULL_CACHE.pop(old, None)
-        _FULL_CACHE[key] = (stat.st_size, stat.st_mtime_ns, steps, found)
+        _FULL_CACHE[key] = (new_offset, head, offsets, cached_vals, tail_check)
     return found
 
 
@@ -1248,14 +1392,126 @@ def _log_delivery(state):
             pass
 
 
+def _trajectory_meta(conv_id: str, *, need_config: bool = False, need_enum: bool = False) -> tuple[dict, str]:
+    """(this conversation's latest cascadeConfig, its latest model enum).
+
+    need_config reads the config again on every call. When that read fails, a config read less than
+    CONFIG_FRESH_SECONDS ago stands in; an older one does not, and {} comes back. Only a config that was really
+    read is ever kept: a failed read leaves the kept one and its time as they were."""
+    cid = str(conv_id)
+    now = _now()
+    with _LOCK:
+        cached = _TRAJECTORY_META_CACHE.get(cid)
+        if cached is not None:
+            has_enum = bool(cached.get("enum")) or (now - cached.get("enum_at", 0.0) < 30.0)
+            if not need_config and (not need_enum or has_enum):
+                return {}, str(cached.get("enum") or "")
+
+    cfg: dict | None = None
+    found_enum = str(cached.get("enum") or "") if cached else ""
+
+    if need_config:
+        try:
+            rep = _rpc("GetCascadeTrajectoryExecutorMetadatas", {"cascadeId": cid}, timeout=WAITING_TIMEOUT)
+            em = rep.get("executorMetadata") or rep.get("executorMetadatas") or []
+            latest = em[-1].get("cascadeConfig") if em and isinstance(em[-1], dict) else None
+            if isinstance(latest, dict) and latest:
+                cfg = latest
+                if not found_enum:
+                    found_enum = str(((cfg.get("plannerConfig") or {}).get("planModel")) or "")
+        except Exception:
+            pass
+
+    if need_enum and not found_enum:
+        try:
+            rep = _rpc("GetCascadeTrajectoryGeneratorMetadata", {"cascadeId": cid, "includeMessages": False}, timeout=WAITING_TIMEOUT)
+            gm = rep.get("generatorMetadata") or []
+            if gm:
+                last_gm = gm[-1] if isinstance(gm[-1], dict) else {}
+                found_enum = str(
+                    ((last_gm.get("chatModel") or {}).get("model"))
+                    or ((last_gm.get("customMetadata") or {}).get("model_enum"))
+                    or ""
+                )
+        except Exception:
+            pass
+
+    if (need_config and cfg is None) or (need_enum and not found_enum):
+        try:
+            reply = _rpc("GetCascadeTrajectory", {"cascadeId": cid}, timeout=WAITING_TIMEOUT)
+            trajectory = reply.get("trajectory") or {}
+            em = trajectory.get("executorMetadatas") or trajectory.get("executorMetadata") or []
+            latest = em[-1].get("cascadeConfig") if em and isinstance(em[-1], dict) else None
+            if need_config and cfg is None and isinstance(latest, dict) and latest:
+                cfg = latest
+            if not found_enum:
+                gm = trajectory.get("generatorMetadata") or []
+                gen_last = gm[-1] if gm and isinstance(gm[-1], dict) else {}
+                exec_last = em[-1] if em and isinstance(em[-1], dict) else {}
+                planner = ((exec_last.get("cascadeConfig") or {}).get("plannerConfig")) or {}
+                found_enum = str(
+                    ((gen_last.get("chatModel") or {}).get("model"))
+                    or planner.get("planModel")
+                    or ""
+                )
+        except Exception:
+            pass
+
+    with _LOCK:
+        if len(_TRAJECTORY_META_CACHE) >= 128 and cid not in _TRAJECTORY_META_CACHE:
+            _TRAJECTORY_META_CACHE.pop(next(iter(_TRAJECTORY_META_CACHE)), None)
+        prev_entry = _TRAJECTORY_META_CACHE.get(cid) or {}
+        _TRAJECTORY_META_CACHE[cid] = {
+            "config": copy.deepcopy(cfg) if cfg is not None else prev_entry.get("config"),
+            "config_at": now if cfg is not None else prev_entry.get("config_at", 0.0),
+            "enum": found_enum or str(prev_entry.get("enum") or ""),
+            "enum_at": now if (need_enum or found_enum) else prev_entry.get("enum_at", 0.0),
+        }
+        if need_config and cfg is None and now - prev_entry.get("config_at", 0.0) < CONFIG_FRESH_SECONDS:
+            cfg = prev_entry.get("config")
+    return copy.deepcopy(cfg or {}), found_enum
+
+
+def _drop_path(config: dict, path: tuple) -> None:
+    node = config
+    for key in path[:-1]:
+        if not isinstance(node, dict):
+            return
+        node = node.get(key)
+    if path and isinstance(node, dict):
+        node.pop(path[-1], None)
+
+
+def _build_model_cascade_config(conv_id: str, enum: str, full: str = "") -> dict:
+    base, _ = _trajectory_meta(str(conv_id), need_config=True, need_enum=False)
+    if not base:
+        raise ControlError(MODEL_CONFIG_UNREAD, 409)
+    # Permission is never copied: the app works it out from the conversation's own preset for every run.
+    for path in PERMISSION_PATHS:
+        _drop_path(base, path)
+    planner = base.setdefault("plannerConfig", {})
+    if not isinstance(planner, dict):
+        planner = base["plannerConfig"] = {}
+    planner.update(planModel=enum, requestedModel={"model": enum})
+    if full:
+        planner["modelName"] = full
+    with _LOCK:
+        entry = _TRAJECTORY_META_CACHE.get(str(conv_id))
+        if entry is not None:
+            entry["enum"] = enum
+            entry["enum_at"] = _now()
+    return base
+
+
 def _send_user_message(conv_id: str, text: str, media: list[dict] | None = None, strategy: str = "direct") -> dict:
     """The app's own send path: recorded as the user's real message, delivered on the next invocation of a running turn."""
     body: dict = {"cascadeId": str(conv_id), "items": [{"text": str(text)}]}
     if LIVE_MODEL_SWITCH:
         with closing(_delivery_db()) as db:
-            row = db.execute("SELECT enum FROM model_choices WHERE tid=?", (conv_id,)).fetchone()
-        if row:
-            body["configOverrides"] = {"model": row["enum"]}
+            row = db.execute("SELECT model, effort, enum FROM model_choices WHERE tid=?", (conv_id,)).fetchone()
+        if row and row["enum"]:
+            full = f"{row['model']}-{row['effort']}" if row["model"] and row["effort"] else (row["model"] or "")
+            body["cascadeConfig"] = _build_model_cascade_config(str(conv_id), row["enum"], full)
     if media:
         body["media"] = list(media)
     if strategy != "direct":
@@ -1717,6 +1973,10 @@ class AntigravityAgent(Agent):
         """Every recent row the shared list and project tree read (they ask for a very large limit)."""
         rows = _grouped_rows()
         rows.sort(key=lambda row: (-int(row.get("updated") or 0), row.get("id") or ""))
+        for index, row in enumerate(rows):
+            if index < RECORD_TIME_ROWS or row.get("status") in ("running", "waiting"):
+                row["updated"] = max(int(row.get("updated") or 0), _record_ms(str(row.get("id") or "")))
+        rows.sort(key=lambda row: (-int(row.get("updated") or 0), row.get("id") or ""))
         try:
             size = max(1, int(limit or 40))
         except (TypeError, ValueError):
@@ -1732,8 +1992,37 @@ class AntigravityAgent(Agent):
     def find(self, conv_id: str) -> dict:
         return self._find(conv_id)
 
+    def reference_path(self, item: dict):
+        # 12-11: quoting an Antigravity conversation failed on the phone with 「Unsupported: 这个助手没有可读的记录文件」.
+        # The conversation is read through transcript(); the file is only what the quoting assistant may open.
+        path = _transcript_path(str(item.get("id") or ""))
+        return path if path.is_file() else None
+
     def _find(self, conv_id: str, fresh: bool = False) -> dict:
         wanted = str(conv_id or "").strip()
+        if not wanted:
+            raise NotFound("找不到这个对话（可能已删掉，或者 Antigravity 换了数据格式）")
+        if fresh:
+            try:
+                single = _read_one_row(wanted)
+            except Exception:
+                single = None
+            if single is not None:
+                with _LOCK:
+                    if isinstance(_LIST_CACHE.get("by_id"), dict):
+                        _LIST_CACHE["by_id"][wanted] = single
+                return dict(single)
+        else:
+            path = str(_db_path())
+            stamp = _stamp()
+            now = _now()
+            with _LOCK:
+                hit = _LIST_CACHE
+                if (hit.get("by_id") is not None and hit["path"] == path
+                        and (hit["stamp"] == stamp or now - hit["at"] < LIST_SECONDS)):
+                    cached_row = hit["by_id"].get(wanted)
+                    if cached_row is not None:
+                        return dict(cached_row)
         for row in _all_rows(fresh):
             if row.get("id") == wanted:
                 return row
@@ -1933,7 +2222,12 @@ class AntigravityAgent(Agent):
                 db.execute("UPDATE requests SET offset=?,strategy=? WHERE rid=?", (len(before), strategy, rid))
         _send_user_message(str(item["id"]), text, media=media, strategy=strategy)
         with _LOCK:
-            _SENT[str(item["id"])] = {"at": time.time(), "count": len(before), "text": text}
+            cid_key = str(item["id"])
+            if cid_key in _SENT:
+                _SENT.pop(cid_key, None)
+            elif len(_SENT) >= 64:
+                _SENT.pop(next(iter(_SENT)), None)
+            _SENT[cid_key] = {"at": time.time(), "count": len(before), "text": text}
         return {"ok": True, "accepted": True, "pressed": False, "offset": 0,
                 "request_id": rid,
                 "text": note,
@@ -2165,9 +2459,17 @@ class AntigravityAgent(Agent):
                     if enum:
                         model, effort = next((pair for pair, ids in variants.items() if enum in ids), ("", ""))
                         break
-            label = next((row["label"] for row in models if row["id"] == model), model or "跟电脑设置")
-            choices["model"] = {"current": model, "effort": effort or None,
-                                "current_label": label + (f" ({effort.title()})" if effort else ""),
+                if not model:
+                    _, enum = _trajectory_meta(tid, need_config=False, need_enum=True)
+                    if enum:
+                        model, effort = next((pair for pair, ids in variants.items() if enum in ids), ("", ""))
+            option = next((row for row in models if row["id"] == model), {})
+            label = option.get("label", model or "默认模型")
+            effort_label = next((e["label"] for e in option.get("efforts", []) if e["id"] == effort), effort)
+            choices["model"] = {"current": model if picked else "", "effort": (effort or None) if picked else None,
+                                "overridden": bool(picked),
+                                "detected": model, "detected_effort": effort or None,
+                                "current_label": label + (f" ({effort_label})" if effort_label else ""),
                                 "options": models}
         return choices
 
@@ -2193,18 +2495,20 @@ class AntigravityAgent(Agent):
                 with closing(_delivery_db()) as db, db:
                     if value:
                         full, enum = _variant({"model": value, "effort": effort})
-                        effort = full[len(value)+1:]
-                        db.execute("INSERT OR REPLACE INTO model_choices VALUES (?,?,?,?)",
+                        effort = full[len(value) + 1:] if full.startswith(value + "-") else ""
+                        db.execute("INSERT OR REPLACE INTO model_choices (tid, model, effort, enum) VALUES (?,?,?,?)",
                                    (tid, value, effort, enum))
                     else:
                         db.execute("DELETE FROM model_choices WHERE tid=?", (tid,))
-                label = value or "跟电脑设置"
+                label = "默认模型"
             else:
                 raise ControlError("设置选项无效", 400)
             choices = self._choices(tid)
             if kind == "permission":
                 choices[kind].update(current=value, current_label=label)
-            handler._json({"ok": True, "message": f"已换成 {label}，下一条消息起生效", "choices": choices})
+            elif value:
+                label = choices[kind]["current_label"]
+            handler._json({"ok": True, "message": f"已切换为 {label}，下一条消息起生效", "choices": choices})
         except Exception as exc:
             import chats
             if isinstance(exc, chats.ChatError):

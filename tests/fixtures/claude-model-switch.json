@@ -1,0 +1,491 @@
+{
+ "about": "Claude desktop 19.9903.1.0 on Windows, read through UI Automation on 2026-12-11 for the model switch from the phone. Conversation text, titles and folder paths are left out; anonymous groups between the page and the controls kept in place. limit_page and menu are recorded; after_label is the Model: button as read 0.83 s after picking Opus 5.5 in that menu (no box came: the conversation's cache was cold); box is inferred, see its source.",
+ "claude_version": "19.9903.1.0",
+ "limit_page": {
+  "source": "recorded 2026-12-11 20:24 on a conversation idle since its Fable 5.2 limit was reached at 19:06: the Model: button by the message box is still there and enabled; the limit card among the messages has Try again and Switch to Opus 5.5. Kept: the page, the controls named here and the groups above them.",
+  "tree": {
+   "type": "DocumentControl",
+   "name": "测试对话 - Claude Code",
+   "children": [
+    {
+     "type": "GroupControl",
+     "name": "",
+     "children": [
+      {
+       "type": "GroupControl",
+       "name": "",
+       "children": [
+        {
+         "type": "GroupControl",
+         "name": "",
+         "children": [
+          {
+           "type": "GroupControl",
+           "name": "",
+           "children": [
+            {
+             "type": "GroupControl",
+             "name": "",
+             "children": [
+              {
+               "type": "GroupControl",
+               "name": "",
+               "children": [
+                {
+                 "type": "GroupControl",
+                 "name": "",
+                 "children": [
+                  {
+                   "type": "GroupControl",
+                   "name": "Primary pane",
+                   "children": [
+                    {
+                     "type": "GroupControl",
+                     "name": "",
+                     "children": [
+                      {
+                       "type": "GroupControl",
+                       "name": "",
+                       "children": [
+                        {
+                         "type": "GroupControl",
+                         "name": "",
+                         "children": [
+                          {
+                           "type": "GroupControl",
+                           "name": "",
+                           "children": [
+                            {
+                             "type": "GroupControl",
+                             "name": "",
+                             "children": [
+                              {
+                               "type": "GroupControl",
+                               "name": "",
+                               "children": [
+                                {
+                                 "type": "GroupControl",
+                                 "name": "",
+                                 "children": [
+                                  {
+                                   "type": "GroupControl",
+                                   "name": "",
+                                   "children": [
+                                    {
+                                     "type": "GroupControl",
+                                     "name": "",
+                                     "children": [
+                                      {
+                                       "type": "GroupControl",
+                                       "name": "",
+                                       "children": [
+                                        {
+                                         "type": "GroupControl",
+                                         "name": "",
+                                         "children": [
+                                          {
+                                           "type": "GroupControl",
+                                           "name": "",
+                                           "children": [
+                                            {
+                                             "type": "GroupControl",
+                                             "name": "",
+                                             "children": [
+                                              {
+                                               "type": "GroupControl",
+                                               "name": "",
+                                               "children": [
+                                                {
+                                                 "type": "GroupControl",
+                                                 "name": "",
+                                                 "children": [
+                                                  {
+                                                   "type": "GroupControl",
+                                                   "name": "",
+                                                   "children": [
+                                                    {
+                                                     "type": "GroupControl",
+                                                     "name": "",
+                                                     "children": [
+                                                      {
+                                                       "type": "GroupControl",
+                                                       "name": "",
+                                                       "children": [
+                                                        {
+                                                         "type": "GroupControl",
+                                                         "name": "",
+                                                         "offscreen": true,
+                                                         "children": [
+                                                          {
+                                                           "type": "GroupControl",
+                                                           "name": "",
+                                                           "children": [
+                                                            {
+                                                             "type": "GroupControl",
+                                                             "name": "",
+                                                             "children": [
+                                                              {
+                                                               "type": "GroupControl",
+                                                               "name": "",
+                                                               "children": [
+                                                                {
+                                                                 "type": "GroupControl",
+                                                                 "name": "",
+                                                                 "children": [
+                                                                  {
+                                                                   "type": "TextControl",
+                                                                   "name": "Fable limit reached"
+                                                                  }
+                                                                 ]
+                                                                },
+                                                                {
+                                                                 "type": "TextControl",
+                                                                 "name": "Switch models to keep working, or wait for your Fable limit to reset."
+                                                                },
+                                                                {
+                                                                 "type": "GroupControl",
+                                                                 "name": "Fable limit reached",
+                                                                 "children": [
+                                                                  {
+                                                                   "type": "GroupControl",
+                                                                   "name": "",
+                                                                   "children": [
+                                                                    {
+                                                                     "type": "ButtonControl",
+                                                                     "name": "Try again"
+                                                                    }
+                                                                   ]
+                                                                  },
+                                                                  {
+                                                                   "type": "ButtonControl",
+                                                                   "name": "Switch to Opus 5.5"
+                                                                  }
+                                                                 ]
+                                                                }
+                                                               ]
+                                                              }
+                                                             ]
+                                                            }
+                                                           ]
+                                                          }
+                                                         ]
+                                                        }
+                                                       ]
+                                                      }
+                                                     ]
+                                                    }
+                                                   ]
+                                                  }
+                                                 ]
+                                                }
+                                               ]
+                                              }
+                                             ]
+                                            }
+                                           ]
+                                          },
+                                          {
+                                           "type": "GroupControl",
+                                           "name": "",
+                                           "children": [
+                                            {
+                                             "type": "GroupControl",
+                                             "name": "",
+                                             "class": "group/approval-dock",
+                                             "children": [
+                                              {
+                                               "type": "GroupControl",
+                                               "name": "",
+                                               "children": [
+                                                {
+                                                 "type": "GroupControl",
+                                                 "name": "",
+                                                 "children": [
+                                                  {
+                                                   "type": "GroupControl",
+                                                   "name": "",
+                                                   "children": [
+                                                    {
+                                                     "type": "GroupControl",
+                                                     "name": "",
+                                                     "children": [
+                                                      {
+                                                       "type": "GroupControl",
+                                                       "name": "",
+                                                       "children": [
+                                                        {
+                                                         "type": "GroupControl",
+                                                         "name": "",
+                                                         "children": [
+                                                          {
+                                                           "type": "EditControl",
+                                                           "name": "Prompt"
+                                                          }
+                                                         ]
+                                                        }
+                                                       ]
+                                                      }
+                                                     ]
+                                                    }
+                                                   ]
+                                                  },
+                                                  {
+                                                   "type": "GroupControl",
+                                                   "name": "",
+                                                   "children": [
+                                                    {
+                                                     "type": "ButtonControl",
+                                                     "name": "Add",
+                                                     "expand": 0
+                                                    }
+                                                   ]
+                                                  },
+                                                  {
+                                                   "type": "GroupControl",
+                                                   "name": "",
+                                                   "children": [
+                                                    {
+                                                     "type": "ButtonControl",
+                                                     "name": "Press and hold to record"
+                                                    },
+                                                    {
+                                                     "type": "GroupControl",
+                                                     "name": "",
+                                                     "children": [
+                                                      {
+                                                       "type": "ButtonControl",
+                                                       "name": "Talk to Claude"
+                                                      }
+                                                     ]
+                                                    }
+                                                   ]
+                                                  }
+                                                 ]
+                                                }
+                                               ]
+                                              },
+                                              {
+                                               "type": "GroupControl",
+                                               "name": "",
+                                               "children": [
+                                                {
+                                                 "type": "ButtonControl",
+                                                 "name": "Model: Fable 5.2 Max",
+                                                 "expand": 0,
+                                                 "children": [
+                                                  {
+                                                   "type": "TextControl",
+                                                   "name": "Fable 5.2"
+                                                  },
+                                                  {
+                                                   "type": "TextControl",
+                                                   "name": " "
+                                                  },
+                                                  {
+                                                   "type": "TextControl",
+                                                   "name": "Max"
+                                                  }
+                                                 ]
+                                                },
+                                                {
+                                                 "type": "ButtonControl",
+                                                 "name": "Auto",
+                                                 "expand": 0
+                                                },
+                                                {
+                                                 "type": "ButtonControl",
+                                                 "name": "Usage: Weekly · Fable: 100%, Resets Sat 3:00 PM",
+                                                 "expand": 0
+                                                }
+                                               ]
+                                              }
+                                             ]
+                                            }
+                                           ]
+                                          }
+                                         ]
+                                        }
+                                       ]
+                                      }
+                                     ]
+                                    }
+                                   ]
+                                  }
+                                 ]
+                                }
+                               ]
+                              }
+                             ]
+                            }
+                           ]
+                          }
+                         ]
+                        }
+                       ]
+                      }
+                     ]
+                    }
+                   ]
+                  }
+                 ]
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "value": "https://claude.ai/epitaxy/local_test"
+  }
+ },
+ "menu": {
+  "source": "recorded 2026-12-11 20:25: the menu opened by ExpandCollapse.Expand on that Model: button. The four models are RadioButtonControls with SelectionItem; Effort and More models open submenus.",
+  "tree": {
+   "type": "MenuControl",
+   "name": "Model: Fable 5.2 Max",
+   "children": [
+    {
+     "type": "GroupControl",
+     "name": "",
+     "children": [
+      {
+       "type": "GroupControl",
+       "name": "",
+       "children": [
+        {
+         "type": "RadioButtonControl",
+         "name": "Opus 5.5",
+         "selected": false
+        },
+        {
+         "type": "RadioButtonControl",
+         "name": "Fable 5.2",
+         "selected": true
+        },
+        {
+         "type": "RadioButtonControl",
+         "name": "Sonnet 5.5",
+         "selected": false
+        },
+        {
+         "type": "RadioButtonControl",
+         "name": "Haiku 5.5",
+         "selected": false
+        }
+       ]
+      },
+      {
+       "type": "SeparatorControl",
+       "name": ""
+      },
+      {
+       "type": "MenuItemControl",
+       "name": "Effort Max",
+       "expand": 0,
+       "children": [
+        {
+         "type": "TextControl",
+         "name": "Effort"
+        },
+        {
+         "type": "GroupControl",
+         "name": "",
+         "offscreen": true
+        },
+        {
+         "type": "TextControl",
+         "name": "Max"
+        }
+       ]
+      },
+      {
+       "type": "SeparatorControl",
+       "name": ""
+      },
+      {
+       "type": "MenuItemControl",
+       "name": "More models",
+       "expand": 0
+      },
+      {
+       "type": "SeparatorControl",
+       "name": ""
+      },
+      {
+       "type": "TextControl",
+       "name": "Fast mode"
+      },
+      {
+       "type": "MenuItemControl",
+       "name": "Enable fast mode Requires usage credits Buy credits",
+       "children": [
+        {
+         "type": "TextControl",
+         "name": "Enable fast mode"
+        },
+        {
+         "type": "TextControl",
+         "name": "Requires usage credits"
+        },
+        {
+         "type": "TextControl",
+         "name": "Buy credits"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "after_label": "Model: Opus 5.5 Max 3.5× or more usage",
+ "box": {
+  "source": "inferred, not recorded: texts and buttons from the Claude 19.9903.1.0 code (component titled \"Switch model?\", initial focus Cancel, checkbox Don’t ask again unticked; description \"{model} will re-read the whole session on your next message, which uses more of your usage.\" or, without a model name, \"Claude will re-read ...\"). It shows only while the conversation's prompt cache is warm and the account has not ticked Don’t ask again. Control type WindowControl like Claude's other popups (Effort, Search). On 2026-12-11 19:49 Teleply saw a control named exactly \"Switch model\" and no Model: button of the conversation: while the box shows, the page behind it is hidden from UI Automation, so a page holding the box holds nothing else.",
+  "tree": {
+   "type": "WindowControl",
+   "name": "Switch model?",
+   "children": [
+    {
+     "type": "TextControl",
+     "name": "Switch model?"
+    },
+    {
+     "type": "TextControl",
+     "name": "Opus 5.5 will re-read the whole session on your next message, which uses more of your usage."
+    },
+    {
+     "type": "CheckBoxControl",
+     "name": "Don’t ask again",
+     "toggle": 0
+    },
+    {
+     "type": "ButtonControl",
+     "name": "Cancel",
+     "children": [
+      {
+       "type": "TextControl",
+       "name": "Cancel"
+      }
+     ]
+    },
+    {
+     "type": "ButtonControl",
+     "name": "Switch model",
+     "children": [
+      {
+       "type": "TextControl",
+       "name": "Switch model"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

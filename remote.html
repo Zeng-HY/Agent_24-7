@@ -1,13 +1,14 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script src="/theme.js"></script>
+<script>(()=>{try{const p=new URLSearchParams(location.search);if(p.get('mobile')!=='1'&&p.get('console')==='1')document.documentElement.dataset.console='1';const pf=window.fetch.bind(window);window.__arSilentFetchWrapped=true;window.fetch=function(input,init){if(document.documentElement.dataset.console==='1'){try{const r=typeof input==='string'||input instanceof URL?String(input):input?.url||'',u=new URL(r,location.href),open=u.pathname==='/api/chat/open'||/^\/api\/agents\/[^/]+\/open$/.test(u.pathname);if(u.origin===location.origin&&u.pathname.startsWith('/api/')&&!open){const h=new Headers(init?.headers||(input instanceof Request?input.headers:undefined)||{});if(!h.has('X-Teleply-Silent'))h.set('X-Teleply-Silent','1');init={...(init||{}),headers:h};}}catch(e){}}return pf(input,init);};}catch(e){}})();</script>
 <script src="/markdown-it.min.js"></script>
 <script src="/purify.min.js"></script>
 <script src="/markdown-ui.js"></script>
 <link rel="stylesheet" href="/interaction.css?v=__TELEPLY_VERSION__">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Teleply">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -28,7 +29,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
 // The helpers after the *UI modules are listed too: message-projection.js went missing that way and every
 // conversation then read 「读取对话失败：Can't find variable: messageProjection」 with no retry and no notice.
 (()=>{
-  const names={interactionUI:'interaction-ui',codexUI:'codex-ui',navigationUI:'navigation-ui',workspaceUI:'workspace-ui',activityUI:'activity-ui',readingUI:'reading-ui',claudeUI:'claude-ui',referencesUI:'references-ui',newChatUI:'new-chat-ui',filesUI:'files-ui',voiceUI:'voice-ui',sidebarUI:'sidebar-ui',deepseekUI:'deepseek-ui',archiveUI:'archive-ui',
+  const names={interactionUI:'interaction-ui',codexUI:'codex-ui',navigationUI:'navigation-ui',workspaceUI:'workspace-ui',activityUI:'activity-ui',readingUI:'reading-ui',claudeUI:'claude-ui',referencesUI:'references-ui',newChatUI:'new-chat-ui',filesUI:'files-ui',voiceUI:'voice-ui',sidebarUI:'sidebar-ui',deepseekUI:'deepseek-ui',archiveUI:'archive-ui',consoleUI:'console-ui',
     messageScroll:'scroll-anchor',messageProjection:'message-projection',artifactPreview:'artifact-preview',delegationUI:'delegation-ui',genericCards:'generic-ui'};
   const records=new Map(),pending=new Map(),dismissed=new Set();let finished=false,retrying=false,pumping=false,wired=false;
   const record=k=>{if(!records.has(k))records.set(k,{key:k,name:names[k],status:'loading',attempts:0,since:Date.now(),url:'',error:''});return records.get(k);};
@@ -344,6 +345,7 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
 </style>
 <link rel="stylesheet" href="/theme.css?v=__TELEPLY_VERSION__">
 <link rel="stylesheet" href="/artifact-preview.css?v=__TELEPLY_VERSION__">
+<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__">');</script>
 </head>
 <body>
 <header>
@@ -587,12 +589,19 @@ function setConvApp(a) {
 }
 const CONV_PAGE_SIZE = 20;
 let convLoading = false, initialConvPage = null;
+let listRevision = null, listLoadedAt = 0;
 function takeInitialConvPage(app) {
   const first = initialConvPage; initialConvPage = null;
   return first?.app === app ? first.promise : null;
 }
 function delegationQuery() {
-  try { return localStorage.getItem('lbr_group_delegated') === '1' ? '&group_delegated=1' : ''; }
+  try {
+    const saved = localStorage.getItem('lbr_group_delegated');
+    if (saved === '1') return '&group_delegated=1';
+    if (saved === '0') return '';
+    const isDesktop = document.documentElement.dataset.console === '1';
+    return isDesktop ? '&group_delegated=1' : '';
+  }
   catch (_) { return ''; }
 }
 let delegationRevision = 0;
@@ -604,6 +613,7 @@ function refreshDelegations() {
   return loadConvs();
 }
 async function loadConvs() {
+  listLoadedAt = Date.now();
   if(window.readingUI)return readingUI.loadList();
   if (convLoading) return; convLoading = true;
   const app = convApp, revision = delegationRevision;
@@ -613,6 +623,7 @@ async function loadConvs() {
   catch (e) { $('convHint').textContent = '读不到对话：' + e.message; }
   finally { convLoading = false; if (!window.readingUI && revision !== delegationRevision) loadConvs(); }
 }
+function listTouched() { if (mode === 'chat' && document.documentElement.dataset.console === '1') loadConvs(); }
 // A conversation's children fold under it (10-20): DeepSeek subagents and the one-shot sessions a script started from
 // it; DeepSeek's sessions in no workspace are one row, 未分组的会话 (group). Open folds are kept on the phone.
 let convFolds = new Set(); try { convFolds = new Set(JSON.parse(localStorage.getItem('lbr_conv_folds') || '[]')); } catch (e) {}
@@ -801,15 +812,17 @@ function openConv(c, fromHistory = false) {
   if (cur) { saveDraft(); rememberScroll(); }
   dismissOverlays();
   $('convView').classList.remove('new-provisional');
-  $('cvText').placeholder = Agents.isGenericLayout(c.app) && !Agents.canSend(c.app) ? '这个助手暂不支持从手机发送' : '输入消息…';
+  const onDesktopConsole = document.documentElement.dataset.console === '1';
+  $('cvText').placeholder = Agents.isGenericLayout(c.app) && !Agents.canSend(c.app) ? (onDesktopConsole ? '当前会话暂不支持直接发送' : '这个助手暂不支持从手机发送') : '输入消息…';
   cur = {app: c.app, id: c.id, title: c.title, folder: c.folder, status: c.status, updated: c.updated,
+         ...(c.cwd ? {cwd: c.cwd} : {}),
          ...(c.kind ? {kind: c.kind} : {}), ...(c.parent ? {parent: c.parent} : {}),
          ...(c.parent_title ? {parent_title: c.parent_title} : {}),
          ...(Array.isArray(c.branches) ? {branches: c.branches, branch_count: c.branch_count || c.branches.length} : {})};
   curSig = ''; optsSig = ''; pendingText = ''; lastRuntime = null; currentMessages = []; $('newMessages').hidden = true;
   $('cvTitle').textContent = c.title;
   $('cvMeta').textContent = Agents.name(c.app) + (c.folder ? ' · ' + c.folder : '');
-  if ($('convOpenBtn')) $('convOpenBtn').hidden = !Agents.can(c.app, 'open');
+  if ($('convOpenBtn')) $('convOpenBtn').hidden = onDesktopConsole || !Agents.can(c.app, 'open');
   updateConvBranchUI(cur);
   if(!c.keepPreview)$('cvMsgs').innerHTML = '<div class="hint" style="text-align:center">读取中…</div>'; delete $('cvMsgs').dataset.ready;
   $('cvOpts').innerHTML = ''; hideNote();
@@ -1042,7 +1055,7 @@ function renderTask(n, m) {
   n.append(el('div', 'task-head', m.offer ? 'Claude 问要不要新开一个对话' : 'Claude 提议新开一个任务'), el('div', 'task-title', m.title));
   if (m.brief) { const b = el('div', 'task-brief', m.brief); b.onclick = () => b.classList.toggle('open'); n.append(b); }
   const note = el('div', 'task-note'); n.append(note);
-  if (m.offer) { note.textContent = '要在电脑上选「New session」或「Do it here」。'; return; }
+  if (m.offer) { note.textContent = document.documentElement.dataset.console === '1' ? '请在 Claude 原窗口选「New session」或「Do it here」。' : '要在电脑上选「New session」或「Do it here」。'; return; }
   const row = el('div', 'next-actions');
   for (const [kind, label] of [['start', '开始'], ['here', '在这里做'], ['dismiss', '不要了']]) {
     const b = el('button', kind === 'start' ? 'big' : '', label); b.type = 'button'; b.onclick = () => window.claudeUI?.pressTask(m, kind, label, row); row.append(b);
@@ -1068,7 +1081,7 @@ function showNote(text, cls, withEnter) {
   if (withEnter) { const b = el('button', 'tiny', '再按一次回车'); b.style.marginLeft = '8px'; b.onclick = pressEnterAgain; n.appendChild(b); }
 }
 function hideNote() { $('cvNote').style.display = 'none'; }
-function autoGrow() { const t = $('cvText'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, window.innerHeight * 0.4) + 'px'; }
+function autoGrow() { const t = $('cvText'); t.style.height = 'auto'; if (document.documentElement.dataset.console !== '1') { t.style.height = Math.min(t.scrollHeight + 2, window.innerHeight * 0.4) + 'px'; return; } const maxH = Math.round(window.innerHeight * 0.28); const rawH = t.scrollHeight + 2; t.style.height = Math.min(rawH, maxH) + 'px'; t.style.overflowY = rawH > maxH ? 'auto' : 'hidden'; }
 $('cvText').addEventListener('input', () => { autoGrow(); clearTimeout($('cvText')._d); $('cvText')._d = setTimeout(saveDraft, 600); });
 $('cvText').addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendConv(); }
@@ -1104,7 +1117,7 @@ async function sendConv(deliveryMode=null) {
   autoGrow(); updateSendButton(); renderMsgs(currentMessages); showNote(ticket.note);
   try {
     const pressed = await api(steer?'/api/claude/steer':'/api/chat/send', {app:me.app,id:me.id,text,...(images.length?{attachments:images.map(v=>v.meta.id),request_id:ticket.rid}:{}),...(references.length?{references}: {}),...(steer?{expected_turn:expectedTurn,request_id:ticket.rid}: {}),...(replaceDraft&&!steer?{replace_draft:replaceDraft}:{})});
-    ticket.state = 'pressed'; ticket.offset = pressed.offset;ticket.check_text=pressed.check_text||text; ticket.note = me.app==='claude'?(pressed.text||'已提交，等待 Claude 读取'):'已按回车，等待送达确认…'; persistPending(); window.workspaceUI?.update(me,ticket);
+    ticket.state = 'pressed'; ticket.offset = pressed.offset;ticket.check_text=pressed.check_text||text; ticket.note = me.app==='claude'?(pressed.text||'已提交，等待 Claude 读取'):'已按回车，等待送达确认…'; persistPending(); window.workspaceUI?.update(me,ticket); listTouched();
     if (cur && chatKey(cur) === key) showNote(ticket.note);
     boostUntil = Date.now() + 90000;
     const until = Date.now() + 25000; let delivered = false,queued=false;
@@ -1113,7 +1126,7 @@ async function sendConv(deliveryMode=null) {
       try { const c = await api('/api/chat/check', {app:me.app,id:me.id,offset:pressed.offset,text:ticket.check_text});queued=queued||!!c.queued;if(c.queued){ticket.state='queued';ticket.note='已进入 Claude 队列，等待当前任务读取';workspaceUI?.update(me,ticket);} if (c.delivered) { delivered = true; break; } } catch (e) {}
     }
     ticket.state = delivered ? 'delivered' : queued?'queued':'unconfirmed';
-    ticket.note = delivered ? (me.app==='claude'?'Claude 已读取消息 ✓':'已送达 ✓') : queued?'已进入 Claude 队列，等待当前任务读取':(me.app==='claude'?'已提交，尚未确认 Claude 读取。':'已按回车，但尚未确认送达。') + (pressed.running ? '对话运行中，消息可能在排队。' : '') + '可从菜单打开电脑上的对话检查。';
+    ticket.note = delivered ? (me.app==='claude'?'Claude 已读取消息 ✓':'已送达 ✓') : queued?'已进入 Claude 队列，等待当前任务读取':(me.app==='claude'?'已提交，尚未确认 Claude 读取。':'已按回车，但尚未确认送达。') + (pressed.running ? '对话运行中，消息可能在排队。' : '') + (document.documentElement.dataset.console === '1' ? '请刷新当前对话核对是否已送达。' : '可从菜单打开电脑上的对话检查。');
     if (!delivered) ticket.offset = pressed.offset;
   } catch (e) {
     // A lost HTTP response does not prove that Enter was never pressed. Never retry automatically.
@@ -1212,6 +1225,7 @@ async function sendGenericConv(deliveryMode = null) {
     const result = await api('/api/agents/' + encodeURIComponent(me.app) + '/send', body, timeoutMs);
     ticket.state = result.delivery_state === 'queued' ? 'queued' : (result.accepted || result.ok ? 'delivered' : 'unconfirmed');
     ticket.note = result.text || '已接收';
+    if (ticket.state !== 'unconfirmed') listTouched();
   } catch (e) {
     ticket.state = e.notSubmitted ? 'rejected' : 'unconfirmed';
     ticket.note = e.notSubmitted ? e.message : '未确认发送结果：' + e.message;
@@ -1439,8 +1453,29 @@ function sendNew() { window.newChatUI?.open(); }
 // The service was restarted with new code after this page loaded: it now says another version than the one it put into
 // the page (MACHINE.version). The drawer offers an explicit refresh; returning to the screen never reloads it. Before 10-14 a button stayed pinned over the
 // top right, and from 0.18 on for good: the page compared with a version written into it that nobody had updated.
-let pageOutdated = false;
-async function refreshStatus() { if(document.hidden || (window.workspaceUI && !workspaceUI.canPoll()))return; try { const status=await api('/api/status');serviceOnline = true;pageOutdated=!!(status.ui_version&&MACHINE.version&&status.ui_version!==MACHINE.version); } catch (e) { serviceOnline = false; } updateConnection(); }
+let pageOutdated = false, statusPolling = false, statusSeq = 0;
+async function refreshStatus() {
+  if (statusPolling || document.hidden || (window.workspaceUI && !workspaceUI.canPoll())) return;
+  statusPolling = true; const seq = ++statusSeq;
+  try {
+    const watching = mode === 'chat' && (!cur || document.documentElement.dataset.console === '1');
+    const status = await api('/api/status' + (watching ? '?list=1' : ''), null, 5000);
+    if (seq === statusSeq) {
+      serviceOnline = true;
+      pageOutdated = !!(status.ui_version && MACHINE.version && status.ui_version !== MACHINE.version);
+      const rev = status.list_revision;
+      if (watching && Number.isInteger(rev)) {
+        if (listRevision === null) listRevision = rev;
+        else if (rev !== listRevision && Date.now() - listLoadedAt >= 3000) { listRevision = rev; loadConvs(); }
+      }
+    }
+  } catch (e) {
+    if (seq === statusSeq) serviceOnline = false;
+  } finally {
+    statusPolling = false;
+    if (seq === statusSeq) updateConnection();
+  }
+}
 function quietMoment() { return !overlays.length && !sending && !window.voiceUI?.recording && !window.workspaceUI?.composing && !document.activeElement?.matches?.('input,textarea'); }
 function reloadForUpdate() { window.workspaceUI?.saveScene(); try { sessionStorage.setItem('lbr_page_updated', '1'); } catch (e) {} location.reload(); }
 
@@ -1493,9 +1528,9 @@ function uiState() { return {mode,conv:cur ? {app:cur.app,id:cur.id,title:cur.ti
 function pushUIState() { if (!applyingHistory) history.pushState({remoteUI:uiState()},''); }
 function replaceUIState() { if (!applyingHistory) history.replaceState({remoteUI:uiState()},''); }
 function syncInert() {
-  const top = overlays.at(-1)?.id;
-  [...document.body.children].forEach(n => { if (n.tagName === 'SCRIPT' || n.tagName === 'DIALOG' || n.classList.contains('image-viewer')) return; n.inert = top ? n.id !== top : !!cur && !['convView','backGestureEdge','toast','newJobDock'].includes(n.id); });
-  document.body.style.overflow = top || cur ? 'hidden' : '';
+  const top = overlays.at(-1)?.id, isDesktop = document.documentElement.dataset.console === '1';
+  [...document.body.children].forEach(n => { if (n.tagName === 'SCRIPT' || n.tagName === 'DIALOG' || n.classList.contains('image-viewer')) return; n.inert = top ? n.id !== top : (!isDesktop && !!cur && !['convView','backGestureEdge','toast','newJobDock'].includes(n.id)); });
+  document.body.style.overflow = (top || (!isDesktop && cur)) ? 'hidden' : '';
   window.navigationUI?.sync();
   window.newChatUI?.sync();
 }
@@ -1566,10 +1601,29 @@ function navigateMode(next) {
   pageScroll.set(mode,scrollY); dismissOverlays(); if (cur) closeConv(true);
   setMode(next); pushUIState(); requestAnimationFrame(()=>window.scrollTo(0,pageScroll.get(next)||0));
 }
-document.querySelectorAll('.sheet').forEach(n => {
-  n.removeAttribute('onclick');
-  n.addEventListener('click', e => { if (e.target === n) closeSheet(n.id); });
-});
+document.querySelectorAll('.sheet').forEach(n => n.removeAttribute('onclick'));
+document.addEventListener('pointerdown', e => {
+  if (!overlays.length) return;
+  const entry = overlays.at(-1), top = $(entry.id);
+  if (!top || top.id === 'confirmSheet' || !top.classList.contains('popover')) return;
+  if (e.target.closest?.('dialog, .image-viewer')) return;
+  const box = top.querySelector('.box');
+  if (!box || !box.contains(e.target)) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeSheet(top.id);
+  }
+}, true);
+document.addEventListener('click', e => {
+  if (!overlays.length) return;
+  const entry = overlays.at(-1), top = $(entry.id);
+  if (!top || top.id === 'confirmSheet') return;
+  if (e.target.closest?.('dialog, .image-viewer')) return;
+  const box = top.querySelector('.box');
+  if (e.target === top || (top.classList.contains('popover') && (!box || !box.contains(e.target)))) {
+    closeSheet(top.id);
+  }
+}, true);
 document.addEventListener('keydown', e => {
   if (!overlays.length) return;
   const top = $(overlays.at(-1).id);
@@ -1636,7 +1690,7 @@ updateSendButton(); updateConnection();
 
 // ---------------------------------------------------------------- start
 refreshStatus(); setInterval(refreshStatus, 2000);
-setInterval(() => { if (mode === 'chat' && !cur && !document.hidden && (window.workspaceUI?.canPoll() ?? true)) loadConvs(); }, 10000);
+setInterval(() => { if (mode === 'chat' && (!cur || document.documentElement.dataset.console === '1') && !document.hidden && (window.workspaceUI?.canPoll() ?? true)) loadConvs(); }, 10000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || (window.workspaceUI && !workspaceUI.canPoll())) return;
   refreshStatus();  // Offer an update; never replace a user's page automatically.
@@ -1739,5 +1793,6 @@ setMode('chat'); replaceUIState();
 <script src="/archive-ui.js"></script>
 <script src="/interaction-ui.js"></script>
 <script src="/generic-ui.js"></script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-preview.js"><\/script><script src="/console-sidechat.js"><\/script><script src="/console-ui.js"><\/script>');</script>
 </body>
 </html>

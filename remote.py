@@ -34,6 +34,7 @@ import delegations
 import os
 import secrets
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -72,6 +73,7 @@ import composer_references
 import composer_commands  # what the box offers after / and how a typed command runs (0.6.6)
 import pc_files  # files on this computer attached by their path, and files sent up from the phone (10-20)
 import archives  # a left swipe archives a conversation; 设置 → 已归档对话 restores or deletes (10-20)
+import console_layout  # desktop central console sidebar groups, docking and manual ordering (12-10)
 import usage_limits  # Codex's and Claude's limits and when they reset, and one Codex reset from the phone (11-17)
 import new_conversations
 import voice  # the microphone button: recordings from the phone turned into text with VoiceAnywhere's key
@@ -90,7 +92,7 @@ VERSION = desktop_metadata()["version"]
 # Static files are cached for a day, so each script's URL carries the service's version and an update is
 # fetched at once. remote.html holds no version of its own (it used to, once per script, and drifted);
 # the page is served without a cache, so stamp_page fills the version in as it goes out (10-19).
-SCRIPT_SRC = re.compile(rb'(<script src="(/[A-Za-z0-9_.\-]+\.js))(?:\?[^"]*)?"')
+SCRIPT_SRC = re.compile(rb'(<script src="(/[A-Za-z0-9_.\-/]+\.js))(?:\?[^"]*)?"')
 
 # 11-29: a phone request may look at the app list again, but not more often than this per computer. An assistant
 # installed after the service started (or one whose data file only appears when it is first used) used to show up
@@ -119,6 +121,11 @@ DEFAULT_CONFIG = {
 # Settings of the browser and desktop-window pages, removed 10-12; dropped from remote_config.json on start.
 RETIRED_KEYS = ("browser", "profile", "userscripts", "window", "download_dir", "inbox", "urls", "dialog_wait_seconds",
                 "chooser_wait_seconds", "question_wait_seconds", "page_pins", "win_presets")
+STATIC_CACHE = "private, max-age=31536000, immutable"
+# An installed copy has no .git beside remote.py; a checkout or a worktree has one (a folder or a file).
+# Only the installed copy lets pages keep versioned files: in a checkout the files change under one version.
+STATIC_LONG_CACHE = not (HERE / ".git").exists()
+
 STATIC_FILES = {
     '/agents.js': ('agents.js','application/javascript; charset=utf-8'),
     '/artifact-preview.js': ('artifact-preview.js','application/javascript; charset=utf-8'),
@@ -135,8 +142,18 @@ STATIC_FILES = {
     '/markdown-ui.js': ('markdown-ui.js','application/javascript; charset=utf-8'),
     '/scroll-anchor.js': ('scroll-anchor.js','application/javascript; charset=utf-8'),
     '/message-projection.js': ('message-projection.js','application/javascript; charset=utf-8'),
-    '/interaction-ui.js': ('interaction-ui.js','application/javascript; charset=utf-8'),
-    '/interaction.css': ('interaction.css','text/css; charset=utf-8'),
+    "/interaction-ui.js": ("interaction-ui.js", "application/javascript; charset=utf-8"),
+    "/interaction.css": ("interaction.css", "text/css; charset=utf-8"),
+    "/console-ui.js": ("console-ui.js", "application/javascript; charset=utf-8"),
+    "/console.css": ("console.css", "text/css; charset=utf-8"),
+    "/console-preview.js": ("console-preview.js", "application/javascript; charset=utf-8"),
+    "/console-preview.css": ("console-preview.css", "text/css; charset=utf-8"),
+    "/console-sidechat.js": ("console-sidechat.js", "application/javascript; charset=utf-8"),
+    "/console-sidechat.css": ("console-sidechat.css", "text/css; charset=utf-8"),
+    "/fonts/source-serif-4-latin-normal.woff2": ("fonts/source-serif-4-latin-normal.woff2", "font/woff2"),
+    "/fonts/source-serif-4-latin-italic.woff2": ("fonts/source-serif-4-latin-italic.woff2", "font/woff2"),
+    "/katex/katex.min.js": ("katex/katex.min.js", "application/javascript; charset=utf-8"),
+    "/katex/katex.min.css": ("katex/katex.min.css", "text/css; charset=utf-8"),
     '/deepseek-ui.js': ('deepseek-ui.js','application/javascript; charset=utf-8'),
     "/navigation-ui.js": ("navigation-ui.js", "application/javascript; charset=utf-8"),
     "/claude-ui.js": ("claude-ui.js", "application/javascript; charset=utf-8"),
@@ -165,6 +182,8 @@ STATIC_FILES = {
     "/icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
 }
+for _kf in (HERE / "static" / "katex" / "fonts").glob("*.woff2"):
+    STATIC_FILES[f"/katex/fonts/{_kf.name}"] = (f"katex/fonts/{_kf.name}", "font/woff2")
 
 
 def load_config() -> dict:
@@ -272,6 +291,22 @@ def hook_agent(path: str):
         if prefix and path.startswith(prefix):
             return agent
     return None
+
+
+def _activity_target(path, body):
+    tid = body.get("id")
+    if not isinstance(tid, str) or not tid.strip():
+        return None
+    if path == "/api/chat/send":
+        app = str(body.get("app") or agent_legacy.DEFAULT_APP)
+    else:
+        if path.startswith("/api/agents/"):
+            app, _, sub = path.removeprefix("/api/agents/").partition("/")
+        else:
+            app, sub = agent_legacy.match_prefix(path) or ("", "")
+        if not app or sub not in ("send", "steer"):
+            return None
+    return app, tid.strip()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -489,16 +524,40 @@ class Handler(BaseHTTPRequestHandler):
             body = gzip.compress(body, 6)
             headers["Content-Encoding"] = "gzip"
             headers["Vary"] = "Accept-Encoding"
+        headers.setdefault("Cache-Control", "no-store")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         for k, v in headers.items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
+    def _console_local_only(self) -> bool:
+        # Relays also connect over loopback, so reject their final-hop marker and other proxy headers.
+        # Require the desktop page's exact origin in case a forwarding path omits its marker.
+        peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+        port = self.server.server_address[1]
+        origin = self.headers.get("Origin") or ""
+        if (peer_ip in console_layout.LOOPBACK_IPS
+                and not any(self.headers.get(name) for name in console_layout.PROXY_HEADERS)
+                and origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
+            return True
+        self._json({"error": "这个操作只能在这台电脑的遥应窗口里用"}, 403)
+        return False
+
     def _json(self, obj, code: int = 200, extra: dict | None = None) -> None:
+        target = getattr(self, "_touch_target", None)
+        if target is not None:
+            self._touch_target = None
+            refused = isinstance(obj, dict) and (obj.get("ok") is False or obj.get("error"))
+            if code == 200 and not refused:
+                try:
+                    history = getattr(self.server, "history", None)
+                    if history is not None:
+                        history.touch(*target)
+                except Exception:
+                    pass
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", extra)
 
     def _body(self) -> dict:
@@ -582,6 +641,7 @@ class Handler(BaseHTTPRequestHandler):
         """Every request comes through here. An error nothing else caught used to leave the phone with no answer at
         all: BaseHTTPRequestHandler just dropped the connection and relay_agent.py called that 502 (11-12). Now it is
         written into the day's log and answered with 500 (or, once output has started, the connection is closed)."""
+        self._touch_target = None
         self._responded = False  # the handler is reused for the next request on a kept-alive connection
         try:
             action()
@@ -633,7 +693,10 @@ class Handler(BaseHTTPRequestHandler):
             if not file.is_file():
                 self._json({"error": "没有这个文件"}, 404)
                 return
-            self._send(200, file.read_bytes().replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii')) if name == 'manifest.webmanifest' else file.read_bytes(), ctype, {"Cache-Control": "public, max-age=86400"})
+            versioned = (STATIC_LONG_CACHE and name.endswith(('.js', '.css'))
+                         and parse_qs(urlsplit(self.path).query).get('v') == [VERSION])
+            cache = STATIC_CACHE if versioned else "no-store"
+            self._send(200, file.read_bytes().replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii')) if name == 'manifest.webmanifest' else file.read_bytes(), ctype, {"Cache-Control": cache})
             return
         if path in ("/", "/input-diagnostics"):
             if not self._authorized():
@@ -762,6 +825,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/settings/delegation':
             self._json({'delegation_infer':self.cfg.get('delegation_infer') is True})
             return
+        if path == '/api/console/layout':
+            store = getattr(self.server, 'console_layout', None) or console_layout.ConsoleLayoutStore()
+            layout = store.get()
+            if self._query().get('rows') == '1':
+                try:
+                    layout['rows'] = console_layout.layout_rows(layout, self.history.catalog(),
+                                                               self._visible_apps(), self.server.tasks.apply_status)
+                except chat_history.HistoryError:
+                    layout['rows'] = {}
+                layout['revision'] = console_layout.layout_revision(layout)
+            self._json(layout)
+            return
         if path in ('/api/chat/new/state','/api/chat/new/references'):
             try:
                 q=self._query()
@@ -782,7 +857,16 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "对话功能不可用：" + CHATS_ERROR}, 500)
             return
         if path == "/api/status":  # the page's connection check (every 2 s); autostart.py asks it too
-            self._json({"ok": True, "ui_version": VERSION, "chat": {"available": chats is not None,
+            try:
+                history = getattr(self.server, "history", None)
+                revision = history.revision(self._query().get("list") == "1") if history is not None else 0
+            except Exception:
+                revision = 0
+            try:
+                layout_rev = self.server.console_layout.revision()
+            except Exception:
+                layout_rev = 0
+            self._json({"ok": True, "ui_version": VERSION, "list_revision": revision, "layout_revision": layout_rev, "chat": {"available": chats is not None,
                                              "error": CHATS_ERROR or (self.desktop.auto_error if self.desktop else "")}})
         elif path == "/api/chats":
             q = self._query()
@@ -823,6 +907,9 @@ class Handler(BaseHTTPRequestHandler):
             q = self._query()
             try:
                 # DeepSeek sessions in no workspace go under 其他对话, as in the desktop's Ungrouped (10-20)
+                watch = getattr(self.history, "watch", None)  # a stand-in history in the tests has none
+                if callable(watch):
+                    watch()
                 rows = self.history.catalog() + [dict(v, ungrouped=True) for v in self.history.ungrouped()]
                 if q.get("key"):
                     app=q.get("app", "")
@@ -895,6 +982,10 @@ class Handler(BaseHTTPRequestHandler):
         if body.get("_bad"):
             self._json({"error": body["_bad"]}, 400)
             return
+        headers = getattr(self, "headers", None)
+        if headers is not None and headers.get("X-Teleply-Silent") == "1" and "silent" not in body:
+            body["silent"] = True
+        self._touch_target = _activity_target(path, body)
         self._log_client_timing(body)
         if path.startswith("/api/agents/"):
             agent, sub = self._agent_for_unified(path)
@@ -1004,6 +1095,104 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in ('/api/files/image','/api/files/remove'):
             self._files_post(path,body)
+            return
+        if path == '/api/console/layout':
+            store = getattr(self.server, 'console_layout', None) or console_layout.ConsoleLayoutStore()
+            try:
+                self._json(store.apply(body))
+            except ValueError as exc:
+                self._json({'error': str(exc)}, 400)
+            except OSError:
+                self._json({'error': '保存侧栏布局失败'}, 500)
+            return
+        if path == '/api/console/open-local':
+            if not self._console_local_only():
+                return
+            peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+            try:
+                res = console_layout.open_local_target(
+                    body,
+                    client_ip=peer_ip,
+                    headers=self.headers,
+                    history=getattr(self.server, 'history', None),
+                )
+                self._json(res)
+            except PermissionError as exc:
+                self._json({'error': str(exc)}, 403)
+            except FileNotFoundError as exc:
+                self._json({'error': str(exc)}, 404)
+            except ValueError as exc:
+                self._json({'error': str(exc)}, 400)
+            except OSError as exc:
+                self._json({'error': f'打开失败：{exc}'}, 500)
+            return
+        if path == '/api/console/preview-binary':
+            if not self._console_local_only():
+                return
+            peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+            try:
+                stream_path, mime_type = console_layout.resolve_preview_binary(
+                    body,
+                    client_ip=peer_ip,
+                    headers=self.headers,
+                    history=self.history,
+                )
+                fh = stream_path.open('rb')
+            except PermissionError as exc:
+                self._json({'error': str(exc)}, 403)
+                return
+            except FileNotFoundError as exc:
+                self._json({'error': str(exc)}, 404)
+                return
+            except ValueError as exc:
+                self._json({'error': str(exc)}, 400)
+                return
+            except Exception as exc:
+                self._json({'error': f'二进制预览失败：{exc}'}, 500)
+                return
+            with fh:
+                try:
+                    self.send_response(200)
+                    self.send_header('Content-Type', mime_type)
+                    self.send_header('Content-Length', str(os.fstat(fh.fileno()).st_size))
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    shutil.copyfileobj(fh, self.wfile, 65536)
+                except (OSError, ConnectionError):
+                    self.close_connection = True
+            return
+        if path == '/api/console/preview-local':
+            if not self._console_local_only():
+                return
+            peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+            try:
+                res = console_layout.preview_local_target(
+                    body,
+                    client_ip=peer_ip,
+                    headers=self.headers,
+                    history=self.history,
+                )
+                self._json(res)
+            except PermissionError as exc:
+                self._json({'error': str(exc)}, 403)
+            except FileNotFoundError as exc:
+                self._json({'error': str(exc)}, 404)
+            except ValueError as exc:
+                self._json({'error': str(exc)}, 400)
+            except Exception as exc:
+                self._json({'error': f'预览读取失败：{exc}'}, 500)
+            return
+        if path == '/api/console/sidechat/create':
+            try:
+                res = console_layout.create_console_sidechat(self.server, body)
+                self._json(res)
+            except (chats.ChatError, ValueError) as exc:
+                self._json({'error': str(exc), 'not_submitted': bool(getattr(exc, 'not_submitted', True))}, 400)
+            except TimeoutError as exc:
+                self._json({'error': str(exc)}, 504)
+            except Exception as exc:
+                self.log.write(traceback.format_exc())
+                self._json({'error': f'创建侧边对话失败：{exc}'}, 500)
             return
         if path in ('/api/chat/archive','/api/chat/unarchive','/api/chat/delete'):  # a left swipe, 撤销, 已归档对话 (archives.py)
             try:
@@ -1151,12 +1340,20 @@ class Handler(BaseHTTPRequestHandler):
                     self._serve_result_file({'path':made,'size':st.st_size,'mtime':st.st_mtime_ns,'kind':'pdf','mime':'application/pdf','name':meta['path'].stem+'.pdf'})
                 elif path=='/api/file/text':
                     import file_text
-                    made=file_text.read(meta['path'])
+                    try:
+                        # _query() drops blank values. An explicitly blank offset is invalid.
+                        raw_query = urlsplit(getattr(self, 'path', '')).query
+                        params = parse_qs(raw_query, keep_blank_values=True)
+                        offset = params.get('offset', [q.get('offset', 0)])[-1]
+                        made = file_text.read(meta['path'], offset=int(offset))
+                    except ValueError:
+                        raise chat_history.HistoryError('这个位置读不了，请从头重新打开文件') from None
                     if made is None:
                         if meta.get('kind')!='text':raise chat_history.HistoryError('这个文件不提供文本预览')
                         raise chat_history.HistoryError('无法按 UTF-8、UTF-16 或 GB18030 预览，请下载原文件')
                     self._json({'text':made['text'],'name':meta['path'].name,'encoding':made['encoding'],
                                 'truncated':made['truncated'],'total_size':made['total_size'],
+                                'offset':made['offset'],'next_offset':made['next_offset'],
                                 'lines':made['lines'],'lang':meta.get('lang'),'line':meta.get('line')})
                 else:self._serve_result_file(meta,q.get('download')=='1')
         except (chat_history.HistoryError,pc_files.FileError,chats.ChatError,file_renders.RenderError,file_resources.ResourceError,OSError,ValueError,TypeError) as exc:
@@ -1434,6 +1631,7 @@ def main(argv: list[str] | None = None) -> int:
     server.claude_reads = collections.deque(maxlen=60)  # when the page last read Claude's state, and from what (10-12)
     server.tasks = activity.TaskCenter(server.codex)
     server.delegations = delegations.Delegations()
+    server.console_layout = console_layout.ConsoleLayoutStore()  # type: ignore[attr-defined]
     server.history = chat_history.History(cfg.get('roots',[]),cfg['token'],delegations=server.delegations)
     server.files = pc_files.Files(cfg['token'], inbox=cfg.get('phone_files') or None)  # type: ignore[attr-defined]
     server.references = composer_references.References(server.history, files=server.files)

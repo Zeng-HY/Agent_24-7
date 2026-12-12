@@ -29,7 +29,7 @@
   for(const b of [add,model,perm]){b.type='button';tools.append(b);}$('cvBtn').before(tools);
   add.onclick=()=>codexUI.openAttachments(add);model.onclick=()=>chooseModel();perm.onclick=()=>choosePermission();
   // the title bar: stop this turn
-  const stop=el('button','stop-turn','停止这一轮');stop.id='deepseekStop';stop.type='button';stop.hidden=true;stop.setAttribute('aria-label','停止这一轮');
+  const stop=el('button','stop-turn');stop.id='deepseekStop';stop.type='button';stop.hidden=true;stop.setAttribute('aria-label','停止这一轮');stop.title='停止这一轮';
   document.querySelector('.cv-top .cv-title').after(stop);window.navigationUI?.tapTick?.(stop);
   // above the box while a turn runs: the queue, then what ↑ does and 排队稍后发送
   const tray=el('div','queue-strip'),runBar=el('div','run-bar'),check=el('button','run-queue','核对待发送消息');
@@ -44,7 +44,7 @@
   const askBody=panel('deepseekAskSheet','DeepSeek 在等你');
   const subsBody=panel('deepseekSubList','这个对话的子智能体');
   const askOpen=()=>overlays.some(o=>o.id==='deepseekAskSheet');
-  stop.onclick=async()=>{const me=cur;if(!active(me)||busy)return;stop.disabled=true;stop.textContent='正在停止…';try{await api('/api/deepseek/stop',{id:me.id,expected_turn:state?.turn_id});toast('已请求停止，排队消息仍保留');}catch(e){toast(e.message,true);}finally{stop.disabled=false;stop.textContent='停止这一轮';await refresh(me);}};
+  stop.onclick=async()=>{const me=cur;if(!active(me)||busy)return;stop.disabled=true;stop.setAttribute('aria-busy','true');try{await api('/api/deepseek/stop',{id:me.id,expected_turn:state?.turn_id});toast('已请求停止，排队消息仍保留');}catch(e){toast(e.message,true);}finally{stop.disabled=false;stop.setAttribute('aria-busy','false');await refresh(me);}};
   const EFFORT={off:'关',none:'关',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高'};
   const PERMISSION={'read-only':'仅可查看','workspace-write':'工作区内修改','danger-full-access':'完全权限',auto:'自动审查'};  // the Harness's own names
   function modelLabel(s){
@@ -95,7 +95,7 @@
     const map=new Map(subs.map(v=>[v.id,v]));
     document.querySelectorAll('.sub-card[data-subagent]').forEach(n=>{const v=map.get(n.dataset.subagent);if(!v)return;const st=v.running?'running':'done';if(n.dataset.status===st)return;n.dataset.status=st;n.classList.toggle('running',st==='running');const chip=n.querySelector('.sub-state');if(chip)chip.textContent=st==='running'?'运行中':'已完成';});
   }
-  subBar.onclick=()=>{subsBody.replaceChildren();for(const v of subs){const row=el('div','codex-card');row.append(el('b','',v.label||'子智能体'));row.append(el('span','hint',v.running?'运行中':'已完成'));subsBody.append(row);}subsBody.append(el('p','hint','子智能体自己的过程记录只在电脑上能打开；这里显示的是这个对话开过哪些、现在什么状态。'));openSheet('deepseekSubList');};
+  subBar.onclick=()=>{subsBody.replaceChildren();for(const v of subs){const row=el('div','codex-card');row.append(el('b','',v.label||'子智能体'));row.append(el('span','hint',v.running?'运行中':'已完成'));subsBody.append(row);}subsBody.append(el('p','hint',document.documentElement.dataset.console==='1'?'子智能体的详细过程记录仅在 DeepSeek Harness 原窗口内查看；这里列出当前会话启动过的子智能体与状态。':'子智能体自己的过程记录只在电脑上能打开；这里显示的是这个对话开过哪些、现在什么状态。'));openSheet('deepseekSubList');};
   function pendingKey(me){return 'lbr_deepseek_pending_'+me.id;}
   function paintRun(me){
     // pending: a send whose outcome is not known; not while one is going out (it is noted just before), the bubble says so
@@ -202,13 +202,13 @@
     const key=pendingKey(me);let previous;try{previous=JSON.parse(localStorage.getItem(key)||'null');}catch{}
     if(previous){await checkPending(me,true);return;}
     const references=window.referencesUI?.snapshot(me)||[],body={id:me.id,request_id:uid(),text,attachments:images.map(v=>v.meta.id),references,intent};
-    try{localStorage.setItem(key,JSON.stringify(body));}catch{showNote('无法保存发送记录，请先释放手机存储空间','bad');return;}
+    try{localStorage.setItem(key,JSON.stringify(body));}catch{showNote(document.documentElement.dataset.console==='1'?'无法保存发送记录，本地浏览器存储空间不足':'无法保存发送记录，请先释放手机存储空间','bad');return;}
     // The message shows at once as the blue bubble, 发送中… under it, as Codex's and Claude's do (workspace-ui.js, 10-22).
     // It used to stay in the box until DeepSeek had it, and only then appear in the conversation.
     const ticket={text:text.trim()||(images.length?images.length+' 张图片':'附带的文件'),started:Date.now(),state:'sending',note:'',request_id:body.request_id};
     try{workspaceUI.capture(me,ticket,{transport:'deepseek',body,images,references,originalText:text});}catch(e){localStorage.removeItem(key);toast(e.message,true);return;}
     codexUI.clearImages(me);busy=true;sending=true;controls();updateSendButton();renderMsgs(currentMessages);
-    try{const result=await api('/api/deepseek/send',body);localStorage.removeItem(key);ticket.state=intent==='queue'?'queued':'delivered';ticket.note=result.text||'';}
+    try{const result=await api('/api/deepseek/send',body);localStorage.removeItem(key);ticket.state=intent==='queue'?'queued':'delivered';ticket.note=result.text||'';window.listTouched?.();}
     catch(e){ticket.state='unconfirmed';ticket.note='发送结果待核对：'+e.message;if(active(me))showNote(ticket.note+'。不会自动重发，可点「核对待发送消息」。','warn');}
     finally{workspaceUI.update(me,ticket);busy=false;sending=false;updateSendButton();controls();if(active(me)){await loadConv(true);await refresh(me);}}
   }

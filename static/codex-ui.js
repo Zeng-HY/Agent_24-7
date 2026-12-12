@@ -102,9 +102,10 @@
     const me=current();$('codexComposerTools').hidden=!isCodex(me);$('attachmentPreviews').hidden=true;attachmentErrors.hidden=true;controlNote.hidden=true;
     paintQueue(me,states.get(me?.id));if(!me)return;
     const d=draft(me.id),s=states.get(me.id),settings=d.settings||s?.settings;
+    const onDesktop=document.documentElement.dataset.console==='1';
     const away=isCodex(me) && !!s && !s.available;
     const modelName=s?.catalog?.models?.find(m=>m.id===settings?.model)?.name || modelLabel(settings?.model);
-    $('modelChoice').querySelector('.composer-label').textContent=away ? '电脑上打开' : settings ? modelName + ' · '+(EFFORT[settings.effort]||settings.effort||'默认') : '模型';
+    $('modelChoice').querySelector('.composer-label').textContent=away ? (onDesktop?'重试读取':'电脑上打开') : settings ? modelName + ' · '+(EFFORT[settings.effort]||settings.effort||'默认') : '模型';
     const canMode=Agents.settingsNow(me.app,s).includes('mode');
     $('modelChoice').classList.toggle('is-away',away);$('modeChoice').hidden=away||!canMode;
     $('modeChoice').querySelector('.composer-label').textContent=settings?.mode==='plan'?'计划模式':'普通执行';$('modeChoice').classList.toggle('is-plan',settings?.mode==='plan');
@@ -186,7 +187,7 @@
     $('applyModel').disabled=!m||!m.efforts.includes(modelEdit.effort);$('modelNotice').textContent='使用桌面最近的模型目录。目录更新时间：'+stamp(states.get(cur.id)?.catalog?.updated_at)+'。设置在下条消息发送时生效。';
   }
   $('applyModel').onclick=()=>{if(!current())return;chooseSettings(cur,modelEdit);closeSheet('modelSheet');toast('已选择下条消息的模型与推理强度');};
-  async function openModels(){const me=current();if(!me)return;if(me.app==='codex'&&states.get(me.id)?.available===false){await openOnPC();if(active(me))await refresh(me,true);return;}await refresh(me,true);const s=states.get(me.id);if(!active(me)||!s?.available)return;modelEdit={...(draft(me.id).settings||s.settings)};renderModels();openSheet('modelSheet');}
+  async function openModels(){const me=current();if(!me)return;const onDesktop=document.documentElement.dataset.console==='1';if(me.app==='codex'&&states.get(me.id)?.available===false){if(!onDesktop){await openOnPC();if(active(me))await refresh(me,true);return;}await refresh(me,true);const retryState=states.get(me.id);if(!active(me))return;if(!retryState?.available){showNote(retryState?.reason||'Codex 状态暂时无法读取，请稍后重试','warn');return;}modelEdit={...(draft(me.id).settings||retryState.settings)};renderModels();openSheet('modelSheet');return;}await refresh(me,true);const s=states.get(me.id);if(!active(me)||!s?.available)return;modelEdit={...(draft(me.id).settings||s.settings)};renderModels();openSheet('modelSheet');}
   function openModes(){const me=current(),s=states.get(me?.id);if(!s?.available||!Agents.settingsNow(me.app,s).includes('mode'))return;const selected=draft(me.id).settings||s.settings,box=$('modeRows');box.innerHTML='';for(const [value,name,description] of [['default','普通执行','分析问题并完成你要求的操作。'],['plan','计划模式','先分析和制定计划，确认后再开始执行。']]){const b=el('button','option-card');b.setAttribute('role','radio');b.setAttribute('aria-checked',String(selected.mode===value));b.append(el('span','choice-dot'));const text=el('span','',name);text.append(el('small','',description));b.append(text);b.onclick=()=>{chooseSettings(me,{mode:value});closeSheet('modeSheet');toast('下条消息使用'+name);};box.append(b);}openSheet('modeSheet');}
   function hasChanges(me){const d=draft(me.id),s=states.get(me.id);return d.images.length>0||!!d.settings||!!window.referencesUI?.count();}
   function settleReceipt(me,ticket,result){
@@ -213,6 +214,7 @@
     try{
       const result=await api('/api/codex/send',body);if(!result.accepted)throw Error(result.text||'Codex 尚未确认接收');
       ticket.state=result.delivery_state==='queued'?'queued':'delivered';ticket.note=result.text||'已交给 Codex';
+      window.listTouched?.();
       // Preserve the live composer. The accepted send is independent of its new draft.
       if(active(me)){if(ticket.state==='queued')hideNote();else showNote(ticket.note,'ok');}
     }catch(e){

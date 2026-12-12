@@ -1689,6 +1689,10 @@ class AppToolsBridge:
                 prog = self.hooks.latest_progress(tid)
                 if prog:
                     result["hook_progress"] = prog
+            if tid in self._status_cache:
+                self._status_cache.pop(tid, None)
+            elif len(self._status_cache) >= 128:
+                self._status_cache.pop(next(iter(self._status_cache)), None)
             self._status_cache[tid] = (self._clock(), result, status_sig)
             return dict(result)
         except (codex_control.ControlError, chats.ChatError, OSError) as exc:

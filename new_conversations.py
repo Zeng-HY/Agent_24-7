@@ -199,9 +199,10 @@ class NewConversations:
         if model in (None,'') and effort in (None,''):return None
         offered={m['id']:m for m in self.options(app)['models']}
         if model not in offered:raise chats.ChatError(f'模型「{model}」不在电脑上的模型列表里，尚未创建对话；请重新选择')
-        if effort not in (None,'') and effort not in [e['id'] for e in offered[model]['efforts']]:
+        efforts={str(e['id']):e['id'] for e in offered[model]['efforts']}
+        if effort not in (None,'') and str(effort) not in efforts:
             raise chats.ChatError(f'「{model}」没有这一档推理强度，尚未创建对话；请重新选择')
-        return {'model':model,'effort':None if effort=='' else effort}
+        return {'model':model,'effort':None if effort in (None,'') else efforts[str(effort)]}
 
     def submit(self,body):
         entered=time.perf_counter()
@@ -218,6 +219,7 @@ class NewConversations:
                 supplied.pop('permission');supplied.pop('permission_confirmed')
             if not supplied['projectless']:supplied.pop('projectless')  # as stored before projectless existed
             if not supplied['settings']:supplied.pop('settings')  # and before the model could be picked
+            if body.get('silent') is True:supplied['silent']=True
             if state!='draft':
                 if data.get('submitted')!=supplied:raise chats.ChatError('此请求已经提交，不能用同一编号发送不同内容')
                 return self.status(rid)
@@ -241,6 +243,7 @@ class NewConversations:
             compiled,native=self.references.compose(app,'',text,refs,cwd=folder)
             # Store the complete immutable submission before any desktop effect.
             data={'submitted':supplied,'app':app,'folder':folder,'projectless':projectless,'text':text,'compiled':compiled,'native':native,'attachments':ids,'references':refs,'started':int(time.time()*1000)}
+            if body.get('silent') is True:data['silent']=True
             if chosen:data['settings']=chosen
             agent.prepare_new_submission(self,rid,data,body)
             self._save(rid,'creating',data,{'message':'正在创建对话…'})

@@ -17,7 +17,9 @@ class NewTests(unittest.TestCase):
         self.history=SimpleNamespace(catalog=lambda:[{'app':'codex' if i%2 else 'claude','cwd':str(p),'id':str(i),'title':p.name,'updated':i,'folder':p.name} for i,p in enumerate(self.projects)])
         self.refs=References(self.history,self.home);self.bridge=Bridge();self.bridge.data_root=self.root/'images';self.bridge.data_root.mkdir();self.service=NewConversations(self.history,self.refs,self.bridge,Mock(),self.root)
         self.codexhome=patch('new_conversations.chats.CODEX_HOME',self.home/'.codex');self.codexhome.start()
-    def tearDown(self):self.bridge.close();self.codexhome.stop();self.temp.cleanup()
+        self.codexroute=patch('codex_apptools.current_route',return_value='legacy');self.codexroute.start()
+        self.claudeheadless=patch('claude_headless.can_run_headless',return_value=False);self.claudeheadless.start()
+    def tearDown(self):self.bridge.close();self.claudeheadless.stop();self.codexroute.stop();self.codexhome.stop();self.temp.cleanup()
     def body(self):return {'request_id':self.service.create_draft()['request_id'],'app':'codex','folder':str(self.projects[0]),'text':'hello','attachments':[],'references':[]}
     def test_all_projects_not_truncated_and_saved_projects(self):
         extra=self.root/'saved';extra.mkdir();self.home.joinpath('.codex').mkdir()
@@ -77,6 +79,42 @@ class NewTests(unittest.TestCase):
         args,timeout=captured[0];args[6](1234)  # the prepare step new_claude runs once its page is ready
         claude.apply_new.assert_called_once_with(1234,'Sonnet 5.5',2);self.assertEqual(timeout,70)
         self.assertEqual(self.service._read(body['request_id'])[0],'failed')  # not sent: the phone may send again
+    def test_claude_phone_effort_is_passed_to_the_assistant_as_an_integer(self):
+        self.service.claude = Mock()
+        self.service.claude.new_options.return_value = {"models": [
+            {"id": "sample", "efforts": [{"id": 2, "label": "High"}]}]}
+        body = {**self.body(), "app": "claude", "settings": {"model": "sample", "effort": "2"}}
+        with patch("new_conversations.threading.Thread"), patch("new_conversations.chats.claude_sessions", return_value=[]):
+            self.service.submit(body)
+
+        def desktop_run(fn, *args, timeout):
+            args[6](123)
+            raise chats.InputNotSubmitted("测试结束")
+
+        self.service.desktop = Mock()
+        self.service.desktop.run.side_effect = desktop_run
+        with patch("new_conversations.chats.require_send_desktop"):
+            self.service._run(body["request_id"])
+        self.service.claude.apply_new.assert_called_once_with(123, "sample", 2)
+        self.assertIs(type(self.service.claude.apply_new.call_args.args[2]), int)
+
+    def test_claude_rejects_unknown_phone_effort(self):
+        self.service.claude = Mock()
+        self.service.claude.new_options.return_value = {"models": [
+            {"id": "sample", "efforts": [{"id": 2, "label": "High"}]}]}
+        body = {**self.body(), "app": "claude", "settings": {"model": "sample", "effort": "9"}}
+        with self.assertRaisesRegex(chats.ChatError, "「sample」没有这一档推理强度，尚未创建对话；请重新选择"):
+            self.service.submit(body)
+
+    def test_codex_phone_effort_preserves_strings_and_normalizes_empty(self):
+        catalog = {"models": [{"id": "sample", "name": "Sample", "efforts": ["xhigh"]}]}
+        with patch("new_conversations.codex_control.catalog", return_value=catalog):
+            for effort, expected in (("xhigh", "xhigh"), ("", None)):
+                body = {**self.body(), "settings": {"model": "sample", "effort": effort}}
+                with patch("new_conversations.threading.Thread"):
+                    self.service.submit(body)
+                self.assertEqual(self.service._read(body["request_id"])[1]["settings"]["effort"], expected)
+
     def test_claude_permission_only_submission(self):
         claude = self.service.claude = Mock()
         claude.new_options.return_value = {"permissions": {"options": [{"value": "auto"}]}}

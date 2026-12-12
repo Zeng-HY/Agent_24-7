@@ -46,6 +46,15 @@ EFFORT_LABELS=('Low','Medium','High','Extra','Max','Ultracode')
 # answered at once, with what the hooks and the record say now, while the window is read again in the background.
 STATE_FRESH=4
 STATE_STALE=60
+# 12-11: a warm conversation asks before switching; a restarted window can be slow to draw its composer.
+SWITCH_BUTTON='Switch model'
+SWITCH_REREAD=re.compile(r'^\s*(.+?)\s+will re-read the whole session\b',re.I)
+SWITCH_CONFIRM_WAIT=4
+SWITCH_VERIFY_WAIT=6
+MENU_WAIT=6
+MENU_WAIT_OPENED=12
+SETTING_WORDS={'model':'模型','effort':'推理强度','mode':'权限模式','fast':'快速模式'}
+SWITCH_CONFIRMED_TEXT='Claude 弹出了换模型确认，已替你点了「Switch model」；下一条消息新模型要把整段对话重读一遍，会多用一些额度。'
 
 
 def model_label(name):
@@ -108,14 +117,18 @@ def load_modes(path):
 
 
 def settings(item):
-    for root in chats.claude_index_dirs():
-        for path in root.glob('*/*/'+item['id']+'.json'):
-            try:
-                data=json.loads(path.read_text(encoding='utf-8'))
-                if data.get('sessionId')!=item['id']:continue
-                return {'model':data.get('model'),'effort':data.get('effort'),'mode':data.get('permissionMode'),
-                        'recorded_at':int(path.stat().st_mtime*1000)}
-            except (OSError,ValueError):continue
+    import app_paths
+    candidates = [p for root in chats.claude_index_dirs() for p in root.glob('*/*/'+item['id']+'.json')]
+    extra = Path(app_paths.DATA) / 'claude-headless-sessions' / (item['id'] + '.json')
+    if extra.is_file():
+        candidates.append(extra)
+    for path in candidates:
+        try:
+            data=json.loads(path.read_text(encoding='utf-8'))
+            if data.get('sessionId')!=item['id']:continue
+            return {'model':data.get('model'),'effort':data.get('effort'),'mode':data.get('permissionMode'),
+                    'recorded_at':int(path.stat().st_mtime*1000)}
+        except (OSError,ValueError):continue
     return {'model':None,'effort':None,'mode':None,'recorded_at':None}
 
 
@@ -730,10 +743,43 @@ class Controller:
                 name=next((o.get('name') for o in catalog.get('model') or [] if o.get('selected')),None)
                 if name:return name
         return None
-    def state(self,tid,fresh=False,*,refresh=None):
+    def _quiet_state(self,tid,item):
+        """Non-intrusive native state read for the PC central console: never unminimizes or touches Windows UIA."""
+        import claude_headless
+        recorded=settings(item);path=chats.conv_path(item);runtime=chats.runtime_info('claude',path) if path else {}
+        eff=claude_headless.effective_native_state(tid,recorded,self.catalogs)
+        eff_settings=eff['settings']
+        model,effort=eff_settings.get('model') or runtime.get('model'),eff_settings.get('effort')
+        if model or effort:runtime={**runtime,'model':model,'effort':effort}
+        if runtime.get('context_state')=='partial' and runtime.get('used_tokens') is not None and self.windows.get(item['id']):
+            window=self.windows[item['id']]
+            runtime={**runtime,'context_window':window,'percent':round(runtime['used_tokens']/window*100,1),
+                     'context_state':'available','approximate':True}
+        cli_id=str(item.get('cli') or (tid[6:] if tid.startswith('local_') else '')).strip()
+        busy_headless=bool(cli_id and claude_headless.is_busy_headless(cli_id))
+        running=busy_headless or (chats.summary(item).get('status')=='running')
+        modes=self.modes if self.modes else list(claude_headless.NATIVE_MODES)
+        result={'settings':eff_settings,'runtime':runtime,'available':True,'on_screen':False,'actions':[],'queued':[],
+                'running':running,'observed_at':int(time.time()*1000),'mode_options':modes,
+                'model_label':eff['model_label'],'effort_label':eff['effort_label'],'mode_label':eff['mode_label'],
+                'native_control':True,
+                'recorded_label':self._model_name(recorded.get('model')) or model_name_from_id(recorded.get('model') or model)}
+        self._hook_queued(item,result)
+        settled=self._settle(item,result,path)
+        if busy_headless and not settled.get('stop_token'):
+            settled['running']=True
+            rev=signature([tid,'headless',turn_anchor(path)])
+            settled['stop_revision']=rev
+            settled['stop_token']=self._ticket(tid,'headless_stop',{'cli_id':cli_id},rev)
+        return self._held(tid,settled)
+    def state(self,tid,fresh=False,silent=False,*,refresh=None):
         if refresh is not None:fresh=refresh
         if self.sdk is not None and self.sdk.owns(tid):
             return self.sdk.state(tid,refresh=fresh)
+        if silent:
+            with self.lock:
+                item=chats.find('claude',tid)
+                return self._quiet_state(tid,item)
         with self.lock:
             # self.cache[tid]: (when, what was answered, the window's own part or None)
             old=self.cache.get(tid)
@@ -837,10 +883,106 @@ class Controller:
                 if value['id']==tid and value['kind']==kind and value['option']==option and value['revision']==revision and now-value['created']<60:return token
             token=secrets.token_hex(16);self.choices[token]={'id':tid,'kind':kind,'option':option,'revision':revision,'created':now}
             return token
+    def _screen_names(self,root):
+        try:title=(self.desktop._claude_title(root) or '').strip() or '无'
+        except Exception as exc:title=f'读不到（{type(exc).__name__}）'
+        boxes=[]
+        try:
+            for kind in ('WindowControl','MenuControl'):
+                boxes.extend(c for c in self.desktop._find(root,kind) if not c.IsOffscreen)
+            names=[chats.one_line(name,40) for c in boxes if (name:=(c.Name or '').strip())]
+            frames='、'.join(names[:5]) or '无'
+        except Exception as exc:frames=f'读不到（{type(exc).__name__}）'
+        try:
+            names=[]
+            def collect(scope,filtered=False):
+                for c in self.desktop._find(scope,'ButtonControl'):
+                    if c.IsOffscreen:continue
+                    name=(c.Name or '').strip()
+                    if filtered and not (name.startswith('Model: ') or name==SWITCH_BUTTON):continue
+                    label=chats.one_line(name,40)
+                    if label and label not in names:names.append(label)
+                    if len(names)==12:break
+            for box in boxes:
+                collect(box)
+                if len(names)==12:break
+            if len(names)<12:
+                dock=self.desktop._claude_dock(root)
+                if dock is not None:collect(dock)
+            if len(names)<12:collect(root,True)
+            buttons='、'.join(names) or '无'
+        except Exception as exc:buttons=f'读不到（{type(exc).__name__}）'
+        return chats.one_line(f'页面：{title}；框：{frames}；按钮：{buttons}',400)
+
+    def _log_setting(self,item,what,reason,root=None):
+        try:
+            log=getattr(self.desktop,'log',None)
+            if not log:return
+            title=chats.one_line(item.get('title') or ('新对话' if item.get('id')=='__new__' else str(item.get('id',''))),30)
+            try:screen=self._screen_names(root if root is not None else self.desktop._claude_root()[1])
+            except Exception as exc:screen=f'读不到电脑上的界面（{type(exc).__name__}）'
+            log(f'Claude「{title}」：{what}没成：{reason}；{screen}')
+        except Exception:pass
+
+    def _confirm_model_switch(self,item,name,names):
+        # On 12-11 the modal hid the composer, so look for it before dismissing any menu.
+        started=time.monotonic()
+        deadline=started+SWITCH_CONFIRM_WAIT
+        def refuse(reason):
+            self.menu_context=None
+            self._log_setting(item,f'手机切到「{name}」时的确认框',reason,root)
+            raise chats.ChatError(f'电脑上的 Claude 弹出了换模型确认，{reason}，没有替你点；请在电脑上处理')
+        while True:
+            try:
+                try:_,root,doc=self._document(item)
+                except chats.ChatError as exc:
+                    self.menu_context=None
+                    self._log_setting(item,f'手机切到「{name}」',str(exc))
+                    raise
+                if any(model_label(c.Name)==name for c in self._buttons(doc)
+                       if (c.Name or '').startswith('Model: ') and self._own(c)):return False
+                found=[c for c in self.desktop._find(root,'ButtonControl',SWITCH_BUTTON) if not c.IsOffscreen]
+                if len(found)>1:refuse(f'电脑上有 {len(found)} 个「Switch model」按钮')
+                if found and self._enabled(found[0]):
+                    box=found[0]
+                    for _ in range(8):
+                        box=box.GetParentControl()
+                        if box is None or box.ControlTypeName=='DocumentControl':refuse('确认框的样子和预想的不一样')
+                        if (box.ControlTypeName=='WindowControl' or (box.Name or '').strip().startswith(SWITCH_BUTTON)
+                            or any(SWITCH_REREAD.match(t.Name or '') for t in self.desktop._find(box,'TextControl'))):break
+                    else:refuse('确认框的样子和预想的不一样')
+                    texts=[(c.Name or '').strip() for c in [box,*self.desktop._find(box,'TextControl')]]
+                    for t in texts:
+                        match=SWITCH_REREAD.match(t)
+                        if match:
+                            label=match.group(1).strip()
+                            if label not in ('Claude',name) and not label.startswith(name+' '):
+                                refuse(f'确认框说要换成「{label}」，和手机上选的「{name}」对不上')
+                    others=[n for n in names if n!=name and any(n in t for t in texts)]
+                    if others and not any(name in t for t in texts):
+                        refuse(f'确认框提到「{others[0]}」，没提手机上选的「{name}」')
+                    break
+                if time.monotonic()>=deadline:
+                    if found:refuse('「Switch model」按钮点不了')
+                    return False
+            except COMError:
+                if time.monotonic()>=deadline:return False
+            time.sleep(.15)
+        self._invoke(found[0])
+        log=getattr(self.desktop,'log',None)
+        if log:
+            title=chats.one_line(item.get('title') or ('新对话' if item.get('id')=='__new__' else str(item.get('id',''))),30)
+            log(f'Claude「{title}」：手机切到「{name}」时电脑弹出「Switch model?」，已点「Switch model」（{time.monotonic()-started:.1f} 秒）')
+        return True
+
     def _menu(self,item,kind,page=None):
         # page: the new-session page as _new_page gives it, instead of the conversation item names (10-14)
         if kind not in ('model','effort','mode','fast'):raise chats.ChatError('未知设置项')
-        hwnd,root,doc=page or self._document(item,True)
+        opened=False
+        if page:hwnd,root,doc=page
+        else:
+            try:hwnd,root,doc=self._document(item)
+            except chats.ChatError:hwnd,root,doc=self._document(item,True);opened=True
         self.desktop._claude_show(hwnd)  # a minimised window draws no menu and reads stale (10-12)
         if self.menu_context and self.menu_context!=(item['id'],kind):
             if self.menu_context[0]==item['id']:self._dismiss_popup(item,page)
@@ -852,10 +994,17 @@ class Controller:
         triggers=[c for c in buttons if match(c)]
         # A pick made on the phone while the PC showed another conversation switches the PC first (10-12); the
         # buttons by the message box are drawn a moment after the page itself.
-        deadline=time.monotonic()+6
+        wait=MENU_WAIT_OPENED if opened else MENU_WAIT
+        deadline=time.monotonic()+wait
         while (len(triggers)!=1 or not self._enabled(triggers[0])) and time.monotonic()<deadline:
             time.sleep(.25);buttons=[c for c in self._buttons(doc) if self._candidate(c) and self._own(c)];triggers=[c for c in buttons if match(c)]
-        if len(triggers)!=1 or not self._enabled(triggers[0]):raise chats.ChatError('没有找到唯一可用的 Claude 设置按钮')
+        if len(triggers)!=1 or not self._enabled(triggers[0]):
+            n=sum(1 for c in triggers if self._enabled(c))
+            self._log_setting(item,f'打开{SETTING_WORDS[kind]}菜单',f'没有找到唯一可用的设置按钮（找到 {len(triggers)} 个，能点的 {n} 个，等了 {wait} 秒）',root)
+            try:blocked=any(not c.IsOffscreen for c in self.desktop._find(root,'ButtonControl',SWITCH_BUTTON))
+            except Exception:blocked=False
+            if blocked:raise chats.ChatError('电脑上的 Claude 正开着换模型确认框，请先在电脑上处理')
+            raise chats.ChatError('没有找到唯一可用的 Claude 设置按钮')
         menu=root.MenuControl(searchDepth=85)
         if menu.Exists(.2,.1):
             if self.menu_context!=(item['id'],kind):
@@ -936,9 +1085,10 @@ class Controller:
             pass
         return {}
 
-    def catalog(self,tid,fresh=False):
+    def catalog(self,tid,fresh=False,silent=False):
+        if self.sdk is not None and self.sdk.owns(tid):return self.sdk.catalog(tid,fresh=fresh)
+        if silent:return self._desktop_catalog(tid,fresh,True)
         if self.sdk is None:return self._desktop_catalog(tid,fresh)
-        if self.sdk.owns(tid):return self.sdk.catalog(tid,fresh=fresh)
         result=dict(self._desktop_catalog(tid,fresh))
         rows=[dict(row) for row in result.get("model",[])]
         for model in self._probe_models(force=fresh).get("models",[]):
@@ -952,13 +1102,18 @@ class Controller:
                 rows.append(row)
             if not row.get("description"):row["description"]=model.get("description","")
             if selected and not result.get("effort") and model.get("efforts"):
-                result["effort"]=[{"name":name,"selected":False} for name in model["efforts"]]
+                result["effort"]=[{"name":e["label"] if isinstance(e,dict) else e,"selected":False} for e in model["efforts"]]
                 result.pop("effort_reason",None)
         result["model"]=rows
         return result
 
-    def _desktop_catalog(self,tid,fresh=False):
+    def _desktop_catalog(self,tid,fresh=False,silent=False):
         """Cache display data only. Every mutation resolves a fresh native control."""
+        if silent:
+            import claude_headless
+            with self.lock:
+                item=chats.find('claude',tid)
+                return claude_headless.build_native_catalog(tid,settings(item),self.catalogs)
         with self.lock:
             item=chats.find('claude',tid);recorded=settings(item)
             cached=self.catalogs.get(tid)
@@ -1164,13 +1319,27 @@ class Controller:
             except (chats.ChatError,COMError) as exc:fresh['effort']=[];fresh['effort_reason']=plain_error(exc)
         self.catalogs[tid]=fresh;self._save_catalogs()
         return fresh
-    def select_setting(self,tid,kind,name="",value=None,expected_model=None):
+    def select_setting(self,tid,kind,name="",value=None,expected_model=None,silent=False):
         if self.sdk is not None:
             if self.sdk.owns(tid):
                 return self.sdk.set_setting(tid,kind,name=name,value=value,expected_model=expected_model)
-            if tid.startswith("local_") and kind=="fast":
+            if not silent and tid.startswith("local_") and kind=="fast":
                 raise chats.InputNotSubmitted("仅后端会话支持直接切换 Fast 模式")
         if kind not in ('model','effort','fast','mode'):raise chats.ChatError('未知设置项')
+        if silent:
+            import claude_headless
+            with self.lock:
+                item=chats.find('claude',tid)
+                recorded=settings(item)
+                eff=claude_headless.apply_native_setting(tid,recorded,kind,name,value,self.catalogs)
+                self.cache.pop(tid,None)
+                return {
+                    'ok':True,
+                    'native':True,
+                    'text':f"已切换为 {eff['model_label'] if kind=='model' else eff['mode_label'] if kind=='mode' else eff['effort_label'] or name}（下条消息后台原生生效）",
+                    'state':self._quiet_state(tid,item),
+                    'catalog':claude_headless.build_native_catalog(tid,recorded,self.catalogs),
+                }
         with self.lock:
             if expected_model is not None and settings(chats.find('claude',tid)).get('model')!=expected_model:
                 raise chats.ChatError('桌面模型已变化，请刷新选项后重选')
@@ -1191,11 +1360,16 @@ class Controller:
             result=self.choose(tid,option['token'],value if kind=='effort' else None)
             if kind=='mode':return self._mode_applied(tid,name,result)
             if kind=='model':
-                deadline=time.monotonic()+6
+                deadline=time.monotonic()+SWITCH_VERIFY_WAIT
                 while result.get('state',{}).get('model_label')!=name and time.monotonic()<deadline:
                     time.sleep(.3);result['state']=self.state(tid,True)
                 if result.get('state',{}).get('model_label')!=name:
                     self.catalogs.pop(tid,None)
+                    shown=result.get('state',{}).get('model_label') or '读不到'
+                    try:
+                        item=chats.find('claude',tid)
+                        self.desktop.run(lambda:self._log_setting(item,f'手机切到「{name}」',f'等了 {SWITCH_VERIFY_WAIT} 秒，电脑上还是「{shown}」'),timeout=10)
+                    except Exception:pass
                     raise chats.ChatError('模型切换尚未核对，请查看桌面：'+result.get('state',{}).get('reason',''))
             if kind=='fast':
                 observed=self.menu(tid,'fast');self.close_menu(tid)
@@ -1234,8 +1408,13 @@ class Controller:
             temp=self.modes_path.with_suffix('.tmp');temp.parent.mkdir(parents=True,exist_ok=True)
             temp.write_text(json.dumps({'version':MODES_VERSION,'modes':modes},ensure_ascii=False),encoding='utf-8');temp.replace(self.modes_path)
         except OSError:pass
-    def menu(self,tid,kind):
+    def menu(self,tid,kind,silent=False):
         if self.sdk is not None and self.sdk.owns(tid):return self.sdk.menu(tid,kind)
+        if silent:
+            import claude_headless
+            with self.lock:
+                item=chats.find('claude',tid)
+                return claude_headless.build_native_menu(tid,settings(item),kind,self.catalogs)
         with self.lock:
             item=chats.find('claude',tid)
             def run():
@@ -1245,7 +1424,17 @@ class Controller:
             result=self.desktop.run(run,timeout=40)
             if kind=='mode':self._remember_modes([{'name':v['name'],'type':v['type']} for v in result['items']])
             return result
-    def choose(self,tid,token,value=None):
+    def choose(self,tid,token,value=None,silent=False):
+        if isinstance(token,str) and token.startswith('native:'):
+            import claude_headless
+            parts=token.split(':',2)
+            kind=parts[1] if len(parts)>1 else ''
+            target=parts[2] if len(parts)>2 else ''
+            with self.lock:
+                item=chats.find('claude',tid);recorded=settings(item)
+                claude_headless.apply_native_setting(tid,recorded,kind,target,value,self.catalogs)
+                self.cache.pop(tid,None)
+                return {'ok':True,'native':True,'text':'已在后台更新会话设置','state':self._quiet_state(tid,item)}
         with self.lock:
             with Controller.ticket_lock:ticket=self.choices.pop(token,None)
             if not ticket or ticket['id']!=tid or time.monotonic()-ticket['created']>=120:raise chats.ChatError('选项已过期，请重新打开面板')
@@ -1265,14 +1454,28 @@ class Controller:
                       else '已改为插话，等下一次交给 Claude')
                 try:return {'ok':True,'text':text,'state':self.state(tid,True)}
                 except Exception:return {'ok':True,'text':text}
+            if ticket['kind']=='headless_stop':
+                import claude_headless
+                cli_id=str(ticket['option'].get('cli_id') or (tid[6:] if tid.startswith('local_') else '')).strip()
+                killed=claude_headless.stop_headless(cli_id)
+                if self.hooks is not None and self.hooks.is_active(tid):
+                    try:self.hooks.request_stop(tid)
+                    except Exception:pass
+                self.cache.pop(tid,None)
+                text='已在后台停止当前轮次' if killed else '已发送停止请求'
+                try:return {'ok':True,'text':text,'killed':killed,'state':self.state(tid,True,silent=True)}
+                except Exception:return {'ok':True,'text':text,'killed':killed}
             if ticket['kind']=='stop' and self.hooks is not None and self.hooks.is_active(tid):
+                import claude_headless
                 hs=self._hook_status(item)
                 cur_rev=signature([tid,hs['anchor']]) if hs and hs['running'] and hs['anchor'] else None
                 if not hs or not hs['running'] or cur_rev!=ticket['revision']:
                     raise chats.ChatError('该轮已经结束或进入下一轮，未执行停止')
+                cli_id=str(item.get('cli') or (tid[6:] if tid.startswith('local_') else '')).strip()
+                headless_killed=claude_headless.stop_headless(cli_id) if cli_id else False
                 stop_info=self.hooks.request_stop(tid)
                 clicked_window=False
-                if winctl.input_desktop_ready():
+                if not headless_killed and not stop_info.get('killed') and not silent and winctl.input_desktop_ready():
                     def try_window_stop():
                         try:
                             _,_,doc=self._document(item,False)
@@ -1289,10 +1492,12 @@ class Controller:
                 text=('已结束当前命令并请求停止' if stop_info.get('killed')
                       else '已在电脑上停止' if clicked_window
                       else '已请求停止，等待当前步骤结束后停下')
-                try:return {'ok':True,'text':text,'killed':bool(stop_info.get('killed')),'state':self.state(tid,True)}
+                try:return {'ok':True,'text':text,'killed':bool(stop_info.get('killed')),'state':self.state(tid,True,silent=silent)}
                 except Exception:return {'ok':True,'text':text,'killed':bool(stop_info.get('killed'))}
+            if silent:
+                raise chats.ChatError('中控台后台静默模式不直接点选原厂窗口控件；如需在原厂界面处理，请点右上角在原厂应用中打开')
             def run():
-                dock=None;went=None;started=time.monotonic()
+                dock=None;went=None;started=time.monotonic();confirmed=False
                 if ticket['kind'] in ('steer_queued','stop','action'):  # what is clicked must be what Claude shows now
                     try:self.desktop._claude_show(self._document(item)[0])
                     except Exception:pass  # not on screen, or no window: the checks below say so
@@ -1329,9 +1534,12 @@ class Controller:
                     self.desktop.log(f"Claude「{item['title']}」：手机上选了「{label}」{after}（{time.monotonic()-started:.1f} 秒）")
                 else:
                     self._invoke(targets[0])
+                    if ticket['kind']=='model':
+                        confirmed=self._confirm_model_switch(item,ticket['option']['name'],[v['name'] for _,v in options])
                     if ticket['kind'] in ('model','effort','mode','fast'):self._dismiss_popup(item)
                 self.menu_context=None;time.sleep(.3)
                 text={'Next':'已在电脑上选好，并点了「下一题」','Submit':'已在电脑上选好并提交'}.get(went,'已在电脑上选好' if went=='' else None)
+                if confirmed:text=SWITCH_CONFIRMED_TEXT
                 return {'ok':True,'text':text or ('已请求立即补充，等待 Claude 读取' if ticket['kind']=='steer_queued' else '已操作，下面显示重新读取的桌面状态'),'state':self._held(tid,self._read(item))}
             try:return self.desktop.run(run,timeout=40)
             finally:self.cache.pop(tid,None)
@@ -1357,7 +1565,7 @@ class Controller:
                     return 'list',[]
             except COMError:continue
         return ('other',[]) if groups else None  # a box that asks something else: the PC and the record disagree
-    def next_step(self,tid,tool_id,index,label):
+    def next_step(self,tid,tool_id,index,label,silent=False,handler=None):
         """A button of the next-step box that ends a Claude turn (10-16), as if clicked on the desktop. Only while the
         record's open box is this one (the same call) with this button. The desktop's box that asks the same question with
         as many buttons gets the same one pressed (a reply button must bear this label there too; an app button shows the
@@ -1368,6 +1576,18 @@ class Controller:
             if not box or box['tool_id']!=tool_id:raise chats.ChatError('这个框已经不在了：回复过了，或者已经是新的一轮。刷新看看')
             if not 0<=index<len(box['actions']) or box['actions'][index]['label']!=label:raise chats.ChatError('框里的按钮变了，刷新后再点')
             action=box['actions'][index]
+            if silent:
+                if 'action' in action or 'message' not in action:
+                    raise chats.ChatError(f'「{label}」属于 Claude 原厂窗口专属操作，如需执行请点右上角在原厂应用中打开')
+                import claude_headless
+                if handler is None:
+                    raise chats.ChatError('后台通道未就绪，请直接在输入框发送')
+                # A side chat has no tab in the Claude window, so it may not fall through to the window route below.
+                sf=item.get('spawned_from');side=isinstance(sf,dict) and bool(sf.get('btw'))
+                sent=claude_headless.send_existing_headless(handler,item,tid,action['message'],[],{'silent':True},allow_window_fallback=not side)
+                if sent is not None:
+                    self.cache.pop(tid,None)
+                    return {'ok':True,'sent':True,'text':f'已在后台发送「{label}」'}
             def run():
                 hwnd,_,_=self._document(item,True)  # the PC opens this conversation first when it shows another
                 try:self.desktop._claude_show(hwnd)
@@ -1402,10 +1622,12 @@ class Controller:
                       if c.ControlTypeName=='ButtonControl' and (c.Name or '').strip()==name and self._enabled(c) and self._own(c)]
             except COMError:continue
         return out
-    def task_step(self,tid,title,button):
+    def task_step(self,tid,title,button,silent=False):
         """Start, Do it here or the cross of a task card Claude proposed (10-16), pressed on the card on the desktop that
         bears this very title; one only, and only while it still waits there."""
         if button not in self.TASK_BUTTONS or not title.strip():raise chats.ChatError('没有这个操作')
+        if silent:
+            raise chats.ChatError('这张建议卡片属于 Claude 原厂窗口专属界面，中控台不会自动弹窗；如需处理请点右上角在原厂应用中打开')
         name=self.TASK_BUTTONS[button] or 'Dismiss suggestion '+title
         with self.lock:
             item=chats.find('claude',tid)
@@ -1425,13 +1647,17 @@ class Controller:
                 return {'ok':True,'text':'已在电脑上'+done+('，新对话会出现在列表里' if button=='start' else '')}
             try:return self.desktop.run(run,timeout=60)
             finally:self.cache.pop(tid,None)
-    def close_menu(self,tid):
+    def close_menu(self,tid,silent=False):
+        if silent and not self.menu_context:
+            return {'ok':True}
         with self.lock:
             if not self.menu_context or self.menu_context[0]!=tid:return {'ok':True}
+            if silent:
+                self.menu_context=None;return {'ok':True}
             item=chats.find('claude',tid)
             self.desktop.run(self._dismiss_popup,item,timeout=12);self.menu_context=None;return {'ok':True}
 
-    def send_steer(self,tid,text,expected_anchor,request_id,display=None):
+    def send_steer(self,tid,text,expected_anchor,request_id,display=None,silent=False):
         """Submit once, then promote only the newly observed exact-text queued item.
 
         steer_submissions keeps a repeat of the same number from being submitted twice while this service runs; the
@@ -1473,6 +1699,9 @@ class Controller:
                     self.steer_submissions[request_id]={'fingerprint':fingerprint,'result':result}
                     if recorded:deliveries._finish(request_id,result)
                     return result
+            if silent:
+                exc=chats.InputNotSubmitted('当前轮次未通过后台钩子运行或已结束，为避免唤起 Claude 桌面窗口未执行插话；可等本轮结束后直接发送')
+                refused(exc);raise exc
             def run():
                 state=self._read(item)
                 if not state.get('on_screen') or not state.get('running') or not expected_anchor or state.get('turn_anchor')!=expected_anchor:

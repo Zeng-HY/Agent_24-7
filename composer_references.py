@@ -168,14 +168,19 @@ class References:
                 try:registry.get(ref['app'])
                 except Exception:raise chats.ChatError('不能引用当前对话') from None
                 if (ref['app'],ref['id'])==(app,tid):raise chats.ChatError('不能引用当前对话')
-                item=chats.find(ref['app'],ref['id']);page=self.history.conversation(ref['app'],ref['id'],30)
+                item=chats.find(ref['app'],ref['id'])
+                from agents.base import AgentError
+                from chat_history import HistoryError
+                try:page=self.history.conversation(ref['app'],ref['id'],30)
+                except (HistoryError,AgentError) as exc:  # 12-11: nothing was sent yet, so say which part is in the way (it used to be a 500)
+                    raise chats.ChatError('引用的对话读不出来，去掉这条引用再发：'+(str(exc).splitlines() or [''])[0][:120]) from None
                 if item['id']!=ref['id']:raise chats.ChatError('对话身份已变化，请重新选择')
                 public=[m for m in page['messages'] if m['role'] in ('user','assistant') and not m.get('thinking')][-6:]  # not Claude's thinking lines (10-15)
                 budget=3500;recent=[]
                 for m in reversed(public):
                     text=m['text'][-min(1200,budget):];recent.append({'role':m['role'],'time':m.get('time'),'text':text,'truncated':len(text)<m.get('length',len(m['text']))});budget-=len(text)
                     if budget<=0:break
-                conversations.append({'app':ref['app'],'id':item['id'],'title':item['title'],'record_path':str(path) if (path:=chats.conv_path(item)) else None,
+                conversations.append({'app':ref['app'],'id':item['id'],'title':item['title'],'record_path':str(path) if (path:=registry.get(ref['app']).reference_path(item)) else None,
                                       'note':'最近公开消息摘录，不代表完整历史','messages':list(reversed(recent))})
             elif ref['kind'] in FILE_KINDS:
                 if self.files is None:raise chats.ChatError('附文件的功能暂时不可用，请刷新页面')

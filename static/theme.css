@@ -90,3 +90,88 @@
 .code-wrap>pre>code,.bub .code-wrap>pre>code,.activity-progress .code-wrap>pre>code{padding:0;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;white-space:inherit;overflow-wrap:inherit}
 .code-wrap.original-lines>pre{white-space:pre;overflow-wrap:normal}
 :root[data-theme=dark] .code-wrap>pre,:root[data-theme=dark] .code-wrap>pre>code{background:transparent;color:inherit}
+
+.tp-callout {
+  margin: 12px 0 !important;
+  padding: 10px 14px !important;
+  border-left: 3.5px solid #3b82f6 !important;
+  border-radius: 10px !important;
+  background: rgba(59, 130, 246, 0.06) !important;
+  color: var(--text) !important;
+}
+
+.tp-callout-title {
+  font-family: var(--console-ui-font, inherit);
+  font-size: 12.5px;
+  font-weight: 650;
+  margin-bottom: 4px;
+  color: #2563eb;
+}
+
+:root[data-theme="dark"] .tp-callout { background: rgba(59, 130, 246, 0.11) !important; }
+:root[data-theme="dark"] .tp-callout-title { color: #8ab4ff; }
+
+.tp-callout-tip { border-left-color: #10b981 !important; background: rgba(16, 185, 129, 0.06) !important; }
+.tp-callout-tip .tp-callout-title { color: #059669; }
+:root[data-theme="dark"] .tp-callout-tip .tp-callout-title { color: #6ee7b7; }
+
+.tp-callout-important { border-left-color: #8b5cf6 !important; background: rgba(139, 92, 246, 0.06) !important; }
+.tp-callout-important .tp-callout-title { color: #7c3aed; }
+:root[data-theme="dark"] .tp-callout-important .tp-callout-title { color: #c4b5fd; }
+
+.tp-callout-warning { border-left-color: #f59e0b !important; background: rgba(245, 158, 11, 0.07) !important; }
+.tp-callout-warning .tp-callout-title { color: #d97706; }
+:root[data-theme="dark"] .tp-callout-warning .tp-callout-title { color: #fcd34d; }
+
+.tp-callout-caution { border-left-color: #ef4444 !important; background: rgba(239, 68, 68, 0.07) !important; }
+.tp-callout-caution .tp-callout-title { color: #dc2626; }
+:root[data-theme="dark"] .tp-callout-caution .tp-callout-title { color: #fca5a5; }
+
+:root[data-theme="dark"] .tp-callout-tip { background: rgba(16, 185, 129, 0.11) !important; }
+:root[data-theme="dark"] .tp-callout-important { background: rgba(139, 92, 246, 0.12) !important; }
+:root[data-theme="dark"] .tp-callout-warning { background: rgba(245, 158, 11, 0.12) !important; }
+:root[data-theme="dark"] .tp-callout-caution { background: rgba(239, 68, 68, 0.12) !important; }
+
+/* KaTeX Math Formulas (Inline & Display Block) */
+.tp-math-inline {
+  padding: 0 1px;
+}
+
+.tp-math-block {
+  margin: 14px 0;
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.024);
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+
+:root[data-theme="dark"] .tp-math-block {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.tp-math-block .katex-display {
+  margin: 0.2em 0;
+}
+
+.new-apps button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.new-apps button .mark,
+.new-apps button .mark-img {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+.bub.user p {
+  margin: 0;
+}
+.bub.user p + p {
+  margin-top: 0.45em;
+}

@@ -21,7 +21,7 @@ from relay_vault import load,save
 from app_paths import DATA,ASSETS
 
 DOWNLOAD_URL='https://pocketagentdesk.com/download'
-ACTIONS={'toggle-settings','onboarding','hooks','skip','next','copy-link','test-push','bind','retry','account','check-update','startup','download','install','cancel-download','back','rebind','quit','site-cn','site-global'}
+ACTIONS={'toggle-settings','show-status','onboarding','hooks','skip','next','copy-link','test-push','bind','retry','account','open-console','check-update','startup','download','install','cancel-download','back','rebind','quit','site-cn','site-global'}
 SITE_ACTIONS={'site-cn':'cn','site-global':'global'}  # the status page's site buttons and the relay account page's two links
 
 HEALTH_INTERVAL=1          # seconds between local-service checks while the relay link is up
@@ -30,6 +30,8 @@ RECOVERY_WAIT=5            # first wait before a restart round; doubles up to RE
 RECOVERY_WAIT_MAX=60
 LONG_CONNECTION=600        # a round that stayed connected this long resets the wait to RECOVERY_WAIT
 REASON_REPORT_INTERVAL=600 # the same backend failure is written again only this often
+BACKEND_PROBE_TRIES=3
+BACKEND_PROBE_GAP=1
 
 
 def local_action(uri):
@@ -49,7 +51,10 @@ class DesktopController:
         self.step = 0 if self.binding.get('device') or prefs.get('onboarding_completed') is True else 1
         if self.binding.get('device') and prefs.get('onboarding_completed') is not True:
             desktop.update_preferences(onboarding_completed=True)
-        self.page = 'status'
+        self.page = 'status' if self.step else 'console'
+        self.local_backend = None
+        self.local_backend_lock = threading.Lock()
+        self.console_loaded_port = None
         self.agents = []
         self.phones = False
         self.feedback = ''
@@ -112,11 +117,15 @@ class DesktopController:
             self.detail = ''
         self.guide_session += 1
         self.step = step
-        self.page = 'status'
+        self.page = 'status' if step else 'console'
         self.settings_open = False
         self.nav_history.clear()
         if step==4:self.phones=False;self.next_poll=0
-        self.shell.local_view()
+        if step == 0 and getattr(self.shell, 'enable_console', False):
+            self.ensure_local_backend()
+            self.shell.console_view()
+        else:
+            self.shell.local_view()
         self.next_scan = 0
         if step == 2 and not self.binding.get('device'):
             self.begin_auth()
@@ -130,8 +139,9 @@ class DesktopController:
         state={'等待确认':'未绑定','连接失败':'断线重连'}.get(self.state,self.state)
         detail=self.detail if self.state in ('断线重连','连接失败','需要重新绑定','未绑定') or self.step==2 else ''
         if not detail and time.monotonic()<self.migration_flash_until:detail='迁移完成，旧目录已保留。'
+        local_page = 'status' if self.page == 'console' else self.page
         return dict(name=self.cfg.get('name') or socket.gethostname(),state=state,detail=detail,online=self.online,
-            page=self.page,step=self.step,agents=self.agents,bound=bound,phones=self.phones,feedback=self.feedback,copied=time.monotonic()<self.copied_until,
+            page=local_page,step=self.step,agents=self.agents,bound=bound,phones=self.phones,feedback=self.feedback,copied=time.monotonic()<self.copied_until,
             version=self.version,startup=self.startup,settingsVisible=self.settings_open,
             bindVisible=(not bound and not self.auth_active) or self.state=='需要重新绑定',rebind=self.state=='需要重新绑定',retryVisible=bound and self.state in ('断线重连','连接失败'),
             accountVisible=True,legacyVisible=not bound and not self.auth_active,updateVisible=bool(self.update_title),
@@ -144,8 +154,90 @@ class DesktopController:
             site_name=desktop.SITE_NAMES[site] if site else '自定义（'+(urlsplit(origin).netloc or origin)+'）')
 
     def show(self):
-        if self.window:
-            self.window.show();self.window.restore()
+        if not self.window:return
+        self.window.show()
+        shell=getattr(self,'shell',None)
+        if shell is not None:
+            try:shell.restore_if_minimized()
+            except Exception:pass
+
+    def console_url(self):
+        port = self.cfg.get('port', 8765)
+        tok = desktop.quote(str(self.cfg.get('token') or ''))
+        return f'http://127.0.0.1:{port}/?t={tok}&console=1&embedded=1'
+
+    def _backend_lock(self):
+        lock = getattr(self, 'local_backend_lock', None)
+        if lock is None:
+            lock = threading.Lock()
+            self.local_backend_lock = lock
+        return lock
+
+    def _stop_local_backend(self):
+        with self._backend_lock():
+            proc = getattr(self, 'local_backend', None)
+            self.local_backend = None
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+
+    def _acquire_local_backend(self, cancel=None):
+        with self._backend_lock():
+            if self.stop.is_set() or (cancel is not None and cancel.is_set()):
+                return None
+            self.cfg.setdefault('port', 8765)
+            self.cfg['bind'] = '127.0.0.1'
+            existing = getattr(self, 'local_backend', None)
+            if existing is not None and existing.poll() is not None:
+                self.local_backend = None
+                existing = None
+            if existing is not None:
+                waiter = cancel if cancel is not None else self.stop
+                for attempt in range(BACKEND_PROBE_TRIES):
+                    if desktop.healthy(self.cfg):
+                        return existing
+                    if attempt + 1 < BACKEND_PROBE_TRIES and (waiter.wait(BACKEND_PROBE_GAP) or self.stop.is_set()):
+                        return None
+                self._log('本机服务：进程还在但连探 3 次都没回应，先结束再重新启动')
+                existing.terminate()
+                try:
+                    existing.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    existing.kill()
+                    existing.wait(timeout=3)
+                self.local_backend = None
+            proc = desktop.backend(self.cfg, cancel if cancel is not None else self.stop)
+            self.local_backend = proc
+            return proc
+
+    def ensure_local_backend(self):
+        def start():
+            try:
+                self._acquire_local_backend(self.stop)
+                if not self.stop.is_set() and desktop.healthy(self.cfg) and self.shell and getattr(self.shell, 'enable_console', False):
+                    self.console_loaded_port = self.cfg['port']
+                    self.shell.ensure_console_loaded(self.console_url())
+            except Exception:
+                pass
+        threading.Thread(target=start, daemon=True).start()
+
+    def open_console(self):
+        if self.shell and getattr(self.shell, 'enable_console', False):
+            if getattr(self, 'step', 0):
+                self.guide(0)
+            else:
+                self.settings_open = False
+                self.page = 'console'
+                self.nav_history.clear()
+                self.ensure_local_backend()
+                self.shell.console_view()
+            self.show()
+            return
+        self.show()
 
     def close_window(self):
         if self.exiting:return True
@@ -198,6 +290,15 @@ class DesktopController:
                     if self.guide_session==session:self.feedback=message
                 threading.Thread(target=send,daemon=True).start()
                 return
+            if action=='show-status':
+                if getattr(self,'step',0):self.guide(0)
+                self.settings_open=False
+                self.page='status'
+                self.nav_history.clear()
+                if self.auth_active:
+                    self.auth_stop.set();self.auth_active=False;self.state='未绑定';self.detail=''
+                self.shell.local_view()
+                return
             if action=='toggle-settings' and self.page=='settings':
                 action='back'
             if action in ('account','check-update') and self.step:
@@ -229,7 +330,7 @@ class DesktopController:
                 if self.nav_history:
                     self.page,remote,self.update_title,self.update_notes=self.nav_history.pop()
                 else:
-                    self.page,remote='status',False
+                    self.page,remote=('console' if getattr(self.shell,'enable_console',False) else 'status'),False
                 self.settings_open=self.page in ('settings','update')
                 if remote:self.shell.show_account()
                 else:
@@ -238,8 +339,12 @@ class DesktopController:
                         self.auth_active=False
                         self.state='未绑定'
                         self.detail=''
-                    self.shell.local_view()
+                    if self.page=='console' and getattr(self.shell,'enable_console',False):
+                        self.shell.console_view()
+                    else:
+                        self.shell.local_view()
             elif action=='retry':self.start_agent()
+            elif action=='open-console':self.open_console()
             elif action=='check-update':self.page='update';self.check_update()
             elif action=='download':self.download_update()
             elif action=='install':self.install_update()
@@ -279,7 +384,7 @@ class DesktopController:
                                 if cancel.is_set() or self.stop.is_set():return
                                 self.binding['device']=device;save(self.binding)
                                 if getattr(self,'step',0)==2:self.step=3;self.next_scan=0
-                                self.auth_active=False;self.settings_open=False;self.page='status';self.detail='';self.shell.clear_account();self.shell.local_view();self.shell.sync();self.start_agent();self.show();return
+                                self.auth_active=False;self.settings_open=False;self.page='status' if getattr(self,'step',0) else ('console' if getattr(self.shell,'enable_console',False) else 'status');self.detail='';self.shell.clear_account();self.shell.sync();self.start_agent();self.show();return
                         except desktop.ApiError as exc:
                             if exc.code in ('binding_expired','binding_not_found'):
                                 self.detail='请求已更新，请在登录窗口重新确认。';break
@@ -374,6 +479,22 @@ class DesktopController:
             self._log(f'本机服务：没启动起来（{message}），{wait:g} 秒后再试')
             reports[message]=now+REASON_REPORT_INTERVAL
 
+    def _load_console(self):
+        shell=getattr(self,'shell',None)
+        if not shell or not getattr(shell,'enable_console',False):return
+        try:shell.ensure_console_loaded(self.console_url())
+        except Exception as exc:self._console_failed(exc)
+
+    def _console_failed(self,exc):
+        now=time.monotonic()
+        reports=getattr(self,'_backend_reports',None)
+        if reports is None:reports=self._backend_reports={}
+        key='console:'+type(exc).__name__
+        next_at=reports.get(key)
+        if next_at is None or now>=next_at:
+            self._log(f'中控台：页面没能载入（{type(exc).__name__}），手机连接照常')
+            reports[key]=now+REASON_REPORT_INTERVAL
+
     async def run_agent(self,cancel):
         wait=RECOVERY_WAIT
         while not self.stop.is_set() and not cancel.is_set():
@@ -394,13 +515,14 @@ class DesktopController:
         owned=None;outcome='stopped';next_wait=wait;long_online=False;online_since=None
         try:
             try:
-                owned=await asyncio.to_thread(desktop.backend,self.cfg,cancel)
+                owned=await asyncio.to_thread(self._acquire_local_backend,cancel)
             except asyncio.CancelledError:raise
             except ValueError as exc:
                 if self.stop.is_set() or cancel.is_set():return 'stopped',wait
                 self.online=False;self.state='连接失败';self.detail=str(exc)
                 self._backend_failed(str(exc),wait)
                 return 'backend',wait
+            self._load_console()
             def state(value):
                 nonlocal online_since
                 self.online=value=='online'
@@ -442,10 +564,14 @@ class DesktopController:
                 with contextlib.suppress(Exception):task.exception()
             return outcome,next_wait
         finally:
-            if owned is not None and owned.poll() is None:
-                owned.terminate()
-                try:owned.wait(timeout=5)
-                except subprocess.TimeoutExpired:owned.kill();owned.wait(timeout=3)
+            console_using = bool(self.shell and getattr(self.shell, 'enable_console', False))
+            if outcome == 'local' or self.stop.is_set() or not console_using:
+                if getattr(self, 'local_backend', None) is not None:
+                    self._stop_local_backend()
+                elif owned is not None and owned.poll() is None:
+                    owned.terminate()
+                    try:owned.wait(timeout=5)
+                    except subprocess.TimeoutExpired:owned.kill();owned.wait(timeout=3)
             self.online=False
 
     def check_update(self):
@@ -487,6 +613,7 @@ class DesktopController:
         self.stop.set();self.auth_stop.set();self.agent_stop.set();self.cancel_download.set()
         if self.shell:self.shell.clear_account()
         if self.worker:self.worker.join(timeout=25)
+        self._stop_local_backend()
         if self.icon:self.icon.stop()
         if self.shell:self.shell.close()
         if self.window:self.window.destroy()
@@ -498,6 +625,13 @@ class DesktopController:
         try:
             self.shell.invoke(lambda:self.shell.local.CoreWebView2.ExecuteScriptAsync('window.render('+json.dumps(view)+')'))
         except Exception:pass
+
+    def _initial_window(self):
+        if getattr(self,'step',1)!=0:return 440,640,(380,520)
+        try:record=desktop.console_window_record(desktop.preferences().get('console_window')) if hasattr(self,'cfg') else None
+        except Exception:record=None
+        w,h=desktop.console_initial_size(record,*desktop.primary_work_area())
+        return w,h,(min(desktop.CONSOLE_MIN_SIZE[0],w),min(desktop.CONSOLE_MIN_SIZE[1],h))
 
     def run(self):
         import webview,pystray
@@ -511,10 +645,12 @@ class DesktopController:
             except OSError:pass
         from PIL import Image
         webview.settings['ALLOW_FILE_URLS']=False;webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=False
-        self.window=webview.create_window('遥应',html='<html></html>',width=440,height=640,min_size=(380,520),hidden=self.hidden,js_api=None,background_color=init_bg)
+        init_w,init_h,init_min=self._initial_window()
+        self.window=webview.create_window('遥应',html='<html></html>',width=init_w,height=init_h,min_size=init_min,hidden=self.hidden,js_api=None,background_color=init_bg)
         def configure():
             from relay_shell import Shell
-            self.shell=Shell(self)
+            lazy_rem=bool(self.binding.get('device') and getattr(self,'step',1)==0)
+            self.shell=Shell(self,lazy_remote=lazy_rem,enable_console=True)
             self.ui_ready.set()
         self.window.events.before_show+=configure
         self.window.events.loaded+=lambda:self.ui_ready.set()
@@ -526,6 +662,7 @@ class DesktopController:
         def action(name):return lambda icon,item:threading.Thread(target=self.dispatch,args=(name,),daemon=True).start()
         self.icon=pystray.Icon('AgentRemote',dim,'遥应',menu=pystray.Menu(
             pystray.MenuItem('打开主窗口',lambda icon,item:self.show(),default=True),
+            pystray.MenuItem('打开电脑中控台',action('open-console')),
             pystray.MenuItem('账号与电脑',action('account')),
             pystray.MenuItem('检查更新',action('check-update')),
             pystray.MenuItem('开机时启动',action('startup'),checked=lambda item:self.startup),
@@ -535,6 +672,7 @@ class DesktopController:
         def loop():
             self.ui_ready.wait(20)
             if self.binding.get('device'):self.start_agent()
+            if self.shell and getattr(self,'step',1)==0:self.ensure_local_backend()
             threading.Thread(target=self.instance.listen,args=(self.stop,self.show),daemon=True).start()
             previous=None;tray=None
             def tick():

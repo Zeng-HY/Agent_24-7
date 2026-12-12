@@ -279,44 +279,46 @@ def build() -> dict:
                 calls.append(["claude.session_actions.change", tid, archived])
 
         class FakeClaude:
+            # dev.74: the routes hand every call silent= (and display= / handler=) as claude_control.py takes them.
+            # The recorded calls keep their old shape: these words decide how the PC does it, not what a phone gets back.
             def __init__(self):
                 self.session_actions = FakeClaudeSessionActions()
 
-            def state(self, tid, fresh=False):
+            def state(self, tid, fresh=False, silent=False):
                 calls.append(["claude.state", tid, fresh])
                 return {"available": True, "running": True, "stop_token": "tok-stop", "actions": []}
 
-            def menu(self, tid, kind):
+            def menu(self, tid, kind, silent=False):
                 calls.append(["claude.menu", tid, kind])
                 return {"kind": kind, "items": [{"name": "Sonnet", "selected": True}]}
 
-            def catalog(self, tid, fresh):
+            def catalog(self, tid, fresh, silent=False):
                 calls.append(["claude.catalog", tid, fresh])
                 return {"model": [{"name": "Sonnet", "selected": True}]}
 
-            def select_setting(self, tid, kind, name, value, expected_model):
+            def select_setting(self, tid, kind, name, value, expected_model, silent=False):
                 calls.append(["claude.select_setting", tid, kind, name, value, expected_model])
                 return {"ok": True, "kind": kind, "name": name}
 
-            def choose(self, tid, token, value):
+            def choose(self, tid, token, value, silent=False):
                 calls.append(["claude.choose", tid, token, value])
                 if token == "expired":
                     raise chats.ChatError("选项已过期，请重新打开面板")
                 return {"ok": True, "text": "已操作"}
 
-            def close_menu(self, tid):
+            def close_menu(self, tid, silent=False):
                 calls.append(["claude.close_menu", tid])
                 return {"ok": True}
 
-            def next_step(self, tid, tool_id, index, label):
+            def next_step(self, tid, tool_id, index, label, silent=False, handler=None):
                 calls.append(["claude.next_step", tid, tool_id, index, label])
                 return {"ok": True, "text": f"已在电脑上点了「{label}」"}
 
-            def task_step(self, tid, title, button):
+            def task_step(self, tid, title, button, silent=False):
                 calls.append(["claude.task_step", tid, title, button])
                 return {"ok": True, "text": "已在电脑上开始了"}
 
-            def send_steer(self, tid, text, expected_turn, request_id):
+            def send_steer(self, tid, text, expected_turn, request_id, display=None, silent=False):
                 calls.append(["claude.send_steer", tid, text, expected_turn, request_id])
                 return {"ok": True, "steer_requested": True, "text": "已提交补充指令并请求立即读取"}
 

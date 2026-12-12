@@ -148,6 +148,72 @@ def update_preferences(**changes):
         value.update(changes)
         save_preferences(value)
 
+
+CONSOLE_DEFAULT_SIZE=(1360,860)  # logical pixels
+CONSOLE_MIN_SIZE=(920,580)       # logical pixels
+
+
+def console_window_record(value):
+    """The saved console window size in logical pixels, or None when it cannot be trusted. Never raises."""
+    if not isinstance(value,dict) or value.get('unit')!='logical':return None
+    w,h=value.get('width'),value.get('height')
+    if isinstance(w,bool) or isinstance(h,bool) or not isinstance(w,(int,float)) or not isinstance(h,(int,float)):return None
+    try:w,h=int(w),int(h)
+    except (ValueError,OverflowError):return None
+    if not (200<=w<=20000 and 200<=h<=20000):return None
+    return {'width':w,'height':h,'maximized':value.get('maximized') is True}
+
+
+def console_logical_size(width_px,height_px,scale):
+    """Real pixels to logical pixels, rounded."""
+    if not scale or scale<=0:scale=1.0
+    return int(width_px/scale+0.5),int(height_px/scale+0.5)
+
+
+def console_min_px(area_w,area_h,scale):
+    """Smallest console window in real pixels; a small screen lowers it to the work area minus 40."""
+    return (min(int(CONSOLE_MIN_SIZE[0]*scale+0.5),max(640,area_w-40)),
+            min(int(CONSOLE_MIN_SIZE[1]*scale+0.5),max(480,area_h-40)))
+
+
+def console_target_px(record,area_w,area_h,scale):
+    """Size to open at in real pixels: the record or the default, kept between the minimum and the work area."""
+    mw,mh=console_min_px(area_w,area_h,scale)
+    w,h=(record['width'],record['height']) if record else CONSOLE_DEFAULT_SIZE
+    return max(mw,min(int(w*scale+0.5),area_w)),max(mh,min(int(h*scale+0.5),area_h))
+
+
+def console_initial_size(record,work_w,work_h,scale):
+    """Logical size for webview.create_window: at least the minimum, at most the primary work area."""
+    w,h=(record['width'],record['height']) if record else CONSOLE_DEFAULT_SIZE
+    w,h=max(CONSOLE_MIN_SIZE[0],w),max(CONSOLE_MIN_SIZE[1],h)
+    if work_w>0 and work_h>0 and scale and scale>0:w,h=min(w,int(work_w/scale)),min(h,int(work_h/scale))
+    return max(1,w),max(1,h)
+
+
+def console_fit(bounds,target,minimum,area,screens,primary,shrink):
+    """Where the console window should go, or None to leave it. Real pixels; boxes are (x, y, width, height)."""
+    x,y,w,h=bounds;tw,th=target;mw,mh=minimum;al,at,aw,ah=area
+    if w<mw or h<mh or (shrink and (w>aw or h>ah)):
+        return al+max(0,(aw-tw)//2),at+max(0,(ah-th)//2),tw,th
+    if not any(x<sl+sw and x+w>sl and y<st+sh and y+h>st for sl,st,sw,sh in screens):
+        pl,pt,pw,ph=primary;w2,h2=min(w,pw),min(h,ph)
+        return pl+max(0,(pw-w2)//2),pt+max(0,(ph-h2)//2),w2,h2
+    return None
+
+
+def primary_work_area():
+    """(width, height, scale) of the primary screen's work area; (0, 0, 1.0) when it cannot be read."""
+    try:
+        from ctypes import wintypes
+        rect=wintypes.RECT()
+        if not ctypes.windll.user32.SystemParametersInfoW(0x0030,0,ctypes.byref(rect),0):return 0,0,1.0
+        dpi=int(ctypes.windll.user32.GetDpiForSystem())
+        if not 72<=dpi<=480:dpi=96
+        return rect.right-rect.left,rect.bottom-rect.top,dpi/96.0
+    except Exception:return 0,0,1.0
+
+
 def set_startup(enabled):
     startup(enabled)
     update_preferences(startup=enabled)
@@ -393,7 +459,7 @@ def main():
             assert (ASSETS/'remote.html').is_file()
             from message_files import references
             assert references('[file](<D:/candidate/file (1).md>)')==['D:/candidate/file (1).md']
-            for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js'):
+            for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js','console-ui.js','console.css','console-preview.js','console-preview.css','console-sidechat.js','console-sidechat.css','katex/katex.min.js','fonts/source-serif-4-latin-normal.woff2'):
                 assert (ASSETS/'static'/asset).is_file()
             import relay_controller,relay_updates,relay_instance,relay_shell
             # relay_controller loads the relay link only when it connects; 12-04 that import failed in the frozen

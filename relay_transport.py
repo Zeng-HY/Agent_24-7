@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import logging
 import secrets
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from aiohttp import web, WSMsgType, WebSocketError
 from relay_pages import scoped_page
 
@@ -17,7 +17,17 @@ CHUNK=65536
 MAX_BODY=64*1024*1024
 REQUEST_HEADERS=('Content-Type','Accept','Accept-Encoding','Range','If-Range','Last-Event-ID','User-Agent','X-Teleply-Protocol','X-Teleply-Client')
 RESPONSE_HEADERS={'content-type','content-length','content-range','accept-ranges',
-                  'content-disposition','etag','last-modified','content-encoding'}
+                  'content-disposition','etag','last-modified','content-encoding','cache-control'}
+
+STATIC_CACHE='private, max-age=31536000, immutable'
+
+def static_cache(method,target,status,pc_value):
+    """The Cache-Control a phone gets: no-store, except a versioned script or style sheet the PC itself marked."""
+    parts=urlsplit(target)
+    if (method=='GET' and status==200 and pc_value==STATIC_CACHE
+            and parts.path.endswith(('.js','.css')) and parse_qs(parts.query).get('v')):
+        return STATIC_CACHE
+    return 'no-store'
 
 # Which computer came and went, and which phone requests were turned away busy (relay_service.py keeps no access
 # log). Only a computer's id tail, counts, durations and reasons: never a URL, path, cookie, key or body.
@@ -343,7 +353,9 @@ class TunnelHub:
             if status in (502,503,504) and request.method=='GET' and (request.headers.get('Sec-Fetch-Mode')=='navigate' or 'text/html' in request.headers.get('Accept','')):
                 raise web.HTTPServiceUnavailable(text='电脑连接中断，请重试')
             headers={k:v for k,v in metadata.get('headers',{}).items() if k.lower() in RESPONSE_HEADERS and isinstance(v,str)}
-            headers.update({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Agent-Remote-Transport':'wss'})
+            pc_cache=next((v for k,v in headers.items() if k.lower()=='cache-control'),'')
+            headers={k:v for k,v in headers.items() if k.lower()!='cache-control'}
+            headers.update({'Cache-Control':static_cache(request.method,target,status,pc_cache),'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Agent-Remote-Transport':'wss'})
             if request.method=='GET' and urlsplit(target).path in ('/','/input-diagnostics') and any(k.lower()=='content-type' and 'text/html' in v for k,v in headers.items()):
                 page=bytearray()
                 while self.allowed(conn,token):

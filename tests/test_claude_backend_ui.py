@@ -25,11 +25,11 @@ class Element {
 global.window=global;
 global.el=(tag,cls,text)=>new Element(tag,text);
 global.$=id=>{if(!ids.has(id))new Element('div').id=id;return ids.get(id);};
-global.document=new Element('document');document.body=el('body');document.head=el('head');
+global.document=new Element('document');document.documentElement=el('html');document.body=el('body');document.head=el('head');
 global.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
-Object.assign(global,{cur:null,icon:()=>'',overlays:[],openSheet:noop,closeSheet:noop,
+Object.assign(global,{cur:null,icon:()=>'',esc:x=>String(x??''),overlays:[],openSheet:noop,closeSheet:noop,
   convTimer:0,setInterval:noop,workspaceUI:{canPoll:()=>true,saveScene:noop},EFFORT:{},modelLabel:s=>s,
-  readDraft:()=>'',toast:noop,Agents:{ids:()=>['claude'],list:()=>[{id:'claude'}],name:x=>x,
+  readDraft:()=>'',toast:noop,Agents:{ids:()=>['claude'],list:()=>[{id:'claude'}],name:x=>x,icon:()=>'',
   can:()=>true,cardLayout:id=>id==='claude'?'claude.v1':'',isLegacy:()=>true,settings:()=>['model']}});
 for(const name of ['updateSendButton','saveDraft','dismissOverlays','hideNote','renderRuntime',
   'updateConnection','autoGrow','renderMsgs','fitView','syncInert','pushUIState','replaceUIState'])global[name]=noop;

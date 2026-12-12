@@ -17,6 +17,11 @@
   const uid = () => [...crypto.getRandomValues(new Uint8Array(16))].map(v => v.toString(16).padStart(2, '0')).join('');
   const chatKeyOf = me => me.app + ':' + me.id;
 
+  const desktop = () => document.documentElement.dataset.console === '1';
+  const localHint = text => desktop()
+    ? text.replace(/请在电脑上(?:处理|回答)/g, '当前无法直接提交，请在原窗口处理')
+    : text;
+
   function store(me) {
     const key = chatKeyOf(me);
     let st = drafts.get(key);
@@ -35,9 +40,9 @@
   // 此刻能不能答：批准看 approve、提问看 answer；过时的卡片也灰掉。
   function whyBlocked(me, card, control) {
     const cap = card.kind === 'approval' ? 'approve' : 'answer';
-    if (!Agents.canNow(me.app, cap, control)) return Agents.noteNow(me.app, cap, control) || '请在电脑上处理';
+    if (!Agents.canNow(me.app, cap, control)) return localHint(Agents.noteNow(me.app, cap, control) || '请在电脑上处理');
     const expires = Number(card.expires_at || 0);
-    if (expires > 0 && Date.now() > expires) return '已过时，请在电脑上处理';
+    if (expires > 0 && Date.now() > expires) return localHint('已过时，请在电脑上处理');
     return '';
   }
 
@@ -198,7 +203,7 @@
         block.append(field);
       }
       if (!direct && !(q.isOther === true || q.isSecret === true) && !(q.options || []).length) {
-        block.append(el('div', 'gc-note', '这一题没有可选的答案，请在电脑上回答。'));
+        block.append(el('div', 'gc-note', localHint('这一题没有可选的答案，请在电脑上回答。')));
       }
       wrap.append(block);
     }
@@ -217,11 +222,20 @@
   }
 
   let choiceKey = '', choiceBox = null, choiceGeneration = 0;
+  const choiceSheets = [];
+  function removeChoiceNodes() {
+    for (const sheet of choiceSheets.splice(0)) {
+      closeSheet(sheet.id);
+      sheet.remove();
+    }
+    choiceBox?.remove();
+    choiceBox = null;
+  }
+
   function clearChoices() {
     choiceGeneration++;
     choiceKey = '';
-    choiceBox?.remove();
-    choiceBox = null;
+    removeChoiceNodes();
   }
 
   async function choiceRequest(path, body) {
@@ -252,46 +266,83 @@
     const path = '/api/agents/' + encodeURIComponent(me.app);
     function draw(choices) {
       if (generation !== choiceGeneration) return;
-      choiceBox?.remove();
-      choiceBox = el('div', 'composer-tools');
+      removeChoiceNodes();
+      choiceBox = el('div', 'composer-tools generic-choice-tools');
+
+      function chip(kind, title, label, rows) {
+        const btn = el('button', 'composer-chip');
+        btn.type = 'button';
+        btn.dataset.choiceKind = kind;
+        btn.setAttribute('aria-label', title);
+        btn.setAttribute('aria-haspopup', 'dialog');
+        btn.append(el('span', 'composer-label', label));
+        const sheet = el('div', 'sheet popover');
+        sheet.id = 'generic-choice-' + kind;
+        sheet.setAttribute('aria-label', title);
+        const box = el('div', 'box');
+        const list = el('div', 'sh-body');
+        for (const row of rows) {
+          const option = el('button', 'option-card', (row.selected ? '✓ ' : '') + row.name);
+          option.type = 'button';
+          option.setAttribute('aria-pressed', String(!!row.selected));
+          option.onclick = async () => {
+            closeSheet(sheet.id);
+            if (row.confirm && !await askConfirm(row.name+'？'+(row.description || ''))) return;
+            if (generation !== choiceGeneration) return;
+            choiceBox.querySelectorAll('button').forEach(node => node.disabled = true);
+            try {
+              const result = await choiceRequest(path+'/choose', {
+                id: me.id, kind: kind === 'effort' ? 'model' : kind,
+                value: row.value, effort: row.effort, confirmed: row.confirm === true
+              });
+              if (generation !== choiceGeneration) return;
+              if (!result) { removeChoiceNodes(); return; }
+              draw(result.choices);
+              const message = desktop() && kind === 'permission'
+                ? result.message.replace('跟电脑上的设置', '默认权限') : result.message;
+              toast(message);
+            } catch (error) {
+              if (generation !== choiceGeneration) return;
+              toast(error.message, true);
+              choiceBox.querySelectorAll('button').forEach(node => node.disabled = false);
+            }
+          };
+          list.append(option);
+        }
+        box.append(list);
+        sheet.append(box);
+        document.body.append(sheet);
+        choiceSheets.push(sheet);
+        btn.onclick = () => openSheet(sheet.id, btn);
+        choiceBox.append(btn);
+      }
+
       for (const kind of kinds) {
         const item = choices[kind];
         if (!item) continue;
-        const select = el('select');
         const title = kind === 'model' ? '模型' : '权限';
-        select.setAttribute('aria-label', title);
-        select.append(new Option(title + ' · ' + item.current_label, ''));
-        const rows = [];
-        // A conversation with its own model or permission can go back to the computer's setting (value '').
-        if (item.current) rows.push({name:'跟电脑设置',value:''});
-        for (const opt of item.options || []) {
-          if (kind === 'permission') rows.push(opt);
-          else if (opt.efforts?.length) {
-            for (const e of opt.efforts) rows.push({value:opt.id, effort:e.id, name:opt.label+' ('+e.label+')'});
-          } else rows.push({value:opt.id, name:opt.label});
+        const defaultLabel = desktop() ? '默认' + title : '跟电脑设置';
+        const inherited = !(item.overridden ?? item.current);
+        const rows = [{name: defaultLabel, value: '', selected: inherited}];
+        if (kind === 'permission') {
+          for (const opt of item.options || []) rows.push({...opt, selected: item.current === opt.value});
+          const label = item.current_label || defaultLabel;
+          chip(kind, title, desktop() ? label.replace(/跟电脑(?:上的)?设置/, defaultLabel) : label, rows);
+          continue;
         }
-        for (const [i,row] of rows.entries()) select.append(new Option(row.name,String(i)));
-        select.onchange = async () => {
-          const row = rows[select.selectedIndex-1];
-          select.selectedIndex = 0;
-          if (!row) return;
-          if (row.confirm && !await askConfirm(row.name+'？'+(row.description||''))) return;
-          if (generation !== choiceGeneration) return;
-          choiceBox.querySelectorAll('select').forEach(node=>node.disabled=true);
-          try {
-            const result = await choiceRequest(path+'/choose',{id:me.id,kind,value:row.value,effort:row.effort,confirmed:row.confirm===true});
-            if (generation !== choiceGeneration) return;
-            if (!result) { choiceBox.remove(); return; }
-            draw(result.choices);
-            toast(result.message);
-          } catch (error) {
-            if (generation === choiceGeneration) {
-              toast(error.message,true);
-              choiceBox.querySelectorAll('select').forEach(node=>node.disabled=false);
-            }
-          }
-        };
-        choiceBox.append(select);
+        const models = item.options || [];
+        const shown = models.find(opt => opt.id === (item.current || item.detected));
+        const shownEffort = item.current ? item.effort : item.detected_effort;
+        for (const opt of models) {
+          const effort = opt.efforts?.some(e => e.id === shownEffort) ? shownEffort : opt.default_effort;
+          rows.push({name: opt.label, value: opt.id, effort, selected: !inherited && shown === opt});
+        }
+        chip(kind, title, shown?.label || defaultLabel, rows);
+        if (shown?.efforts?.length) {
+          const effort = shownEffort || shown.default_effort;
+          chip('effort', '推理水平', shown.efforts.find(e => e.id === effort)?.label || '推理水平',
+            shown.efforts.map(e => ({name: e.label, value: shown.id, effort: e.id, selected: e.id === effort})));
+        }
       }
       if (choiceBox.children.length) $('genericComposerTools')?.after(choiceBox);
     }
@@ -306,7 +357,7 @@
   function paint(me, control, force) {
     const box = $('cvOpts');
     if (!box || !me) return;
-    if (!Agents.isGenericLayout(me.app)) { clear(); return; }
+    if (!Agents.isGenericLayout(me.app)) { clear(); clearChoices(); return; }
     showChoices(me, control);
     const cards = (Array.isArray(control && control.questions) ? control.questions : [])
       .filter(c => c && c.status === 'pending' && Array.isArray(c.questions) && c.questions.length);

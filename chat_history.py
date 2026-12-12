@@ -18,6 +18,12 @@ class HistoryError(Exception):
     def __init__(self,message,status=400):super().__init__(message);self.status=status
 
 UNGROUPED='ungrouped'  # the list row standing for DeepSeek's Ungrouped bucket (10-20)
+CATALOG_TTL=10.0     # an assistant's part of the list older than this is read again at the next ask
+REFRESH_EVERY=2.0    # the refresher's pause between two rounds
+WATCH_SECONDS=30.0   # the refresher goes on working this long after the last ask for a list
+SLOW_AGENT=1.0       # one read this long marks the assistant slow: from then on it is read in the background
+TOUCH_KEEP=180.0     # a sent-to row keeps its place this long at most, unless the assistant's own time catches up first
+REFRESH_REST=20      # after a read that took t seconds the refresher leaves that assistant alone for 20 t
 CHILDREN_SHOWN=30      # children sent with a row; the rest on request (/api/chats/children)
 # 11-16: parsed transcripts kept in memory. A ninth conversation used to throw the oldest away, so opening it again
 # parsed a 114 MB file from its first line.
@@ -316,7 +322,7 @@ def _wanted_apps(app)->set|None:
     return set(parts)
 
 class History:
-    def __init__(self,roots=None,secret='',warm=None,delegations=None):
+    def __init__(self,roots=None,secret='',warm=None,delegations=None,refresh=None):
         self.delegations=delegations
         self.entries=OrderedDict();self.lock=threading.RLock();self.roots=roots or [];self.secret=secret.encode();self.files={};self.catalog_cache=(0,[],[])
         self.scan_cache=OrderedDict();self.scan_cache_lock=threading.Lock()
@@ -324,6 +330,11 @@ class History:
         # 11-24: the read-ahead (warm_once) runs on its own thread in the installed app only; tests call warm_once().
         self.log=None  # a callable given the read-ahead's errors, when the service hands one over
         self.warm_errors=0;self.warming=None;self.warm_stop=threading.Event()
+        self.part_order=();self.parts={};self.slow=set();self.reading=set();self.touched={}
+        self.list_revision=0;self.list_print=None;self.last_asked=0.0
+        self.refresher=None;self.refresh_stop=threading.Event()
+        if refresh is None:refresh=getattr(sys,'frozen',False)
+        if refresh:self.start_refreshing()
         if warm is None:warm=getattr(sys,'frozen',False)
         if warm:self.start_warming()
     def transcript(self,app,tid):
@@ -417,25 +428,136 @@ class History:
         # The home list and sidebar arrive together. Only one request scans a cold catalog.
         with self.catalog_load_lock:
             return self._load_catalog()
-    def _load_catalog(self):
-        with self.lock:
-            if time.monotonic()-self.catalog_cache[0]<10:return self.catalog_cache[1],self.catalog_cache[2]
-            generation=self.catalog_generation
-        items=[];stray=[]
-        from agents import registry
-        for agent in registry.load():
-            try:items+=agent.catalog_entries(1000000)
-            except Exception:pass
-            try:stray+=agent.ungrouped()
-            except Exception:pass
+    def _read_agent(self,agent):
+        start=time.monotonic()
+        try:items=agent.catalog_entries(1000000)
+        except Exception:items=[]
+        try:stray=agent.ungrouped()
+        except Exception:stray=[]
+        took=time.monotonic()-start
+        if took>=SLOW_AGENT:
+            with self.lock:self.slow.add(agent.id)
+        return items,stray,took
+    def _publish(self):
+        now=time.monotonic();items=[];stray=[]
+        for key,(_,expires) in list(self.touched.items()):
+            if now>expires:del self.touched[key]
+        for part in self.parts.values():
+            stray.extend(part['stray'])
+            for item in part['items']:
+                key=(item.get('app'),item.get('id'))
+                if key in self.touched:
+                    updated=self.touched[key][0]
+                    if item['updated']>=updated:del self.touched[key]
+                    else:item=item|{'updated':updated}
+                items.append(item)
         items.sort(key=lambda v:(-v['updated'],v['app'],v['id']))
+        self.catalog_cache=(now,items,stray)
+        rows=[]
+        for item in items:
+            kids=item.get('children') or ()
+            # The order stands in for the times. A running turn writes its record every second or two: its row's
+            # time moves but the row stays where it is, and a list on screen has nothing to redraw for that.
+            rows.append((item.get('app'),item.get('id'),item.get('title'),item.get('status'),
+                         len(kids),sum(c.get('status') in ('running','waiting') for c in kids)))
+        rows.extend((v.get('app'),v.get('id')) for v in stray)
+        fingerprint=hash(tuple(rows))
+        if fingerprint!=self.list_print:self.list_revision+=1;self.list_print=fingerprint
+    def _store_parts(self,parts):
+        # A slow read can finish on either side of the fast batch after invalidation.
+        self.parts.update(parts)
+        self.parts={app:self.parts[app] for app in self.part_order if app in self.parts}
+        self._publish()
+    def _load_catalog(self):
+        from agents import registry
         with self.lock:
-            if generation==self.catalog_generation:self.catalog_cache=(time.monotonic(),items,stray)
-        return items,stray
+            now=time.monotonic()
+            if self.catalog_cache[0] and len(self.parts)==len(self.part_order) and all(now-p['at']<CATALOG_TTL for p in self.parts.values()):
+                return self.catalog_cache[1:]
+            agents=registry.load();generation=self.catalog_generation;due=[]
+            self.part_order=tuple(a.id for a in agents)
+            for agent in agents:
+                part=self.parts.get(agent.id)
+                if part is None:due.append(agent)
+                elif now-part['at']>=CATALOG_TTL:
+                    if agent.id in self.slow:self._read_soon(agent)
+                    else:due.append(agent)
+            if not due:return self.catalog_cache[1:]
+        parts={}
+        for agent in due:
+            items,stray,took=self._read_agent(agent)
+            parts[agent.id]=dict(at=time.monotonic(),items=items,stray=stray,took=took)
+        with self.lock:
+            if generation==self.catalog_generation:
+                self._store_parts(parts)
+                return self.catalog_cache[1:]
+        if len(due)<len(agents):return self._load_catalog()  # a partial read overtaken by invalidate(): read every assistant now
+        items=[v for p in parts.values() for v in p['items']]
+        items.sort(key=lambda v:(-v['updated'],v['app'],v['id']))
+        return items,[v for p in parts.values() for v in p['stray']]
+    def _read_soon(self,agent):
+        with self.lock:
+            if agent.id in self.reading:return
+            self.reading.add(agent.id);generation=self.catalog_generation
+        def read():
+            try:
+                items,stray,took=self._read_agent(agent)
+                with self.lock:
+                    if generation==self.catalog_generation:
+                        self._store_parts({agent.id:dict(at=time.monotonic(),items=items,stray=stray,took=took)})
+            finally:
+                with self.lock:self.reading.discard(agent.id)
+        threading.Thread(target=read,name='remote-list-read',daemon=True).start()
+    def refresh_once(self):
+        from agents import registry
+        with self.catalog_load_lock:
+            agents=registry.load();parts={}
+            with self.lock:
+                generation=self.catalog_generation;self.part_order=tuple(a.id for a in agents)
+            for agent in agents:
+                with self.lock:
+                    if generation!=self.catalog_generation:return
+                    part=self.parts.get(agent.id)
+                    if part is not None:
+                        age=time.monotonic()-part['at']
+                        if agent.id in self.slow:
+                            if age>=CATALOG_TTL:self._read_soon(agent)
+                            continue
+                        rest=REFRESH_REST*part['took']
+                        if rest>REFRESH_EVERY and age<rest:continue
+                items,stray,took=self._read_agent(agent)
+                parts[agent.id]=dict(at=time.monotonic(),items=items,stray=stray,took=took)
+            with self.lock:
+                if generation==self.catalog_generation:
+                    self._store_parts(parts)
+    def start_refreshing(self):
+        if self.refresher is None:
+            self.refresher=threading.Thread(target=self._refresh_loop,name='remote-list-refresh',daemon=True)
+            self.refresher.start()
+    def stop_refreshing(self,timeout=5):
+        self.refresh_stop.set()
+        if self.refresher is not None:self.refresher.join(timeout)
+    def _refresh_due(self):
+        with self.lock:return bool(self.last_asked and time.monotonic()-self.last_asked<=WATCH_SECONDS)
+    def _refresh_loop(self):
+        while not self.refresh_stop.wait(REFRESH_EVERY):
+            try:
+                if self._refresh_due():self.refresh_once()
+            except Exception as exc:self._warm_failed(exc)
+    def touch(self,app,tid,when_ms=None):
+        with self.lock:
+            self.touched[(str(app),str(tid))]=(int(when_ms or time.time()*1000),time.monotonic()+TOUCH_KEEP)
+            if self.catalog_cache[0]:self._publish()
+    def watch(self):
+        with self.lock:self.last_asked=time.monotonic()
+    def revision(self,watching=False):
+        if watching:self.watch()
+        with self.lock:return self.list_revision
     def invalidate(self):
         """Read the lists again at the next ask: one was archived or restored from the phone (archives.py)."""
         with self.lock:
             self.catalog_generation+=1;self.catalog_cache=(0,[],[])
+            self.parts={};self.list_revision+=1;self.list_print=None
     def catalog(self):
         return list(self._load()[0])
     def ungrouped(self):
@@ -459,6 +581,7 @@ class History:
     def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None,group_delegated=False):
         """One page of conversations. `apps` (when given) is the assistants this client can read: they are left
         out before the page and its total are counted, so an old phone's page is not shortened by ones it cannot see."""
+        self.watch()
         limit=max(5,min(100,limit));query=query.strip().casefold()[:200]
         wanted=_wanted_apps(app)
         found,stray=self._load()

@@ -10,6 +10,7 @@ import secrets
 import traceback
 
 import chats
+import claude_headless  # registers Teleply's own session index with chats.claude_sessions()
 import claude_hooks
 import codex_control
 
@@ -143,6 +144,16 @@ def _child_files(directory, directory_mtime, signature):
     return files
 
 
+def _own_turn_running(tid: str) -> bool:
+    """True while a windowless turn Teleply itself started is running in this conversation."""
+    try:
+        item = chats.find("claude", tid)
+    except chats.ChatError:
+        return False
+    cli_id = str(item.get("cli") or (tid[6:] if tid.startswith("local_") else "")).strip()
+    return bool(cli_id and claude_headless.is_busy_headless(cli_id))
+
+
 class ClaudeAgent(Agent):
     id = "claude"
     hook_path = claude_hooks.PATH
@@ -151,16 +162,16 @@ class ClaudeAgent(Agent):
     _sdk = None
 
     def _sdk_from_server(self, source):
-        server = getattr(source, "server", source)
-        services = getattr(server, "agent_services", {})
+        server = vars(source).get("server", source) if hasattr(source, "__dict__") else source
+        services = vars(server).get("agent_services") if hasattr(server, "__dict__") else None
         entry = services.get(self.id) if isinstance(services, dict) else None
         if isinstance(entry, dict):
             return entry.get("sdk")
-        return getattr(server, "claude_sdk", None)
+        return vars(server).get("claude_sdk") if hasattr(server, "__dict__") else None
 
     def _owned_sdk(self, source, tid):
         sdk = self._sdk_from_server(source)
-        return sdk if sdk is not None and sdk.owns(tid) else None
+        return sdk if sdk is not None and sdk.owns(tid) is True else None
 
     @staticmethod
     def _desktop_match(rows, item):
@@ -176,6 +187,7 @@ class ClaudeAgent(Agent):
     mark_next_open = True
     has_skills = True
     archive_order = 30
+    new_requires_desktop = False
     desktop_process = chats.CLAUDE_PROCESS
     desktop_send_text = "已提交，等待对话记录确认"
     delivery_markers = (b"enqueue", b'"user"', b'"queued_command"')
@@ -792,15 +804,20 @@ class ClaudeAgent(Agent):
     # -- new conversation hooks
 
     def new_options(self, svc) -> dict:
+        import claude_headless
         from claude_control import new_permissions
         if svc.claude:
             options = svc.claude.new_options()
             models = [{**m, "efforts": [{"id": e, "label": e} if isinstance(e, str) else e
                                          for e in m.get("efforts", [])]} for m in options.get("models", [])]
-            return {**options, "models": models}
-        return {
-            "models": [], "note": "Claude 的模型列表暂时读不到", "permissions": new_permissions([])
-        }
+            res = {**options, "models": models}
+        else:
+            res = {
+                "models": [], "note": "Claude 的模型列表暂时读不到", "permissions": new_permissions([])
+            }
+        if not res.get("models") and claude_headless.can_run_headless():
+            res = {**res, "models": claude_headless.default_new_models(), "note": ""}
+        return res
 
     def validate_new_permission(self, permission: str, confirmed: bool) -> None:
         from claude_control import MODE_DESCRIPTIONS
@@ -825,18 +842,25 @@ class ClaudeAgent(Agent):
 
     def run_new(self, svc, rid: str, data: dict, trace) -> None:
         from pathlib import Path
+        import claude_headless
         import new_conversations
-        images = [svc.bridge.attachment(v, "new:" + rid) for v in data["attachments"]]
+        silent = data.get("silent") is True or (data.get("submitted") or {}).get("silent") is True
 
         def dispatched():
             svc._save(rid, "dispatching", data, {"message": "已提交，正在核对新对话…"})
 
-        sdk = getattr(svc, "claude_sdk", None)
-        if sdk is not None and not data.get("use_desktop"):
+        sdk = vars(svc).get("claude_sdk") if hasattr(svc, "__dict__") else None
+        if not silent and sdk is not None and not data.get("use_desktop"):
             import claude_sdk
             if claude_sdk.find_claude_exe():
+                images = [svc.bridge.attachment(v, "new:" + rid) for v in data.get("attachments", ())]
                 return self._create_backend(sdk, svc, rid, data, trace, images, dispatched)
+        locked = not silent and claude_headless.desktop_locked()
+        if (silent or locked) and claude_headless.can_run_headless():
+            claude_headless.run_new_headless(svc, rid, data, trace)
+            return
         new_conversations.chats.require_send_desktop()
+        images = [svc.bridge.attachment(v, "new:" + rid) for v in data["attachments"]]
         name = Path(data["folder"]).name.casefold()
         unique = bool(data["folder"]) and sum(Path(v["path"]).name.casefold() == name for v in svc.folders()) == 1
         chosen = data.get("settings") or {}
@@ -900,6 +924,11 @@ class ClaudeAgent(Agent):
                     item = self._desktop_match(chats.claude_sessions(100000), data)
             else:
                 item = svc._find_claude(data)
+                if not item and data.get("cli_id") and data.get("folder"):
+                    import claude_headless
+                    tpath = claude_headless.transcript_path_for(data["folder"], data["cli_id"])
+                    if tpath.is_file() and svc._holds(tpath, data.get("compiled") or ""):
+                        item = {"id": data.get("id") or f"local_{data['cli_id']}", "title": data.get("title") or "新对话"}
             if item:
                 data.update(id=item["id"], title=item.get("title", ""))
                 state, result = "accepted", {"message": "首条消息已送达"}
@@ -944,6 +973,9 @@ class ClaudeAgent(Agent):
         return result
 
     def desktop_open(self, desktop, item: dict) -> None:
+        import claude_headless
+        if claude_headless.open_in_desktop(item):
+            return
         desktop._claude_open(item, [item["title"], self.conversation_title(item)])
 
     def conversation_title(self, item: dict) -> str:
@@ -1055,6 +1087,7 @@ class ClaudeAgent(Agent):
 
         import claude_hooks
         log = getattr(getattr(server, "log", None), "write", lambda _t: None)
+        claude_headless.set_log(log)
         bridge = claude_hooks.Bridge(
             log,
             notify=server.notifier.asking,
@@ -1154,6 +1187,37 @@ class ClaudeAgent(Agent):
                 queued = self._hook_queue_send(handler, item, tid, text, images, body)
                 if queued is not None:
                     return self._with_server_ms(handler, started, queued)
+        if sdk is None:
+            silent = body.get("silent") is True
+            btw = _is_btw_session(tid)
+            # A side chat stays read-only for phones; only the PC console (silent) writes to it.
+            if btw and not silent:
+                raise chats.InputNotSubmitted(_BTW_READONLY_NOTE)
+            try:
+                target_item = chats.find(self.id, tid)
+            except chats.ChatError:
+                if silent:
+                    raise
+                target_item = None
+            headless_born = target_item is not None and target_item.get("headless") is True
+            no_draft = not isinstance(body.get("replace_draft"), str)
+            # locked: a phone's send while nobody can use the Claude window. Only then do phones use the windowless route;
+            # with the desktop usable they keep the window route.
+            locked = (not silent and not headless_born and target_item is not None and no_draft
+                      and claude_headless.desktop_locked())
+            if headless_born or locked or (silent and target_item is not None and no_draft):
+                headless_res = claude_headless.send_existing_headless(
+                    handler, target_item, tid, text, images, body, allow_window_fallback=not btw, locked=locked
+                )
+                if headless_res is not None:
+                    return self._with_server_ms(handler, started, headless_res)
+            if btw:
+                # The Claude window has no tab for a side chat, so nothing below (the window route) may run for it.
+                raise chats.InputNotSubmitted(_BTW_READONLY_NOTE)
+            if target_item is not None and claude_headless.is_busy_headless(str(target_item.get("cli") or "")):
+                # Teleply's own windowless turn is still writing this conversation: the window must not start a second
+                # writer. (No login check here: this only reads Teleply's own list of running turns.)
+                raise chats.InputNotSubmitted("Claude 还在处理上一条消息，这条没发出去。等它答完再发。")
         # 11-26: every Claude send keeps a delivery record, words or pictures. The phone's 核对 reads it (so a message
         # that did arrive is never reported as 没收到), and a resend of the same number gets the first result back
         # instead of reaching Claude twice. A picture send always began its record, as before; a word-only send does
@@ -1230,6 +1294,7 @@ class ClaudeAgent(Agent):
                 "fresh": q.get("fresh") == "1",
                 "from": "iPhone" if "iPhone" in ua else "Android" if "Android" in ua else "other",
             })
+            silent = q.get("silent") == "1" or handler.headers.get("X-Teleply-Silent") == "1"
             extra = {}
             sdk = self._owned_sdk(handler, tid)
             if sdk is not None:
@@ -1238,8 +1303,11 @@ class ClaudeAgent(Agent):
                 if match:
                     extra.update(canonical_id=match["id"], desktop_adopted=True)
                 extra["capabilities_now"] = self._now_capabilities(self.capabilities_now(handler.server, tid))
+                quiet = False
+            else:
+                quiet = silent or _own_turn_running(tid)
             payload = {
-                **handler.server.claude.state(tid, q.get("fresh") == "1"),
+                **handler.server.claude.state(tid, q.get("fresh") == "1", silent=quiet),
                 **extra,
                 "images": handler.server.codex.message_images(tid),
                 # 12-07: claude/catalog without fresh never opens the desktop's menus, so phones may read it ahead.
@@ -1278,7 +1346,8 @@ class ClaudeAgent(Agent):
         if self._owned_sdk(handler, tid):
             self._run_claude_post(handler, "send", lambda: self.chat_send_with_references(handler, body))
             return
-        if _is_btw_session(tid):
+        silent_req = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
+        if _is_btw_session(tid) and not silent_req:
             handler._json({"error": _BTW_READONLY_NOTE, "not_submitted": True}, 409)
             return
         if body.get("intent") == "steer" and (body.get("expected_turn") or body.get("turn_id")):
@@ -1307,7 +1376,8 @@ class ClaudeAgent(Agent):
                             image["used"] = True
                             handler.server.codex._write_meta(image)
                 expected = str(body.get("expected_turn") or body.get("turn_id") or "")
-                result = handler.server.claude.send_steer(tid, text, expected, str(body.get("request_id", "")), display=display)
+                silent = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
+                result = handler.server.claude.send_steer(tid, text, expected, str(body.get("request_id", "")), display=display, silent=silent)
                 result = self.steer_receipt(result)
                 result["check_text"] = display
                 return self._with_server_ms(handler, started, result)
@@ -1320,13 +1390,17 @@ class ClaudeAgent(Agent):
         if sdk := self._owned_sdk(handler, tid):
             self._run_claude_post(handler, "stop", lambda: sdk.interrupt(tid, token=body.get("token")))
             return
+        silent = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
         if body.get("token"):
             self._run_claude_post(
                 handler, "/api/claude/choose",
-                lambda: handler.server.claude.choose(str(body.get("id", "")), str(body.get("token", "")), None),
+                lambda: handler.server.claude.choose(str(body.get("id", "")), str(body.get("token", "")), None, silent=silent),
             )
             return
         if isinstance(body.get("option"), dict):
+            if silent:
+                handler._json({"error": "后台静默模式不支持直接点选原厂窗口按钮"}, 409)
+                return
             handler._chat_call(
                 handler.desktop.claude_press, str(body.get("id", "")), body["option"],
                 str(body.get("text", "")), bool(body.get("enter")), timeout=40,
@@ -1344,22 +1418,26 @@ class ClaudeAgent(Agent):
                 tid, token=body.get("token"), choice_index=body.get("choice_index", body.get("index")),
                 answers=body.get("answers"), text=body.get("text"), allow=body.get("allow")))
             return
+        silent = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
         if body.get("token"):
             self._run_claude_post(
                 handler, "/api/claude/choose",
-                lambda: handler.server.claude.choose(tid, str(body.get("token", "")), body.get("value")),
+                lambda: handler.server.claude.choose(tid, str(body.get("token", "")), body.get("value"), silent=silent),
             )
         elif "tool_id" in body:
             self._run_claude_post(
                 handler, "/api/claude/next",
-                lambda: handler.server.claude.next_step(tid, str(body.get("tool_id", "")), int(body.get("index", -1)), str(body.get("label", ""))),
+                lambda: handler.server.claude.next_step(tid, str(body.get("tool_id", "")), int(body.get("index", -1)), str(body.get("label", "")), silent=silent, handler=handler),
             )
         elif "title" in body and "button" in body:
             self._run_claude_post(
                 handler, "/api/claude/task",
-                lambda: handler.server.claude.task_step(tid, str(body.get("title", "")), str(body.get("button", ""))),
+                lambda: handler.server.claude.task_step(tid, str(body.get("title", "")), str(body.get("button", "")), silent=silent),
             )
         elif isinstance(body.get("option"), dict):
+            if silent:
+                handler._json({"error": "后台静默模式不支持直接点选原厂窗口按钮"}, 409)
+                return
             handler._chat_call(
                 handler.desktop.claude_press, tid, body["option"],
                 str(body.get("text", "")), bool(body.get("enter")), timeout=40,
@@ -1401,30 +1479,31 @@ class ClaudeAgent(Agent):
         if sub == "adopt":
             return self.http_adopt(handler, body)
         path = "/api/claude/" + sub
+        silent = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
         def run():
             tid = str(body.get("id", ""))
             if sub == "menu":
-                return handler.server.claude.menu(tid, str(body.get("kind", "")))
+                return handler.server.claude.menu(tid, str(body.get("kind", "")), silent=silent)
             if sub == "catalog":
-                return handler.server.claude.catalog(tid, bool(body.get("fresh")))
+                return handler.server.claude.catalog(tid, bool(body.get("fresh")), silent=silent)
             if sub == "setting":
                 return handler.server.claude.select_setting(
                     tid, str(body.get("kind", "")), str(body.get("name", "")),
-                    body.get("value"), body.get("expected_model"),
+                    body.get("value"), body.get("expected_model"), silent=silent,
                 )
             if sub == "choose":
-                return handler.server.claude.choose(tid, str(body.get("token", "")), body.get("value"))
+                return handler.server.claude.choose(tid, str(body.get("token", "")), body.get("value"), silent=silent)
             if sub == "close-menu":
-                return handler.server.claude.close_menu(tid)
+                return handler.server.claude.close_menu(tid, silent=silent)
             if sub == "next":
-                return handler.server.claude.next_step(tid, str(body.get("tool_id", "")), int(body.get("index", -1)), str(body.get("label", "")))
+                return handler.server.claude.next_step(tid, str(body.get("tool_id", "")), int(body.get("index", -1)), str(body.get("label", "")), silent=silent, handler=handler)
             if sub == "task":
-                return handler.server.claude.task_step(tid, str(body.get("title", "")), str(body.get("button", "")))
+                return handler.server.claude.task_step(tid, str(body.get("title", "")), str(body.get("button", "")), silent=silent)
             if sub == "steer":
                 text = str(body.get("text", ""))
                 if body.get("references"):
                     text, _ = handler.server.references.compose(self.id, tid, text, body["references"])
-                result = handler.server.claude.send_steer(tid, text, str(body.get("expected_turn", "")), str(body.get("request_id", "")))
+                result = handler.server.claude.send_steer(tid, text, str(body.get("expected_turn", "")), str(body.get("request_id", "")), silent=silent)
                 result = self.steer_receipt(result)
                 result["check_text"] = text
                 return result
