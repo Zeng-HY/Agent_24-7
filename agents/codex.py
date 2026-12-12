@@ -71,6 +71,16 @@ def _command_summary(payload):
         return "查询资料"
     if "view_image(" in cmd:
         return "查看图片"
+    if re.search(r'\bsky\.|\bget_window_state\b|\bactivate_window\b', cmd):
+        return "检查桌面窗口"
+    if "pytest" in cmd:
+        return "运行测试"
+    if "tools.write_stdin" in cmd:
+        return "检查命令进度"
+    if "tools.exec_command" in cmd or "eval(load(" in cmd:
+        fallback = "运行脚本"
+    else:
+        fallback = "调用工具"
     # Only publish allowlisted operation names and source basenames. Never
     # execute the wrapper or send arbitrary JS, shell arguments or stdout.
     parts = re.findall(r'(?i)(?<![\w.-])(Get-Content|Get-ChildItem|Select-String|Get-Process|Get-FileHash|Test-Path|git\s+(?:status|diff|log|show)|rg|pytest|python(?:\.exe)?|node\s+--check|node|Start-Process|Invoke-RestMethod|pyinstaller|ISCC)(?![\w.-])', cmd)
@@ -78,7 +88,7 @@ def _command_summary(payload):
     source = re.search(r'(?i)(?<![\w.-])([\w.-]{1,65}\.(?:py|js|css|html|md|tsx?|swift|kt|cs|rs|sh|ps1|go))\b', cmd)
     if ops:
         return ' · '.join(ops) + ('  ' + source[1] if source else '')
-    return "运行工具" if name == "exec" else "运行脚本"
+    return fallback if name == "exec" else "运行脚本"
 
 
 def _command_activity(payload, messages, context, ts):

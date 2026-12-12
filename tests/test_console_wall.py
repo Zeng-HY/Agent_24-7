@@ -139,6 +139,16 @@ def test_workspace_in_edge():
         expect(p.locator('.cw-tile').nth(1).locator('textarea')).to_have_value('draft')
         p.locator('.cw-main .cw-btn').first.click()
         expect(p.locator('#cvText')).to_be_visible()
+        assert p.evaluate("""() => {
+            const box=document.createElement('div');
+            const items=Array.from({length:4},(_,i)=>({id:String(i),source_id:'exec:'+i,
+                role:'tool',activity_title:'检查桌面窗口',text:'检查桌面窗口',
+                tool_status:i===3?'running':'completed'}));
+            interactionUI.render(box,{id:'check',items,last:true});
+            const head=box.querySelector('.activity-heading');
+            if(head.getAttribute('aria-expanded')!=='true')head.click();
+            return [...box.querySelectorAll('.activity-title')].map(el=>el.textContent);
+        }""")==['检查桌面窗口 × 3','检查桌面窗口']
         assert not errors, errors
         assert not sends
         browser.close()
