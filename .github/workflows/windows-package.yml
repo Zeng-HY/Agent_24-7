@@ -23,7 +23,8 @@ jobs:
         shell: pwsh
         run: |
           python -m venv .venv
-          .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build.txt
+          # test_relay_v2 imports relay_voice; use the pinned cryptography stack for CI only.
+          .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-build.txt -r requirements-release.txt
           if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
       - name: Test identity, transport and migration
         shell: pwsh
