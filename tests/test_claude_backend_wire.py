@@ -190,3 +190,82 @@ def test_backend_create_error_preserves_dispatch_uncertainty(backend, submitted)
         agent.run_new(svc, "r", dict(folder="cwd", compiled="hi", attachments=[]), Mock())
     svc.desktop.run.assert_not_called()
     svc._record_claude.assert_not_called()
+
+
+def test_registry_fresh_instances_list_and_read_sdk_chat(backend, monkeypatch, tmp_path):
+    import json
+    from agents import registry
+    _, sdk, _, _ = backend
+    tpath = tmp_path / "abc.jsonl"
+    tpath.write_text(
+        json.dumps({"type": "user", "timestamp": "2026-12-12T14:00:00Z",
+                    "message": {"role": "user", "content": "你好"}}) + "\n"
+        + json.dumps({"type": "assistant", "timestamp": "2026-12-12T14:00:02Z",
+                      "message": {"role": "assistant", "stop_reason": "end_turn",
+                                  "content": [{"type": "text", "text": "已收到"}]}}) + "\n",
+        encoding="utf-8",
+    )
+    row = {"id": "sdk_abc", "cli": "abc", "title": "SDK Chat", "cwd": str(tmp_path),
+           "created": 1797084800000, "updated": 1797084802000}
+    sdk.catalog_entries.return_value = [row]
+    sdk.get_session.return_value = row
+    sdk.transcript_path.return_value = tpath
+    sdk.state.return_value = {"running": False, "prompt": {"token": "p1", "tool_name": "Bash"}}
+    older_desktop = [{"app": "claude", "id": "local_old", "cli": "old", "title": "Old Desktop",
+                      "cwd": str(tmp_path), "folder": tmp_path.name, "updated": 1797080000000, "pinned": False}]
+    monkeypatch.setattr(chats, "claude_sessions", lambda limit, pending=False: older_desktop)
+
+    fresh_agent = registry.get("claude")
+    entries = fresh_agent.catalog_entries(10)
+    assert [e["id"] for e in entries] == ["sdk_abc", "local_old"]
+    found = chats.find("claude", "sdk_abc")
+    assert found["app"] == "claude" and found["id"] == "sdk_abc"
+    assert chats.summary(found)["status"] == "waiting"
+    conv = chats.conversation("claude", "sdk_abc")
+    assert conv["status"] == "waiting"
+    assert [m["text"] for m in conv["messages"]] == ["你好", "已收到"]
+
+
+def test_settings_permission_history_invalidation_and_hook_skip(backend, monkeypatch):
+    agent, sdk, _, handler = backend
+    history = Mock()
+    svc = SimpleNamespace(
+        claude_sdk=handler.server.new_chats.claude_sdk,
+        history=history,
+        bridge=Mock(),
+        _save=Mock(),
+        _bind=Mock(),
+        _record_claude=Mock(),
+    )
+    monkeypatch.setattr(chats, "claude_sessions", lambda *a, **kw: [])
+    for bad in ("bypass", "bypassPermissions", "dontAsk"):
+        with pytest.raises(chats.InputNotSubmitted):
+            agent.prepare_new_submission(svc, "r", {}, {"settings": {"permission": bad}})
+
+    data = dict(folder="project", attachments=[], compiled="audit", settings={"model": "opus", "effort": "max"})
+    agent.prepare_new_submission(svc, "r", data, {"settings": {"model": "opus", "effort": "max", "permission": "auto"}})
+    assert data["permission"] == "auto"
+    sdk.create_session.return_value = dict(id="sdk_abc", title="audit", cli="abc")
+    agent.run_new(svc, "r", data, Mock())
+    assert sdk.create_session.call_args.kwargs["permission"] == "auto"
+    history.invalidate.assert_called_once()
+    history.touch.assert_called_once_with("claude", "sdk_abc")
+
+    # Hook events for active SDK CLI sessions return immediate 200 empty body without entering claude_hooks.dispatch
+    dispatched = Mock(return_value={"should_not": "run"})
+    monkeypatch.setattr("claude_hooks.dispatch", dispatched)
+    sdk.has_live_cli.return_value = True
+    sdk.owns_cli.return_value = True
+    hook_handler = SimpleNamespace(
+        server=handler.server,
+        cfg={"claude_hook_key": "secret123"},
+        headers={},
+        _body=lambda: {"hook_event_name": "PermissionRequest", "session_id": "abc", "tool_name": "Bash", "tool_input": {}},
+        _send=Mock(),
+        _json=Mock(),
+        _hung_up=lambda: False,
+        log=Mock(),
+    )
+    agent.handle_hook(hook_handler, "/api/claude/hook/secret123")
+    hook_handler._send.assert_called_once_with(200, b"", "application/json")
+    dispatched.assert_not_called()

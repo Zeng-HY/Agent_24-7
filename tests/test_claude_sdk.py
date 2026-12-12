@@ -302,3 +302,47 @@ def test_projectless_scratch_and_native_app_contract(lab, monkeypatch):
     assert res["catalog"]["model"][0]["selected"] is True
     res2 = m.set_setting(sid, "effort", name="Extra High", value=True, expected_model="default-1")
     assert res2["state"]["effort"] == "xhigh"
+
+
+def test_millisecond_timestamps_and_legacy_upgrade(lab):
+    import os
+    m, processes, _ = lab
+    created = m.create_session(str(m.data_dir), "ms check", permission="auto")
+    sid, cli = created["id"], created["cli"]
+    assert "--permission-mode" in processes[-1].args
+    assert processes[-1].args[processes[-1].args.index("--permission-mode") + 1] == "auto"
+    assert m.owns_cli(cli) is True
+    assert m.has_live_cli(cli) is True
+    meta = m.get_session(sid)
+    assert meta["app"] == "claude"
+    assert meta["folder"] == Path(created["cwd"]).name
+    assert meta["created"] >= 100_000_000_000
+    assert meta["updated"] >= 100_000_000_000
+    m.close()
+    assert m.has_live_cli(cli) is False
+
+    # Legacy 10-digit float second timestamps from dev.76 are upgraded to 13-digit ms on load
+    legacy_cli = "11111111-2222-3333-4444-555555555555"
+    legacy_sid = "sdk_" + legacy_cli
+    index_path = m.data_dir / "attachments/claude-sdk-sessions.json"
+    disk = json.loads(index_path.read_text(encoding="utf8"))
+    disk[legacy_sid] = dict(
+        id=legacy_sid, cli=legacy_cli, cwd=str(m.data_dir), origin=str(m.data_dir),
+        title="legacy seconds", created=1797084223.125, updated=1797084225.5,
+        model="opus", model_id="opus-1", model_label="Opus", effort="max", fast=None,
+        permission_mode="auto", desktop_adopted=False, desktop_id=None,
+    )
+    index_path.write_text(json.dumps(disk), encoding="utf8")
+    tpath = sdk.CLAUDE_USER_HOME / "projects" / sdk.encode_cwd(str(m.data_dir)) / (legacy_cli + ".jsonl")
+    tpath.parent.mkdir(parents=True, exist_ok=True)
+    tpath.write_text('{"type":"user"}\n', encoding="utf8")
+    newer_sec = 1797085000.0
+    os.utime(tpath, (newer_sec, newer_sec))
+
+    reloaded = sdk.SdkManager(m.data_dir)
+    upgraded = reloaded.get_session(legacy_sid)
+    assert upgraded["created"] == 1797084223125
+    assert upgraded["updated"] == 1797085000000
+    persisted = json.loads(index_path.read_text(encoding="utf8"))[legacy_sid]
+    assert persisted["created"] == 1797084223125
+    assert persisted["updated"] == 1797084225500

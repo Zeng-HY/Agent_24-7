@@ -154,12 +154,23 @@ def _own_turn_running(tid: str) -> bool:
     return bool(cli_id and claude_headless.is_busy_headless(cli_id))
 
 
+_ACTIVE_SDK = None
+
+
 class ClaudeAgent(Agent):
     id = "claude"
     hook_path = claude_hooks.PATH
     home_list = True
     new_requires_desktop = False
-    _sdk = None
+    _own_sdk = None
+
+    @property
+    def _sdk(self):
+        return self._own_sdk if self._own_sdk is not None else _ACTIVE_SDK
+
+    @_sdk.setter
+    def _sdk(self, value):
+        self._own_sdk = value
 
     def _sdk_from_server(self, source):
         server = vars(source).get("server", source) if hasattr(source, "__dict__") else source
@@ -172,6 +183,17 @@ class ClaudeAgent(Agent):
     def _owned_sdk(self, source, tid):
         sdk = self._sdk_from_server(source)
         return sdk if sdk is not None and sdk.owns(tid) is True else None
+
+    @staticmethod
+    def _sdk_row(row):
+        from pathlib import Path
+        cwd = row.get("cwd") or ""
+        folder = row.get("folder") if row.get("folder") is not None else (Path(cwd).name if cwd else "")
+        updated = row.get("updated") or 0
+        created = row.get("created") if row.get("created") is not None else updated
+        return dict(row, app="claude", cwd=cwd, folder=folder, origin=row.get("origin") or cwd,
+                    pinned=bool(row.get("pinned", False)), created=created, updated=updated,
+                    backend_managed=True)
 
     @staticmethod
     def _desktop_match(rows, item):
@@ -275,7 +297,7 @@ class ClaudeAgent(Agent):
             managed = self._sdk.get_session(parent)
             if managed:
                 desktop = self._desktop_match(rows, managed)
-                item = self._adopted(desktop, managed) if desktop else dict(managed, backend_managed=True)
+                item = self._adopted(desktop, managed) if desktop else self._sdk_row(managed)
         if marker and item:
             item = next((kid for kid in self._children(item) if kid["id"] == conv_id), None)
         if item is None:
@@ -445,12 +467,12 @@ class ClaudeAgent(Agent):
         if self._sdk is not None:
             desktop = {r["cli"]: r for r in all_sessions if r.get("cli") and r["id"].startswith("local_")}
             merged = {r["id"]: r for r in all_sessions}
-            for row in self._sdk.catalog_entries(limit):
+            for row in self._sdk.catalog_entries(max(limit, 100000)):
                 match = desktop.get(row.get("cli") or row["id"].removeprefix("sdk_"))
                 if match:
                     merged[match["id"]] = self._adopted(match, row)
                 else:
-                    merged[row["id"]] = dict(row, backend_managed=True)
+                    merged[row["id"]] = self._sdk_row(row)
             all_sessions = list(merged.values())
         all_ids = {item["id"] for item in all_sessions}
         parents: dict[str, str] = {}
@@ -499,12 +521,26 @@ class ClaudeAgent(Agent):
         kids.sort(key=lambda kid: (-kid["updated"], kid["id"]))
         return paginate_children(kids, offset, limit)
 
+    def _overlay_sdk_status(self, tid: str, info: dict) -> dict:
+        sdk = self._sdk
+        if sdk is not None and isinstance(tid, str) and sdk.owns(tid) is True:
+            try:
+                st = sdk.state(tid)
+            except Exception:
+                st = None
+            if isinstance(st, dict):
+                if st.get("prompt"):
+                    return {**info, "status": "waiting"}
+                if st.get("running"):
+                    return {**info, "status": "running"}
+        return info
+
     def summary(self, item: dict) -> dict:
-        return chats.summary_for(self, item)
+        return self._overlay_sdk_status(item.get("id", ""), chats.summary_for(self, item))
 
     def read(self, conv_id: str, *, limit: int = 60, before: str = "",
              around: str = "", lite: bool = False) -> dict:
-        return chats.conversation_for(self, conv_id, limit)
+        return self._overlay_sdk_status(conv_id, chats.conversation_for(self, conv_id, limit))
 
     def project_group(self, item: dict):
         import chat_projects
@@ -799,7 +835,14 @@ class ClaudeAgent(Agent):
 
     def notify_conversations(self, limit: int) -> tuple[list[dict], list[dict]]:
         import notify
-        return notify.chats.claude_sessions(limit), []
+        rows = notify.chats.claude_sessions(limit)
+        if self._sdk is not None:
+            known_cli = {r.get("cli") for r in rows if r.get("cli")}
+            extra = [self._sdk_row(r) for r in self._sdk.catalog_entries(limit)
+                     if (r.get("cli") or r["id"].removeprefix("sdk_")) not in known_cli]
+            if extra:
+                rows = sorted([*rows, *extra], key=lambda x: -x["updated"])[:limit]
+        return rows, []
 
     # -- new conversation hooks
 
@@ -828,7 +871,8 @@ class ClaudeAgent(Agent):
 
     def prepare_new_submission(self, svc, rid: str, data: dict, body: dict) -> None:
         import new_conversations
-        fast = body.get("fast", (body.get("settings") or {}).get("fast"))
+        raw_settings = body.get("settings") if isinstance(body.get("settings"), dict) else {}
+        fast = body.get("fast", raw_settings.get("fast"))
         if fast is not None:
             data["fast"] = bool(fast)
         if body.get("use_desktop") is True:
@@ -838,6 +882,13 @@ class ClaudeAgent(Agent):
             if not any(option["value"] == permission for option in options):
                 raise chats.InputNotSubmitted("Claude 权限选项已变化，请重新选择")
             data.update(permission=permission, permission_confirmed=body.get("permission_confirmed") is True)
+        elif raw_settings.get("permission") not in (None, ""):
+            s_perm = raw_settings.get("permission")
+            if not isinstance(s_perm, str) or s_perm not in ("manual", "ask", "default", "acceptEdits", "plan", "auto"):
+                raise chats.InputNotSubmitted("Claude 权限选项无效，请重新选择")
+            if body.get("permission_confirmed") is False:
+                raise chats.InputNotSubmitted("Claude Auto 模式需要先确认")
+            data["permission"] = s_perm
         data["known_ids"] = [v["id"] for v in new_conversations.chats.claude_sessions(1000000, pending=True)]
 
     def run_new(self, svc, rid: str, data: dict, trace) -> None:
@@ -913,6 +964,12 @@ class ClaudeAgent(Agent):
         trace.phase("receipt", "保存送达回执")
         svc._bind(rid, data)
         svc._record_claude(rid, data)
+        history = vars(svc).get("history") if hasattr(svc, "__dict__") else None
+        if history is not None:
+            if hasattr(history, "invalidate"):
+                history.invalidate()
+            if hasattr(history, "touch"):
+                history.touch(self.id, item["id"])
 
     def reconcile_new_status(self, svc, rid: str, state: str, data: dict, result: dict) -> tuple[str, dict]:
         if state in ("dispatching", "unconfirmed"):
@@ -1106,9 +1163,11 @@ class ClaudeAgent(Agent):
         except ImportError:
             self.set_service(server, bridge)
         else:
+            global _ACTIVE_SDK
             from claude_control import Controller
             sdk = claude_sdk.SdkManager(data_dir=claude_sdk.default_data_dir(),
                                         log=getattr(getattr(server, "log", None), "write", None))
+            _ACTIVE_SDK = sdk
             self._sdk = sdk
             self.set_service(server, {"sdk": sdk})
             if isinstance(controller, Controller):
@@ -1124,14 +1183,17 @@ class ClaudeAgent(Agent):
             threading.Thread(target=bridge.refresh_sessions, name="claude-hook-warm", daemon=True).start()
 
     def on_server_close(self, server):
+        global _ACTIVE_SDK
         sdk = self._sdk_from_server(server)
         if sdk is not None:
             try:
                 sdk.close()
             finally:
                 self.set_service(server, {})
-                if sdk is self._sdk:
-                    self._sdk = None
+                if sdk is self._own_sdk:
+                    self._own_sdk = None
+                if sdk is _ACTIVE_SDK:
+                    _ACTIVE_SDK = None
 
     def handle_hook(self, handler, path: str) -> None:
         """A hook request from Claude Code on this computer (claude_hooks.py). Let in by the hook key in the address
@@ -1143,6 +1205,17 @@ class ClaudeAgent(Agent):
             handler._json({"error": "口令不对"}, 403)
             return
         body = handler._body()
+        sdk = self._sdk_from_server(handler) or self._sdk
+        cli_id = str(body.get("session_id") or "") if not body.get("_bad") else ""
+        if sdk is not None and cli_id:
+            live = getattr(sdk, "has_live_cli", lambda _c: False)(cli_id) is True
+            owned = live or (
+                getattr(sdk, "owns_cli", lambda _c: False)(cli_id) is True
+                and self._desktop_match(chats.claude_sessions(100000), {"id": "sdk_" + cli_id, "cli": cli_id}) is None
+            )
+            if owned:
+                handler._send(200, b"", "application/json")
+                return
         reply = None
         if not body.get("_bad"):
             try:
@@ -1251,6 +1324,11 @@ class ClaudeAgent(Agent):
                 codex_control.reject_delivery(handler.server.codex, request_id, exc)
             raise
         result["accepted_at"] = int(time.time() * 1000)
+        if sdk is not None:
+            server_obj = vars(handler).get("server") if hasattr(handler, "__dict__") else None
+            history = vars(server_obj).get("history") if hasattr(server_obj, "__dict__") else None
+            if history is not None and hasattr(history, "touch"):
+                history.touch(self.id, tid)
         for image in images:
             image["used"] = True
             handler.server.codex._write_meta(image)

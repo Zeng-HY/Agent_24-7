@@ -68,6 +68,14 @@ def _effort_display(level: str | None) -> str | None:
     return {"xhigh": "Extra High", "max": "Max"}.get(level, str(level).capitalize())
 
 
+def _ms(ts: int | float | None = None) -> int:
+    """Return a 13-digit Unix timestamp in milliseconds, upgrading legacy second values."""
+    val = time.time() if ts is None else float(ts)
+    if val <= 0:
+        return 0
+    return int(val * 1000) if val < 100_000_000_000 else int(val)
+
+
 def find_claude_exe() -> Path | None:
     """Prefer the configured binary, then the newest desktop bundle."""
     override = os.getenv("TELEPLY_CLAUDE_EXE")
@@ -100,6 +108,25 @@ def find_transcript_path(cli_session_id: str, cwd: str | None = None) -> Path | 
         if candidate.is_file():
             return candidate
     return next((p for p in root.glob("*/" + name) if p.is_file()), None)
+
+
+def _record_mtime_ms(s: dict) -> int:
+    path = find_transcript_path(str(s.get("cli") or ""), s.get("cwd"))
+    if not path:
+        return 0
+    try:
+        return int(path.stat().st_mtime * 1000)
+    except OSError:
+        return 0
+
+
+def _public_session(s: dict) -> dict:
+    cwd = s.get("cwd") or ""
+    created = _ms(s.get("created") or s.get("updated"))
+    updated = max(_ms(s.get("updated") or created), _record_mtime_ms(s))
+    return dict(s, app="claude", folder=Path(cwd).name if cwd else "",
+                origin=s.get("origin") or cwd, pinned=bool(s.get("pinned", False)),
+                created=created, updated=updated, source="backend", backend_managed=True)
 
 
 def _save(path, obj):
@@ -379,6 +406,20 @@ class SdkManager:
         self.data_dir = Path(data_dir or default_data_dir())
         self._index = self.data_dir / "attachments/claude-sdk-sessions.json"
         self._sessions = _read(self._index)
+        upgraded = False
+        for s in list(self._sessions.values()) if isinstance(self._sessions, dict) else []:
+            if not isinstance(s, dict):
+                continue
+            for key in ("created", "updated"):
+                raw_ts = s.get(key)
+                if isinstance(raw_ts, (int, float)) and 0 < raw_ts < 100_000_000_000:
+                    s[key] = _ms(raw_ts)
+                    upgraded = True
+        if upgraded:
+            try:
+                _save(self._index, self._sessions)
+            except OSError:
+                pass
         self._exe_finder = exe_finder or find_claude_exe
         self._opener = opener or getattr(os, "startfile", None)
         self._workers = {}
@@ -390,14 +431,37 @@ class SdkManager:
         with self._cv:
             return isinstance(conv_id, str) and conv_id in self._sessions
 
+    def owns_cli(self, cli_id: str) -> bool:
+        """Check whether a CLI session UUID belongs to a non-adopted SDK session."""
+        if not isinstance(cli_id, str) or not cli_id:
+            return False
+        with self._cv:
+            s = self._sessions.get("sdk_" + cli_id)
+            if s is not None:
+                return not bool(s.get("desktop_adopted"))
+            return any(r.get("cli") == cli_id and not r.get("desktop_adopted") for r in self._sessions.values())
+
+    def has_live_cli(self, cli_id: str) -> bool:
+        """Check whether a live stream-json worker process is running for this CLI session UUID."""
+        if not isinstance(cli_id, str) or not cli_id:
+            return False
+        with self._cv:
+            s = self._sessions.get("sdk_" + cli_id) or next(
+                (r for r in self._sessions.values() if r.get("cli") == cli_id), None)
+            w = self._workers.get(s["id"]) if s else None
+            return bool(w and w.proc.poll() is None)
+
     def get_session(self, conv_id: str) -> dict | None:
         """Read metadata by catalog or CLI id."""
+        if not isinstance(conv_id, str):
+            return None
         with self._cv:
-            return copy.deepcopy(self._sessions.get(conv_id) or self._sessions.get("sdk_" + conv_id))
+            s = self._sessions.get(conv_id) or self._sessions.get("sdk_" + conv_id)
+            return copy.deepcopy(_public_session(s)) if s else None
 
     def _session(self, conv_id):
         """Resolve the mutable session record under the condition lock."""
-        sess = self._sessions.get(conv_id) or self._sessions.get("sdk_" + conv_id)
+        sess = (self._sessions.get(conv_id) or self._sessions.get("sdk_" + conv_id)) if isinstance(conv_id, str) else None
         if not sess:
             raise SdkError("找不到会话")
         return sess
@@ -405,9 +469,9 @@ class SdkManager:
     def catalog_entries(self, limit: int = 60) -> list[dict]:
         """List most recently updated sessions."""
         with self._cv:
-            sessions = sorted(self._sessions.values(), key=lambda s: s["updated"], reverse=True)
-            return [dict(s, app="claude", folder=Path(s["cwd"]).name, source="backend", backend_managed=True)
-                    for s in sessions[:max(0, limit)]]
+            rows = [_public_session(s) for s in self._sessions.values()]
+        rows.sort(key=lambda s: (-s["updated"], s["id"]))
+        return rows[:max(0, limit)]
 
     def transcript_path(self, item_or_id) -> Path | None:
         """Locate a transcript by catalog item or id."""
@@ -518,7 +582,7 @@ class SdkManager:
                 w.queued.pop(0)
                 w.revision += 1
             w.pending.clear()
-            s["updated"] = time.time()
+            s["updated"] = _ms()
             _save(self._index, self._sessions)
         elif kind in ("assistant", "stream_event") or (kind == "system" and e.get("subtype") == "init"):
             w.running = True
@@ -539,7 +603,7 @@ class SdkManager:
             w.token = str(uuid.uuid4())
             w.revision += 1
         w.running = True
-        s["updated"] = time.time()
+        s["updated"] = _ms()
 
     def create_session(self, cwd: str, prompt: str, *, model: str | None = None, effort: str | None = None,
                        fast: bool | None = None, permission: str | None = None, images: list | None = None,
@@ -557,8 +621,9 @@ class SdkManager:
                 raise SdkError("找不到所选模型")
             if effort:
                 effort = _effort(selected, effort)
+        now = _ms()
         s = dict(id=sid, cli=cli, cwd=cwd, origin=cwd, title=prompt.strip()[:80] or "Claude",
-                 created=time.time(), updated=time.time(), model=selected["id"] if selected else "",
+                 created=now, updated=now, model=selected["id"] if selected else "",
                  model_id=selected["model_id"] if selected else "",
                  model_label=selected["label"] if selected else "", effort=effort, fast=fast,
                  permission_mode=mode, desktop_adopted=False, desktop_id=None)
@@ -698,7 +763,7 @@ class SdkManager:
             w = self._workers.get(s["id"])
             if w and w.proc.poll() is None:
                 self._control(w, subtype, **args)
-            s.update(fields, updated=time.time())
+            s.update(fields, updated=_ms())
             _save(self._index, self._sessions)
             st = self.state(conv_id)
             return {**st, "ok": True, "state": st, "catalog": self.catalog(conv_id)}
