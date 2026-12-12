@@ -279,3 +279,26 @@ def test_idle_setting_and_choice_token(lab):
     assert m.set_setting(sid, "permission", "auto")["mode"] == "auto"
     m.send_message(sid, "after close")
     assert processes[-1].args[-2:] == ["--permission-mode", "auto"]
+
+
+def test_projectless_scratch_and_native_app_contract(lab, monkeypatch):
+    import new_conversations
+    m, _, _ = lab
+    monkeypatch.setenv("APPDATA", str(m.data_dir / "roaming"))
+    created = m.create_session("", "no folder chat", model="Opus", effort="High", fast=True)
+    assert new_conversations.CLAUDE_SCRATCH.search(created["cwd"])
+    sid = created["id"]
+    st = m.state(sid)
+    assert st["settings"] == {"model": "opus-1", "effort": "high", "mode": "Ask permissions"}
+    assert st["model_label"] == "Opus"
+    assert st["effort_label"] == "High"
+    assert any(o["name"] == "Plan" for o in st["mode_options"])
+    cat = m.catalog(sid)
+    assert cat["fast"] == [{"name": "Fast mode", "selected": True}]
+    assert cat["fast_info"]["available"] is True
+    # Native iOS/Android send value=True alongside name when picking model or effort
+    res = m.set_setting(sid, "model", name="Default", value=True, expected_model="opus-1")
+    assert res["state"]["model"] == "default"
+    assert res["catalog"]["model"][0]["selected"] is True
+    res2 = m.set_setting(sid, "effort", name="Extra High", value=True, expected_model="default-1")
+    assert res2["state"]["effort"] == "xhigh"

@@ -54,6 +54,20 @@ def default_data_dir() -> Path:
     return (Path(root) if root else Path.home() / ".local/share") / "AgentRemote/Data"
 
 
+def _scratch_cwd(fallback_root: Path) -> str:
+    """Allocate a fresh scratch workspace matching Claude Desktop's No-folder convention."""
+    base = Path(os.getenv("APPDATA")) / "Claude" if os.getenv("APPDATA") else fallback_root / "Claude"
+    folder = base / "scratch-workspaces" / "teleply" / "local" / f"scratch-{time.strftime('%Y-%m-%d')}-{uuid.uuid4().hex[:6]}"
+    folder.mkdir(parents=True, exist_ok=True)
+    return str(folder.resolve())
+
+
+def _effort_display(level: str | None) -> str | None:
+    if not level:
+        return None
+    return {"xhigh": "Extra High", "max": "Max"}.get(level, str(level).capitalize())
+
+
 def find_claude_exe() -> Path | None:
     """Prefer the configured binary, then the newest desktop bundle."""
     override = os.getenv("TELEPLY_CLAUDE_EXE")
@@ -534,7 +548,7 @@ class SdkManager:
         cli = str(uuid.uuid4())
         sid = "sdk_" + cli
         mode = _permission(permission if permission is not None else "default")
-        cwd = str(Path(cwd).resolve())
+        cwd = str(Path(cwd).resolve()) if str(cwd or "").strip() else _scratch_cwd(self.data_dir)
         selected = None
         if model or effort:
             models = self.probe_config(cwd=cwd)["models"]
@@ -545,7 +559,8 @@ class SdkManager:
                 effort = _effort(selected, effort)
         s = dict(id=sid, cli=cli, cwd=cwd, origin=cwd, title=prompt.strip()[:80] or "Claude",
                  created=time.time(), updated=time.time(), model=selected["id"] if selected else "",
-                 model_id=selected["model_id"] if selected else "", effort=effort, fast=fast,
+                 model_id=selected["model_id"] if selected else "",
+                 model_label=selected["label"] if selected else "", effort=effort, fast=fast,
                  permission_mode=mode, desktop_adopted=False, desktop_id=None)
         with self._operations, self._cv:
             submitted = False
@@ -605,12 +620,19 @@ class SdkManager:
                               title=questions[0]["question"] if questions else tool, questions=copy.deepcopy(questions),
                               choices=[dict(c, name=c["label"], token=f"{token}/{i}") for i, c in enumerate(choices)])
             mode = s["permission_mode"]
+            mode_label = CLI_TO_LABEL[mode]
+            mode_options = [dict(name=label, label=label, value=m)
+                            for m, label in CLI_TO_LABEL.items() if m != "dontAsk"]
+            model_shown = s.get("model_label") or s["model"]
             return dict(available=True, on_screen=False, backend_managed=True, desktop_adopted=s["desktop_adopted"],
-                        adoptable=True, model=s["model"], model_id=s["model_id"], effort=s["effort"], fast=bool(s["fast"]),
-                        fast_state="on" if s["fast"] else "off", mode=mode, mode_label=CLI_TO_LABEL[mode], running=running,
-                        step="running" if running else "", stop_token=w.token if running else None,
+                        adoptable=True, model=s["model"], model_id=s["model_id"], model_label=model_shown,
+                        recorded_label=model_shown, effort=s["effort"], effort_label=_effort_display(s["effort"]),
+                        fast=bool(s["fast"]), fast_state="on" if s["fast"] else "off", mode=mode,
+                        mode_label=mode_label, mode_options=mode_options,
+                        settings=dict(model=s["model_id"] or s["model"], effort=s["effort"], mode=mode_label),
+                        running=running, step="running" if running else "", stop_token=w.token if running else None,
                         stop_revision=w.revision if w else 0, prompt=prompt, queued=copy.deepcopy(w.queued) if w else [],
-                        actions=[], observed_at=time.time(), cached=False)
+                        actions=[], observed_at=int(time.time() * 1000), cached=False)
 
     def catalog(self, conv_id: str, fresh: bool = False) -> dict:
         """List currently available settings and selections."""
@@ -626,11 +648,14 @@ class SdkManager:
                    for e in current.get("efforts", [])]
         modes = [dict(name=label, value=mode, description="", selected=mode == s["permission_mode"])
                  for mode, label in CLI_TO_LABEL.items() if mode != "dontAsk"]
-        return dict(model=models, effort=efforts, mode=modes, model_id=s["model_id"], backend_managed=True,
-                    cached=conf["cached"], model_reason=conf["reason"], effort_reason=conf["reason"], mode_reason="",
-                    fast=dict(available=bool(current.get("supports_fast")) and not conf["fast_mode_disabled_reason"],
-                              selected=bool(s["fast"]), state="on" if s["fast"] else "off",
-                              reason=conf["fast_mode_disabled_reason"]))
+        fast_ok = bool(current.get("supports_fast")) and not conf["fast_mode_disabled_reason"]
+        fast_info = dict(available=fast_ok, selected=bool(s["fast"]), state="on" if s["fast"] else "off",
+                         reason=conf["fast_mode_disabled_reason"])
+        fast_rows = [dict(name="Fast mode", selected=bool(s["fast"]))] if fast_ok else []
+        return dict(model=models, effort=efforts, mode=modes, model_id=s["model_id"] or current.get("model_id", ""),
+                    backend_managed=True, cached=conf["cached"], updated_at=int(time.time() * 1000),
+                    model_reason=conf["reason"], effort_reason=conf["reason"], mode_reason="",
+                    fast=fast_rows, fast_info=fast_info)
 
     def menu(self, conv_id: str, kind: str) -> dict:
         """Expose a single catalog section."""
@@ -640,19 +665,24 @@ class SdkManager:
         """Validate and apply a setting before persisting it."""
         with self._operations, self._cv:
             s = self._session(conv_id)
-            chosen = value if value is not None else name
-            if kind in ("effort", "fast") and expected_model and expected_model not in (s["model"], s["model_id"]):
+            if kind == "fast":
+                chosen = value if isinstance(value, bool) else name
+            else:
+                chosen = value if (value is not None and not isinstance(value, bool)) else name
+            known_models = {x for x in (s["model"], s["model_id"], s.get("model_label")) if x}
+            if kind in ("effort", "fast") and expected_model and known_models and expected_model not in known_models:
                 raise SdkConflictError("当前模型已改变")
             if kind in ("model", "effort"):
                 models = self.probe_config(cwd=s["cwd"])["models"]
             if kind == "model":
-                m = _match(models, chosen)
+                m = _match(models, chosen) or _match(models, name)
                 if not m:
                     raise SdkError("找不到所选模型")
-                fields = dict(model=m["id"], model_id=m["model_id"])
+                fields = dict(model=m["id"], model_id=m["model_id"], model_label=m["label"])
                 subtype, args = "set_model", dict(model=m["id"])
             elif kind == "effort":
-                level = _effort(_match(models, s["model"] or s["model_id"] or "default"), chosen)
+                cur_m = _match(models, s["model"] or s["model_id"] or "default")
+                level = _effort(cur_m, chosen)
                 fields = dict(effort=level)
                 subtype, args = "apply_flag_settings", dict(settings=dict(effortLevel=level))
             elif kind == "fast" and isinstance(chosen, bool):
@@ -670,7 +700,8 @@ class SdkManager:
                 self._control(w, subtype, **args)
             s.update(fields, updated=time.time())
             _save(self._index, self._sessions)
-            return self.state(conv_id)
+            st = self.state(conv_id)
+            return {**st, "ok": True, "state": st, "catalog": self.catalog(conv_id)}
 
     def interrupt(self, conv_id: str, token: str | None = None) -> dict:
         """Interrupt the observed active turn."""

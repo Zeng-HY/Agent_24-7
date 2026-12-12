@@ -133,16 +133,16 @@ function initializeclaudeUI(){
     const efforts=el('div','effort-choices');efforts.setAttribute('role','radiogroup');efforts.setAttribute('aria-label','推理强度');
     for(const [idx,choice] of (data.effort||[]).entries()){if(choice.range){const r=choice.range;for(let v=r.min;r.step>0&&v<=r.max&&v<r.min+20*r.step;v+=r.step){const b=el('button','',r.labels?.[String(v)]||(v===r.value?r.label:'第 '+(Math.round((v-r.min)/r.step)+1)+' 档'));b.setAttribute('role','radio');b.setAttribute('aria-checked',String(v===r.value));b.disabled=busy;b.onclick=()=>change('effort',choice,v);efforts.append(b);}}else{const b=el('button','',choice.name);b.disabled=busy;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(choice.selected));b.onclick=()=>change('effort',choice,choice.value!==undefined?choice.value:idx);efforts.append(b);}}
     body.append(efforts);if(!data.effort?.length)body.append(el('p','hint',data.effort_reason||'当前模型未提供推理强度设置。'));
-    const fast=data.fast;
-    if(fast&&!Array.isArray(fast)&&(fast.available||currentData?.backend_managed)){
+    const fast=(data.fast&&!Array.isArray(data.fast))?data.fast:data.fast_info;
+    if(fast&&(fast.available||currentData?.backend_managed)){
       const status={on:'On',off:'Off',cooldown:'Cooldown'}[fast.state]||(fast.selected?'On':'Off');
       const toggle=el('button','option-card','Fast 模式 · '+status);
       toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(fast.selected));
       toggle.disabled=busy||!fast.available;toggle.onclick=()=>change('fast',{name:'fast'},!fast.selected);
       body.append(toggle);if(fast.reason)body.append(el('p','settings-notice',fast.reason));
-    }else if(Array.isArray(fast)){
+    }else if(Array.isArray(data.fast)){
       body.append(el('div','setting-heading','速度'));const speeds=el('div','effort-choices');speeds.setAttribute('role','radiogroup');speeds.setAttribute('aria-label','速度');
-      const choice=fast[0];for(const [value,name] of [[false,'标准'],[true,'Fast']]){const b=el('button','',name);b.disabled=busy||!choice;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(!!choice&&choice.selected===value));b.onclick=()=>change('fast',choice,value);speeds.append(b);}body.append(speeds,el('p','settings-notice',choice?'Fast 模式可能增加用量；推理强度独立设置。':'当前桌面未提供可操作的 Fast 开关。'));
+      const choice=data.fast[0];for(const [value,name] of [[false,'标准'],[true,'Fast']]){const b=el('button','',name);b.disabled=busy||!choice;b.setAttribute('role','radio');b.setAttribute('aria-checked',String(!!choice&&choice.selected===value));b.onclick=()=>change('fast',choice,value);speeds.append(b);}body.append(speeds,el('p','settings-notice',choice?'Fast 模式可能增加用量；推理强度独立设置。':'当前桌面未提供可操作的 Fast 开关。'));
     }
     if(currentData&&!currentData.backend_managed&&!currentData.on_screen)body.append(el('p','settings-notice','电脑上现在开着别的对话；选了以后，电脑上的 Claude 会先切到这个对话再改。'));
     body.append(el('p','settings-notice',(data.borrowed?'已复用相同模型的桌面目录；本会话当前选项请点刷新核对。':'')+(data.updated_at?'目录更新时间：'+new Date(data.updated_at).toLocaleString()+'。':'')+'选择后应用到此会话；正在运行的请求不保证立即改变。'));
