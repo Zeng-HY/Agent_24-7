@@ -245,7 +245,13 @@ def test_cross_agent_sidechat_isolated_images_and_replies():
             p.locator(".cside-head-btns button").last.click()
             side.fill("恢复连接后插话")
             expect(action).to_have_text("刷新状态")
-            state.update(available=True, status="running", running=True, active_turn_id="turn-2")
+            # Recover only once the retry click starts. Otherwise the background
+            # poll can replace the button with a valid steer action before the
+            # simulated pointer even reaches it.
+            p.expose_function("recoverTestState", lambda: state.update(
+                available=True, status="running", running=True, active_turn_id="turn-2"))
+            action.evaluate("""el=>el.addEventListener('click',()=>window.recoverTestState(),
+                {capture:true, once:true})""")
             action.click()
             expect(action).to_have_text("插话")
             assert len(sends)==3

@@ -51,7 +51,8 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4
 
 def fake_openers(case):
     for name, module, attr in (("opened", console_layout.os, "startfile"),
-                               ("revealed", console_layout.subprocess, "Popen")):
+                               ("revealed", console_layout, "_select_in_explorer"),
+                               ("explorer", console_layout.subprocess, "Popen")):
         stub = patch.object(module, attr, create=True)
         setattr(case, name, stub.start())
         case.addCleanup(stub.stop)
@@ -94,7 +95,7 @@ class OpenAllowListTests(unittest.TestCase):
         opened, revealed = [], []
         result = console_layout.open_local_target(
             {"path": str(path)}, client_ip="127.0.0.1", headers={},
-            opener=opened.append, explorer_runner=revealed.append)
+            opener=opened.append, revealer=revealed.append)
         return result["opened"], opened, revealed
 
     def test_only_listed_document_types_open(self):
@@ -105,7 +106,7 @@ class OpenAllowListTests(unittest.TestCase):
     def test_everything_else_is_only_revealed(self):
         for name in ("a.py", "a.html", "a.lnk", "a.svg", "a.xlsm", "a.zip", "a.bat", "README"):
             with self.subTest(name=name):
-                self.assertEqual(self.open_file(name), ("reveal", [], [["explorer.exe", f"/select,{self.root / name}"]]))
+                self.assertEqual(self.open_file(name), ("reveal", [], [self.root / name]))
         self.assertEqual(len(console_layout.OPENABLE_EXTS), 42)
         self.assertEqual(console_layout.LOOPBACK_IPS, ("127.0.0.1", "::1"))
         self.assertFalse(hasattr(console_layout, "RUNNABLE_EXTS"))
@@ -166,6 +167,7 @@ class LocalRouteTests(unittest.TestCase):
                     self.assertEqual(json.loads(data)["error"], ERROR)
         self.opened.assert_not_called()
         self.revealed.assert_not_called()
+        self.explorer.assert_not_called()
 
     def test_allowed_from_this_computers_own_page(self):
         for route in self.paths:
@@ -278,6 +280,7 @@ class ThroughRelayTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await response.json())["error"], ERROR)
         self.opened.assert_not_called()
         self.revealed.assert_not_called()
+        self.explorer.assert_not_called()
 
     async def test_layout_still_reaches_the_computer_through_the_relay(self):
         url = f"{self.origin}/d/{self.device}/api/console/layout"

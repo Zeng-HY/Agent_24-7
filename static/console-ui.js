@@ -1192,6 +1192,12 @@ function initializeConsoleUI() {
     addMenuButton(rowMenuBox, '在右侧副窗格并排打开', () => {
       openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...c}});
     });
+    const conversationId = String(c.id ?? '');
+    if (conversationId && !c.group) {
+      const copy = addMenuButton(rowMenuBox, '复制对话 ID', () =>
+        window.readingUI.copyText(conversationId, () => toast('已复制对话 ID')));
+      copy.title = 'Copy conversation ID';
+    }
     rowMenuBox.append(el('div', 'agent-switch-divider'));
 
     addMenuButton(rowMenuBox, isPinned ? '取消置顶' : '置顶对话', () => {
@@ -1235,6 +1241,20 @@ function initializeConsoleUI() {
 
     openSheet(rowMenu.id, anchorNode);
   }
+
+  // Project rows are re-created when the tree refreshes. Use the clicked
+  // row's conversation, including branches, rather than the active chat.
+  function projectConversationMenu(e) {
+    const row = e.target.closest?.('.tree-row[data-id]');
+    const target = row?._consoleConversation;
+    if (!isDesktop() || !target?.id || target.group) return;
+    e.preventDefault();
+    openConvRowMenu(target, row);
+  }
+  projectHost.addEventListener('contextmenu', projectConversationMenu);
+  projectHost.addEventListener('keydown', e => {
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) projectConversationMenu(e);
+  });
 
   function openGroupHeaderMenu(g, anchorNode) {
     groupMenuBox.replaceChildren();
@@ -1536,9 +1556,13 @@ function initializeConsoleUI() {
     });
 
     if (!c.group) {
-      row.addEventListener('contextmenu', e => {
+      const showMenu = e => {
         e.preventDefault();
         openConvRowMenu(c, row.querySelector('.console-row-more') || row);
+      };
+      row.addEventListener('contextmenu', showMenu);
+      row.addEventListener('keydown', e => {
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) showMenu(e);
       });
     }
 

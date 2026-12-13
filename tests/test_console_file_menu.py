@@ -33,8 +33,8 @@ class ResolveTests(TestCase):
             self.assertEqual(layout.resolve_local_target(body, **args)["path"], str(self.path))
             opener.assert_not_called()
             process.assert_not_called()
-        layout.open_local_target({**body, "mode": "reveal"}, explorer_runner=explorer, **args)
-        explorer.assert_called_once_with(["explorer.exe", f"/select,{self.path}"])
+        layout.open_local_target({**body, "mode": "reveal"}, revealer=explorer, **args)
+        explorer.assert_called_once_with(self.path)
         for action in (layout.open_local_target, layout.resolve_local_target):
             with self.assertRaises(FileNotFoundError):
                 action({**body, "id": "wrong", "href": str(self.root)}, **args)
@@ -63,3 +63,42 @@ class ResolveTests(TestCase):
         self.assertIsNone(meta["relative"])
         self.assertIsNone(layout.resolve_local_target({"href": duplicate.as_uri(), "cwd": str(sibling),
                                                         "project": ""}, **self.local)["relative"])
+
+
+    def test_shell_selects_exact_child_and_parent_on_worker(self):
+        import os
+        if os.name != 'nt':
+            self.skipTest("Windows Shell")
+        from concurrent.futures import ThreadPoolExecutor
+        from win32com.shell import shell
+        directory = self.root / 'ECI Trados' / '中文目录, (V1)'
+        directory.mkdir(parents=True)
+        doc = directory / '报告, 许可 (日期：20250612) # %23.sdlxliff'
+        doc.touch()
+        for target in (doc, directory):
+            with self.subTest(target=target), patch.object(shell, "SHOpenFolderAndSelectItems") as show:
+                with ThreadPoolExecutor(max_workers=1) as workers:
+                    result = workers.submit(layout.open_local_target,
+                                            {"href": target.as_uri(), "mode": "reveal"}, **self.local).result()
+                self.assertEqual(result["opened"], "reveal")
+                show.assert_called_once()
+                parent, children, flags = show.call_args.args
+                self.assertEqual(flags, 0)
+                self.assertEqual(len(children), 1)
+                self.assertEqual(Path(shell.SHGetPathFromIDListW(parent)),target.parent)
+                self.assertEqual(Path(shell.SHGetPathFromIDListW(parent+children[0])),target)
+
+    def test_selection_error_opens_only_containing_directory(self):
+        folder = self.root / "目录, 有空格"
+        folder.mkdir()
+        file = folder / "script.cmd"
+        file.touch()
+        explorer, opener = Mock(), Mock()
+        result = layout.open_local_target(
+            {"href":file.as_uri(), "mode":"reveal"}, **self.local,
+            opener=opener, explorer_runner=explorer, revealer=Mock(side_effect=OSError("shell")))
+        explorer.assert_called_once_with(["explorer.exe",str(folder)])
+        opener.assert_not_called()
+        self.assertEqual(result["opened"], "folder")
+        self.assertEqual(result["path"],str(folder))
+        self.assertIn("未能选中",result["text"])

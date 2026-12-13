@@ -319,15 +319,15 @@ class DesktopConsoleBackendTests(unittest.TestCase):
         self.assertEqual(r_doc["opened"], "file")
         self.assertEqual(opened_files[-1], str(doc_file.resolve()))
 
-        # 4) Executable/script (.bat) NEVER executes; safely reveals via explorer /select
+        # 4) Executable/script (.bat) NEVER executes; safely reveals via the Windows shell
         before_open_count = len(opened_files)
         r_bat = console_layout.open_local_target(
             {"href": str(script_file)}, client_ip="127.0.0.1", headers={},
-            opener=opened_files.append, explorer_runner=explorer_calls.append,
+            opener=opened_files.append, revealer=explorer_calls.append,
         )
         self.assertEqual(r_bat["opened"], "reveal")
         self.assertEqual(len(opened_files), before_open_count)
-        self.assertTrue(explorer_calls[-1][1].startswith("/select,"))
+        self.assertEqual(explorer_calls[-1],script_file.resolve())
 
     def test_html_reads_past_two_mib_without_relaxing_text_limits(self):
         def read(path):

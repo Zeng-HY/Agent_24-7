@@ -621,6 +621,28 @@ def resolve_local_target(body, *, client_ip, headers, history=None, files=None):
             "reference": files.entry(target, st) if files and st else None}
 
 
+def _select_in_explorer(target: Path) -> None:
+    """Ask the shell to select one item, with no command-line path parsing."""
+    try:
+        import pythoncom
+        import pywintypes
+        from win32com.shell import shell
+    except ImportError as exc:
+        raise OSError("无法加载 Windows 文件定位组件") from exc
+    # Requests run on HTTP worker threads. Each one needs its own COM scope.
+    try:
+        pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+        try:
+            pidl, _ = shell.SHParseDisplayName(str(target), 0)
+            if not pidl:
+                raise OSError("无法解析资源管理器位置")
+            shell.SHOpenFolderAndSelectItems(pidl[:-1], [pidl[-1:]], 0)
+        finally:
+            pythoncom.CoUninitialize()
+    except (pythoncom.com_error, pywintypes.error) as exc:
+        raise OSError("资源管理器无法选中该项目") from exc
+
+
 def open_local_target(
     body: dict[str, Any],
     *,
@@ -629,6 +651,7 @@ def open_local_target(
     history: Any = None,
     opener: Any = None,
     explorer_runner: Any = None,
+    revealer: Any = None,
 ) -> dict[str, Any]:
     """Open a local file or folder directly on this Windows PC (strictly loopback-only)."""
     if client_ip not in LOOPBACK_IPS:
@@ -654,16 +677,23 @@ def open_local_target(
     run_explorer = explorer_runner or (lambda args: subprocess.Popen(args))
     run_open = opener or getattr(os, "startfile", None)
 
-    if target.is_dir():
-        if mode == "reveal":
-            run_explorer(["explorer.exe", f"/select,{target}"])
-            return {"ok": True, "opened": "reveal", "path": str(target), "text": f"已在资源管理器定位文件夹「{target.name or str(target)}」"}
+    folder = target.is_dir()
+    if folder and (mode == "open" or target.parent == target):
         run_explorer(["explorer.exe", str(target)])
         return {"ok": True, "opened": "folder", "path": str(target), "text": f"已打开文件夹「{target.name or str(target)}」"}
 
     if mode == "reveal" or target.suffix.lower() not in OPENABLE_EXTS or run_open is None:
-        run_explorer(["explorer.exe", f"/select,{target}"])
-        return {"ok": True, "opened": "reveal", "path": str(target), "text": f"已在文件夹中定位「{target.name}」"}
+        try:
+            (revealer or _select_in_explorer)(target)
+        except OSError:
+            # Never execute the target as a fallback. Only open its verified parent.
+            parent = target.parent
+            if not parent.is_dir():
+                raise FileNotFoundError("找不到文件所在的目录")
+            run_explorer(["explorer.exe", str(parent)])
+            return {"ok": True, "opened": "folder", "path": str(parent),
+                    "text": f"已打开所在文件夹，未能选中「{target.name}」"}
+        return {"ok": True, "opened": "reveal", "path": str(target), "text": f"已在资源管理器中选中「{target.name}」"}
 
     run_open(str(target))
     return {"ok": True, "opened": "file", "path": str(target), "text": f"已用默认程序打开「{target.name}」"}

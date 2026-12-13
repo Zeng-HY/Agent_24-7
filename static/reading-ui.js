@@ -945,6 +945,6 @@
     answerMessageFiles.set(node,{files:m.files,notes:Array.isArray(m.file_notes)?m.file_notes:[]});
     answerStrip(node,m.files,new Set());
   }
-  window.readingUI={historyPager,previousPage,pageSize,loadList,onOpen,loadConversation,decorateMessage,decorateRows(){},decorateFilesOnly,flowText,holding,closeMenu,pauseStream,resumeStream,get streamActive(){return streamActive;},get historyWindow(){return historyWindow;}};
+  window.readingUI={copyText,historyPager,previousPage,pageSize,loadList,onOpen,loadConversation,decorateMessage,decorateRows(){},decorateFilesOnly,flowText,holding,closeMenu,pauseStream,resumeStream,get streamActive(){return streamActive;},get historyWindow(){return historyWindow;}};
   if(cur){onOpen({},cur);loadConversation(true);}else loadList(false,true);
 })();

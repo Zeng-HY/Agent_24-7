@@ -326,3 +326,31 @@ def test_phone_preserves_copy_label(scene):
     scene.open()
     scene.enter_chat()
     assert scene.page.locator("#cvMsgs .message-copy").last.inner_text() == "复制正文"
+
+
+def test_copy_id_targets_clicked_conversation_or_branch(scene):
+    page = scene.page
+    branch = dict(app="codex", id="branch-003", kind="side_chat", title="同名会话", status="running")
+    item = dict(app="codex", id="parent-001", title="同名会话", branches=[branch])
+    project = dict(key="work", folder="D:/work", name="work", count=1, items=[item])
+    page.route("**/api/chat/projects", lambda r: r.fulfill(json={
+        "apps":[dict(app="codex", name="Codex", projects=[project])]}))
+    scene.open(console=True)
+    scene.enter_chat()
+    page.evaluate("""() => {
+      window.idCopies=[];
+      Object.defineProperty(navigator,'clipboard',{configurable:true, value:{
+        writeText:async text=>window.idCopies.push(text)}});
+    }""")
+    copy = page.locator('#consoleRowMenu').get_by_role("button",name="复制对话 ID",exact=True)
+    page.locator('#convList [data-key="codex:c2"]').first.click(button="right")
+    copy.click()
+    assert page.evaluate("idCopies")==["c2"]
+    page.locator('.console-view-switch button').last.click()
+    page.locator('.tree-proj').first.click()
+    page.locator('.tree-item[data-id="codex:parent-001"]').click(button="right")
+    copy.click()
+    page.locator('.tree-branch[data-id="codex:branch-003"]').press("Shift+F10")
+    copy.click()
+    assert page.evaluate("idCopies")==["c2","parent-001","branch-003"]
+    assert page.evaluate("cur.id")=="c6"

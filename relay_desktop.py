@@ -481,6 +481,8 @@ def main():
             for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js','console-ui.js','console.css','console-settings.js','console-settings.css','console-preview.js','console-preview.css','console-sidechat.js','console-sidechat.css','katex/katex.min.js','fonts/source-serif-4-latin-normal.woff2'):
                 assert (ASSETS/'static'/asset).is_file()
             import relay_controller,relay_updates,relay_instance,relay_shell
+            from win32com.shell import shell as win_shell
+            assert win_shell.SHParseDisplayName and win_shell.SHOpenFolderAndSelectItems
             # relay_controller loads the relay link only when it connects; 12-04 that import failed in the frozen
             # app (it pulled in the relay server and its crypto library), so the self-test loads it as well.
             import relay_agent
