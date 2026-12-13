@@ -65,7 +65,7 @@
     let dead = false, busy = false, source, timer, boost = 0;
     let loading, queued = false, records = [], pending, lastTitle, lastStatus, slashVersion = 0;
     let openPop = null, isVisible = true, dirty = false, lastRefreshAt = 0, liveSettingsSeq = 0;
-    let codexLiveSettings = null, codexBaseSettings = null;
+    let codexLiveSettings = null, codexBaseSettings = null, codexEdited = false;
 
     const root = node('section', 'cside');
     const header = node('header', 'cside-header');
@@ -89,8 +89,18 @@
     const stop = button('停止', interrupt, 'cside-stop');
     const controls = node('div', 'cside-actions');
     controls.append(stop, queueBtn, send);
-    composerFoot.append(settingsBar, controls);
-    composer.append(menu, input, composerFoot);
+    // Each side tab owns its own pictures. No references to the main draft.
+    const photos = [], previews = node('div','cside-photos');
+    const chooser = node('input');
+    chooser.type='file'; chooser.multiple=true; chooser.accept='image/*'; chooser.hidden=true;
+    const add=button('',()=>chooser.click(),'cside-add');
+    add.title='添加图片'; add.setAttribute('aria-label',add.title);
+    add.innerHTML=icon('plus');
+    const notice=node('div','cside-notice');
+    notice.setAttribute('role','status');
+    let draftId='';
+    composerFoot.append(add,settingsBar,controls);
+    composer.append(menu,chooser,previews,input,notice,composerFoot);
     pane.append(msgs, latest);
     const cards = node('div', 'cside-cards');
     const cardView = window.genericCards?.mount?.(cards, refresh);
@@ -117,18 +127,117 @@
     document.addEventListener('pointerdown', onDocPointerDown, true);
 
     function fail(err) { if (!dead) window.toast?.(err.message || String(err), true); }
+    function acceptsPhotos(){
+      if(options.monitor || !app)return false;
+      if(conv)return agents.canNow(app,'attachments',control);
+      return mode!=='fork' && app!=='claude' &&
+        (['codex','deepseek'].includes(app)||agents.can(app,'new_attachments'));
+    }
+    function discard(photo){
+      URL.revokeObjectURL(photo.url);
+      if(conv && photo.id && agents.isLegacy(app)){
+        window.filesUI?.discardImage(conv.id,photo);
+      }
+    }
+    function renderPhotos(){
+      previews.replaceChildren();
+      for(const photo of photos){
+        const tile=node('div','cside-photo');
+        const show=button('',()=>window.codexUI?.previewImage(photo),'cside-thumb');
+        const img=node('img'); img.src=photo.url;img.alt=photo.name;
+        show.append(img);show.setAttribute('aria-label','预览 '+photo.name);
+        const remove=button('×',()=>{
+          if(busy)return;
+          const i=photos.indexOf(photo);if(i<0)return;
+          photos.splice(i,1);discard(photo);
+          if(!photos.length)draftId='';
+          renderPhotos();input.focus();
+        },'cside-remove');
+        remove.setAttribute('aria-label','移除 '+photo.name);
+        tile.append(show,remove);previews.append(tile);
+      }
+      syncAction();
+    }
+    function addPhotos(files){
+      if(dead||busy)return;
+      if(!acceptsPhotos())return fail(Error('当前侧聊无法添加图片'));
+      const items=Array.from(files);
+      if(!items.length)return;
+      if(items.some(f=>!f.type.startsWith('image/')))return fail(Error('侧聊目前仅支持图片'));
+      if(photos.length+items.length>5)return fail(Error('每条消息最多 5 张图片'));
+      if(items.some(f=>f.size>20*1024*1024)||
+         photos.reduce((n,p)=>n+p.file.size,0)+items.reduce((n,f)=>n+f.size,0)>50*1024*1024)
+        return fail(Error('单张最多 20 MB，合计最多 50 MB'));
+      for(const file of items)photos.push({file,name:file.name||'图片',url:URL.createObjectURL(file)});
+      renderPhotos();input.focus();
+    }
+    chooser.onchange=()=>{addPhotos(chooser.files);chooser.value='';};
+    input.onpaste=e=>{
+      const data=e.clipboardData;
+      if(!data?.files.length || data.getData('text/plain') && ![...data.files].some(f=>f.type.startsWith('image/')))return;
+      e.preventDefault();addPhotos(data.files);
+    };
+    root.addEventListener('dragover',e=>{
+      if(!e.dataTransfer?.types.includes('Files'))return;
+      e.preventDefault();e.stopPropagation();
+      const can=acceptsPhotos()&&!busy;
+      e.dataTransfer.dropEffect=can?'copy':'none';
+      composer.classList.toggle('composer-drop-target',can);
+    });
+    root.addEventListener('dragleave',e=>{
+      if(!root.contains(e.relatedTarget))composer.classList.remove('composer-drop-target');
+    });
+    root.addEventListener('drop',e=>{
+      composer.classList.remove('composer-drop-target');
+      if(!e.dataTransfer?.types.includes('Files'))return;
+      e.preventDefault();e.stopPropagation();addPhotos(e.dataTransfer.files);
+    });
+    async function uploadPhotos(){
+      if(!photos.length)return [];
+      if(!acceptsPhotos())throw Error('当前会话不支持图片，请移除后再发');
+      if(!conv && !draftId)draftId=(await window.api('/api/chat/new/draft',{})).request_id;
+      if(!conv && !draftId)throw Error('未能创建图片草稿');
+      const legacy=!conv || agents.isLegacy(app);
+      const route=legacy?'/api/codex/upload':'/api/agents/'+enc(app)+'/upload';
+      for(const photo of photos){
+        if(dead)throw Error('侧聊已关闭');
+        if(photo.id)continue;
+        const query=new URLSearchParams(conv?{app,id:conv.id}:{draft:draftId});
+        query.set('name',photo.name);
+        const response=await fetch(route+'?'+query,{method:'POST',body:photo.file,
+          headers:{'Content-Type':photo.file.type||'application/octet-stream','X-Teleply-Protocol':'2'}});
+        const result=await response.json();
+        if(!response.ok||!result.id)throw Error(result.error||'未能添加图片');
+        photo.id=result.id;
+      }
+      return photos.map(p=>p.id);
+    }
+    function switchingBlocked(){
+      if(photos.length)fail(Error('请先发送或移除这条侧聊中的图片'));
+      return busy || !!photos.length;
+    }
     let composing=false;
     function syncAction(){
       const running=!!conv && !!control?.running && agents.canNow(app,'stop',control);
       const canStop=running && (app!=='claude'||!!control.stop_token) &&
         (app!=='codex'||!!(control.active_turn_id||control.turn_id)) && (app!=='deepseek'||!!(control.turn_id||control.active_turn_id));
-      const draft=!!(input.value.trim()||quote||composing);
+      const content=!!(input.value.trim()||photos.length);
+      const draft=!!(content||quote||composing);
+      add.hidden=!acceptsPhotos();
+      add.disabled=busy||photos.length>=5;
+      previews.inert=busy;
       const action=conv?window.consoleInput?.decision(app,control):null;
       stop.hidden=!canStop || draft || busy;
       send.hidden=!stop.hidden;
-      send.disabled=busy || composing || !app || !input.value.trim() || !!(action?.reason && !action.ordinary);
+      const blocked=action?.reason && !action.ordinary;
+      const retry=blocked && (!control || control.status==='unknown' || control.available===false);
+      send.disabled=busy || composing || !app || !content || !!(blocked&&!retry);
+      send.textContent=busy?'提交中…':action?.mode==='steer'?'插话':retry?'刷新状态':'发送';
+      send.title=action?.ordinary?'普通发送 · 助手下一次调用时读取':action?.reason||send.textContent;
+      notice.textContent=content && !busy && blocked ?
+        (control?.prompt || control?.status==='waiting'?'请先处理助手的问题或审批':control?.reason||action.reason) : '';
       queueBtn.hidden=!conv || !draft || busy || !!window.consoleInput?.decision(app,control,'queue').reason;
-      queueBtn.disabled=busy || composing || !input.value.trim();
+      queueBtn.disabled=busy || composing || !content;
     }
     function sizeInput() {
       syncAction();
@@ -239,7 +348,7 @@
     }
 
     function switchIntoExisting(branchItem) {
-      if (busy) return;
+      if (switchingBlocked()) return;
       closePop();
       const targetApp = branchItem.app || parent?.app || app;
       const nextConv = {
@@ -273,7 +382,7 @@
       const chips = node('div', 'cside-chips');
       for (const agent of available) {
         const chip = button(agents.name(agent.id), () => {
-          if (busy || agent.id === app) return;
+          if (agent.id === app || switchingBlocked()) return;
           app = agent.id;
           mode = '';
           startup();
@@ -296,8 +405,9 @@
         const modeTitle = node('div', 'cside-sec-label', '上下文方式');
         const modes = node('div', 'cside-seg');
         function choose(value) {
-          if (busy) return;
+          if (busy || (value!==mode && switchingBlocked())) return;
           mode = value;
+          syncAction();
           for (const segBtn of modes.children) segBtn.setAttribute('aria-pressed', String(segBtn.value === value));
           hint.textContent = value === 'fork'
             ? '继承主对话完整前文，适合顺着当前思路往另一个方向深挖，不打断主线。'
@@ -313,7 +423,7 @@
         card.append(modeTitle, modes, hint);
       } else {
         hint.textContent = mode === 'cross_agent'
-          ? '跨助手并排追问：自动关联在当前主对话下，方便对比不同助手的方案。'
+          ? '新对话会带上主对话标题和选中的引用，不会自动读取全部历史。'
           : '开启独立侧边上下文，不干扰左侧主对话。';
         card.append(hint);
       }
@@ -458,6 +568,7 @@
           }
           row._disposeImages=window.consolePreviewUI?.attachImages?.(row,{...conv},conv?.cwd||'',m.files||[]);
         } else row = node('div', m.role === 'user' ? 'cside-user' : 'cside-note', m.text);
+        if (m.role === 'user' && m.images?.length) window.codexUI?.renderImages(row,m.images);
         if (m === pending) row.append(node('small', 'cside-pending-tag', pending.label));
         if(m.truncated && !m.streaming && m.id && ['assistant','user'].includes(m.role)){
           row._short=m;
@@ -516,16 +627,15 @@
           queued = false;
           try {
             const target = conv;
-            const page = await window.api('/api/chat?app=' + enc(conv.app) + '&id=' + enc(conv.id) + '&n=' + (options.monitor ? 30 : 60));
+            const page = await window.api('/api/chat?app=' + enc(conv.app) + '&id=' + enc(conv.id) + '&n=' + (options.monitor ? 30 : 60),null,20000);
             if (dead || conv !== target) return;
             const needsState = !options.monitor || !control || target.status!==page.status || page.status==='running' || page.status==='waiting' || root.contains(document.activeElement);
-            const state = needsState ? await window.api('/api/agents/' + enc(target.app) + '/state?id=' + enc(target.id) + '&silent=1').catch(() => null) : control;
+            const prefix=agents.isLegacy(target.app)?'/api/':'/api/agents/';
+            const state = needsState ? await window.api(prefix + enc(target.app) + '/state?id=' + enc(target.id) + '&silent=1',null,20000).catch(() => null) : control;
             if (dead || conv !== target) return;
             control = state;
             syncAction();
             const action = window.consoleInput?.decision(app, control);
-            send.textContent = action?.mode === 'steer' ? '插话' : '发送';
-            send.title = action?.ordinary ? '普通发送 · 助手下一次调用时读取' : action?.reason || send.textContent;
             input.placeholder = options.monitor ? '发给 '+agents.name(app)+' · '+(conv.title || '当前对话') :
               action?.mode === 'steer' ? '补充消息…' :
               action?.ordinary ? '点发送按钮，下次调用时读取' : '继续追问…';
@@ -573,7 +683,7 @@
             }
             const opts = efforts.map(v => ({value: v, label: EFFORT_ZH[v] || String(v)}));
             const dd = makeCapsuleDropdown('推理', opts, codexLiveSettings.effort, val => {
-              codexLiveSettings = {...codexLiveSettings, effort: val};
+              codexEdited = true; codexLiveSettings = {...codexLiveSettings, effort: val};
             });
             if (modeWrap) modeWrap.before(dd.wrap); else settingsBar.append(dd.wrap);
             effortNode = dd.wrap;
@@ -583,13 +693,13 @@
             const mOpts = models.map(m => ({value: m.id, label: m.name || m.id}));
             if (!mOpts.some(o => o.value === codexLiveSettings.model)) codexLiveSettings.model = mOpts[0].value;
             const mDd = makeCapsuleDropdown('', mOpts, codexLiveSettings.model, val => {
-              codexLiveSettings = {...codexLiveSettings, model: val};
+              codexEdited = true; codexLiveSettings = {...codexLiveSettings, model: val};
               buildCodexEffort(val);
             });
             settingsBar.append(mDd.wrap);
           }
           const modeDd = makeCapsuleDropdown('', [{value: 'default', label: '普通执行'}, {value: 'plan', label: '计划模式'}], codexLiveSettings.mode || 'default', val => {
-            codexLiveSettings = {...codexLiveSettings, mode: val};
+            codexEdited = true; codexLiveSettings = {...codexLiveSettings, mode: val};
           });
           modeWrap = modeDd.wrap;
           settingsBar.append(modeWrap);
@@ -780,6 +890,7 @@
       settingsBar.hidden = true;
       codexLiveSettings = null;
       codexBaseSettings = null;
+      codexEdited = false;
       control = null;
       queueBtn.hidden = true;
       pane.hidden = false;
@@ -822,7 +933,8 @@
         const activeTab = isVisible && (!panel || panel.classList.contains('is-active'));
         if (!activeTab) return;
         if (source && source.readyState === 1 && Date.now() - lastRefreshAt < 8000) return;
-        if (conv.status === 'running' || conv.status === 'waiting' || Date.now() < boost) refresh();
+        if (conv.status === 'running' || conv.status === 'waiting' || Date.now() < boost ||
+            (!control && root.contains(document.activeElement) && Date.now()-lastRefreshAt>8000)) refresh();
       }, 2400);
       refresh();
     }
@@ -850,7 +962,14 @@
 
     async function submit(requested=null) {
       const draft = input.value, text = draft.trim(), originalQuote = quote;
-      if (!text || composing || busy || !app || dead) return;
+      if ((!text && !photos.length) || composing || busy || !app || dead) return;
+      if (conv && (!control || control.status==='unknown' || control.available===false)) {
+        busy=true;setup.inert=true;input.readOnly=true;syncAction();
+        try { await refresh(); } finally { busy=false;setup.inert=false;input.readOnly=false;syncAction(); }
+        // Recover the state only. A retry must not silently turn into a send or steer.
+        if(!dead)input.focus();
+        return;
+      }
       if (conv && unconfirmed?.id === conv.id && unconfirmed.app === app) {
         try {
           const result = await window.api('/api/agents/' + enc(app) + '/receipt?id=' + enc(conv.id) + '&request_id=' + enc(unconfirmed.rid));
@@ -862,20 +981,25 @@
       }
       const action = conv ? window.consoleInput.decision(app, control, requested) : {mode:'send'};
       if (action.reason || (!conv && requested === 'queue')) return fail(Error(action.reason || '当前没有可排队任务'));
+      if(conv && app==='codex' && action.mode==='steer' && codexEdited)
+        return fail(Error('模型设置已更改，请用 Ctrl+Enter 排队或等本轮结束'));
       closePop();
       busy = true; send.disabled = true; setup.inert = true; input.readOnly = true;
       ++slashVersion; menu.hidden = true;
       drawQuote();
       try {
+        const attachments=await uploadPhotos();
+        if(dead)return;
         if (!conv) {
-          const sig = JSON.stringify([app, mode || 'side_chat', text, quote, parent?.app || '', parent?.id || '', picked]);
+          const sig = JSON.stringify([app, mode || 'side_chat', text, quote, parent?.app || '', parent?.id || '', picked, draftId, attachments]);
           if (sig !== createSig) {
             createSig = sig;
             createId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
           }
           const res = await window.api('/api/console/sidechat/create', {
             parent: parent ? {app: parent.app, id: parent.id, title: parent.title || '', cwd: parent.cwd || '', folder: parent.folder || ''} : null,
-            app, mode: mode || 'side_chat', text, quote, settings: {...picked}, request_id: createId
+            app, mode: mode || 'side_chat', text, quote, settings: {...picked}, request_id: createId,
+            ...(attachments.length?{draft_id:draftId,attachments}:{})
           });
           if (!res?.ok || !res.id) throw Error(res?.error || '创建侧边对话失败');
           if (dead) return;
@@ -895,21 +1019,24 @@
             id: conv.id,
             request_id: (crypto.randomUUID?.().replace(/-/g, '') || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')),
             text: outgoing,
+            ...(attachments.length?{attachments}:{}),
             intent: action.mode === 'send' && app === 'codex' ? 'auto' :
               action.mode === 'send' && app === 'deepseek' ? 'steer' : action.mode,
             desktop_intent: action.mode, expected_turn: action.turn,
             silent: true,
-            ...(app === 'codex' && codexLiveSettings ? {settings: {...codexLiveSettings}, expected_settings: {...(codexBaseSettings || codexLiveSettings)}} : {})
+            ...(app === 'codex' && codexLiveSettings && codexEdited ? {settings: {...codexLiveSettings}, expected_settings: {...(codexBaseSettings || codexLiveSettings)}} : {})
           };
           unconfirmed = {app, id:conv.id, rid:sendPayload.request_id};
           const res = await window.api('/api/agents/' + enc(app) + '/send', sendPayload);
           if (res?.ok === false || res?.accepted === false || res?.state === 'failed') throw Error(res.error || res.text || '发送失败');
           if (dead) return;
           unconfirmed = null;
-          if (app === 'codex' && codexLiveSettings) codexBaseSettings = {...codexLiveSettings};
+          if (app === 'codex' && codexLiveSettings && codexEdited) { codexBaseSettings = {...codexLiveSettings}; codexEdited=false; }
           if (pending) pending.label = '已提交';
           paint(); refresh();
         }
+        for(const p of photos)URL.revokeObjectURL(p.url);
+        photos.length=0;draftId='';renderPhotos();
         input.value = '';
         if (quote === originalQuote) quote = '';
       } catch (err) {
@@ -960,6 +1087,7 @@
     return {
       destroy() {
         dead = true;
+        for(const p of photos)URL.revokeObjectURL(p.url);
         closePop();
         cardView?.clear();
         visibleMessages.disconnect();
@@ -982,7 +1110,7 @@
       get busy() { return busy; },
       getDraft() { return input.value; },
       setDraftIfEmpty(value) { if (!input.value.trim() && value) { input.value = String(value); sizeInput(); } },
-      setMode(nextMode) { if (!conv && nextMode) { mode = nextMode; startup(); } },
+      setMode(nextMode) { if (!conv && nextMode && !switchingBlocked()) { mode = nextMode; startup(); } },
       getConv() { return conv ? {...conv} : null; },
       refresh,
       focusInput() { input.focus(); }

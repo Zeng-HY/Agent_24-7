@@ -175,3 +175,53 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   }
   @keyframes mono-shell-running { to { transform: rotate(360deg) } }
 }
+
+/* Project navigation: assistant heading, project, conversation, branch. */
+html[data-console="1"][data-console-design="mono"] #consoleSidebar:has(.console-project-host:not([hidden])) {
+  & .mono-agents::before, & #consoleAgentStrip button::after {display:none}
+  & #consoleAgentStrip {display:flex;gap:4px}
+  & #consoleAgentStrip button {flex:1;justify-content:center;gap:0;padding:0 4px;font-size:0;height:29px}
+  & #consoleAgentStrip button :is(.mark,.mark-img) {width:16px;height:16px}
+}
+html[data-console="1"] #consoleSidebar .console-project-host .nav-tree[role=tree] {
+  --tree-line:var(--mono-bd2,var(--console-side-border));
+  --tree-muted:var(--mono-tx3,var(--muted));
+  padding:2px 5px 8px;
+  & > .tree-group + .tree-group {
+    margin-top:9px;padding-top:8px;border-top:1px solid var(--tree-line);
+  }
+  & .tree-row {min-width:0;gap:7px;padding-right:7px;min-height:30px;border-radius:6px}
+  & .tree-row:focus-visible {outline:2px solid var(--mono-link,var(--blue));outline-offset:-2px}
+  & .tree-row.tree-app {
+    min-height:32px;padding-left:7px;margin:0;font:600 14px/20px var(--console-ui-font);
+    color:var(--mono-tx,var(--text));
+  }
+  & .tree-app :is(.mark,.mark-img) {width:17px;height:17px}
+  & .tree-app > .tree-name {font-weight:600}
+  & .tree-chev {color:var(--tree-muted)}
+  & .tree-chev svg {width:13px;height:13px}
+  & .tree-count {flex:none;font:400 12px/18px var(--console-ui-font);font-variant-numeric:tabular-nums;color:var(--tree-muted)}
+  & .tree-app + .tree-kids > .tree-kids-in {margin-left:15px;border-left:1px solid var(--tree-line);padding-left:6px}
+  & .tree-row.tree-proj {padding-left:7px;font:400 13px/19px var(--console-ui-font);color:var(--mono-tx2,var(--text))}
+  & .tree-proj .fd {width:15px;height:15px;stroke-width:1.65;color:var(--tree-muted)}
+  & .tree-proj[aria-expanded=true] {color:var(--mono-tx,var(--text));font-weight:600}
+  & .tree-proj[aria-expanded=true] .fd {color:var(--mono-acc,var(--blue))}
+  & .tree-proj .tree-add {position:absolute;right:24px;width:26px;height:26px;opacity:0;pointer-events:none}
+  & .tree-add svg {width:16px;height:16px}
+  & .tree-add:hover {background:var(--mono-act,var(--console-side-active))}
+  & .tree-proj:has(.tree-add) .tree-count {min-width:21px;text-align:center}
+  & .tree-proj:is(:hover,:focus-within) .tree-add {opacity:1;pointer-events:auto}
+  & .tree-proj:is(:hover,:focus-within):has(.tree-add) .tree-count {visibility:hidden}
+  & .tree-proj + .tree-kids > .tree-kids-in {margin-left:14px;border-left:1px solid var(--tree-line)}
+  & .tree-row:is(.tree-item,.tree-more) {padding-left:24px;font-size:13px}
+  & .tree-item .tree-name {color:var(--mono-tx2,var(--text))}
+  & .tree-item.is-current .tree-name {color:var(--mono-tx,var(--text))}
+  & .tree-item .tree-dot {left:9px}
+  & .tree-branches {margin-left:18px;padding-left:6px;border-left:1px solid var(--tree-line)}
+  & .tree-branch {font-size:12px}
+  & .tree-row.is-current {color:var(--mono-tx,var(--text));font-weight:600}
+  @media (hover:none) {
+    & .tree-proj .tree-add {opacity:1;pointer-events:auto}
+    & .tree-proj:has(.tree-add) .tree-count {visibility:hidden}
+  }
+}

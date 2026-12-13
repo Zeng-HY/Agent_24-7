@@ -321,6 +321,25 @@ def _wanted_apps(app)->set|None:
         raise HistoryError('来源无效')
     return set(parts)
 
+def conversation_row(item, *, include_children=True):
+    """Public list data for both paginated and manually grouped conversations."""
+    from agents.base import child_row
+    info = chats.summary(item)
+    row = chats.public(item) | {
+        'status': info['status'], 'preview': info['preview'],
+        'turn_started': pc_clock.to_true_seconds(info.get('turn_started') or item.get('turn_started', 0)),
+        'turn_ended': pc_clock.to_true_seconds(info.get('turn_ended', 0)),
+        'step': info.get('step', '') or item.get('step', ''),
+    }
+    if item.get('group'):
+        row['group'] = True
+    if include_children and item.get('children'):
+        kids = item['children']
+        row.update(children=[child_row(c) for c in kids[:CHILDREN_SHOWN]], child_count=len(kids),
+                   child_running=sum(1 for c in kids if c.get('status') == 'running'))
+    return row
+
+
 class History:
     def __init__(self,roots=None,secret='',warm=None,delegations=None,refresh=None):
         self.delegations=delegations
@@ -637,15 +656,7 @@ class History:
         page=items[:limit];out=[]
         for item in page:
             if item.get('kind'):out.append(self._tree_row(item) if grouped else self.child_row(item));continue
-            info=chats.summary(item);row=chats.public(item)|{'status':info['status'],'preview':info['preview'],
-                # 11-27: what the row's running timer is counted from against the phone's own now.
-                'turn_started':pc_clock.to_true_seconds(info.get('turn_started') or item.get('turn_started',0)),
-                'turn_ended':pc_clock.to_true_seconds(info.get('turn_ended',0)),'step':info.get('step','') or item.get('step','')}
-            if item.get('group'):row['group']=True
-            if item.get('children') and not grouped:
-                kids=item['children']
-                row|={'children':[self.child_row(c) for c in kids[:CHILDREN_SHOWN]],'child_count':len(kids),
-                      'child_running':sum(1 for c in kids if c.get('status')=='running')}
+            row=conversation_row(item, include_children=not grouped)
             if grouped:
                 row.update(self._tree_fields(item))
             out.append(row)

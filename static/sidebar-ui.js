@@ -207,10 +207,20 @@
     data.apps.forEach((app, n) => {
       const [ag, , apps] = group('app', 'app:' + app.app, true, Agents.icon(app.app), app.name || Agents.name(app.app), 1);
       ag.style.setProperty('--n', n + 1);
+      const desktop = document.documentElement.dataset.console === '1';
+      if (desktop) {
+        const head = ag.firstElementChild;
+        head.insertBefore(el('span','tree-count',String(app.projects.length)),head.lastElementChild);
+        head.setAttribute('aria-label', (app.name || Agents.name(app.app)) + '，' + app.projects.length + ' 组');
+      }
       if (!app.projects.length) apps.append(el('div', 'tree-note', '没有对话'));
       app.projects.forEach((p, i) => {
         const pk = app.app + '|' + p.key, [pg, ph, rows] = group('proj', 'p:' + pk, false, p.projectless ? LOOSE : folder(), p.name, 2);
         pg.style.setProperty('--i', Math.min(i, 10));
+        if (desktop) {
+          ph.title = p.folder || p.name;
+          ph.insertBefore(el('span','tree-count',String(p.count ?? p.items.length)),ph.lastElementChild);
+        }
         if (p.folder || p.projectless) ph.insertBefore(plus(app.app, p), ph.querySelector('.tree-chev'));
         const seen = new Set(), list = [...p.items, ...(extra.get(pk) || [])].filter(c => !seen.has(c.id) && seen.add(c.id));
         list.forEach((c, j) => { const r = item(c); r.style.setProperty('--i', Math.min(j, 10)); rows.append(r); });

@@ -217,3 +217,11 @@ html[data-console="1"][data-console-design="mono"] {
     & .cside-send { color: white; background: var(--mono-pri); }
   }
 }
+
+html[data-console="1"][data-console-design="mono"] #consoleAuxPane .cside .cside-composer {
+  & .cside-send {color:#fff;background:var(--mono-pri);border-color:transparent}
+  & .cside-send:hover:not(:disabled) {background:var(--mono-pri);filter:brightness(1.1)}
+  & :is(.cside-send,.cside-stop,.cside-queue) {white-space:nowrap;min-height:28px;font-size:13px}
+  & .cside-picker-btn {font-size:12px}
+  & textarea {font:15px/1.6 var(--mono-font)}
+}

@@ -21,7 +21,8 @@ def test_keys():
 
 def test_rows():
     rows = layout.layout_rows(STATE, CATALOG, ["codex"])
-    assert rows == {"codex:a": CATALOG[0], "codex:c": CATALOG[2]}
+    assert rows == {"codex:a": chat_history.conversation_row(CATALOG[0]),
+                    "codex:c": chat_history.conversation_row(CATALOG[2])}
     rows["codex:a"]["title"] = "changed"
     assert CATALOG[0]["title"] == "a"
     assert "codex:c" not in layout.layout_rows(STATE, CATALOG[:2], ["codex"])
@@ -72,7 +73,7 @@ def test_layout_and_status_http(http_server):
         return json.loads(body)
 
     assert fetch("/api/console/layout") == state
-    assert fetch("/api/console/layout?rows=1") == dict(state, rows={"codex:a": CATALOG[0]},
+    assert fetch("/api/console/layout?rows=1") == dict(state, rows={"codex:a": chat_history.conversation_row(CATALOG[0])},
                                                        revision=store.revision())
     status = fetch("/api/status")
     assert status["layout_revision"] == store.revision()
@@ -84,3 +85,46 @@ def test_layout_and_status_http(http_server):
 
     server.history.catalog = unavailable
     assert fetch("/api/console/layout?rows=1") == dict(state, rows={}, revision=store.revision())
+
+
+def test_group_rows_match_list_and_overlay_only_fresh_status(monkeypatch):
+    import activity
+    import time
+
+    catalog = [
+        dict(app="codex", id="a", title="A", path="internal"),
+        dict(app="claude", id="b", title="B", cli="internal"),
+        dict(app="codex", id="c", title="C"),
+        dict(app="codex", id="e", title="not grouped"),
+    ]
+    seen = []
+    def summary(item):
+        seen.append(item['id'])
+        return dict(status='idle', preview='摘要'+item['id'], step='', turn_started=0)
+
+    monkeypatch.setattr(chat_history.chats, "summary", summary)
+    now = int(time.time()*1000)
+    tasks = SimpleNamespace(live={
+        "a": dict(source="desktop", observed_at=now, running=True, pending=1),
+        "c": dict(source="desktop", observed_at=now-60000, running=True),
+    })
+    rows = layout.layout_rows(STATE, catalog, ['codex','claude'],
+                              lambda r: activity.TaskCenter.apply_status(tasks,r))
+    assert seen == ['a','b','c']
+    assert rows['codex:a']['status'] == 'waiting'
+    assert rows['codex:c']['status'] == 'idle'
+    assert rows['claude:b']['preview'] == '摘要b'
+    assert rows['claude:b']['status'] == 'idle'
+    assert 'path' not in rows['codex:a'] and 'cli' not in rows['claude:b']
+    assert 'status' not in catalog[0]
+
+
+def test_missing_transcript_does_not_break_group(monkeypatch):
+    def summary(item):
+        if item['id']=='a':
+            raise FileNotFoundError('moved')
+        return dict(status='waiting',preview='')
+    monkeypatch.setattr(chat_history.chats,'summary',summary)
+    rows=layout.layout_rows(STATE, CATALOG, ['codex'])
+    assert rows['codex:a']['status']=='unknown'
+    assert rows['codex:c']['status']=='waiting'

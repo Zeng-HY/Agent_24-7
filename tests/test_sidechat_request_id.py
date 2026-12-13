@@ -104,3 +104,32 @@ def test_expiry(create, monkeypatch):
     for rid in (RID, "b" * 32, RID):
         assert submit(request_id=rid) == {"id": "new"}
     assert create.call_count == 3
+
+
+def test_replay_cannot_change_images(create):
+    submit(request_id=RID, draft_id="b"*32, attachments=["img"])
+    with pytest.raises(ValueError, match="不同内容"):
+        submit(request_id=RID, draft_id="b"*32, attachments=["other"])
+    create.assert_called_once()
+
+
+def test_ag_to_codex_draft_images(monkeypatch):
+    from types import SimpleNamespace
+    new = Mock()
+    new.folders.return_value = []
+    new.status.return_value = {"state": "accepted", "id": "child"}
+    server = SimpleNamespace(new_chats=new, console_layout=Mock(), delegations=Mock())
+    monkeypatch.setattr(chats, "find", lambda *args: {"title": "主对话"})
+    data = dict(parent={"app": "antigravity", "id": "ag-id"}, app="codex", quote="片段",
+                text="", draft_id="b"*32, attachments=["img"])
+    assert layout.create_console_sidechat(server, data)["id"] == "child"
+    new.create_draft.assert_not_called()
+    payload = new.submit.call_args.args[0]
+    assert payload["request_id"] == "b"*32 and payload["attachments"] == ["img"]
+    assert payload["parent"] == data["parent"] and payload["app"] == "codex"
+    assert "> 片段" in payload["text"] and "请查看这些图片" in payload["text"]
+    for override in ({"draft_id": ""}, {"attachments": ["img"]*2}, {"app": "claude"},
+                     {"parent": {"app":"codex", "id":"one"}, "mode":"fork"}):
+        with pytest.raises(ValueError):
+            layout.create_console_sidechat(server, {**data, **override})
+    new.submit.assert_called_once()

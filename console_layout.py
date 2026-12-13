@@ -489,8 +489,28 @@ def layout_keys(layout: dict) -> list[str]:
 
 
 def layout_rows(layout: dict, catalog: list[dict], apps, apply_status=None) -> dict[str, dict]:
-    index = {f"{row['app']}:{row['id']}": row for row in catalog if row["app"] in apps}
-    rows = [index[key].copy() for key in layout_keys(layout) if key in index]
+    import chat_history
+    import chats
+    from agents.base import child_row
+
+    # Catalog records are internal. Codex and Claude derive status from the
+    # transcript, and the live overlay below only knows recently observed turns.
+    keys = layout_keys(layout)
+    wanted = set(keys)
+    index = {f"{row['app']}:{row['id']}": row for row in catalog
+             if row['app'] in apps and f"{row['app']}:{row['id']}" in wanted}
+    rows = []
+    for key in keys:
+        item = index.get(key)
+        if item is None:
+            continue
+        try:
+            row = child_row(item) if item.get('kind') else chat_history.conversation_row(item)
+        except (OSError, chats.ChatError, ValueError, KeyError):
+            # A moved or partially written transcript must not hide other groups.
+            row = chats.public(item) | {'status': item.get('status') or 'unknown',
+                                        'preview': item.get('preview') or ''}
+        rows.append(row)
     if apply_status is not None:
         rows = apply_status(rows)
     return {f"{row['app']}:{row['id']}": row for row in rows}
@@ -962,7 +982,7 @@ def _sidechat_signature(body: dict) -> str:
     settings = body.get("settings") if isinstance(body.get("settings"), dict) else {}
     return json.dumps([str(parent.get("app") or ""), str(parent.get("id") or ""), str(body.get("app") or ""),
                        str(body.get("mode") or "side_chat"), str(body.get("text") or ""), str(body.get("quote") or ""),
-                       settings], ensure_ascii=False, sort_keys=True, default=str)
+                       settings, body.get("draft_id"), body.get("attachments")], ensure_ascii=False, sort_keys=True, default=str)
 
 
 def create_console_sidechat(server, body):
@@ -1054,9 +1074,22 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
     if parent_app and target_app != parent_app:
         mode = "cross_agent"
 
-    text = chats.clean_text(str(body.get("text") or ""))
-    if not text:
-        raise ValueError("请输入侧边对话内容")
+    images = body.get("attachments", [])
+    draft_id = body.get("draft_id")
+    if (not isinstance(images, list) or len(images) > 5 or
+            any(not isinstance(i, str) or not i for i in images) or len(set(images)) != len(images)):
+        raise ValueError("最多添加 5 张不同的图片")
+    if images:
+        if target_app == "claude" or mode == "fork" or not (
+            target_agent.can("new_attachments") or target_app in ("codex", "deepseek")
+        ):
+            raise ValueError("此侧聊方式暂不支持首条附图，图片未发送")
+        if not isinstance(draft_id, str) or not re.fullmatch("[a-f0-9]{32}", draft_id):
+            raise ValueError("图片缺少对应的侧聊草稿")
+    elif draft_id is not None:
+        raise ValueError("图片草稿未包含附件")
+    text = str(body.get("text") or "").strip()
+    text = chats.clean_text(text or ("请查看这些图片。" if images else ""))
     quote = str(body.get("quote") or "").strip()
     settings = body.get("settings") if isinstance(body.get("settings"), dict) else None
 
@@ -1176,8 +1209,9 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
         else:
             raise ValueError(f"未找到可用于 {target_app} 的工作目录")
 
-    draft = new_chats.create_draft()
-    rid = draft["request_id"]
+    # The shared creation service checks each image against new:<draft_id>.
+    # Never allocate a different draft after the browser uploaded its images.
+    rid = draft_id if images else new_chats.create_draft()["request_id"]
     submit_payload: dict[str, Any] = {
         "request_id": rid,
         "app": target_app,
@@ -1186,6 +1220,8 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
         "text": compiled_prompt,
         "silent": True,
     }
+    if images:
+        submit_payload["attachments"] = images
     if settings and (settings.get("model") or settings.get("effort")):
         submit_payload["settings"] = {
             k: v for k, v in settings.items() if k in ("model", "effort") and v

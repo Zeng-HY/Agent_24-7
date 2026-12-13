@@ -149,3 +149,120 @@ def test_desktop_switch_drop_and_send():
         assert long["height"] > plain["height"] and not any(m["overflow"] for m in metrics)
         assert not errors
         browser.close()
+
+
+def test_cross_agent_sidechat_isolated_images_and_replies():
+    apps = ["codex", "antigravity"]
+    machine = dict(name="测试工作站", apps=apps, agents=registry.manifests_for(apps), voice=False)
+    parent = dict(app="antigravity", id="ag", status="idle", title="主对话", cwd="D:/work", folder="work")
+    child = dict(app="codex", id="child", status="idle", title="侧聊", cwd="D:/work", folder="work")
+    uploads, creates, sends, errors = [], [], [], []
+    state = dict(available=True, running=False, status="idle", settings={"model":"not-in-catalog"},
+                 catalog={"models":[{"id":"another-model","efforts":["high"]}]}, questions=[])
+    draft = "b"*32
+
+    def handler(r):
+        u = urlsplit(r.request.url)
+        q = parse_qs(u.query)
+        if u.path == "/":
+            return r.fulfill(content_type="text/html; charset=utf-8", body=render_page(machine))
+        if serve_static(r,u.path):
+            return
+        if u.path == "/api/chats":
+            return r.fulfill(json={"items":[parent],"total":1})
+        if u.path == "/api/chat":
+            return r.fulfill(json={**(parent if q["app"][0]=="antigravity" else child),"messages":[]})
+        if u.path == "/api/chat/projects":
+            return r.fulfill(json={"apps":[dict(app="antigravity",projects=[dict(
+                key="work",folder="D:/work",name="work",count=1,items=[parent])])]})
+        if u.path.endswith("/state"):
+            return r.fulfill(json=state)
+        if u.path == "/api/chat/new/draft":
+            return r.fulfill(json={"request_id":draft})
+        if u.path.endswith("/upload"):
+            uploads.append(q)
+            return r.fulfill(json={"id": "img"+str(len(uploads))})
+        if u.path == "/api/console/sidechat/create":
+            creates.append(r.request.post_data_json)
+            return r.fulfill(json={"ok":True,**child})
+        if u.path.endswith("/send"):
+            sends.append((u.path,r.request.post_data_json))
+            if len(sends)==1:
+                return r.fulfill(status=409,json={"error":"轮次变化","not_submitted":True})
+            return r.fulfill(json={"accepted":True})
+        return r.fulfill(json={"items":[], "ok":True})
+
+    with sync_playwright() as pw:
+        br=pw.chromium.launch(channel="msedge",headless=True)
+        try:
+            p=br.new_page(viewport={"width":1440,"height":900},reduced_motion="reduce")
+            p.set_default_timeout(5500)
+            p.on("pageerror", lambda e: errors.append(str(e)))
+            p.route("**/*",handler)
+            p.goto(ORIGIN+"/?console=1")
+            p.locator('#convList .conv[data-key="antigravity:ag"]').first.click()
+            p.locator("#cvText").fill("主对话草稿")
+            p.evaluate("consoleAuxUI.openSideChat({parentConv:cur})")
+            p.locator(".cside-agent-chip").filter(has_text="Codex").click()
+            side=p.locator(".cside textarea")
+            action=p.locator(".cside-send")
+            def photo(method):
+                side.evaluate("""(n,kind)=>{
+                  const d=new DataTransfer();
+                  d.items.add(new File(['test'],'demo.png',{type:'image/png'}));
+                  n.dispatchEvent(kind==='paste'?new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true})
+                    :new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}));
+                }""",method)
+                expect(p.locator(".cside-photo")).to_have_count(1)
+            photo("paste")
+            p.locator(".cside-agent-chip").filter(has_text="Antigravity").click()
+            expect(p.locator(".cside-agent-chip[aria-pressed=true]")).to_have_text("Codex")
+            with p.expect_response("**/api/console/sidechat/create"):
+                action.click()
+            assert creates[0]["parent"]["id"]=="ag" and creates[0]["app"]=="codex"
+            assert creates[0]["mode"]=="cross_agent" and creates[0]["attachments"]==["img1"]
+            assert creates[0]["draft_id"]==draft and uploads[0]["draft"]==[draft]
+            expect(p.locator(".cside-photo")).to_have_count(0)
+            expect(action).to_have_text("发送")
+            side.fill("继续追问")
+            photo("drop")
+            with p.expect_response("**/api/agents/codex/send"):
+                side.press("Enter")
+            expect(side).to_have_value("继续追问")
+            expect(p.locator(".cside-photo")).to_have_count(1)
+            with p.expect_response("**/api/agents/codex/send"):
+                action.click()
+            assert uploads[1]["id"]==["child"] and len(uploads)==2
+            assert sends[-1][1]["attachments"]==["img2"] and sends[-1][1]["id"]=="child"
+            assert "settings" not in sends[-1][1]
+            expect(p.locator(".cside-photo")).to_have_count(0)
+            side.fill("仅发送文字")
+            with p.expect_response("**/api/agents/codex/send"):
+                side.press("Enter")
+            assert sends[-1][1]["text"]=="仅发送文字" and "attachments" not in sends[-1][1]
+            expect(side).to_have_value("")
+            state.update(available=False, status="unknown")
+            p.locator(".cside-head-btns button").last.click()
+            side.fill("恢复连接后插话")
+            expect(action).to_have_text("刷新状态")
+            state.update(available=True, status="running", running=True, active_turn_id="turn-2")
+            action.click()
+            expect(action).to_have_text("插话")
+            assert len(sends)==3
+            with p.expect_response("**/api/agents/codex/send"):
+                side.press("Enter")
+            assert sends[-1][1]["intent"]=="steer" and sends[-1][1]["expected_turn"]=="turn-2"
+            expect(side).to_have_value("")
+            side.fill("下一轮再处理")
+            with p.expect_response("**/api/agents/codex/send"):
+                side.press("Control+Enter")
+            assert sends[-1][1]["intent"]=="queue" and sends[-1][1]["expected_turn"]=="turn-2"
+            expect(p.locator("#cvText")).to_have_value("主对话草稿")
+            assert p.evaluate("cur.id")=="ag" and not errors
+            p.locator(".console-view-switch button").last.click()
+            p.locator(".tree-proj").first.click()
+            p.locator(".tree-item").first.wait_for()
+            xs=[p.locator(".tree-"+kind+" .tree-name").first.bounding_box()["x"] for kind in ("app","proj","item")]
+            assert xs[0]<xs[1]<xs[2],xs
+        finally:
+            br.close()
