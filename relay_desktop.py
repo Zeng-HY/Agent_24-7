@@ -478,7 +478,7 @@ def main():
             assert (ASSETS/'remote.html').is_file()
             from message_files import references
             assert references('[file](<D:/candidate/file (1).md>)')==['D:/candidate/file (1).md']
-            for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js','console-ui.js','console.css','console-preview.js','console-preview.css','console-sidechat.js','console-sidechat.css','katex/katex.min.js','fonts/source-serif-4-latin-normal.woff2'):
+            for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js','console-ui.js','console.css','console-settings.js','console-settings.css','console-preview.js','console-preview.css','console-sidechat.js','console-sidechat.css','katex/katex.min.js','fonts/source-serif-4-latin-normal.woff2'):
                 assert (ASSETS/'static'/asset).is_file()
             import relay_controller,relay_updates,relay_instance,relay_shell
             # relay_controller loads the relay link only when it connects; 12-04 that import failed in the frozen
@@ -488,8 +488,8 @@ def main():
             dll=ASSETS/('AgentRemote.Chrome.dll' if getattr(sys,'frozen',False) else 'build/AgentRemote.Chrome.dll')
             import clr
             clr.AddReference(str(dll))
-            from AgentRemoteChrome import FramelessHost
-            assert FramelessHost and relay_shell.TOPBAR_WIN_ACTIONS.isdisjoint(relay_controller.ACTIONS)
+            from AgentRemoteChrome import FramelessHost, AttachmentPicker
+            assert FramelessHost and AttachmentPicker and relay_shell.TOPBAR_WIN_ACTIONS.isdisjoint(relay_controller.ACTIONS)
             for asset in ('status.html','tokens.css','topbar.html','qr-download.svg','status.js','clips/approve-demo.webm','clips/codex-hooks.webm'):
                 assert (ASSETS/'desktop_ui'/asset).is_file()
             assert relay_updates.metadata()['build']>=1

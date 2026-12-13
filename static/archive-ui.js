@@ -263,7 +263,9 @@
   if (settings) {
     const group = el('div', 'setting-group'), open = el('button', 'menu-row setting-row');
     open.type = 'button'; open.id = 'archivedOpen'; open.append(el('span', '', '已归档对话'), el('span', 'go', '›')); open.onclick = openArchived;
-    group.append(open); settings.prepend(el('div', 'setting-title', '对话'), group);
+    group.append(open);
+    if (window.consoleSettings) window.consoleSettings.section('chat').prepend(group);
+    else settings.prepend(el('div', 'setting-title', '对话'), group);
   }
   const sheet = el('div', 'sheet'); sheet.id = 'archivedSheet'; sheet.setAttribute('aria-label', '已归档对话');
   sheet.innerHTML = '<div class="box"><div class="sh-head"><b>已归档对话</b><button class="icon-btn" aria-label="关闭">' + icon('close') + '</button></div>'
@@ -286,7 +288,7 @@
       apps.includes('deepseek') ? 'DeepSeek 没有删除对话的功能，只能恢复。' : '', hasApp('claude') ? (apps.includes('claude') ? (document.documentElement.dataset.console === '1' ? 'Claude 可以归档和恢复；有工作副本的会话请在 Claude 原窗口内归档。暂不支持删除。' : 'Claude 可以归档和恢复，需电脑解锁；有工作副本的会话请在电脑上归档。暂不支持删除。') : '此服务尚未启用 Claude 归档。') : '', ...extraNotes].filter(Boolean).join('');
     if (!data) { box.append(el('div', 'arc-empty', '读取中…')); paintFoot(); return; }
     for (const p of data.problems || []) box.append(el('div', 'arc-empty', '读不到 ' + p));
-    if (!data.items.length && !(data.problems || []).length) box.append(el('div', 'arc-empty', '没有已归档的对话。\n在对话列表里把一行往左滑，就能归档。'));
+    if (!data.items.length && !(data.problems || []).length) box.append(el('div', 'arc-empty', window.consoleSettings ? '暂无已归档的对话' : '没有已归档的对话。\n在对话列表里把一行往左滑，就能归档。'));
     let app = '';
     for (const v of data.items) {
       if (v.app !== app) { app = v.app; box.append(el('div', 'arc-head', Agents.name(app))); }

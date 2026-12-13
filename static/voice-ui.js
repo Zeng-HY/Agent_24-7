@@ -124,7 +124,7 @@
     xButton.addEventListener('click', () => { if (rec && activeHost === h) cancel(); });
     button.addEventListener('pointerdown', e => {
       e.preventDefault();
-      if (busy) return;
+      if (busy || (e.pointerType === 'mouse' && e.button !== 0)) return;
       if (rec) {
         if (activeHost === h) { press = {id: e.pointerId, host: h, endTap: true}; return; }
         cancel();
@@ -136,10 +136,11 @@
       press = {id: e.pointerId, host: h, y: e.clientY, t: Date.now(), cancel: false};
       try { button.setPointerCapture(e.pointerId); } catch (x) {}
       begin(h, selection);
+      if (window.consoleSettings && e.pointerType === 'mouse') { press.clickOnly = true; return; }
       press.holdTimer = setTimeout(() => { if (press && press.host === h && !press.endTap && rec && rec.mode === 'hold?') setMode(h, 'hold'); }, HOLD_MS);
     });
     button.addEventListener('pointermove', e => {
-      if (!press || press.host !== h || press.endTap || e.pointerId !== press.id || !rec || rec.mode !== 'hold?') return;
+      if (!press || press.host !== h || press.clickOnly || press.endTap || e.pointerId !== press.id || !rec || rec.mode !== 'hold?') return;
       const cancelNow = press.y - e.clientY > CANCEL_PX;
       if (cancelNow !== press.cancel) {
         press.cancel = cancelNow; h.row.classList.toggle('is-cancel', cancelNow);
@@ -153,7 +154,7 @@
       clearTimeout(p.holdTimer);
       if (p.endTap) { finish(); return; }
       if (!rec || activeHost !== h) return;
-      if (Date.now() - p.t < HOLD_MS || !rec.running) { rec.mode = 'tap'; setMode(h, 'rec'); return; } // a tap: keep listening
+      if (p.clickOnly || Date.now() - p.t < HOLD_MS || !rec.running) { rec.mode = 'tap'; setMode(h, 'rec'); return; } // a tap: keep listening
       if (p.cancel) cancel(); else finish();
     });
     button.addEventListener('pointercancel', () => {
@@ -500,7 +501,7 @@
         const detail = [entry.note, entry.wrong.length ? '常错：' + entry.wrong.join('、') : ''].filter(Boolean);
         if (detail.length) label.append(words(detail.join(' · '), 'term-description'));
         row.append(label, words('›', 'go'));
-        const swipe = document.createElement('div'); swipe.className = 'voice-term-swipe';
+        const swipe = document.createElement('div'); swipe.className = window.consoleSettings ? 'desk-term-row' : 'voice-term-swipe';
         swipe.append(row, termButton('删除', () => deleteTerm(entry.word)));
         group.append(swipe);
       }
@@ -625,7 +626,8 @@
     termsRow.append(words('语音词典'), words('›', 'go'));
     termsRow.onclick = openTerms;
     group.append(tidyRow, termsRow);
-    settings.append(title, group);
+    if (window.consoleSettings) window.consoleSettings.section('voice').append(group);
+    else settings.append(title, group);
   }
 
   function attach(opts) {

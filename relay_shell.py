@@ -336,6 +336,9 @@ class Shell:
 
     def _console_nav(self, sender, args):
         uri = str(args.Uri)
+        if uri.startswith('agentremote-action://'):
+            self._console_action(sender, args, uri)
+            return
         if uri == 'about:blank' or uri.startswith('blob:'):
             return
         allowed = self._allowed_console_origin()
@@ -346,6 +349,52 @@ class Shell:
         args.Cancel = True
         if p.scheme in ('http', 'https') and p.netloc:
             threading.Thread(target=webbrowser.open, args=(uri,), daemon=True).start()
+
+    def _console_action(self, sender, args, uri):
+        # Only top-level requests from our embedded loopback page may show
+        # native UI. These operations cannot open a file or change a setting.
+        args.Cancel = True
+        if not self._is_embedded_console(sender.Source):
+            return
+        if uri == 'agentremote-action://client-settings':
+            if self.console_showing:
+                self.begin_invoke(lambda: self._handle_app_action('toggle-settings'))
+            return
+        p = urlsplit(uri)
+        if p.netloc not in ('choose-files', 'choose-folder') or p.path or p.fragment:
+            return
+        query = parse_qs(p.query)
+        token = query.get('request', [''])[0]
+        if len(token) != 32 or not all(ch in '0123456789abcdef' for ch in token):
+            return
+        directory = query.get('folder', [''])[0]
+        self.begin_invoke(lambda: self._choose_attachment(sender, token, p.netloc == 'choose-folder', directory))
+
+    def _choose_attachment(self, core, token, folder, directory):
+        if self.disposed or not self._is_embedded_console(core.Source):
+            return
+        error, paths = '', []
+        if not self.console_showing:
+            # A window switch can race the navigation event. Release the draft lock.
+            error = '中控台已切换，未添加附件'
+        elif getattr(self, '_picker_open', False):
+            error = '请先关闭当前选择窗口'
+        else:
+            self._picker_open = True
+            try:
+                from AgentRemoteChrome import AttachmentPicker
+                import file_policy
+                if not directory or file_policy.inspect(directory, fresh=True)[0] != 'folder':
+                    directory = ''
+                paths = [str(p) for p in AttachmentPicker.Choose(self.form, folder, directory)]
+            except Exception:
+                error = '未能打开 Windows 选择窗口，请重新选择'
+            finally:
+                self._picker_open = False
+        if self.disposed or not self._is_embedded_console(core.Source):
+            return
+        payload = json.dumps(dict(request=token, paths=paths, error=error))
+        core.ExecuteScriptAsync('window.filesUI?.pickerResult(' + payload + ')')
 
     def _console_new_window(self, sender, args):
         args.Handled = True
@@ -396,6 +445,11 @@ class Shell:
         if app_act:
             args.Cancel = True
             if src == TOPBAR_URL:
+                if app_act == 'toggle-settings' and self.console_showing and self.console is not None:
+                    core = self.console.CoreWebView2
+                    if core and self._is_embedded_console(core.Source):
+                        self.begin_invoke(lambda: core.ExecuteScriptAsync('window.consoleSettings?.toggle()'))
+                        return
                 self.begin_invoke(lambda a=app_act: self._handle_app_action(a))
             return
         if uri != TOPBAR_URL:
@@ -514,6 +568,7 @@ class Shell:
         # filter below consumes this signal without exposing a host bridge.
         sender.ExecuteScriptAsync("""
         (() => {
+          window.consoleSettings?.nativeReady();
           if (window.__tpThemeSync || !window.TeleplyTheme) return;
           window.__tpThemeSync = true;
           let last;
@@ -581,6 +636,11 @@ class Shell:
 
     def _on_dpi_changed(self, dpi):
         self.dpi = int(dpi)
+        if not hasattr(self, 'root'):
+            return
+        if self.enable_console and not getattr(self.c, 'step', 0):
+            area = self.Screen.FromControl(self.form).WorkingArea
+            self.form.MinimumSize = self.Size(*desktop.console_min_px(area.Width, area.Height, self.dpi / 96.0))
         self.top_row.Height = self._scaled(48, self.dpi)
         self.root.PerformLayout()
 

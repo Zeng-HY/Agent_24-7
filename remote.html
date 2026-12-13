@@ -31,7 +31,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
 (()=>{
   const names={interactionUI:'interaction-ui',codexUI:'codex-ui',navigationUI:'navigation-ui',workspaceUI:'workspace-ui',activityUI:'activity-ui',readingUI:'reading-ui',claudeUI:'claude-ui',referencesUI:'references-ui',newChatUI:'new-chat-ui',filesUI:'files-ui',voiceUI:'voice-ui',sidebarUI:'sidebar-ui',deepseekUI:'deepseek-ui',archiveUI:'archive-ui',consoleUI:'console-ui',
     messageScroll:'scroll-anchor',messageProjection:'message-projection',artifactPreview:'artifact-preview',delegationUI:'delegation-ui',genericCards:'generic-ui',
-    consoleGlass:'console-glass',consoleMonoShell:'console-mono-shell',consoleMonoMenus:'console-mono-menus',consoleWall:'console-wall',consoleFileMenu:'console-file-menu',consoleInput:'console-input'};
+    consoleGlass:'console-glass',consoleSettings:'console-settings',consoleMonoShell:'console-mono-shell',consoleMonoMenus:'console-mono-menus',consoleWall:'console-wall',consoleFileMenu:'console-file-menu',consoleInput:'console-input'};
   const records=new Map(),pending=new Map(),dismissed=new Set();let finished=false,retrying=false,pumping=false,wired=false;
   const record=k=>{if(!records.has(k))records.set(k,{key:k,name:names[k],status:'loading',attempts:0,since:Date.now(),url:'',error:''});return records.get(k);};
   function keyFor(url){try{const file=new URL(url,location.href).pathname.split('/').pop();return Object.keys(names).find(k=>names[k]+'.js'===file);}catch{return null;}}
@@ -363,7 +363,7 @@ if (document.documentElement.dataset.console === '1') {
   } catch {}
 }
 </script>
-<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-glass.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-file-menu.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-wall.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-shell.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-thread.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-menus.css?v=__TELEPLY_VERSION__">');</script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-glass.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-file-menu.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-wall.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-shell.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-thread.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-menus.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-settings.css?v=__TELEPLY_VERSION__">');</script>
 </head>
 <body>
 <header>
@@ -858,6 +858,7 @@ function openConv(c, fromHistory = false) {
   window.referencesUI?.onOpen(cur);
   window.activityUI?.onOpen(cur);
   window.genericAgentUI?.onOpen(cur);
+  if (window.consoleInput?.desktop()) updateSendButton();
   window.navigationUI?.onOpen();
   loadConv(true);
   if (Agents.cardLayout(c.app) === 'claude.v1') loadOpts(false);
@@ -1191,12 +1192,12 @@ window.genericAgentUI = (() => {
       const data = await api('/api/agents/' + encodeURIComponent(me.app) + '/state?id=' + encodeURIComponent(me.id) + (force ? '&fresh=1' : ''), null, timeoutMs);
       if (!cur || cur.app !== me.app || cur.id !== me.id) return;
       lastStates.set(me.app + ':' + me.id, data);
-      if (window.consoleInput?.desktop()) updateSendButton();
       if (data.status) {
         me.status = data.status;
         $('cvMeta').textContent = Agents.name(me.app) + (me.folder ? ' · ' + me.folder : '') + ' · ' + (STATUS[me.status] || me.status);
       }
       window.activityUI?.onControl(me, data);
+      if (window.consoleInput?.desktop()) updateSendButton();
       // 通用的批准 / 回答卡片：由控制态里的 questions 画（generic-ui.js）。
       window.genericCards?.paint(me, data);
     } catch (e) {}
@@ -1232,7 +1233,7 @@ async function sendGenericConv(deliveryMode = null, action = null) {
   // 能不能发按最近一次控制态判断（第一批的 capabilities_now）；没有控制态时退回说明书。
   const recent = window.genericAgentUI?.lastControl(me) || null;
   const canSendNow = recent ? Agents.modesNow(me.app, recent).length > 0 : Agents.canSend(me.app);
-  if (!canSendNow) { toast(Agents.noteNow(me.app, 'send', recent) || '这个助手暂不支持从手机发送', true); return; }
+  if (!canSendNow) { toast(Agents.noteNow(me.app, 'send', recent) || '当前会话暂不支持直接发送', true); return; }
   const images = Agents.can(me.app, 'attachments') ? (window.codexUI?.imageSnapshot(me) || []) : [];
   const text = $('cvText').value.trim();
   if (!text && !images.length && !window.referencesUI?.fileCount(me)) return;
@@ -1519,7 +1520,7 @@ const ICONS = {
   menu:'M4 6h16M4 12h16M4 18h16', back:'m14 5-7 7 7 7', close:'m6 6 12 12M18 6 6 18',
   new:'M12 5H5v14h14v-7M14 4l6 6M11 13l2-5 5-5 3 3-5 5z',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6', bookmark:'M6 4h12v17l-6-4-6 4z',
-  more:'M5 12h.01M12 12h.01M19 12h.01', send:'M12 19V5m-6 6 6-6 6 6', down:'M12 5v14m-6-6 6 6 6-6',
+  more:'M5 12h.01M12 12h.01M19 12h.01', plus:'M12 4v16M4 12h16', chevronDown:'M5 8.5 12 15.5 19 8.5', send:'M12 19V5M6 11l6-6 6 6', down:'M12 5v14m-6-6 6 6 6-6',
   chat:'M4 4h16v12H9l-5 4z', window:'M3 4h18v13H3zM8 21h8M12 17v4', check:'m5 12 4 4L19 6',
   fork:'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm12-12a9 9 0 0 1-9 9',
   folder:'M3 7V5h6l2 2h10v13H3z', box:'M4 4h16v16H4z',
@@ -1601,7 +1602,11 @@ function openSheet(id, anchor = null, fromHistory = false) {
   node.style.display = node.classList.contains('dialog-sheet') ? 'flex' : 'block';
   node.style.zIndex = 60 + overlays.length * 2;
   node.setAttribute('role','dialog'); node.setAttribute('aria-modal','true'); node.tabIndex = -1;
-  if (id === 'settingsSheet') window.delegationUI?.loadSettings();
+  if (id === 'convMenu') window.consoleInput?.syncMenuStop?.();
+  if (['attachmentMenu','newAddMenu','referenceMenu'].includes(id)) window.consoleSettings?.prepareAddMenu(id);
+  if (id === 'settingsSheet') {
+    window.delegationUI?.loadSettings();
+  }
   overlays.push({id,trigger,anchor});
   window.interactionUI?.opened(node);
   syncInert(); fitOverlays(); node.getBoundingClientRect(); requestAnimationFrame(()=> { node.classList.add('is-open'); node.focus({preventScroll:true}); });
@@ -1798,7 +1803,11 @@ setMode('chat'); replaceUIState();
   const probe=make('button','menu-row setting-row','测一下连接');probe.type='button';probe.id='diagnosticProbe';
   const clear=make('button','menu-row setting-row','清空记录');clear.type='button';
   const output=make('div','setting-note');output.id='diagnosticResults';output.style.whiteSpace='pre-wrap';output.setAttribute('aria-live','polite');
-  group.append(row,probe,clear);document.addEventListener('DOMContentLoaded',()=>settings.append(title,group,output));
+  group.append(row,probe,clear);
+  document.addEventListener('DOMContentLoaded',()=>{
+    if(window.consoleSettings)window.consoleSettings.section('diagnostics').append(group,output);
+    else settings.append(title,group,output);
+  });
   function format(r){return r.label+'：'+(r.ms/1000).toFixed(3)+' 秒'+(r.bytes?' · '+(r.bytes/1000000).toFixed(2)+' MB':'')+' · '+r.result+(r.background?'（切过后台）':'');}
   function paint(){
     toggle.checked=enabled;probe.disabled=!enabled||probing;clear.disabled=!records.length;
@@ -1857,6 +1866,7 @@ setMode('chat'); replaceUIState();
 <script src="/references-ui.js"></script>
 <script src="/new-chat-ui.js"></script>
 <script src="/files-ui.js"></script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-settings.js"><\/script>');</script>
 <script src="/voice-ui.js"></script>
 <script src="/notify-ui.js"></script>
 <script src="/sidebar-ui.js"></script>

@@ -21,7 +21,7 @@ html[data-console="1"][data-console-design="mono"] {
     background: var(--mono-bg);
     color: var(--mono-tx);
     overflow-wrap: anywhere;
-    font: 15px/1.65 var(--mono-font);
+    font: 16px/1.625 var(--mono-font);
 
     & > :first-child { margin-top: 0 }
     & .bub.user, & .cside-user {
@@ -84,13 +84,16 @@ html[data-console="1"][data-console-design="mono"] {
     & .bub.picked { outline: 1px solid var(--mono-bd2); transform: none }
 
     & .activity-group { margin: 8px 0; font: 13px/1.5 var(--mono-font) }
+    --process-ink: color-mix(in srgb,var(--mono-tx2) 30%,var(--mono-tx3));
     & .activity-heading {
-      min-height: 32px;
-      color: var(--mono-tx2);
-      font: inherit;
+      min-height: 27px;
+      color:var(--process-ink);
+      font:inherit;
     }
-    & .activity-body { border: 0; margin: 4px 0 8px; padding: 0 }
-    & .activity-progress { font: 14px/1.65 var(--mono-font) }
+    & .activity-body { border:0; margin:2px 0 8px; padding:0 }
+    & .activity-progress {font:14px/1.65 var(--mono-font);color:var(--process-ink)}
+    & .activity-progress :is(p,code,strong) {color:inherit}
+    & .activity-progress code {background:transparent}
     & :is(.activity-item, details.tools, .cside-tools, .code-wrap) {
       box-sizing: border-box;
       max-width: 100%;
@@ -106,19 +109,27 @@ html[data-console="1"][data-console-design="mono"] {
       box-sizing: border-box;
       min-height: 34px;
       padding: 6px 12px;
-      font: 12.5px/1.5 var(--mono-font);
+      font: 13px/1.5 var(--mono-font);
       color: var(--mono-tx2);
     }
-    & .activity-title { color: var(--mono-tx); font: inherit }
-    & .activity-item summary::after { margin-inline-start: auto }
-    & .activity-mark[data-status="completed"] { background: var(--mono-add) }
+    & :is(.activity-item,details.tools,.cside-tools) {
+      margin:1px 0; border:0; border-radius:6px;background:transparent;
+      & > summary {
+        min-height:26px; padding:3px 5px;gap:7px;font:400 13px/20px var(--mono-font);
+        color:var(--process-ink);border-radius:5px;
+      }
+      & > summary:hover, &[open] > summary {color:var(--mono-tx2);background:var(--mono-hov)}
+    }
+    & .activity-title {color:inherit;font:inherit;flex:0 1 auto}
+    & .activity-item > summary::after {margin-inline-start:0;line-height:1;opacity:.65}
+    & .activity-mark[data-status="completed"] {background:var(--process-ink);width:5px;height:5px}
     & .activity-mark[data-status="failed"] { background: var(--mono-del) }
     & .activity-mark[data-status="running"] { background: var(--mono-acc); box-shadow: none }
     & .activity-error { color: var(--mono-del) }
     & .activity-item > .code-wrap {
-      margin: 0;
+      margin: 2px 0 4px 12px;
       border: 0;
-      border-top: 1px solid var(--mono-bd);
+      border-left: 2px solid var(--mono-bd2);
       border-radius: 0;
     }
     & .activity-item > .code-wrap:last-child { border-radius: 0 0 7px 7px }

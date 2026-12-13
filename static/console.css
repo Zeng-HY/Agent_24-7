@@ -173,7 +173,7 @@ html[data-console="1"] #consoleSidebar .app-heading strong {
 }
 
 html[data-console="1"] #consoleSidebar .machine-pick {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -247,7 +247,7 @@ html[data-console="1"][data-theme="dark"] .console-view-switch {
   border-radius: 8px;
   background: transparent;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
@@ -461,7 +461,7 @@ html[data-console="1"] #consoleSidebar .conversation-home {
 }
 
 html[data-console="1"] #consoleSidebar #convHint {
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 2px 8px 4px;
   margin: 0;
   color: var(--muted);
@@ -540,13 +540,13 @@ html[data-console="1"] #consoleSidebar #convHint:empty {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .console-sec-head .console-group-title {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -658,7 +658,7 @@ html[data-console="1"][data-theme="dark"] .console-mini-btn:hover {
   border-radius: 9px;
   border: 1px dashed var(--console-side-border);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -828,7 +828,7 @@ html[data-console="1"] #consoleSidebar .console-conv-row .ct {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 19px;
   color: var(--text);
@@ -906,7 +906,7 @@ html[data-console="1"] #consoleSidebar .console-conv-row .c2 {
   gap: 5px;
   min-width: 0;
   margin-top: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.35;
   color: var(--muted);
 }
@@ -1000,8 +1000,8 @@ html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-
 
 html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-row-avatar .mark,
 html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-row-avatar .mark-img {
-  width: 12.5px;
-  height: 12.5px;
+  width: 13px;
+  height: 13px;
 }
 
 html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-avatar-dot {
@@ -1012,7 +1012,7 @@ html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-
 }
 
 html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .ct {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 /* ==================== Drag-and-Drop Indicators & Ghost Pill ==================== */
@@ -1084,7 +1084,7 @@ html[data-console="1"][data-theme="dark"] .console-sec-head.is-drop-over {
   gap: 2px;
   pointer-events: none;
   z-index: 9999;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 :root[data-theme="dark"] .console-drag-ghost {
@@ -1329,7 +1329,7 @@ html[data-console="1"][data-theme="dark"] .cv-agent-pill:hover {
 
 .cv-agent-pill .cv-agent-caret {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -1380,15 +1380,15 @@ html[data-console="1"] #convView #cvMsgs .bub.user {
   border: 1px solid var(--console-user-bub-border);
   border-radius: 18px 18px 5px 18px;
   padding: 11px 16px;
-  font-size: 15px;
-  line-height: 1.66;
+  font-size: 16px;
+  line-height: 1.625;
   max-width: 78%;
   box-shadow: none;
 }
 
 html[data-console="1"] #convView #cvMsgs .bub.assistant {
-  font-size: 15.5px;
-  line-height: 1.74;
+  font-size: 16px;
+  line-height: 1.625;
 }
 
 html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text,
@@ -1415,7 +1415,7 @@ html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text :is(h1, h2, 
 html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h1 { font-size: 19.5px; }
 html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h2 { font-size: 17.5px; }
 html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h3 { font-size: 16px; }
-html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h4 { font-size: 15px; }
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h4 { font-size: 16px; }
 
 html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text p {
   margin: 0.6em 0;
@@ -1497,12 +1497,12 @@ html[data-console="1"] #convView #cvMsgs a.inline-file code {
   border: 0 !important;
   padding: 0 !important;
   color: inherit !important;
-  font-size: 12.5px !important;
+  font-size: 13px !important;
 }
 
 html[data-console="1"] #convView #cvMsgs a.inline-file.is-folder::before {
   content: '📁';
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 /* Tables inside assistant answers */
@@ -1517,7 +1517,7 @@ html[data-console="1"] #convView #cvMsgs .table-scroll table {
   width: 100%;
   border-collapse: collapse;
   font-family: var(--console-ui-font);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.5;
 }
 
@@ -1605,7 +1605,7 @@ html[data-console="1"][data-theme="dark"] #convView #cvMsgs blockquote {
 .console-slash-cmd {
   flex: none;
   font-family: var(--console-mono-font);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--tp-focus);
 }
@@ -1617,7 +1617,7 @@ html[data-console="1"][data-theme="dark"] #convView #cvMsgs blockquote {
 .console-slash-desc {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1773,7 +1773,7 @@ html[data-console="1"][data-has-cur="1"] #consoleMain #newSheet .sh-head > butto
   padding: 0 14px;
   min-height: 34px;
   height: 34px;
-  font-size: 12.5px;
+  font-size: 13px;
   background: var(--console-side-canvas);
   color: var(--text);
   border: 1px solid var(--console-side-border);
@@ -1803,7 +1803,7 @@ html[data-console="1"] #consoleMain #newSheet .new-apps button {
   height: 40px;
   padding: 0 14px;
   border-radius: 10px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--muted);
 }
@@ -1908,7 +1908,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
   background: transparent;
   color: var(--tp-control-ink);
   text-align: left;
-  font-size: 13.5px;
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -1934,13 +1934,13 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 
 .agent-switch-item .agent-switch-text strong {
   display: block;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
 }
 
 .agent-switch-item .agent-switch-text small {
   display: block;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
   margin-top: 1px;
   overflow: hidden;
@@ -1956,7 +1956,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 
 .console-menu-head {
   padding: 8px 15px 4px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--muted);
 }
@@ -2008,7 +2008,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 
 .console-field-label {
   display: block;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--muted);
   margin-bottom: 5px;
@@ -2119,7 +2119,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 
 .console-parent-option small {
   flex: none;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -2219,7 +2219,7 @@ html[data-console="1"][data-console-aux="1"] #consoleAuxPane {
   background: transparent;
   color: var(--muted);
   font-family: var(--console-ui-font);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   flex: none;
@@ -2255,8 +2255,8 @@ html[data-console="1"][data-theme="dark"] .console-aux-tab.is-active {
 
 .console-aux-tab-icon svg,
 .console-aux-tab-icon img {
-  width: 13.5px;
-  height: 13.5px;
+  width: 14px;
+  height: 14px;
 }
 
 .console-aux-tab-label {
@@ -2383,7 +2383,7 @@ html[data-console="1"] #convView .cv-top .cv-sidechat-btn {
   background: transparent;
   color: var(--text);
   font-family: var(--console-ui-font);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -2560,7 +2560,7 @@ html[data-console="1"] #convView .cv-top .cv-branches-pill svg {
 
 .console-branches-empty {
   padding: 16px 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
   text-align: center;
 }
@@ -2612,7 +2612,7 @@ html[data-console="1"] #convView .cv-top .cv-branches-pill svg {
 
 .console-branch-pop-text strong {
   display: block;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;

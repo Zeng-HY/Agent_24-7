@@ -82,7 +82,7 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   & #consoleSidebar #consoleAgentStrip button[aria-pressed="true"] { background: var(--mono-act); color: var(--mono-tx) }
   & #consoleSidebar #consoleAgentStrip button::after {
     content: attr(data-mono-status); margin-left: auto; color: var(--mono-tx3);
-    font: 400 11.5px var(--mono-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: 400 12px var(--mono-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   & #consoleSidebar .console-view-bar { order: 3; padding: 3px 8px }
   & #consoleSidebar .console-view-switch { padding: 0; gap: 3px; background: transparent }
@@ -132,7 +132,7 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   }
   & #convView .cv-top .cv-console-tools :is(button,.mono-split), & #convView #cvAgentSwitch {
     min-height: 28px; height: 28px; color: var(--mono-tx2); border: 0;
-    border-radius: 5px; background: transparent; box-shadow: none; font-size: 12.5px;
+    border-radius: 5px; background: transparent; box-shadow: none; font-size: 13px;
   }
   & #convView .cv-console-tools :is(button,.mono-split):hover, & .cg-navigation:hover { background: var(--mono-hov) }
   & #convView .cv-top #cvPreviewProjectDir { width: auto; gap: 5px; padding-inline: 6px }

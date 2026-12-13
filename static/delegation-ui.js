@@ -1,5 +1,5 @@
 (() => {
-  const settings = $('settingsBody');
+  const settings = window.consoleSettings?.section('chat') || $('settingsBody');
   const group = el('div','setting-group');
   function toggle(label) {
     const row = el('label','setting-row');

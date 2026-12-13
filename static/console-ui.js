@@ -536,7 +536,7 @@ function initializeConsoleUI() {
       syncActiveHeader();
       fitOverlays();
     };
-    row.append(el('span','','桌面外观'),select);
+    row.append(el('span','','界面风格'),select);
     return row;
   }
 
@@ -561,11 +561,15 @@ function initializeConsoleUI() {
     if (!$('settingsBody') || $('consolePreferences')) return;
     const group = el('div', 'console-preferences');
     group.id = 'consolePreferences';
-    group.append(el('h2', 'theme-title', '桌面中控台'),
-      desktopAppearance(),
-      desktopSetting('轻量效果', 'glassQuality', 'quality', 'lite', 'full'),
-      desktopSetting('显示对话摘要', 'consoleSummary', 'summary', '1', '0', () => renderDesktopConvs()));
-    $('settingsBody').prepend(group);
+    group.append(desktopAppearance(), desktopSetting('减少动效', 'glassQuality', 'quality', 'lite', 'full'));
+    const summary = desktopSetting('显示对话摘要', 'consoleSummary', 'summary', '1', '0', () => renderDesktopConvs());
+    if (window.consoleSettings) {
+      window.consoleSettings.section('appearance').append(group);
+      window.consoleSettings.section('chat').prepend(summary);
+    } else {
+      group.append(summary);
+      $('settingsBody').prepend(group);
+    }
   }
 
   const rowPreviews = new WeakMap();
@@ -782,7 +786,7 @@ function initializeConsoleUI() {
       FORK_BRANCH_SVG +
       '<span>' + noun + ' · ' + total + '</span>' +
       (hasRunning ? '<span class="cv-branch-live-dot"></span>' : '') +
-      '<span class="cv-agent-caret">⌄</span>';
+      '<span class="cv-agent-caret" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25 6 7.75l3.5-3.5"/></svg></span>';
   }
 
   function openConsoleBranchesPopover(anchorEl = branchesTopBtn) {
@@ -895,7 +899,7 @@ function initializeConsoleUI() {
       branchesTopBtn.hidden = true;
       return;
     }
-    agentPill.innerHTML = Agents.icon(cur.app) + '<span>' + esc(Agents.name(cur.app)) + '</span><span class="cv-agent-caret">⌄</span>';
+    agentPill.innerHTML = Agents.icon(cur.app) + '<span>' + esc(Agents.name(cur.app)) + '</span><span class="cv-agent-caret">' + icon('chevronDown') + '</span>';
     syncBranchesTopPill();
     syncActiveMetaLine();
     window.consoleGlass?.sync();
@@ -913,7 +917,7 @@ function initializeConsoleUI() {
     }).observe(cvMetaNode, {childList: true, characterData: true, subtree: true});
   }
 
-  // Format footer #serviceStatus cleanly on desktop ("已连接 · Henry-Workstation" instead of "已连接Henry-Workstation")
+  // The computer selector already displays the device name.
   const statusNode = $('serviceStatus');
   let rewritingStatus = false;
   function formatDesktopServiceStatus() {
@@ -923,7 +927,7 @@ function initializeConsoleUI() {
     const firstText = [...statusNode.childNodes].find(n => n.nodeType === Node.TEXT_NODE);
     if (firstText && firstText.nodeValue === '已连接' + name) {
       rewritingStatus = true;
-      firstText.nodeValue = '已连接 · ' + name;
+      firstText.nodeValue = '本机服务在线';
       rewritingStatus = false;
     }
   }
@@ -1482,13 +1486,14 @@ function initializeConsoleUI() {
         if (branchSummary.running > 0) {
           pill.append(el('span', 'console-branch-pill-dot'));
         }
-        pill.append(document.createTextNode((branchSummary.open ? '▾ ' : '▸ ') + branchSummary.total + ' ' + branchSummary.noun));
+        const caret=el('span','console-branch-caret');
+        caret.innerHTML='<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.25 2.5 7.75 6l-3.5 3.5"/></svg>';
+        pill.append(caret,el('span','',branchSummary.total+(singleLine?'':' '+branchSummary.noun)));
         pill.onclick = e => {
           e.stopPropagation();
           onToggleBranches();
         };
         if (singleLine) {
-          pill.textContent = (branchSummary.open ? '▾ ' : '▸ ') + branchSummary.total;
           l1.append(pill);
         } else l2.append(pill);
       }
@@ -3052,6 +3057,8 @@ function initializeConsoleUI() {
   }
   function receiveFiles(zone, files) {
     if (!zone || !files.length) return;
+    const tile=zone.closest('.cw-tile');
+    if(tile && !tile.classList.contains('cw-active'))return toast('请先选中接收附件的对话',true);
     const fresh = zone.classList.contains('new-composer');
     const add = fresh ? window.newChatUI?.addDesktopFiles : window.filesUI?.addDesktopFiles;
     if (!add) return toast('附件功能未能加载，请重新打开中控台', true);
@@ -3103,7 +3110,7 @@ function initializeConsoleUI() {
     const folders = items.filter(item => item.webkitGetAsEntry?.()?.isDirectory);
     const files = items.length ? items.filter(item => !folders.includes(item)).map(item => item.getAsFile()).filter(Boolean)
       : [...e.dataTransfer.files];
-    if (folders.length) toast('文件夹请通过「浏览工作目录」添加');
+    if (folders.length) toast('文件夹请通过「添加文件夹」选择');
     if (!files.length && !folders.length) return toast('未能读取拖入的文件', true);
     receiveFiles(zone, files);
   });

@@ -20,6 +20,8 @@
     if (document.readyState === 'complete') go(); else addEventListener('load', go, {once: true});
   }
 
+  // Desktop still accepts conversation links, but never configures or polls phone push.
+  if (document.documentElement.dataset.console === '1') return;
   const body = document.getElementById('settingsBody');
   if (!body) return;
   // Bark is an iPhone app, so an Android phone shows only ntfy; a computer shows both, Bark last

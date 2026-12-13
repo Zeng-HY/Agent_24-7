@@ -88,11 +88,17 @@ def test_desktop_switch_drop_and_send():
         page.locator('#consoleAgentStrip [data-app="codex"]').click()
         expect(page.locator(".generic-choice-tools")).to_have_count(0)
         expect(page.locator('.cv-row .composer-tools:visible')).to_have_count(1)
-        expect(page.locator("#cvQueueBtn")).to_be_visible()
+        expect(page.locator(".cv-row .stop-turn:visible")).to_have_count(1)
+        expect(page.locator("#cvBtn")).to_be_hidden()
+        expect(page.locator("#cvQueueBtn")).to_be_hidden()
+        assert "Enter" not in page.locator("#cvText").get_attribute("placeholder")
         assert page.evaluate("codexUI.attachmentCount()") == 0
         area = page.locator("#cvText")
         for key, mode in [("Enter", "steer"), ("Control+Enter", "queue")]:
             area.fill("测试 " + mode)
+            expect(page.locator("#cvBtn")).to_be_visible()
+            expect(page.locator(".cv-row .stop-turn:visible")).to_have_count(0)
+            expect(page.locator("#cvQueueBtn")).to_be_visible()
             with page.expect_request("**/api/codex/send"):
                 area.press(key)
             page.wait_for_function("!sending && !document.getElementById('cvText').value")

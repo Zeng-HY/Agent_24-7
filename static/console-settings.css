@@ -1,0 +1,131 @@
+/* Desktop-only settings. Native client commands stay in the trusted shell. */
+html[data-console="1"] #settingsSheet.desk-settings {
+  --ds-paper:var(--mono-bg,var(--console-main-canvas));
+  --ds-side:var(--mono-side,var(--console-side-canvas));
+  --ds-in:var(--mono-in,var(--card));
+  --ds-active:var(--mono-act,var(--console-side-active));
+  --ds-line:var(--mono-bd,var(--line));
+  --ds-ink:var(--mono-tx,var(--text));
+  --ds-dim:var(--mono-tx2,var(--muted));
+  --ds-focus:var(--mono-sel,var(--blue));
+  color:var(--ds-ink);
+  font:13px/1.5 var(--console-ui-font);
+  background:rgb(20 19 16 / .20);
+  & > .box {
+    width:min(700px,calc(100vw - 36px));height:min(414px,calc(var(--overlay-height,100dvh) - 36px));
+    max-width:none;max-height:none;position:absolute;inset:50% auto auto 50%;
+    transform:translate(-50%,-50%)!important;animation:none;
+    display:grid;grid-template-columns:164px minmax(0,1fr);grid-template-rows:50px minmax(0,1fr);
+    background:var(--ds-paper);border:1px solid var(--ds-line);border-radius:14px;
+    box-shadow:0 18px 70px rgb(0 0 0 / .2);overflow:hidden;padding:0;
+  }
+  & .sh-head {grid-column:1/-1;padding:0 14px 0 20px;border-color:var(--ds-line);background:var(--ds-paper)}
+  & .sh-head b {font-size:15px}
+  & .sh-head button {width:28px;height:28px;min-height:28px;padding:5px;border-radius:6px;background:transparent;color:var(--ds-dim);border:0;box-shadow:none}
+  & .desk-settings-nav {display:flex;flex-direction:column;background:var(--ds-side);padding:12px 9px;border-right:1px solid var(--ds-line);gap:10px;overflow:auto}
+  & .desk-tabs {display:grid;gap:3px}
+  & .desk-tab,& .desk-client-link {
+    display:flex;align-items:center;gap:9px;min-height:34px;border:0;padding:7px 12px;
+    background:transparent;box-shadow:none;border-radius:7px;color:var(--ds-dim);font:inherit;
+    white-space:nowrap;text-decoration:none;text-align:left;
+  }
+  & .desk-tab svg {width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+  & .desk-client-link {margin-top:auto;justify-content:space-between}
+  & :is(.desk-tab,.desk-client-link,.sh-head button,button.setting-row):hover {background:var(--console-side-hover);color:var(--ds-ink)}
+  & .desk-tab[aria-selected=true] {background:var(--ds-active);font-weight:600;color:var(--ds-ink)}
+  & #settingsBody {padding:18px 24px 24px;display:block;min-width:0;overflow:auto;scrollbar-width:thin}
+  & .desk-settings-panel > h2:first-child {font:600 18px/1.5 var(--console-ui-font);margin:0 0 16px}
+  & .desk-settings-panel :is(.theme-title,.setting-title,h3) {font:500 12px/1.5 var(--console-ui-font);color:var(--ds-dim);margin:18px 0 8px;letter-spacing:0}
+  & .desk-settings-content > .theme-title:first-child {margin-top:0}
+  & .theme-choices {width:max-content;max-width:100%;padding:3px;background:var(--ds-side);border-radius:8px;border:1px solid var(--ds-line);gap:2px}
+  & .theme-choices button {border-radius:5px;min-height:28px;height:auto;padding:4px 16px;flex:none;background:none;box-shadow:none;font:inherit;border:0;color:var(--ds-dim)}
+  & .theme-choices button[aria-checked=true] {background:var(--ds-in);box-shadow:0 1px 4px #15141017;color:var(--ds-ink);font-weight:600}
+  & .setting-group {overflow:visible;border:0;background:transparent;border-radius:0}
+  & .setting-group + .setting-group {margin-top:16px}
+  & :is(.setting-row,.console-preference) {
+    background:transparent;color:var(--ds-ink);margin:0;padding:8px 4px;display:flex;justify-content:space-between;
+    min-height:42px;border:0;border-radius:5px;gap:12px;align-items:center;box-shadow:none;font:inherit;line-height:1.5;
+  }
+  & :is(.setting-row,.console-preference) + :is(.setting-row,.console-preference) {border-top:1px solid var(--ds-line)}
+  & .console-preference select,& input:not([type=checkbox]) {min-height:29px;background:var(--ds-in);border:1px solid var(--ds-line);font:inherit;border-radius:6px;padding:4px 8px;color:var(--ds-ink)}
+  & .console-preference select {width:146px;max-width:50%}
+  & :is(.console-preference,.setting-row) input[type=checkbox] {
+    appearance:none;position:relative;flex:none;width:30px;height:18px;min-height:0;padding:0;margin:0;border-radius:12px;
+    border:0;background:color-mix(in srgb,var(--ds-dim) 38%,transparent);box-shadow:none;cursor:pointer
+  }
+  & :is(.console-preference,.setting-row) input[type=checkbox]::after {
+    content:"";position:absolute;top:2px;left:2px;display:block;width:14px;height:14px;border-radius:50%;background:white;
+    box-shadow:0 1px 2px #0002;transform:none;transition:transform .13s ease
+  }
+  & :is(.console-preference,.setting-row) input[type=checkbox]:checked {background:var(--ds-focus)}
+  & :is(.console-preference,.setting-row) input[type=checkbox]:checked::after {transform:translateX(12px)}
+  & :is(.console-preference,.setting-row) input:disabled {opacity:.45;cursor:default}
+  & .setting-note {margin:6px 4px 12px;color:var(--ds-dim);font:12px/1.65 var(--console-ui-font);overflow-wrap:anywhere}
+  & #settingsBody > :not(.desk-settings-panel) {display:none!important}
+  & .setting-value {font-size:12px;overflow-wrap:anywhere}
+  & [hidden] {display:none!important}
+  @media(max-width:620px){
+    & > .box {display:flex;flex-direction:column;width:calc(100vw - 16px);height:min(560px,calc(100dvh - 16px))}
+    & .sh-head {height:42px}
+    & .desk-settings-nav,& .desk-tabs {flex-direction:row;display:flex;flex:none;gap:3px;border:0}
+    & .desk-settings-nav {padding:6px;overflow-x:auto}
+    & .desk-tab,& .desk-client-link {padding:5px 9px;min-height:30px}
+    & .desk-tab svg {display:none}
+    & #settingsBody {padding:14px;flex:1}
+    & .theme-choices button {padding:4px 10px}
+  }
+}
+html[data-console="1"][data-console-skin="glass"]:not([data-console-design="mono"]) #settingsSheet.desk-settings {
+  --ds-paper:var(--cg-sheet);--ds-side:var(--console-side-canvas)
+}
+
+html[data-console="1"][data-console-skin="classic"] #settingsSheet .console-preference:has(:is([name=glassQuality],[name=consoleSummary])) {display:none}
+html[data-console="1"] :is(#archivedSheet,#voiceTermsSheet,#voiceEntrySheet) {
+  & > .box {
+    position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%)!important;
+    width:min(580px,calc(100vw - 36px));max-height:min(660px,calc(100dvh - 48px));
+    border-radius:14px;animation:none;background:var(--mono-bg,var(--card));
+    border:1px solid var(--mono-bd,var(--line));box-shadow:0 18px 70px #0003;
+    font:13px/1.5 var(--console-ui-font);
+  }
+  & .sh-head {padding:8px 14px 8px 20px;min-height:48px}
+  & .sh-head .icon-btn {width:30px;height:30px;padding:5px}
+  & .sh-head b {font-size:15px}
+  & button {font:inherit;min-height:30px;padding:5px 9px;border-radius:6px}
+  & .desk-term-row {display:flex;align-items:center;gap:8px}
+  & .desk-term-row .setting-row {flex:1;min-width:0}
+  & .desk-term-row > button:last-child {color:var(--red);background:none;border:none}
+  & .desk-term-row > button:hover {background:var(--console-side-hover)}
+}
+
+html[data-console="1"] #archivedSheet {
+  & .box {height:min(490px,calc(100dvh - 48px))}
+  & .box:not(:has(.arc-row)) {height:min(240px,calc(100dvh - 48px))}
+  & .box:not(:has(.arc-pick:not(:disabled))) .arc-foot {display:none}
+  & .arc-foot {justify-content:flex-end}
+  & .arc-foot button {flex:none;min-width:72px}
+  & .arc-row {min-height:44px;padding:6px 14px}
+  & .arc-main b {font-size:13px}
+  & .arc-pick {width:32px;height:32px;padding:0;margin:0}
+  & .arc-pick span {width:16px;height:16px;border-radius:4px}
+  & .arc-empty {font-size:13px}
+}
+html[data-console="1"] :is(#voiceTermsSheet,#voiceEntrySheet) {
+  & .sh-body {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:16px 20px;overflow:auto}
+  & :is(#voiceTermList,#voiceTermsStatus,#voiceEntryFields,#voiceTermsText,#voiceEntryError) {grid-column:1/-1}
+  & #voiceTermAdd,& #voiceTermsSave {grid-column:2;min-width:76px;background:var(--mono-pri,var(--blue));color:white;border:0}
+  & #voiceTermRaw,& #voiceTermDelete {grid-column:1;justify-self:start}
+  & #voiceTermRaw {grid-row:1}
+  & #voiceTermsStatus:not([hidden]) ~ #voiceTermRaw {grid-row:2}
+  & #voiceTermDelete {grid-row:3}
+  & #voiceEntryFields {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+  & #voiceEntryFields > :not(#voiceWrongAdd,label:has([name=wrong])) {grid-column:1/-1}
+  & #voiceEntryFields label {margin:0;font:inherit}
+  & #voiceEntryFields :is(input,select) {display:block;margin:4px 0 0;width:100%;min-height:32px;height:32px;border-radius:6px;font:inherit;padding:5px 8px;background:var(--mono-in,var(--card));border:1px solid var(--mono-bd2,var(--line))}
+  & #voiceEntryFields select {margin-top:0}
+  & #voiceEntryFields summary {cursor:pointer}
+  & #voiceTermsText {font:13px/1.6 monospace;min-height:min(240px,40dvh)}
+  & #voiceTermList .setting-title {margin:8px 0 4px;font-size:12px;color:var(--muted)}
+  & #voiceTermList .setting-group {background:none;border:none}
+  & #voiceTermList .setting-row {min-height:34px}
+}

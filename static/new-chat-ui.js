@@ -36,7 +36,7 @@
     <p class="hint new-caption" id="newCaption" hidden></p>
     <div class="new-composer"><div id="newImages" class="attachment-previews" hidden></div><div id="newRefs" class="reference-chips" hidden></div>
     <textarea id="newText" rows="4" placeholder="想做什么？" aria-label="首条消息"></textarea>
-    <div id="newSuggestions" class="new-suggestions" hidden></div><div class="new-composer-bar"><button id="newAdd" class="icon-btn" aria-label="添加照片、文件、技能或对话">＋</button><span class="hint"></span><button id="newBtn" class="icon-btn new-send" aria-label="创建并发送">${icon('send')}</button></div></div>
+    <div id="newSuggestions" class="new-suggestions" hidden></div><div class="new-composer-bar"><button id="newAdd" class="icon-btn" aria-label="添加照片、文件、技能或对话">${icon('plus')}</button><span class="hint"></span><button id="newBtn" class="icon-btn new-send" aria-label="创建并发送">${icon('send')}</button></div></div>
     <button id="newFolderChoice" class="new-folder"><span>${icon('folder')}</span><span><strong id="newFolderName">选择项目文件夹</strong><small id="newFolderPath">读取电脑上的项目…</small></span><span>⌄</span></button>
     <button id="newModelChoice" class="new-folder"><span>${SPARK}</span><span><strong id="newModelName">默认模型</strong><small id="newModelDetail"></small></span><span>⌄</span></button>
     <button id="newPermissionChoice" class="new-folder" hidden><span>${icon('settings')}</span><span><strong id="newPermissionName">默认权限</strong><small id="newPermissionDetail">首条消息发送前设置并核对</small></span><span>⌄</span></button>
@@ -51,6 +51,11 @@
   effortChoice.hidden=true;
   effortChoice.setAttribute('aria-haspopup','dialog');
   effortChoice.innerHTML='<span><svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13V9M8 13V6M13 13V3"/></svg></span><span><strong></strong></span><span>⌄</span>';
+  if(root.dataset.console==='1'){
+    for(const choice of [...box.querySelectorAll('.new-folder'),effortChoice]){
+      choice.lastElementChild.innerHTML=icon('chevronDown');
+    }
+  }
   const permissionNote=el('p','new-permission-note');
   permissionNote.hidden=true;
   const topBar=document.querySelector('#convView .cv-top'), mainSend=$('cvBtn');
@@ -68,14 +73,17 @@
       if(effortChoice.parentElement!==grid)$('newModelChoice').after(effortChoice);
       if(!permissionNote.isConnected)$('newStatus').before(permissionNote);
 
+    }else{
+      if(grid.parentElement===bar)box.querySelector('.new-composer').after(grid);
+      permissionNote.remove();
+      effortChoice.remove();
+    }
+    if(root.dataset.console==='1'){
       for(const stop of topBar.querySelectorAll('.stop-turn')){
         const origin=document.createComment('stop-turn');
         stop.before(origin);stopOrigins.set(stop,origin);mainSend.before(stop);
       }
     }else{
-      if(grid.parentElement===bar)box.querySelector('.new-composer').after(grid);
-      permissionNote.remove();
-      effortChoice.remove();
       for(const [stop,origin] of stopOrigins)origin.replaceWith(stop);
       stopOrigins.clear();
     }
@@ -335,10 +343,10 @@
     $('newAdd').setAttribute('aria-label',skills?'添加照片、文件、技能或对话':'添加照片、文件或对话');
     const onDesktop=document.documentElement.dataset.console==='1';
     const newPhoneBtn=$('newPhoneFiles'),newPcBtn=$('newPcFiles'),newCamBtn=$('newCamera'),newPhotoBtn=$('newPhoto');
-    if(newPhoneBtn)newPhoneBtn.textContent=onDesktop?'上传本机文件':'手机上的文件';
-    if(newPcBtn)newPcBtn.textContent=onDesktop?'浏览工作目录':'电脑上的文件';
+    if(newPhoneBtn)newPhoneBtn.textContent=onDesktop?'添加文件':'手机上的文件';
+    if(newPcBtn)newPcBtn.textContent=onDesktop?'添加文件夹':'电脑上的文件';
     if(newCamBtn)newCamBtn.hidden=onDesktop;
-    if(newPhotoBtn)newPhotoBtn.textContent=onDesktop?'选择图片':'从相册选择';
+    if(newPhotoBtn)newPhotoBtn.hidden=onDesktop;
     const folder=folders.find(v=>v.path===d.folder);$('newFolderName').textContent=d.projectless?'无项目':d.label||folder?.name||(d.folder?d.folder.split(/[\\/]/).pop():'选择项目文件夹');$('newFolderPath').textContent=d.projectless?(onDesktop?'':'不放进任何项目'):d.folder||(onDesktop?'选择本机工作目录':'电脑端的项目与对话目录');
     const pick=chosen(),auto=Agents.modelDefault(modelOptions[d.app]);
     $('newFolderChoice').title=d.projectless?'无项目':d.folder;
@@ -352,7 +360,7 @@
     effortChoice.setAttribute('aria-label','推理强度 · '+(effort||'自动'));
     $('newModelDetail').hidden=showEffort;
     $('newModelChoice').title=label+(effort?' · '+effort:'');
-    $('newBtn').disabled=unsupportedAttachments||starting||composing||uploading>0||d.images.some(v=>!v.meta)||d.references.some(v=>isFile(v)&&v.status)||!(d.folder||d.projectless)||(!d.text.trim()&&!d.images.length&&!d.references.length);
+    $('newBtn').disabled=!!window.filesUI?.picking?.(d)||unsupportedAttachments||starting||composing||uploading>0||d.images.some(v=>!v.meta)||d.references.some(v=>isFile(v)&&v.status)||!(d.folder||d.projectless)||(!d.text.trim()&&!d.images.length&&!d.references.length);
     $('newRefs').replaceChildren();$('newRefs').hidden=!d.references.length;
     for(const r of d.references){
       const drop=()=>{d.references=d.references.filter(v=>v!==r);window.filesUI?.discard(r);save();paint();};
@@ -422,6 +430,7 @@
     if(pop)requestAnimationFrame(()=>{if(panel.classList.contains('is-open'))search.focus({preventScroll:true});});
   }
   let debounce;async function suggestions(){if(composing)return;const n=$('newText'),end=n.selectionStart,m=n.value.slice(0,end).match(/(?:^|\s)([@$])([^\s@$\n]{0,60})$/u),seq=++searchSeq;if(!m||end!==n.selectionEnd||!(d.folder||d.projectless)||(m[1]==='$'&&!hasSkills(d.app))){$('newSuggestions').hidden=true;trigger=null;return;}const token={start:end-m[1].length-m[2].length,end,text:m[1]+m[2]};try{const r=await api('/api/chat/new/references?'+new URLSearchParams({app:d.app,folder:d.folder,projectless:d.projectless?'1':'',kind:m[1]==='@'?'chat':'skill',query:m[2]}));if(seq!==searchSeq||composing)return;trigger=token;const list=$('newSuggestions');list.replaceChildren();for(const v of r.items.slice(0,8)){const b=pickRow(v,v.kind);b.onpointerdown=e=>e.preventDefault();b.onclick=()=>chooseRef(v);list.append(b);}list.hidden=false;if(!r.items.length)list.textContent='没有匹配项';}catch(e){if(seq===searchSeq){$('newSuggestions').textContent=e.message;$('newSuggestions').hidden=false;}}}
+  $('newText').addEventListener('blur',()=>{if(composing){composing=false;d.text=$('newText').value;save();paint();}});
   $('newText').value=d.text;$('newText').addEventListener('input',e=>{d.text=e.target.value;save();grow();paint();clearTimeout(debounce);if(!e.isComposing)debounce=setTimeout(suggestions,180);});$('newText').addEventListener('compositionstart',()=>{composing=true;searchSeq++;$('newSuggestions').hidden=true;paint();});$('newText').addEventListener('compositionend',()=>{composing=false;d.text=$('newText').value;save();paint();suggestions();});$('newText').addEventListener('keydown',e=>{if(document.documentElement.dataset.console==='1'&&window.consoleInput)return;if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing&&!composing){e.preventDefault();send();}});
   for(const [app,b] of appButtons)b.onclick=()=>{if(d.app===app)return;const was=d.app;d.app=app;d.permission=null;refreshDefaults();d.references=d.references.filter(v=>v.kind!=='skill');if(!canProjectless(app))d.projectless=false;searchSeq++;$('newSuggestions').hidden=true;save();paint();
     loadFolders();};
@@ -447,14 +456,33 @@
     if(others.length)filesUI.upload(others,fileTarget());
     return true;
   }
-  $('newPhoneFiles').onclick=()=>{closeSheet('newAddMenu');filesUI.choosePhone(addDesktopFiles);};
-  $('newPcFiles').onclick=()=>{closeSheet('newAddMenu');filesUI.open({folder:d.projectless?'':d.folder||'',room:()=>filesUI.MAX_FILES-d.references.filter(isFile).length,onPick:async entries=>{
-    for(const v of entries){
-      let meta=null;if(d.images.length<5){try{meta=await filesUI.importPicture(v,{draft:await ensureDraft()});}catch(e){}}
-      if(meta)d.images.push({localId:'new-'+hex(),name:meta.name||v.name,size:meta.original_size||v.size||0,meta,pc:v});
-      else if(!d.references.some(r=>isFile(r)&&r.path&&r.path.toLowerCase()===v.path.toLowerCase()))d.references.push({...v});
+  function chooseNewAttachment(kind){
+    closeSheet('newAddMenu');
+    const owner=d, app=d.app, folder=d.projectless?'':d.folder||'';
+    const alive=()=>d===owner && d.app===app && !starting && folder===(d.projectless?'':d.folder||'') &&
+      (root.dataset.console!=='1' || root.dataset.consoleStage==='new' && (Agents.isLegacy(app)||Agents.can(app,'new_attachments')));
+    async function attach(entries){
+      for(const v of entries){
+        if(!alive())return;
+        if(owner.references.some(r=>isFile(r)&&r.path&&r.path.toLowerCase()===v.path.toLowerCase()))continue;
+        const asPhoto=root.dataset.console==='1'?filesUI.photoEligible(v,owner.images):v.kind==='file' && owner.images.length<5;
+        if(asPhoto===null)continue;
+        const meta=asPhoto?await filesUI.importPicture(v,{draft:await ensureDraft(owner)}):null;
+        if(!alive()){if(meta)await filesUI.discardImage('new:'+owner.request_id,meta);return;}
+        if(meta && owner.images.length<5)owner.images.push({localId:'new-'+hex(),name:meta.name||v.name,size:meta.original_size||v.size||0,meta,pc:v});
+        else if(meta){await filesUI.discardImage('new:'+owner.request_id,meta);toast('本条消息的图片已满',true);}
+        else if(room()>0)owner.references.push({...v});
+        else {toast('附件数量已达上限',true);break;}
+        save();paint();
+      }
     }
-    save();paint();}});};
+    function room(){return filesUI.MAX_FILES-owner.references.filter(isFile).length;}
+    if(filesUI.hasPicker?.())return filesUI.pickNative(kind,folder,alive,attach,owner,paint,true);
+    if(kind==='files')filesUI.choosePhone(files=>{if(alive())addDesktopFiles(files);});
+    else filesUI.open({folder,room,onPick:attach});
+  }
+  $('newPhoneFiles').onclick=()=>chooseNewAttachment('files');
+  $('newPcFiles').onclick=()=>chooseNewAttachment('folder');
   async function check(j){
     if(!j?.request_id||checking.has(j.request_id)||sending.has(j.request_id)||!jobs.includes(j))return;
     const rid=j.request_id;clearTimeout(timers[rid]);checking.add(rid);let delay=500;

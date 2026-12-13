@@ -749,7 +749,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertGreater(layout_metrics["mainWidth"], 700)
                 self.assertEqual(layout_metrics["newApps"], ["codex", "claude", "deepseek", "antigravity"])
                 self.assertEqual(layout_metrics["chipRowCount"], 1, "Filter chips must fit cleanly on one single row")
-                self.assertIn("已连接 · 测试工作站", layout_metrics["footerText"])
+                self.assertEqual("本机服务在线", layout_metrics["footerText"])
+                self.assertIn("测试工作站",page.locator("#appSubtitle").text_content())
 
                 # 2b) Zero-Jitter Hover Test: hovering row 0 or row 1 must move neighboring rows by 0.00px!
                 page.wait_for_function("() => document.querySelectorAll('#convList .console-conv-row').length >= 4")

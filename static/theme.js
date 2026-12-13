@@ -37,7 +37,10 @@
       b.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const buttons=[...group.children],i=buttons.indexOf(b),next=e.key==='Home'?0:e.key==='End'?2:(i+(e.key==='ArrowLeft'?2:1))%3;buttons[next].focus();set(buttons[next].dataset.themeChoice);};
       group.append(b);
     }
-    container.prepend(title,group);
+    if(window.consoleSettings){
+      title.textContent='配色';
+      window.consoleSettings.section('appearance').prepend(title,group);
+    }else container.prepend(title,group);
   }
   document.addEventListener('DOMContentLoaded',()=>{
     const settings=document.getElementById('settingsBody');

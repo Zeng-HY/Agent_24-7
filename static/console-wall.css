@@ -46,7 +46,7 @@ html[data-console="1"] #consoleWall {
   & .cside-composer textarea {min-height:34px;max-height:85px!important;border-radius:12px;padding:6px 9px}
   & .cside-composer-foot {margin-top:4px;gap:4px}
   & .cside-msgs {padding:8px 14px}
-  & .cside-reply {font:15px/1.62 var(--console-prose-font)}
+  & .cside-reply {font:16px/1.625 var(--console-prose-font)}
   & .cside-send {color:white;background:#0968d6}
   & .cside-user {background:#0968d6;color:white}
   & .cside-pending-tag {color:inherit}

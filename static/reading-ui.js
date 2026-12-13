@@ -129,8 +129,8 @@
   // The clipboard is written in the tap itself, as Safari wants it: words still to be read from the computer (a long
   // message shown in part) go as a promise of them, which Safari and Chrome both take. Where that fails, the words are
   // shown to pick from (选择文字), with 复制全部.
-  function copyText(text){
-    const done=()=>toast('已复制'),c=navigator.clipboard,secure=!!c&&window.isSecureContext;
+  function copyText(text,done=()=>toast('已复制')){
+    const c=navigator.clipboard,secure=!!c&&window.isSecureContext;
     const fail=()=>Promise.resolve(text).then(t=>openReader(t,isDesktopConsole()?'未能自动复制，请选中文字后按 Ctrl+C。':'没能直接复制。长按文字选出要的部分，或点「复制全部」。'),e=>toast(e.message,true));
     try{
       if(typeof text==='string'){if(secure&&c.writeText)c.writeText(text).then(done,()=>execCopy(text)?done():fail());else if(execCopy(text))done();else fail();return;}
@@ -490,7 +490,28 @@
     if(m.role!=='assistant')return;
     decorateWebLinks(node);
     if(m.phase==='commentary'){decorateAnswerFiles(node,m);return;}
-    const actions=el('div','message-actions'),copy=el('button','','复制正文');copy.onclick=()=>copyText(m.truncated&&!m.streaming?api('/api/chat/message?app='+cur.app+'&id='+encodeURIComponent(cur.id)+'&message='+encodeURIComponent(m.id)).then(full=>publicText(full.text)):publicText(m.text));actions.append(copy);
+    const actions=el('div','message-actions'),copy=el('button','message-copy');
+    copy.type='button';
+    let copied;
+    if(isDesktopConsole()){
+      let reset;
+      function paintCopy(ok){
+        copy.title=ok?'已复制':'复制正文';
+        copy.setAttribute('aria-label',copy.title);
+        copy.innerHTML=icon(ok?'check':'copy');
+      }
+      paintCopy(false);
+      copied=()=>{
+        if(!copy.isConnected)return;
+        paintCopy(true);
+        clearTimeout(reset);
+        reset=setTimeout(()=>paintCopy(false),1400);
+      };
+    }else copy.textContent='复制正文';
+    copy.onclick=()=>copyText(m.truncated&&!m.streaming
+      ?api('/api/chat/message?app='+cur.app+'&id='+encodeURIComponent(cur.id)+'&message='+encodeURIComponent(m.id)).then(full=>publicText(full.text))
+      :publicText(m.text),copied);
+    actions.append(copy);
     if(m.truncated){const expand=el('button','expand-full-text',m.streaming?'生成中，完成后可展开':'展开全文（'+m.length+' 字）');expand.disabled=!!m.streaming;expand.onclick=()=>expandMessage(m.id).catch(e=>toast(e.message,true));actions.append(expand);}
     node.append(actions);
     decorateAnswerFiles(node,m,{strip:true});

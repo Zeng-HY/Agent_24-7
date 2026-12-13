@@ -3,6 +3,7 @@
   const composing = new WeakSet();
   document.addEventListener('compositionstart', e => composing.add(e.target), true);
   document.addEventListener('compositionend', e => composing.delete(e.target), true);
+  document.addEventListener('blur', e => composing.delete(e.target), true);
 
   function decision(app, state, requested) {
     if (!state || state.prompt || state.available === false || ['unknown', 'waiting'].includes(state.status) ||
@@ -49,7 +50,7 @@
     updateSendButton();
   }
 
-  let checking = false;
+  const checking = new WeakSet();
   function hasCandidate(fresh) {
     return [fresh ? 'newSuggestions' : 'referenceSuggestions', 'consoleSlashPalette']
       .some(id => $(id) && !$(id).hidden);
@@ -61,12 +62,12 @@
       return {reason: '请先核对上一条消息'};
     if (['sending', 'unconfirmed'].includes(pendingSends.get(chatKey(me))?.state))
       return {reason: '请先核对上一条消息'};
-    if (window.referencesUI?.pendingCount(me) || window.codexUI?.blocked())
+    if (window.filesUI?.picking?.(me) || window.referencesUI?.pendingCount(me) || window.codexUI?.blocked())
       return {reason: '请先检查附件状态'};
     return decision(me.app, controlStateFor(me), requested);
   }
   async function main(requested) {
-    if (checking || sending || !cur || window.newChatUI?.isPreview(cur) || window.workspaceUI?.composing) return;
+    if (sending || !cur || checking.has(cur) || window.newChatUI?.isPreview(cur) || window.workspaceUI?.composing) return;
     if (hasCandidate(false) || composing.has($('cvText'))) return;
     if (!$('cvText').value.trim() && !window.codexUI?.attachmentCount()) return;
     const action = mainAction(requested);
@@ -78,7 +79,8 @@
       window.referencesUI?.snapshot?.(me)
     ]);
     const before = attachments();
-    checking = true;
+    checking.add(me);
+    updateSendButton();
     try {
       await verify(me, action);
       if (cur !== me || draft !== $('cvText').value || composing.has($('cvText')) ||
@@ -88,7 +90,7 @@
         return toast(current.reason || '当前轮次已变化，请重新确认', true);
       return await sendConv(action.mode, action);
     } catch (e) { toast(e.message, true); }
-    finally { checking = false; }
+    finally { checking.delete(me); if (cur===me) updateSendButton(); }
   }
 
   function paint() {
@@ -100,12 +102,19 @@
     primary.setAttribute('aria-label', primary.title);
     primary.setAttribute('aria-keyshortcuts','Enter');
     const field = $('cvText');
-    if (field && !field.disabled && !action.reason) {
-      if (action.mode === 'steer') field.placeholder = queued.reason ? 'Enter 插话，Shift+Enter 换行' : 'Enter 插话，Ctrl+Enter 排队，Shift+Enter 换行';
-      else if (field.placeholder.startsWith('Enter 插话')) field.placeholder = '输入消息…';
-    }
+    // Keep the provider's real stop button (turn ID / ticket), sharing the send slot.
+    // A pending upload is a draft too, even before it becomes sendable.
+    const draft = !!(field.value.trim() || composing.has(field) || window.workspaceUI?.composing ||
+      window.codexUI?.attachmentCount() || window.referencesUI?.count() || window.codexUI?.blocked());
+    const row = primary.closest('.cv-row');
+    const busy = sending || checking.has(cur) || !!window.filesUI?.picking?.(cur);
+    const stopMode = controlStateFor(cur)?.running && !draft && !busy && !window.newChatUI?.isPreview(cur);
+    if (row) row.dataset.primaryAction = stopMode ? 'stop' : 'send';
+    if (busy) primary.disabled=true;
+    if (!field.disabled && (field.placeholder.startsWith('Enter 插话') ||
+        (action.mode === 'steer' && !field.placeholder.includes('规划')))) field.placeholder='输入消息…';
     if (queue) {
-      queue.hidden = !!queued.reason;
+      queue.hidden = !draft || busy || !!queued.reason;
       queue.title = '本轮结束后发送 (Ctrl+Enter)';
       queue.setAttribute('aria-keyshortcuts','Control+Enter');
       queue.disabled = primary.disabled || !!queued.reason;
@@ -136,6 +145,21 @@
     }
   }, true);
   function primary() { return main(mainAction().ordinary ? 'next_invocation' : null); }
-  window.consoleInput = {desktop, decision, verify, main, primary, paint, key, restoreRejected};
+  // Keep stop available in the conversation menu while the input is occupied.
+  const menuStop=el('button','menu-row','停止当前轮');
+  menuStop.hidden=true;
+  $('convMenu').querySelector('.sh-body').append(menuStop);
+  function syncMenuStop() {
+    const row=$('cvBtn').closest('.cv-row');
+    const stop=row.querySelector('.stop-turn:not([hidden])');
+    menuStop.hidden=!stop || row.dataset.primaryAction==='stop' || !controlStateFor(cur)?.running;
+    menuStop.disabled=!!stop?.disabled;
+    const owner=cur;
+    menuStop.onclick=()=>{
+      closeSheet('convMenu');
+      if (stop?.isConnected && !stop.hidden && cur===owner && controlStateFor(owner)?.running) stop.click();
+    };
+  }
+  window.consoleInput = {desktop, decision, verify, main, primary, paint, key, restoreRejected, syncMenuStop};
   updateSendButton();
 })();

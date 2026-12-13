@@ -185,7 +185,14 @@
   function chip(v,{remove,retry:again}){
     const c=el('div','reference-chip is-file'+(v.status==='failed'?' is-failed':'')),name=el('span','',label(v));name.title=v.path||v.name;
     if(isDesktopConsole())name.prepend(v.upload||v.from_phone?'上传副本 · ':'路径引用 · ');
-    name.onclick=()=>toast(v.status==='failed'?v.error:v.path||(v.status==='uploading'?'正在传到电脑…':v.name));c.append(name);
+    if(isDesktopConsole() && v.path && !v.status){
+      const target={href:v.path,literal:true,title:v.name};
+      name.tabIndex=0;
+      name.setAttribute('role','button');
+      name.onclick=()=>window.consoleAuxUI?.openPreview(target);
+      name.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();name.click();}};
+      window.consoleFileMenu?.bind(name,{...target,origin:'draft'});
+    }else name.onclick=()=>toast(v.status==='failed'?v.error:v.path||(v.status==='uploading'?'正在传到电脑…':v.name));c.append(name);
     if(v.status==='uploading')c.append(el('span','chip-progress',v.progress>0?Math.round(v.progress*100)+'%':'上传中'));
     if(v.status==='failed'){const r=el('button','chip-retry','重试');r.type='button';r.setAttribute('aria-label','重新上传 '+v.name);r.onclick=again;c.append(r);}
     const x=el('button','','×');x.type='button';x.setAttribute('aria-label','去掉 '+v.name);x.onclick=remove;c.append(x);return c;
@@ -197,8 +204,100 @@
   }
   // ＋ menus: after 从相册选择 in the conversation's (codex-ui.js) and in the new conversation's (new-chat-ui.js)
   function menuRow(id,text,act){const b=el('button','menu-row',text);b.id=id;b.type='button';b.onclick=act;return b;}
-  $('choosePhoto').after(menuRow('pickPhoneFiles',isDesktopConsole()?'上传本机文件':'手机上的文件',()=>{const me=cur;closeSheet('attachmentMenu');if(me)choosePhone(files=>addPhone(me,files));}),
-                         menuRow('pickPcFiles',isDesktopConsole()?'浏览工作目录':'电脑上的文件',()=>{const me=cur;dismissOverlays();if(me)setTimeout(()=>openFor(me),0);}));
+  // Host selection returns only paths confirmed in a Windows dialog. Resolve
+  // them through the same loopback file policy as a right-click attachment.
+  let pendingPicker=null;
+  const hasPicker=()=>isDesktopConsole() && document.documentElement.dataset.nativePicker==='1';
+  function picking(owner){return !!pendingPicker && pendingPicker.owner===owner;}
+  function finishPicker(job){
+    if(job!==pendingPicker)return;
+    clearTimeout(job.timer);
+    pendingPicker=null;
+    job.changed();
+    if(job.alive()&&!overlays.length)$(job.fresh?'newText':'cvText')?.focus({preventScroll:true});
+  }
+  function pickNative(kind, folder, alive, accept, owner, changed, fresh=false){
+    if(pendingPicker)return toast('正在处理上次选择的附件',true);
+    if(!alive())return;
+    const request=uid();
+    const job=pendingPicker={request,kind,alive,accept,owner,changed,fresh};
+    job.timer=setTimeout(()=>finishPicker(job),10*60*1000);
+    changed();
+    const params=new URLSearchParams({request,folder:folder||''});
+    try {location.href='agentremote-action://choose-'+kind+'?'+params;}
+    catch{finishPicker(job);toast('无法打开 Windows 选择窗口',true);}
+  }
+  async function pickerResult(result){
+    const job=pendingPicker;
+    if(!job || result?.request!==job.request || job.resolving)return;
+    job.resolving=true;
+    clearTimeout(job.timer);
+    try {
+      if(result.error)return toast(result.error,true);
+      if(!Array.isArray(result.paths)||!result.paths.length)return;
+      const entries=[], failures=[];
+      const unique=new Map(result.paths.map(path=>[path.toLowerCase(),path]));
+      if(unique.size>MAX_FILES+5)failures.push('一次最多选择 '+(MAX_FILES+5)+' 个项目');
+      for(const path of [...unique.values()].slice(0,MAX_FILES+5)){
+        if(!job.alive())return toast('草稿已切换，本次选择未添加',true);
+        try {
+          const resolved=await api('/api/console/resolve-local',{href:path,literal:true});
+          if(!resolved.reference || resolved.missing || !!resolved.folder!==(job.kind==='folder'))throw Error('文件类型或位置已变化');
+          entries.push(resolved.reference);
+        } catch(err){failures.push(err.message);}
+      }
+      if(!job.alive())return toast('草稿已切换，本次选择未添加',true);
+      if(entries.length)await job.accept(entries,job.alive);
+      if(failures.length)toast('部分附件未添加 · '+failures[0],true);
+    } catch(err){toast(err.message||'附件未添加',true);}
+    finally {finishPicker(job);}
+  }
+  function photoEligible(ref,images){
+    if(ref.kind!=='file'||!PICTURE.test(ref.name))return false;
+    if(images.some(i=>i.pc?.path?.toLowerCase()===ref.path?.toLowerCase()))return null;
+    const size=images.reduce((n,i)=>n+(i.meta?.original_size||i.size||0),0);
+    if(images.length>=5 || ref.size>MAX_PHOTO || size+ref.size>50*1024*1024){
+      toast('图片超出限制，已跳过「'+ref.name+'」。每条最多 5 张，单张 20 MB，合计 50 MB。',true);
+      return null;
+    }
+    return true;
+  }
+  async function discardImage(id,meta){
+    if(!id||!meta?.id)return;
+    try{await api('/api/codex/remove-attachment',{id,attachment:meta.id});}catch{}
+  }
+  function chooseForConversation(kind){
+    const me=cur;
+    closeSheet('attachmentMenu');
+    if(!me || sending || window.newChatUI?.isPreview(me))return;
+    const alive=()=>cur===me && document.documentElement.dataset.consoleStage==='chat' && !sending &&
+      !window.newChatUI?.isPreview(me) && Agents.canNow(me.app,'attachments',controlStateFor(me)) &&
+      !['sending','unconfirmed'].includes(pendingSends.get(chatKey(me))?.state) &&
+      !(me.app==='deepseek' && localStorage.getItem('lbr_deepseek_pending_'+me.id));
+    if(!alive())return toast('当前对话无法添加附件，请先核对发送状态',true);
+    if(hasPicker())return pickNative(kind,me.cwd,alive,(entries,valid)=>attachEntries(me,entries,valid),me,updateSendButton);
+    if(kind==='files')choosePhone(files=>{if(alive())addDesktopFiles(me,files);});
+    else setTimeout(()=>{if(alive())openFor(me);},0);
+  }
+  async function attachEntries(me,entries,valid=()=>true){
+    for(const v of entries){
+      if(!valid())return;
+      const photo=isDesktopConsole()?photoEligible(v,window.codexUI.imageSnapshot(me)):window.codexUI?.photoRoom(me)>0;
+      if(photo===null)continue;
+      const meta=photo?await importPicture(v,{app:me.app,id:me.id}):null;
+      if(meta){
+        if(!valid()||!window.codexUI.addImported(me,meta,v))await discardImage(me.id,meta);
+      }else if(valid())window.referencesUI?.addFiles(me,[v]);
+    }
+  }
+  if(isDesktopConsole()){
+    $('takePhoto').hidden=$('choosePhoto').hidden=true;
+    $('choosePhoto').after(menuRow('pickPhoneFiles','添加文件',()=>chooseForConversation('files')),
+                          menuRow('pickPcFiles','添加文件夹',()=>chooseForConversation('folder')));
+  }else{
+    $('choosePhoto').after(menuRow('pickPhoneFiles','手机上的文件',()=>{const me=cur;closeSheet('attachmentMenu');if(me)choosePhone(files=>addPhone(me,files));}),
+                          menuRow('pickPcFiles','电脑上的文件',()=>{const me=cur;dismissOverlays();if(me)setTimeout(()=>openFor(me),0);}));
+  }
   const menu=$('attachmentMenu');menu.querySelector('b').textContent='添加';menu.setAttribute('aria-label','添加');
   $('addImageBtn').setAttribute('aria-label','添加图片或文件');
   function addPhone(me,files){
@@ -207,14 +306,7 @@
     if(others.length)window.referencesUI?.uploadFiles(me,others);
   }
   function openFor(me){
-    open({app:me.app,id:me.id,room:()=>MAX_FILES-(window.referencesUI?.fileCount(me,true)||0),onPick:async entries=>{
-      const refs=[];
-      for(const v of entries){
-        const meta=window.codexUI?.photoRoom(me)>0?await importPicture(v,{app:me.app,id:me.id}):null;
-        if(meta)window.codexUI.addImported(me,meta,v);else refs.push(v);
-      }
-      if(refs.length)window.referencesUI?.addFiles(me,refs);
-    }});
+    open({app:me.app,id:me.id,room:()=>MAX_FILES-(window.referencesUI?.fileCount(me,true)||0),onPick:entries=>attachEntries(me,entries)});
   }
   function addDesktopFiles(me,files){
     if(!me||sending||window.newChatUI?.isPreview(me)||
@@ -227,5 +319,5 @@
     if(others.length)window.referencesUI?.uploadFiles(me,others);
     return true;
   }
-  window.filesUI={addDesktopFiles,open,choosePhone,splitPhone,upload,retry,discard,settle,chip,label,importPicture,isFile,isPending,MAX_FILES};
+  window.filesUI={hasPicker,pickNative,pickerResult,picking,photoEligible,discardImage,addDesktopFiles,open,choosePhone,splitPhone,upload,retry,discard,settle,chip,label,importPicture,isFile,isPending,MAX_FILES};
 })();

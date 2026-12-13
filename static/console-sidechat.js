@@ -78,7 +78,7 @@
     const menu = node('div', 'cside-menu');
     const input = node('textarea');
     input.rows = 2;
-    input.placeholder = '输入侧边问题（Enter 发送，Shift+Enter 换行）…';
+    input.placeholder = '输入侧边问题…';
     input.setAttribute('aria-label', '侧边对话消息');
     const composerFoot = node('div', 'cside-composer-foot');
     const settingsBar = node('div', 'cside-settings');
@@ -117,7 +117,21 @@
     document.addEventListener('pointerdown', onDocPointerDown, true);
 
     function fail(err) { if (!dead) window.toast?.(err.message || String(err), true); }
+    let composing=false;
+    function syncAction(){
+      const running=!!conv && !!control?.running && agents.canNow(app,'stop',control);
+      const canStop=running && (app!=='claude'||!!control.stop_token) &&
+        (app!=='codex'||!!(control.active_turn_id||control.turn_id)) && (app!=='deepseek'||!!(control.turn_id||control.active_turn_id));
+      const draft=!!(input.value.trim()||quote||composing);
+      const action=conv?window.consoleInput?.decision(app,control):null;
+      stop.hidden=!canStop || draft || busy;
+      send.hidden=!stop.hidden;
+      send.disabled=busy || composing || !app || !input.value.trim() || !!(action?.reason && !action.ordinary);
+      queueBtn.hidden=!conv || !draft || busy || !!window.consoleInput?.decision(app,control,'queue').reason;
+      queueBtn.disabled=busy || composing || !input.value.trim();
+    }
     function sizeInput() {
+      syncAction();
       input.style.height = 'auto';
       const rawH = input.scrollHeight + 2;
       const maxH = 148;
@@ -132,6 +146,7 @@
     msgs.onscroll = () => { if (nearBottom()) latest.hidden = true; };
 
     function drawQuote() {
+      syncAction();
       quoteBox.replaceChildren();
       quoteBox.hidden = !quote;
       if (!quote) return;
@@ -234,6 +249,7 @@
         folder: branchItem.folder || parent?.folder || '',
       };
       if (options.onSwitchBranch?.({...nextConv}) === false) return;
+      pending=null;records=[];control=null;
       conv = nextConv;
       app = targetApp;
       live();
@@ -286,7 +302,7 @@
           hint.textContent = value === 'fork'
             ? '继承主对话完整前文，适合顺着当前思路往另一个方向深挖，不打断主线。'
             : '轻量独立上下文（仅带入选中的引用片段），适合随手查概念或问细节。';
-          input.placeholder = value === 'fork' ? '输入分叉后的下一步问题…' : '输入侧边问题（Enter 发送）…';
+          input.placeholder = value === 'fork' ? '输入分叉后的下一步问题…' : '输入侧边问题…';
         }
         for (const [value, label] of [['side_chat', '💬 侧边提问'], ['fork', '⑂ 继承前文分叉']]) {
           const segBtn = button(label, () => choose(value), 'cside-seg-btn');
@@ -328,7 +344,7 @@
       setup.replaceChildren(...nodes);
       settingsBar.replaceChildren();
       if (app) loadSettings(settingsBar, app);
-      send.disabled = !app;
+      syncAction();
     }
 
     async function loadSettings(box, forApp) {
@@ -401,7 +417,7 @@
       if (options.onPromoteToMain) headBtns.append(button('主窗打开', () => options.onPromoteToMain({...conv}), 'cside-ghost-btn'));
       headBtns.append(button('刷新', refresh, 'cside-ghost-btn'));
       header.append(headBtns);
-      stop.hidden = status !== 'running';
+      syncAction();
       options.onTitleChange?.(title, status);
     }
 
@@ -506,13 +522,13 @@
             const state = needsState ? await window.api('/api/agents/' + enc(target.app) + '/state?id=' + enc(target.id) + '&silent=1').catch(() => null) : control;
             if (dead || conv !== target) return;
             control = state;
+            syncAction();
             const action = window.consoleInput?.decision(app, control);
             send.textContent = action?.mode === 'steer' ? '插话' : '发送';
             send.title = action?.ordinary ? '普通发送 · 助手下一次调用时读取' : action?.reason || send.textContent;
             input.placeholder = options.monitor ? '发给 '+agents.name(app)+' · '+(conv.title || '当前对话') :
-              action?.mode === 'steer' ? 'Enter 插话，Ctrl+Enter 排队' :
+              action?.mode === 'steer' ? '补充消息…' :
               action?.ordinary ? '点发送按钮，下次调用时读取' : '继续追问…';
-            queueBtn.hidden = !!window.consoleInput?.decision(app, control, 'queue').reason;
             lastRefreshAt = Date.now();
             dirty = false;
             records = (page.messages || []).map(m=>{
@@ -767,7 +783,7 @@
       control = null;
       queueBtn.hidden = true;
       pane.hidden = false;
-      input.placeholder = '继续追问（Enter 发送）…';
+      input.placeholder = '继续追问…';
       liveHeader();
       if (dead) return;
       if(!options.monitor)loadLiveSettings({...conv});
@@ -814,11 +830,19 @@
     async function interrupt() {
       if (stop.disabled) return;
       stop.disabled = true;
-      const base = '/api/agents/' + enc(app);
+      const target=conv, base = '/api/agents/' + enc(app);
+      const expected=control?.active_turn_id || control?.turn_id || control?.turn_anchor || control?.turn_started;
       try {
-        const state = await window.api(base + '/state?id=' + enc(conv.id) + '&fresh=1');
-        if (dead) return;
-        const result = await window.api(base + '/stop', {id: conv.id, silent: true, token: state.stop_token, stop_token: state.stop_token, turn_id: state.turn_id, expected_turn: state.turn_id});
+        const state = await window.api(base + '/state?id=' + enc(target.id) + '&fresh=1');
+        if (dead || target!==conv) return;
+        const turn=state.active_turn_id||state.turn_id;
+        if(!state.running || !agents.canNow(app,'stop',state) ||
+           expected!==(turn||state.turn_anchor||state.turn_started)){
+          await refresh();
+          return fail(Error('当前轮次已变化，请重新确认'));
+        }
+        const operation_id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+        const result = await window.api(base + '/stop', {id: target.id, silent: true, token: state.stop_token, stop_token: state.stop_token, turn_id: turn, expected_turn: turn, operation_id});
         if (result?.ok === false) throw Error(result.error || '停止失败');
         await refresh();
       } catch (err) { fail(err); } finally { stop.disabled = false; }
@@ -826,7 +850,7 @@
 
     async function submit(requested=null) {
       const draft = input.value, text = draft.trim(), originalQuote = quote;
-      if (!text || busy || !app || dead) return;
+      if (!text || composing || busy || !app || dead) return;
       if (conv && unconfirmed?.id === conv.id && unconfirmed.app === app) {
         try {
           const result = await window.api('/api/agents/' + enc(app) + '/receipt?id=' + enc(conv.id) + '&request_id=' + enc(unconfirmed.rid));
@@ -914,7 +938,9 @@
       } catch { /* Typing and sending remain available offline. */ }
     }
 
-    input.oninput = () => { sizeInput(); slash(); };
+    input.oninput = () => { sizeInput(); if(!composing)slash(); };
+    input.oncompositionstart=()=>{composing=true;syncAction();};
+    input.oncompositionend=input.onblur=()=>{composing=false;syncAction();};
     input.onkeydown = e => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {

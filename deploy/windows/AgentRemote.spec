@@ -20,5 +20,6 @@ a=Analysis([str(root/'relay_desktop.py')],pathex=[str(root)],binaries=collect_dy
     noarchive=False)
 pyz=PYZ(a.pure)
 exe=EXE(pyz,a.scripts,[],exclude_binaries=True,name='AgentRemote',debug=False,
-    bootloader_ignore_signals=False,strip=False,upx=False,console=False,icon=str(root/'static/app.ico'))
+    bootloader_ignore_signals=False,strip=False,upx=False,console=False,
+    manifest=str(root/'deploy/windows/AgentRemote.manifest'),icon=str(root/'static/app.ico'))
 coll=COLLECT(exe,a.binaries,a.datas,strip=False,upx=False,name='AgentRemote')

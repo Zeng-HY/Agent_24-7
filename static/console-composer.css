@@ -24,8 +24,16 @@ html[data-console="1"] #convView .composer-tools .icon-btn,
 html[data-console="1"] #convView .cv-row:not(.is-recording) > :is(#cvBtn,.mic-btn) {
   position:relative; inset:auto; flex:none; padding:7px; min-height:34px; width:34px; height:34px;
 }
-html[data-console="1"] #convView .composer-tools .icon-btn svg,
-html[data-console="1"] #convView .cv-row .mic-btn svg { width:19px; height:19px }
+/* Keep icon centers independent of the hit area, font metrics and DPI. */
+html[data-console="1"] #consoleMain #newSheet .new-composer-bar:not(.is-recording) > :is(#newBtn,#newAdd,.mic-btn):not([hidden]),
+html[data-console="1"] #convView .cv-row:not(.is-recording) :is(#cvBtn,.composer-tools .icon-btn,.mic-btn):not([hidden]) {
+  display:inline-flex; align-items:center; justify-content:center; padding:0!important; line-height:0;
+  & > svg { display:block; flex:none; width:18px; height:18px; margin:0; }
+}
+html[data-console="1"] #consoleMain #newSheet .new-folder > span:last-child {
+  display:flex; align-items:center;
+  & svg { display:block; width:14px; height:14px; }
+}
 html[data-console="1"] #convView .cv-row:not(.is-recording) > #cvBtn {
   order:3; border-radius:50%; display:grid; place-items:center;
 }
@@ -105,12 +113,53 @@ html[data-console="1"] #convView .cv-row .composer-tools #claudeReferenceAdd,
 html[data-console="1"] #convView .cv-row .composer-tools #deepseekAdd {font-size:20px;font-weight:400}
 html[data-console="1"] #cvMsgs .bub.user :is(.outbox-state,.message-actions button) {color:inherit}
 
+/* The original stop controls own their per-provider operation IDs and tokens.
+   Only one control occupies the action slot. Enter continues to mean send. */
+html[data-console="1"] #convView .cv-row {
+  &:not([data-primary-action="stop"]) > .stop-turn,
+  & > .stop-turn[hidden], &.is-recording > .stop-turn,
+  &[data-primary-action="stop"]:has(> .stop-turn:not([hidden])):not(.is-recording) > #cvBtn {
+    display:none!important;
+  }
+  &:not(.is-recording) > .stop-turn:not([hidden]) {
+    position:relative;order:4;flex:none;width:34px;height:34px;min-height:34px;
+    padding:0;align-items:center;justify-content:center;border:0;border-radius:50%;
+    background:var(--mono-tx,var(--text));color:var(--mono-bg,var(--card));
+    &::before {width:11px;height:11px;border-radius:2px}
+  }
+}
+html[data-console="1"] #convView .cv-row:not(.has-mic):not(:has(#cvQueueBtn:not([hidden]))) > .stop-turn {
+  margin-left:auto;
+}
+html[data-console="1"] #runtimeSheet .runtime-meter b {background:var(--mono-menu,var(--cg-sheet,var(--card)))}
+html[data-console="1"] #runtimeSheet .runtime-field strong {font-size:13px; font-weight:500}
+html[data-console="1"] :is(#cvBranchesPill,#cvAgentSwitch) .cv-agent-caret {
+  width:12px;height:12px;display:flex;align-items:center;justify-content:center;flex:none;
+}
+html[data-console="1"] :is(#cvBranchesPill,#cvAgentSwitch) .cv-agent-caret svg {width:12px;height:12px;display:block}
+html[data-console="1"][data-native-settings="1"] #consoleSidebar .console-foot-actions button[aria-label="设置"] {display:none}
+html[data-console="1"][data-embedded="1"] #consoleSidebar :is(.mono-brand-name,.console-brand-mark,#appTitle) {display:none!important}
+html[data-console="1"][data-embedded="1"] #consoleSidebar .app-heading #appSubtitle {
+  margin:0;color:var(--text);font-size:13px;font-weight:600;min-height:30px;text-align:left;
+}
+html[data-console="1"][data-embedded="1"] #consoleSidebar .app-heading #appSubtitle::before {
+  content:"";display:inline-block;width:15px;height:15px;vertical-align:-3px;margin-right:7px;background:currentColor;
+  mask:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.5'%3E%3Crect x='2' y='3' width='16' height='11' rx='2'/%3E%3Cpath d='M10 14v3m-4 0h8'/%3E%3C/svg%3E");
+}
+
+html[data-console="1"] #consoleSidebar .machine-switch:not(:disabled)::after {
+  content:"";display:inline-block;vertical-align:middle;margin-left:4px;width:12px;height:12px;
+  background:currentColor;
+  mask:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8.5 12 15.5 19 8.5'/%3E%3C/svg%3E");
+}
+
 /* Status is anchored to the context ring. Draft photos use a separate lightbox. */
 html[data-console="1"] #runtimeSheet.popover .box {
   width:min(312px,calc(100vw - 24px));border-radius:21px; padding:13px 16px;
-  background:color-mix(in srgb,var(--cg-sheet,var(--card)) 82%,transparent)!important;
-  border:1px solid var(--cg-edge,var(--line));box-shadow:var(--cg-shadow);
-  backdrop-filter:var(--cg-filter,none);
+  background:var(--mono-menu,var(--cg-sheet,var(--card)))!important;
+  border:1px solid var(--mono-mbd,var(--line))!important;
+  box-shadow:var(--mono-sh,0 10px 30px #15182126)!important;
+  backdrop-filter:none;
 }
 html[data-console="1"] #runtimeSheet .sh-head {padding:0 0 7px;border:0}
 html[data-console="1"] #runtimeSheet .sh-head b {font-size:14px}
@@ -157,4 +206,16 @@ html[data-console="1"] .activity-item[open] summary::after {transform:rotate(90d
   0% {transform:translateY(-4px) scale(.9);opacity:.16}
   68% {transform:translateY(0) scale(1.018);opacity:1}
   100% {transform:scale(1);opacity:1}
+}
+
+html[data-console="1"] #cvMsgs .bub.assistant .message-actions {
+  align-items:center;gap:5px;margin-top:5px;
+  & .message-copy {
+    display:inline-grid;place-items:center;flex:none;width:28px;height:28px;min-height:28px;
+    padding:0;border:none;border-radius:6px;background:transparent;color:var(--mono-tx3,var(--muted));
+    box-shadow:none;cursor:pointer;
+  }
+  & .message-copy svg {display:block;width:18px;height:18px;pointer-events:none}
+  & .message-copy:is(:hover,:focus-visible) {background:var(--mono-hov,var(--console-side-hover));color:var(--text)}
+  & .message-copy:focus-visible {outline:2px solid var(--mono-link,var(--blue));outline-offset:1px}
 }

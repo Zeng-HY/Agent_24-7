@@ -91,7 +91,13 @@ function initializeclaudeUI(){
     }catch(e){toast(e.code==='busy'?'会话正在运行，请稍后再加入电脑 Claude 列表。':e.message,true);}
     finally{adoptBtn.disabled=false;}
   };
-  function paint(me,data){if(!active(me)||workspaceUI.composing)return;if(switchIdentity(me,data.canonical_id))return;currentData=data;adoptBtn.hidden=me.app!=='claude'||!data.backend_managed||!!data.desktop_adopted;cache.set(me.id,data);window.updateConvBranchUI?.();updateSendButton();window.codexUI?.setClaudeImages(me,data.images||[]);controls.hidden=false;
+  function paint(me,data){
+    if(!active(me)||switchIdentity(me,data.canonical_id))return;
+    stop.hidden=!Agents.canNow(me.app,'stop',data)||!data.stop_token||data.running===false;
+    stop.disabled=false;stop.setAttribute('aria-busy','false');
+    stop.onclick=()=>{if(!active(me)||stop.hidden)return;stop.setAttribute('aria-busy','true');choose(me,{token:data.stop_token},stop);};
+    if(workspaceUI.composing){cache.set(me.id,data);updateSendButton();return;}
+    currentData=data;adoptBtn.hidden=me.app!=='claude'||!data.backend_managed||!!data.desktop_adopted;cache.set(me.id,data);window.updateConvBranchUI?.();updateSendButton();window.codexUI?.setClaudeImages(me,data.images||[]);controls.hidden=false;
     // Model, effort and mode come from the conversation's own record and the lists kept from the PC, so they show while
     // the PC shows another conversation; a pick switches the PC there itself (10-12; the chip used to say 电脑上打开 and
     // needed a second tap). Only with nothing recorded does the chip open the conversation on the PC.
@@ -101,7 +107,6 @@ function initializeclaudeUI(){
     open.textContent=isDesktopConsole()?'重试连接':'电脑上打开';
     model.textContent=away?(isDesktopConsole()?'重试读取':'电脑上打开'):name?name+' · '+(EFFORT[s.effort]||s.effort||data.effort_label||'默认'):'模型';effort.textContent=EFFORT[s.effort]||s.effort||'强度';modeButton.textContent=plan?'计划模式':modeShown(data,s);modeButton.classList.toggle('is-plan',plan);
     note.hidden=true;
-    stop.hidden=!Agents.can(me.app,'stop')||!data.stop_token;stop.disabled=false;stop.setAttribute('aria-busy','false');stop.onclick=()=>{stop.setAttribute('aria-busy','true');choose(me,{token:data.stop_token},stop);};
     renderQueue(me);document.querySelectorAll('#cvMsgs .task-card').forEach(markTask);
     if(data.runtime)renderRuntime(data.runtime);
     const sig=JSON.stringify([data.action_revision,data.actions,data.prompt]);if(sig===actionSig)return;actionSig=sig;

@@ -23,8 +23,8 @@
     #deepseekModels .setting-heading:first-child{margin-top:0}`;document.head.append(css);
   // in the message box: ＋ (pictures and conversations), the model, the permission
   const tools=el('div','composer-tools');tools.id='deepseekComposerTools';tools.hidden=true;
-  const add=el('button','icon-btn','＋'),model=el('button','composer-chip','模型'),perm=el('button','composer-chip','权限');
-  add.id='deepseekAdd';model.id='deepseekModel';perm.id='deepseekPermission';
+  const add=el('button','icon-btn'),model=el('button','composer-chip','模型'),perm=el('button','composer-chip','权限');
+  add.id='deepseekAdd';add.innerHTML=icon('plus');model.id='deepseekModel';perm.id='deepseekPermission';
   add.setAttribute('aria-label','添加图片或引用对话');model.setAttribute('aria-label','选择 DeepSeek 模型与推理强度');perm.setAttribute('aria-label','选择 DeepSeek 权限');
   for(const b of [add,model,perm]){b.type='button';tools.append(b);}$('cvBtn').before(tools);
   add.onclick=()=>codexUI.openAttachments(add);model.onclick=()=>chooseModel();perm.onclick=()=>choosePermission();
@@ -44,7 +44,7 @@
   const askBody=panel('deepseekAskSheet','DeepSeek 在等你');
   const subsBody=panel('deepseekSubList','这个对话的子智能体');
   const askOpen=()=>overlays.some(o=>o.id==='deepseekAskSheet');
-  stop.onclick=async()=>{const me=cur;if(!active(me)||busy)return;stop.disabled=true;stop.setAttribute('aria-busy','true');try{await api('/api/deepseek/stop',{id:me.id,expected_turn:state?.turn_id});toast('已请求停止，排队消息仍保留');}catch(e){toast(e.message,true);}finally{stop.disabled=false;stop.setAttribute('aria-busy','false');await refresh(me);}};
+  stop.onclick=async()=>{const me=cur;if(!active(me)||busy)return;stop.disabled=true;stop.setAttribute('aria-busy','true');try{await api('/api/deepseek/stop',{id:me.id,expected_turn:state?.turn_id||state?.active_turn_id});toast('已请求停止，排队消息仍保留');}catch(e){toast(e.message,true);}finally{stop.disabled=false;stop.setAttribute('aria-busy','false');await refresh(me);}};
   const EFFORT={off:'关',none:'关',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高'};
   const PERMISSION={'read-only':'仅可查看','workspace-write':'工作区内修改','danger-full-access':'完全权限',auto:'自动审查'};  // the Harness's own names
   function modelLabel(s){
@@ -118,7 +118,7 @@
     finally{tray.dataset.sig='';await refresh(me);}
   }
   function controls(){
-    const on=isDeepSeek(cur);tools.hidden=!on;subBar.hidden=!on||!subs.length;stop.hidden=!on||!Agents.can(cur?.app,'stop')||!state?.running;
+    const on=isDeepSeek(cur);tools.hidden=!on;subBar.hidden=!on||!subs.length;stop.hidden=!on||!Agents.canNow(cur.app,'stop',state)||!state?.running||!(state.turn_id||state.active_turn_id);
     if(!on){tray.hidden=runBar.hidden=true;return;}
     model.textContent=modelLabel(state?.settings);perm.textContent=state?.permission_name||PERMISSION[state?.permission]||'权限';perm.classList.toggle('is-full',state?.permission==='danger-full-access');
     perm.hidden=state?.permission_available===false;  // no permission service in this session: the desktop hides it too

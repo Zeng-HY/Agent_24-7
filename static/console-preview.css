@@ -102,7 +102,7 @@ html[data-console="1"] .code-head>button:hover {color:var(--blue);background:var
 html[data-console="1"] :is(.reply-text,.activity-body) .code-wrap>pre {
   margin:0; padding:5px 12px 12px 0; width:100%; max-width:100%; min-width:0;
   white-space:pre-wrap; word-break:normal; overflow-wrap:anywhere; overflow:auto;
-  font:400 13.5px/1.65 var(--console-mono-font);
+  font:400 14px/1.65 var(--console-mono-font);
 }
 html[data-console="1"] .reply-text .code-wrap>pre {max-height:none}
 html[data-console="1"] .reply-text .prose-fence>pre {font:400 16px/1.65 var(--console-prose-font)}

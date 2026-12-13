@@ -9,8 +9,8 @@ import remote
 from motion_check import ORIGIN, handle
 from test_web_antigravity import render_page, serve_static
 
-STYLES = ["console.css", "console-preview.css", "console-sidechat.css", "console-glass.css", "console-composer.css", "console-file-menu.css", "console-wall.css", "console-mono.css", "console-mono-shell.css", "console-mono-thread.css", "console-mono-composer.css", "console-mono-menus.css"]
-SCRIPTS = ["console-preview.js", "console-sidechat.js", "console-glass.js", "console-file-menu.js", "console-wall.js", "console-mono-shell.js", "console-mono-menus.js", "console-ui.js", "console-input.js"]
+STYLES = ["console.css", "console-preview.css", "console-sidechat.css", "console-glass.css", "console-composer.css", "console-file-menu.css", "console-wall.css", "console-mono.css", "console-mono-shell.css", "console-mono-thread.css", "console-mono-composer.css", "console-mono-menus.css", "console-settings.css"]
+SCRIPTS = ["console-settings.js", "console-preview.js", "console-sidechat.js", "console-glass.js", "console-file-menu.js", "console-wall.js", "console-mono-shell.js", "console-mono-menus.js", "console-ui.js", "console-input.js"]
 
 
 def test_p1_console_assets_are_conditional():
@@ -41,6 +41,7 @@ class Scene:
         self.page = page
         self.requests = []
         self.errors = []
+        self.voice = True
         self.revision = 5
         self.fail_script = False
         page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -52,7 +53,7 @@ class Scene:
         if url.netloc != urlsplit(ORIGIN).netloc:
             return route.abort()
         if url.path == "/":
-            machine = {"name": "测试电脑", "apps": ["codex"], "version": remote.VERSION}
+            machine = {"name": "测试电脑", "apps": ["codex"], "voice": self.voice, "version": remote.VERSION}
             return route.fulfill(content_type="text/html; charset=utf-8", body=render_page(machine))
         if url.path == "/api/status":
             return route.fulfill(json={} if self.revision is None else {"list_revision": self.revision})
@@ -110,7 +111,7 @@ def test_p4_console_startup(scene):
     page = scene.page
     assert page.evaluate("window.consoleUI.isDesktop()")
     scripts = page.evaluate("[...document.scripts].filter(s=>s.src).map(s=>new URL(s.src).pathname.slice(1))")
-    expected = ["generic-ui.js", *SCRIPTS]
+    expected = [SCRIPTS[0], "generic-ui.js", *SCRIPTS[1:]]
     assert [name for name in scripts if name in expected] == expected
     for name in STYLES:
         assert page.locator(f'link[rel="stylesheet"][href^="/{name}?"]').count() == 1
@@ -209,3 +210,119 @@ def test_accepted_send(scene, console):
         assert len(delays) == 1 and delays[0] <= 1
     else:
         assert delays == []
+
+
+@pytest.mark.parametrize("voice", [False, True])
+def test_console_settings_are_desktop_only(scene, voice):
+    scene.voice = voice
+    scene.open(console=True)
+    page = scene.page
+    page.keyboard.press("Control+,")
+    page.locator("#desk-tab-appearance").wait_for()
+    assert page.locator("#desk-tab-voice").is_visible() is voice
+    assert page.locator("#settingsSheet [data-channel],#desk-tab-notifications").count() == 0
+    text = page.locator("#settingsBody").text_content()
+    assert not any(term in text for term in ("手机通知", "ntfy", "Bark", "试推", "定时任务"))
+    page.locator("#desk-tab-chat").click()
+    assert page.locator("#desk-page-chat > h2:first-child").inner_text() == "对话"
+    assert page.locator("#desk-page-chat #archivedOpen").is_visible()
+    assert page.locator("#desk-page-chat [name=consoleSummary]").is_visible()
+    page.keyboard.press("ArrowDown")
+    assert page.locator("#desk-tab-voice" if voice else "#desk-tab-diagnostics").get_attribute("aria-selected") == "true"
+    page.keyboard.press("Escape")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.keyboard.press("Control+,")
+    page.locator("#desk-tab-appearance").click()
+    assert not any(url.path.startswith("/api/notify") for url, _ in scene.requests)
+
+
+def test_phone_retains_notification_settings(scene):
+    scene.open()
+    assert scene.page.locator("#settingsBody [data-channel]").count()
+    assert scene.times("/api/notify")
+
+
+@pytest.mark.parametrize("scale", [1, 1.25, 1.5])
+def test_desktop_composer_icon_alignment(browser, scale):
+    context = browser.new_context(device_scale_factor=scale, reduced_motion="reduce")
+    try:
+        page = context.new_page()
+        scene = Scene(page)
+        scene.open(console=True)
+        measure = """selectors => selectors.map(selector => {
+          const button = document.querySelector(selector);
+          const box = button.getBoundingClientRect();
+          const icon = button.querySelector('svg path').getBoundingClientRect();
+          const x = box.x + box.width / 2, y = box.y + box.height / 2;
+          return [y, icon.x + icon.width / 2 - x, icon.y + icon.height / 2 - y, icon.width];
+        })"""
+        def centered(buttons):
+            centers = page.evaluate(measure, buttons)
+            for y, dx, dy, width in centers:
+                assert width > 0 and max(abs(dx), abs(dy), abs(y - centers[0][0])) <= .5, centers
+            return centers[0][0]
+
+        page.locator("#newAdd").wait_for()
+        baseline = centered(["#newAdd", "#newBtn"])
+        for selector in ("#newFolderChoice", "#newModelChoice"):
+            for svg in page.locator(selector + " svg").all():
+                rect = svg.bounding_box()
+                assert abs(rect["y"] + rect["height"] / 2 - baseline) <= .5
+        scene.enter_chat()
+        page.locator("#cvText").fill("检查图标")
+        page.locator("#cvBtn").wait_for()
+        centered(["#addImageBtn", "#cvBtn"])
+        assert not scene.errors
+    finally:
+        context.close()
+
+
+def test_console_copy_body_icon_and_feedback(scene):
+    scene.open(console=True)
+    scene.enter_chat()
+    page = scene.page
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', {
+      configurable:true, value:{writeText: async value => { window.testCopied = value }}
+    })""")
+    button = page.locator("#cvMsgs .bub.assistant .message-copy").last
+    button.wait_for()
+    assert button.text_content() == "" and button.locator("svg").count() == 1
+    assert button.get_attribute("aria-label") == "复制正文"
+    before = button.locator("path").get_attribute("d")
+    button.focus()
+    page.keyboard.press("Enter")
+    page.locator('.message-copy[aria-label="已复制"]').wait_for()
+    assert "个回答" in page.evaluate("window.testCopied")
+    assert button.locator("path").get_attribute("d") != before
+    page.locator('.message-copy[aria-label="已复制"]').wait_for(state="detached")
+    assert button.get_attribute("title") == "复制正文"
+    assert button.locator("path").get_attribute("d") == before
+
+
+def test_desktop_copy_fetches_full_reply(scene):
+    from motion_check import fake_chat
+
+    page = scene.page
+    chat = fake_chat("codex", "c6")
+    chat["messages"][-1].update(text="截短内容", truncated=True, length=9000)
+    full = "这是完整的回复。" * 1125
+    page.route("**/api/chat?**", lambda r: r.fulfill(json=chat))
+    page.route("**/api/chat/message?**", lambda r: r.fulfill(json={"text": full}))
+    scene.open(console=True)
+    scene.enter_chat()
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', {
+      configurable:true, value:{write: async ([item]) => {
+        window.testCopied = await (await item.getType('text/plain')).text()
+      }}
+    })""")
+    row = page.locator("#cvMsgs .message-actions:has(.expand-full-text)").last
+    row.locator(".message-copy").click()
+    page.wait_for_function("window.testCopied !== undefined")
+    assert page.evaluate("window.testCopied") == full
+    assert row.locator(".expand-full-text").is_visible()
+
+
+def test_phone_preserves_copy_label(scene):
+    scene.open()
+    scene.enter_chat()
+    assert scene.page.locator("#cvMsgs .message-copy").last.inner_text() == "复制正文"
