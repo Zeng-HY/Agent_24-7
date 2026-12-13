@@ -12,8 +12,8 @@ def test_history_paging():
     machine = dict(name="示例工作站", apps=apps, agents=registry.manifests_for(apps), voice=False)
     chats = [dict(app="codex", id=str(i), title=title, cwd="D:/work", folder="work",
                   status="idle", updated=1796890000000-i)
-             for i, title in enumerate(["项目计划", "组件交互", "回归测试", "设计评审"])]
-    total = [531, 531, 531, 134]
+             for i, title in enumerate(["项目计划", "组件交互", "回归测试", "设计评审", "工具密集", "连续命令"])]
+    total = [531, 531, 531, 134, 354, 530]
     calls, errors = [], []
     failures = {"2"}
 
@@ -40,6 +40,12 @@ def test_history_paging():
             start = max(0,end-n)
             messages = [dict(id=str(i), role="assistant" if i%2 else "user",
                              text=f"{tid} · 消息 {i}，请检查组件交互和对话记录。") for i in range(start,end)]
+            if tid in ("4","5"):
+                for m in messages:
+                    if tid=="5" or int(m["id"])>=259:
+                        m["role"]="tool"
+                    elif int(m["id"])>=254:
+                        m["role"]="assistant"
             if tid=="3":
                 for m in messages:
                     if 31<=int(m["id"])<=38:
@@ -100,6 +106,13 @@ def test_history_paging():
             expect(side.locator(".cside-msgs > *")).to_have_count(127)
             expect(side.locator(".cside-tools[open] summary")).to_have_text("已执行 8 步操作")
             expect(side.locator(".cside-history button")).to_be_hidden()
+            p.evaluate("consoleAuxUI.closeAll()")
+            p.evaluate("items=>items.forEach(c=>consoleWall.add(c))",chats[4:])
+            dense=p.locator('.cw-tile[data-chat="codex:4"]')
+            expect(dense.locator(".cside-msgs > *")).to_have_count(106)
+            expect(p.locator('.cw-tile[data-chat="codex:5"] .cside-tools summary')).to_have_text("已执行 300 步操作")
+            assert [c for tid,n,c in calls if tid=="4" and c]==["254"]
+            assert [c for tid,n,c in calls if tid=="5" and c]==["430","330"]
             assert not errors,errors
         finally:
             br.close()

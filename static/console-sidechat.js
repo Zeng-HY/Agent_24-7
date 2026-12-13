@@ -776,6 +776,7 @@
               action?.ordinary ? '点发送按钮，下次调用时读取' : '继续追问…';
             lastRefreshAt = Date.now();
             dirty = false;
+            const firstLoad=!records.length;
             const incoming=(page.messages||[]).map(withExpanded);
             const overlap=page.has_more && !page.reset && incoming.length ?
               records.findIndex(m=>m.id===incoming[0].id) : -1;
@@ -794,6 +795,7 @@
               cardView?.paint(conv, state);
             }
             liveHeader(); paint();
+            if(firstLoad)history.fillSparse(()=>records);
           } catch (err) { fail(err); }
         } while (queued && !dead);
       })().finally(() => { loading = null; });

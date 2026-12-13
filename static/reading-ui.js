@@ -67,14 +67,15 @@
       job=null;failed=false;lastTop=0;scrollingUp=false;
       btn.disabled=false;btn.hidden=true;btn.textContent='加载更早消息';
     }
-    async function read(automatic){
+    async function read(automatic,sparse=null){
       if(job || btn.hidden || (automatic && (failed || !box.clientHeight)))return;
       const ticket=job={};
       btn.disabled=true;btn.textContent='正在加载…';
       try{
         const valid=()=>job===ticket;
-        const count=desktopHistory&&!automatic?2:1;
+        const count=desktopHistory && (!automatic || sparse) ? 2 : 1;
         for(let i=0;i<count && valid();i++){
+          if(sparse && (!box.clientHeight || !needsMoreContext(sparse())))break;
           if(!await onEarlier(valid))break;
           if(i+1<count && valid())await new Promise(resolve=>setTimeout(resolve,0));
         }
@@ -111,7 +112,20 @@
         if(up && scrollingUp && nearTop())read(true);
       },{passive:true});
     }
-    return {btn,reset};
+    // A run of tool calls may collapse into one visible row. Fill at most
+    // two extra pages, stopping as soon as the user has some actual turns.
+    function needsMoreContext(items){
+      let users=0,tools=0;
+      for(const m of items){
+        if(m.role==='user' && ++users>=3)return false;
+        if(m.role==='tool')tools++;
+      }
+      return tools>items.length/2;
+    }
+    function fillSparse(getRows){
+      if(desktopHistory && needsMoreContext(getRows()))read(true,getRows);
+    }
+    return {btn,reset,fillSparse};
   }
   async function previousPage(target,before){
     const page=await api('/api/chat?app='+encodeURIComponent(target.app)+'&id='+encodeURIComponent(target.id)+
@@ -166,6 +180,7 @@
     if(historyWindow&&!force){codexUI?.refresh(cur);return;}
     if(force)pauseStream();const target={...cur},generation=loadGeneration,startedStream=streamGeneration,startedSeq=streamSeq;
     fetching=(async()=>{try{await Promise.resolve();if(generation!==loadGeneration)return;
+      const firstLoad=!loaded.length;
       const initial=initialPage;initialPage=null;
       const shortPreview=desktopHistory && initial?.has_more && !initial.has_newer && initial.messages.length<pageSize;
       const j=initial&&!shortPreview?initial:await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n='+pageSize);if(generation!==loadGeneration||!cur||chatKey(cur)!==chatKey(target))return;
@@ -181,6 +196,7 @@
       merge(j.messages||[]);if(writing.length)merge(writing);if(!streamActive||(startedStream===streamGeneration&&startedSeq===streamSeq)){applyMeta(j);if(j.status==='idle')reconcileLive([]);}render();codexUI?.refresh(cur);workspaceUI?.pollReceipts();
       if(force&&!initial){historyWindow=false;latest.hidden=true;jumpToLatest();}
       resumeStream();
+      if(firstLoad && !historyWindow)pager.fillSparse(()=>loaded);
     }catch(e){if(generation===loadGeneration&&cur&&chatKey(cur)===chatKey(target)){chatReadError='读取对话失败：'+e.message;updateConnection();}}finally{if(generation===loadGeneration)fetching=null;}})();return fetching;
   }
   async function loadOlder(valid){
