@@ -104,6 +104,7 @@ namespace AgentRemoteChrome {
         readonly Action<int> onDpiChanged;
         readonly Action<bool> onMaximizedChanged;
         bool lastDark;
+        bool? selectedDark;
         bool lastMaximized;
         int lastDragTick;
         Point lastDragPoint;
@@ -162,11 +163,17 @@ namespace AgentRemoteChrome {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
 
+        // An explicit app selection takes precedence over WM_SETTINGCHANGE.
+        public void SetAppearance(bool dark) {
+            selectedDark = dark;
+            ApplyFrameAndTheme(Handle);
+        }
+
         void ApplyFrameAndTheme(IntPtr hwnd) {
             if (hwnd == IntPtr.Zero) return;
             var margins = new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 1, cyBottomHeight = 0 };
             try { DwmExtendFrameIntoClientArea(hwnd, ref margins); } catch { }
-            int dark = IsDarkMode() ? 1 : 0;
+            int dark = (selectedDark ?? IsDarkMode()) ? 1 : 0;
             try {
                 if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int)) != 0) {
                     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref dark, sizeof(int));
@@ -177,11 +184,11 @@ namespace AgentRemoteChrome {
                 DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
             } catch { }
             try {
-                // COLORREF is 0x00BBGGRR: soft cool gray in light mode, subtle graphite rim in dark mode.
-                int border = dark == 1 ? 0x00302E2C : 0x00E4DFDC;
+                // COLORREF is 0x00BBGGRR. Match the workbench dividers.
+                int border = dark == 1 ? 0x00323434 : 0x00DDE3E5;
                 DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
             } catch { }
-            Color bg = dark == 1 ? Color.FromArgb(9, 9, 11) : Color.FromArgb(246, 247, 249);
+            Color bg = dark == 1 ? Color.FromArgb(31, 31, 30) : Color.FromArgb(251, 250, 247);
             if (form.BackColor != bg) form.BackColor = bg;
         }
 

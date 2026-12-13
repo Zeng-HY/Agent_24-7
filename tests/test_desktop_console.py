@@ -329,6 +329,23 @@ class DesktopConsoleBackendTests(unittest.TestCase):
         self.assertEqual(len(opened_files), before_open_count)
         self.assertTrue(explorer_calls[-1][1].startswith("/select,"))
 
+    def test_html_reads_past_two_mib_without_relaxing_text_limits(self):
+        def read(path):
+            return console_layout.preview_local_target({"href":str(path)}, client_ip="127.0.0.1", headers={})
+        report = self.work / "screens.html"
+        source = self.work / "large.txt"
+        payload = b"<script>" + b"a" * (2 << 20) + b"</script><img src='end.png'>"
+        report.write_bytes(payload)
+        source.write_bytes(payload)
+        html = read(report)
+        self.assertEqual(html["view"], "html")
+        self.assertFalse(html["truncated"])
+        self.assertTrue(html["text"].endswith("<img src='end.png'>"))
+        self.assertTrue(read(source)["truncated"])
+        with report.open("wb") as stream:
+            stream.truncate((32 << 20) + 1)
+        self.assertEqual(read(report)["kind"], "download")
+
     def test_preview_local_target_markdown_code_folder_and_sensitive_guard(self):
         md_file = self.work / "spec.md"
         md_file.write_text("# Design Spec\n\nFormula $a^2 + b^2 = c^2$.\n", encoding="utf-8")
@@ -445,7 +462,11 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
     def test_glass_console_in_chromium(self):
         self.check_console(glass=True)
 
+    def test_mono_desktop_default_and_theme_switching(self):
+        self.check_console(glass=None)
+
     def check_console(self, *, glass):
+        mono = glass is None
         try:
             from playwright.sync_api import sync_playwright
         except Exception as exc:
@@ -683,8 +704,10 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 if browser is None:
                     self.skipTest(f"No Chromium/Edge executable available: {last_err}")
                 context = browser.new_context(viewport={"width": 1360, "height": 860})
-                if not glass:
-                    context.add_init_script("localStorage.setItem('teleply.console.skin','classic')")
+                # Test the two legacy preferences explicitly. Mono is the new default.
+                if not mono:
+                    skin = "glass" if glass else "classic"
+                    context.add_init_script(f"localStorage.setItem('teleply.console.skin','{skin}')")
                 page = context.new_page()
                 page.on("pageerror", lambda err: page_errors.append(str(err)))
 
@@ -695,6 +718,12 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 bad_parts = page.evaluate("() => window.pageParts.snapshot().filter(r => r.status !== 'ready')")
                 self.assertEqual(bad_parts, [], f"Unready pageParts: {bad_parts}")
                 self.assertEqual(page_errors, [], f"JS page errors: {page_errors}")
+
+                if mono:
+                    self.assertEqual(page.get_attribute("html","data-console-design"), "mono")
+                    self.assertEqual(page.locator("#consoleSidebar #consoleAgentStrip button").count(), 4)
+                    self.assertTrue(page.locator("#consoleSidebar .chips").is_hidden())
+                    page.click(".mono-filter")
 
                 # 2) Two-pane layout + single-row filter chips (no awkward 2-row wrapping!)
                 layout_metrics = page.evaluate("""() => {
@@ -712,8 +741,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 }""")
                 self.assertEqual(layout_metrics["consoleAttr"], "1")
                 self.assertEqual(layout_metrics["stage"], "new")
-                if glass:
-                    self.assertAlmostEqual(layout_metrics["sidebarWidth"], 252, delta=1)
+                if glass or mono:
+                    self.assertAlmostEqual(layout_metrics["sidebarWidth"], 272 if mono else 252, delta=1)
                     self.assertEqual(page.locator("#consoleAgentStrip button").count(), 4)
                 else:
                     self.assertGreaterEqual(layout_metrics["sidebarWidth"], 280)
@@ -767,6 +796,24 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     checked = page.get_attribute(f'#newSheet .new-apps button[data-app="{target_app}"]', "aria-checked")
                     self.assertEqual(checked, "true")
                     self.assertEqual(page.input_value("#newText"), "请帮我核查这段多智能体中控台逻辑")
+
+                if mono:
+                    page.click("#newModelChoice")
+                    self.assertLessEqual(page.locator("#newModelSheet .box").bounding_box()["width"], 271)
+                    self.assertFalse(page.locator("#newModelDone").is_visible())
+                    page.keyboard.press("Escape")
+                    self.assertEqual(page.get_attribute("html","data-console-stage"), "new")
+                    for design in ("glass", "classic", "mono"):
+                        page.evaluate("openSheet('settingsSheet')")
+                        page.select_option('select[name=consoleDesign]', design)
+                        page.keyboard.press("Escape")
+                        page.wait_for_function("skin => document.documentElement.dataset.consoleDesign === skin", arg=design)
+                        self.assertEqual(page.input_value("#newText"), "请帮我核查这段多智能体中控台逻辑")
+                    self.assertEqual(page.locator("#consoleAgentStrip").count(), 1)
+                    self.assertEqual(page.locator(".mono-theme").count(), 1)
+                    page.click(".mono-theme")
+                    self.assertEqual(page.get_attribute("html","data-theme"), "dark")
+                    page.click(".mono-theme")
 
                 # 4) Phase 3: Create a Custom Group via UI Dialog ("遥应核心开发")
                 page.click("#consoleNewGroupBtn")
@@ -974,7 +1021,13 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                         codexColor: codexMark ? getComputedStyle(codexMark).color : '',
                     };
                 }""")
-                if glass:
+                if mono:
+                    self.assertEqual(page.evaluate("getComputedStyle(document.body).backgroundImage"), "none")
+                    self.assertIn("24, 24, 23", dark_check["sidebarBg"])
+                    self.assertIn("31, 31, 30", dark_check["mainBg"])
+                    self.assertAlmostEqual(page.locator("#convView .cv-top").bounding_box()["height"], 52, delta=1)
+                    self.assertIn("favicon-dark.svg", page.locator(".console-brand-mark").evaluate("n=>getComputedStyle(n).backgroundImage"))
+                elif glass:
                     self.assertIn("radial-gradient", page.evaluate("getComputedStyle(document.body).backgroundImage"))
                     self.assertNotEqual(page.evaluate("getComputedStyle(document.querySelector('#consoleSidebar')).backdropFilter"), "none")
                 else:

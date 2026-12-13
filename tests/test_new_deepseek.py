@@ -77,7 +77,9 @@ class NewDeepSeekTests(unittest.TestCase):
         with patch('new_conversations.threading.Thread'):self.service.submit(body)
         return body['request_id']
     def test_the_sheet_lists_deepseeks_models_with_their_provider_and_steps(self):
-        models=self.service.options('deepseek')['models']
+        options=self.service.options('deepseek')
+        self.assertEqual((options['default_model_label'], options['default_effort_id']),('DeepSeek-V4.1-Flash','high'))
+        models=options['models']
         self.assertEqual([m['id'] for m in models],['deepseek-account/deepseek-flash','deepseek-account/deepseek-pro'])  # routable only
         self.assertEqual(models[0]['label'],'DeepSeek-V4.1-Flash');self.assertEqual(models[0]['efforts'],[{'id':'off','label':'关'},{'id':'high','label':'高'}])
         self.assertEqual(models[0]['default_effort'],'high')

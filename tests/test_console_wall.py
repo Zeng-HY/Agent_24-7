@@ -149,6 +149,17 @@ def test_workspace_in_edge():
             if(head.getAttribute('aria-expanded')!=='true')head.click();
             return [...box.querySelectorAll('.activity-title')].map(el=>el.textContent);
         }""")==['检查桌面窗口 × 3','检查桌面窗口']
+        # The compact picker and drag-and-drop must drive the same wall.
+        p.locator(".mono-split").click()
+        picker=p.locator("#monoSplitPicker input")
+        picker.fill("对话 3")
+        picker.press("ArrowDown")
+        expect(p.locator("#monoSplitPicker button:focus")).to_have_text("对话 3")
+        p.keyboard.press("Enter")
+        expect(p.locator(".cw-tile")).to_have_count(2)
+        expect(p.locator(".cw-tile").last.locator(".cw-name")).to_have_text("对话 3")
+        p.locator('.cw-main .cw-btn').first.click()
+        expect(p.locator(".cw-tile")).to_have_count(0)
         assert not errors, errors
         assert not sends
         browser.close()

@@ -69,6 +69,10 @@
     if(isMain) {
       card.classList.add('cw-main');
       button(head,'单窗','退出分屏',()=>exit());
+    } else {
+      const refresh=button(head,'','刷新对话',()=>t.controller?.refresh());
+      refresh.classList.add('cw-refresh');
+      refresh.innerHTML='<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 8A6.8 6.8 0 1 0 16 13M16.5 3.5V8h-4.4"/></svg>';
     }
     function zoom(){zoomed=zoomed===t?null:t;active=t;layout();}
     t.enlarge=button(head,'⤢','放大',zoom);
@@ -106,7 +110,7 @@
     };
     card.addEventListener('focusin',()=>activate(t));
     card.addEventListener('pointerdown',e=>{
-      const guarded = active!==t && e.target.closest('.cside-send,.cside-queue,.cside-stop,#cvBtn,#cvQueueBtn,.stop-turn,#cvOpts button,.queue-row button');
+      const guarded = active!==t && e.target.closest('.cside-send,.cside-queue,.cside-stop,#cvBtn,#cvQueueBtn,.stop-turn,#cvOpts button,.cside-cards button,.queue-row button');
       t.guard=!!guarded;activate(t);
     },true);
     card.addEventListener('click',e=>{

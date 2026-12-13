@@ -151,7 +151,9 @@ class WebAntigravityTests(unittest.TestCase):
         if path == "/api/chat/new/draft":
             return js(self.new_chats.create_draft())
         if path == "/api/agents/antigravity/options":
-            return js({"models": [], "note":"", "default_model_label":"跟电脑上的模型设置",
+            return js({"models": [{"id":"carbon", "label":"Gemini 4 Carbon", "efforts":[{"id":"high","label":"High"},{"id":"low","label":"Low"}]}],
+                       "note":"", "default_model_label":"Gemini 4 Carbon", "default_model_id":"carbon",
+                       "default_effort_id":"high", "default_effort_label":"High",
                        "permissions":{"options":antigravity._permissions(), "default_label":"跟电脑上的权限设置",
                                       "note":""}})
         if path == "/api/agents/antigravity/choices":
@@ -363,6 +365,76 @@ class WebAntigravityTests(unittest.TestCase):
             self.assertEqual(self.folder_queries[-1], "antigravity")
             self.assertEqual(errors, [])
 
+    def test_desktop_model_refresh_does_not_replace_a_manual_pick(self):
+        browser = self.pw.chromium.launch(channel="msedge", headless=True)
+        self.addCleanup(browser.close)
+        page, errors = self.wide_page(browser, "/?console=1")
+        page.set_default_timeout(10000)
+        options = {"models": [{"id":name,"label":name,"efforts":[]} for name in ("Carbon","Neon","Opus")],
+                   "default_model_id":"Carbon"}
+        page.route(ORIGIN + "/api/agents/antigravity/options",
+                   lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(options)))
+        page.evaluate("openNewSheet({app:'antigravity'})")
+        page.wait_for_function("document.getElementById('newModelName').textContent === 'Carbon'")
+        options["default_model_id"] = "Neon"
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.wait_for_function("document.getElementById('newModelName').textContent === 'Neon'")
+        page.locator("#newModelChoice").click()
+        page.locator("#newModelRows button").filter(has_text="Opus").click()
+        page.wait_for_selector("#newModelSheet", state="hidden")
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        self.assertEqual(page.locator("#newModelName").text_content(), "Opus")
+        self.assertEqual(errors, [])
+
+    def test_mono_effort_picker_and_escape_keep_the_draft(self):
+        browser = self.pw.chromium.launch(channel="msedge", headless=True)
+        self.addCleanup(browser.close)
+        page, errors = self.wide_page(browser, "/?console=1")
+        page.set_default_timeout(8000)
+        page.locator('#convList .conv[data-key="antigravity:a"]').click()
+        page.evaluate("openNewSheet({app:'antigravity'})")
+        page.fill("#newText","只保留草稿")
+        page.locator("#newEffortChoice").click()
+        page.locator("#newStrengthRows button").filter(has_text="Low").click()
+        self.assertIn("Low", page.locator("#newEffortChoice").inner_text())
+        for selector in ("#newFolderChoice","#newModelChoice","#newPermissionChoice"):
+            page.locator(selector).click()
+            page.wait_for_selector("[data-mono-menu].is-open")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("[data-mono-menu].is-open", state="detached")
+            self.assertEqual(page.get_attribute("html","data-console-stage"),"new")
+            self.assertEqual(page.input_value("#newText"),"只保留草稿")
+        self.assertEqual(errors, [])
+
+    def test_no_project_from_desktop_picker(self):
+        for _engine, browser in self.engines():
+            self.build_scene()
+            self.runner.stdout = json.dumps({"response": {"newConversation": {"conversationId": "new-1"}}})
+            page, errors = self.wide_page(browser, "/?console=1")
+            page.set_default_timeout(8000)
+            page.evaluate("openNewSheet({app:'antigravity'})")
+            page.wait_for_function("document.getElementById('newFolderName').textContent === 'Personal'")
+            page.locator("#newFolderChoice").click()
+            self.assertEqual(page.locator('#newModelName').text_content(), "Gemini 4 Carbon")
+            self.assertEqual(page.locator('#newModelDetail').text_content(), "High")
+            page.wait_for_function("document.activeElement.id === 'newSearch'")
+            self.assertTrue(page.locator("#newPicker.popover").is_visible())
+            page.fill("#newSearch", "No Project")
+            page.wait_for_function("document.querySelectorAll('#newPickerResults button').length === 1")
+            self.assertNotIn("没有匹配", page.locator("#newPickerResults").inner_text())
+            page.locator("#newPickerResults button").filter(has_text="无项目").click()
+            self.assertEqual(page.locator("#newFolderName").text_content(), "无项目")
+            page.fill("#newText", "无项目测试")
+            page.locator("#newBtn").click()
+            for _ in range(50):
+                if self.last_create:
+                    break
+                page.wait_for_timeout(100)
+            self.assertIs(self.last_create["projectless"], True)
+            self.assertEqual(self.last_create["folder"], "")
+            self.assertNotIn("ANTIGRAVITY_PROJECT_ID", self.runner.calls[0]["env"])
+            self.assertEqual(errors, [])
+
     def test_switching_to_antigravity_reloads_projects_and_creates(self):
         for _engine, browser in self.engines():
             self.build_scene()
@@ -375,7 +447,7 @@ class WebAntigravityTests(unittest.TestCase):
             page.locator('#newSheet [data-app="antigravity"]').click()
             page.wait_for_function("document.getElementById('newFolderName').textContent === 'Personal'")
             self.assertEqual(self.folder_queries[-1], "antigravity")
-            page.wait_for_function("document.querySelector('#newModelName').textContent === '跟电脑上的模型设置'")
+            page.wait_for_function("document.querySelector('#newModelName').textContent === 'Gemini 4 Carbon · High'")
             self.assertTrue(page.locator("#newAdd").is_visible())
             page.locator("#newPermissionChoice").click()
             page.locator("#newPermissionRows button").filter(has_text="全自动").click()
@@ -411,6 +483,97 @@ class WebAntigravityTests(unittest.TestCase):
             self.assertEqual(self.runner.calls, [])
             body = self.hub.calls("SendUserCascadeMessage")[-1]["body"]
             self.assertEqual(body["deliveryStrategy"], "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION")
+            self.assertEqual(errors, [])
+
+    def test_monitor_questions_have_separate_drafts_and_submit_to_their_own_conversation(self):
+        self.build_scene(status="CASCADE_RUN_STATUS_RUNNING", steps=[fake.question_step()])
+        browser = self.pw.chromium.launch(channel="msedge", headless=True)
+        self.addCleanup(browser.close)
+        page, errors = self.wide_page(browser, "/?console=1")
+        page.set_default_timeout(16000)
+        fake.write(self.home, [fake.row(i, title=i, status="CASCADE_RUN_STATUS_RUNNING") for i in ("a", "b")],
+                   transcripts={"a": TRANSCRIPT, "b": TRANSCRIPT})
+        antigravity.reset()
+        page.locator('#convList .conv[data-key="antigravity:a"]').click()
+        page.locator("#cvOpts .gc-write").first.click()
+        main = page.locator("#cvOpts .gc-other").first
+        main.fill("主窗草稿")
+        page.evaluate("""() => {
+          const box = document.createElement('div');
+          box.style.cssText = 'position:fixed;inset:10px 10px auto auto;width:430px;height:640px;z-index:10000';
+          document.body.append(box);
+          window.testTile = window.consoleSideChatUI.mount(box,
+            {sideConv:{app:'antigravity',id:'b',title:'B'},monitor:true});
+        }""")
+        side = page.locator(".cside-cards .gc-wrap")
+        side.get_by_role("radio", name="深色").click()
+        side.get_by_role("checkbox", name="PDF").click()
+        self.assertEqual(main.input_value(), "主窗草稿")
+        side.locator(".gc-submit").click()
+        side.wait_for(state="detached")
+        self.assertEqual(self.hub.calls("HandleCascadeUserInteraction")[-1]["body"]["cascadeId"], "b")
+        page.evaluate("window.testTile.destroy()")
+        self.assertEqual(errors, [])
+
+    def test_long_questions_scroll_below_the_submit_button(self):
+        step = fake.question_step()
+        questions = step["requestedInteraction"]["askQuestion"]["questions"]
+        questions.extend({"question": "补充问题" + str(i), "options": [
+            {"id": "a", "text": "long_unbroken_text_" * 18}]} for i in range(4))
+        self.build_scene(status="CASCADE_RUN_STATUS_RUNNING", steps=[step])
+        browser = self.pw.chromium.launch(channel="msedge", headless=True)
+        self.addCleanup(browser.close)
+        page, errors = self.wide_page(browser, "/?console=1")
+        page.set_default_timeout(10000)
+        page.locator('#convList .conv[data-key="antigravity:a"]').click()
+        body = page.locator("#cvOpts .gc-body")
+        body.wait_for(state="visible")
+        page.set_viewport_size({"width": 490, "height": 760})
+        page.evaluate("document.documentElement.dataset.theme='dark'")
+        bounds = body.evaluate("""el => {
+          const submit = document.querySelector('#cvOpts .gc-submit');
+          const before = submit.getBoundingClientRect();
+          el.scrollTop = el.scrollHeight;
+          const last = el.lastElementChild.getBoundingClientRect();
+          const after = submit.getBoundingClientRect();
+          const surface = el.getBoundingClientRect();
+          return [el.scrollTop > 0, el.scrollWidth <= el.clientWidth + 1,
+                  before.top === after.top, after.bottom <= surface.top + 1, last.bottom <= surface.bottom + 1];
+        }""")
+        self.assertEqual(bounds, [True] * 5)
+        self.assertEqual(errors, [])
+
+    def test_question_card_on_desktop_and_phone(self):
+        for engine, browser in self.engines():
+            self.build_scene(status="CASCADE_RUN_STATUS_RUNNING", steps=[fake.question_step()])
+            page, errors = self.page_for(browser) if engine == "webkit" else self.wide_page(browser, "/?console=1")
+            page.set_default_timeout(8000)
+            page.locator('#convList .conv[data-key="antigravity:a"]').click()
+            card = page.locator("#cvOpts .gc-wrap .codex-card")
+            card.wait_for(state="visible")
+            self.assertTrue(card.locator(".gc-submit").is_disabled())
+            if engine != "webkit":
+                page.wait_for_function("document.getElementById('cvMeta').textContent.includes('等待回答')")
+                self.assertEqual(card.locator(".gc-other:visible").count(), 0)
+                self.assertEqual(card.locator(".card-state").text_content(), "已答 0 / 2")
+                card.locator(".gc-write").first.click()
+                page.keyboard.press("Escape")
+                self.assertTrue(card.locator(".gc-other").first.is_hidden())
+                card.locator(".gc-write").first.click()
+            card.locator(".gc-other").first.fill("跟随系统")
+            if engine != "webkit":
+                self.assertEqual(card.locator(".card-state").text_content(), "已答 1 / 2")
+            card.get_by_role("checkbox", name="文档").click()
+            card.get_by_role("checkbox", name="PDF").click()
+            if engine != "webkit":
+                self.assertEqual(card.locator(".card-state").text_content(), "已答 2 / 2")
+            card.locator(".gc-submit").click()
+            card.wait_for(state="detached")
+            interaction = self.hub.calls("HandleCascadeUserInteraction")[-1]["body"]["interaction"]
+            self.assertNotIn("permission", interaction)
+            first, second = interaction["askQuestion"]["responses"]
+            self.assertEqual(first["writeInResponse"], "跟随系统")
+            self.assertEqual(second["selectedOptionIds"], ["doc", "pdf"])
             self.assertEqual(errors, [])
 
     def test_an_approval_card_is_answered_with_the_fake_service(self):

@@ -56,8 +56,14 @@
   function sheet(id,title){const n=el('div','sheet');n.id=id;n.setAttribute('aria-label',title);n.innerHTML='<div class="box"><div class="sh-head"><b></b><button class="icon-btn" aria-label="关闭">'+icon('close')+'</button></div><div class="sh-body"></div></div>';n.querySelector('b').textContent=title;n.querySelector('button').onclick=()=>closeSheet(id);n.onclick=e=>{if(e.target===n)closeSheet(id);};document.body.append(n);return n.querySelector('.sh-body');}
   const searchBody=sheet('historySearch','查找消息'),fileBody=sheet('conversationFiles','对话文件'),previewBody=sheet('resultPreview','文件预览'),templateBody=sheet('promptLibrary','常用提示语');
   const toolbar=el('div','history-tools'),older=el('button','','加载更早消息'),latest=el('button','','回到最新');older.hidden=true;latest.hidden=true;older.onclick=loadOlder;latest.onclick=()=>loadConversation(true);toolbar.append(older,latest);document.querySelector('.message-region').before(toolbar);
-  function menu(label,fn){const b=el('button','menu-row',label);b.onclick=()=>{dismissOverlays();fn();};$('convMenu').querySelector('.sh-body').append(b);}
-  menu('查找消息',openSearch);menu('对话文件',openFiles);menu('常用提示语',openTemplates);
+  function menu(label,fn,mark){
+    const b=el('button','menu-row',label);
+    if(document.documentElement.dataset.console==='1') {
+      const badge=el('span','mono-menu-icon');badge.hidden=true;badge.innerHTML=icon(mark);b.prepend(badge);
+    }
+    b.onclick=()=>{dismissOverlays();fn();};$('convMenu').querySelector('.sh-body').append(b);
+  }
+  menu('查找消息',openSearch,'search');menu('对话文件',openFiles,'folder');menu('常用提示语',openTemplates,'bookmark');
   function preserveList(render){const top=document.querySelector('header').getBoundingClientRect().bottom,row=[...document.querySelectorAll('.conv')].find(n=>n.getBoundingClientRect().bottom>top),key=row?.dataset.key,y=row?.getBoundingClientRect().top;render();if(scrollY>40&&key){const n=[...document.querySelectorAll('.conv')].find(n=>n.dataset.key===key);if(n)window.scrollBy(0,n.getBoundingClientRect().top-y);}}
   // Whether row a comes after row b in the computer's order (chat_history.py sort_key): newest first, then app, then id.
   function sortsAfter(a,b,field){const newer=(Number(b[field])||0)-(Number(a[field])||0);return newer?newer>0:a.app+'\0'+a.id>b.app+'\0'+b.id;}

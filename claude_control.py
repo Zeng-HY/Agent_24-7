@@ -605,6 +605,16 @@ class Controller:
         if (hook_running and info.get('status')=='idle' and h_started>0 and r_ended>=h_started
                 and (not hstate.get('continued') or (continued_at and r_ended>=continued_at))):
             hook_running=False
+        # A terminated background worker cannot send Stop. Its last PreToolUse
+        # must not keep a stop ticket and a queue alive indefinitely. Only apply
+        # this check to our own headless sessions, never an open desktop tab.
+        if hook_running and item.get('headless') is True and item.get('cli'):
+            import claude_headless
+            last=hstate.get('last_event_at')
+            stale=(info.get('status')=='unknown' and isinstance(last,(int,float))
+                   and hooks.clock()-last>=chats.STALE_SECONDS)
+            if (hstate.get('stop_requested') or stale) and not claude_headless.is_busy_headless(item['cli']):
+                hook_running=False
         path=path if path is not None else chats.conv_path(item)
         anchor=turn_anchor(path) or (f"hook:{h_started}" if h_started else f"hook:{item['id']}")
         return {
@@ -1491,11 +1501,13 @@ class Controller:
                     try:clicked_window=bool(self.desktop.run(try_window_stop,timeout=5))
                     except Exception:clicked_window=False
                 self.cache.pop(tid,None)
-                text=('已结束当前命令并请求停止' if stop_info.get('killed')
+                text=('已停止后台会话的当前轮次' if headless_killed
+                      else '已结束当前命令并请求停止' if stop_info.get('killed')
                       else '已在电脑上停止' if clicked_window
                       else '已请求停止，等待当前步骤结束后停下')
-                try:return {'ok':True,'text':text,'killed':bool(stop_info.get('killed')),'state':self.state(tid,True,silent=silent)}
-                except Exception:return {'ok':True,'text':text,'killed':bool(stop_info.get('killed'))}
+                killed=headless_killed or bool(stop_info.get('killed'))
+                try:return {'ok':True,'text':text,'killed':killed,'state':self.state(tid,True,silent=silent)}
+                except Exception:return {'ok':True,'text':text,'killed':killed}
             if silent:
                 raise chats.ChatError('中控台后台静默模式不直接点选原厂窗口控件；如需在原厂界面处理，请点右上角在原厂应用中打开')
             def run():

@@ -177,6 +177,18 @@ def waiting_step(trajectory: str = "traj-1", index: int = 3, action: str = "run_
     }
 
 
+def question_step() -> dict:
+    """A native AskQuestion interaction with a single choice and a multi-select."""
+    step = waiting_step(index=7)
+    step["type"] = "CORTEX_STEP_TYPE_ASK_QUESTION"
+    step["requestedInteraction"] = {"askQuestion": {"questions": [
+        {"question": "选择主题", "options": [{"id": "light", "text": "浅色"}, {"id": "dark", "text": "深色"}]},
+        {"question": "输出格式", "isMultiSelect": True,
+         "options": [{"id": "doc", "text": "文档"}, {"id": "pdf", "text": "PDF"}]},
+    ]}}
+    return step
+
+
 # The quota summary (RetrieveUserQuotaSummary) as 11-25 answered on this computer: groups of buckets whose
 # remainingFraction is what is left (1 = full) and whose resetTime is UTC; a full bucket may have no resetTime.
 

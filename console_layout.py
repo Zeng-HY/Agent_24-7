@@ -867,7 +867,12 @@ def preview_local_target(
             return {**base_info, "kind": "download", "view": "download", "note": f"本机 Office 转换未完成（{exc}），可直接点「本机打开」"}
 
     # 5) Markdown, HTML, CSV/TSV tables, code & plain text
-    max_text = 2 << 20
+    # Standalone HTML often contains complete base64 screenshots. Never parse a cut-off
+    # script/image as the page. Keep ordinary source files on the existing 2 MiB budget.
+    max_text = (32 if view == "html" else 2) << 20
+    if view == "html" and size > max_text:
+        return {**base_info, "kind": "download", "view": "download",
+                "note": "HTML 超过 32 MB 本地预览上限，请用「本机打开」查看完整页面"}
     if view in ("markdown", "table", "html", "code", "text") or (size > 0 and file_text.probe(target, st)) or size == 0:
         with target.open("rb") as fh:
             chunk = fh.read(max_text)

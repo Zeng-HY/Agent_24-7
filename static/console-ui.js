@@ -495,6 +495,51 @@ function initializeConsoleUI() {
     }
   }
 
+  function stopMono() {
+    window.consoleMonoMenus?.destroy?.();
+    window.consoleMonoShell?.destroy?.();
+  }
+
+  function startMono() {
+    if (root.dataset.consoleDesign !== 'mono') return;
+    if (root.dataset.consoleSkin !== 'glass') { root.dataset.consoleDesign = 'classic'; return; }
+    window.consoleMonoShell?.mount?.({switchAgent, toggleSidebar, applySidebarView});
+    window.consoleMonoMenus?.mount?.();
+  }
+
+  function desktopAppearance() {
+    const row = el('label', 'console-preference');
+    const select = el('select');
+    select.name = 'consoleDesign';
+    select.setAttribute('aria-label', '桌面外观');
+    for (const [value,label] of [['mono','黑白'], ['glass','液态玻璃'], ['classic','经典']]) {
+      const option = el('option','',label);
+      option.value = value;
+      select.append(option);
+    }
+    select.value = root.dataset.consoleDesign;
+    select.onchange = () => {
+      const design = select.value;
+      if (design === root.dataset.consoleDesign) return;
+      stopMono();
+      window.consoleGlass?.destroy();
+      root.dataset.consoleDesign = design;
+      root.dataset.consoleSkin = design === 'classic' ? 'classic' : 'glass';
+      if (design === 'classic') delete root.dataset.sidebarCollapsed;
+      applySavedWidth();
+      mountGlass();
+      startMono();
+      if (cur?.app === 'codex') window.codexUI?.paintComposer?.();
+      select.value = root.dataset.consoleDesign;
+      try { localStorage.setItem('teleply.console.skin', select.value); } catch {}
+      renderDesktopConvs();
+      syncActiveHeader();
+      fitOverlays();
+    };
+    row.append(el('span','','桌面外观'),select);
+    return row;
+  }
+
   function desktopSetting(label, name, key, on, off, change) {
     const row = el('label', 'console-preference');
     const input = el('input');
@@ -517,15 +562,7 @@ function initializeConsoleUI() {
     const group = el('div', 'console-preferences');
     group.id = 'consolePreferences';
     group.append(el('h2', 'theme-title', '桌面中控台'),
-      desktopSetting('液态玻璃外观', 'consoleSkin', 'skin', 'glass', 'classic', enabled => {
-        if (enabled) mountGlass();
-        else {
-          window.consoleGlass?.destroy();
-          delete root.dataset.sidebarCollapsed;
-        }
-        applySavedWidth();
-        renderDesktopConvs();
-      }),
+      desktopAppearance(),
       desktopSetting('轻量效果', 'glassQuality', 'quality', 'lite', 'full'),
       desktopSetting('显示对话摘要', 'consoleSummary', 'summary', '1', '0', () => renderDesktopConvs()));
     $('settingsBody').prepend(group);
@@ -660,8 +697,13 @@ function initializeConsoleUI() {
       if (pMeta?.title) bits.push('挂靠于「' + pMeta.title.slice(0, 16) + '」');
     }
     if (cur.folder) bits.push(cur.folder);
-    if (cur.status === 'running') bits.push('● 运行中');
+    // The transcript can still say running after the control stream has published a question.
+    const pending = $('cvOpts')?.querySelector('.gc-wrap') &&
+      window.genericAgentUI?.lastControl?.(cur)?.questions?.find?.(card => card?.status === 'pending');
+    if (pending) bits.push(pending.kind === 'approval' ? '等待批准' : '等待回答');
     else if (cur.status === 'waiting') bits.push('等待你处理');
+    else if (cur.status === 'running') bits.push('● 运行中');
+    else if (cur.status === 'unknown') bits.push('状态不明');
     const nextText = bits.join(' · ') || Agents.name(cur.app);
     if (metaNode.textContent !== nextText) metaNode.textContent = nextText;
   }
@@ -857,6 +899,7 @@ function initializeConsoleUI() {
     syncBranchesTopPill();
     syncActiveMetaLine();
     window.consoleGlass?.sync();
+    if (root.dataset.consoleDesign === 'mono') window.consoleMonoShell?.sync?.();
     window.consoleWall?.sync();
   }
 
@@ -1801,6 +1844,7 @@ function initializeConsoleUI() {
     const focusedKey = box.contains(document.activeElement) && document.activeElement.closest('.console-conv-row')?.dataset.key;
     hideRowPreview();
     reconcileList(box, nextRows);
+    if (root.dataset.consoleDesign === 'mono') window.consoleMonoShell?.sync?.();
     if (focusedKey) box.querySelector('.conv[data-key="' + CSS.escape(focusedKey) + '"]')?.focus({preventScroll:true});
     if ($('convHint')) $('convHint').textContent = '';
     syncActiveRowHighlight();
@@ -2496,6 +2540,16 @@ function initializeConsoleUI() {
     return id;
   }
 
+  function focusSideTab(tab) {
+    const trigger = document.activeElement;
+    requestAnimationFrame(() => {
+      // Do not steal typing from the main draft or a newly opened menu.
+      if (activeAuxTabId === tab.id && document.activeElement === trigger && !overlays.length) {
+        tab.controller?.focusInput?.();
+      }
+    });
+  }
+
   function openSideChatTab({parentConv = null, sideConv = null, quoteText = '', forceNew = false, initialMode = ''} = {}) {
     if (!isDesktop() || !window.consoleSideChatUI?.mount) return null;
     const effParent = parentConv || (cur ? {...cur} : null);
@@ -2505,7 +2559,7 @@ function initializeConsoleUI() {
       if (existing) {
         activateAuxTab(existing.id);
         if (quoteText) existing.controller?.setQuote?.(quoteText);
-        requestAnimationFrame(() => existing.controller?.focusInput?.());
+        focusSideTab(existing);
         return existing.id;
       }
     } else if (!forceNew) {
@@ -2514,7 +2568,7 @@ function initializeConsoleUI() {
         activateAuxTab(draftExisting.id);
         if (initialMode) draftExisting.controller?.setMode?.(initialMode);
         if (quoteText) draftExisting.controller?.setQuote?.(quoteText);
-        requestAnimationFrame(() => draftExisting.controller?.focusInput?.());
+        focusSideTab(draftExisting);
         return draftExisting.id;
       }
     }
@@ -2556,7 +2610,7 @@ function initializeConsoleUI() {
           activateAuxTab(dup.id);
           if (quoteVal) dup.controller?.setQuote?.(quoteVal);
           if (draftVal) dup.controller?.setDraftIfEmpty?.(draftVal);
-          requestAnimationFrame(() => dup.controller?.focusInput?.());
+          focusSideTab(dup);
           return false;
         }
         tab.app = switched.app;
@@ -2594,7 +2648,7 @@ function initializeConsoleUI() {
         openConv(targetConv);
       },
     });
-    requestAnimationFrame(() => tab.controller?.focusInput?.());
+    focusSideTab(tab);
     return id;
   }
 
@@ -2710,7 +2764,7 @@ function initializeConsoleUI() {
   });
 
   function applySavedWidth() {
-    let w = root.dataset.consoleSkin === 'classic' ? 364 : DEFAULT_W;
+    let w = root.dataset.consoleDesign === 'mono' ? 272 : root.dataset.consoleSkin === 'classic' ? 364 : DEFAULT_W;
     try {
       const saved = Number(localStorage.getItem(SIDEBAR_W_KEY));
       if (Number.isFinite(saved) && saved >= MIN_W && saved <= MAX_W) w = Math.round(saved);
@@ -2839,6 +2893,7 @@ function initializeConsoleUI() {
     }
 
     mountGlass();
+    startMono();
     addDesktopSettings();
     applySidebarView(sidebarView);
     renderDesktopConvs();
@@ -2857,6 +2912,7 @@ function initializeConsoleUI() {
 
   function unmountDesktop() {
     window.consoleWall?.exit();
+    stopMono();
     window.consoleGlass?.destroy();
     hideRowPreview();
     delete root.dataset.console;
@@ -3225,7 +3281,8 @@ function initializeConsoleUI() {
 
   // ---- Desktop keyboard shortcuts
   document.addEventListener('keydown', e => {
-    if (!isDesktop() || e.isComposing) return;
+    // An overlay (including a project picker) may already have consumed Escape.
+    if (!isDesktop() || e.isComposing || e.defaultPrevented || overlays.length) return;
     if (document.querySelector('dialog[open]')) return;
     // Alt+S: Open SideChat in right auxiliary pane (carrying any selected text!)
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 's') {

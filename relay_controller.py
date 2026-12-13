@@ -635,18 +635,20 @@ class DesktopController:
 
     def run(self):
         import webview,pystray
-        init_bg='#f6f7f9'
+        system_dark=False
         if os.name=='nt':
             import ctypes,winreg
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('AgentRemote.Desktop')
             try:
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as key:
-                    if winreg.QueryValueEx(key,'AppsUseLightTheme')[0]==0:init_bg='#09090b'
+                    system_dark=winreg.QueryValueEx(key,'AppsUseLightTheme')[0]==0
             except OSError:pass
+        dark=desktop.shell_is_dark(desktop.shell_theme_mode(),system_dark)
+        init_bg=desktop.SHELL_GRAPHITE if dark else desktop.SHELL_PAPER
         from PIL import Image
         webview.settings['ALLOW_FILE_URLS']=False;webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=False
         init_w,init_h,init_min=self._initial_window()
-        self.window=webview.create_window('遥应',html='<html></html>',width=init_w,height=init_h,min_size=init_min,hidden=self.hidden,js_api=None,background_color=init_bg)
+        self.window=webview.create_window('遥应',html=f'<html style="background:{init_bg}"></html>',width=init_w,height=init_h,min_size=init_min,hidden=self.hidden,js_api=None,background_color=init_bg)
         def configure():
             from relay_shell import Shell
             lazy_rem=bool(self.binding.get('device') and getattr(self,'step',1)==0)

@@ -120,6 +120,17 @@
       x.disabled=q.local||q.status!=='queued';x.setAttribute('aria-label','待发送消息操作');x.onclick=()=>workspaceUI.queueMenu(me,q,()=>queueAction(q,'cancel'));
       row.append(now,x);window.navigationUI?.tapTick?.(now);window.navigationUI?.tapTick?.(x);codexQueue.append(row);}
   }
+  const monoControls=()=>document.documentElement.dataset.consoleDesign==='mono';
+  const strengthButton=el('button','composer-chip');
+  strengthButton.id='codexEffortChoice';
+  strengthButton.hidden=true;
+  strengthButton.type='button';
+  strengthButton.setAttribute('aria-label','推理强度与速度');
+  strengthButton.setAttribute('aria-haspopup','dialog');
+  const strengthLabel=el('span','composer-label');
+  strengthButton.append(strengthLabel);
+  strengthButton.onclick=()=>openModels(true);
+  $('modelChoice').after(strengthButton);
   function paintComposer(){
     const me=current();$('codexComposerTools').hidden=!isCodex(me);$('attachmentPreviews').hidden=true;attachmentErrors.hidden=true;controlNote.hidden=true;
     paintQueue(me,states.get(chatKey(me)));if(!me)return;
@@ -127,7 +138,12 @@
     const onDesktop=document.documentElement.dataset.console==='1';
     const away=isCodex(me) && !!s && !s.available;
     const modelName=s?.catalog?.models?.find(m=>m.id===settings?.model)?.name || modelLabel(settings?.model);
-    $('modelChoice').querySelector('.composer-label').textContent=away ? (onDesktop?'重试读取':'电脑上打开') : settings ? modelName + ' · '+(EFFORT[settings.effort]||settings.effort||'默认') : '模型';
+    const separate=monoControls() && !away && !!settings && !!s?.catalog?.models?.find(m=>m.id===settings.model)?.efforts?.length;
+    const strength=EFFORT[settings?.effort]||settings?.effort||'默认';
+    strengthButton.hidden=!separate;
+    strengthButton.disabled=sending || !s?.available;
+    strengthLabel.textContent=strength;
+    $('modelChoice').querySelector('.composer-label').textContent=away ? (onDesktop?'重试读取':'电脑上打开') : settings ? modelName+(separate?'':' · '+strength) : '模型';
     const canMode=Agents.settingsNow(me.app,s).includes('mode');
     $('modelChoice').classList.toggle('is-away',away);$('modeChoice').hidden=away||!canMode;
     $('modeChoice').querySelector('.composer-label').textContent=settings?.mode==='plan'?'计划模式':'普通执行';$('modeChoice').classList.toggle('is-plan',settings?.mode==='plan');
@@ -196,20 +212,35 @@
   }
   function chooseSettings(me,values){const d=draft(me),s=states.get(chatKey(me));if(!s?.available)return;d.base={...s.settings};d.settings={...(d.settings||s.settings),...values};save(me);paintComposer();hideNote();}
   function modelList(){return states.get(chatKey(current()))?.catalog?.models||[];}
+  function showModels(strength) {
+    const panel=$('modelSheet');
+    const levels=monoControls() && strength===true && !strengthButton.hidden;
+    panel.toggleAttribute('data-strength',levels);
+    panel.querySelector('.sh-head b').textContent=monoControls()?(levels?'推理与速度':'模型'):'模型与推理强度';
+    renderModels();
+    openSheet('modelSheet',levels?strengthButton:null);
+  }
+  function finishModelPick() {
+    renderModels();
+    if(monoControls()&&!$('applyModel').disabled&&current()) {
+      chooseSettings(cur,modelEdit);
+      closeSheet('modelSheet');
+    }
+  }
   function renderModels(){
     const rows=$('modelRows');rows.innerHTML='';for(const m of modelList()){
       const b=el('button','model-list-row');b.setAttribute('role','radio');b.setAttribute('aria-checked',String(modelEdit.model===m.id));b.append(el('span','',m.name));if(modelEdit.model===m.id){const mark=el('span');mark.innerHTML=icon('check');b.append(mark);}
-      b.onclick=()=>{modelEdit.model=m.id;if(!(m.service_tiers||[]).some(t=>t.id===modelEdit.service_tier))modelEdit.service_tier=null;if(!m.efforts.includes(modelEdit.effort))modelEdit.effort=m.default_effort||m.efforts[0];renderModels();};rows.append(b);
+      b.onclick=()=>{modelEdit.model=m.id;if(!(m.service_tiers||[]).some(t=>t.id===modelEdit.service_tier))modelEdit.service_tier=null;if(!m.efforts.includes(modelEdit.effort))modelEdit.effort=m.default_effort||m.efforts[0];finishModelPick();};rows.append(b);
     }
     const efforts=$('effortRows');efforts.innerHTML='';const m=modelList().find(m=>m.id===modelEdit.model);
-    for(const value of m?.efforts||[]){const b=el('button','',EFFORT[value]||value);b.setAttribute('role','radio');b.setAttribute('aria-checked',String(modelEdit.effort===value));b.onclick=()=>{modelEdit.effort=value;renderModels();};efforts.append(b);}
+    for(const value of m?.efforts||[]){const b=el('button','',EFFORT[value]||value);b.setAttribute('role','radio');b.setAttribute('aria-checked',String(modelEdit.effort===value));b.onclick=()=>{modelEdit.effort=value;finishModelPick();};efforts.append(b);}
     const speeds=$('speedRows');speeds.replaceChildren();
-    for(const tier of [{id:null,name:'标准'},...(m?.service_tiers||[])]){const b=el('button','',tier.name);b.setAttribute('role','radio');b.setAttribute('aria-checked',String((modelEdit.service_tier??null)===tier.id));b.onclick=()=>{modelEdit.service_tier=tier.id;renderModels();};speeds.append(b);}
+    for(const tier of [{id:null,name:'标准'},...(m?.service_tiers||[])]){const b=el('button','',tier.name);b.setAttribute('role','radio');b.setAttribute('aria-checked',String((modelEdit.service_tier??null)===tier.id));b.onclick=()=>{modelEdit.service_tier=tier.id;finishModelPick();};speeds.append(b);}
     $('speedNotice').textContent=m?.service_tiers?.find(t=>t.id===modelEdit.service_tier)?.description||'速度与推理强度分别设置。Fast 模式可能增加用量。';
-    $('applyModel').disabled=!m||!m.efforts.includes(modelEdit.effort);$('modelNotice').textContent='使用桌面最近的模型目录。目录更新时间：'+stamp(states.get(chatKey(cur))?.catalog?.updated_at)+'。设置在下条消息发送时生效。';
+    $('applyModel').disabled=!m||!m.efforts.includes(modelEdit.effort);$('modelNotice').textContent=monoControls()?(modelList().length?'下条消息生效':'暂时读不到模型列表'):'使用桌面最近的模型目录。目录更新时间：'+stamp(states.get(chatKey(cur))?.catalog?.updated_at)+'。设置在下条消息发送时生效。';
   }
   $('applyModel').onclick=()=>{if(!current())return;chooseSettings(cur,modelEdit);closeSheet('modelSheet');toast('已选择下条消息的模型与推理强度');};
-  async function openModels(){const me=current();if(!me)return;const onDesktop=document.documentElement.dataset.console==='1';if(me.app==='codex'&&states.get(chatKey(me))?.available===false){if(!onDesktop){await openOnPC();if(active(me))await refresh(me,true);return;}await refresh(me,true);const retryState=states.get(chatKey(me));if(!active(me))return;if(!retryState?.available){showNote(retryState?.reason||'Codex 状态暂时无法读取，请稍后重试','warn');return;}modelEdit={...(draft(me).settings||retryState.settings)};renderModels();openSheet('modelSheet');return;}await refresh(me,true);const s=states.get(chatKey(me));if(!active(me)||!s?.available)return;modelEdit={...(draft(me).settings||s.settings)};renderModels();openSheet('modelSheet');}
+  async function openModels(strength=false){const me=current();if(!me)return;const onDesktop=document.documentElement.dataset.console==='1';if(me.app==='codex'&&states.get(chatKey(me))?.available===false){if(!onDesktop){await openOnPC();if(active(me))await refresh(me,true);return;}await refresh(me,true);const retryState=states.get(chatKey(me));if(!active(me))return;if(!retryState?.available){showNote(retryState?.reason||'Codex 状态暂时无法读取，请稍后重试','warn');return;}modelEdit={...(draft(me).settings||retryState.settings)};showModels(strength);return;}await refresh(me,true);const s=states.get(chatKey(me));if(!active(me)||!s?.available)return;modelEdit={...(draft(me).settings||s.settings)};showModels(strength);}
   function openModes(){const me=current(),s=states.get(chatKey(me));if(!s?.available||!Agents.settingsNow(me.app,s).includes('mode'))return;const selected=draft(me).settings||s.settings,box=$('modeRows');box.innerHTML='';for(const [value,name,description] of [['default','普通执行','分析问题并完成你要求的操作。'],['plan','计划模式','先分析和制定计划，确认后再开始执行。']]){const b=el('button','option-card');b.setAttribute('role','radio');b.setAttribute('aria-checked',String(selected.mode===value));b.append(el('span','choice-dot'));const text=el('span','',name);text.append(el('small','',description));b.append(text);b.onclick=()=>{chooseSettings(me,{mode:value});closeSheet('modeSheet');toast('下条消息使用'+name);};box.append(b);}openSheet('modeSheet');}
   function hasChanges(me){const d=draft(me),s=states.get(chatKey(me));return d.images.length>0||!!d.settings||!!window.referencesUI?.count();}
   function settleReceipt(me,ticket,result){
@@ -392,7 +423,7 @@
     const ready=d.images.filter(v=>v.meta);if(ready.length&&Agents.isLegacy(me.app))try{const data=await api('/api/codex/attachments?id='+encodeURIComponent(me.id)+'&ids='+ready.map(v=>v.meta.id).join(','));const valid=new Map(data.items.map(v=>[v.id,v]));for(const image of ready)if(!valid.has(image.meta.id)){image.meta=null;image.status='failed';image.error='图片已过期，请重试或重新选择';}save(me);}catch(e){}
     if(active(me))paintComposer();if(isCodex(me))await refresh(me,true);
   }
-  window.codexUI={previewImage,onOpen,applyState,lastControl(me){return me&&states.get(chatKey(me))||null;},setClaudeImages(me,images){states.set(chatKey(me),{images});},saveCurrentDraft(){if(current())save(cur);},
+  window.codexUI={paintComposer,previewImage,onOpen,applyState,lastControl(me){return me&&states.get(chatKey(me))||null;},setClaudeImages(me,images){states.set(chatKey(me),{images});},saveCurrentDraft(){if(current())save(cur);},
     async restoreSubmission(item){const d=draft(item);d.images=(item.images||[]).map(v=>({...v,status:'ready'}));d.settings=canonicalSettings(item.settings);d.base=canonicalSettings(item.base);save(item);if(active(item))await onOpen(cur);},
     onClose(){if(current())save(cur);ask=null;if(askOpen())closeSheet(askSheet.id);},refresh,observations,renderCard,renderImages,openModels,openModes,
     openAttachments(anchor){if(current())openSheet('attachmentMenu',anchor);},

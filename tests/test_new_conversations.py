@@ -50,6 +50,25 @@ class NewTests(unittest.TestCase):
             with self.assertRaises(chats.ChatError):self.service.submit({**body,'text':'different'})
             self.assertEqual(thread.call_count,1)
         self.assertEqual(self.service._read(body['request_id'])[1]['submitted'],{k:body[k] for k in ('app','folder','text','attachments','references')})
+    def test_codex_new_label_follows_config_and_ignores_unavailable_models(self):
+        chats.CODEX_HOME.mkdir(exist_ok=True)
+        config=chats.CODEX_HOME/'config.toml'
+        config.write_text('model="old"\nprofile="personal"\n[profiles.personal]\nmodel="astra"\nmodel_reasoning_effort="low"')
+        catalog={'models':[{'id':'astra','name':'Astra','efforts':['low']}]}
+        with patch.object(codex_control,'catalog',return_value=catalog):
+            options=self.service.options('codex')
+            self.assertEqual((options['default_model_label'],options['default_effort_id']),('Astra','low'))
+            config.write_text('model="unknown"')
+            self.assertNotIn('default_model_label',self.service.options('codex'))
+
+    def test_claude_new_label_is_the_name_of_the_resolved_default(self):
+        self.service.claude=Mock()
+        self.service.claude.new_options.return_value={'models':[
+            {'id':'default','model_id':'claude-opus','label':'Default (recommended)'},
+            {'id':'sonnet','model_id':'claude-sonnet','label':'Sonnet'},
+            {'id':'opus','model_id':'claude-opus','label':'Opus'}]}
+        self.assertEqual(self.service.options('claude')['default_model_label'],'Opus')
+
     def test_a_picked_codex_model_is_checked_kept_and_used(self):
         # 10-14: the new-conversation sheet could not pick a model or effort
         catalog={'models':[{'id':'gpt-5.5','name':'GPT-5.5','efforts':['low','medium','high'],'default_effort':'medium','service_tiers':[],'images':True},

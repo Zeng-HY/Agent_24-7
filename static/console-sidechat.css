@@ -389,6 +389,18 @@ html[data-theme="dark"] .cside-kind-badge.kind-fork {
   min-height: 0;
 }
 
+.cside-cards:empty { display: none; }
+.cside-cards {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 48%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 10px;
+}
+.cside-cards .codex-card { margin: 4px 0; padding: 12px; }
+.cside-cards .gc-choice { padding: 8px; }
+
 .cside-msgs {
   height: 100%;
   overflow-y: auto;

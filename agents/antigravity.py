@@ -1125,12 +1125,14 @@ def _rpc(method: str, body: dict, timeout: float = WAITING_TIMEOUT) -> dict:
     data = _hub(0)
     if data is None:
         raise ControlError(NOT_OPEN, 409)
-    url = f"http://localhost:{data['httpPort']}/{SERVICE}/{method}"
+    # AG listens on IPv4. On Windows resolving localhost to ::1 first adds ~2s per poll.
+    url = f"http://127.0.0.1:{data['httpPort']}/{SERVICE}/{method}"
     request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers={
         "Content-Type": "application/json", "Connect-Protocol-Version": "1",
         "x-codeium-csrf-token": str(data["csrfToken"])})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with local.open(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
         raise ControlError(f"Antigravity 没接受这次请求（HTTP {exc.code}）", 502) from None
@@ -1216,6 +1218,9 @@ def _agentapi(args: list[str], data: dict, timeout: float = SEND_TIMEOUT, projec
     env = dict(os.environ)
     env["ANTIGRAVITY_LS_ADDRESS"] = f"localhost:{data['httpPort']}"
     env["ANTIGRAVITY_CSRF_TOKEN"] = str(data["csrfToken"])
+    # Do not inherit the session that launched Teleply when the user chose No Project.
+    env.pop("GEMINI_DEFAULT_PROJECT", None)
+    env.pop("ANTIGRAVITY_PROJECT_ID", None)
     if project:
         env["ANTIGRAVITY_PROJECT_ID"] = str(project)
     try:
@@ -1235,19 +1240,99 @@ def _agentapi(args: list[str], data: dict, timeout: float = SEND_TIMEOUT, projec
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _question_step(spec: dict, trajectory: str, index: int) -> dict | None:
+    """Keep all questions in native order. A partial card would answer the wrong entries."""
+    entries = spec.get("questions")
+    if not trajectory or index < 0 or not isinstance(entries, list) or not entries:
+        return None
+    questions = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not _text(entry.get("question")):
+            return None
+        if entry.get("selectedOptionIds") or entry.get("writeInResponse") or entry.get("skipped"):
+            return None
+        options = entry.get("options", [])
+        if not isinstance(options, list) or not isinstance(entry.get("isMultiSelect", False), bool):
+            return None
+        ids = set()
+        for option in options:
+            if not isinstance(option, dict) or not _text(option.get("id")) or not _text(option.get("text")):
+                return None
+            if option["id"] in ids:
+                return None
+            ids.add(option["id"])
+        question = {"question": entry["question"], "options": options}
+        if entry.get("isMultiSelect"):
+            question["isMultiSelect"] = True
+        questions.append(question)
+    # The same step can be revised while the user has a draft open.
+    revision = hashlib.sha256(json.dumps(questions, sort_keys=True).encode()).hexdigest()[:20]
+    return {"trajectory_id": trajectory, "step_index": index, "questions": questions, "revision": revision}
+
+
+def _question_options(entry: dict) -> dict[str, str]:
+    # Generic cards send visible labels. Keep even identically worded options individually selectable.
+    labels = {}
+    for option in entry["options"]:
+        text = label = option["text"]
+        suffix = 2
+        while label in labels:
+            label = f"{text}（{suffix}）"
+            suffix += 1
+        labels[label] = option["id"]
+    return labels
+
+
+def _question_card(step: dict) -> dict:
+    card_id = _card_id(step)
+    questions = [{"id": f"{card_id}:{i}", "header": "", "question": entry["question"],
+                  "options": [{"label": label} for label in _question_options(entry)],
+                  "isOther": True, "isSecret": False, "isMultiple": entry.get("isMultiSelect", False)}
+                 for i, entry in enumerate(step["questions"])]
+    return {"id": card_id, "status": "pending", "kind": "question", "turn_id": step["trajectory_id"],
+            "title": "Antigravity", "detail": "", "questions": questions,
+            "answer_revision": step["revision"], "expires_at": 0}
+
+
+def _question_responses(step: dict, answers: dict) -> list[dict]:
+    card_id = _card_id(step)
+    if not isinstance(answers, dict) or len(answers) != len(step["questions"]):
+        raise ControlError("请答完所有问题再提交", 400)
+    responses = []
+    for i, entry in enumerate(step["questions"]):
+        values = answers.get(f"{card_id}:{i}")
+        if (not isinstance(values, list) or not values
+                or not all(isinstance(v, str) and v.strip() for v in values)
+                or len(set(values)) != len(values) or (len(values) > 1 and not entry.get("isMultiSelect"))):
+            raise ControlError("请检查答案和选项后再提交", 400)
+        options = _question_options(entry)
+        # Native mobile cards can send a single write-in alongside checked options.
+        selections = [options[v] for v in values if v in options]
+        words = [v for v in values if v not in options]
+        if len(words) > 1:
+            raise ControlError("请将补充内容写在同一个答案里", 400)
+        response = dict(entry)
+        if selections:
+            response["selectedOptionIds"] = selections
+        if words:
+            response["writeInResponse"] = words[0]
+        responses.append(response)
+    return responses
+
+
 def _pending_steps(data: dict) -> list[dict]:
-    """The waiting-for-approval steps in one GetCascadeTrajectorySteps answer (ag.py's pending())."""
+    """Outstanding permissions and question groups from GetCascadeTrajectorySteps."""
     found: list[dict] = []
     steps = data.get("steps") if isinstance(data, dict) else None
     for index, step in enumerate(steps or []):
         if not isinstance(step, dict) or step.get("status") != "CORTEX_STEP_STATUS_WAITING":
             continue
         interaction = step.get("requestedInteraction")
-        permission = interaction.get("permission") if isinstance(interaction, dict) else None
-        if not isinstance(permission, dict):
-            continue
-        resource = permission.get("resource")
-        resource = resource if isinstance(resource, dict) else {}
+        interaction = interaction if isinstance(interaction, dict) else {}
+        permission = interaction.get("permission")
+        ask = interaction.get("askQuestion")
+        if not interaction:
+            ask = step.get("askQuestion")
         metadata = step.get("metadata")
         info = metadata.get("sourceTrajectoryStepInfo") if isinstance(metadata, dict) else None
         info = info if isinstance(info, dict) else {}
@@ -1256,13 +1341,24 @@ def _pending_steps(data: dict) -> list[dict]:
             step_index = int(step_index)
         except (TypeError, ValueError):
             step_index = index
+        if isinstance(ask, dict):
+            if step.get("completedInteractions"):
+                continue
+            question = _question_step(ask, _text(info.get("trajectoryId")), step_index)
+            if question:
+                found.append(question)
+            continue
+        if not isinstance(permission, dict):
+            continue
+        resource = permission.get("resource")
+        resource = resource if isinstance(resource, dict) else {}
         found.append({"trajectory_id": _text(info.get("trajectoryId")), "step_index": step_index,
                       "action": _text(resource.get("action")), "target": _text(resource.get("target"))})
     return found
 
 
 def _cached_waiting(conv_id: str, max_age: float) -> list[dict] | None:
-    """The waiting steps kept for this conversation if they are younger than [max_age]; None when there is none."""
+    """Recent pending interactions, or None on a cache miss."""
     with _LOCK:
         hit = _WAITING_CACHE.get(conv_id)
         if hit and _now() - hit[0] < max_age:
@@ -1271,7 +1367,7 @@ def _cached_waiting(conv_id: str, max_age: float) -> list[dict] | None:
 
 
 def waiting_steps(conv_id: str, max_age: float = WAITING_SECONDS, fetch: bool = True) -> list[dict]:
-    """This conversation's waiting-for-approval steps.
+    """This conversation's pending interactions.
 
     Read from the app at most once every [max_age] seconds; with [fetch] False only a cached answer is
     used (the list never reads for itself). A read failure counts as "no waiting steps" and is logged
@@ -1288,7 +1384,7 @@ def waiting_steps(conv_id: str, max_age: float = WAITING_SECONDS, fetch: bool = 
     try:
         steps = _pending_steps(_rpc("GetCascadeTrajectorySteps", {"cascadeId": conv_id}, timeout=WAITING_TIMEOUT))
     except ControlError as exc:
-        _log_once("等批准状态读不到", _one_line(f"{type(exc).__name__}: {exc}", 200))
+        _log_once("待处理卡片读不到", _one_line(f"{type(exc).__name__}: {exc}", 200))
         steps = []
     with _LOCK:
         if len(_WAITING_CACHE) >= 64:
@@ -1304,6 +1400,8 @@ def _forget_waiting(conv_id: str) -> None:
 
 
 def _card_id(step: dict) -> str:
+    if "questions" in step:
+        return f"question:{step['trajectory_id']}:{step['step_index']}:{step['revision']}"
     return f"{step.get('trajectory_id', '')}:{step.get('step_index', 0)}"
 
 
@@ -1335,7 +1433,7 @@ def _approval_card(step: dict) -> dict:
 
 
 def _waiting_cards(conv_id: str) -> list[dict]:
-    return [_approval_card(step) for step in waiting_steps(conv_id)]
+    return [_question_card(step) if "questions" in step else _approval_card(step) for step in waiting_steps(conv_id)]
 
 
 def _listed(row: dict) -> dict:
@@ -1641,6 +1739,29 @@ def _model_catalog():
     return result
 
 
+def _desktop_model(variants=None):
+    """Resolve AG's last picker value, which can differ from the agentapi service default."""
+    try:
+        state = (_root() / "antigravity_state.pbtxt").read_text("utf-8-sig")
+    except (OSError, UnicodeError):
+        return None
+    match = re.search(r'(?m)^last_selected_agent_model:[ \t]*"?([\w.-]+)"?[ \t]*$', state)
+    if not match:
+        return None
+    if variants is None:
+        _, variants, _ = _model_catalog()
+    return next((pair for pair, ids in variants.items() if match[1] in ids), None)
+
+
+def _new_model_args(settings):
+    if not settings:
+        selected = _desktop_model()
+        if not selected:
+            return []
+        settings = {"model": selected[0], "effort": selected[1]}
+    return ["--model=" + _variant(settings)[0]]
+
+
 def _variant(settings):
     models, variants, note = _model_catalog()
     if not isinstance(settings, dict) or not isinstance(settings.get("model"), str):
@@ -1772,11 +1893,13 @@ def _projects() -> list[dict]:
     return rows
 
 
-def _project_for_folder(folder: str = "") -> dict | None:
-    """The project that owns [folder]; with no folder, the default one (Personal, else the first)."""
+def _project_for_folder(folder: str = "", *, projectless: bool = False) -> dict | None:
+    """Only explicit No Project bypasses the default project for an omitted folder."""
+    if projectless:
+        return {"id": "", "folders": []}
     projects = _projects()
     if not projects:
-        return None
+        raise ControlError("电脑上没有 Antigravity 项目，请选择「无项目」", 400)
     if not folder:
         return projects[0]
     wanted = os.path.normcase(os.path.normpath(str(folder)))
@@ -1929,6 +2052,8 @@ class AntigravityAgent(Agent):
                 "skills": False,
                 "waiting": True,
                 "approve": True,
+                "answer": True,
+                "new_projectless": True,
                 "usage": True,
                 "statuses": ["running", "waiting", "idle", "unknown"],
             },
@@ -1951,8 +2076,8 @@ class AntigravityAgent(Agent):
         if item and _is_child(item):
             return readonly_child()
         if _hub() is None:
-            return {"capabilities": {"send_modes": [], "approve": False, "stop": False},
-                    "notes": {"send": NOT_OPEN, "approve": NOT_OPEN, "stop": NOT_OPEN}}
+            return {"capabilities": {"send_modes": [], "approve": False, "answer": False, "stop": False},
+                    "notes": {"send": NOT_OPEN, "approve": NOT_OPEN, "answer": NOT_OPEN, "stop": NOT_OPEN}}
         if not item:
             return None
         if item.get("status") not in ("running", "waiting"):
@@ -2349,7 +2474,7 @@ class AntigravityAgent(Agent):
         return {"delivered": False, "queued": False, "stage": "sent"}
 
     def answer(self, payload: dict) -> dict:
-        """One phone approval: only a card that is still pending right now may be answered."""
+        """Revalidate the native interaction and its question set before submitting."""
         conv_id = str(payload.get("id") or "").strip()
         question_id = str(payload.get("question_id") or "")
         answers = payload.get("answers")
@@ -2358,25 +2483,33 @@ class AntigravityAgent(Agent):
             given = answers.get("decision")
             if isinstance(given, list) and len(given) == 1 and isinstance(given[0], str):
                 choice = APPROVAL_CHOICES.get(given[0].strip())
-        if choice is None:
+        if choice is None and not question_id.startswith("question:"):
             raise ControlError("这个选项不存在，请刷新后重选", 400)
         if _hub(0) is None:
             raise ControlError(NOT_OPEN, 409)
-        # Read the waiting steps again (no cache): an approval handled on the phone or the PC is gone.
+        # A question or approval may already have been handled in another window.
         step = next((one for one in waiting_steps(conv_id, max_age=0) if _card_id(one) == question_id), None)
         if step is None:
-            raise ControlError("这个批准已经处理过或已失效，请刷新", 409)
-        allow, scope, done_text = choice
-        body = {"cascadeId": conv_id, "interaction": {
-            "trajectoryId": str(step.get("trajectory_id") or ""),
-            "stepIndex": int(step.get("step_index") or 0),
-            "permission": {"allow": allow, "scope": scope}}}
+            raise ControlError("这张卡片已经处理过或已失效，请刷新", 409)
+        interaction = {"trajectoryId": step["trajectory_id"], "stepIndex": step["step_index"]}
+        if "questions" in step:
+            if payload.get("answer_revision", step["revision"]) != step["revision"]:
+                raise ControlError("问题已更新，请刷新后重答", 409)
+            interaction["askQuestion"] = {"responses": _question_responses(step, answers)}
+            done_text = "已回答"
+        else:
+            if choice is None:
+                raise ControlError("这个选项不存在，请刷新后重选", 400)
+            allow, scope, done_text = choice
+            interaction["permission"] = {"allow": allow, "scope": scope}
+        body = {"cascadeId": conv_id, "interaction": interaction}
         try:
             _rpc("HandleCascadeUserInteraction", body, timeout=ANSWER_TIMEOUT)
         except ControlError as exc:
             if exc.status == 409:
                 raise
-            raise ControlError(f"Antigravity 没接受这次批准：{exc}", 502) from None
+            action = "回答" if "questions" in step else "批准"
+            raise ControlError(f"Antigravity 没接受这次{action}：{exc}", 502) from None
         _forget_waiting(conv_id)
         return {"ok": True, "accepted": True, "text": done_text}
 
@@ -2392,13 +2525,13 @@ class AntigravityAgent(Agent):
 
     def new_options(self, svc) -> dict:
         projects = _projects()
-        models, _, note = _model_catalog()
-        # 12-04 live check: with no model named, agentapi picked gemini-4-hydrogen-tiered-high, which is not in the
-        # app's own model menu: so the default is Antigravity's own choice, not "the computer's setting".
-        return {"models": models, "note": note, "default_model_label": "默认（Antigravity 自己定）",
-                "permissions": {**_permission_details(applies="first_message"), "note": ""},
-                "projects": projects,
-                "default_project": projects[0]["id"] if projects else ""}
+        models, variants, note = _model_catalog()
+        model, effort = _desktop_model(variants) or (None, None)
+        return self._with_default_model({
+            "models": models, "note": note, "default_model_label": "自动",
+            "permissions": {**_permission_details(applies="first_message"), "note": ""},
+            "projects": projects, "default_project": projects[0]["id"] if projects else "",
+        }, model, effort)
 
     def http_create(self, handler, body):
         if getattr(handler.server, "new_chats", None) is None:
@@ -2418,18 +2551,16 @@ class AntigravityAgent(Agent):
             raise ControlError("新建对话暂不支持带图片，请建好后再发", 400)
         if payload.get("references"):
             raise ControlError("新建对话暂不支持引用，请先建好对话再发", 400)
-        settings = payload.get("settings")
-        model_args = ["--model=" + _variant(settings)[0]] if settings else []
+        model_args = _new_model_args(payload.get("settings"))
         permission = payload.get("permission")
         if permission:
             self.validate_new_permission(permission, payload.get("permission_confirmed"))
         data = _hub(0)
         if data is None:
             raise ControlError(NOT_OPEN, 409)
-        if not _projects():
-            raise ControlError("电脑上没有 Antigravity 项目，不能新建对话", 400)
-        folder = str(payload.get("folder") or "").strip()
-        project = _project_for_folder(folder)
+        projectless = payload.get("projectless") is True
+        folder = "" if projectless else str(payload.get("folder") or "").strip()
+        project = _project_for_folder(folder, projectless=projectless)
         if project is None:
             raise ControlError("这个文件夹不属于任何 Antigravity 项目，请重新选择", 400)
         first_line = next((line.strip() for line in text.splitlines() if line.strip()), text)
@@ -2636,17 +2767,17 @@ class AntigravityAgent(Agent):
             app = _hub(0)
             if app is None:
                 raise chats.SendNotSubmitted(f"{NOT_OPEN}，没有建对话")
-            if not _projects():
-                raise chats.SendNotSubmitted("电脑上没有 Antigravity 项目，不能新建对话")
-            project = _project_for_folder(str(data.get("folder") or ""))
+            try:
+                project = _project_for_folder(str(data.get("folder") or ""), projectless=data.get("projectless") is True)
+            except ControlError as exc:
+                raise chats.SendNotSubmitted(str(exc)) from exc
             if project is None:
                 raise chats.SendNotSubmitted("这个文件夹不属于任何 Antigravity 项目，请重新选择")
             first_line = next((line.strip() for line in text.splitlines() if line.strip()), text)
             title = _one_line(first_line, 40) or TITLE_FALLBACK
             trace.phase("antigravity_create", "在 Antigravity 里建对话")
             try:
-                settings = data.get("settings")
-                model_args = ["--model=" + _variant(settings)[0]] if settings else []
+                model_args = _new_model_args(data.get("settings"))
                 answer = _agentapi(["new-conversation", *model_args, f"--title={title}", WARM_UP],
                                    app, timeout=SEND_TIMEOUT, project=project["id"])
             except ControlError as exc:

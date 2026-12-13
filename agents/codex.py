@@ -1242,7 +1242,15 @@ class CodexAgent(Agent):
                             for value, (name, description, _, _) in NEW_PERMISSIONS.items()],
                 "default_label": "跟电脑上 Codex 的设置", "note": "",
             }
-        return result
+        import tomllib
+        try:
+            config = tomllib.loads((chats.CODEX_HOME / "config.toml").read_text("utf-8-sig"))
+            profile = config.get("profiles", {}).get(config.get("profile"), {})
+            model = profile.get("model", config.get("model"))
+            effort = profile.get("model_reasoning_effort", config.get("model_reasoning_effort"))
+        except (OSError, ValueError, TypeError, AttributeError):
+            return result
+        return self._with_default_model(result, model, effort)
 
     def validate_new_permission(self, permission: str, confirmed: bool) -> None:
         if not CODEX_NEW_PERMISSION:

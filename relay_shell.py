@@ -1,7 +1,7 @@
 import json
 import threading
 import webbrowser
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from app_paths import ASSETS, DATA
 from relay_controller import local_action, SITE_ACTIONS
 import relay_desktop as desktop
@@ -72,7 +72,9 @@ class Shell:
         self.console_showing = False
         self.disposed = False
 
-        self.dark = bool(FramelessHost.IsDarkMode())
+        self.system_dark = bool(FramelessHost.IsDarkMode())
+        self.theme_mode = desktop.shell_theme_mode()
+        self.dark = desktop.shell_is_dark(self.theme_mode, self.system_dark)
         self.maximized = self.form.WindowState == FormWindowState.Maximized
         self.topbar_ready = threading.Event()
         self.local_ready = threading.Event()
@@ -92,7 +94,8 @@ class Shell:
         dpi = self.host.CurrentDpi()
         self.dpi = dpi
 
-        bg = Color.FromArgb(9, 9, 11) if self.dark else Color.FromArgb(246, 247, 249)
+        self.host.SetAppearance(self.dark)
+        bg = self._surface_color()
         self.form.BackColor = bg
 
         root = TableLayoutPanel()
@@ -176,7 +179,7 @@ class Shell:
             return
         from System.Windows.Forms import DockStyle
         if bg is None:
-            bg = self.Color.FromArgb(9, 9, 11) if self.dark else self.Color.FromArgb(246, 247, 249)
+            bg = self._surface_color()
         self.remote = self._WebView2()
         self.remote.Dock = DockStyle.Fill
         self.remote.Visible = False
@@ -273,6 +276,7 @@ class Shell:
         core = self.topbar.CoreWebView2
         self._harden_core(core)
         core.SetVirtualHostNameToFolderMapping(VIRTUAL_HOST, str(self.ui_dir), self.AccessKind.DenyCors)
+        core.AddScriptToExecuteOnDocumentCreatedAsync("window.__teleplyShellTheme=" + json.dumps('dark' if self.dark else 'light'))
         core.NavigationStarting += self._topbar_nav
         core.NavigationCompleted += self._topbar_loaded
         core.NewWindowRequested += lambda s, a: setattr(a, 'Handled', True)
@@ -293,6 +297,7 @@ class Shell:
         self._local_configured = True
         self._harden_core(core)
         core.SetVirtualHostNameToFolderMapping(VIRTUAL_HOST, str(self.ui_dir), self.AccessKind.DenyCors)
+        core.AddScriptToExecuteOnDocumentCreatedAsync("window.__teleplyShellTheme=" + json.dumps('dark' if self.dark else 'light'))
         core.NavigationStarting += self._local_nav
         core.NavigationCompleted += self._local_loaded
         core.NewWindowRequested += lambda s, a: setattr(a, 'Handled', True)
@@ -310,6 +315,12 @@ class Shell:
             return
         core = self.console.CoreWebView2
         self._harden_core(core, allow_zoom=True)
+        from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
+        origin = self._allowed_console_origin()
+        if origin:
+            core.AddWebResourceRequestedFilter(origin + '/_desktop/theme/*', CoreWebView2WebResourceContext.All)
+            core.WebResourceRequested += self._console_appearance
+            core.NavigationCompleted += self._console_loaded
         core.NavigationStarting += self._console_nav
         core.NewWindowRequested += self._console_new_window
         self.console_ready.set()
@@ -478,6 +489,8 @@ class Shell:
         )
 
         def render():
+            # A connection update queued on a worker thread can predate the last theme switch.
+            state['theme'] = 'dark' if self.dark else 'light'
             if self.topbar_ready.is_set():
                 payload = json.dumps(state, sort_keys=True)
                 if getattr(self, '_last_topbar_payload', None) != payload:
@@ -494,19 +507,77 @@ class Shell:
                 self._last_local_theme = None
         self.invoke(render)
 
-    def _on_theme_changed(self, dark):
-        self.dark = bool(dark)
-        bg = self.Color.FromArgb(9, 9, 11) if self.dark else self.Color.FromArgb(246, 247, 249)
+    def _console_loaded(self, sender, args):
+        if not args.IsSuccess or not self._is_embedded_console(sender.Source):
+            return
+        # Only the top-level loopback workbench is wired. The local resource
+        # filter below consumes this signal without exposing a host bridge.
+        sender.ExecuteScriptAsync("""
+        (() => {
+          if (window.__tpThemeSync || !window.TeleplyTheme) return;
+          window.__tpThemeSync = true;
+          let last;
+          function sync() {
+            const mode = window.TeleplyTheme.get();
+            if (!['system','light','dark'].includes(mode) || last === mode) return;
+            last = mode;
+            fetch('/_desktop/theme/' + mode, {
+              cache: 'no-store', credentials: 'omit', referrerPolicy:'no-referrer'
+            }).catch(() => { last = undefined; });
+          }
+          window.addEventListener('teleply-theme-change', sync);
+          sync();
+        })()
+        """)
+
+    def _is_embedded_console(self, source):
+        p = urlsplit(str(source or ''))
+        query = parse_qs(p.query)
+        return (p.scheme + '://' + p.netloc == self._allowed_console_origin()
+                and p.path == '/' and query.get('console') == ['1'] and query.get('embedded') == ['1'])
+
+    def _console_appearance(self, sender, args):
+        req = args.Request
+        allowed = self._allowed_console_origin()
+        options = {allowed + '/_desktop/theme/' + mode: mode for mode in ('dark', 'light', 'system')}
+        mode = options.get(str(req.Uri))
+        valid = mode and str(req.Method) == 'GET' and self._is_embedded_console(sender.Source)
+        args.Response = sender.Environment.CreateWebResourceResponse(
+            None, 204 if valid else 403, 'No Content' if valid else 'Forbidden', 'Cache-Control: no-store')
+        if valid:
+            self.begin_invoke(lambda: self._select_theme(mode))
+
+    def _select_theme(self, mode):
+        if self.disposed or mode == self.theme_mode or mode not in ('dark','light','system'):
+            return
+        self.theme_mode = mode
+        self._apply_appearance()
+        # This cache colours the native window before the browser profile loads.
+        try:
+            desktop.update_preferences(console_theme_mode=mode)
+        except OSError:
+            pass
+
+    def _surface_color(self):
+        rgb = desktop.SHELL_GRAPHITE if self.dark else desktop.SHELL_PAPER
+        return self.Color.FromArgb(*bytes.fromhex(rgb[1:]))
+
+    def _apply_appearance(self):
+        self.dark = desktop.shell_is_dark(self.theme_mode, self.system_dark)
+        self.host.SetAppearance(self.dark)
+        bg = self._surface_color()
         self.form.BackColor = bg
         self.root.BackColor = bg
         self.center.BackColor = bg
-        self.topbar.DefaultBackgroundColor = bg
-        self.local.DefaultBackgroundColor = bg
-        if self.console is not None:
-            self.console.DefaultBackgroundColor = bg
-        if self.remote is not None:
-            self.remote.DefaultBackgroundColor = bg
+        for view in (self.topbar,self.local,self.console,self.remote):
+            if view is not None:
+                view.DefaultBackgroundColor = bg
         self.sync()
+
+    def _on_theme_changed(self, dark):
+        self.system_dark = bool(dark)
+        if self.theme_mode == 'system':
+            self._apply_appearance()
 
     def _on_dpi_changed(self, dpi):
         self.dpi = int(dpi)

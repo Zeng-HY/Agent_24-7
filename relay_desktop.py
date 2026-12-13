@@ -154,6 +154,20 @@ def update_preferences(**changes):
         save_preferences(value)
 
 
+# Match the web workbench even before the first WebView has painted.
+SHELL_PAPER = '#fbfaf7'
+SHELL_GRAPHITE = '#1f1f1e'
+
+
+def shell_theme_mode():
+    value = preferences().get('console_theme_mode')
+    return value if value in ('dark', 'light') else 'system'
+
+
+def shell_is_dark(mode, system_dark):
+    return bool(system_dark) if mode == 'system' else mode == 'dark'
+
+
 CONSOLE_DEFAULT_SIZE=(1360,860)  # logical pixels
 CONSOLE_MIN_SIZE=(920,580)       # logical pixels
 

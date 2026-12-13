@@ -140,11 +140,12 @@ class DetectTests(Base):
         capabilities = manifest["capabilities"]
         self.assertTrue(capabilities["list"] and capabilities["read"] and capabilities["search"])
         self.assertEqual(capabilities["send_modes"], ["send"])
-        self.assertTrue(capabilities["approve"] and capabilities["waiting"])
+        self.assertTrue(capabilities["approve"] and capabilities["waiting"] and capabilities["answer"])
+        self.assertTrue(capabilities["new_projectless"])
         self.assertTrue(capabilities["stop"] and capabilities["new"] and capabilities["attachments"])
         self.assertTrue(capabilities["usage"])
         self.assertEqual(capabilities["statuses"], ["running", "waiting", "idle", "unknown"])
-        for name in ("open", "queue", "steer", "answer", "archive", "restore",
+        for name in ("open", "queue", "steer", "archive", "restore",
                      "delete", "slash_commands", "skills"):
             self.assertFalse(capabilities[name], name)
         self.assertEqual(capabilities["settings"], ["model", "permission"])
@@ -661,9 +662,9 @@ class CapabilitiesTests(ControlBase):
     def test_no_running_antigravity_says_so_for_sending_approving_and_stopping(self):
         self.build([fake.row("a")])
         now = antigravity.AGENT().capabilities_now(None, "a")
-        self.assertEqual(now["capabilities"], {"send_modes": [], "approve": False, "stop": False})
+        self.assertEqual(now["capabilities"], {"send_modes": [], "approve": False, "answer": False, "stop": False})
         self.assertEqual(now["notes"], {"send": antigravity.NOT_OPEN, "approve": antigravity.NOT_OPEN,
-                                        "stop": antigravity.NOT_OPEN})
+                                        "answer": antigravity.NOT_OPEN, "stop": antigravity.NOT_OPEN})
 
     def test_open_but_idle_can_send_and_approve_but_not_stop(self):
         self.build([fake.row("a")])
@@ -1087,6 +1088,68 @@ class ApprovalTests(ControlBase):
         self.assertEqual([option["label"] for option in question["options"]],
                          ["允许一次", "本对话里这条都允许", "拒绝"])
 
+    def test_native_questions_and_permissions_are_independent(self):
+        hub = self.hub([fake.waiting_step(), fake.question_step()])
+        agent = antigravity.AGENT()
+        state = agent.state("a")
+        self.assertEqual(state["status"], "waiting")
+        approval, card = state["questions"]
+        self.assertEqual((approval["kind"], card["kind"]), ("approval", "question"))
+        first, second = card["questions"]
+        self.assertFalse(first["isMultiple"])
+        self.assertTrue(second["isMultiple"])
+        self.assertTrue(first["isOther"])
+        self.assertEqual(first["question"], "选择主题")
+        payload = {"id": "a", "question_id": card["id"], "answer_revision": card["answer_revision"],
+                   "answers": {first["id"]: ["深色"], second["id"]: ["PDF", "文档"]}}
+        self.assertTrue(agent.answer(payload)["accepted"])
+        native = fake.question_step()["requestedInteraction"]["askQuestion"]["questions"]
+        self.assertEqual(hub.calls("HandleCascadeUserInteraction")[0]["body"], {
+            "cascadeId": "a", "interaction": {"trajectoryId": "traj-1", "stepIndex": 7,
+                "askQuestion": {"responses": [{**native[0], "selectedOptionIds": ["dark"]},
+                                              {**native[1], "selectedOptionIds": ["pdf", "doc"]}]}}})
+        self.assertEqual(agent.state("a")["questions"], [])
+        with self.assertRaises(antigravity.ControlError) as caught:
+            agent.answer(payload)
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(len(hub.calls("HandleCascadeUserInteraction")), 1)
+
+    def test_mobile_multi_select_can_include_a_write_in(self):
+        hub = self.hub([fake.question_step()])
+        agent = antigravity.AGENT()
+        card = agent.state("a")["questions"][0]
+        first, second = [q["id"] for q in card["questions"]]
+        agent.answer({"id":"a", "question_id":card["id"], "answer_revision":card["answer_revision"],
+                      "answers":{first:["浅色"], second:["PDF", "附上源文件", "文档"]}})
+        answer = hub.calls("HandleCascadeUserInteraction")[0]["body"]["interaction"]["askQuestion"]["responses"][1]
+        self.assertEqual(answer["writeInResponse"], "附上源文件")
+        self.assertEqual(answer["selectedOptionIds"], ["pdf", "doc"])
+
+    def test_question_revalidation_and_invalid_answers_do_not_post(self):
+        hub = self.hub([fake.question_step()])
+        agent = antigravity.AGENT()
+        card = agent.state("a")["questions"][0]
+        first, second = [q["id"] for q in card["questions"]]
+        for answers in ({"decision": ["允许一次"]}, {first: ["浅色"]}, {first: [""], second: ["PDF"]},
+                        {first: ["浅色", "深色"], second: ["PDF"]}, {first: ["浅色"], second: ["补充一", "补充二"]}):
+            with self.assertRaises(antigravity.ControlError) as caught:
+                agent.answer({"id": "a", "question_id": card["id"], "answers": answers})
+            self.assertEqual(caught.exception.status, 400)
+        hub.steps[0]["requestedInteraction"]["askQuestion"]["questions"][0]["question"] = "新问题"
+        with self.assertRaises(antigravity.ControlError) as caught:
+            agent.answer({"id": "a", "question_id": card["id"], "answers": {first: ["浅色"], second: ["PDF"]}})
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(hub.calls("HandleCascadeUserInteraction"), [])
+
+    def test_answered_questions_are_not_shown_again(self):
+        step = fake.question_step()
+        step["askQuestion"] = step.pop("requestedInteraction")["askQuestion"]
+        self.assertEqual(len(antigravity._pending_steps({"steps": [step]})), 1)
+        step["completedInteractions"] = [{"response": {"askQuestion": {"responses": []}}}]
+        self.assertEqual(antigravity._pending_steps({"steps": [step]}), [])
+        step["status"] = "CORTEX_STEP_STATUS_DONE"
+        self.assertEqual(antigravity._pending_steps({"steps": [step]}), [])
+
     def test_the_real_command_action_has_the_command_words(self):
         self.hub([fake.waiting_step(action="command")])
         card = antigravity.AGENT().state("a")["questions"][0]
@@ -1392,7 +1455,17 @@ class NewConversationTests(ControlBase):
         self.assertEqual(caught.exception.status, 400)
         self.assertIn("不属于", str(caught.exception))
 
-    def test_no_project_cannot_make_a_conversation(self):
+    def test_explicit_projectless_creation_ignores_default_and_stale_folder(self):
+        self.build([fake.row("new-1", status="CASCADE_RUN_STATUS_IDLE")], transcripts={"new-1": [
+            fake.record(1, "USER_INPUT", "USER_EXPLICIT", antigravity.WARM_UP),
+            fake.record(2, "PLANNER_RESPONSE", "MODEL", "好的。")]})
+        self.hub()
+        runner = self.agentapi(stdout=json.dumps({"response": {"newConversation": {"conversationId": "new-1"}}}))
+        result = antigravity.AGENT().create({"text": "你好", "folder": str(self.personal), "projectless": True})
+        self.assertEqual(result["folder"], "")
+        self.assertNotIn("ANTIGRAVITY_PROJECT_ID", runner.calls[0]["env"])
+
+    def test_missing_projects_still_reject_a_specific_folder(self):
         self.build([fake.row("new-1", status="CASCADE_RUN_STATUS_IDLE")])
         self.hub()
         with patch.object(antigravity, "_projects", lambda: []):
@@ -1451,6 +1524,20 @@ class NewWorkerTests(ControlBase):
         with patch("new_conversations.threading.Thread"):
             self.service.submit(body)
         return rid
+
+    def test_projectless_worker_needs_no_projects_and_drops_inherited_project(self):
+        self.build_new()
+        hub = self.hub()
+        runner = self.agentapi(stdout=json.dumps({"response": {"newConversation": {"conversationId": "new-1"}}}))
+        with patch.object(antigravity, "_projects", return_value=[]), patch.dict(os.environ, {
+                "ANTIGRAVITY_PROJECT_ID": "inherited", "GEMINI_DEFAULT_PROJECT": "inherited"}):
+            rid = self.submit(folder="", projectless=True)
+            self.service._run(rid)
+        status = self.service.status(rid)
+        self.assertEqual((status["state"], status["folder"]), ("accepted", ""))
+        self.assertNotIn("ANTIGRAVITY_PROJECT_ID", runner.calls[0]["env"])
+        self.assertNotIn("GEMINI_DEFAULT_PROJECT", runner.calls[0]["env"])
+        self.assertEqual(len(hub.calls("SendUserCascadeMessage")), 1)
 
     def test_the_worker_makes_the_conversation_and_sends_the_first_words(self):
         self.build_new()
@@ -1551,6 +1638,26 @@ class NewWorkerTests(ControlBase):
                 models, _, note = antigravity._model_catalog()
                 self.assertEqual(models, [])
                 self.assertIn("模拟读取失败", note)
+
+    def test_desktop_picker_and_new_conversation_use_the_same_model(self):
+        self.build_new()
+        self.hub()
+        runner = self.agentapi(stdout=json.dumps({"response":{"newConversation":{"conversationId":"new-1"}}}))
+        state = fake.data_root(self.home) / "antigravity_state.pbtxt"
+        state.write_text("last_selected_agent_model:  B\n", encoding="utf-8")
+        replies = model_replies()
+        replies["GetPermissionSettings"] = {}
+        with patch.object(antigravity, "_rpc", side_effect=lambda method, body: replies[method]):
+            options = antigravity.AGENT().new_options(None)
+        self.assertEqual((options["default_model_label"], options["default_effort_label"]), ("Sample", "Light"))
+        self.assertEqual(antigravity._new_model_args({"model":"plain"}), ["--model=plain"])
+        rid = self.submit(projectless=True)
+        self.service._run(rid)
+        self.assertEqual(self.service.status(rid)["state"], "accepted")
+        self.assertIn("--model=sample-low", runner.calls[0]["args"])
+        state.write_text("last_selected_agent_model:  unknown\n", encoding="utf-8")
+        self.assertEqual(antigravity._new_model_args(None), [])
+        self.assertNotIn("default_model_id", antigravity.AGENT().new_options(None))
 
     def test_old_model_settings_and_confirmed_permission_reach_creation(self):
         self.build_new()

@@ -1,0 +1,207 @@
+/* Desktop controls keep their native disabled, recording and queue states. */
+html[data-console="1"][data-console-design="mono"] {
+  & #convView .cv-bottom {
+    container: mono-input / inline-size;
+    width: min(calc(100% - 24px), 740px);
+    padding: 0 0 18px;
+    margin-inline: auto;
+  }
+
+  & #convView .cv-row,
+  & #consoleMain #newSheet .new-composer {
+    background: var(--mono-in) !important;
+    border: 1px solid var(--mono-bd2) !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+    backdrop-filter: none;
+    transition: none;
+    &:focus-within {
+      border-color: color-mix(in srgb, var(--mono-acc) 70%, var(--mono-bd2)) !important;
+      outline: none;
+      box-shadow: none !important;
+    }
+  }
+
+  & #convView .cv-row:not(.is-recording) {
+    padding: 8px 8px 6px;
+    gap: 4px;
+    & .composer-tools { gap: 2px; }
+    & .composer-tools .composer-chip,
+    & .composer-tools .icon-btn,
+    & > :is(.mic-btn, #cvQueueBtn, .stop-turn, #cvBtn) {
+      border: 0;
+      border-radius: 6px;
+      min-height: 28px;
+      height: 28px;
+      background: transparent;
+      color: var(--mono-tx2);
+      box-shadow: none;
+    }
+    & .composer-tools .composer-chip,
+    & #cvQueueBtn { padding: 0 7px; font: 500 12.5px/1.3 var(--mono-font); }
+    & .composer-tools .icon-btn,
+    & > :is(.mic-btn, .stop-turn, #cvBtn) { width: 28px; padding: 5px; }
+    & :is(.icon-btn, .composer-chip, .mic-btn, #cvQueueBtn):not(#cvBtn):hover:not(:disabled) {
+      color: var(--mono-tx);
+      background: var(--mono-hov);
+    }
+    & .composer-tools :is(.is-plan,.is-full) { background: var(--mono-act); color: var(--mono-tx); }
+    & .stop-turn { order: 3; border: 1px solid var(--mono-bd2); }
+    & .stop-turn:hover { background: var(--mono-hov); }
+    & #cvBtn, & #cvBtn:not(:disabled) {
+      order: 4;
+      border-radius: 7px;
+      background: var(--mono-pri);
+      color: white;
+      box-shadow: none;
+    }
+    & #cvBtn:disabled { opacity: .45; }
+    & button svg { width: 17px; height: 17px; }
+  }
+  @container mono-input (min-width: 610px) {
+    & #convView .cv-row:has(#cvBtn[title="插话 (Enter)"]):has(#cvQueueBtn:not([hidden]))::after {
+      content: "Enter 插话";
+      order: 1;
+      color: var(--mono-tx3);
+      font-size: 11.5px;
+      pointer-events: none;
+    }
+    & #convView #cvQueueBtn::before { content: "Ctrl+Enter "; font-size: 11.5px; }
+  }
+  & #convView .cv-row.is-recording > .stop-turn { display: none; }
+  & #convView #cvText,
+  & #consoleMain #newSheet .new-composer textarea {
+    color: var(--mono-tx);
+    caret-color: var(--mono-acc);
+    font: 400 15px/24px var(--mono-font);
+    padding: 2px 5px;
+    min-width: 0;
+    &::placeholder { color: var(--mono-tx3); }
+  }
+  & #convView .queue-strip {
+    color: var(--mono-tx2);
+    background: var(--mono-side);
+    margin: 0 12px;
+    padding: 2px 4px;
+    border: 1px solid var(--mono-bd);
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+    & .queue-head { color: var(--mono-tx3); padding: 2px 6px; }
+    & .queue-row { min-height: 30px; padding: 0 2px 0 6px; }
+    & .queue-row p { font-size: 12.5px; }
+    & .queue-row button { min-height: 26px; padding: 2px 6px; color: var(--mono-tx2); }
+  }
+  & :is(#convView .cv-row, #newSheet .new-composer) {
+    & .reference-chip, & .remove-image span {
+      color: var(--mono-tx2);
+      background: var(--mono-sf);
+      border: 1px solid var(--mono-bd);
+    }
+    & .attachment-previews { max-width: 100%; }
+  }
+  @container (max-width:490px) {
+    & #consoleMain #newSheet .new-apps button[aria-checked=false] .new-app-name {display:none}
+    & #consoleMain #newSheet .new-apps button[aria-checked=false] {min-width:32px;justify-content:center}
+    & #consoleMain #newSheet .new-folder {padding-inline:4px;gap:3px}
+  }
+  & #consoleMain #newSheet {
+    & .sh-body { gap: 8px; min-width: 0; }
+    & .new-apps {
+      width: fit-content;
+      max-width: 100%;
+      flex-wrap: wrap;
+      gap: 2px;
+      padding: 2px;
+      border: 1px solid var(--mono-bd) !important;
+      border-radius: 7px;
+      background: var(--mono-sf) !important;
+      backdrop-filter: none;
+      box-shadow: none !important;
+    }
+    & .new-apps button {
+      flex: 0 1 auto;
+      min-height: 28px;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 5px;
+      color: var(--mono-tx2);
+      background: transparent;
+      font: 500 12.5px/1.3 var(--mono-font);
+      &[aria-checked="true"] { color: var(--mono-tx); background: var(--mono-act); box-shadow: none; }
+    }
+    & .new-composer { padding: 8px !important; }
+    & .new-composer textarea, & .new-composer textarea:focus { min-height: 72px; }
+    & .new-composer-bar { flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+    & .new-composer-bar > .hint { flex: 1 0 0; }
+    & .console-new-options-grid { display: contents; }
+    & .is-recording .console-new-options-grid { display: none; }
+    & .new-folder {
+      flex: 0 1 auto;
+      width: auto;
+      min-width: 0;
+      max-width: 100%;
+      min-height: 28px;
+      height: 28px;
+      padding: 0 6px;
+      gap: 4px;
+      border: 0;
+      border-radius: 6px;
+      color: var(--mono-tx2);
+      background: transparent;
+      box-shadow: none;
+      &:hover { color: var(--mono-tx); background: var(--mono-hov); }
+      & > span:nth-child(2) { display: flex; align-items: baseline; gap: 5px; }
+      & svg { width: 15px; height: 15px; }
+      & strong, & small { margin: 0; font: 500 12.5px/1.35 var(--mono-font); }
+      & strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      & small { color: var(--mono-tx3); flex: none; }
+    }
+    & .new-folder > span:last-child {
+      display:block; flex:none; font-size:0; width:6px; height:6px; margin:0 2px 3px;
+      border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(45deg);
+    }
+    & #newFolderChoice { max-width: min(19ch, 100%); }
+    & #newModelChoice { max-width: min(31ch, 100%); }
+    & :is(#newFolderPath,#newPermissionDetail) { display: none; }
+    & .new-permission-note {
+      margin: 0 4px;
+      color: var(--mono-tx2);
+      font: 400 12px/1.55 var(--mono-font);
+      overflow-wrap: anywhere;
+    }
+    & .new-composer-bar :is(#newAdd,#newBtn,.mic-btn) {
+      flex: none;
+      width: 28px;
+      height: 28px;
+      min-height: 28px;
+      padding: 5px !important;
+      border: 0;
+      border-radius: 7px;
+      color: var(--mono-tx2);
+      background: transparent;
+      & svg { width: 17px; height: 17px; }
+    }
+    & #newAdd:hover { background: var(--mono-hov); }
+    & .new-composer-bar #newBtn { color: white; background: var(--mono-pri); }
+    & #newStatus:empty { display: none; }
+  }
+  & .cside .cside-composer {
+    & textarea {
+      border: 1px solid var(--mono-bd2);
+      border-radius: 8px;
+      background: var(--mono-in);
+      color: var(--mono-tx);
+      caret-color: var(--mono-acc);
+      box-shadow: none;
+      &:focus { outline: none; border-color: var(--mono-acc); }
+    }
+    & .cside-composer-foot { margin-top: 5px; gap: 4px; }
+    & :is(.cside-picker-btn,.cside-queue,.cside-stop,.cside-send) {
+      border: 1px solid var(--mono-bd);
+      border-radius: 6px;
+      background: var(--mono-sf);
+      color: var(--mono-tx2);
+    }
+    & .cside-send { color: white; background: var(--mono-pri); }
+  }
+}

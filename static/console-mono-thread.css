@@ -1,0 +1,254 @@
+/* The scrollport spans the pane, while its padding centers the reading column. */
+html[data-console="1"][data-console-design="mono"] {
+  & #convView #cvMsgs {
+    padding: 26px max(18px, calc((100% - 740px) / 2)) 20px;
+  }
+  & #consoleWall #convView #cvMsgs,
+  & :is(#consoleAuxPane, #consoleWall) .cside-msgs {
+    padding: 12px max(12px, calc((100% - 740px) / 2)) 18px;
+  }
+
+  & :is(#convView #cvMsgs, .cside-msgs) {
+    --console-prose-font: "Source Serif 4", var(--mono-font);
+    --console-ui-font: var(--mono-font);
+    --console-mono-font: var(--mono-monospace);
+    --text: var(--mono-tx);
+    --muted: var(--mono-tx2);
+    --line: var(--mono-bd);
+    --blue: var(--mono-link);
+    --console-side-border: var(--mono-bd);
+    --console-side-canvas: var(--mono-sf);
+    background: var(--mono-bg);
+    color: var(--mono-tx);
+    overflow-wrap: anywhere;
+    font: 15px/1.65 var(--mono-font);
+
+    & > :first-child { margin-top: 0 }
+    & .bub.user, & .cside-user {
+      box-sizing: border-box;
+      max-width: min(100%, 540px);
+      margin-left: auto;
+      padding: 9px 14px;
+      border: 0;
+      border-radius: 10px;
+      background: var(--mono-sf);
+      color: var(--mono-tx);
+      box-shadow: none;
+      font: inherit;
+      word-break: normal;
+    }
+    & .bub.assistant, & .cside-reply {
+      background: transparent;
+      border: 0;
+      font: inherit;
+      word-break: normal;
+    }
+    & .bub.assistant .reply-text { letter-spacing: normal }
+    & .bub.assistant .reply-text > p { margin: 0 0 12px }
+    & .bub.assistant .reply-text > :last-child { margin-bottom: 0 }
+    & .bub.assistant .reply-text > .table-scroll {
+      margin-inline: 0;
+      width: 100%;
+      max-width: 100%;
+      border-radius: 8px;
+    }
+    & :is(.bub.assistant .reply-text, .cside-reply, .activity-progress) :not(pre) > code {
+      padding: 1px 5px;
+      border: 0;
+      border-radius: 4px;
+      background: var(--mono-sf);
+      color: var(--mono-tx);
+      font: 13px/1.5 var(--mono-monospace);
+      white-space: normal;
+    }
+    & a.inline-file, & a.inline-file:hover {
+      display: inline;
+      padding: 0;
+      margin: 0;
+      border: 0;
+      background: transparent;
+      color: var(--mono-link);
+      font: inherit;
+    }
+    & a.inline-file:hover { text-decoration: underline !important }
+    & .answer-file {
+      border-color: var(--mono-bd);
+      background: var(--mono-bg);
+      border-radius: 8px;
+    }
+    & .answer-file:not(.missing) .answer-file-name,
+    & .reply-text a { color: var(--mono-link) }
+    & .bub.assistant.note .reply-text, & .cside-pending-tag, & .cside-note,
+    & .activity-clock, & .evt { color: var(--mono-tx2); font-size: 13px }
+    & .bub.thinking.long::after { background: var(--mono-bg); padding-inline: 6px }
+    & .bub.picked { outline: 1px solid var(--mono-bd2); transform: none }
+
+    & .activity-group { margin: 8px 0; font: 13px/1.5 var(--mono-font) }
+    & .activity-heading {
+      min-height: 32px;
+      color: var(--mono-tx2);
+      font: inherit;
+    }
+    & .activity-body { border: 0; margin: 4px 0 8px; padding: 0 }
+    & .activity-progress { font: 14px/1.65 var(--mono-font) }
+    & :is(.activity-item, details.tools, .cside-tools, .code-wrap) {
+      box-sizing: border-box;
+      max-width: 100%;
+      margin: 8px 0;
+      padding: 0;
+      border: 1px solid var(--mono-bd);
+      border-radius: 8px;
+      background: var(--mono-bg);
+      color: var(--mono-tx2);
+    }
+    & :is(.activity-item, details.tools, .cside-tools) > summary,
+    & .code-wrap > .code-head {
+      box-sizing: border-box;
+      min-height: 34px;
+      padding: 6px 12px;
+      font: 12.5px/1.5 var(--mono-font);
+      color: var(--mono-tx2);
+    }
+    & .activity-title { color: var(--mono-tx); font: inherit }
+    & .activity-item summary::after { margin-inline-start: auto }
+    & .activity-mark[data-status="completed"] { background: var(--mono-add) }
+    & .activity-mark[data-status="failed"] { background: var(--mono-del) }
+    & .activity-mark[data-status="running"] { background: var(--mono-acc); box-shadow: none }
+    & .activity-error { color: var(--mono-del) }
+    & .activity-item > .code-wrap {
+      margin: 0;
+      border: 0;
+      border-top: 1px solid var(--mono-bd);
+      border-radius: 0;
+    }
+    & .activity-item > .code-wrap:last-child { border-radius: 0 0 7px 7px }
+    & .code-wrap { overflow: hidden }
+    & .code-wrap > .code-head {
+      padding-block: 2px;
+      border-bottom: 1px solid var(--mono-bd);
+    }
+    & .code-head > button {
+      min-height: 26px;
+      border-radius: 5px;
+      color: var(--mono-tx2);
+      font: 12px/1.4 var(--mono-font);
+    }
+    & .code-head > button:hover { background: var(--mono-hov); color: var(--mono-tx) }
+    & .code-wrap > pre, & .cside-tools > pre, & details.tools > .tool {
+      margin: 0;
+      padding: 8px 12px;
+      background: var(--mono-code);
+      color: var(--mono-tx);
+      font: 13px/20px var(--mono-monospace);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: normal;
+      overflow: auto;
+    }
+    & .code-wrap.original-lines > pre { white-space: pre; overflow-wrap: normal }
+    & .prose-fence > pre { font: 16px/1.65 var(--console-prose-font) }
+    & .cside-tools > pre { border-top: 1px solid var(--mono-bd) }
+    & .cside-tools > summary { cursor: pointer }
+    & .file-change {
+      align-items: center;
+      gap: 4px 10px;
+      min-height: 32px;
+      padding: 5px 12px;
+      border: 1px solid var(--mono-bd);
+      border-radius: 8px;
+      background: var(--mono-bg);
+      color: var(--mono-link);
+      font: 13px/1.5 var(--mono-font);
+    }
+    & .file-change small { margin-inline-start: auto; white-space: normal; color: var(--mono-tx2) }
+    & .file-change:hover { background: var(--mono-hov) }
+  }
+
+  /* Keep the glass layout's scrolling question body and reachable submit row. */
+  & #cvOpts .ask-pill {
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 1px solid var(--mono-bd2);
+    border-radius: 8px;
+    background: var(--mono-sf);
+    color: var(--mono-tx);
+    font-family: var(--mono-font);
+    & .ask-dot { background: var(--mono-acc); box-shadow: none }
+    & .ask-text { white-space: normal; overflow-wrap: anywhere }
+    & .ask-go { color: var(--mono-tx2) }
+  }
+  & :is(#cvOpts, #cvMsgs, .cside-cards) {
+    & .codex-card {
+      min-width: 0;
+      padding: 12px 14px;
+      border: 1px solid var(--mono-bd2);
+      border-radius: 8px;
+      background: var(--mono-bg);
+      backdrop-filter: none;
+      box-shadow: none;
+      color: var(--mono-tx);
+      font: 14px/1.5 var(--mono-font);
+      overflow-wrap: anywhere;
+    }
+    & .card-state, & .gc-head, & .gc-note { color: var(--mono-tx2) }
+    & .gc-error { color: var(--mono-del) }
+    & .gc-wrap :is(.gc-choice, .gc-write, .card-actions button),
+    & .codex-card .card-actions button {
+      min-height: 32px;
+      border: 1px solid var(--mono-bd2);
+      border-radius: 6px;
+      background: var(--mono-in);
+      box-shadow: none;
+      color: var(--mono-tx);
+      font: 13px/1.5 var(--mono-font);
+      transition: none;
+    }
+    & .gc-wrap :is(.gc-choice, .gc-write, .card-actions button):enabled:hover {
+      transform: none;
+      box-shadow: none;
+      background: var(--mono-hov);
+    }
+    & .gc-wrap .gc-choice[aria-checked="true"] {
+      border-color: var(--mono-sel);
+      background: var(--mono-act);
+    }
+    & .gc-wrap .choice-dot { border-color: var(--mono-tx3) }
+    & .gc-wrap .gc-choice[aria-checked="true"] .choice-dot {
+      border-color: var(--mono-sel);
+      background: var(--mono-in);
+    }
+    & .gc-wrap .gc-detail {
+      border-radius: 5px;
+      background: var(--mono-code);
+      font-family: var(--mono-monospace);
+    }
+    & .gc-wrap .gc-other {
+      box-sizing: border-box;
+      max-width: 100%;
+      border: 1px solid var(--mono-bd2);
+      border-radius: 6px;
+      background: var(--mono-in);
+      color: var(--mono-tx);
+    }
+    & .gc-wrap .card-actions button.gc-submit:enabled {
+      background: var(--mono-pri);
+      border-color: var(--mono-pri);
+      color: var(--mono-bg);
+    }
+    & .gc-wrap .card-actions button:disabled {
+      background: var(--mono-sf);
+      color: var(--mono-tx3);
+      box-shadow: none;
+    }
+    & .gc-wrap :is(button, .gc-other):focus-visible { outline-color: var(--mono-acc) }
+  }
+  & #diffSheet .diff-content {
+    --diff-add: color-mix(in srgb, var(--mono-add) 14%, var(--mono-bg));
+    --diff-delete: color-mix(in srgb, var(--mono-del) 14%, var(--mono-bg));
+    background: var(--mono-code);
+    color: var(--mono-tx);
+    & :is(.diff-line, .diff-cell, .diff-range) { font-family: var(--mono-monospace) }
+    & .diff-number { color: var(--mono-tx2) }
+    & .diff-range { background: var(--mono-sf) }
+  }
+}

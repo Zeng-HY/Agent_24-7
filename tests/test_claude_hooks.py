@@ -907,6 +907,35 @@ class HookControlStateAndStopTests(unittest.TestCase):
             self.assertFalse(state["available"])
             self.assertFalse(state["on_screen"])
 
+    def test_missing_stop_hook_for_an_exited_headless_worker(self):
+        now = [100.0]
+        item = {**ITEM, "headless": True}
+        bridge = claude_hooks.Bridge(log=lambda _: None, sessions=lambda:[item], clock=lambda:now[0])
+        bridge.refresh_sessions()
+        bridge.handle({"hook_event_name":"UserPromptSubmit","session_id":"cli-1"})
+        bridge.handle({"hook_event_name":"PreToolUse","session_id":"cli-1","tool_name":"Glob","tool_use_id":"g"})
+        ctrl = claude_control.Controller(self._make_desktop()[0])
+        ctrl.hooks = bridge
+        with patch("claude_control.chats.summary",return_value={"status":"unknown"}), \
+             patch("claude_control.chats.conv_path",return_value=None), \
+             patch("claude_headless.is_busy_headless",return_value=False) as busy:
+            self.assertTrue(ctrl._hook_status(item)["running"])
+            now[0] += chats.STALE_SECONDS + 1
+            stale = ctrl._hook_status(item)
+            self.assertFalse(stale["running"])
+            state = ctrl._apply_hook_status(item, {"stop_token":"old"}, stale)
+            self.assertFalse(state["hook_queue_available"])
+            self.assertNotIn("stop_token", state)
+            self.assertTrue(ctrl._hook_status(ITEM)["running"])  # native desktop may still be running
+            busy.return_value = True
+            self.assertTrue(ctrl._hook_status(item)["running"])  # quiet but still alive
+            bridge.request_stop(item["id"])
+            self.assertTrue(ctrl._hook_status(item)["running"])
+            busy.return_value = False
+            self.assertFalse(ctrl._hook_status(item)["running"])
+            bridge.handle({"hook_event_name":"UserPromptSubmit","session_id":"cli-1"})
+            self.assertTrue(ctrl._hook_status(item)["running"])
+
     def test_hook_running_cross_checks_record_for_pc_manual_stop(self):
         wall = [1767323700.0]
         bridge = claude_hooks.Bridge(log=lambda text: None, sessions=lambda: [ITEM], wall_clock=lambda: wall[0])

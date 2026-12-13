@@ -416,6 +416,17 @@ class Agent:
     def new_own_folders(self, svc) -> list[tuple[str, str, str | None]]:
         return []
 
+    @staticmethod
+    def _with_default_model(options: dict, model_id, effort=None) -> dict:
+        """Expose the desktop selection only if it resolves to a currently offered model."""
+        model = next((m for m in options["models"] if m.get("id") == model_id), None) if model_id else None
+        if model:
+            options.update(default_model_id=model["id"], default_model_label=model["label"])
+            level = next((e for e in model.get("efforts", []) if e.get("id") == effort), None)
+            if level:
+                options.update(default_effort_id=level["id"], default_effort_label=level["label"])
+        return options
+
     def new_options(self, svc) -> dict:
         raise Unsupported("这个助手还没有模型选项")
 

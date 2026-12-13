@@ -860,7 +860,12 @@ class ClaudeAgent(Agent):
             }
         if not res.get("models") and claude_headless.can_run_headless():
             res = {**res, "models": claude_headless.default_new_models(), "note": ""}
-        return res
+        # The SDK labels its default alias "Default (recommended)" and provides its resolved model ID.
+        default = next((m for m in res["models"] if m["id"] == "default"), {})
+        resolved = default.get("model_id")
+        model = next((m for m in res["models"] if m["id"] != "default" and resolved
+                      and resolved in (m["id"], m.get("model_id"))), None)
+        return self._with_default_model(res, model["id"] if model else None)
 
     def validate_new_permission(self, permission: str, confirmed: bool) -> None:
         from claude_control import MODE_DESCRIPTIONS

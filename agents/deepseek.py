@@ -366,7 +366,9 @@ class DeepSeekAgent(Agent):
         support = raw_support if isinstance(raw_support, dict) else {}
         routable = set(catalog.get("routableProviders") or [])
         groups = [g for g in catalog.get("groups") or [] if not routable or g.get("id") in routable]
-        return {
+        default = catalog.get("default") if isinstance(catalog.get("default"), dict) else {}
+        model = f"{default.get('provider')}/{default.get('model')}"
+        return self._with_default_model({
             "models": [
                 {
                     "id": f"{g['id']}/{m['id']}",
@@ -382,7 +384,7 @@ class DeepSeekAgent(Agent):
                 for m in g.get("models") or []
             ],
             "note": "",
-        }
+        }, model, default.get("reasoningEffort"))
 
     def validate_new_permission(self, permission: str, confirmed: bool) -> None:
         import deepseek_control

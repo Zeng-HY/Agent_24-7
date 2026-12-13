@@ -9,10 +9,11 @@
   'use strict';
 
   const DETAIL_LINES = 12;       // detail 超过 12 行折叠
-  const owned = [];              // 自己画进 #cvOpts 的节点
-  const drafts = new Map();      // 对话 key -> {labels, text, busy, error}
-  let painted = '';              // 上一次画的内容，没变就不重画（保住输入框焦点）
-  let current = '';              // 上一次画的是哪个对话
+  // 主窗、侧边对话和分屏各自保留卡片及草稿，刷新和提交只影响所在窗格。
+  function makeView(box, refresh) {
+    return {box, refresh, drafts: new Map(), wrap: null, painted: '', current: ''};
+  }
+  const main = makeView(null, me => window.genericAgentUI?.refresh(me, true));
 
   const uid = () => [...crypto.getRandomValues(new Uint8Array(16))].map(v => v.toString(16).padStart(2, '0')).join('');
   const chatKeyOf = me => me.app + ':' + me.id;
@@ -22,10 +23,11 @@
     ? text.replace(/请在电脑上(?:处理|回答)/g, '当前无法直接提交，请在原窗口处理')
     : text;
 
-  function store(me) {
+  function store(me, view) {
+    const drafts = view.drafts;
     const key = chatKeyOf(me);
     let st = drafts.get(key);
-    if (!st) { st = { labels: {}, text: {}, busy: '', error: '' }; drafts.set(key, st); }
+    if (!st) { st = { view, labels: {}, text: {}, busy: '', error: '' }; drafts.set(key, st); }
     return st;
   }
 
@@ -54,14 +56,44 @@
     return text ? [text] : [];
   }
 
-  function allAnswered(card, st) {
-    return (card.questions || []).every(q => answerOf(st, q).length > 0);
+  const glass = () => desktop() && document.documentElement.dataset.consoleSkin === 'glass';
+
+  function cardTitle(me, card, state) {
+    const title = el('div', 'card-title', titleOf(me, card));
+    if (glass()) title.insertAdjacentHTML('beforeend', Agents.icon(me.app));
+    title.append(state);
+    return title;
   }
 
-  function clear() {
-    for (const node of owned.splice(0)) { try { node.remove(); } catch (e) {} }
-    painted = '';
-    current = '';
+  function writeOption(choices, field, question) {
+    const toggle = el('button', 'gc-write', '自己填写');
+    toggle.type = 'button';
+    toggle.disabled = field.disabled;
+    toggle.setAttribute('aria-label', question + '，自己填写');
+    function reveal(open) {
+      field.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+    }
+    reveal(!!field.value);
+    toggle.onclick = () => {
+      reveal(field.hidden || !!field.value);
+      if (!field.hidden) field.focus();
+    };
+    field.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.isComposing && !field.value) {
+        event.stopPropagation();
+        reveal(false);
+        toggle.focus();
+      }
+    });
+    choices.append(toggle);
+    return () => reveal(false);
+  }
+
+  function clear(view = main) {
+    view.wrap?.remove();
+    view.wrap = null;
+    view.painted = view.current = '';
   }
 
   function detailBlock(card) {
@@ -89,29 +121,29 @@
     for (const q of card.questions || []) answers[String(q.id)] = answerOf(st, q);
     st.busy = '正在提交…';
     st.error = '';
-    paint(me, control, true);
+    paint(me, control, true, st.view);
     const body = { id: me.id, request_id: uid(), question_id: card.id, answers };
     if (card.answer_revision) body.answer_revision = card.answer_revision;
     try {
       const result = await api('/api/agents/' + encodeURIComponent(me.app) + '/answer', body);
       st.busy = '';
-      st.labels = {}; st.text = {};
+      for (const q of card.questions) { delete st.labels[q.id]; delete st.text[q.id]; }
+      if (st.view.current !== chatKeyOf(me)) return;
       toast((result && result.text) || '已提交');
-      paint(me, control, true);
-      await window.genericAgentUI?.refresh(me, true);
+      paint(me, {...control, questions: control.questions.filter(c => c.id !== card.id)}, true, st.view);
+      await st.view.refresh(me);
     } catch (e) {
       // 失败：原因写在卡片下面，已选、已填的内容不动。
       st.busy = '';
+      if (st.view.current !== chatKeyOf(me)) return;
       st.error = (e && e.message) || '没有提交成功';
-      paint(me, control, true);
+      paint(me, control, true, st.view);
     }
   }
 
   function paintApproval(me, control, card, st) {
     const wrap = el('div', 'codex-card');
-    const title = el('div', 'card-title', titleOf(me, card));
-    title.append(el('span', 'card-state', '等你批准'));
-    wrap.append(title);
+    wrap.append(cardTitle(me, card, el('span', 'card-state', '等你批准')));
     const detail = detailBlock(card);
     if (detail) { wrap.append(detail.box); if (detail.more) wrap.append(detail.more); }
     const q = (card.questions || [])[0] || {};
@@ -141,19 +173,34 @@
   function paintQuestion(me, control, card, st, direct) {
     const wrap = el('div', 'codex-card');
     const heading = titleOf(me, card);
-    const title = el('div', 'card-title', heading);
-    title.append(el('span', 'card-state', '等你回答'));
-    wrap.append(title);
+    const progress = el('span', 'card-state', '等你回答');
+    progress.setAttribute('aria-live', 'polite');
+    wrap.append(cardTitle(me, card, progress));
+    const content = glass() && !direct ? el('div', 'gc-body') : wrap;
+    if (content !== wrap) wrap.append(content);
     const detail = detailBlock(card);
-    if (detail) { wrap.append(detail.box); if (detail.more) wrap.append(detail.more); }
+    if (detail) { content.append(detail.box); if (detail.more) content.append(detail.more); }
     const why = whyBlocked(me, card, control);
     const busy = !!st.busy;
+    const update = () => {
+      const count = card.questions.filter(q => answerOf(st, q).length).length;
+      const go = wrap.querySelector('.gc-submit');
+      if (go) go.disabled = busy || !!why || count !== card.questions.length;
+      if (glass() && card.questions.length > 1) {
+        const label = '已答 ' + count + ' / ' + card.questions.length;
+        if (progress.textContent !== label) progress.textContent = label;
+      }
+    };
     for (const q of card.questions || []) {
       const block = el('div', 'gc-q');
       // 标题已经用了第一题的 header 时不再重复一遍。
       if (q.header && q.header !== q.question && q.header !== heading) block.append(el('div', 'gc-head', q.header));
-      block.append(el('b', '', q.question || ''));
+      const prompt = el('b', '', q.question || '');
       const multiple = !!q.isMultiple;
+      if (multiple) prompt.append(el('small', 'gc-head', ' · 可多选'));
+      block.append(prompt);
+      const choices = el('div', 'gc-options');
+      let closeWrite;
       const chosen = st.labels[q.id] || [];
       const typed = String(st.text[q.id] || '');
       for (const option of q.options || []) {
@@ -161,6 +208,7 @@
         if (!label) continue;
         const row = el('button', 'option-card gc-choice');
         row.type = 'button';
+        row.value = label;
         row.setAttribute('role', multiple ? 'checkbox' : 'radio');
         row.setAttribute('aria-checked', String(!typed && chosen.includes(label)));
         row.append(el('span', 'choice-dot'));
@@ -180,13 +228,22 @@
           const now = st.labels[q.id] || [];
           st.labels[q.id] = multiple ? (now.includes(label) ? now.filter(v => v !== label) : now.concat([label])) : [label];
           st.text[q.id] = '';
-          paint(me, control, true);
+          for (const optionRow of block.querySelectorAll('.gc-choice')) {
+            const selected = st.labels[q.id].includes(optionRow.value);
+            optionRow.setAttribute('aria-checked', String(selected));
+          }
+          const field = block.querySelector('.gc-other');
+          if (field) field.value = '';
+          closeWrite?.();
+          update();
         };
-        block.append(row);
+        choices.append(row);
       }
+      if (choices.childElementCount) block.append(choices);
       if (!direct && (q.isOther === true || q.isSecret === true)) {
         const field = el(q.isSecret ? 'input' : 'textarea', 'gc-other');
         if (q.isSecret) field.type = 'password';
+        else field.rows = 1;
         field.placeholder = q.isSecret ? '写下答案（只用于这一次提交）' : '也可以自己填写';
         field.setAttribute('aria-label', (q.question || '答案') + '：自己填写');
         field.value = typed;
@@ -195,26 +252,32 @@
           const value = field.value;
           if ((st.text[q.id] || '') === value) return;
           st.text[q.id] = value;
-          if (value.trim()) st.labels[q.id] = [];
-          // 只更新「提交」的可点状态，不重画整张卡（免得输入框丢焦点）。
-          const go = wrap.querySelector('.gc-submit');
-          if (go) go.disabled = busy || !!why || !allAnswered(card, st);
+          if (value.trim()) {
+            st.labels[q.id] = [];
+            for (const row of block.querySelectorAll('.gc-choice')) row.setAttribute('aria-checked', 'false');
+          }
+          update();
         });
+        if (glass() && choices.childElementCount && !q.isSecret) {
+          field.placeholder = '填写你的回答';
+          closeWrite = writeOption(choices, field, q.question || '答案');
+        }
         block.append(field);
       }
       if (!direct && !(q.isOther === true || q.isSecret === true) && !(q.options || []).length) {
         block.append(el('div', 'gc-note', localHint('这一题没有可选的答案，请在电脑上回答。')));
       }
-      wrap.append(block);
+      content.append(block);
     }
     if (!direct) {
       const actions = el('div', 'card-actions');
       const go = el('button', 'big gc-submit', busy ? '提交中…' : '提交');
       go.type = 'button';
-      go.disabled = busy || !!why || !allAnswered(card, st);
+      if (glass() && !busy) go.textContent = '提交回答';
       go.onclick = () => submit(me, control, card, st);
       actions.append(go);
       wrap.append(actions);
+      update();
     }
     if (why) wrap.append(el('div', 'gc-note', why));
     if (st.error) wrap.append(el('div', 'gc-note gc-error', st.error));
@@ -388,21 +451,23 @@
     }
   }
 
-  function paint(me, control, force) {
-    const box = $('cvOpts');
+  function paint(me, control, force, view = main) {
+    const box = view.box || $('cvOpts');
     if (!box || !me) return;
-    if (!Agents.isGenericLayout(me.app)) { clear(); clearChoices(); return; }
-    showChoices(me, control);
+    if (!Agents.isGenericLayout(me.app)) { clear(view); if (view === main) clearChoices(); return; }
+    if (view === main) showChoices(me, control);
     const cards = (Array.isArray(control && control.questions) ? control.questions : [])
       .filter(c => c && c.status === 'pending' && Array.isArray(c.questions) && c.questions.length);
-    if (!cards.length) { clear(); return; }
-    const st = store(me);
+    if (!cards.length) { clear(view); return; }
+    const st = store(me, view);
     const sig = JSON.stringify([me.app, me.id, st.busy, st.error,
       cards.map(c => [c.id, c.kind, c.status, c.title, c.detail, c.expires_at, c.answer_revision, c.questions]),
       (control && control.capabilities_now) || null, (control && control.capability_notes) || null]);
-    if (!force && painted === sig && current === chatKeyOf(me) && owned.length && owned.every(n => n.isConnected)) return;
-    // 只清自己画的，别人的卡片留着。
-    for (const node of owned.splice(0)) { try { node.remove(); } catch (e) {} }
+    if (!force && view.painted === sig && view.wrap?.isConnected) return;
+    const sameChat = view.current === chatKeyOf(me);
+    const scroll = sameChat ? box.scrollTop : 0;
+    const innerScroll = sameChat && view.wrap?.querySelector('.gc-body')?.scrollTop;
+    view.wrap?.remove();
     const wrap = el('div', 'gc-wrap');
     wrap.dataset.owner = 'generic';
     for (const card of cards) {
@@ -414,20 +479,31 @@
         : paintQuestion(me, control, card, st, direct));
     }
     box.append(wrap);
-    owned.push(wrap);
-    painted = sig;
-    current = chatKeyOf(me);
+    box.scrollTop = scroll;
+    const body = wrap.querySelector('.gc-body');
+    if (body && innerScroll) body.scrollTop = innerScroll;
+    view.wrap = wrap;
+    view.painted = sig;
+    view.current = chatKeyOf(me);
   }
 
   const css = el('style');
   css.id = 'genericCardsStyle';
   css.textContent = [
-    '.gc-wrap{margin:6px 0}',
+    '.gc-wrap{margin:6px 0;overflow-wrap:anywhere}',
+    '#cvOpts:has(.gc-q){max-height:52dvh;overscroll-behavior:contain}',
+    '.gc-wrap .codex-card,.gc-wrap .gc-choice:not([aria-checked=true]),.gc-wrap .gc-other{background:var(--card,var(--bg));color:var(--text)}',
+    '.gc-choice[role=checkbox] .choice-dot{border-radius:5px}',
+    '.gc-wrap .gc-choice[aria-checked=true]{background:color-mix(in srgb,var(--blue) 10%,transparent);color:var(--text)}',
+    '.gc-choice>span:last-child{min-width:0;white-space:pre-wrap}',
     '.gc-detail{font:13px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:8px 10px;border-radius:10px;background:var(--bg);max-height:240px;overflow:hidden}',
     '.gc-detail.gc-open{max-height:none}',
     '.gc-more{border:0;background:transparent;color:var(--blue);padding:6px 0;font-size:13px}',
     '.gc-question{font-size:15px;margin:8px 0}',
-    '.gc-q{margin:12px 0 0}.gc-q>b{display:block;font-size:15px;font-weight:600;margin:0 0 6px}',
+    '.gc-wrap .codex-card:has(.gc-q){margin:6px 0;padding:12px}.gc-wrap .card-actions:has(.gc-submit){margin-top:10px}',
+    '.gc-q{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:10px 0 0}',
+    '.gc-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px}',
+    '.gc-q .gc-choice{margin:0;min-width:0;padding:9px 12px}.gc-q>b{font-size:15px;font-weight:600;white-space:pre-wrap}',
     '.gc-head{font-size:13px;color:var(--muted);margin:0 0 4px}',
     '.gc-other{width:100%;box-sizing:border-box;min-height:44px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;font:inherit;font-size:15px;background:#fff;color:var(--text);resize:vertical}',
     '.gc-choice{gap:10px;align-items:flex-start}.gc-choice b{font-weight:500}',
@@ -435,5 +511,10 @@
   ].join('');
   document.head.append(css);
 
-  window.genericCards = { paint, permissionLabel, globalPermissionOption, clear() { clear(); clearChoices(); } };
+  function mount(box, refresh) {
+    const view = makeView(box, refresh);
+    return {paint: (me, control) => paint(me, control, false, view), clear: () => clear(view)};
+  }
+
+  window.genericCards = { paint, mount, permissionLabel, globalPermissionOption, clear() { clear(); clearChoices(); } };
 })();

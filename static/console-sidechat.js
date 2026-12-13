@@ -1,7 +1,6 @@
 (() => {
   'use strict';
 
-  const optionsCache = new Map();
   const commandsCache = new Map();
   function cached(cache, url) {
     if (!cache.has(url)) cache.set(url, window.api(url).catch(error => {
@@ -93,7 +92,9 @@
     composerFoot.append(settingsBar, controls);
     composer.append(menu, input, composerFoot);
     pane.append(msgs, latest);
-    root.append(header, setup, pane, quoteBox, composer);
+    const cards = node('div', 'cside-cards');
+    const cardView = window.genericCards?.mount?.(cards, refresh);
+    root.append(header, setup, pane, cards, quoteBox, composer);
     containerEl.append(root);
     latest.hidden = stop.hidden = menu.hidden = true;
 
@@ -159,7 +160,7 @@
 
       function syncLabel() {
         const hit = items.find(it => it.value === currentVal) || items[0];
-        const txt = hit ? hit.label : '默认';
+        const txt = hit ? hit.buttonLabel || hit.label : '默认';
         btn.replaceChildren();
         if (prefixLabel) btn.append(node('span', 'cside-picker-prefix', prefixLabel));
         btn.append(node('span', 'cside-picker-val', txt));
@@ -332,15 +333,16 @@
 
     async function loadSettings(box, forApp) {
       try {
-        const data = await cached(optionsCache, '/api/chat/new/options?app=' + enc(forApp));
+        const data = await window.api('/api/chat/new/options?app=' + enc(forApp));
         if (dead || conv || app !== forApp || !composerFoot.contains(box)) return;
         box.replaceChildren();
         const models = Array.isArray(data.models) ? data.models : [];
+        const auto = agents.modelDefault(data);
         let effortWrap = null;
 
         function rebuildEfforts(modelId) {
           if (effortWrap) { effortWrap.remove(); effortWrap = null; }
-          const hit = models.find(m => (m.id ?? m.model_id ?? m.value) === modelId) || models[0];
+          const hit = models.find(m => (m.id ?? m.model_id ?? m.value) === (modelId || auto.id));
           const efforts = hit?.efforts || data.efforts || data.reasoning_efforts || [];
           if (!Array.isArray(efforts) || !efforts.length) { delete picked.effort; return; }
           const opts = [{value: '', label: '默认档位'}];
@@ -348,11 +350,14 @@
             const value = typeof item === 'string' || typeof item === 'number' ? item : (item.value ?? item.id ?? item.name);
             if (hasVal(value)) opts.push({value, label: item.label || item.name || EFFORT_ZH[value] || String(value)});
           }
-          const rawDef = hit?.default_effort ?? data.defaults?.effort ?? data.default_effort;
+          const rawDef = modelId ? hit?.default_effort : auto.effort ?? data.defaults?.effort ?? data.default_effort;
           const defEff = hasVal(rawDef) ? rawDef : '';
           const initEff = opts.some(o => o.value === defEff) ? defEff : '';
-          if (hasVal(initEff)) picked.effort = initEff; else delete picked.effort;
+          if (modelId && hasVal(initEff)) picked.effort = initEff; else delete picked.effort;
           const dd = makeCapsuleDropdown('推理', opts, initEff, val => {
+            if (!modelId && auto.id) {
+              if (hasVal(val)) picked.model = auto.id; else delete picked.model;
+            }
             if (hasVal(val)) picked.effort = val; else delete picked.effort;
           });
           box.append(dd.wrap);
@@ -360,7 +365,7 @@
         }
 
         if (models.length) {
-          const opts = [{value: '', label: data.default_model_label || '默认模型'}];
+          const opts = [{value: '', label: '自动', buttonLabel: auto.label || '默认模型'}];
           for (const item of models) {
             const value = typeof item === 'string' ? item : (item.id ?? item.model_id ?? item.value ?? item.name);
             if (hasVal(value)) opts.push({value, label: item.label || item.name || String(value)});
@@ -497,7 +502,7 @@
             const target = conv;
             const page = await window.api('/api/chat?app=' + enc(conv.app) + '&id=' + enc(conv.id) + '&n=' + (options.monitor ? 30 : 60));
             if (dead || conv !== target) return;
-            const needsState = !options.monitor || !control || target.status!==page.status || page.status==='running' || root.contains(document.activeElement);
+            const needsState = !options.monitor || !control || target.status!==page.status || page.status==='running' || page.status==='waiting' || root.contains(document.activeElement);
             const state = needsState ? await window.api('/api/agents/' + enc(target.app) + '/state?id=' + enc(target.id) + '&silent=1').catch(() => null) : control;
             if (dead || conv !== target) return;
             control = state;
@@ -518,6 +523,10 @@
             for(const id of expanded.keys())if(!records.some(m=>m.id===id))expanded.delete(id);
             if (pending && records.filter(m => m.role === 'user' && m.text === pending.text).length > pending.previousCount) pending = null;
             for (const key of ['title', 'status', 'cwd', 'folder', 'kind']) if (page[key]) conv[key] = page[key];
+            if (state && agents.isGenericLayout?.(app)) {
+              if (state.status) conv.status = state.status;
+              cardView?.paint(conv, state);
+            }
             liveHeader(); paint();
           } catch (err) { fail(err); }
         } while (queued && !dead);
@@ -693,7 +702,8 @@
           if (ch.model?.options?.length) {
             const mList = ch.model.options;
             const inherited = !(ch.model.overridden ?? ch.model.current);
-            const mOpts = [{value: '', label: '默认模型'}, ...mList.map(m => ({value: m.id, label: m.label}))];
+            const mOpts = [{value: '', label: '自动', buttonLabel: mList.find(m => m.id === ch.model.detected)?.label || '默认模型'},
+              ...mList.map(m => ({value: m.id, label: m.label}))];
             const curVal = inherited ? '' : (ch.model.current || '');
             const curObj = mList.find(m => m.id === (ch.model.current || ch.model.detected));
             const curEffort = ch.model.current ? ch.model.effort : ch.model.detected_effort;
@@ -772,7 +782,7 @@
           if(dead)return;
           if(isVisible && !document.hidden && !busy) await refresh();
           if(dead)return;
-          timer=setTimeout(poll, conv.status==='running' || root.contains(document.activeElement) ? 3000 : 15000);
+          timer=setTimeout(poll, conv.status==='running' || conv.status==='waiting' || root.contains(document.activeElement) ? 3000 : 15000);
         };
         timer=setTimeout(poll, options.delay||0);
         return;
@@ -796,7 +806,7 @@
         const activeTab = isVisible && (!panel || panel.classList.contains('is-active'));
         if (!activeTab) return;
         if (source && source.readyState === 1 && Date.now() - lastRefreshAt < 8000) return;
-        if (conv.status === 'running' || Date.now() < boost) refresh();
+        if (conv.status === 'running' || conv.status === 'waiting' || Date.now() < boost) refresh();
       }, 2400);
       refresh();
     }
@@ -925,6 +935,7 @@
       destroy() {
         dead = true;
         closePop();
+        cardView?.clear();
         visibleMessages.disconnect();
         for (const row of msgs.children)releaseRow(row);
         document.removeEventListener('pointerdown', onDocPointerDown, true);

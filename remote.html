@@ -31,7 +31,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
 (()=>{
   const names={interactionUI:'interaction-ui',codexUI:'codex-ui',navigationUI:'navigation-ui',workspaceUI:'workspace-ui',activityUI:'activity-ui',readingUI:'reading-ui',claudeUI:'claude-ui',referencesUI:'references-ui',newChatUI:'new-chat-ui',filesUI:'files-ui',voiceUI:'voice-ui',sidebarUI:'sidebar-ui',deepseekUI:'deepseek-ui',archiveUI:'archive-ui',consoleUI:'console-ui',
     messageScroll:'scroll-anchor',messageProjection:'message-projection',artifactPreview:'artifact-preview',delegationUI:'delegation-ui',genericCards:'generic-ui',
-    consoleGlass:'console-glass',consoleWall:'console-wall',consoleFileMenu:'console-file-menu',consoleInput:'console-input'};
+    consoleGlass:'console-glass',consoleMonoShell:'console-mono-shell',consoleMonoMenus:'console-mono-menus',consoleWall:'console-wall',consoleFileMenu:'console-file-menu',consoleInput:'console-input'};
   const records=new Map(),pending=new Map(),dismissed=new Set();let finished=false,retrying=false,pumping=false,wired=false;
   const record=k=>{if(!records.has(k))records.set(k,{key:k,name:names[k],status:'loading',attempts:0,since:Date.now(),url:'',error:''});return records.get(k);};
   function keyFor(url){try{const file=new URL(url,location.href).pathname.split('/').pop();return Object.keys(names).find(k=>names[k]+'.js'===file);}catch{return null;}}
@@ -349,17 +349,21 @@ html[data-input="pointer"] button:focus,html[data-input="pointer"] [tabindex]:fo
 <script>
 if (document.documentElement.dataset.console === '1') {
   const desktop = document.documentElement.dataset;
+  // Both compact desktop styles share the resizable, collapsible glass shell.
+  desktop.consoleDesign = 'mono';
   desktop.consoleSkin = 'glass';
   desktop.glassQuality = 'full';
   desktop.consoleSummary = '0';
   try {
-    if (localStorage.getItem('teleply.console.skin') === 'classic') desktop.consoleSkin = 'classic';
+    const design = localStorage.getItem('teleply.console.skin');
+    if (design === 'classic' || design === 'glass') desktop.consoleDesign = design;
+    if (design === 'classic') desktop.consoleSkin = 'classic';
     if (localStorage.getItem('teleply.console.quality') === 'lite') desktop.glassQuality = 'lite';
     if (localStorage.getItem('teleply.console.summary') === '1') desktop.consoleSummary = '1';
   } catch {}
 }
 </script>
-<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-glass.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-file-menu.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-wall.css?v=__TELEPLY_VERSION__">');</script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-glass.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-file-menu.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-wall.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-shell.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-thread.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-menus.css?v=__TELEPLY_VERSION__">');</script>
 </head>
 <body>
 <header>
@@ -1514,6 +1518,7 @@ function reloadForUpdate() { window.workspaceUI?.saveScene(); try { sessionStora
 const ICONS = {
   menu:'M4 6h16M4 12h16M4 18h16', back:'m14 5-7 7 7 7', close:'m6 6 12 12M18 6 6 18',
   new:'M12 5H5v14h14v-7M14 4l6 6M11 13l2-5 5-5 3 3-5 5z',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6', bookmark:'M6 4h12v17l-6-4-6 4z',
   more:'M5 12h.01M12 12h.01M19 12h.01', send:'M12 19V5m-6 6 6-6 6 6', down:'M12 5v14m-6-6 6 6 6-6',
   chat:'M4 4h16v12H9l-5 4z', window:'M3 4h18v13H3zM8 21h8M12 17v4', check:'m5 12 4 4L19 6',
   fork:'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm12-12a9 9 0 0 1-9 9',
@@ -1583,6 +1588,7 @@ function fitOverlays() {
       box.style.top = Math.max(12,below+box.offsetHeight <= h-12 ? below : above)+'px';
       const x=Math.max(10,Math.min(box.offsetWidth-10,r.left+r.width/2-parseFloat(box.style.left)));
       box.style.transformOrigin = x+'px '+(below+box.offsetHeight <= h-12 ? 'top' : 'bottom');
+      if (document.documentElement.dataset.consoleDesign === 'mono') window.consoleMonoMenus?.position?.(node,box,o.anchor,view);
     }
   }
 }
@@ -1590,6 +1596,7 @@ function openSheet(id, anchor = null, fromHistory = false) {
   if (overlays.some(o=>o.id===id)) return;
   const node = $(id); if (!node) return;
   clearTimeout(node._closing);
+  if (document.documentElement.dataset.consoleDesign === 'mono') anchor = window.consoleMonoMenus?.prepare?.(id,anchor) || anchor;
   const trigger = document.activeElement;
   node.style.display = node.classList.contains('dialog-sheet') ? 'flex' : 'block';
   node.style.zIndex = 60 + overlays.length * 2;
@@ -1857,6 +1864,6 @@ setMode('chat'); replaceUIState();
 <script src="/archive-ui.js"></script>
 <script src="/interaction-ui.js"></script>
 <script src="/generic-ui.js"></script>
-<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-preview.js"><\/script><script src="/console-sidechat.js"><\/script><script src="/console-glass.js"><\/script><script src="/console-file-menu.js"><\/script><script src="/console-wall.js"><\/script><script src="/console-ui.js"><\/script><script src="/console-input.js"><\/script>');</script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-preview.js"><\/script><script src="/console-sidechat.js"><\/script><script src="/console-glass.js"><\/script><script src="/console-file-menu.js"><\/script><script src="/console-wall.js"><\/script><script src="/console-mono-shell.js"><\/script><script src="/console-mono-menus.js"><\/script><script src="/console-ui.js"><\/script><script src="/console-input.js"><\/script>');</script>
 </body>
 </html>

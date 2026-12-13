@@ -213,7 +213,19 @@
 
   loadFrom(window.MACHINE);
 
+  // A model menu can include a "default" alias, or only a list with no selection.
+  // An unselected list gives no evidence that the first model is active.
+  function modelDefault(data) {
+    const models = Array.isArray(data?.models) ? data.models : [];
+    const id = data?.default_model_id ?? data?.defaults?.model ?? data?.default_model;
+    const item = models.find(m => id && m.id === id) || models.find(m => m.selected);
+    const label = item?.label || data?.default_model_label || '';
+    return {id: item?.id, label: /^(跟电脑|默认[（(]|Default \(recommended\))/.test(label) ? '' : label,
+            effort: data?.default_effort_id, effortLabel: data?.default_effort_label || ''};
+  }
+
   window.Agents = {
+    modelDefault,
     list: () => ordered.slice(),
     ids: () => ordered.map(a => a.id),
     get,
