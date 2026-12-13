@@ -55,7 +55,76 @@
   let searchTimer;listInput.addEventListener('input',e=>{if(e.isComposing)return;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{query=listInput.value.trim();loadList(false,true);},250);});listInput.addEventListener('compositionend',()=>{query=listInput.value.trim();loadList(false,true);});
   function sheet(id,title){const n=el('div','sheet');n.id=id;n.setAttribute('aria-label',title);n.innerHTML='<div class="box"><div class="sh-head"><b></b><button class="icon-btn" aria-label="关闭">'+icon('close')+'</button></div><div class="sh-body"></div></div>';n.querySelector('b').textContent=title;n.querySelector('button').onclick=()=>closeSheet(id);n.onclick=e=>{if(e.target===n)closeSheet(id);};document.body.append(n);return n.querySelector('.sh-body');}
   const searchBody=sheet('historySearch','查找消息'),fileBody=sheet('conversationFiles','对话文件'),previewBody=sheet('resultPreview','文件预览'),templateBody=sheet('promptLibrary','常用提示语');
-  const toolbar=el('div','history-tools'),older=el('button','','加载更早消息'),latest=el('button','','回到最新');older.hidden=true;latest.hidden=true;older.onclick=loadOlder;latest.onclick=()=>loadConversation(true);toolbar.append(older,latest);document.querySelector('.message-region').before(toolbar);
+  // /api/chat supports up to 100 records per request. Each scroll area owns
+  // its cursor, in-flight guard and scroll intent, including hidden wall tiles.
+  const desktopHistory=document.documentElement.dataset.console==='1';
+  const pageSize=desktopHistory?100:60;
+  function historyPager(box,onEarlier){
+    const btn=el('button','','加载更早消息');
+    btn.type='button';btn.hidden=true;
+    let job=null, failed=false, lastTop=0, scrollingUp=false;
+    function reset(){
+      job=null;failed=false;lastTop=0;scrollingUp=false;
+      btn.disabled=false;btn.hidden=true;btn.textContent='加载更早消息';
+    }
+    async function read(automatic){
+      if(job || btn.hidden || (automatic && (failed || !box.clientHeight)))return;
+      const ticket=job={};
+      btn.disabled=true;btn.textContent='正在加载…';
+      try{
+        const valid=()=>job===ticket;
+        const count=desktopHistory&&!automatic?2:1;
+        for(let i=0;i<count && valid();i++){
+          if(!await onEarlier(valid))break;
+          if(i+1<count && valid())await new Promise(resolve=>setTimeout(resolve,0));
+        }
+        if(valid())failed=false;
+      }catch(err){
+        if(job===ticket){failed=true;toast(err.message||'读取历史消息失败',true);}
+      }finally{
+        if(job===ticket){
+          job=null;btn.disabled=false;btn.textContent=failed?'重试加载更早消息':'加载更早消息';
+          lastTop=box.scrollTop;scrollingUp=false;
+        }
+      }
+    }
+    btn.onclick=()=>read(false);
+    if(desktopHistory){
+      const nearTop=()=>box.scrollTop<=Math.max(180,box.clientHeight*0.6);
+      box.addEventListener('wheel',e=>{
+        if(e.ctrlKey || !e.deltaY)return;
+        scrollingUp=e.deltaY<0;
+        if(scrollingUp && nearTop())read(true);
+      },{passive:true});
+      box.addEventListener('keydown',e=>{
+        scrollingUp=['ArrowUp','PageUp','Home'].includes(e.key);
+        if(scrollingUp && nearTop())read(true);
+      });
+      box.addEventListener('pointerdown',e=>{
+        // Opening a tool card or following a link may scroll it into view.
+        // Only dragging the scrollbar or panning should trigger pagination.
+        scrollingUp=e.pointerType==='touch' || (e.target===box && e.offsetX>=box.clientWidth-12);
+      },{passive:true});
+      box.addEventListener('scroll',()=>{
+        const up=box.scrollTop<lastTop;
+        lastTop=box.scrollTop;
+        if(up && scrollingUp && nearTop())read(true);
+      },{passive:true});
+    }
+    return {btn,reset};
+  }
+  async function previousPage(target,before){
+    const page=await api('/api/chat?app='+encodeURIComponent(target.app)+'&id='+encodeURIComponent(target.id)+
+      '&n='+pageSize+'&before='+encodeURIComponent(before),null,20000);
+    if(!Array.isArray(page.messages) || page.reset ||
+       (page.has_more && (!page.next_cursor || page.next_cursor===before || !page.messages.length)))
+      throw Error('历史记录位置已变化，请刷新对话后重试');
+    return page;
+  }
+  const toolbar=el('div','history-tools'),latest=el('button','','回到最新');
+  const pager=historyPager($('cvMsgs'),loadOlder),older=pager.btn;
+  latest.hidden=true;latest.onclick=()=>loadConversation(true);
+  toolbar.append(older,latest);document.querySelector('.message-region').before(toolbar);
   function menu(label,fn,mark){
     const b=el('button','menu-row',label);
     if(document.documentElement.dataset.console==='1') {
@@ -89,7 +158,7 @@
   function reconcileLive(ids){loaded=messageProjection.reconcileLive(loaded,ids);}
   function render(){if(!cur||!me||chatKey(cur)!==chatKey(me))return;renderMsgs(loaded);painted=true;older.hidden=!hasMore;latest.hidden=!historyWindow;}
   function applyMeta(j){if(!cur)return;window.interactionUI?.meta(j);chatReadError='';updateConnection();cur.status=j.status||cur.status;cur.title=j.title||cur.title;if(j.cwd){cur.cwd=j.cwd;if($('convFolder'))$('convFolder').textContent=j.cwd;}$('cvTitle').textContent=cur.title;$('cvMeta').textContent=Agents.name(cur.app)+(cur.folder?' · '+cur.folder:'')+' · '+(STATUS[cur.status]||'');window.updateConvBranchUI?.(j);window.consoleUI?.syncActiveHeader?.();if(j.runtime!==undefined)renderRuntime(j.runtime);}
-  function onOpen(original,current){closeMenu(true);pauseStream();loadGeneration++;fetching=null;me=current;loaded=[];expanded.clear();fullPending.clear();fullObserver?.disconnect?.();cursor=null;hasMore=false;historyWindow=!!original.has_newer;initialPage=Array.isArray(original.messages)?original:null;streamSeq=0;flows.clear();cancelAnimationFrame(frame);frame=0;keysSeen=null;painted=false;}
+  function onOpen(original,current){pager.reset();latest.hidden=true;closeMenu(true);pauseStream();loadGeneration++;fetching=null;me=current;loaded=[];expanded.clear();fullPending.clear();fullObserver?.disconnect?.();cursor=null;hasMore=false;historyWindow=!!original.has_newer;initialPage=Array.isArray(original.messages)?original:null;streamSeq=0;flows.clear();cancelAnimationFrame(frame);frame=0;keysSeen=null;painted=false;}
   async function loadConversation(force=false){
     if(window.newChatUI?.isPreview(cur))return;
     if(!cur)return;if(!me||chatKey(me)!==chatKey(cur))onOpen({},cur);
@@ -97,19 +166,35 @@
     if(historyWindow&&!force){codexUI?.refresh(cur);return;}
     if(force)pauseStream();const target={...cur},generation=loadGeneration,startedStream=streamGeneration,startedSeq=streamSeq;
     fetching=(async()=>{try{await Promise.resolve();if(generation!==loadGeneration)return;
-      const initial=initialPage;initialPage=null;const j=initial||await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n=60');if(generation!==loadGeneration||!cur||chatKey(cur)!==chatKey(target))return;
+      const initial=initialPage;initialPage=null;
+      const shortPreview=desktopHistory && initial?.has_more && !initial.has_newer && initial.messages.length<pageSize;
+      const j=initial&&!shortPreview?initial:await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n='+pageSize);if(generation!==loadGeneration||!cur||chatKey(cur)!==chatKey(target))return;
       // A reply still being written is not in the record yet: kept through a fresh read (one follows every send), it does not
       // blink out until the stream brings it back (10-22). Over when the record says the turn is.
       const writing=force&&!initial?loaded.filter(m=>m.streaming):[];
-      if(initial||force){loaded=[];historyWindow=!!j.has_newer;cursor=j.next_cursor;hasMore=!!j.has_more;}
+      // A send refreshes the tail. Keep previously loaded desktop history
+      // when the old and new windows still overlap.
+      const keep=desktopHistory && force && !initial && !historyWindow && !j.reset && j.has_more &&
+        j.messages?.length && loaded.some(m=>m.id===j.messages[0].id);
+      if((initial||force)&&!keep){pager.reset();loaded=[];historyWindow=!!j.has_newer;cursor=j.next_cursor;hasMore=!!j.has_more;}
       else if(!loaded.length){cursor=j.next_cursor;hasMore=!!j.has_more;}
       merge(j.messages||[]);if(writing.length)merge(writing);if(!streamActive||(startedStream===streamGeneration&&startedSeq===streamSeq)){applyMeta(j);if(j.status==='idle')reconcileLive([]);}render();codexUI?.refresh(cur);workspaceUI?.pollReceipts();
       if(force&&!initial){historyWindow=false;latest.hidden=true;jumpToLatest();}
       resumeStream();
     }catch(e){if(generation===loadGeneration&&cur&&chatKey(cur)===chatKey(target)){chatReadError='读取对话失败：'+e.message;updateConnection();}}finally{if(generation===loadGeneration)fetching=null;}})();return fetching;
   }
-  async function loadOlder(){if(!cur||!cursor||older.disabled)return;const target={...cur};older.disabled=true;try{const j=await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n=60&before='+encodeURIComponent(cursor));if(!cur||chatKey(cur)!==chatKey(target))return;if(j.reset){toast('记录位置已变化，请回到最新位置再试',true);return;}cursor=j.next_cursor;hasMore=!!j.has_more;merge(j.messages||[],true);render();}catch(e){toast(e.message,true);}finally{older.disabled=false;}}
-  async function jump(mid){const target={...cur};const j=await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n=60&around='+encodeURIComponent(mid));if(!cur||chatKey(cur)!==chatKey(target))return;loaded=j.messages;cursor=j.next_cursor;hasMore=!!j.has_more;historyWindow=!!j.has_newer;render();const n=[...$('cvMsgs').querySelectorAll('[data-key],[data-message-id]')].find(n=>n.dataset.key===mid||n.dataset.messageId===mid);if(n){const group=n.closest('.activity-group');if(group?.querySelector('.activity-body').hidden)group.querySelector('.activity-heading').click();if(n.tagName==='DETAILS')n.open=true;n.scrollIntoView({block:'center'});n.animate?.([{background:'#eef2ff'},{background:'transparent'}],{duration:900});}await expandMessage(mid);}
+  async function loadOlder(valid){
+    if(!cur||!cursor||!hasMore)return false;
+    const target={...cur},before=cursor,generation=loadGeneration;
+    const page=await previousPage(target,before);
+    if(!valid() || generation!==loadGeneration || !cur || chatKey(cur)!==chatKey(target) || cursor!==before)return false;
+    const known=new Set(loaded.map(m=>m.id));
+    const incoming=page.messages.filter(m=>!known.has(m.id));
+    cursor=page.next_cursor;hasMore=!!(page.has_more&&cursor);
+    merge(incoming,true);render();
+    return hasMore;
+  }
+  async function jump(mid){const target={...cur};const j=await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n='+pageSize+'&around='+encodeURIComponent(mid));if(!cur||chatKey(cur)!==chatKey(target))return;pager.reset();loaded=j.messages;cursor=j.next_cursor;hasMore=!!j.has_more;historyWindow=!!j.has_newer;render();const n=[...$('cvMsgs').querySelectorAll('[data-key],[data-message-id]')].find(n=>n.dataset.key===mid||n.dataset.messageId===mid);if(n){const group=n.closest('.activity-group');if(group?.querySelector('.activity-body').hidden)group.querySelector('.activity-heading').click();if(n.tagName==='DETAILS')n.open=true;n.scrollIntoView({block:'center'});n.animate?.([{background:'#eef2ff'},{background:'transparent'}],{duration:900});}await expandMessage(mid);}
   async function expandMessage(mid) {
     if (!cur) return;
     if(fullPending.has(mid))return fullPending.get(mid);
@@ -843,6 +928,6 @@
     answerMessageFiles.set(node,{files:m.files,notes:Array.isArray(m.file_notes)?m.file_notes:[]});
     answerStrip(node,m.files,new Set());
   }
-  window.readingUI={loadList,onOpen,loadConversation,decorateMessage,decorateRows(){},decorateFilesOnly,flowText,holding,closeMenu,pauseStream,resumeStream,get streamActive(){return streamActive;},get historyWindow(){return historyWindow;}};
+  window.readingUI={historyPager,previousPage,pageSize,loadList,onOpen,loadConversation,decorateMessage,decorateRows(){},decorateFilesOnly,flowText,holding,closeMenu,pauseStream,resumeStream,get streamActive(){return streamActive;},get historyWindow(){return historyWindow;}};
   if(cur){onOpen({},cur);loadConversation(true);}else loadList(false,true);
 })();

@@ -76,6 +76,41 @@
     const pane = node('div', 'cside-pane');
     const msgs = node('div', 'cside-msgs');
     const latest = button('↓ 最新回复', bottom, 'cside-latest');
+    const historyTools=node('div','history-tools cside-history');
+    const history=window.readingUI.historyPager(msgs,loadOlder);
+    historyTools.append(history.btn);
+    msgs.tabIndex=0;
+    let beforeCursor=null;
+    function setHistory(page){
+      beforeCursor=page.has_more && page.next_cursor || null;
+      history.btn.hidden=!beforeCursor;
+    }
+    function withExpanded(m){
+      const full=expanded.get(m.id);
+      return full && m.truncated && !m.streaming && full.text.startsWith(m.text) && full.text.length>=(m.length||0)
+        ? {...m,...full,truncated:false} : m;
+    }
+    async function loadOlder(valid){
+      if(dead || !conv || !beforeCursor)return false;
+      const owner=conv,before=beforeCursor;
+      const page=await window.readingUI.previousPage(owner,before);
+      if(!valid() || dead || owner!==conv || beforeCursor!==before)return false;
+      // A newer, already expanded tail wins over any overlapping older row.
+      const known=new Set(records.map(m=>m.id));
+      const incoming=(page.messages||[]).filter(m=>!known.has(m.id));
+      const top=msgs.getBoundingClientRect().top;
+      const anchor=Array.from(msgs.children).find(n=>n.getBoundingClientRect().bottom>top);
+      const y=anchor?.getBoundingClientRect().top;
+      const oldHeight=msgs.scrollHeight, oldScroll=msgs.scrollTop;
+      setHistory(page);
+      if(incoming.length){
+        records=window.messageProjection.merge(records,incoming.map(withExpanded),true);
+        paint(true);
+      }
+      if(anchor?.isConnected)msgs.scrollTop+=anchor.getBoundingClientRect().top-y;
+      else msgs.scrollTop=oldScroll+msgs.scrollHeight-oldHeight;
+      return !!beforeCursor;
+    }
     const composer = node('div', 'cside-composer');
     const menu = node('div', 'cside-menu');
     const input = node('textarea');
@@ -107,7 +142,7 @@
     let draftId='';
     composerFoot.append(add,settingsBar,controls);
     composer.append(menu,chooser,previews,input,notice,composerFoot);
-    pane.append(msgs, latest);
+    pane.append(historyTools,msgs,latest);
     const cards = node('div', 'cside-cards');
     const cardView = window.genericCards?.mount?.(cards, refresh);
     root.append(header, setup, pane, cards, quoteBox, composer);
@@ -607,9 +642,14 @@
       options.onTitleChange?.(title, status);
     }
 
-    function paint() {
+    function paint(prepend=false) {
       const follow = nearBottom();
       const list = pending ? [...records, pending] : records;
+      // Preserve DOM nodes (selection, open tools, image observers) when
+      // history is inserted in front of the current reading position.
+      const oldRows = new Map(Array.from(msgs.children,n=>[n._rowKey,n]));
+      const toolsAtBoundary = prepend && msgs.firstElementChild?.classList.contains('cside-tools') ?
+        msgs.firstElementChild : null;
       let index = 0, changed = false;
       for (let i = 0; i < list.length;) {
         const m = list[i++];
@@ -619,12 +659,21 @@
           while (list[i]?.role === 'tool') tools.push(list[i++]);
         }
         const signature = JSON.stringify(tools.length ? tools : m);
-        const old = msgs.children[index++];
-        if (old?._signature === signature) continue;
+        const key=m===pending?'pending':m.role+':'+(m.display_id||m.id||m.source_id||i);
+        // A prepend may extend the tool group straddling the page boundary.
+        // Keep its open state even when the first tool (and key) changes.
+        const old=oldRows.get(key);
+        oldRows.delete(key);
+        const position=msgs.children[index++];
+        if (old?._signature === signature) {
+          if(old!==position)msgs.insertBefore(old,position||null);
+          continue;
+        }
         let row;
         if (tools.length) {
           row = node('details', 'cside-tools');
-          row.open = !!old?.open;
+          row.open = !!old?.open || !!(toolsAtBoundary?.open &&
+            tools.some(t=>'tool:'+(t.display_id||t.id||t.source_id)===toolsAtBoundary._rowKey));
           row.append(node('summary', '', '已执行 ' + tools.length + ' 步操作'));
           for (const t of tools) row.append(node('pre', '', t.text || t.command || t.path || t.name || '工具操作'));
         } else if (m.role === 'assistant') {
@@ -654,10 +703,13 @@
           visibleMessages.observe(row);
         }
         row._signature = signature;
-        if (old) {releaseRow(old);old.replaceWith(row);} else msgs.append(row);
+        row._rowKey = key;
+        msgs.insertBefore(row,position||null);
+        if(old){releaseRow(old);old.remove();}
         changed = true;
       }
-      while (msgs.children.length > index) { releaseRow(msgs.lastChild); msgs.lastChild.remove(); changed = true; }
+      for(const old of oldRows.values()){releaseRow(old);old.remove();changed=true;}
+      if(prepend)return;
       if (changed && follow) bottom();
       else if (changed) latest.hidden = false;
     }
@@ -703,7 +755,13 @@
           queued = false;
           try {
             const target = conv;
-            const page = await window.api('/api/chat?app=' + enc(conv.app) + '&id=' + enc(conv.id) + '&n=' + (options.monitor ? 30 : 60),null,20000);
+            const limit=window.readingUI.pageSize;
+            const readPage=n=>window.api('/api/chat?app='+enc(target.app)+'&id='+enc(target.id)+'&n='+n,null,20000);
+            const tailSize=records.length?(wall ? 30 : 60):limit;
+            let page=await readPage(tailSize);
+            if(dead || conv!==target)return;
+            if(tailSize<limit && page.has_more && !records.some(m=>m.id===page.messages?.[0]?.id))
+              page=await readPage(limit);
             if (dead || conv !== target) return;
             const needsState = !options.monitor || !control || target.status!==page.status || page.status==='running' || page.status==='waiting' || root.contains(document.activeElement);
             const prefix=agents.isLegacy(target.app)?'/api/':'/api/agents/';
@@ -718,11 +776,16 @@
               action?.ordinary ? '点发送按钮，下次调用时读取' : '继续追问…';
             lastRefreshAt = Date.now();
             dirty = false;
-            records = (page.messages || []).map(m=>{
-              const full=expanded.get(m.id);
-              return full && m.truncated && !m.streaming && full.text.startsWith(m.text) && full.text.length>=(m.length||0)
-                ? {...m,...full,truncated:false} : m;
-            });
+            const incoming=(page.messages||[]).map(withExpanded);
+            const overlap=page.has_more && !page.reset && incoming.length ?
+              records.findIndex(m=>m.id===incoming[0].id) : -1;
+            if(overlap>=0){
+              records=records.slice(0,overlap).concat(incoming);
+            }else{
+              history.reset();
+              setHistory(page);
+              records=incoming;
+            }
             for(const id of expanded.keys())if(!records.some(m=>m.id===id))expanded.delete(id);
             if (pending && records.filter(m => m.role === 'user' && m.text === pending.text).length > pending.previousCount) pending = null;
             for (const key of ['title', 'status', 'cwd', 'folder', 'kind']) if (page[key]) conv[key] = page[key];
@@ -1008,6 +1071,7 @@
       input.placeholder = '继续追问…';
       liveHeader();
       if (dead) return;
+      history.reset();beforeCursor=null;
       settingsSignature='';
       if(!wall)loadLiveSettings({...conv});
       source?.close();
@@ -1200,6 +1264,7 @@
     return {
       destroy() {
         dead = true;
+        history.reset();
         for(const p of photos)URL.revokeObjectURL(p.url);
         closePop();
         cardView?.clear();

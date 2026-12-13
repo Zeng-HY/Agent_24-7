@@ -3,8 +3,13 @@
   function merge(previous, incoming, prepend=false) {
     const map=new Map(previous.map(m=>[m.id,m]));
     const ids=previous.map(m=>m.id);
+    // Long history windows are re-projected on each live update. Only scan
+    // for a peer when a source or an explicit alias is already present.
+    const sources=new Set(previous.map(m=>m.source_id).filter(Boolean));
     for(const m of incoming){
-      const peer=[...map.values()].find(old=>old.id!==m.id&&((m.projection_aliases||[]).includes(old.id)||(m.source_id&&old.source_id===m.source_id)));
+      const possible=(m.source_id && sources.has(m.source_id)) || m.projection_aliases?.some(id=>map.has(id));
+      if(m.source_id)sources.add(m.source_id);
+      const peer=possible && [...map.values()].find(old=>old.id!==m.id&&((m.projection_aliases||[]).includes(old.id)||(m.source_id&&old.source_id===m.source_id)));
       if(peer){map.delete(peer.id);const at=ids.indexOf(peer.id);if(at>=0)ids[at]=m.id;map.set(m.id,{...m,display_id:peer.display_id||peer.id});}
       else if(!(m.streaming&&map.has(m.id)&&!map.get(m.id).streaming)){
         const next={...map.get(m.id),...m};
