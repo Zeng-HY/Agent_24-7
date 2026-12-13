@@ -58,7 +58,20 @@ html[data-console="1"] #consoleWall {
   & #convView .cv-row:not(.is-recording) {padding:5px 8px;gap:3px;box-shadow:none!important;backdrop-filter:none;border-radius:15px!important}
   & #convView #cvText {font-size:14px;max-height:88px}
   & #convView .composer-tools .composer-chip {font-size:12px;padding-inline:4px;gap:4px}
-  & .cw-tile:not(.cw-active) .cside-composer-foot {display:none}
+  /* Reserve the same action row in every tile. Focusing a composer must
+     never move the cursor target or hide the image picker. */
+  & .cside-composer-foot {flex-wrap:nowrap;align-items:center}
+  & .cside .cside-add {color:var(--mono-tx2,var(--cs-dim));width:30px;height:30px;background:transparent;border:0}
+  & .cside .cside-add:hover:not(:disabled) {background:var(--mono-hov,var(--cs-panel))}
+  & .cside-actions button {white-space:nowrap;min-height:28px;font-size:13px;padding:3px 11px}
+  & .cside-photos {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding:6px 5px}
+  & .cside-photo {flex:none}
+  & .cside .cside-thumb {width:42px;height:42px}
+  & .cside .cside-remove {right:-4px;top:-4px}
+  & .cside-composer.composer-drop-target {outline-offset:-2px}
+  & .cside-notice {max-height:3em;overflow:auto}
+  & .cside .cside-stop {color:var(--mono-bg,var(--card));background:var(--mono-tx,var(--text));border-radius:999px}
+  & .cside .cside-stop:hover {filter:brightness(1.12)}
 }
 html[data-console-wall="1"][data-console-stage="chat"] .cg-navigation {display:none}
 html[data-console-wall="1"] #consoleMain .cw-preview,html[data-console="1"] #consoleMain .cw-preview {

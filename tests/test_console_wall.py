@@ -163,3 +163,99 @@ def test_workspace_in_edge():
         assert not errors, errors
         assert not sends
         browser.close()
+
+
+def test_second_tile_images_and_isolated_drafts():
+    apps = ['antigravity', 'codex']
+    machine = dict(name='Test', apps=apps, agents=registry.manifests_for(apps), voice=False)
+    items = [dict(app='antigravity' if i==0 else 'codex', id=str(i), title=f'分屏 {i+1}',
+                  cwd='D:/work', folder='work', status='running' if i==1 else 'idle',
+                  updated=1796890000000-i) for i in range(6)]
+    uploads, sends, errors = [], [], []
+
+    def route(r):
+        u = urlsplit(r.request.url)
+        q = parse_qs(u.query)
+        if u.path=='/':
+            return r.fulfill(content_type='text/html; charset=utf-8', body=render_page(machine))
+        if serve_static(r, u.path):
+            return
+        if u.path=='/api/chats':
+            return r.fulfill(json={'items':items, 'total':len(items)})
+        if u.path=='/api/chat':
+            return r.fulfill(json={**items[int(q['id'][0])], 'messages':[]})
+        if u.path.endswith('/state'):
+            running=q.get('id')==['1']
+            return r.fulfill(json=dict(available=True, running=running, status='running' if running else 'idle',
+                                       active_turn_id='live' if running else None, settings={'model':'test'}))
+        if u.path.endswith('/upload'):
+            uploads.append(q)
+            return r.fulfill(json={'id':'img-'+str(len(uploads))})
+        if u.path.endswith('/send'):
+            sends.append((u.path,r.request.post_data_json))
+            return r.fulfill(json={'accepted':True})
+        return r.fulfill(json={'ok':True,'items':[]})
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch(channel='msedge',headless=True)
+        try:
+            p=br.new_page(viewport={'width':1320,'height':810},device_scale_factor=1.25,reduced_motion='reduce')
+            p.set_default_timeout(5000)
+            p.on('pageerror',lambda e:errors.append(str(e)))
+            p.route('**/*',route)
+            p.goto(ORIGIN+'/?console=1&embedded=1')
+            p.locator('#convList .conv[data-key="antigravity:0"]').first.click()
+            p.locator('#cvText').fill('主对话草稿')
+            p.evaluate('c=>consoleWall.add(c)',items[1])
+            second=p.locator('.cw-tile[data-chat="codex:1"]')
+            p.locator('#cvText').click()
+            expect(second.locator('.cside-add')).to_be_visible()
+            expect(second.locator('.cside-stop')).to_be_visible()
+            with p.expect_file_chooser() as event:
+                second.locator('.cside-add').click()
+            event.value.set_files('static/tray-online.png')
+            expect(second.locator('.cside-photo')).to_have_count(1)
+            expect(second.locator('.cside-send')).to_have_text('插话')
+            second.locator('.cside-thumb').click()
+            expect(p.locator('#fullImage')).to_be_visible()
+            p.keyboard.press('Escape')
+            second.locator('.cside-remove').click()
+            expect(second.locator('.cside-stop')).to_be_visible()
+            def image(tile, event):
+                tile.locator('textarea').evaluate("""(el,kind)=>{
+                  const d=new DataTransfer();
+                  d.items.add(new File(['test'],'screen.png',{type:'image/png'}));
+                  el.dispatchEvent(kind==='paste'?new ClipboardEvent(kind,{clipboardData:d,bubbles:true,cancelable:true}):
+                       new DragEvent(kind,{dataTransfer:d,bubbles:true,cancelable:true}));
+                }""",event)
+                expect(tile.locator('.cside-photo')).to_have_count(1)
+            image(second,'paste')
+            p.evaluate('items=>items.forEach(c=>consoleWall.add(c))',items[2:])
+            expect(p.locator('.cw-tile .cside-add:visible')).to_have_count(5)
+            expect(p.locator('.cw-tile .cside-composer-foot:visible')).to_have_count(5)
+            assert p.locator('.cw-tile .cside-composer').evaluate_all(
+                'nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1)')
+            third=p.locator('.cw-tile[data-chat="codex:2"]')
+            image(third,'drop')
+            third.locator('.cw-head button').last.click()
+            p.locator('.cw-undo button').click()
+            expect(third.locator('.cside-photo')).to_have_count(1)
+            second.locator('textarea').fill('看这张图')
+            with p.expect_response('**/api/agents/codex/send'):
+                second.locator('.cside-send').click()
+            assert uploads[0]['id']==['1'] and uploads[0]['app']==['codex']
+            sent=sends[0][1]
+            assert sent['id']=='1' and sent['text']=='看这张图' and sent['attachments']==['img-1']
+            assert sent['intent']=='steer' and sent['expected_turn']=='live'
+            expect(second.locator('.cside-photo')).to_have_count(0)
+            expect(third.locator('.cside-photo')).to_have_count(1)
+            third.locator('textarea').focus()
+            expect(third.locator('.cside-send')).to_have_text('发送')
+            with p.expect_response('**/api/agents/codex/send'):
+                third.locator('textarea').press('Enter')
+            assert uploads[1]['id']==['2'] and len(sends)==2
+            assert sends[1][1]['id']=='2' and sends[1][1]['attachments']==['img-2']
+            expect(p.locator('#cvText')).to_have_value('主对话草稿')
+            assert not errors,errors
+        finally:
+            br.close()

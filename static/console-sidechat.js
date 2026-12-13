@@ -128,7 +128,7 @@
 
     function fail(err) { if (!dead) window.toast?.(err.message || String(err), true); }
     function acceptsPhotos(){
-      if(options.monitor || !app)return false;
+      if(!app)return false;
       if(conv)return agents.canNow(app,'attachments',control);
       return mode!=='fork' && app!=='claude' &&
         (['codex','deepseek'].includes(app)||agents.can(app,'new_attachments'));
@@ -160,10 +160,10 @@
     }
     function addPhotos(files){
       if(dead||busy)return;
-      if(!acceptsPhotos())return fail(Error('当前侧聊无法添加图片'));
+      if(!acceptsPhotos())return fail(Error('当前会话无法添加图片'));
       const items=Array.from(files);
       if(!items.length)return;
-      if(items.some(f=>!f.type.startsWith('image/')))return fail(Error('侧聊目前仅支持图片'));
+      if(items.some(f=>!f.type.startsWith('image/')))return fail(Error('这里目前仅支持图片'));
       if(photos.length+items.length>5)return fail(Error('每条消息最多 5 张图片'));
       if(items.some(f=>f.size>20*1024*1024)||
          photos.reduce((n,p)=>n+p.file.size,0)+items.reduce((n,f)=>n+f.size,0)>50*1024*1024)
@@ -223,18 +223,21 @@
         (app!=='codex'||!!(control.active_turn_id||control.turn_id)) && (app!=='deepseek'||!!(control.turn_id||control.active_turn_id));
       const content=!!(input.value.trim()||photos.length);
       const draft=!!(content||quote||composing);
-      add.hidden=!acceptsPhotos();
-      add.disabled=busy||photos.length>=5;
+      const supportsImages=acceptsPhotos();
+      add.hidden=!options.monitor && !supportsImages;
+      add.disabled=busy || !supportsImages || photos.length>=5;
+      add.title=!supportsImages ? (agents.noteNow?.(app,'attachments',control)||'当前会话暂不支持图片') :
+        photos.length>=5?'每条消息最多 5 张图片':'添加图片';
       previews.inert=busy;
       const action=conv?window.consoleInput?.decision(app,control):null;
       stop.hidden=!canStop || draft || busy;
       send.hidden=!stop.hidden;
       const blocked=action?.reason && !action.ordinary;
       const retry=blocked && (!control || control.status==='unknown' || control.available===false);
-      send.disabled=busy || composing || !app || !content || !!(blocked&&!retry);
+      send.disabled=busy || composing || !app || !content || !!(blocked&&!retry) || !!(photos.length&&!supportsImages);
       send.textContent=busy?'提交中…':action?.mode==='steer'?'插话':retry?'刷新状态':'发送';
       send.title=action?.ordinary?'普通发送 · 助手下一次调用时读取':action?.reason||send.textContent;
-      notice.textContent=content && !busy && blocked ?
+      notice.textContent=photos.length && !supportsImages ? add.title : content && !busy && blocked ?
         (control?.prompt || control?.status==='waiting'?'请先处理助手的问题或审批':control?.reason||action.reason) : '';
       queueBtn.hidden=!conv || !draft || busy || !!window.consoleInput?.decision(app,control,'queue').reason;
       queueBtn.disabled=busy || composing || !content;
@@ -1109,6 +1112,15 @@
       getQuote() { return quote; },
       get busy() { return busy; },
       getDraft() { return input.value; },
+      get hasDraft() { return !!(input.value || photos.length); },
+      // File objects belong to this window only. Don't retain object URLs or
+      // previously uploaded identifiers when a tile is closed and restored.
+      draftFiles() { return photos.map(p=>p.file); },
+      restoreFiles(files) {
+        if(!options.monitor || photos.length || !files?.length)return;
+        for(const file of files)photos.push({file,name:file.name||'图片',url:URL.createObjectURL(file)});
+        renderPhotos();
+      },
       setDraftIfEmpty(value) { if (!input.value.trim() && value) { input.value = String(value); sizeInput(); } },
       setMode(nextMode) { if (!conv && nextMode && !switchingBlocked()) { mode = nextMode; startup(); } },
       getConv() { return conv ? {...conv} : null; },

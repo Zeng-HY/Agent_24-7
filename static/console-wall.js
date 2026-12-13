@@ -124,15 +124,19 @@
         onTitleChange(label,state){t.conv.title=label;t.conv.status=state;updateTitle(t);}
       });
       const draft=drafts.get(key(c));
-      if(draft)t.controller.setDraftIfEmpty(draft);
+      if(draft){
+        t.controller.setDraftIfEmpty(draft.text);
+        t.controller.restoreFiles(draft.files);
+      }
       drafts.delete(key(c));
     }
     return t;
   }
   function dispose(t) {
     if(t.controller){
-      const text=t.controller.getDraft();
-      if(text)drafts.set(key(t.conv),text);
+      if(t.controller.hasDraft){
+        drafts.set(key(t.conv), {text:t.controller.getDraft(),files:t.controller.draftFiles()});
+      }
       t.controller.destroy();
     }
     t.card.remove();
@@ -152,7 +156,7 @@
     if(!tiles.includes(t))return;
     if(tiles.length===2 && tiles.some(x=>x.controller?.busy))return toast('请先等待发送完成');
     if(t.isMain) {
-      const next=tiles.find(x=>!x.isMain && !x.controller.getDraft() && !x.controller.busy);
+      const next=tiles.find(x=>!x.isMain && !x.controller.hasDraft && !x.controller.busy);
       if(!next || sending)return toast('请先处理其他窗口中的草稿或发送任务');
       const c=next.conv;
       dispose(next);tiles.splice(tiles.indexOf(next),1);
