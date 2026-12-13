@@ -105,6 +105,12 @@ html[data-console="1"] :is(.reply-text,.activity-body) .code-wrap>pre {
   font:400 14px/1.65 var(--console-mono-font);
 }
 html[data-console="1"] .reply-text .code-wrap>pre {max-height:none}
+/* Keep horizontal scrolling local, but let the browser pass vertical wheel
+   input to this conversation when a code block or table has no more room. */
+html[data-console="1"] :is(#cvMsgs, .cside-msgs, .cprev-markdown)
+  :is(.code-wrap > pre, .table-scroll, .code-scroll) {
+  overscroll-behavior-y: auto;
+}
 html[data-console="1"] .reply-text .prose-fence>pre {font:400 16px/1.65 var(--console-prose-font)}
 html[data-console="1"] :is(.reply-text,.activity-body) .code-wrap.original-lines>pre {
   white-space:pre;overflow-wrap:normal;

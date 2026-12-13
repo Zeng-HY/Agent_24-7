@@ -94,7 +94,8 @@
       const nearTop=()=>box.scrollTop<=Math.max(180,box.clientHeight*0.6);
       box.addEventListener('wheel',e=>{
         if(e.ctrlKey || !e.deltaY)return;
-        scrollingUp=e.deltaY<0;
+        const inner=e.target.closest?.('.table-scroll,.code-wrap > pre,.code-scroll');
+        scrollingUp=e.deltaY<0 && !(inner?.scrollTop>0);
         if(scrollingUp && nearTop())read(true);
       },{passive:true});
       box.addEventListener('keydown',e=>{
@@ -685,7 +686,7 @@
     frame=0;if(window.workspaceUI?.composing){setTimeout(wake,250);return;}  // nothing moves under the IME (workspace-ui.js)
     // follow the words down only from the very end, and not under a finger (one left still for 3 s counts as gone)
     if(touching&&now-touching>=3000)touching=0;
-    const box=$('cvMsgs'),atEnd=!touching&&box.scrollHeight-box.scrollTop-box.clientHeight<=24,ended=[];let moved=false,going=false;
+    const box=$('cvMsgs'),atEnd=!touching&&atMessageEnd(box,25),ended=[];let moved=false,going=false;
     for(const [key,f] of flows){
       if(f.shown>=f.text.length)continue;
       const words=f.node?.isConnected&&f.node.querySelector('.reply-text');if(!words){flows.delete(key);continue;}

@@ -949,11 +949,17 @@ function renderAssistantText(node,text) {
   }
 }
 
+// On desktop even one small wheel/trackpad step away from the end means
+// the reader is looking back. Allow only fractional pixel rounding.
+function atMessageEnd(box, touchTolerance) {
+  const gap=box.scrollHeight-box.scrollTop-box.clientHeight;
+  return document.documentElement.dataset.console==='1' ? gap<=2 : gap<touchTolerance;
+}
 function renderMsgs(list, note) {
   list=window.messageProjection?messageProjection.merge([],list):list;
   const box = $('cvMsgs'), key = chatKey(cur);
   const initial = !box.dataset.ready;
-  const atBottom = initial ? !scrollPositions.has(key) : box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const atBottom = initial ? !scrollPositions.has(key) : atMessageEnd(box,120);
   const anchor = [...box.children].find(n => n.getBoundingClientRect().bottom > box.getBoundingClientRect().top);
   const anchorKey = anchor?.dataset.key, anchorY = anchor?.getBoundingClientRect().top;
   const previousTail = currentMessages.at(-1)?.id;
@@ -1559,7 +1565,7 @@ function readDraft(c) { try { return localStorage.getItem(draftKey(c)) ?? localS
 function writeDraft(c, value) { try { if (value) localStorage.setItem(draftKey(c),value); else localStorage.removeItem(draftKey(c)); localStorage.removeItem('lbr_draft_' + c.id); } catch (e) {} }
 function rememberScroll() { if (cur && $('cvMsgs').dataset.ready) scrollPositions.set(chatKey(cur),$('cvMsgs').scrollTop); }
 function jumpToLatest() { $('cvMsgs').scrollTop = $('cvMsgs').scrollHeight; $('newMessages').hidden = true; rememberScroll(); }
-$('cvMsgs').addEventListener('scroll', () => { rememberScroll(); if ($('cvMsgs').scrollHeight - $('cvMsgs').scrollTop - $('cvMsgs').clientHeight < 120) $('newMessages').hidden = true; }, {passive:true});
+$('cvMsgs').addEventListener('scroll', () => { rememberScroll(); if (atMessageEnd($('cvMsgs'),120)) $('newMessages').hidden = true; }, {passive:true});
 function updateSendButton() {
   const ctrl = cur ? controlStateFor(cur) : null;
   const canSend = !cur || (ctrl?.capabilities_now ? Agents.modesNow(cur.app, ctrl).length > 0 : Agents.canSend(cur.app));

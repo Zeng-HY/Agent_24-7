@@ -333,7 +333,7 @@
       msgs.scrollTop = msgs.scrollHeight;
       latest.hidden = true;
     }
-    function nearBottom() { return msgs.scrollHeight - msgs.clientHeight - msgs.scrollTop < 55; }
+    function nearBottom() { return atMessageEnd(msgs,55); }
     msgs.onscroll = () => { if (nearBottom()) latest.hidden = true; };
 
     function drawQuote() {
