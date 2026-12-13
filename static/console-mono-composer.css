@@ -13,6 +13,7 @@ html[data-console="1"][data-console-design="mono"] {
     --composer-sheen:rgb(255 255 255 / .07);
     --composer-lift:0 1px 3px #0003,0 10px 26px -9px #0006;
   }
+  & #consoleWall .cside .cside-composer,
   & #convView .cv-row,
   & #consoleMain #newSheet .new-composer {
     background:var(--mono-in) !important;
@@ -27,7 +28,7 @@ html[data-console="1"][data-console-design="mono"] {
       box-shadow:inset 0 1px var(--composer-sheen),0 0 0 2px color-mix(in srgb,var(--mono-acc) 5%,transparent),var(--composer-lift)!important;
     }
   }
-  & #consoleWall #convView .cv-row {border-radius:16px!important;box-shadow:none!important}
+  & #consoleWall #convView .cv-row, & #consoleWall .cside .cside-composer {border-radius:16px!important;box-shadow:none!important}
   & #convView .cv-row:not(.is-recording) > :is(#cvBtn,.stop-turn) {
     width:34px;height:34px;min-height:34px;border:0;border-radius:50%;
   }

@@ -63,7 +63,15 @@ def test_workspace_in_edge():
             return r.fulfill(json={**conversations[n], 'messages':[message(full[:6000],True)]})
         if path=='/api/chat/message':return r.fulfill(json=message(full))
         if path.endswith('/state'):
-            return r.fulfill(json=dict(available=True, running=False, settings={'model':'test'}))
+            return r.fulfill(json=dict(available=True, running=False, settings={'model':'test','reasoningEffort':'high'}))
+        if path=='/api/claude/catalog':
+            return r.fulfill(json=dict(model=[dict(name='Opus', selected=True)],effort=[dict(name='High',selected=True)]))
+        if path=='/api/deepseek/models':
+            model=dict(id='test',name='DeepSeek',reasoning=dict(efforts=[dict(id='low',name='Low'),dict(id='high',name='High')]))
+            return r.fulfill(json=dict(groups=[dict(id='ds',models=[model])]))
+        if path=='/api/agents/antigravity/choices':
+            model=dict(id='neon',label='Gemini Neon',efforts=[dict(id='high',label='High')])
+            return r.fulfill(json=dict(model=dict(detected='neon',detected_effort='high',options=[model])))
         if path.endswith('/send'):sends.append(path)
         if path.endswith('/preview-local'):
             html=r.request.post_data_json['href'].endswith('.html')
@@ -127,6 +135,11 @@ def test_workspace_in_edge():
             sizes=[x.bounding_box() for x in p.locator('.cw-tile').all()]
             if n==2:assert sizes[2]['width']>1.9*sizes[0]['width']
             if n==4:assert sizes[4]['height']>1.9*sizes[0]['height']
+        for provider, labels in [('claude:1',['Opus','High']),('deepseek:2',['DeepSeek','High']),
+                                 ('antigravity:3',['Gemini Neon','High'])]:
+            tile=p.locator('.cw-tile[data-chat="'+provider+'"]')
+            expect(tile.locator('.cside-picker-val')).to_have_text(labels)
+            expect(tile.locator('textarea')).to_have_attribute('placeholder','输入消息…')
         drag(6)
         p.mouse.up()
         expect(p.locator('.cw-tile')).to_have_count(6)
@@ -187,7 +200,16 @@ def test_second_tile_images_and_isolated_drafts():
         if u.path.endswith('/state'):
             running=q.get('id')==['1']
             return r.fulfill(json=dict(available=True, running=running, status='running' if running else 'idle',
-                                       active_turn_id='live' if running else None, settings={'model':'test'}))
+                                       active_turn_id='live' if running else None,
+                                       settings=dict(model='astra',effort='low' if running else None),
+                                       catalog=dict(models=[
+                                           dict(id='astra',name='GPT-6.3-Astra',efforts=['low','high','xhigh']),
+                                           dict(id='other',name='Other model',efforts=['medium','high'],default_effort='medium'),
+                                       ]),capabilities_now=dict(attachments=True,stop=True,settings=['model','effort'],
+                                                                send_modes=['send','steer','queue'])))
+        if u.path=='/api/files/upload':
+            assert q['id']==['2'] and q['app']==['codex']
+            return r.fulfill(json=dict(kind='file',upload='doc2',name='note.md',path='D:/note.md'))
         if u.path.endswith('/upload'):
             uploads.append(q)
             return r.fulfill(json={'id':'img-'+str(len(uploads))})
@@ -211,6 +233,11 @@ def test_second_tile_images_and_isolated_drafts():
             p.locator('#cvText').click()
             expect(second.locator('.cside-add')).to_be_visible()
             expect(second.locator('.cside-stop')).to_be_visible()
+            expect(second.locator('textarea')).to_have_attribute('placeholder','输入消息…')
+            expect(second.locator('.cside-picker-val')).to_have_text(['GPT-6.3-Astra','低'])
+            main=p.locator('#convView .cv-row').bounding_box()
+            other=second.locator('.cside-composer').bounding_box()
+            assert abs(main['width']-other['width'])<=1 and abs(main['height']-other['height'])<=1, (main,other)
             with p.expect_file_chooser() as event:
                 second.locator('.cside-add').click()
             event.value.set_files('static/tray-online.png')
@@ -236,6 +263,12 @@ def test_second_tile_images_and_isolated_drafts():
             assert p.locator('.cw-tile .cside-composer').evaluate_all(
                 'nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1)')
             third=p.locator('.cw-tile[data-chat="codex:2"]')
+            expect(p.locator('.cw-tile .cside-picker-btn:visible')).to_have_count(10)
+            expect(third.locator('.cside-picker-val')).to_have_text(['GPT-6.3-Astra','默认'])
+            assert all(v=='输入消息…' for v in p.locator('.cw-tile .cside textarea').evaluate_all(
+                'nodes=>nodes.map(n=>n.placeholder)'))
+            assert p.locator('.cw-tile .cside-composer').evaluate_all(
+                'nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1)')
             image(third,'drop')
             third.locator('.cw-head button').last.click()
             p.locator('.cw-undo button').click()
@@ -249,12 +282,33 @@ def test_second_tile_images_and_isolated_drafts():
             assert sent['intent']=='steer' and sent['expected_turn']=='live'
             expect(second.locator('.cside-photo')).to_have_count(0)
             expect(third.locator('.cside-photo')).to_have_count(1)
+            assert 'settings' not in sent
+            third.locator('.cside-picker-btn').first.click()
+            third.get_by_role('option',name='Other model').click()
+            expect(third.locator('.cside-picker-val')).to_have_text(['Other model','中'])
+            third.locator('.cside-picker-btn').last.click()
+            menu=third.locator('.cside-pop:visible').bounding_box()
+            rect=third.bounding_box()
+            assert rect['y']<=menu['y'] and menu['x']+menu['width']<=rect['x']+rect['width']
+            third.get_by_role('option',name='高',exact=True).click()
+            expect(third.locator('.cside-picker-val')).to_have_text(['Other model','高'])
+            third.locator('input[type=file]').set_input_files(
+                dict(name='note.md',mimeType='text/markdown',buffer=b'## Test'))
+            expect(third.locator('.cside-document')).to_contain_text('note.md')
+            third.locator('.cw-head button').last.click()
+            p.locator('.cw-undo button').click()
+            expect(third.locator('.cside-picker-val')).to_have_text(['Other model','高'])
+            expect(third.locator('.cside-document')).to_contain_text('note.md')
+            expect(second.locator('.cside-picker-val')).to_have_text(['GPT-6.3-Astra','低'])
             third.locator('textarea').focus()
             expect(third.locator('.cside-send')).to_have_text('发送')
             with p.expect_response('**/api/agents/codex/send'):
                 third.locator('textarea').press('Enter')
             assert uploads[1]['id']==['2'] and len(sends)==2
             assert sends[1][1]['id']=='2' and sends[1][1]['attachments']==['img-2']
+            assert sends[1][1]['references'][0]['upload']=='doc2'
+            assert sends[1][1]['settings']==dict(model='other',effort='high')
+            assert sends[1][1]['expected_settings']==dict(model='astra',effort=None)
             expect(p.locator('#cvText')).to_have_value('主对话草稿')
             assert not errors,errors
         finally:

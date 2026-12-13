@@ -319,5 +319,12 @@
     if(others.length)window.referencesUI?.uploadFiles(me,others);
     return true;
   }
-  window.filesUI={hasPicker,pickNative,pickerResult,picking,photoEligible,discardImage,addDesktopFiles,open,choosePhone,splitPhone,upload,retry,discard,settle,chip,label,importPicture,isFile,isPending,MAX_FILES};
+  // Unlike the primary input, a split tile holds Files in memory until send.
+  async function uploadForConversation(file,me){
+    if(!me?.id || !me.app || !file.size || file.size>MAX_UPLOAD)throw Error('请选择有效的文件和会话');
+    const ref=await sendUp(file,{app:me.app,id:me.id}).done;
+    if(!isFile(ref))throw Error('文件上传未确认');
+    return ref;
+  }
+  window.filesUI={uploadForConversation,hasPicker,pickNative,pickerResult,picking,photoEligible,discardImage,addDesktopFiles,open,choosePhone,splitPhone,upload,retry,discard,settle,chip,label,importPicture,isFile,isPending,MAX_FILES};
 })();

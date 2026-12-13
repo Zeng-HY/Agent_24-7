@@ -1101,7 +1101,20 @@ function showNote(text, cls, withEnter) {
   if (withEnter) { const b = el('button', 'tiny', '再按一次回车'); b.style.marginLeft = '8px'; b.onclick = pressEnterAgain; n.appendChild(b); }
 }
 function hideNote() { $('cvNote').style.display = 'none'; }
-function autoGrow() { const t = $('cvText'); t.style.height = 'auto'; if (document.documentElement.dataset.console !== '1') { t.style.height = Math.min(t.scrollHeight + 2, window.innerHeight * 0.4) + 'px'; return; } const maxH = Math.round(window.innerHeight * 0.28); const rawH = t.scrollHeight + 2; t.style.height = Math.min(rawH, maxH) + 'px'; t.style.overflowY = rawH > maxH ? 'auto' : 'hidden'; }
+function autoGrow() {
+  const t = $('cvText');
+  t.style.height = 'auto';
+  const root = document.documentElement;
+  if (root.dataset.console !== '1') {
+    t.style.height = Math.min(t.scrollHeight + 2, window.innerHeight * 0.4) + 'px';
+    return;
+  }
+  const wall = root.dataset.consoleWall === '1';
+  const maxH = wall ? 88 : Math.round(window.innerHeight * 0.28);
+  const rawH = t.scrollHeight + (wall ? 0 : 2);
+  t.style.height = Math.min(rawH, maxH) + 'px';
+  t.style.overflowY = rawH > maxH ? 'auto' : 'hidden';
+}
 $('cvText').addEventListener('input', () => { autoGrow(); clearTimeout($('cvText')._d); $('cvText')._d = setTimeout(saveDraft, 600); });
 $('cvText').addEventListener('keydown', e => {
   if (window.consoleInput?.desktop()) return;

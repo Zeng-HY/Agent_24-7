@@ -42,9 +42,17 @@ html[data-console="1"] #consoleWall {
   & .cside-header {padding:2px 8px;min-height:28px;background:transparent;border:0;justify-content:flex-end}
   & :is(.cside-live-title,.cside-kind-badge,.cside-status) {display:none}
   & .cside-ghost-btn {min-height:24px;padding:2px 6px;font-size:12px}
-  & .cside-composer {padding:7px 10px;border:0}
-  & .cside-composer textarea {min-height:34px;max-height:85px!important;border-radius:12px;padding:6px 9px}
-  & .cside-composer-foot {margin-top:4px;gap:4px}
+  & .cside-composer {
+    box-sizing:border-box;width:min(calc(100% - 20px),722px);margin:4px auto 9px;padding:5px 8px;
+    border:1px solid var(--console-composer-border);border-radius:15px;background:var(--console-composer-bg,var(--card));
+  }
+  & .cside-composer textarea, & .cside-composer textarea:focus {
+    min-height:28px;max-height:88px!important;border-radius:0;padding:2px 5px;
+    background:none;box-shadow:none;outline:0;border:0;font:400 14px/24px var(--console-ui-font);
+  }
+  & .cside-composer textarea::placeholder {color:var(--mono-tx3,var(--muted))}
+  & .cside-composer:focus-within {border-color:var(--mono-acc,var(--blue))}
+  & .cside-composer-foot {margin-top:3px;gap:3px}
   & .cside-msgs {padding:8px 14px}
   & .cside-reply {font:16px/1.625 var(--console-prose-font)}
   & .cside-send {color:white;background:#0968d6}
@@ -54,24 +62,66 @@ html[data-console="1"] #consoleWall {
   & #convView .cv-top {position:static;padding:2px 10px;min-height:30px;gap:5px;justify-content:flex-end}
   & #convView .cv-top :is(.cv-title,#consoleAgentStrip,#cvAgentSwitch,.cv-console-tools) {display:none}
   & #convView #cvMsgs {padding:8px max(12px,calc((100% - 680px)/2))}
-  & #convView .cv-bottom {padding:4px 9px 9px}
+  & #convView .cv-bottom {width:min(calc(100% - 2px),740px);margin-inline:auto;padding:4px 9px 9px}
   & #convView .cv-row:not(.is-recording) {padding:5px 8px;gap:3px;box-shadow:none!important;backdrop-filter:none;border-radius:15px!important}
   & #convView #cvText {font-size:14px;max-height:88px}
   & #convView .composer-tools .composer-chip {font-size:12px;padding-inline:4px;gap:4px}
   /* Reserve the same action row in every tile. Focusing a composer must
      never move the cursor target or hide the image picker. */
   & .cside-composer-foot {flex-wrap:nowrap;align-items:center}
-  & .cside .cside-add {color:var(--mono-tx2,var(--cs-dim));width:30px;height:30px;background:transparent;border:0}
+  & .cside .cside-add {color:var(--mono-tx2,var(--cs-dim));width:28px;height:28px;background:transparent;border:0}
   & .cside .cside-add:hover:not(:disabled) {background:var(--mono-hov,var(--cs-panel))}
   & .cside-actions button {white-space:nowrap;min-height:28px;font-size:13px;padding:3px 11px}
   & .cside-photos {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding:6px 5px}
   & .cside-photo {flex:none}
+  & .cside-document {
+    position:relative;display:flex;align-items:center;flex:none;gap:6px;height:42px;padding:0 12px 0 8px;
+    max-width:min(200px,75%);border-radius:8px;font-size:12px;background:var(--mono-sf,var(--card));border:1px solid var(--line);
+  }
+  & .cside-document span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  & .cside-document svg {width:16px;height:16px;flex:none}
   & .cside .cside-thumb {width:42px;height:42px}
   & .cside .cside-remove {right:-4px;top:-4px}
   & .cside-composer.composer-drop-target {outline-offset:-2px}
   & .cside-notice {max-height:3em;overflow:auto}
   & .cside .cside-stop {color:var(--mono-bg,var(--card));background:var(--mono-tx,var(--text));border-radius:999px}
   & .cside .cside-stop:hover {filter:brightness(1.12)}
+  & .cside-settings {flex:1 1 0;min-width:0;gap:2px;align-items:center}
+  & .cside-picker {min-width:0;max-width:100%;flex:0 1 auto}
+  & .cside .cside-picker-btn {
+    max-width:100%;min-width:0;min-height:28px;height:28px;padding:0 5px;gap:3px;
+    background:transparent;color:var(--mono-tx2,var(--text));box-shadow:none;
+    border:none;border-radius:6px;font:500 12px/1.3 var(--console-ui-font);
+  }
+  & .cside .cside-picker-btn:is(:hover,[aria-expanded=true]) {background:var(--mono-hov,var(--console-side-hover))}
+  & .cside .cside-pop {
+    width:max-content;max-width:min(250px,80cqw);min-width:min(178px,75cqw);
+    border-radius:10px;background:var(--mono-menu,var(--card));border:1px solid var(--mono-mbd,var(--line));
+    scrollbar-width:thin;box-shadow:var(--mono-sh,0 8px 24px #0002);overscroll-behavior:contain
+  }
+  & .cside .cside-pop-item {border-radius:6px;min-height:28px;color:var(--mono-tx,var(--text));white-space:nowrap}
+  & .cside .cside-pop-item:is(:hover,:focus-visible) {background:var(--mono-hov,var(--console-side-hover))}
+  & .cside .cside-pop-item.is-selected {background:var(--mono-act,var(--console-side-active))}
+  & .cside .cside-check {color:var(--mono-acc,var(--blue))}
+  & .cside-actions {flex:none;gap:3px}
+  & .cside .cside-actions :is(.cside-round,.cside-stop) {
+    display:inline-flex;justify-content:center;align-items:center;font-size:0;width:34px;height:34px;min-height:34px;
+    padding:0;line-height:0;border:0;border-radius:50%;box-shadow:none;
+  }
+  & .cside .cside-actions .cside-round {color:white;background:var(--mono-pri,var(--blue))}
+  & .cside-round svg {pointer-events:none;display:block;width:18px;height:18px}
+  & .cside .cside-stop::before {content:"";width:11px;height:11px;border-radius:2px;background:currentColor}
+  & .cside .cside-actions .cside-queue {
+    border:0;background:transparent;color:var(--mono-tx2,var(--text));padding:0 5px;font-size:12px;
+  }
+  & .cside .cside-actions .cside-queue:hover {background:var(--mono-hov,var(--console-side-hover))}
+  & .cside .cside-actions [hidden] {display:none!important}
+  @container (max-width:420px) {
+    & .cside-settings {column-gap:0;row-gap:0}
+    & .cside .cside-picker-btn {padding:0 3px}
+    & .cside .cside-picker:first-child {max-width:min(100%,125px)}
+    & .cside .cside-composer {padding-inline:5px}
+  }
 }
 html[data-console-wall="1"][data-console-stage="chat"] .cg-navigation {display:none}
 html[data-console-wall="1"] #consoleMain .cw-preview,html[data-console="1"] #consoleMain .cw-preview {

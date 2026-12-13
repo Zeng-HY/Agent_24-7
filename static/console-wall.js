@@ -52,6 +52,7 @@
     });
     if(!active || !tiles.includes(active))active=primary;
     activate(zoomed || active);
+    if(!primary.card.hidden && !grid.hidden)window.autoGrow?.();
   }
   function swap(a,b) {
     if(a===b || a<0 || b<0 || !tiles[a] || !tiles[b])return;
@@ -119,11 +120,12 @@
     card.append(head,body);grid.append(card);updateTitle(t);
     if(isMain)body.append(document.getElementById('convView'));
     else {
+      const draft=drafts.get(key(c));
       t.controller=window.consoleSideChatUI.mount(body,{
+        draftSettings:draft?.settings,
         sideConv:{...c},monitor:true,delay:Math.min(tiles.length*100,500),
         onTitleChange(label,state){t.conv.title=label;t.conv.status=state;updateTitle(t);}
       });
-      const draft=drafts.get(key(c));
       if(draft){
         t.controller.setDraftIfEmpty(draft.text);
         t.controller.restoreFiles(draft.files);
@@ -135,7 +137,7 @@
   function dispose(t) {
     if(t.controller){
       if(t.controller.hasDraft){
-        drafts.set(key(t.conv), {text:t.controller.getDraft(),files:t.controller.draftFiles()});
+        drafts.set(key(t.conv), {text:t.controller.getDraft(),files:t.controller.draftFiles(),settings:t.controller.draftSettings()});
       }
       t.controller.destroy();
     }
@@ -150,6 +152,7 @@
     tiles.length=0; grid.remove();
     grid=primary=active=null;
     delete document.documentElement.dataset.consoleWall;
+    window.autoGrow?.();
     window.consoleGlass?.sync();
   }
   function remove(t) {
