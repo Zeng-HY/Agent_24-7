@@ -478,7 +478,7 @@ def main():
             assert (ASSETS/'remote.html').is_file()
             from message_files import references
             assert references('[file](<D:/candidate/file (1).md>)')==['D:/candidate/file (1).md']
-            for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js','console-ui.js','console.css','console-settings.js','console-settings.css','console-preview.js','console-preview.css','console-sidechat.js','console-sidechat.css','katex/katex.min.js','fonts/source-serif-4-latin-normal.woff2'):
+            for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js','console-ui.js','console.css','console-settings.js','console-settings.css','console-preview.js','console-preview.css','console-sidechat.js','console-sidechat.css','katex/katex.min.js','icons.js'):
                 assert static_parts.exists(ASSETS/'static',asset)
             import relay_controller,relay_updates,relay_instance,relay_shell
             from win32com.shell import shell as win_shell

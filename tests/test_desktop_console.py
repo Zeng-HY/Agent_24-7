@@ -880,7 +880,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertFalse(chat_state["sidebarInert"])
                 self.assertIn("Claude", chat_state["agentPillText"])
 
-                # 8b) Verify Source Serif 4 prose font, offline KaTeX math, [!IMPORTANT] callout, and NO phone-only notes!
+                # 8b) Verify the sans UI prose font (no serif since 12-14 U1b), offline KaTeX math, [!IMPORTANT] callout, and NO phone-only notes!
                 page.wait_for_selector("#cvMsgs .bub.assistant .reply-text .tp-math-inline .katex")
                 prose_check = page.evaluate("""() => {
                     const reply = document.querySelector('#cvMsgs .bub.assistant .reply-text');
@@ -895,7 +895,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                         rawText: reply?.textContent || '',
                     };
                 }""")
-                self.assertIn("Source Serif 4", prose_check["fontFamily"])
+                self.assertIn("Segoe UI Variable Text", prose_check["fontFamily"])
+                self.assertNotIn("Source Serif", prose_check["fontFamily"])
                 self.assertTrue(prose_check["hasInlineMath"], "Inline KaTeX $E = mc^2$ must render")
                 self.assertTrue(prose_check["hasBlockMath"], "Display KaTeX $$...$$ must render")
                 self.assertTrue(prose_check["hasCallout"], "> [!IMPORTANT] callout must render")
@@ -927,7 +928,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertTrue(preview_state["noModalDialog"], "Must preview docked in 3rd column instead of blocking modal dialog")
                 self.assertEqual(preview_state["tabCount"], 1)
                 self.assertEqual(preview_state["mdHeading"], "右侧内置预览规范")
-                self.assertIn("Source Serif 4", preview_state["fontFamily"])
+                self.assertIn("Segoe UI Variable Text", preview_state["fontFamily"])
+                self.assertNotIn("Source Serif", preview_state["fontFamily"])
                 self.assertTrue(preview_state["mainCurStillClaude"])
 
                 # Open SideChat as 2nd tab in #consoleAuxPane while main chat stays untouched in center
@@ -1031,7 +1033,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     self.assertIn("favicon-dark.svg", page.locator(".console-brand-mark").evaluate("n=>getComputedStyle(n).backgroundImage"))
                 elif glass:
                     self.assertIn("radial-gradient", page.evaluate("getComputedStyle(document.body).backgroundImage"))
-                    self.assertNotEqual(page.evaluate("getComputedStyle(document.querySelector('#consoleSidebar')).backdropFilter"), "none")
+                    # 12-14 U1b: no large-area blur any more (it kept the GPU busy); the glass look is the gradient and the sheets
+                    self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#consoleSidebar')).backdropFilter"), "none")
                 else:
                     self.assertIn("20, 20, 20", dark_check["sidebarBg"])
                     self.assertIn("0, 0, 0", dark_check["mainBg"])

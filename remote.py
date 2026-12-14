@@ -170,8 +170,6 @@ STATIC_FILES = {
     "/console-preview.css": ("console-preview.css", "text/css; charset=utf-8"),
     "/console-sidechat.js": ("console-sidechat.js", "application/javascript; charset=utf-8"),
     "/console-sidechat.css": ("console-sidechat.css", "text/css; charset=utf-8"),
-    "/fonts/source-serif-4-latin-normal.woff2": ("fonts/source-serif-4-latin-normal.woff2", "font/woff2"),
-    "/fonts/source-serif-4-latin-italic.woff2": ("fonts/source-serif-4-latin-italic.woff2", "font/woff2"),
     "/katex/katex.min.js": ("katex/katex.min.js", "application/javascript; charset=utf-8"),
     "/katex/katex.min.css": ("katex/katex.min.css", "text/css; charset=utf-8"),
     '/deepseek-ui.js': ('deepseek-ui.js','application/javascript; charset=utf-8'),
