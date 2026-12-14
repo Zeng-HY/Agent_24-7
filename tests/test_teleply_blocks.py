@@ -54,3 +54,20 @@ def test_deepseek_user_message():
     row, = deepseek_stream.public_messages([{"event": {"type": "user/message", "data": {"message": message}}}])
     assert row["text"] == "正文"
     assert row["teleply_context"][0]["kind"] == "引用"
+
+
+@pytest.mark.parametrize("kind", ["hook", "user", "queue"])
+def test_claude_delivery_with_leading_block(kind, tmp_path, monkeypatch):
+    # The page checks the words it sent; the record has Teleply's manifest in front of them.
+    monkeypatch.setattr(app_paths, "DATA", tmp_path)
+    sent = block("挂靠清单") + "\n\n正文"
+    rec = {"hook": {"type": "attachment", "uuid": "a-1", "attachment": {
+               "type": "hook_additional_context", "content": [chats._TELEPLY_STEER_PREFIX + sent]}},
+           "user": {"type": "user", "uuid": "u-1", "message": {"content": sent}},
+           "queue": {"type": "queue-operation", "operation": "enqueue", "uuid": "q-1", "content": sent}}[kind]
+    path = tmp_path / "sample.jsonl"
+    path.write_bytes(json.dumps(rec).encode() + b"\n")
+    stage = "queued" if kind == "queue" else "received"
+    assert chats.claude_delivery_match(path, 0, "正文") == {"stage": stage, "uuid": rec["uuid"]}
+    assert chats.claude_delivery_match(path, 0, sent) == {"stage": stage, "uuid": rec["uuid"]}
+    assert chats.claude_delivery_match(path, 0, "别的话")["stage"] == "unknown"

@@ -2045,20 +2045,24 @@ def claude_delivery_match(path,offset,text):
         delivered=_teleply_hook_text(rec)
         if delivered:
             cleaned,_=_extract_codex_images(delivered)
-            if want and norm(cleaned)==want:return {'stage': 'received', 'uuid': rec.get('uuid') or ''}
+            if want and want in (norm(cleaned),norm(split_teleply_blocks(cleaned)[0])):return {'stage': 'received', 'uuid': rec.get('uuid') or ''}
         steered=_claude_steer_message(rec)
         if steered and want and norm(re.sub(r'^(\[图片\]\s*)+','',steered['text']))==want:return {'stage': 'received', 'uuid': rec.get('uuid') or ''}  # the mark is ours, not sent
         if rec.get('type')=='user':
             actual=_join_text((rec.get('message') or {}).get('content'))
-            # 10-26: Claude writes its own notes (<system-reminder>Linked sessions now …) into the user's record
-            if want and want in (norm(actual),norm(clean_claude_user(actual)),norm(claude_command(actual))):return {'stage': 'received', 'uuid': rec.get('uuid') or ''}
+            # 10-26: Claude writes its own notes (<system-reminder>Linked sessions now …) into the user's record.
+            # 12-14: Teleply may put its own blocks ([遥应·挂靠清单 v1] …) before the words; the page checks the words.
+            if want and want in (norm(actual),norm(clean_claude_user(actual)),norm(claude_command(actual)),
+                                 norm(split_teleply_blocks(actual)[0]),norm(split_teleply_blocks(clean_claude_user(actual))[0])):
+                return {'stage': 'received', 'uuid': rec.get('uuid') or ''}
             # 11-24: a queued or steered phone message comes back as the user's own line with Teleply's prefix and, with
             # pictures, our [附图] lines. Both are ours: compare without them, looking inside the words when the hook
             # handed over more than one at a time (that line holds little more than the words themselves).
             own,ours=_teleply_words(actual)
             if ours and want and (norm(own)==want or (len(own)<=2*len(want)+200 and want in norm(own))):return {'stage': 'received', 'uuid': rec.get('uuid') or ''}
         elif rec.get('type')=='queue-operation' and rec.get('operation')=='enqueue':
-            if want and norm(clean_claude_user(_join_text(rec.get('content'))))==want:stage='queued'; uuid=rec.get('uuid') or ''
+            queued=clean_claude_user(_join_text(rec.get('content')))
+            if want and want in (norm(queued),norm(split_teleply_blocks(queued)[0])):stage='queued'; uuid=rec.get('uuid') or ''
     return {'stage': stage, 'uuid': uuid}
 
 
