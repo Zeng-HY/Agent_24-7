@@ -129,6 +129,8 @@ class ClaudeHeadlessTests(unittest.TestCase):
             patch.object(chats, "HOME", self.home),
             patch.object(chats, "CLAUDE_PROJECTS", self.projects_dir),
             patch.object(claude_headless, "CLAUDE_PROJECTLESS", self.home / "Documents" / "Claude"),
+            # FakePopen answers only when stdin closes; keeping the process open is tested in test_claude_keeper.py (12-14)
+            patch.object(claude_headless, "_KEEP", [False]),
         ]
         for p in self.patches:
             p.start()

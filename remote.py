@@ -187,6 +187,7 @@ STATIC_FILES = {
     "/generic-ui.js": ("generic-ui.js", "application/javascript; charset=utf-8"),
     "/sidebar-ui.js": ("sidebar-ui.js", "application/javascript; charset=utf-8"),
     "/delegation-ui.js": ("delegation-ui.js", "application/javascript; charset=utf-8"),
+    "/claude-keeper-ui.js": ("claude-keeper-ui.js", "application/javascript; charset=utf-8"),  # 设置 → Claude 后台进程 (12-14)
     "/reading-ui.js": ("reading-ui.js", "application/javascript; charset=utf-8"),
     "/voice-ui.js": ("voice-ui.js", "application/javascript; charset=utf-8"),
     "/notify-ui.js": ("notify-ui.js", "application/javascript; charset=utf-8"),
@@ -1639,6 +1640,8 @@ def main(argv: list[str] | None = None) -> int:
     server = Server((cfg["bind"], cfg["port"]), Handler)
     server.log = log  # type: ignore[attr-defined]
     server.cfg = cfg  # type: ignore[attr-defined]
+    import claude_headless  # a windowless Claude stays open until its background subagents finish, unless switched off (12-14)
+    claude_headless.set_keep_enabled(cfg.get("claude_keep_for_subagents") is not False)
     input_lock = threading.Lock()  # one stream of keys and clicks into the desktop apps at a time
     server.desktop = chats.Desktop(log, input_lock) if chats else None  # type: ignore[attr-defined]
     server.codex = codex_control.Bridge()  # shares the existing desktop owner's IPC connection

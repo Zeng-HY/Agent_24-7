@@ -61,6 +61,8 @@
         "actions": [],
         "images": [],
         "catalog_quiet": true,
+        "background_tasks": 0,
+        "keeper": false,
         "modes_now": {
           "turn": null,
           "enter": "steer",

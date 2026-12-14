@@ -398,7 +398,7 @@ class DesktopConsoleBackendTests(unittest.TestCase):
         idx_dir.mkdir()
         spawned_calls = []
 
-        def fake_spawn(exe, *, cli_id, cwd, resume, user_msg, model_id=None, effort_cli=None, perm_cli=None, title="", fork_from_cli=None, spawned_from=None):
+        def fake_spawn(exe, *, cli_id, cwd, resume, user_msg, model_id=None, effort_cli=None, perm_cli=None, title="", fork_from_cli=None, spawned_from=None, keep_open=False, tpath=None):
             spawned_calls.append({
                 "cli_id": cli_id,
                 "resume": resume,
