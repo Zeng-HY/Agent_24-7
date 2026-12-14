@@ -24,6 +24,7 @@ FULL = dict(turns=40, user=2000, reply=4000)
 AWAY = dict(turns=3, user=400, reply=600)
 FILES_SHOW, FILES_FEW, STEPS_FEW, STEP_CHARS, CONCLUSION_SHORT = 20, 5, 5, 60, 400
 WAIT_POLL, WAIT_MAX, CREATE_POLL, CREATE_MAX = 3, 1800, 1, 600
+DRAFT_STALE = 120  # seconds a saved draft may stay unsubmitted before the hop counts as failed
 PREVIEW_HID = 'ho_000000000000'
 DEFAULT_TEXT = '请先读交接内容，再接着做'
 DEFAULT_BACK_TEXT = '请先读你离开期间的情况，再接着做'
@@ -77,7 +78,8 @@ class Relay:
         self.root.mkdir(parents=True, exist_ok=True)
         with _LOCK, self._db() as db:
             db.execute(SCHEMA)
-            db.execute("UPDATE hops SET state='failed',message=?,updated_at=? WHERE state='waiting'",
+            db.execute("UPDATE hops SET state='failed',message=?,updated_at=? "
+                       "WHERE state='waiting' OR (state='creating' AND new_rid IS NULL)",
                        (RESTARTED, int(time.time()*1000)))
 
     @contextmanager
@@ -167,7 +169,7 @@ class Relay:
                 status = {'运行中': '运行中（它可能还在改文件，动手前先看 git status）',
                           '等你处理': '等你处理（那边有一项还没批，别当它已经批了）', '出错': '出错'}.get(fields['status'])
                 if status:
-                    lines.append('原对话现在：' + status)
+                    lines.append(('那边现在：' if away else '原对话现在：') + status)
                 if rounds:
                     lines.extend([f'最近 {len(rounds)} 轮：', *rounds])
                 text = digests.wrap('你离开期间' if away else '接力交接', '\n'.join([*lines, footer]))
@@ -210,8 +212,9 @@ class Relay:
         if body['settings']:
             payload['settings'] = body['settings']
         rid = new.create_draft()['request_id']
-        new.submit(payload | dict(request_id=rid))
+        # Saved before submit: if Teleply stops right after submitting, _settle can still find the new conversation.
         self.update(hid, state='creating', new_rid=rid, chars=block['chars'])
+        new.submit(payload | dict(request_id=rid))
 
     def _worker(self, hid, selected):
         row = self._one('hid=?', (hid,))
@@ -250,6 +253,8 @@ class Relay:
                     self.update(hid, state='done', to_id=status['id'])
                 elif status['state'] in ('failed', 'unconfirmed'):
                     self.update(hid, state='failed', message=status.get('message') or '新对话没建成')
+                elif status['state'] == 'draft' and time.time()*1000 - row['updated_at'] > DRAFT_STALE*1000:
+                    self.update(hid, state='failed', message=RESTARTED)
                 return self._one('hid=?', (hid,))
             return row
 
@@ -291,10 +296,14 @@ def _relay(h):
 def _route(fn):
     @wraps(fn)
     def handle(h, q, body):
+        from agents.base import AgentError
+        from chat_history import HistoryError
         try:
             return fn(h, q, body)
         except chats.ChatError as exc:
             return h._json(dict(error=str(exc)), 400)
+        except (HistoryError, AgentError) as exc:  # the record could not be read: say so, not a 500
+            return h._json(dict(error='这个对话的记录读不出来：' + (str(exc).splitlines() or [''])[0][:120]), 400)
     return handle
 
 

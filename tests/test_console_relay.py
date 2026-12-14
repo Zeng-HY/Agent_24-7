@@ -254,3 +254,38 @@ def test_relations_untouched(ledger):
     assert not ledger.docked_map() and dst not in ledger.all_links()
     with pytest.raises(ValueError):
         ledger.record_relay(src,src,'c','h')
+
+
+def test_glue_after_merge(app, tmp_path, monkeypatch):
+    # 12-14 merge glue: wording of the away block, restart and draft recovery, unreadable records.
+    post(app)
+    chain = finished(app)['chain_id']
+    app.history.status = 'running'
+    text = back(app, chain, dry_run=True)[1]['text']
+    assert '那边现在：运行中' in text and '原对话现在' not in text
+    app.history.status = 'idle'
+    # Teleply stopped after the row was written but before a draft existed: failed on the next start.
+    relay_ = app.handoffs
+    relay_.insert(hid='ho_aaaaaaaaaaaa', request_id='lost', kind='relay', chain_id='chn_x', from_app='claude',
+                  from_id='a', to_app='codex', carry='smart', state='creating', body='{}')
+    assert relay.Relay(app, tmp_path)._one('hid=?', ('ho_aaaaaaaaaaaa',))['message'] == relay.RESTARTED
+    # A saved draft that was never submitted fails after DRAFT_STALE seconds.
+    relay_.insert(hid='ho_bbbbbbbbbbbb', request_id='draft', kind='relay', chain_id='chn_x', from_app='claude',
+                  from_id='a', to_app='codex', carry='smart', state='creating', new_rid='r' * 32, body='{}')
+    monkeypatch.setattr(app.new_chats, 'status', lambda rid: dict(state='draft'))
+    assert relay_.state('draft')['state'] == 'creating'
+    monkeypatch.setattr(relay, 'DRAFT_STALE', -1)
+    assert relay_.state('draft')['state'] == 'failed'
+    # The new conversation's request number is saved before submit.
+    seen = []
+    monkeypatch.setattr(app.new_chats, 'submit',
+                        lambda body: seen.append(relay_._one('request_id=?', ('order',))['new_rid']) or {})
+    post(app, request_id='order')
+    assert seen and seen[0]
+    # An unreadable record is a 400 with a reason, not a 500.
+    from chat_history import HistoryError
+    def broken(*a, **k):
+        raise HistoryError('坏了\n第二行')
+    monkeypatch.setattr(app.history, 'conversation', broken)
+    code, err = post(app, request_id='broken', dry_run=True, first_text='另一句')
+    assert code == 400 and err['error'].startswith('这个对话的记录读不出来：') and '第二行' not in err['error']
