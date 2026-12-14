@@ -556,15 +556,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _console_local_only(self) -> bool:
+    def _console_local_quiet(self) -> bool:
         # Relays also connect over loopback, so reject their final-hop marker and other proxy headers.
         # Require the desktop page's exact origin in case a forwarding path omits its marker.
         peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+        if peer_ip not in console_layout.LOOPBACK_IPS:
+            return False
         port = self.server.server_address[1]
         origin = self.headers.get("Origin") or ""
-        if (peer_ip in console_layout.LOOPBACK_IPS
-                and not any(self.headers.get(name) for name in console_layout.PROXY_HEADERS)
-                and origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
+        return (not any(self.headers.get(name) for name in console_layout.PROXY_HEADERS)
+                and origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"))
+
+    def _console_local_only(self) -> bool:
+        if self._console_local_quiet():
             return True
         self._json({"error": "这个操作只能在这台电脑的遥应窗口里用"}, 403)
         return False
@@ -1146,7 +1150,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/console/layout':
             store = getattr(self.server, 'console_layout', None) or console_layout.ConsoleLayoutStore()
             try:
-                self._json(store.apply(body))
+                folder = str(body.get('folder') or '').strip()
+                known = None
+                if folder and not self._console_local_quiet():
+                    new_chats = getattr(self.server, 'new_chats', None)
+                    known = [f['path'] for f in new_chats.folders()] if new_chats else []
+                self._json(store.apply(body, known_folders=known))
             except ValueError as exc:
                 self._json({'error': str(exc)}, 400)
             except OSError:
