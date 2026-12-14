@@ -910,6 +910,86 @@ def _codex_delegation(item: dict, thread_id: str = "") -> dict | None:
     return msg
 
 
+_BLOCK_OPEN = re.compile(r"\[遥应·(挂靠清单|接力交接|你离开期间|侧边提问|交回结论|引用) v([0-9]+)\]\r?\n")
+
+
+def split_teleply_blocks(text: str) -> tuple[str, list[dict]]:
+    rest = text.lstrip()
+    blocks = []
+    while opening := _BLOCK_OPEN.match(rest):
+        kind, version = opening.groups()
+        closing = re.compile(r"^" + re.escape(f"[/遥应·{kind} v{version}]") + r"\r?$", re.M)
+        end = closing.search(rest, opening.end())
+        if not end:
+            break
+        try:
+            number = int(version)
+        except ValueError:
+            break
+        lines = rest[opening.end():end.start()].splitlines()
+        while lines and not lines[-1].strip():
+            lines.pop()
+        first = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
+        blocks.append({"kind": kind, "version": number, "body": "\n".join(lines[first:])})
+        rest = rest[end.end():].lstrip()
+    return (rest, blocks) if blocks else (text, [])
+
+
+def split_user_context(message):
+    if message.get("role") == "user":
+        text, blocks = split_teleply_blocks(message["text"])
+        if blocks:
+            message.update(text=text, teleply_context=blocks)
+    return message
+
+
+def plan_card(items):
+    done = [item["text"] for item in items if item["status"] == "completed"]
+    current = next((item["text"] for item in items if item["status"] == "in_progress"), done[-1] if done else "")
+    return {"role": "plan", "items": items, "text": f"计划 {len(done)}/{len(items)}：{current}"}
+
+
+_adapter_lock = threading.Lock()
+
+
+def record_plan_adapter(app, tool, fields):
+    import app_paths
+    path = Path(app_paths.DATA) / "plan-adapters.json"
+    with _adapter_lock:
+        try:
+            entries = json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
+            if not isinstance(entries, dict) or app in entries:
+                return
+            entries[app] = dict(first_seen=int(time.time()), tool=tool, fields=sorted(fields), matched=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(entries, ensure_ascii=False), encoding="utf8")
+            os.replace(tmp, path)
+        except (OSError, ValueError):
+            pass
+
+
+def _codex_plan(app, name, arguments):
+    try:
+        args = json.loads(arguments)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(args, dict) or args.keys() - {"plan", "explanation"} or not isinstance(args.get("explanation", ""), str):
+        return None
+    rows = args.get("plan")
+    if not isinstance(rows, list) or not rows:
+        return None
+    items = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("step"), str) or row.get("status") not in ("pending", "in_progress", "completed"):
+            return None
+        items.append({"text": row["step"], "status": row["status"]})
+    fields = {"plan[].step", "plan[].status"}
+    if "explanation" in args:
+        fields.add("explanation")
+    record_plan_adapter(app, name, fields)
+    return plan_card(items)
+
+
 def _step_of(app: str, name: str, argument: str = '') -> str:
     """edit | run | search | read for a recorded tool call, from its name only (0.6.4). '' for anything else."""
     from agents import registry
@@ -961,7 +1041,11 @@ def parse_codex(lines: list[bytes], context: dict | None = None,
                     qs = _parse_rui_questions(payload.get('arguments'))
                     if qs:
                         rui_calls[str(payload['call_id'])] = {'questions': qs, 'time': ts}
-                step=_step_of('codex',name,str(payload.get('input') or ''))
+                app = 'codex'
+                if kind == 'function_call' and name.rsplit('.', 1)[-1] == 'update_plan':
+                    card = _codex_plan(app, name, payload.get('arguments'))
+                    msgs.append({**(card or {'role': 'tool', 'text': name}), 'time': ts})
+                step=_step_of(app,name,str(payload.get('input') or ''))
                 if step:state['step']=step
             elif kind == 'function_call_output':
                 ans = _extract_rui_hook_answer(payload.get('output'))
@@ -1057,6 +1141,8 @@ def parse_codex(lines: list[bytes], context: dict | None = None,
     for m in msgs:  # the second copy of an answer goes, as in chat_history.Transcript
         if not any(codex_twins(v, m) for v in kept[-4:]):
             kept.append(m)
+    for message in kept:
+        split_user_context(message)
     if context is not None:
         return kept, {key: state[key] for key in state.set_fields}
     return kept, state
@@ -1583,7 +1669,7 @@ def parse_claude(lines: list[bytes], context: dict | None = None,
                     # the turn that set it off began; with their originals out of reach they would hide that start
                     state["turn_started"], state["turn_ended"], state["step"] = ts, "", ""
                 notice = task_notice(text)
-                msgs.append({"role": "event", "text": notice, "time": ts} if notice else {"role": "user", "text": text, "time": ts})
+                msgs.append({"role": "event", "text": notice, "time": ts} if notice else {"role": "user", "text": text, "time": ts, **({"source_id": rec["uuid"]} if rec.get("uuid") else {})})
         else:
             last_kind, last_stop = "assistant", message.get("stop_reason")
             for block in content or []:
@@ -1616,6 +1702,8 @@ def parse_claude(lines: list[bytes], context: dict | None = None,
                         msgs.append(public)
                     else:
                         msgs.append({**card, "time": ts})
+    for message in msgs:
+        split_user_context(message)
     mark_open_next(msgs)
     if last_kind is not None:
         state["running"] = not (last_kind in ("interrupted", "asked", "command_done") or (last_kind == "assistant" and last_stop not in (None, "tool_use")))
@@ -1948,30 +2036,34 @@ def delivered(app: str, path: Path | None, offset: int, text: str) -> bool:
     return False
 
 
-def claude_delivery_stage(path,offset,text):
-    if path is None or not path.exists():return 'unknown'
-    want=norm(text);stage='unknown'
+def claude_delivery_match(path,offset,text):
+    if path is None or not path.exists():return {'stage': 'unknown', 'uuid': ''}
+    want=norm(text);stage='unknown'; uuid=''
     for raw in read_from(path,offset):
         try:rec=json.loads(raw)
         except ValueError:continue
         delivered=_teleply_hook_text(rec)
         if delivered:
             cleaned,_=_extract_codex_images(delivered)
-            if want and norm(cleaned)==want:return 'received'
+            if want and norm(cleaned)==want:return {'stage': 'received', 'uuid': rec.get('uuid') or ''}
         steered=_claude_steer_message(rec)
-        if steered and want and norm(re.sub(r'^(\[图片\]\s*)+','',steered['text']))==want:return 'received'  # the mark is ours, not sent
+        if steered and want and norm(re.sub(r'^(\[图片\]\s*)+','',steered['text']))==want:return {'stage': 'received', 'uuid': rec.get('uuid') or ''}  # the mark is ours, not sent
         if rec.get('type')=='user':
             actual=_join_text((rec.get('message') or {}).get('content'))
             # 10-26: Claude writes its own notes (<system-reminder>Linked sessions now …) into the user's record
-            if want and want in (norm(actual),norm(clean_claude_user(actual)),norm(claude_command(actual))):return 'received'
+            if want and want in (norm(actual),norm(clean_claude_user(actual)),norm(claude_command(actual))):return {'stage': 'received', 'uuid': rec.get('uuid') or ''}
             # 11-24: a queued or steered phone message comes back as the user's own line with Teleply's prefix and, with
             # pictures, our [附图] lines. Both are ours: compare without them, looking inside the words when the hook
             # handed over more than one at a time (that line holds little more than the words themselves).
             own,ours=_teleply_words(actual)
-            if ours and want and (norm(own)==want or (len(own)<=2*len(want)+200 and want in norm(own))):return 'received'
+            if ours and want and (norm(own)==want or (len(own)<=2*len(want)+200 and want in norm(own))):return {'stage': 'received', 'uuid': rec.get('uuid') or ''}
         elif rec.get('type')=='queue-operation' and rec.get('operation')=='enqueue':
-            if want and norm(clean_claude_user(_join_text(rec.get('content'))))==want:stage='queued'
-    return stage
+            if want and norm(clean_claude_user(_join_text(rec.get('content'))))==want:stage='queued'; uuid=rec.get('uuid') or ''
+    return {'stage': stage, 'uuid': uuid}
+
+
+def claude_delivery_stage(path,offset,text):
+    return claude_delivery_match(path, offset, text)["stage"]
 
 
 # ---------------------------------------------------------------- windows and clipboard
