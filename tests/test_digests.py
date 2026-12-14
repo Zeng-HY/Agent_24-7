@@ -158,6 +158,13 @@ def test_for_target(d):
     assert d.for_target(*SRC, *DST, 'position')['receipt'] is None
 
 
+def test_fields(d):
+    assert d.fields(*SRC, cache_only=True) is None
+    got = d.fields(*SRC)
+    assert got['version'] == 1 and got['file_path'].endswith('.md') and 'conclusion' in got and 'checklist' in got
+    assert d.fields(*SRC, cache_only=True) == got
+
+
 def test_handback(d, tmp_path):
     d.relations = delegations.Delegations(tmp_path/'r.sqlite')
     d.relations.link(DST, SRC, 'side_chat')

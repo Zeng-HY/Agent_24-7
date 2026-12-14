@@ -258,6 +258,17 @@ class Digests:
                     text = _full(messages, page.get('has_more'), name, record)
             return self._result(mode, text, data, False)
 
+    def fields(self, app, tid, *, cache_only=False) -> dict | None:
+        """The digest's parts for one conversation, for the linked manifest (12-14 M): goal, request, conclusion,
+        files, status, checklist, plus version and file_path. cache_only reads only what is cached (None if nothing)."""
+        with _LOCK:
+            if not cache_only:
+                self.get(app, tid)
+            data = self._cached(app, tid)
+            if not data:
+                return None
+            return dict(data.get('fields') or {}, version=data.get('version'), file_path=str(self._path(app, tid)))
+
     def cached_chars(self, app, tid) -> int | None:
         with _LOCK:
             smart = self._cached(app, tid).get('smart')
