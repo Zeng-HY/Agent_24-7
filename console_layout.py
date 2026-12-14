@@ -9,6 +9,8 @@ DeepSeek Harness DB, or Antigravity DB).
 """
 from __future__ import annotations
 
+import copy
+from collections import OrderedDict
 from itertools import chain
 import json
 import os
@@ -33,6 +35,9 @@ MAX_ITEMS_PER_GROUP = 500
 MAX_PINNED = 200
 MAX_DOCKED = 1000
 MAX_PROJECTS = 300
+UNDO_SECONDS = 10
+UNDO_KEEP = 20
+STRUCTURE = ('pinned', 'pinned_sort', 'pinned_collapsed', 'groups', 'docked', 'project_order')
 
 
 def clean_group_folder(raw: Any) -> str:
@@ -109,6 +114,8 @@ class ConsoleLayoutStore:
         self.path = Path(path or (app_paths.DATA / "console-layout.json"))
         self.lock = threading.RLock()
         self._revision = None
+        self._undo = OrderedDict()
+        self._snaps = None
 
     def _default(self) -> dict[str, Any]:
         return {
@@ -202,6 +209,10 @@ class ConsoleLayoutStore:
                 }
                 if folder:
                     entry["folder"] = folder
+                    entry["default_folder_for_new"] = g.get("default_folder_for_new") is not False
+                agent = g.get("default_agent")
+                if isinstance(agent, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", agent):
+                    entry["default_agent"] = agent
                 groups.append(entry)
         base["groups"] = groups
 
@@ -276,236 +287,304 @@ class ConsoleLayoutStore:
 
     def _undock(self, state, key):
         if self.relations is not None:
+            if isinstance(self._snaps, dict) and key not in self._snaps:
+                self._snaps[key] = self.relations.child_snapshot(*key.split(':', 1))
             self.relations.unlink_dock(*key.split(':', 1))
         state["docked"].pop(key, None)
 
     def _dock(self, state, key, parent_key):
         if self.relations is not None:
+            if isinstance(self._snaps, dict) and key not in self._snaps:
+                self._snaps[key] = self.relations.child_snapshot(*key.split(':', 1))
             self.relations.link(parent_key.split(':', 1), key.split(':', 1), 'manual', replace=True)
         state["docked"][key] = parent_key
 
-    def apply(self, body: dict[str, Any]) -> dict[str, Any]:
+    def apply(self, body: dict[str, Any], known_folders=None) -> dict[str, Any]:
         if not isinstance(body, dict):
             raise ValueError("请求格式无效")
         with self.lock:
-            if "layout" in body and isinstance(body["layout"], dict) and not body.get("action"):
-                return self._write_unlocked(dict(body["layout"]))
+            self._snaps = {}
+            try:
+                state = self._read_unlocked()
+                before = copy.deepcopy(state)
+                saved = self._apply_unlocked(body, state, known_folders)
+                if str(body.get('action')).strip() == 'sync_meta':
+                    return saved
+                token = 'und_' + secrets.token_hex(8)
+                after = copy.deepcopy({k: saved[k] for k in STRUCTURE})
+                self._undo[token] = (time.monotonic(), before, after, self._snaps)
+                if len(self._undo) > UNDO_KEEP:
+                    self._undo.popitem(last=False)
+                return {**saved, 'undo_token': token}
+            finally:
+                self._snaps = None
 
-            state = self._read_unlocked()
-            action = str(body.get("action") or "").strip()
-            if not action:
-                raise ValueError("缺少布局操作类型")
+    def undo(self, token) -> dict:
+        with self.lock:
+            entry = self._undo.get(token)
+            if not entry or time.monotonic() - entry[0] > UNDO_SECONDS:
+                self._undo.pop(token, None)
+                raise ValueError('这一步已经不能撤销了（只能在 10 秒内撤销）')
+            _, before, after, snaps = entry
+            current = self._read_unlocked()
+            if any(current[k] != after[k] for k in STRUCTURE):
+                raise ValueError('这之后侧栏又改过，不能撤销这一步')
+            del self._undo[token]
+            for key, snapshot in snaps.items():
+                self.relations.restore_child(*key.split(':', 1), snapshot)
+            before['meta_cache'].update(current['meta_cache'])
+            return {**self._write_unlocked(before), 'undone': True}
 
-            # Merge optional metadata dictionary or single meta record
-            def remember_meta(k: str, m: Any) -> None:
-                cleaned = _clean_meta(m)
-                if cleaned:
-                    state["meta_cache"][k] = cleaned
+    def _apply_unlocked(self, body, state, known_folders):
+        def group_folder(raw):
+            folder = clean_group_folder(raw)
+            if folder and known_folders is not None and not any(
+                os.path.normcase(os.path.normpath(path)) == os.path.normcase(folder)
+                for path in known_folders
+            ):
+                raise ValueError('手机上只能选电脑上已有的项目文件夹')
+            return folder
 
-            if isinstance(body.get("metas"), dict):
-                for mk, mv in body["metas"].items():
-                    if isinstance(mk, str) and KEY_RE.fullmatch(mk.strip()):
-                        remember_meta(mk.strip(), mv)
+        def default_agent():
+            from agents import registry
+            value = body.get('default_agent', '')
+            if value != '' and value not in [agent.id for agent in registry.load()]:
+                raise ValueError(f'不认识的助手：{value}')
+            return value
 
-            if action == "create_group":
+        if "layout" in body and isinstance(body["layout"], dict) and not body.get("action"):
+            return self._write_unlocked(dict(body["layout"]))
+
+        action = str(body.get("action") or "").strip()
+        if not action:
+            raise ValueError("缺少布局操作类型")
+
+        # Merge optional metadata dictionary or single meta record
+        def remember_meta(k: str, m: Any) -> None:
+            cleaned = _clean_meta(m)
+            if cleaned:
+                state["meta_cache"][k] = cleaned
+
+        if isinstance(body.get("metas"), dict):
+            for mk, mv in body["metas"].items():
+                if isinstance(mk, str) and KEY_RE.fullmatch(mk.strip()):
+                    remember_meta(mk.strip(), mv)
+
+        if action == "create_group":
+            name = str(body.get("name") or "").strip()[:60]
+            if not name:
+                raise ValueError("请输入分组名称")
+            if len(state["groups"]) >= MAX_GROUPS:
+                raise ValueError("自定义分组数量已达上限")
+            color = str(body.get("color") or "blue").strip()
+            if color not in ALLOWED_COLORS:
+                color = "blue"
+            folder = group_folder(body.get("folder"))
+            agent = default_agent()
+            gid = f"grp_{secrets.token_hex(4)}"
+            while any(g["id"] == gid for g in state["groups"]):
+                gid = f"grp_{secrets.token_hex(4)}"
+            init_items = _dedupe_keys(body.get("items"), MAX_ITEMS_PER_GROUP)
+            if init_items:
+                init_set = set(init_items)
+                for k in init_items:
+                    self._undock(state, k)
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x not in init_set]
+            new_group: dict[str, Any] = {
+                "id": gid,
+                "name": name,
+                "color": color,
+                "items": init_items,
+                "sort": "manual",
+                "collapsed": False,
+            }
+            if folder:
+                new_group["folder"] = folder
+                new_group["default_folder_for_new"] = body.get("default_folder_for_new") is not False
+            if agent:
+                new_group["default_agent"] = agent
+            state["groups"].insert(0, new_group)
+            saved = self._write_unlocked(state)
+            return {**saved, "created_group_id": gid}
+
+        if action in ("rename_group", "bind_folder", "set_group_defaults"):
+            gid = str(body.get("group_id") or "").strip()
+            hit = next((g for g in state["groups"] if g["id"] == gid), None)
+            if not hit:
+                raise ValueError("找不到这个分组")
+            if action == "set_group_defaults":
+                if "default_agent" in body:
+                    hit["default_agent"] = default_agent()
+                if "default_folder_for_new" in body:
+                    if not hit.get("folder"):
+                        raise ValueError("这个分组还没绑文件夹")
+                    if not isinstance(body["default_folder_for_new"], bool):
+                        raise ValueError("默认文件夹选项必须是布尔值")
+                    hit["default_folder_for_new"] = body["default_folder_for_new"]
+                return self._write_unlocked(state)
+            if action == "rename_group" and "name" in body:
                 name = str(body.get("name") or "").strip()[:60]
                 if not name:
-                    raise ValueError("请输入分组名称")
-                if len(state["groups"]) >= MAX_GROUPS:
-                    raise ValueError("自定义分组数量已达上限")
-                color = str(body.get("color") or "blue").strip()
-                if color not in ALLOWED_COLORS:
-                    color = "blue"
-                folder = clean_group_folder(body.get("folder"))
-                gid = f"grp_{secrets.token_hex(4)}"
-                while any(g["id"] == gid for g in state["groups"]):
-                    gid = f"grp_{secrets.token_hex(4)}"
-                init_items = _dedupe_keys(body.get("items"), MAX_ITEMS_PER_GROUP)
-                if init_items:
-                    init_set = set(init_items)
-                    for k in init_items:
-                        self._undock(state, k)
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x not in init_set]
-                new_group: dict[str, Any] = {
-                    "id": gid,
-                    "name": name,
-                    "color": color,
-                    "items": init_items,
-                    "sort": "manual",
-                    "collapsed": False,
-                }
-                if folder:
-                    new_group["folder"] = folder
-                state["groups"].insert(0, new_group)
-                saved = self._write_unlocked(state)
-                return {**saved, "created_group_id": gid}
-
-            if action == "rename_group":
-                gid = str(body.get("group_id") or "").strip()
-                hit = next((g for g in state["groups"] if g["id"] == gid), None)
-                if not hit:
-                    raise ValueError("找不到这个分组")
-                if "name" in body:
-                    name = str(body.get("name") or "").strip()[:60]
-                    if not name:
-                        raise ValueError("分组名称不能为空")
-                    hit["name"] = name
-                if "color" in body and str(body.get("color")) in ALLOWED_COLORS:
-                    hit["color"] = str(body["color"])
-                if "folder" in body:
-                    raw = str(body.get("folder") or "").strip()
-                    if raw != hit.get("folder", ""):
-                        folder = clean_group_folder(raw)
-                        if folder:
-                            hit["folder"] = folder
-                        else:
-                            hit.pop("folder", None)
-                return self._write_unlocked(state)
-
-            if action == "delete_group":
-                gid = str(body.get("group_id") or "").strip()
-                before = len(state["groups"])
-                state["groups"] = [g for g in state["groups"] if g["id"] != gid]
-                if len(state["groups"]) == before:
-                    raise ValueError("找不到这个分组")
-                return self._write_unlocked(state)
-
-            if action == "toggle_group":
-                gid = str(body.get("group_id") or "").strip()
-                if gid == "__pinned__":
-                    if "collapsed" in body:
-                        state["pinned_collapsed"] = bool(body["collapsed"])
+                    raise ValueError("分组名称不能为空")
+                hit["name"] = name
+            if action == "rename_group" and "color" in body and str(body.get("color")) in ALLOWED_COLORS:
+                hit["color"] = str(body["color"])
+            if "folder" in body:
+                raw = str(body.get("folder") or "").strip()
+                if known_folders is not None or action == "bind_folder" or raw != hit.get("folder", ""):
+                    folder = group_folder(raw)
+                    if folder:
+                        hit["folder"] = folder
+                        hit.setdefault("default_folder_for_new", True)
                     else:
-                        state["pinned_collapsed"] = not state["pinned_collapsed"]
-                    return self._write_unlocked(state)
-                hit = next((g for g in state["groups"] if g["id"] == gid), None)
-                if not hit:
-                    raise ValueError("找不到这个分组")
+                        hit.pop("folder", None)
+                        hit.pop("default_folder_for_new", None)
+            return self._write_unlocked(state)
+
+        if action == "delete_group":
+            gid = str(body.get("group_id") or "").strip()
+            before = len(state["groups"])
+            state["groups"] = [g for g in state["groups"] if g["id"] != gid]
+            if len(state["groups"]) == before:
+                raise ValueError("找不到这个分组")
+            return self._write_unlocked(state)
+
+        if action == "toggle_group":
+            gid = str(body.get("group_id") or "").strip()
+            if gid == "__pinned__":
                 if "collapsed" in body:
-                    hit["collapsed"] = bool(body["collapsed"])
+                    state["pinned_collapsed"] = bool(body["collapsed"])
                 else:
-                    hit["collapsed"] = not hit["collapsed"]
+                    state["pinned_collapsed"] = not state["pinned_collapsed"]
+                return self._write_unlocked(state)
+            hit = next((g for g in state["groups"] if g["id"] == gid), None)
+            if not hit:
+                raise ValueError("找不到这个分组")
+            if "collapsed" in body:
+                hit["collapsed"] = bool(body["collapsed"])
+            else:
+                hit["collapsed"] = not hit["collapsed"]
+            return self._write_unlocked(state)
+
+        if action == "set_group_sort":
+            gid = str(body.get("group_id") or "").strip()
+            sort = str(body.get("sort") or "")
+            if sort not in ALLOWED_SORTS:
+                raise ValueError("排序方式无效")
+            if gid == "__pinned__":
+                state["pinned_sort"] = sort
+                return self._write_unlocked(state)
+            hit = next((g for g in state["groups"] if g["id"] == gid), None)
+            if not hit:
+                raise ValueError("找不到这个分组")
+            hit["sort"] = sort
+            return self._write_unlocked(state)
+
+        if action == "reorder_groups":
+            order = body.get("group_ids")
+            if not isinstance(order, list):
+                raise ValueError("分组顺序列表无效")
+            by_id = {g["id"]: g for g in state["groups"]}
+            reordered: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for gid in order:
+                if isinstance(gid, str) and gid in by_id and gid not in seen:
+                    seen.add(gid)
+                    reordered.append(by_id[gid])
+            for g in state["groups"]:
+                if g["id"] not in seen:
+                    reordered.append(g)
+            state["groups"] = reordered
+            return self._write_unlocked(state)
+
+        if action == "move_item":
+            key = valid_conv_key(body.get("key"))
+            remember_meta(key, body.get("meta"))
+            target_kind = str(body.get("target_kind") or "").strip()
+            raw_index = body.get("index")
+            idx = int(raw_index) if isinstance(raw_index, (int, float)) and not isinstance(raw_index, bool) else None
+
+            if target_kind == "pinned":
+                self._undock(state, key)
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x != key]
+                state["pinned"] = [x for x in state["pinned"] if x != key]
+                pos = len(state["pinned"]) if idx is None else max(0, min(len(state["pinned"]), idx))
+                state["pinned"].insert(pos, key)
+                state["pinned_collapsed"] = False
+                if idx is not None:
+                    state["pinned_sort"] = "manual"
                 return self._write_unlocked(state)
 
-            if action == "set_group_sort":
-                gid = str(body.get("group_id") or "").strip()
-                sort = str(body.get("sort") or "")
-                if sort not in ALLOWED_SORTS:
-                    raise ValueError("排序方式无效")
-                if gid == "__pinned__":
-                    state["pinned_sort"] = sort
-                    return self._write_unlocked(state)
+            if target_kind == "group":
+                gid = str(body.get("target_id") or "").strip()
                 hit = next((g for g in state["groups"] if g["id"] == gid), None)
                 if not hit:
-                    raise ValueError("找不到这个分组")
-                hit["sort"] = sort
-                return self._write_unlocked(state)
-
-            if action == "reorder_groups":
-                order = body.get("group_ids")
-                if not isinstance(order, list):
-                    raise ValueError("分组顺序列表无效")
-                by_id = {g["id"]: g for g in state["groups"]}
-                reordered: list[dict[str, Any]] = []
-                seen: set[str] = set()
-                for gid in order:
-                    if isinstance(gid, str) and gid in by_id and gid not in seen:
-                        seen.add(gid)
-                        reordered.append(by_id[gid])
-                for g in state["groups"]:
-                    if g["id"] not in seen:
-                        reordered.append(g)
-                state["groups"] = reordered
-                return self._write_unlocked(state)
-
-            if action == "move_item":
-                key = valid_conv_key(body.get("key"))
-                remember_meta(key, body.get("meta"))
-                target_kind = str(body.get("target_kind") or "").strip()
-                raw_index = body.get("index")
-                idx = int(raw_index) if isinstance(raw_index, (int, float)) and not isinstance(raw_index, bool) else None
-
-                if target_kind == "pinned":
-                    self._undock(state, key)
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x != key]
-                    state["pinned"] = [x for x in state["pinned"] if x != key]
-                    pos = len(state["pinned"]) if idx is None else max(0, min(len(state["pinned"]), idx))
-                    state["pinned"].insert(pos, key)
-                    state["pinned_collapsed"] = False
-                    if idx is not None:
-                        state["pinned_sort"] = "manual"
-                    return self._write_unlocked(state)
-
-                if target_kind == "group":
-                    gid = str(body.get("target_id") or "").strip()
-                    hit = next((g for g in state["groups"] if g["id"] == gid), None)
-                    if not hit:
-                        raise ValueError("找不到目标分组")
-                    was_in_same = key in hit["items"]
-                    self._undock(state, key)
-                    state["pinned"] = [x for x in state["pinned"] if x != key]
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x != key]
-                    pos = len(hit["items"]) if idx is None else max(0, min(len(hit["items"]), idx))
-                    hit["items"].insert(pos, key)
-                    hit["collapsed"] = False
-                    if was_in_same and idx is not None:
-                        hit["sort"] = "manual"
-                    return self._write_unlocked(state)
-
-                if target_kind == "parent":
-                    parent_key = valid_conv_key(body.get("target_id"))
-                    if parent_key == key:
-                        raise ValueError("不能将对话挂靠到它自己下面")
-                    remember_meta(parent_key, body.get("parent_meta"))
-                    # Check cycle before docking
-                    cur_p: str | None = parent_key
-                    depth = 0
-                    while cur_p is not None:
-                        if cur_p == key:
-                            raise ValueError("不能形成循环挂靠")
-                        if depth >= 5:
-                            raise ValueError("挂靠层级过深")
-                        cur_p = state["docked"].get(cur_p)
-                        depth += 1
-                    state["pinned"] = [x for x in state["pinned"] if x != key]
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x != key]
-                    self._dock(state, key, parent_key)
-                    return self._write_unlocked(state)
-
-                if target_kind == "ungrouped":
-                    self._undock(state, key)
-                    state["pinned"] = [x for x in state["pinned"] if x != key]
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x != key]
-                    return self._write_unlocked(state)
-
-                raise ValueError("未知的目标挂靠位置")
-
-            if action == "unpin_item":
-                key = valid_conv_key(body.get("key"))
-                state["pinned"] = [x for x in state["pinned"] if x != key]
-                return self._write_unlocked(state)
-
-            if action == "undock_item":
-                key = valid_conv_key(body.get("key"))
+                    raise ValueError("找不到目标分组")
+                was_in_same = key in hit["items"]
                 self._undock(state, key)
+                state["pinned"] = [x for x in state["pinned"] if x != key]
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x != key]
+                pos = len(hit["items"]) if idx is None else max(0, min(len(hit["items"]), idx))
+                hit["items"].insert(pos, key)
+                hit["collapsed"] = False
+                if was_in_same and idx is not None:
+                    hit["sort"] = "manual"
                 return self._write_unlocked(state)
 
-            if action == "reorder_projects":
-                order = body.get("project_order")
-                if not isinstance(order, list):
-                    raise ValueError("项目顺序列表无效")
-                state["project_order"] = [str(x).strip()[:320] for x in order if isinstance(x, str) and str(x).strip()]
+            if target_kind == "parent":
+                parent_key = valid_conv_key(body.get("target_id"))
+                if parent_key == key:
+                    raise ValueError("不能将对话挂靠到它自己下面")
+                remember_meta(parent_key, body.get("parent_meta"))
+                # Check cycle before docking
+                cur_p: str | None = parent_key
+                depth = 0
+                while cur_p is not None:
+                    if cur_p == key:
+                        raise ValueError("不能形成循环挂靠")
+                    if depth >= 5:
+                        raise ValueError("挂靠层级过深")
+                    cur_p = state["docked"].get(cur_p)
+                    depth += 1
+                state["pinned"] = [x for x in state["pinned"] if x != key]
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x != key]
+                self._dock(state, key, parent_key)
                 return self._write_unlocked(state)
 
-            if action == "sync_meta":
+            if target_kind == "ungrouped":
+                self._undock(state, key)
+                state["pinned"] = [x for x in state["pinned"] if x != key]
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x != key]
                 return self._write_unlocked(state)
 
-            raise ValueError(f"不支持的布局操作：{action}")
+            raise ValueError("未知的目标挂靠位置")
+
+        if action == "unpin_item":
+            key = valid_conv_key(body.get("key"))
+            state["pinned"] = [x for x in state["pinned"] if x != key]
+            return self._write_unlocked(state)
+
+        if action == "undock_item":
+            key = valid_conv_key(body.get("key"))
+            self._undock(state, key)
+            return self._write_unlocked(state)
+
+        if action == "reorder_projects":
+            order = body.get("project_order")
+            if not isinstance(order, list):
+                raise ValueError("项目顺序列表无效")
+            state["project_order"] = [str(x).strip()[:320] for x in order if isinstance(x, str) and str(x).strip()]
+            return self._write_unlocked(state)
+
+        if action == "sync_meta":
+            return self._write_unlocked(state)
+
+        raise ValueError(f"不支持的布局操作：{action}")
 
 
 LAYOUT_ROWS_MAX = 600

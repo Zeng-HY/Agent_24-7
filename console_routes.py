@@ -1,12 +1,13 @@
 import importlib
 import threading
 
-MODULES = ("relations_api", "digests", "linked", "relay", "search_index")
+MODULES = ("relations_api", "digests", "linked", "relay", "search_index", "layout_api")
 PLANNED = {
     "relations_api": ("/api/console/relations", "/api/console/relations/link", "/api/console/relations/unlink"),
     "digests": ("/api/console/digest", "/api/console/handback"),
     "linked": ("/api/console/linked-preview", "/api/console/linked-settings"),
     "relay": ("/api/console/relay", "/api/console/relay/back", "/api/console/chain"),
+    "layout_api": ("/api/console/layout/undo", "/api/console/layout/device"),
     "search_index": ("/api/search",),
 }
 _lock = threading.Lock()

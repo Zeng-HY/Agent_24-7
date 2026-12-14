@@ -365,6 +365,26 @@ class Delegations:
                             "WHERE kind='reference' AND from_app=? AND from_id=? ORDER BY updated_at DESC LIMIT ?",
                             (app, tid, limit))))
 
+    def child_snapshot(self, app, tid) -> dict:
+        child = endpoint(dict(app=app, id=tid))
+        with self.db() as db:
+            db.execute("BEGIN")
+            edge = self._parent(db, child)
+            row = db.execute("SELECT at FROM unlinked WHERE child_app=? AND child_id=?", child).fetchone()
+            return {'edge': dict(edge) if edge else None, 'unlinked_at': row[0] if row else None}
+
+    def restore_child(self, app, tid, snap) -> None:
+        child = endpoint(dict(app=app, id=tid))
+        with self._write() as db:
+            db.execute("DELETE FROM relations WHERE kind='child' AND to_app=? AND to_id=?", child)
+            if snap['edge']:
+                db.execute("INSERT INTO relations VALUES(:rid,:kind,:from_app,:from_id,:to_app,:to_id,"
+                           ":source,:label,:created_at,:updated_at,:meta)", snap['edge'])
+            db.execute("DELETE FROM unlinked WHERE child_app=? AND child_id=?", child)
+            if snap['unlinked_at'] is not None:
+                db.execute("INSERT INTO unlinked VALUES(?,?,?)", (*child, snap['unlinked_at']))
+            self._bump(db)
+
     def parent_edge(self, app, tid) -> dict | None:
         with self.db() as db:
             row = self._parent(db, (app, tid))
