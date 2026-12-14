@@ -205,12 +205,6 @@ html[data-console="1"] #consoleSidebar .console-project-host .nav-tree[role=tree
   & .tree-proj .fd {width:15px;height:15px;color:var(--tree-muted)}
   & .tree-proj[aria-expanded=true] {color:var(--mono-tx,var(--text));font-weight:600}
   & .tree-proj[aria-expanded=true] .fd {color:var(--mono-acc,var(--blue))}
-  & .tree-proj .tree-add {position:absolute;right:24px;width:26px;height:26px;opacity:0;pointer-events:none}
-  & .tree-add svg {width:16px;height:16px}
-  & .tree-add:hover {background:var(--mono-act,var(--console-side-active))}
-  & .tree-proj:has(.tree-add) .tree-count {min-width:21px;text-align:center}
-  & .tree-proj:is(:hover,:focus-within) .tree-add {opacity:1;pointer-events:auto}
-  & .tree-proj:is(:hover,:focus-within):has(.tree-add) .tree-count {visibility:hidden}
   & .tree-proj + .tree-kids > .tree-kids-in {margin-left:14px;border-left:1px solid var(--tree-line)}
   & .tree-row:is(.tree-item,.tree-more) {padding-left:24px;font-size:13px}
   & .tree-item .tree-name {color:var(--mono-tx2,var(--text))}

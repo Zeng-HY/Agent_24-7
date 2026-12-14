@@ -89,7 +89,7 @@
       const moreBtn = cvTop?.querySelector('button[aria-label="对话菜单"]');
       if (cvTop && cvTitle && !agentPill.isConnected) cvTop.insertBefore(agentPill, cvTitle);
       if (cvTop && !cvTools.isConnected) {
-        cvTools.replaceChildren(branchesTopBtn, sideChatTopBtn, previewDirTopBtn, sameDirNewBtn);
+        cvTools.replaceChildren(branchesTopBtn, sideChatTopBtn, previewDirTopBtn);
         if (moreBtn) cvTop.insertBefore(cvTools, moreBtn);
         else cvTop.append(cvTools);
       }

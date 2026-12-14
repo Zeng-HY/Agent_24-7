@@ -74,9 +74,3 @@
       title: folder.split(/[\\/]/).filter(Boolean).pop() || folder,
     });
   };
-
-  const sameDirNewBtn = el('button', 'tp-icon-button');
-  sameDirNewBtn.type = 'button';
-  sameDirNewBtn.innerHTML = PLUS_SVG;
-  sameDirNewBtn.title = '在当前目录新建对话 (Alt+N)';
-  sameDirNewBtn.setAttribute('aria-label', '在当前目录新建对话');

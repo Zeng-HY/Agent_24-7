@@ -1,7 +1,3 @@
-  sameDirNewBtn.onclick = () => {
-    const g = cur ? groupForConvKey(cur.app + ':' + cur.id) : null;
-    openSameDirNew(cur?.app, false, g?.id || '');
-  };
 
   function currentFolderForNew() {
     if (!cur) return '';

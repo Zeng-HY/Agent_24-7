@@ -52,8 +52,6 @@
 .mark.codex{color:#1e222a}.mark.claude{fill:#d97757}.mark.deepseek{fill:#4d6bfe}.mark-img{width:24px;height:24px;object-fit:contain;border-radius:6px;flex:none}
 /* running: a slow breathing ring round the green dot */
 .tree-dot{position:absolute;left:26px;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:var(--green)}
-.tree-dot::after{content:'';position:absolute;inset:0;border-radius:inherit;background:inherit;animation:lbrPing 1.8s ${E} infinite}
-@keyframes lbrPing{0%{transform:scale(1);opacity:.55}100%{transform:scale(2.8);opacity:0}}
 /* a conversation just made from the phone: lit up the next time the drawer shows it */
 .tree-item.fresh{animation:lbrGlow 1.6s ease-out}
 @keyframes lbrGlow{0%,30%{background:#fff4cc}100%{background:transparent}}
@@ -221,7 +219,10 @@
           ph.title = p.folder || p.name;
           ph.insertBefore(el('span','tree-count',String(p.count ?? p.items.length)),ph.lastElementChild);
         }
-        if (p.folder || p.projectless) ph.insertBefore(plus(app.app, p), ph.querySelector('.tree-chev'));
+        if (p.folder || p.projectless) {
+          ph._consoleProject = {app: app.app, folder: p.folder || '', projectless: !!p.projectless, name: p.name};
+          ph.insertBefore(plus(app.app, p), ph.querySelector('.tree-chev'));
+        }
         const seen = new Set(), list = [...p.items, ...(extra.get(pk) || [])].filter(c => !seen.has(c.id) && seen.add(c.id));
         list.forEach((c, j) => { const r = item(c); r.style.setProperty('--i', Math.min(j, 10)); rows.append(r); });
         if (list.length < p.count) {

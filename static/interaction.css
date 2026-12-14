@@ -2,7 +2,6 @@
 :root{--glass-fill:rgba(255,255,255,.9);--glass-edge:rgba(120,120,130,.22);--diff-add:#e6f5eb;--diff-delete:#fce9e8}
 :root[data-theme=dark]{--glass-fill:rgba(30,30,30,.92);--glass-edge:rgba(210,210,220,.2);--diff-add:#123821;--diff-delete:#471e23}
 .sheet.popover .box{background:var(--panel-bg);border:1px solid var(--glass-edge);box-shadow:0 12px 36px #0002;max-height:calc(var(--overlay-height,100dvh) - 24px);overflow-y:auto;overscroll-behavior:contain;transition:opacity 120ms,transform 120ms}
-@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.sheet.popover .box{background:var(--glass-fill);backdrop-filter:blur(16px) saturate(1.1);-webkit-backdrop-filter:blur(16px) saturate(1.1)}}
 .sheet.popover.is-open.tp-entering .box{animation:teleply-pop 220ms both}
 .sheet.popover.is-open.tp-entering .box>button{animation:teleply-item 140ms both;animation-delay:var(--enter-delay,0ms)}
 @keyframes teleply-pop{0%{opacity:0;transform:translateY(6px) scale(.96)}75%{opacity:1;transform:scale(1.005)}100%{transform:none}}

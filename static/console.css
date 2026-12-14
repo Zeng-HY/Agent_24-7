@@ -2831,3 +2831,4 @@ html[data-console="1"][data-embedded="1"] .console-brand-mark {
 html[data-console="1"][data-embedded="1"] #consoleSidebar > header {
   padding-top: 8px;
 }
+html[data-console="1"] .tree-proj .tree-add{display:none}

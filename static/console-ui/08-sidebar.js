@@ -307,9 +307,21 @@
   function projectConversationMenu(e) {
     const row = e.target.closest?.('.tree-row[data-id]');
     const target = row?._consoleConversation;
-    if (!isDesktop() || !target?.id || target.group) return;
+    if (!isDesktop()) return;
+    if (target?.id && !target.group) {
+      e.preventDefault();
+      openConvRowMenu(target, row);
+      return;
+    }
+    const projectRow = e.target.closest?.('.tree-proj');
+    const p = projectRow?._consoleProject;
+    if (!p) return;
     e.preventDefault();
-    openConvRowMenu(target, row);
+    rowMenuBox.replaceChildren();
+    addMenuButton(rowMenuBox, '在这里新建对话', () => window.newChatUI?.open({
+      app: p.app, folder: p.folder, projectless: p.projectless, name: p.name,
+    }), {icon: 'square-pen'});
+    openSheet(rowMenu.id, projectRow);
   }
   projectHost.addEventListener('contextmenu', projectConversationMenu);
   projectHost.addEventListener('keydown', e => {
