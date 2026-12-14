@@ -5,6 +5,7 @@ from test_usage_meter_browser import browser, page, select, window
 
 def attach(page):
     select(page, 'codex', dict(context_state='available', percent=15), [window('weekly', '本周', 53)])
+    expect(page.locator('#usageMeter .usage-quota')).to_have_text('本周 53%')
     page.evaluate("""() => {
       document.body.insertAdjacentHTML('beforeend',
         '<div class="cside-composer" style="width:600px"><div class="cside-actions"></div></div>');
