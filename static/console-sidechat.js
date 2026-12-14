@@ -35,7 +35,8 @@
     const available = agents.list().filter(agent => agents.can(agent.id, 'new'));
     const preferred = parent?.app || agents.ids()[0];
     let app = conv?.app || (available.some(a => a.id === preferred) ? preferred : available[0]?.id);
-    let quote = options.quoteText || '', mode = options.initialMode || '', picked = {};
+    let quote = options.quoteText || '', mode = options.initialMode || '', picked = {}, carry = 'smart', carrySeq = 0;
+    let updateSelection = null;
     let createId = '', createSig = '', control = null, unconfirmed = null;
     const expanded = new Map();
     const expanding = new Set();
@@ -347,6 +348,7 @@
 
     function drawQuote() {
       syncAction();
+      if (!conv) updateSelection?.();
       quoteBox.replaceChildren();
       quoteBox.hidden = !quote;
       if (!quote) return;
@@ -484,6 +486,10 @@
       live();
     }
 
+    function showCarry() {
+      return parent && mode !== 'fork' && !(parent.app === 'claude' && app === 'claude');
+    }
+
     function startup() {
       closePop();
       pane.hidden = true;
@@ -520,6 +526,47 @@
       picked = {};
 
       const hint = node('p', 'cside-mode-hint');
+      const carrySection = node('div');
+      const segments = node('div', 'cside-seg cside-carry');
+      const size = node('small', 'cside-carry-size');
+      const fmt = n => n < 1000 ? String(n) : (n / 1000).toFixed(1) + 'k';
+      function refreshCarry() {
+        const seq = ++carrySeq;
+        carrySection.hidden = !showCarry();
+        if (!showCarry()) {
+          if (mode === 'fork') hint.textContent = '继承主对话完整前文，适合顺着当前思路往另一个方向深挖，不打断主线。';
+          else hint.textContent = parent ? '同一个 Claude 对话里的侧问，本来就看得到前文。' : '开启独立侧边上下文，不干扰左侧主对话。';
+          return;
+        }
+        for (const btn of segments.children) btn.setAttribute('aria-pressed', String(btn.value === carry));
+        if (carry === 'selection') {
+          hint.textContent = '只带主对话标题和你选中的文字。';
+          size.textContent = quote ? '约 ' + fmt(quote.length) + ' 字' : '只带标题';
+        } else if (carry === 'full') {
+          hint.textContent = '带上主对话最近的原文（最多 1.2 万字）和你选中的文字。';
+          size.textContent = '较长，最多 1.2 万字';
+        } else {
+          hint.textContent = '带上遥应整理的主对话摘要和你选中的文字，别家助手能接上前面在做什么。';
+          size.textContent = '约 1.2k 字以内';
+          window.api('/api/console/digest?' + new URLSearchParams({app: parent.app, id: parent.id, mode: 'smart', cache_only: '1'}))
+            .then(result => {
+              if (seq === carrySeq && Number.isFinite(result?.chars)) size.textContent = '约 ' + fmt(result.chars) + ' 字';
+            }).catch(() => {});
+        }
+      }
+      if (parent) {
+        const label = node('div', 'cside-sec-label', '带入主对话');
+        for (const [value, title] of [['selection', quote ? '只带选中的文字' : '只带标题'], ['smart', '智能摘要'], ['full', '全文']]) {
+          const btn = button(title, () => { carry = value; refreshCarry(); }, 'cside-seg-btn');
+          btn.value = value;
+          segments.append(btn);
+        }
+        updateSelection = () => {
+          segments.firstChild.textContent = quote ? '只带选中的文字' : '只带标题';
+          if (carry === 'selection' && showCarry()) refreshCarry();
+        };
+        carrySection.append(label, segments, size);
+      }
       if (sameParentAgent) {
         const modeTitle = node('div', 'cside-sec-label', '上下文方式');
         const modes = node('div', 'cside-seg');
@@ -528,9 +575,7 @@
           mode = value;
           syncAction();
           for (const segBtn of modes.children) segBtn.setAttribute('aria-pressed', String(segBtn.value === value));
-          hint.textContent = value === 'fork'
-            ? '继承主对话完整前文，适合顺着当前思路往另一个方向深挖，不打断主线。'
-            : '轻量独立上下文（仅带入选中的引用片段），适合随手查概念或问细节。';
+          refreshCarry();
           input.placeholder = value === 'fork' ? '输入分叉后的下一步问题…' : '输入侧边问题…';
         }
         for (const [value, label] of [['side_chat', '💬 侧边提问'], ['fork', '⑂ 继承前文分叉']]) {
@@ -539,13 +584,12 @@
           modes.append(segBtn);
         }
         choose(mode);
-        card.append(modeTitle, modes, hint);
+        card.append(modeTitle, modes);
       } else {
-        hint.textContent = mode === 'cross_agent'
-          ? '新对话会带上主对话标题和选中的引用，不会自动读取全部历史。'
-          : '开启独立侧边上下文，不干扰左侧主对话。';
-        card.append(hint);
+        refreshCarry();
       }
+      if (parent) card.append(carrySection);
+      card.append(hint);
 
       const branches = collectExistingBranches();
       const nodes = [card];
@@ -1251,7 +1295,7 @@
         const references=await uploadDocuments();
         if(dead)return;
         if (!conv) {
-          const sig = JSON.stringify([app, mode || 'side_chat', text, quote, parent?.app || '', parent?.id || '', picked, draftId, attachments]);
+          const sig = JSON.stringify([app, mode || 'side_chat', text, quote, parent?.app || '', parent?.id || '', picked, draftId, attachments, carry]);
           if (sig !== createSig) {
             createSig = sig;
             createId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
@@ -1259,6 +1303,7 @@
           const res = await window.api('/api/console/sidechat/create', {
             parent: parent ? {app: parent.app, id: parent.id, title: parent.title || '', cwd: parent.cwd || '', folder: parent.folder || ''} : null,
             app, mode: mode || 'side_chat', text, quote, settings: {...picked}, request_id: createId,
+            ...(showCarry() ? {carry} : {}),
             ...(attachments.length?{draft_id:draftId,attachments}:{})
           });
           if (!res?.ok || !res.id) throw Error(res?.error || '创建侧边对话失败');

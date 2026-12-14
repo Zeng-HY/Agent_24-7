@@ -355,7 +355,7 @@ class Digests:
 
     @staticmethod
     def wrap(kind, body) -> str:
-        if kind not in ('引用', '交回结论', '接力交接', '你离开期间'):
+        if kind not in ('引用', '交回结论', '接力交接', '你离开期间', '侧边提问'):
             raise ValueError('标记种类无效')
         body = body.replace('[遥应·', '［遥应·').replace('[/遥应·', '［/遥应·')
         return f'[遥应·{kind} v1]\n{body}\n[/遥应·{kind} v1]'

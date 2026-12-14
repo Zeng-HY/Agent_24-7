@@ -1641,6 +1641,7 @@ def create_sidechat_headless(
     cwd: str,
     text: str,
     quote: str = "",
+    context: str = "",
     mode: str = "side_chat",
     settings: dict | None = None,
 ) -> dict[str, Any]:
@@ -1660,6 +1661,9 @@ def create_sidechat_headless(
     if clean_quote:
         quoted_lines = "\n".join("> " + line for line in clean_quote[:2400].splitlines())
         prompt_text = f"{quoted_lines}\n\n{clean_text}"
+
+    if context:
+        prompt_text = f"{context}\n\n{prompt_text}"
 
     new_cli_id = str(uuid.uuid4())
     new_tid = f"local_{new_cli_id}"
