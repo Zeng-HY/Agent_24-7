@@ -216,6 +216,11 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
   .plan-row.done .plan-mark { border:0; background:var(--green); }
   .plan-row.done .plan-mark::after { content:''; position:absolute; left:5.5px; top:2.5px; width:4px; height:8px; border:solid #fff; border-width:0 1.8px 1.8px 0; transform:rotate(45deg); }
   .plan-row.done .plan-text { color:var(--muted); }
+  .plan-row.skipped .plan-mark { border:1.5px dashed var(--muted); }
+  .plan-row.skipped .plan-text { color:var(--muted); text-decoration:line-through; }
+  .plan-row.failed .plan-mark { border:0; background:var(--red, #d93025); }
+  .plan-row.failed .plan-mark::after { content:'×'; position:absolute; inset:0; color:#fff; font-size:12px; line-height:16px; text-align:center; }
+  .plan-row.failed .plan-text { color:var(--red, #d93025); }
   .next-card { margin:16px 0; padding:14px 16px; border:1px solid var(--line); border-radius:16px; background:var(--card); }
   .next-card.closed { margin:12px 0; padding:0; border:0; background:transparent; }
   .next-recap { font-size:14px; line-height:1.65; color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -1063,13 +1068,29 @@ function renderMsgs(list, note) {
 // Claude's checklist (update_plan in Claude desktop, TodoWrite in Claude Code), as the desktop draws it: a ring for each step
 // still to do, a filled ring for the one under way, a tick for the ones done (10-15)
 function renderPlan(n, m) {
-  n.className = 'plan-card'; n.onclick = null; n.replaceChildren();
-  const done = m.items.filter(i => i.status === 'completed').length;
-  n.append(el('div', 'plan-head', '进度 ' + done + ' / ' + m.items.length));
-  for (const i of m.items) {
-    const row = el('div', 'plan-row ' + (i.status === 'completed' ? 'done' : i.status === 'in_progress' ? 'doing' : 'todo'));
-    row.append(el('span', 'plan-mark'), el('span', 'plan-text', i.text)); n.append(row);
+  if (!n.classList.contains('plan-card')) {
+    n.className = 'plan-card'; n.onclick = null;
+    n.replaceChildren(el('div', 'plan-head'));
   }
+  const states = {completed:'done', in_progress:'doing', skipped:'skipped', failed:'failed'};
+  const count = status => m.items.filter(item => item.status === status).length;
+  let heading = '进度 ' + count('completed') + ' / ' + m.items.length;
+  for (const [status, label] of [['failed','失败'], ['skipped','跳过']]) {
+    const total = count(status);
+    if (total) heading += ' · ' + label + ' ' + total;
+  }
+  n.firstElementChild.textContent = heading;
+  m.items.forEach((item, index) => {
+    let row = n.children[index + 1];
+    if (!row) {
+      row = el('div');
+      row.append(el('span','plan-mark'), el('span','plan-text'));
+      n.append(row);
+    }
+    row.className = 'plan-row ' + (Object.hasOwn(states,item.status) ? states[item.status] : 'todo');
+    if (row.lastChild.textContent !== item.text) row.lastChild.textContent = item.text;
+  });
+  while (n.children.length > m.items.length + 1) n.lastChild.remove();
 }
 
 // Claude's next-step box (10-16), as the desktop draws it at the end of a turn: a recap and, while it waits on you, its

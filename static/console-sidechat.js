@@ -75,6 +75,11 @@
     const quoteBox = node('div', 'cside-quote');
     const pane = node('div', 'cside-pane');
     const msgs = node('div', 'cside-msgs');
+    function syncSource() {
+      if (conv?.app && conv.id) Object.assign(msgs.dataset, {app:conv.app, id:conv.id, title:conv.title || ''});
+      else for (const key of ['app','id','title']) delete msgs.dataset[key];
+    }
+    syncSource();
     const latest = button('↓ 最新回复', bottom, 'cside-latest');
     const historyTools=node('div','history-tools cside-history');
     const history=window.readingUI.historyPager(msgs,loadOlder);
@@ -466,7 +471,7 @@
       };
       if (options.onSwitchBranch?.({...nextConv}) === false) return;
       draftId='';records=[];control=null;
-      conv = nextConv;
+      conv = nextConv; syncSource();
       app = targetApp;
       live();
     }
@@ -1188,7 +1193,7 @@
           });
           if (!res?.ok || !res.id) throw Error(res?.error || '创建侧边对话失败');
           if (dead) return;
-          conv = {...res}; app = res.app;
+          conv = {...res}; syncSource(); app = res.app;
           boost = Date.now() + 45000;
           options.onCreated?.({...conv});
           if (!dead) live();
