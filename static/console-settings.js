@@ -4,10 +4,10 @@
   let native=false, clientLink=null;
   const panes=new Map();
   const sections=[
-    ['appearance','外观','M2 4h20v14H2zM7 22h10M12 18v4'],
-    ['chat','对话','M3 4h18v13H9l-6 4zM7 9h10M7 13h6'],
-    ['voice','语音','M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4'],
-    ['diagnostics','诊断','M2 12h5l3-8 4 16 3-8h5']
+    ['appearance','外观','monitor'],
+    ['chat','对话','message-square-text'],
+    ['voice','语音','mic'],
+    ['diagnostics','诊断','activity']
   ];
   function nativeReady(){
     if(root.dataset.console!=='1'||root.dataset.embedded!=='1')return;
@@ -25,12 +25,12 @@
     tabs.setAttribute('aria-orientation','vertical');
     rail.append(tabs);
     const buttons=[];
-    for(const [key,title,path] of sections){
+    for(const [key,title,name] of sections){
       const b=el('button','desk-tab');
       b.type='button';
       b.setAttribute('role','tab');
       b.id='desk-tab-'+key;
-      b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>';
+      b.innerHTML=Icons.svg(name, {size: 16});
       b.append(el('span','',title));
       const pane=el('div','desk-settings-panel');
       pane.id='desk-page-'+key;

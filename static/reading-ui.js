@@ -266,12 +266,12 @@
     local_web:['本机网址','这是电脑本机的网址，手机打不开']
   };
   const ANSWER_ICONS={
-    file:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M14 3H5v18h14V8zM14 3v5h5"/></svg>',
-    pdf:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M14 3H5v18h14V8zM14 3v5h5"/><path d="M8 13h2.2a1.8 1.8 0 0 1 0 3.6H8zM8 16.6V19M13.5 13h1.2a2.6 2.6 0 0 1 0 5.2h-1.2zM13.5 13v5.2M17.2 13H20M17.2 16h2"/></svg>',
-    image:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 5-5 4 4 3-3 4 4"/></svg>',
-    code:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m9 8-5 4 5 4M15 8l5 4-5 4M13 5l-2 14"/></svg>',
-    text:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h8M8 8h3"/></svg>',
-    table:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11M15 9v11"/></svg>'
+    file:Icons.svg('file', {size: null}),
+    pdf:Icons.svg('file-text', {size: null}),
+    image:Icons.svg('image', {size: null}),
+    code:Icons.svg('file-code', {size: null}),
+    text:Icons.svg('file-text', {size: null}),
+    table:Icons.svg('sheet', {size: null})
   };
   function answerHref(value){const raw=String(value??'');try{return decodeURIComponent(raw);}catch{return raw;}}
   function answerFileFor(files,href){

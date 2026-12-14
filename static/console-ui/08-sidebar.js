@@ -227,8 +227,9 @@
   }
 
   // ==================== Row & Group Context Popover Menus ====================
-  function addMenuButton(container, label, onClick, {pressed = null, danger = false} = {}) {
+  function addMenuButton(container, label, onClick, {pressed = null, danger = false, icon = ''} = {}) {
     const b = el('button', danger ? 'console-menu-danger' : '', label);
+    if (icon) b.replaceChildren(Icons.el(icon, {size: 16}), el('span', 'menu-label', label));
     b.type = 'button';
     if (pressed !== null) b.setAttribute('aria-pressed', String(!!pressed));
     b.onclick = () => {
@@ -247,14 +248,14 @@
 
     rowMenuBox.replaceChildren();
 
-    if (window.consoleWall) addMenuButton(rowMenuBox, consoleWall.has(c) ? '定位到分屏' : '加入分屏（最多 6 个）', () => consoleWall.add(c));
+    if (window.consoleWall) addMenuButton(rowMenuBox, consoleWall.has(c) ? '定位到分屏' : '加入分屏（最多 6 个）', () => consoleWall.add(c), {icon: 'columns-2'});
     addMenuButton(rowMenuBox, '在右侧副窗格并排打开', () => {
       openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...c}});
-    });
+    }, {icon: 'panel-right-open'});
     const conversationId = String(c.id ?? '');
     if (conversationId && !c.group) {
       const copy = addMenuButton(rowMenuBox, '复制对话 ID', () =>
-        window.readingUI.copyText(conversationId, () => toast('已复制对话 ID')));
+        window.readingUI.copyText(conversationId, () => toast('已复制对话 ID')), {icon: 'copy'});
       copy.title = 'Copy conversation ID';
     }
     rowMenuBox.append(el('div', 'agent-switch-divider'));
@@ -262,7 +263,7 @@
     addMenuButton(rowMenuBox, isPinned ? '取消置顶' : '置顶对话', () => {
       if (isPinned) mutateLayout({action: 'unpin_item', key}, '已取消置顶');
       else mutateLayout({action: 'move_item', key, target_kind: 'pinned', index: 0, meta: convMetaFor(c)}, '已置顶');
-    });
+    }, {icon: isPinned ? 'pin-off' : 'pin'});
 
     if ((layout.groups || []).length) {
       rowMenuBox.append(el('div', 'agent-switch-divider'));
@@ -272,30 +273,30 @@
         addMenuButton(rowMenuBox, g.name, () => {
           if (inThis) mutateLayout({action: 'move_item', key, target_kind: 'ungrouped'}, '已移出分组');
           else mutateLayout({action: 'move_item', key, target_kind: 'group', target_id: g.id, meta: convMetaFor(c)}, '已移入「' + g.name + '」');
-        }, {pressed: inThis});
+        }, {pressed: inThis, icon: 'folder-input'});
       }
     }
 
-    addMenuButton(rowMenuBox, '+ 新建分组并移入…', () => openGroupDialog(null, c));
+    addMenuButton(rowMenuBox, '新建分组并移入…', () => openGroupDialog(null, c), {icon: 'folder-plus'});
 
     rowMenuBox.append(el('div', 'agent-switch-divider'));
-    addMenuButton(rowMenuBox, '挂靠到另一条主对话下…', () => openDockParentDialog(c));
+    addMenuButton(rowMenuBox, '挂靠到另一条主对话下…', () => openDockParentDialog(c), {icon: 'link'});
 
     if (curParent) {
       addMenuButton(rowMenuBox, '解除当前层级挂靠', () => {
         mutateLayout({action: 'undock_item', key}, '已解除挂靠');
-      });
+      }, {icon: 'unlink'});
     } else if (curGroup) {
       addMenuButton(rowMenuBox, '移出「' + curGroup.name + '」', () => {
         mutateLayout({action: 'move_item', key, target_kind: 'ungrouped'}, '已移回默认列表');
-      });
+      }, {icon: 'folder-output'});
     }
 
     if (c.cwd || c.folder) {
       rowMenuBox.append(el('div', 'agent-switch-divider'));
       addMenuButton(rowMenuBox, '在此目录新建对话', () => {
         openSameDirNew(c.app, false, curGroup?.id || '', c.cwd || '');
-      });
+      }, {icon: 'square-pen'});
     }
 
     openSheet(rowMenu.id, anchorNode);
@@ -319,17 +320,17 @@
     groupMenuBox.replaceChildren();
     addMenuButton(groupMenuBox, '在此分组新建对话', () => {
       openSameDirNew(cur?.app || Agents.ids()[0], false, g.id, g.folder || '');
-    });
-    addMenuButton(groupMenuBox, '编辑名称、颜色与目录…', () => openGroupDialog(g));
+    }, {icon: 'square-pen'});
+    addMenuButton(groupMenuBox, '编辑名称、颜色与目录…', () => openGroupDialog(g), {icon: 'pencil'});
 
     groupMenuBox.append(el('div', 'agent-switch-divider'));
     groupMenuBox.append(el('div', 'console-menu-head', '组内排序方式'));
     addMenuButton(groupMenuBox, '手动拖动顺序', () => {
       mutateLayout({action: 'set_group_sort', group_id: g.id, sort: 'manual'});
-    }, {pressed: (g.sort || 'manual') === 'manual'});
+    }, {pressed: (g.sort || 'manual') === 'manual', icon: 'grip-vertical'});
     addMenuButton(groupMenuBox, '按最近活动时间', () => {
       mutateLayout({action: 'set_group_sort', group_id: g.id, sort: 'updated'});
-    }, {pressed: g.sort === 'updated'});
+    }, {pressed: g.sort === 'updated', icon: 'clock'});
 
     const idx = (layout.groups || []).findIndex(x => x.id === g.id);
     if ((layout.groups || []).length > 1) {
@@ -339,14 +340,14 @@
           const ids = layout.groups.map(x => x.id);
           [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
           mutateLayout({action: 'reorder_groups', group_ids: ids});
-        });
+        }, {icon: 'arrow-up'});
       }
       if (idx >= 0 && idx < layout.groups.length - 1) {
         addMenuButton(groupMenuBox, '下移分组', () => {
           const ids = layout.groups.map(x => x.id);
           [ids[idx], ids[idx + 1]] = [ids[idx + 1], ids[idx]];
           mutateLayout({action: 'reorder_groups', group_ids: ids});
-        });
+        }, {icon: 'arrow-down'});
       }
     }
 
@@ -355,7 +356,7 @@
       if (await askConfirm('确定解散分组「' + g.name + '」吗？组内的对话不会被删除，只会回到默认列表。')) {
         mutateLayout({action: 'delete_group', group_id: g.id}, '已解散分组');
       }
-    }, {danger: true});
+    }, {danger: true, icon: 'ungroup'});
 
     openSheet(groupMenu.id, anchorNode);
   }
@@ -566,7 +567,7 @@
           pill.append(el('span', 'console-branch-pill-dot'));
         }
         const caret=el('span','console-branch-caret');
-        caret.innerHTML='<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.25 2.5 7.75 6l-3.5 3.5"/></svg>';
+        caret.innerHTML=Icons.svg('chevron-right', {size: 12});
         pill.append(caret,el('span','',branchSummary.total+(singleLine?'':' '+branchSummary.noun)));
         pill.onclick = e => {
           e.stopPropagation();

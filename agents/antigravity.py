@@ -2070,7 +2070,7 @@ class AntigravityAgent(Agent):
             order=40,
             color="#4285F4",
             color_dark="#8AB4F8",
-            icon={"kind": "builtin", "key": "generic"},
+            icon={"kind": "builtin", "key": "antigravity"},
             legacy=False,
             min_protocol=2,
             capabilities={

@@ -257,7 +257,7 @@ def test_desktop_composer_icon_alignment(browser, scale):
         measure = """selectors => selectors.map(selector => {
           const button = document.querySelector(selector);
           const box = button.getBoundingClientRect();
-          const icon = button.querySelector('svg path').getBoundingClientRect();
+          const icon = button.querySelector('svg').getBoundingClientRect();
           const x = box.x + box.width / 2, y = box.y + box.height / 2;
           return [y, icon.x + icon.width / 2 - x, icon.y + icon.height / 2 - y, icon.width];
         })"""
@@ -291,7 +291,7 @@ def test_console_copy_body_icon_and_feedback(scene):
     })""")
     button = page.locator("#cvMsgs .bub.assistant .message-copy").last
     button.wait_for()
-    assert button.text_content() == "" and button.locator("svg").count() == 1
+    assert button.text_content().strip() == "" and button.locator("svg.tp-ico").count() == 1
     assert button.get_attribute("aria-label") == "复制正文"
     before = button.locator("path").get_attribute("d")
     button.focus()

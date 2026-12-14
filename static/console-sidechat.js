@@ -24,8 +24,8 @@
     const enc = encodeURIComponent;
   const hasVal = v => v !== '' && v !== null && v !== undefined;
   const EFFORT_ZH = {off: '关', none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', ultra: 'Ultra'};
-  const CARET_SVG = '<svg class="cside-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-  const CHECK_SVG = '<svg class="cside-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>';
+  const CARET_SVG = Icons.svg('chevron-down', {size: null, cls: 'cside-caret'});
+  const CHECK_SVG = Icons.svg('check', {size: null, cls: 'cside-check'});
   const KIND_LABELS = {side_chat: '侧边', fork: '分叉', side_session: '子会话', delegated: '跨助手', manual: '挂靠'};
 
   function mount(containerEl, options = {}) {

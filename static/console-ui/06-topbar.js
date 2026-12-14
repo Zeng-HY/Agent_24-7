@@ -171,7 +171,7 @@
       FORK_BRANCH_SVG +
       '<span>' + noun + ' · ' + total + '</span>' +
       (hasRunning ? '<span class="cv-branch-live-dot"></span>' : '') +
-      '<span class="cv-agent-caret" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25 6 7.75l3.5-3.5"/></svg></span>';
+      '<span class="cv-agent-caret" aria-hidden="true">' + Icons.svg('chevron-down', {size: null}) + '</span>';
   }
 
   function openConsoleBranchesPopover(anchorEl = branchesTopBtn) {

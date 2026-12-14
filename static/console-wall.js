@@ -73,7 +73,7 @@
     } else {
       const refresh=button(head,'','刷新对话',()=>t.controller?.refresh());
       refresh.classList.add('cw-refresh');
-      refresh.innerHTML='<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 8A6.8 6.8 0 1 0 16 13M16.5 3.5V8h-4.4"/></svg>';
+      refresh.innerHTML=Icons.svg('refresh-cw', {size: 14});
     }
     function zoom(){zoomed=zoomed===t?null:t;active=t;layout();}
     t.enlarge=button(head,'⤢','放大',zoom);
