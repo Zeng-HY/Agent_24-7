@@ -395,6 +395,7 @@
       if (latestW) {
         root.style.setProperty('--console-aux-w', latestW + 'px');
         try { localStorage.setItem(AUX_W_KEY, String(latestW)); } catch (err) {}
+        saveDeviceLayout({right_width: latestW});
       }
       auxResizer.classList.remove('is-dragging');
       window.removeEventListener('pointermove', move);

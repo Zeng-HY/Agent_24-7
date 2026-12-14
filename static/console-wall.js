@@ -6,7 +6,7 @@
   const key = c => c && c.app + ':' + c.id;
   const tiles = [];
   const drafts = new Map();
-  let host, grid, primary, active, zoomed, preview, moving, marker, undoTimer, undo;
+  let host, grid, primary, active, zoomed, preview, moving, marker;
   const byKey = c => tiles.find(t => key(t.conv) === key(c));
   const title = c => c.title || Agents.name(c.app);
   const create = (tag, cls, text) => {
@@ -172,11 +172,7 @@
     const slot=tiles.indexOf(t), old=t.conv;
     tiles.splice(slot,1);dispose(t);zoomed=null;
     if(tiles.length===1)exit();else layout();
-    undo?.remove();clearTimeout(undoTimer);
-    undo=create('div','cw-undo','已移出分屏');
-    button(undo,'撤销','撤销移出',()=>{undo.remove();add(old,slot);});
-    document.body.append(undo);
-    undoTimer=setTimeout(()=>undo.remove(),5000);
+    window.consoleUndo?.show('已移出分屏', () => add(old, slot));
   }
   function mount() {
     host=document.getElementById('consoleMain');
