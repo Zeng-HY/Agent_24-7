@@ -340,6 +340,24 @@ def conversation_row(item, *, include_children=True):
     return row
 
 
+def latest_checklist(messages):
+    for row in reversed(messages[-2000:]):
+        if not isinstance(row, dict) or row.get("role") != "plan":
+            continue
+        items = row.get("items")
+        if not isinstance(items, list) or not items:
+            continue
+        steps = []
+        for item in items:
+            if isinstance(item, dict):
+                status = item.get("status")
+                if status not in ("pending", "in_progress", "completed", "skipped", "failed"):
+                    status = "pending"
+                steps.append({"text": item.get("text", ""), "status": status})
+        return {"items": steps, "updated": row.get("time", ""), "source": row.get("tool", "")}
+    return None
+
+
 class History:
     def __init__(self,roots=None,secret='',warm=None,delegations=None,refresh=None):
         self.delegations=delegations
@@ -838,7 +856,7 @@ class History:
                 message={**message,'length':len(text),'truncated':len(text)>6000}
                 if len(text)>6000:message['text']=text[:6000]
             messages.append(message)
-        return {**page,'messages':messages}
+        return {**page,'messages':messages,'checklist':None}
 
     def public_message(self,m,item=None,entry=None,full=False,lite=False,app=None,tid=None,
                        agent=None,cache_on=None):
@@ -946,7 +964,7 @@ class History:
                        'turn_ended':pc_clock.to_true_seconds(seconds(tr.get('ended_at')))}
                 items.append(self.public_message(timed,item=item,entry=entry,lite=lite,app=app,tid=tid,
                                                  cache_on=m))
-            return chats.public(item)|self._lineage_meta(app,tid)|{'messages':items, 'status':chats._status(entry.state,entry.mtime/1e9),
+            return chats.public(item)|self._lineage_meta(app,tid)|{'messages':items, 'checklist':latest_checklist(rows), 'status':chats._status(entry.state,entry.mtime/1e9),
                 'size':entry.size,'runtime':agent.runtime(entry.path),'modified':entry.mtime//1000000,
                 # 0.6.4: the turn's own times, Unix seconds; each message of that turn carries them too.
                 'turn_started':pc_clock.to_true_seconds(seconds(clock.get('started_at'))),

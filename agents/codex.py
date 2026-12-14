@@ -1645,7 +1645,15 @@ class CodexAgent(Agent):
             return
         super().http_post(handler, sub, body)
 
+    def pending_source(self, handler, conv_id: str) -> dict:
+        route, backend = self._backend(handler.server.codex)
+        if route == "none":
+            return self._not_running_state(handler.server.codex, conv_id)
+        return backend.status(conv_id, fresh=True)
+
     def http_answer(self, handler, body: dict) -> None:
+        if "pending_id" in body:
+            return self.http_answer_pending(handler, body)
         self._run_codex_post(handler, body, lambda bridge: bridge.answer(body))
 
     def http_open(self, handler, body: dict) -> None:
