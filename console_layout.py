@@ -1099,6 +1099,37 @@ def create_console_sidechat(server, body):
     return result
 
 
+def match_folder(new_chats: Any, target_app: str, target_agent: Any, parent_cwd: str) -> tuple[str, bool]:
+    """The folder a new conversation in target_app uses for work that started in parent_cwd.
+
+    Exact registered folder, else the deepest registered ancestor, else projectless when the agent
+    allows it, else the first registered folder. Returns (folder, projectless); folder is "" when
+    projectless. Shared by side chats and relay (switching assistants mid-task).
+    """
+    known_folders = new_chats.folders(target_app if getattr(target_agent, "new_folder_list_own_only", False) else "")
+    chosen_folder = ""
+    if parent_cwd:
+        norm_want = str(Path(parent_cwd).resolve()).casefold()
+        exact = next((f["path"] for f in known_folders if f["path"].casefold() == norm_want), "")
+        if exact:
+            chosen_folder = exact
+        else:
+            # Find deepest registered ancestor folder (e.g. D:\Work for a worktree under D:\Work\lanes)
+            ancestors = [
+                f["path"] for f in known_folders
+                if norm_want.startswith(f["path"].casefold().rstrip("\\/") + "\\")
+            ]
+            if ancestors:
+                chosen_folder = max(ancestors, key=len)
+    if chosen_folder:
+        return chosen_folder, False
+    if target_agent.can("new_projectless"):
+        return "", True
+    if known_folders:
+        return known_folders[0]["path"], False
+    raise ValueError(f"未找到可用于 {target_app} 的工作目录")
+
+
 def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any]:
     """Create a silent background SideChat (native Claude btw/fork, native Codex fork, or cross-agent docked side chat)."""
     import chats
@@ -1254,31 +1285,7 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
     if new_chats is None:
         raise RuntimeError("新建会话服务未初始化")
 
-    # Match parent_cwd against registered folders for target_app (or closest parent directory)
-    known_folders = new_chats.folders(target_app if getattr(target_agent, "new_folder_list_own_only", False) else "")
-    chosen_folder = ""
-    if parent_cwd:
-        norm_want = str(Path(parent_cwd).resolve()).casefold()
-        exact = next((f["path"] for f in known_folders if f["path"].casefold() == norm_want), "")
-        if exact:
-            chosen_folder = exact
-        else:
-            # Find deepest registered ancestor folder (e.g. D:\Work for a worktree under D:\Work\lanes)
-            ancestors = [
-                f["path"] for f in known_folders
-                if norm_want.startswith(f["path"].casefold().rstrip("\\/") + "\\")
-            ]
-            if ancestors:
-                chosen_folder = max(ancestors, key=len)
-
-    projectless = False
-    if not chosen_folder:
-        if target_agent.can("new_projectless"):
-            projectless = True
-        elif known_folders:
-            chosen_folder = known_folders[0]["path"]
-        else:
-            raise ValueError(f"未找到可用于 {target_app} 的工作目录")
+    chosen_folder, projectless = match_folder(new_chats, target_app, target_agent, parent_cwd)
 
     # The shared creation service checks each image against new:<draft_id>.
     # Never allocate a different draft after the browser uploaded its images.
