@@ -351,7 +351,8 @@ def test_copy_id_targets_clicked_conversation_or_branch(scene):
     page.locator('#convList [data-key="codex:c2"]').first.click(button="right")
     copy.click()
     assert page.evaluate("idCopies")==["c2"]
-    page.locator('.console-view-switch button').last.click()
+    page.locator("#consoleViewMoreBtn").click()
+    page.locator("#monoViewMenu button:has-text('按文件夹看')").click()
     page.locator('.tree-proj').first.click()
     page.locator('.tree-item[data-id="codex:parent-001"]').click(button="right")
     copy.click()

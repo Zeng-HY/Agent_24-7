@@ -53,7 +53,8 @@ def test_console_type_in_edge():
         for button in buttons.all():
             expect(button).to_have_css('font-weight', '400')
             expect(button).to_have_css('height', '28px')
-        page.locator('#consoleNewGroupBtn').click()
+        page.locator('#consoleViewMoreBtn').click()
+        page.locator("#monoViewMenu button:has-text('新建分组…')").click()
         dots = page.locator('.console-color-btn')
         assert dots.count()
         for button in dots.all():
