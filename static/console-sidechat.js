@@ -26,7 +26,7 @@
   const EFFORT_ZH = {off: '关', none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', ultra: 'Ultra'};
   const CARET_SVG = Icons.svg('chevron-down', {size: null, cls: 'cside-caret'});
   const CHECK_SVG = Icons.svg('check', {size: null, cls: 'cside-check'});
-  const KIND_LABELS = {side_chat: '侧边', fork: '分叉', side_session: '子会话', delegated: '跨助手', manual: '挂靠'};
+  const KIND_LABELS = {side_chat: '侧问', fork: '分叉', side_session: '子代理', delegated: '派出', manual: '拖入'};
 
   function mount(containerEl, options = {}) {
     const agents = window.Agents;
@@ -63,6 +63,7 @@
       row._disposeImages?.();
     }
     let dead = false, busy = false, source, timer, boost = 0;
+    let handingBack=false, handbackNote='', noteTimer;
     let loading, queued = false, records = [], lastTitle, lastStatus;
     let openPop = null, isVisible = true, dirty = false, lastRefreshAt = 0, liveSettingsSeq = 0;
     let codexLiveSettings = null, codexBaseSettings = null, codexEdited = false;
@@ -325,7 +326,7 @@
         }
       }
       send.title=send.textContent;
-      notice.textContent=(photos.length||documents.length) && !supportsImages ? add.title : '';
+      notice.textContent=handbackNote || ((photos.length||documents.length) && !supportsImages ? add.title : '');
       queueBtn.hidden=!conv || !draft || busy;
       queueBtn.disabled=busy || composing || !content;
     }
@@ -556,7 +557,7 @@
           const bApp = b.app || parent?.app || app;
           const row = node('button', 'cside-existing-item');
           row.type = 'button';
-          const tag = node('span', 'cside-kind-badge kind-' + (b.kind || 'side_chat'), KIND_LABELS[b.kind] || '支线');
+          const tag = node('span', 'cside-kind-badge kind-' + (b.kind || 'side_chat'), KIND_LABELS[b.kind] || '侧问');
           const iconSpan = node('span', 'cside-existing-icon');
           iconSpan.innerHTML = agents.icon(bApp);
           const name = node('span', 'cside-existing-title', b.title || '未命名支线');
@@ -630,21 +631,85 @@
       } catch (err) { if (!conv && app === forApp) fail(err); }
     }
 
+    function showHandbackNote(text){
+      clearTimeout(noteTimer);
+      handbackNote=notice.textContent=text;
+      noteTimer=setTimeout(()=>{handbackNote='';if(!dead)syncAction();},5000);
+    }
+    async function doHandback(mode,selection){
+      handingBack=true;
+      liveHeader();
+      try{
+        const result=await api('/api/console/handback',{from:{app,id:conv.id},to:{app:parent.app,id:parent.id},
+          mode,...(mode==='selection'?{selection}:{})});
+        if(!window.referencesUI.addHandback(parent,result))return;
+        if(cur?.id!==parent.id || cur?.app!==parent.app){
+          await openConv(await api('/api/chat?app='+parent.app+'&id='+encodeURIComponent(parent.id)));
+        }
+        $('cvText').focus();
+      }catch(err){showHandbackNote('交回没成功：'+err.message);}
+      finally{handingBack=false;if(!dead)liveHeader();}
+    }
+    function openHandbackMenu(){
+      const btn=header.querySelector('.cside-handback');
+      if(!btn || btn.disabled)return;
+      if(openPop?.btn===btn){closePop();return;}
+      closePop();
+      const wrap=btn.parentElement,pop=wrap.querySelector('.cside-pop'),sel=getSelection();
+      const selection=sel?.rangeCount && msgs.contains(sel.getRangeAt(0).commonAncestorContainer)
+        ? Array.from(sel.toString().trim()).slice(0,2000).join('') : '';
+      const choices=[['smart','交回智能摘要'],['last_reply','交回最后一条回复']];
+      if(selection)choices.push(['selection','交回我选中的部分']);
+      pop.replaceChildren();
+      for(const [mode,label] of choices){
+        const item=button(label,()=>{closePop();doHandback(mode,selection);},'cside-pop-item');
+        item.setAttribute('role','menuitem');
+        pop.append(item);
+      }
+      pop.onkeydown=e=>{
+        if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closePop();btn.focus();return;}
+        if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+        e.preventDefault();
+        const items=[...pop.children],i=items.indexOf(document.activeElement);
+        items[(i+items.length+(e.key==='ArrowDown'?1:-1))%items.length].focus();
+      };
+      openPop={wrap,btn,pop};
+      btn.setAttribute('aria-expanded','true');
+      pop.hidden=false;
+      pop.firstChild.focus();
+    }
     function liveHeader() {
       const title = conv.title || '侧边对话', status = conv.status || 'idle', kind = conv.kind || 'side_chat';
-      const sig = title + '|' + status + '|' + kind;
+      const ready=!!parent && records.some(m=>m.role==='assistant' && m.text?.trim());
+      const sig = [title,status,kind,ready,handingBack].join('|');
       if (sig === lastTitle && status === lastStatus) return;
       lastTitle = sig; lastStatus = status;
       const name = node('strong', 'cside-live-title', title);
       brand(name, conv.app);
-      const kindBadge = node('span', 'cside-kind-badge kind-' + kind, KIND_LABELS[kind] || '侧边');
+      const kindBadge = node('span', 'cside-kind-badge kind-' + kind, KIND_LABELS[kind] || '侧问');
       const badge = node('span', 'cside-status', status === 'running' ? '运行中' : status === 'waiting' ? '等待处理' : '就绪');
       badge.classList.toggle('running', status === 'running');
+      if(openPop && header.contains(openPop.wrap))closePop();
       header.replaceChildren(name, kindBadge, badge);
       const headBtns = node('div', 'cside-head-btns');
-      if (options.onPromoteToMain) headBtns.append(button('主窗打开', () => options.onPromoteToMain({...conv}), 'cside-ghost-btn'));
+      if(parent){
+        const wrap=node('div','cside-handback-wrap'),pop=node('div','cside-pop');
+        const btn=button(handingBack?'正在交回…':'把结论交回主对话',openHandbackMenu,'cside-handback');
+        btn.disabled=!ready || handingBack;
+        btn.title=ready?'把结论交回主对话（Ctrl+Shift+Enter）':'侧问有回复后才能交回';
+        btn.setAttribute('aria-keyshortcuts','Control+Shift+Enter');
+        btn.setAttribute('aria-haspopup','menu');
+        btn.setAttribute('aria-expanded','false');
+        btn.onmousedown=e=>e.preventDefault();
+        pop.setAttribute('role','menu');
+        pop.hidden=true;
+        wrap.append(btn,pop);
+        headBtns.append(wrap);
+      }
+      if (options.onPromoteToMain) headBtns.append(button('在主区打开', () => options.onPromoteToMain({...conv}), 'cside-ghost-btn'));
       headBtns.append(button('刷新', refresh, 'cside-ghost-btn'));
       header.append(headBtns);
+      if(parent)header.append(node('div','cside-sub',(KIND_LABELS[kind]||'侧问')+' · 挂在『'+(parent.title||parent.id)+'』下'));
       syncAction();
       options.onTitleChange?.(title, status);
     }
@@ -1260,6 +1325,12 @@
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         if (openPop) { e.preventDefault(); closePop(); return; }
+      }
+      if(e.key==='Enter' && (e.ctrlKey||e.metaKey) && e.shiftKey){
+        e.preventDefault();
+        const btn=header.querySelector('.cside-handback');
+        if(btn && !btn.disabled)openHandbackMenu();else showHandbackNote('侧问有回复后才能交回');
+        return;
       }
       window.consoleInput?.key(e, submit, !!refs?.isOpen());
     };
