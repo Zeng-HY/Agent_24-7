@@ -1678,11 +1678,12 @@ class ClaudeAgent(Agent):
     def _match_deliveries(self, bridge, tid, ids=None):
         """Find the record line of each delivery still waiting for one. A conversation that cannot be found (archived,
         deleted, a record not written yet) leaves the ledger as it is: reading its history must not fail over this."""
-        if not getattr(chats, "claude_delivery_match", None):
+        match = getattr(bridge, "match_claude_deliveries", None)
+        if not getattr(chats, "claude_delivery_match", None) or match is None:
             return
         try:
             item = chats.find(self.id, tid)
-            bridge.match_claude_deliveries(tid, chats.conv_path(item), ids)
+            match(tid, chats.conv_path(item), ids)
         except (chats.ChatError, OSError, ValueError):
             pass
 

@@ -251,6 +251,7 @@ def build() -> dict:
 
             def _begin(self, rid, tid, body):
                 calls.append(["codex._begin", rid, tid])
+                self.known_requests.add(rid)
                 return None
 
             def _write_meta(self, meta):
@@ -269,9 +270,11 @@ def build() -> dict:
                     raise codex_control.ControlError("Codex 窗口未接管", 400, code="open_timeout")
                 return {"ok": True, "text": "已打开 Codex 对话"}
 
+            known_requests = {"req-1"}
+
             def delivery_locations(self, tid, ids):
                 calls.append(["codex.delivery_locations", tid, ids])
-                return {ids[0]: {"client_id": "cid-1", "state": "accepted"}} if ids else {}
+                return {rid: {"client_id": "cid-1", "state": "accepted"} for rid in ids or [] if rid in self.known_requests}
 
         # Fake Claude Controller
         class FakeClaudeSessionActions:

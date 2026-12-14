@@ -592,7 +592,7 @@ class SendTests(unittest.TestCase):
         answer={'type':'assistant','timestamp':'2026-10-05T08:10:19Z','message':{'model':'claude-opus','stop_reason':'end_turn',
                 'usage':{'input_tokens':10,'cache_read_input_tokens':765000,'cache_creation_input_tokens':700},'content':[]}}
         out=chats.parse_runtime('claude',[json.dumps(v).encode() for v in (answer,boundary)])
-        self.assertEqual((out['used_tokens'],out['context_state'],out['source']),(12751,'partial','compact'))
+        self.assertEqual((out['used_tokens'],out['context_state'],out['source']),(12751,'available','compact'))  # 12-14: claude_context gives the share
     def test_midturn_attachment_proves_read_and_is_public_input(self):
         record={'type':'attachment','uuid':'attachment-id','timestamp':'now','attachment':{'type':'queued_command','prompt':'补充指令','humanTurn':True,'origin':{'kind':'human'},'source_uuid':'source-1'},'rendered':[{'content':'PRIVATE TRANSPORT WRAPPER'}]}
         raw=(json.dumps(record)+'\n').encode()
