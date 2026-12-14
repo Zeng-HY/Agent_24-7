@@ -1518,7 +1518,10 @@ class CodexAgent(Agent):
         import time
         started = time.monotonic()
         def run(bridge):
-            result = bridge.send(body, route_intent=True)
+            if hasattr(type(bridge), "send_planned"):
+                result = bridge.send_planned(body)
+            else:
+                result = bridge.send(body)
             result["accepted_at"] = int(time.time() * 1000)
             return self._with_server_ms(handler, started, result)
         self._run_codex_post(handler, body, run)

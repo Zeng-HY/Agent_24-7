@@ -1507,6 +1507,9 @@ class Bridge:
             self.cache.pop(tid, None)
             return result
 
+    def send_planned(self, body):
+        return self.send(body, route_intent=True)
+
     def send(self, body, timing=None, *, route_intent=False):
         phase=timing or (lambda *args:None)
         phase('send_lock','等待 Codex 发送通道')

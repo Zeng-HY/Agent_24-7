@@ -1823,6 +1823,9 @@ class AppToolsBridge:
             body_text = f"{body_text}\n\n{joined}".strip() if body_text else joined
         return body_text
 
+    def send_planned(self, body):
+        return self.send(body, route_intent=True)
+
     def send(self, body: dict, timing=None, *, route_intent=False) -> dict:
         tid = str(body.get("id", ""))
         rid = str(body.get("request_id", ""))

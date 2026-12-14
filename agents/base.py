@@ -84,6 +84,7 @@ def send_details(body, delivered_as, reason="", name=""):
         "turn_ended": "这一轮已结束，已作为新消息发送",
         "turn_changed": "插进了新的一轮",
         "backend_session": "这个后台会话不能插话，已排到本轮结束后",
+        "no_steer_support": "Antigravity 运行中不能插话，它下一步会读到这条",
         "waiting_approval": f"{name}在等你批准，这条排在批准之后",
         "after_turn": "已排到本轮结束后",
         "after_turn_idle": "",
