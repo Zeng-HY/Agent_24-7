@@ -35,6 +35,26 @@ MAX_DOCKED = 1000
 MAX_PROJECTS = 300
 
 
+def clean_group_folder(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
+        text = text[1:-1].strip()
+    if not text:
+        return ""
+    if len(text) > 512:
+        raise ValueError("文件夹路径太长（最多 512 字）")
+    path = Path(text)
+    if not path.is_absolute():
+        raise ValueError(r"请填完整的文件夹路径，例如 D:\Projects\demo")
+    try:
+        exists = path.is_dir()
+    except OSError:
+        exists = False
+    if not exists:
+        raise ValueError("这台电脑上没有这个文件夹：" + text)
+    return os.path.normpath(text)
+
+
 def valid_conv_key(value: Any) -> str:
     if not isinstance(value, str):
         raise ValueError("对话标识无效")
@@ -284,7 +304,7 @@ class ConsoleLayoutStore:
                 color = str(body.get("color") or "blue").strip()
                 if color not in ALLOWED_COLORS:
                     color = "blue"
-                folder = str(body.get("folder") or "").strip()[:512]
+                folder = clean_group_folder(body.get("folder"))
                 gid = f"grp_{secrets.token_hex(4)}"
                 while any(g["id"] == gid for g in state["groups"]):
                     gid = f"grp_{secrets.token_hex(4)}"
@@ -322,11 +342,13 @@ class ConsoleLayoutStore:
                 if "color" in body and str(body.get("color")) in ALLOWED_COLORS:
                     hit["color"] = str(body["color"])
                 if "folder" in body:
-                    folder = str(body.get("folder") or "").strip()[:512]
-                    if folder:
-                        hit["folder"] = folder
-                    else:
-                        hit.pop("folder", None)
+                    raw = str(body.get("folder") or "").strip()
+                    if raw != hit.get("folder", ""):
+                        folder = clean_group_folder(raw)
+                        if folder:
+                            hit["folder"] = folder
+                        else:
+                            hit.pop("folder", None)
                 return self._write_unlocked(state)
 
             if action == "delete_group":
