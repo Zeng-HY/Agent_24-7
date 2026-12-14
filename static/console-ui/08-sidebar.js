@@ -15,7 +15,7 @@
     let pickedColor = existingGroup?.color || 'blue';
 
     const head = el('div', 'console-dialog-head');
-    head.append(el('b', '', existingGroup ? '编辑分组' : '新建自定义分组'));
+    head.append(el('b', '', existingGroup ? '编辑分组' : '新建分组'));
     const closeBtn = el('button', 'console-mini-btn');
     closeBtn.type = 'button';
     closeBtn.innerHTML = icon('close');
@@ -33,7 +33,11 @@
     nameInput.maxLength = 60;
     nameInput.placeholder = '例如：遥应中控台开发、医疗翻译核查';
     nameInput.value = existingGroup?.name || (initialConv?.folder || '');
-    nameField.append(nameInput);
+    const nameError = el('div', 'console-field-error', '请输入分组名称，或选一个文件夹');
+    nameError.id = 'consoleGroupNameError';
+    nameError.hidden = true;
+    nameInput.oninput = () => { nameError.hidden = true; };
+    nameField.append(nameInput, nameError);
 
     const colorField = el('div');
     colorField.append(el('span', 'console-field-label', '标识颜色'));
@@ -58,7 +62,7 @@
     colorField.append(colorRow);
 
     const folderField = el('div');
-    folderField.append(el('label', 'console-field-label', '默认项目目录（可选，点分组 + 时自动填入）'));
+    folderField.append(el('label', 'console-field-label', '文件夹（可选）'));
     const folderInput = el('input', 'console-dialog-input');
     folderInput.id = 'consoleGroupFolderInput';
     folderInput.type = 'text';
@@ -73,7 +77,10 @@
       pickBtn.onclick = () => filesUI.pickNative('folder', folderInput.value.trim(), () => d.open,
         entries => {
           const path = entries?.[0]?.path;
-          if (path) folderInput.value = path;
+          if (path) {
+            folderInput.value = path;
+            folderInput.dispatchEvent(new Event('input'));
+          }
           folderInput.focus();
         },
         'group-dialog', () => { pickBtn.disabled = !!filesUI.picking?.('group-dialog'); });
@@ -81,7 +88,29 @@
     }
     folderField.append(folderRow);
 
-    body.append(nameField, colorField, folderField);
+    const checkRow = el('label', 'console-check-row');
+    const check = el('input');
+    check.type = 'checkbox';
+    check.id = 'consoleGroupDefaultFolder';
+    check.checked = existingGroup?.default_folder_for_new !== false;
+    check.disabled = !folderInput.value.trim();
+    folderInput.oninput = () => {
+      if (check.disabled && folderInput.value.trim() && !existingGroup) check.checked = true;
+      check.disabled = !folderInput.value.trim();
+    };
+    checkRow.append(check, '在这个分组里新建对话时，默认用这个文件夹');
+    const agentField = el('label', 'console-field-label', '默认助手');
+    const agent = el('select', 'console-dialog-input');
+    agent.id = 'consoleGroupDefaultAgent';
+    agent.add(new Option('跟随上次', ''));
+    for (const a of Agents.list().filter(a => Agents.can(a.id, 'new'))) {
+      agent.add(new Option(Agents.name(a.id), a.id));
+    }
+    agent.value = existingGroup?.default_agent || '';
+    agentField.append(agent);
+    const note = el('div', 'console-dialog-note', '分组只存在遥应里，不会移动或改动各家软件里的对话');
+    note.style.cssText = 'font-size:12px;color:var(--muted,gray)';
+    body.append(nameField, colorField, folderField, checkRow, agentField, note);
 
     const foot = el('div', 'console-dialog-foot');
     const cancelBtn = el('button', 'tp-button', '取消');
@@ -92,10 +121,16 @@
     saveBtn.type = 'button';
 
     const submit = async () => {
-      const name = nameInput.value.trim();
-      if (!name) { toast('请输入分组名称', true); nameInput.focus(); return; }
-      saveBtn.disabled = true;
+      if (saveBtn.disabled) return;
       const folder = folderInput.value.trim();
+      const name = nameInput.value.trim() || folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+      if (!name) {
+        nameError.hidden = false;
+        nameInput.focus();
+        return;
+      }
+      saveBtn.disabled = true;
+      const folderDefault = folder ? {default_folder_for_new: check.checked} : {};
       let res;
       if (existingGroup) {
         res = await mutateLayout({
@@ -105,6 +140,11 @@
           color: pickedColor,
           folder,
         }, '分组已更新');
+        if (res.ok && (agent.value !== (existingGroup.default_agent || '') ||
+            (folder && check.checked !== (existingGroup.default_folder_for_new !== false)))) {
+          res = await mutateLayout({action: 'set_group_defaults', group_id: existingGroup.id,
+            default_agent: agent.value, ...folderDefault});
+        }
       } else {
         const initKey = initialConv ? (initialConv.app + ':' + initialConv.id) : '';
         res = await mutateLayout({
@@ -112,6 +152,8 @@
           name,
           color: pickedColor,
           folder,
+          ...folderDefault,
+          ...(agent.value ? {default_agent: agent.value} : {}),
           ...(initKey ? {items: [initKey], metas: {[initKey]: convMetaFor(initialConv)}} : {}),
         }, initKey ? '已创建分组并挂靠对话' : '已创建分组「' + name + '」');
       }
@@ -123,9 +165,9 @@
     nameInput.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); }
     });
-    folderInput.addEventListener('keydown', e => {
+    [folderInput, agent].forEach(field => field.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); }
-    });
+    }));
 
     foot.append(cancelBtn, saveBtn);
     d.append(head, body, foot);
@@ -240,7 +282,7 @@
     return b;
   }
 
-  function openConvRowMenu(c, anchorNode) {
+  function openConvRowMenu(c, anchorNode, {open} = {}) {
     const key = c.app + ':' + c.id;
     const isPinned = (layout.pinned || []).includes(key);
     const curGroup = groupForConvKey(key);
@@ -248,26 +290,35 @@
 
     rowMenuBox.replaceChildren();
 
-    if (window.consoleWall) addMenuButton(rowMenuBox, consoleWall.has(c) ? '定位到分屏' : '加入分屏（最多 6 个）', () => consoleWall.add(c), {icon: 'columns-2'});
-    addMenuButton(rowMenuBox, '在右侧副窗格并排打开', () => {
+    const curKey = cur ? cur.app + ':' + cur.id : '';
+    addMenuButton(rowMenuBox, '打开', () => open ? open() : window.openConv({...c}), {icon: 'message-square'});
+    addMenuButton(rowMenuBox, '在右栏打开', () => {
       openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...c}});
     }, {icon: 'panel-right-open'});
-    const conversationId = String(c.id ?? '');
-    if (conversationId && !c.group) {
-      const copy = addMenuButton(rowMenuBox, '复制对话 ID', () =>
-        window.readingUI.copyText(conversationId, () => toast('已复制对话 ID')), {icon: 'copy'});
-      copy.title = 'Copy conversation ID';
+    if (window.consoleWall) addMenuButton(rowMenuBox, consoleWall.has(c) ? '定位到分屏' : '加入分屏', () => consoleWall.add(c), {icon: 'columns-2'});
+    rowMenuBox.append(el('div', 'agent-switch-divider'));
+    if (cur && key !== curKey && typeof window.referencesUI?.addChat === 'function') {
+      addMenuButton(rowMenuBox, '引用到当前草稿', () => referencesUI.addChat(cur, c), {icon: 'message-square-quote'});
+    }
+    if (cur && key !== curKey && curParent !== curKey && !layout.docked?.[curKey] && !isDescendantOf(curKey, key)) {
+      addMenuButton(rowMenuBox, '挂到当前对话下', () => mutateLayout({action: 'move_item', key,
+        target_kind: 'parent', target_id: curKey, meta: convMetaFor(c), parent_meta: convMetaFor(cur)}), {icon: 'git-branch'});
+    }
+    addMenuButton(rowMenuBox, '挂到另一条对话下…', () => openDockParentDialog(c), {icon: 'link'});
+
+    if (curParent) {
+      addMenuButton(rowMenuBox, '解除挂靠', () => {
+        mutateLayout({action: 'undock_item', key}, '已解除挂靠');
+      }, {icon: 'unlink'});
     }
     rowMenuBox.append(el('div', 'agent-switch-divider'));
-
-    addMenuButton(rowMenuBox, isPinned ? '取消置顶' : '置顶对话', () => {
+    addMenuButton(rowMenuBox, isPinned ? '取消置顶' : '置顶', () => {
       if (isPinned) mutateLayout({action: 'unpin_item', key}, '已取消置顶');
       else mutateLayout({action: 'move_item', key, target_kind: 'pinned', index: 0, meta: convMetaFor(c)}, '已置顶');
     }, {icon: isPinned ? 'pin-off' : 'pin'});
 
     if ((layout.groups || []).length) {
-      rowMenuBox.append(el('div', 'agent-switch-divider'));
-      rowMenuBox.append(el('div', 'console-menu-head', '移入自定义分组'));
+      rowMenuBox.append(el('div', 'console-menu-head', '移到分组'));
       for (const g of layout.groups) {
         const inThis = curGroup?.id === g.id;
         addMenuButton(rowMenuBox, g.name, () => {
@@ -277,26 +328,31 @@
       }
     }
 
-    addMenuButton(rowMenuBox, '新建分组并移入…', () => openGroupDialog(null, c), {icon: 'folder-plus'});
+    addMenuButton(rowMenuBox, '新建分组…', () => openGroupDialog(null, c), {icon: 'folder-plus'});
 
     rowMenuBox.append(el('div', 'agent-switch-divider'));
-    addMenuButton(rowMenuBox, '挂靠到另一条主对话下…', () => openDockParentDialog(c), {icon: 'link'});
-
-    if (curParent) {
-      addMenuButton(rowMenuBox, '解除当前层级挂靠', () => {
-        mutateLayout({action: 'undock_item', key}, '已解除挂靠');
-      }, {icon: 'unlink'});
-    } else if (curGroup) {
-      addMenuButton(rowMenuBox, '移出「' + curGroup.name + '」', () => {
-        mutateLayout({action: 'move_item', key, target_kind: 'ungrouped'}, '已移回默认列表');
-      }, {icon: 'folder-output'});
+    if (Agents.can(c.app, 'open')) {
+      addMenuButton(rowMenuBox, '在 ' + Agents.name(c.app) + ' 里打开', () =>
+        api('/api/agents/' + encodeURIComponent(c.app) + '/open', {id: c.id})
+          .catch(e => toast(e.message || '打不开原软件', true)), {icon: 'external-link'});
     }
-
+    const conversationId = String(c.id ?? '');
+    if (conversationId && !c.group) {
+      const copy = addMenuButton(rowMenuBox, '复制对话 ID', () =>
+        window.readingUI.copyText(conversationId, () => toast('已复制对话 ID')), {icon: 'copy'});
+      copy.title = 'Copy conversation ID';
+    }
     if (c.cwd || c.folder) {
-      rowMenuBox.append(el('div', 'agent-switch-divider'));
       addMenuButton(rowMenuBox, '在此目录新建对话', () => {
         openSameDirNew(c.app, false, curGroup?.id || '', c.cwd || '');
       }, {icon: 'square-pen'});
+    }
+
+    if (curGroup && !curParent) {
+      rowMenuBox.append(el('div', 'agent-switch-divider'));
+      addMenuButton(rowMenuBox, '移出「' + curGroup.name + '」', () => {
+        mutateLayout({action: 'move_item', key, target_kind: 'ungrouped'}, '已移回默认列表');
+      }, {icon: 'folder-output'});
     }
 
     openSheet(rowMenu.id, anchorNode);
@@ -328,43 +384,111 @@
     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) projectConversationMenu(e);
   });
 
+  function groupNewTarget(g) {
+    return {
+      app: Agents.ids().includes(g.default_agent) ? g.default_agent : cur?.app || Agents.ids()[0],
+      folder: g.default_folder_for_new === false ? '' : g.folder || '',
+    };
+  }
+
+  function groupHead(g) {
+    return document.querySelector('.console-group-head[data-group-id="' + CSS.escape(g.id) + '"]');
+  }
+
+  async function moveGroup(g, delta) {
+    const ids = layout.groups.map(group => group.id);
+    const from = ids.indexOf(g.id);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= ids.length) return;
+    [ids[from], ids[to]] = [ids[to], ids[from]];
+    await mutateLayout({action: 'reorder_groups', group_ids: ids});
+    groupHead(g)?.focus();
+  }
+
+  function startGroupRename(g) {
+    const title = groupHead(g)?.querySelector('.console-group-title');
+    if (!title) return;
+    const field = el('input', 'console-group-rename');
+    field.value = g.name;
+    field.maxLength = 60;
+    let finished = false;
+    const finish = async save => {
+      if (finished) return;
+      finished = true;
+      const name = field.value.trim();
+      if (save && name && name !== g.name) await mutateLayout({action: 'rename_group', group_id: g.id, name});
+      if (field.isConnected) renderConvs();
+      groupHead(g)?.focus();
+    };
+    field.onkeydown = e => {
+      e.stopPropagation();
+      if (!e.isComposing && (e.key === 'Escape' || e.key === 'Enter')) {
+        e.preventDefault();
+        finish(e.key === 'Enter');
+      }
+    };
+    field.onclick = field.onpointerdown = e => e.stopPropagation();
+    field.onblur = () => finish(true);
+    title.replaceWith(field);
+    field.focus();
+    field.select();
+  }
+
+  async function collapseAllGroups() {
+    for (const g of layout.groups || []) {
+      if (!g.collapsed) await mutateLayout({action: 'toggle_group', group_id: g.id, collapsed: true});
+    }
+    if (layout.pinned?.length && !layout.pinned_collapsed) {
+      await mutateLayout({action: 'toggle_group', group_id: '__pinned__', collapsed: true});
+    }
+  }
+
+  $('convList').addEventListener('contextmenu', e => {
+    if (!isDesktop() || e.target.closest('.conv,.console-group-head,.console-sec-head,button,input')) return;
+    e.preventDefault();
+    rowMenuBox.replaceChildren();
+    addMenuButton(rowMenuBox, '新建对话', () => openSameDirNew(cur?.app || Agents.ids()[0], false, ''), {icon: 'square-pen'});
+    addMenuButton(rowMenuBox, '新建分组…', () => openGroupDialog(), {icon: 'folder-plus'});
+    rowMenuBox.append(el('div', 'console-menu-head', '视图'));
+    addMenuButton(rowMenuBox, '按分组看', () => applySidebarView('recent'), {pressed: sidebarView === 'recent', icon: 'menu'});
+    addMenuButton(rowMenuBox, '按文件夹看', () => applySidebarView('projects'), {pressed: sidebarView === 'projects', icon: 'folder'});
+    addMenuButton(rowMenuBox, '全部折叠', collapseAllGroups, {icon: 'chevron-right'});
+    openSheet(rowMenu.id, e.target);
+  });
+
   function openGroupHeaderMenu(g, anchorNode) {
     groupMenuBox.replaceChildren();
-    addMenuButton(groupMenuBox, '在此分组新建对话', () => {
-      openSameDirNew(cur?.app || Agents.ids()[0], false, g.id, g.folder || '');
+    addMenuButton(groupMenuBox, '在这里新建对话', () => {
+      const t = groupNewTarget(g);
+      openSameDirNew(t.app, false, g.id, t.folder);
     }, {icon: 'square-pen'});
-    addMenuButton(groupMenuBox, '编辑名称、颜色与目录…', () => openGroupDialog(g), {icon: 'pencil'});
+    addMenuButton(groupMenuBox, '重命名', () => startGroupRename(g), {icon: 'pencil'});
+    groupMenuBox.append(el('div', 'console-menu-head', '颜色'));
+    for (const [cid, hex, name] of GROUP_COLORS) {
+      const button = addMenuButton(groupMenuBox, name, () => mutateLayout({action: 'rename_group', group_id: g.id, color: cid}),
+        {pressed: cid === (g.color || 'blue'), icon: 'square'});
+      button.querySelector('.tp-ico').style.color = hex;
+    }
+    addMenuButton(groupMenuBox, '文件夹和默认设置…', () => openGroupDialog(g), {icon: 'folder'});
 
     groupMenuBox.append(el('div', 'agent-switch-divider'));
-    groupMenuBox.append(el('div', 'console-menu-head', '组内排序方式'));
-    addMenuButton(groupMenuBox, '手动拖动顺序', () => {
+    groupMenuBox.append(el('div', 'console-menu-head', '组内排序'));
+    addMenuButton(groupMenuBox, '手动', () => {
       mutateLayout({action: 'set_group_sort', group_id: g.id, sort: 'manual'});
     }, {pressed: (g.sort || 'manual') === 'manual', icon: 'grip-vertical'});
-    addMenuButton(groupMenuBox, '按最近活动时间', () => {
+    addMenuButton(groupMenuBox, '最近活动', () => {
       mutateLayout({action: 'set_group_sort', group_id: g.id, sort: 'updated'});
     }, {pressed: g.sort === 'updated', icon: 'clock'});
 
-    const idx = (layout.groups || []).findIndex(x => x.id === g.id);
-    if ((layout.groups || []).length > 1) {
-      groupMenuBox.append(el('div', 'agent-switch-divider'));
-      if (idx > 0) {
-        addMenuButton(groupMenuBox, '上移分组', () => {
-          const ids = layout.groups.map(x => x.id);
-          [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
-          mutateLayout({action: 'reorder_groups', group_ids: ids});
-        }, {icon: 'arrow-up'});
-      }
-      if (idx >= 0 && idx < layout.groups.length - 1) {
-        addMenuButton(groupMenuBox, '下移分组', () => {
-          const ids = layout.groups.map(x => x.id);
-          [ids[idx], ids[idx + 1]] = [ids[idx + 1], ids[idx]];
-          mutateLayout({action: 'reorder_groups', group_ids: ids});
-        }, {icon: 'arrow-down'});
-      }
-    }
+    addMenuButton(groupMenuBox, g.collapsed ? '展开' : '折叠', () =>
+      mutateLayout({action: 'toggle_group', group_id: g.id, collapsed: !g.collapsed}),
+      {icon: g.collapsed ? 'chevron-down' : 'chevron-right'});
+    const idx = layout.groups.findIndex(x => x.id === g.id);
+    if (idx > 0) addMenuButton(groupMenuBox, '上移', () => moveGroup(g, -1), {icon: 'arrow-up'});
+    if (idx >= 0 && idx < layout.groups.length - 1) addMenuButton(groupMenuBox, '下移', () => moveGroup(g, 1), {icon: 'arrow-down'});
 
     groupMenuBox.append(el('div', 'agent-switch-divider'));
-    addMenuButton(groupMenuBox, '解散分组（保留全部对话）', async () => {
+    addMenuButton(groupMenuBox, '解散分组（对话保留）', async () => {
       if (await askConfirm('确定解散分组「' + g.name + '」吗？组内的对话不会被删除，只会回到默认列表。')) {
         mutateLayout({action: 'delete_group', group_id: g.id}, '已解散分组');
       }
@@ -547,7 +671,7 @@
       moreBtn.setAttribute('aria-label', '分组与挂靠选项');
       moreBtn.onclick = e => {
         e.stopPropagation();
-        openConvRowMenu(c, moreBtn);
+        openConvRowMenu(c, moreBtn, {open: () => activate(null)});
       };
       l1.append(moreBtn);
     }
@@ -581,6 +705,16 @@
         const caret=el('span','console-branch-caret');
         caret.innerHTML=Icons.svg('chevron-right', {size: 12});
         pill.append(caret,el('span','',branchSummary.total+(singleLine?'':' '+branchSummary.noun)));
+        if (!branchSummary.open) {
+          const states = [];
+          if (branchSummary.runningOnly) states.push(branchSummary.runningOnly + ' 运行中');
+          if (branchSummary.waiting) states.push(branchSummary.waiting + ' 在等你');
+          if (states.length) {
+            const suffix = ' · ' + states.join(' · ');
+            pill.append(el('span', 'console-branch-state', suffix));
+            pill.title += suffix;
+          }
+        }
         pill.onclick = e => {
           e.stopPropagation();
           onToggleBranches();
@@ -618,8 +752,21 @@
       else if (c.kind && !manualChild) openChild(c, null);
       else openConv(c);
     };
-    row.addEventListener('keydown', ev => {
+    row.addEventListener('keydown', async ev => {
       if (ev.target !== row || ev.isComposing || ev.repeat) return;
+      if (ev.altKey && ['ArrowUp', 'ArrowDown'].includes(ev.key)) {
+        const group = zone === 'group' && layout.groups.find(g => g.id === groupId);
+        const items = zone === 'pinned' && (layout.pinned_sort || 'manual') === 'manual' ? layout.pinned :
+          group && (group.sort || 'manual') === 'manual' ? group.items : null;
+        if (!items) return;
+        ev.preventDefault();
+        const from = items.indexOf(key);
+        const index = from + (ev.key === 'ArrowUp' ? -1 : 1);
+        if (from < 0 || index < 0 || index >= items.length) return;
+        await mutateLayout({action: 'move_item', key, target_kind: zone, ...(group ? {target_id: groupId} : {}),
+          index, meta: convMetaFor(c)});
+        document.querySelector('#convList .conv[data-key="' + CSS.escape(key) + '"]')?.focus();
+      }
       if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); activate(ev); }
     });
     row.addEventListener('click', ev => {
@@ -630,7 +777,7 @@
     if (!c.group) {
       const showMenu = e => {
         e.preventDefault();
-        openConvRowMenu(c, row.querySelector('.console-row-more') || row);
+        openConvRowMenu(c, row.querySelector('.console-row-more') || row, {open: () => activate(null)});
       };
       row.addEventListener('contextmenu', showMenu);
       row.addEventListener('keydown', e => {
@@ -640,6 +787,8 @@
 
     return row;
   }
+
+  const dockShowAll = new Set();
 
   function appendConversationWithChildren(container, c, {zone, groupId = '', dockedChildrenMap, liveMap, depth = 0}) {
     const key = c.app + ':' + c.id;
@@ -652,8 +801,7 @@
       Number(c.child_running) || 0,
       unifiedKids.filter(ch => ch.status === 'running' || ch.status === 'waiting').length
     );
-    const allSub = unifiedKids.length > 0 && unifiedKids.every(ch => ch.kind === 'subagent' || ch.kind === 'delegated' || ch.kind === 'side_session');
-    const noun = allSub ? '子任务' : '支线';
+    const noun = '挂靠';
 
     const toggleUnifiedBranches = totalCount > 0 ? () => {
       if (isExpanded) {
@@ -674,9 +822,11 @@
       branchSummary: totalCount > 0 ? {
         total: totalCount,
         running: runningCount,
+        runningOnly: unifiedKids.filter(ch => ch.status === 'running').length,
+        waiting: unifiedKids.filter(ch => ch.status === 'waiting').length,
         open: isExpanded,
         noun,
-        label: totalCount + ' 条关联' + noun,
+        label: totalCount + ' 条' + noun,
       } : null,
       onToggleBranches: toggleUnifiedBranches,
     });
@@ -685,7 +835,8 @@
 
     if (totalCount > 0 && isExpanded) {
       const rail = el('div', 'console-children-rail');
-      for (const ch of unifiedKids) {
+      const limited = unifiedKids.length > 3 && !dockShowAll.has(key);
+      for (const ch of limited ? unifiedKids.slice(0, 3) : unifiedKids) {
         const isManual = !!ch.manualDocked;
         const childRow = buildDesktopConvRow(ch, {
           zone: isManual ? 'child' : 'auto-child',
@@ -706,7 +857,12 @@
           }
         }
       }
-      if ((c.child_count || 0) > unifiedKids.length) {
+      if (limited) {
+        const more = el('button', 'console-children-more', '还有 ' + (unifiedKids.length - 3) + ' 条挂靠 ›');
+        more.type = 'button';
+        more.onclick = () => { dockShowAll.add(key); renderConvs(); };
+        rail.append(more);
+      } else if ((c.child_count || 0) > unifiedKids.length) {
         const more = el('button', 'console-children-more', '再显示 ' + Math.min(50, c.child_count - unifiedKids.length) + ' 条');
         more.type = 'button';
         more.dataset.key = 'more:' + key;
@@ -809,6 +965,16 @@
 
         const head = el('div', 'console-group-head');
         head.dataset.groupId = g.id;
+        head.tabIndex = 0;
+        head.onkeydown = e => {
+          if (e.target !== head) return;
+          if (e.key === 'F2') startGroupRename(g);
+          else if (e.key === 'Enter' || e.key === ' ') head.click();
+          else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) openGroupHeaderMenu(g, moreBtn);
+          else if (e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) moveGroup(g, e.key === 'ArrowUp' ? -1 : 1);
+          else return;
+          e.preventDefault();
+        };
 
         const grip = el('span', 'console-group-grip');
         grip.innerHTML = GRIP_SVG;
@@ -840,7 +1006,8 @@
         addBtn.setAttribute('aria-label', '在「' + g.name + '」新建对话');
         addBtn.onclick = e => {
           e.stopPropagation();
-          openSameDirNew(cur?.app || Agents.ids()[0], false, g.id, g.folder || '');
+          const t = groupNewTarget(g);
+          openSameDirNew(t.app, false, g.id, t.folder);
         };
 
         const moreBtn = el('button', 'console-mini-btn');
