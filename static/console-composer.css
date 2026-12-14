@@ -47,14 +47,14 @@ html[data-console="1"] #convView .cv-row:not(.has-mic):not(:has(#cvQueueBtn:not(
   margin-left:auto;
 }
 html[data-console="1"] #cvQueueBtn {
-  order:2; min-height:32px; border:0; border-radius:18px;
+  order:2; min-height:32px; border:0; border-radius:var(--tp-r-lg);
   font-size:12px; color:var(--blue); background:var(--cg-active,var(--console-side-canvas)); padding:0 10px;
 }
 html[data-console="1"] .cv-row.is-recording #cvQueueBtn {display:none}
 html[data-console="1"] #convView .composer-tools button:hover,
 html[data-console="1"] #convView #cvQueueBtn:hover {background:var(--console-side-hover)}
 html[data-console="1"] #convView .queue-strip {
-  background:var(--cg-active, var(--console-side-canvas)); border-radius:16px; margin-inline:4px;
+  background:var(--cg-active, var(--console-side-canvas)); border-radius:var(--tp-r-lg); margin-inline:4px;
   max-height:22dvh; overflow-y:auto;
 }
 html[data-console="1"] .composer-drop-target::after {
@@ -75,16 +75,16 @@ html[data-console="1"] .console-selection {
   box-shadow:var(--cg-shadow,0 4px 15px #0002);
 }
 .console-row-preview {
-  width:min(280px,calc(100vw - 16px)); pointer-events:none; border-radius:15px; padding:12px 15px;
+  width:min(280px,calc(100vw - 16px)); pointer-events:none; border-radius:var(--tp-r-lg); padding:12px 15px;
   font-size:13px; line-height:1.6; overflow-wrap:anywhere;
 }
 .console-row-preview b,.console-row-preview div {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .console-row-preview small {color:var(--muted); margin:4px 0;display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-html[data-console="1"] .console-selection {display:flex; padding:3px; border-radius:21px; width:max-content}
+html[data-console="1"] .console-selection {display:flex; padding:3px; border-radius:var(--tp-r-lg); width:max-content}
 html[data-console="1"] .console-selection > button {
   display:inline-flex; position:static; align-items:center; gap:5px; flex:none; width:max-content;
-  height:auto; min-height:32px; padding:4px 11px; white-space:nowrap; border-radius:18px;
-  background:transparent; border:0; box-shadow:none; font:500 13px/1.4 var(--console-ui-font);
+  height:auto; min-height:32px; padding:4px 11px; white-space:nowrap; border-radius:var(--tp-r-lg);
+  background:transparent; border:0; box-shadow:none; font:400 13px/1.4 var(--console-ui-font);
 }
 html[data-console="1"] .console-selection > button:hover {background:var(--console-side-hover)}
 html[data-console="1"] .console-selection > button svg {width:16px; height:16px; flex:none}
@@ -94,7 +94,7 @@ html[data-console="1"] :is([id^="generic-choice-"],#attachmentMenu,#newAddMenu) 
 }
 html[data-console="1"] :is([id^="generic-choice-"],#attachmentMenu,#newAddMenu) :is(.option-card,.menu-row) {
   display:flex; width:100%; justify-content:flex-start; min-height:34px; margin:0; border:0;
-  background:transparent; padding:7px 11px; font:500 13px/1.5 var(--console-ui-font);border-radius:10px;
+  background:transparent; padding:7px 11px; font:400 13px/1.5 var(--console-ui-font);border-radius:var(--tp-r-md);
 }
 html[data-console="1"] [id^="generic-choice-"] .option-card[aria-pressed=true]{color:var(--blue);background:var(--console-side-hover)}
 html[data-console="1"] :is([id^="generic-choice-"],#attachmentMenu,#newAddMenu) :is(.option-card,.menu-row):hover {
@@ -125,14 +125,14 @@ html[data-console="1"] #convView .cv-row {
     position:relative;order:4;flex:none;width:34px;height:34px;min-height:34px;
     padding:0;align-items:center;justify-content:center;border:0;border-radius:50%;
     background:var(--mono-tx,var(--text));color:var(--mono-bg,var(--card));
-    &::before {width:11px;height:11px;border-radius:2px}
+    &::before {width:11px;height:11px;border-radius:var(--tp-r-xs)}
   }
 }
 html[data-console="1"] #convView .cv-row:not(.has-mic):not(:has(#cvQueueBtn:not([hidden]))) > .stop-turn {
   margin-left:auto;
 }
 html[data-console="1"] #runtimeSheet .runtime-meter b {background:var(--mono-menu,var(--cg-sheet,var(--card)))}
-html[data-console="1"] #runtimeSheet .runtime-field strong {font-size:13px; font-weight:500}
+html[data-console="1"] #runtimeSheet .runtime-field strong {font-size:13px; font-weight:400}
 html[data-console="1"] :is(#cvBranchesPill,#cvAgentSwitch) .cv-agent-caret {
   width:12px;height:12px;display:flex;align-items:center;justify-content:center;flex:none;
 }
@@ -155,7 +155,7 @@ html[data-console="1"] #consoleSidebar .machine-switch:not(:disabled)::after {
 
 /* Status is anchored to the context ring. Draft photos use a separate lightbox. */
 html[data-console="1"] #runtimeSheet.popover .box {
-  width:min(312px,calc(100vw - 24px));border-radius:21px; padding:13px 16px;
+  width:min(312px,calc(100vw - 24px));border-radius:var(--tp-r-lg); padding:13px 16px;
   background:var(--mono-menu,var(--cg-sheet,var(--card)))!important;
   border:1px solid var(--mono-mbd,var(--line))!important;
   box-shadow:var(--mono-sh,0 10px 30px #15182126)!important;
@@ -184,7 +184,7 @@ html[data-console="1"] #imagePreviewSheet .sh-head button {
   height:34px;width:34px;min-height:34px;padding:7px;background:#151721a8;color:white;border:1px solid #ffffff54;border-radius:50%
 }
 html[data-console="1"] #imagePreviewSheet #fullImage {
-  display:block;max-height:calc(100dvh - 112px);width:auto;max-width:92vw;object-fit:contain;border-radius:10px;box-shadow:0 20px 80px #0005
+  display:block;max-height:calc(100dvh - 112px);width:auto;max-width:92vw;object-fit:contain;border-radius:var(--tp-r-md);box-shadow:0 20px 80px #0005
 }
 html[data-console="1"] :is(#newImages,#attachmentPreviews) .attachment-tile {min-height:64px}
 html[data-console="1"] :is(#newImages,#attachmentPreviews) {min-height:0}
@@ -212,7 +212,7 @@ html[data-console="1"] #cvMsgs .bub.assistant .message-actions {
   align-items:center;gap:5px;margin-top:5px;
   & .message-copy {
     display:inline-grid;place-items:center;flex:none;width:28px;height:28px;min-height:28px;
-    padding:0;border:none;border-radius:6px;background:transparent;color:var(--mono-tx3,var(--muted));
+    padding:0;border:none;border-radius:var(--tp-r-xs);background:transparent;color:var(--mono-tx3,var(--muted));
     box-shadow:none;cursor:pointer;
   }
   & .message-copy svg {display:block;width:18px;height:18px;pointer-events:none}

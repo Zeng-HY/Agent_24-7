@@ -15,7 +15,7 @@
 .cw-zoom .cw-tile:not([hidden]) {grid-area:1/1!important}
 .cw-grid .cw-tile {
   position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;
-  border-radius:18px;overflow:hidden;border:1px solid var(--console-composer-border);
+  border-radius:var(--tp-r-lg);overflow:hidden;border:1px solid var(--console-composer-border);
   background:color-mix(in srgb,var(--cg-sheet,var(--card)) 80%,transparent);
   box-shadow:0 2px 6px #15265409;
 }
@@ -28,11 +28,11 @@
 .cw-head :is(.mark,.mark-img) {width:16px;height:16px;flex:none}
 .cw-name {min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:600 13px var(--console-ui-font)}
 .cw-number,.cw-status {font:12px var(--console-ui-font);color:var(--muted)}
-.cw-active .cw-number,.cw-tile[data-state="waiting"] .cw-status {color:var(--blue);font-weight:650}
+.cw-active .cw-number,.cw-tile[data-state="waiting"] .cw-status {color:var(--blue);font-weight:600}
 .cw-tile[data-state="running"] .cw-status {color:var(--green)}
 .cw-head button.cw-btn,.cw-undo button.cw-btn {
   white-space:nowrap;flex:none;min-height:29px;min-width:27px;padding:3px 5px;
-  border:0;background:transparent;font:13px var(--console-ui-font);color:var(--muted);border-radius:9px;
+  border:0;background:transparent;font:13px var(--console-ui-font);color:var(--muted);border-radius:var(--tp-r-sm);
 }
 .cw-head button.cw-btn:hover {background:var(--console-side-hover);color:var(--text)}
 .cw-body {flex:1;min-width:0;min-height:0;overflow:hidden;container-type:inline-size}
@@ -44,17 +44,17 @@ html[data-console="1"] #consoleWall {
   & .cside-ghost-btn {min-height:24px;padding:2px 6px;font-size:12px}
   & .cside-composer {
     box-sizing:border-box;width:min(calc(100% - 20px),722px);margin:4px auto 9px;padding:5px 8px;
-    border:1px solid var(--console-composer-border);border-radius:15px;background:var(--console-composer-bg,var(--card));
+    border:1px solid var(--console-composer-border);border-radius:var(--tp-r-lg);background:var(--console-composer-bg,var(--card));
   }
   & .cside-composer textarea, & .cside-composer textarea:focus {
     min-height:28px;max-height:88px!important;border-radius:0;padding:2px 5px;
-    background:none;box-shadow:none;outline:0;border:0;font:400 14px/24px var(--console-ui-font);
+    background:none;box-shadow:none;outline:0;border:0;font:400 var(--tp-fs-input)/var(--tp-lh-input) var(--console-ui-font);
   }
   & .cside-composer textarea::placeholder {color:var(--mono-tx3,var(--muted))}
   & .cside-composer:focus-within {border-color:var(--mono-acc,var(--blue))}
   & .cside-composer-foot {margin-top:3px;gap:3px}
   & .cside-msgs {padding:8px 14px}
-  & .cside-reply {font:16px/1.625 var(--console-prose-font)}
+  & .cside-reply {font:var(--tp-fs-body)/var(--tp-lh-body) var(--console-prose-font)}
   & .cside-send {color:white;background:#0968d6}
   & .cside-user {background:#0968d6;color:white}
   & .cside-pending-tag {color:inherit}
@@ -63,7 +63,7 @@ html[data-console="1"] #consoleWall {
   & #convView .cv-top :is(.cv-title,#consoleAgentStrip,#cvAgentSwitch,.cv-console-tools) {display:none}
   & #convView #cvMsgs {padding:8px max(12px,calc((100% - 680px)/2))}
   & #convView .cv-bottom {width:min(calc(100% - 2px),740px);margin-inline:auto;padding:4px 9px 9px}
-  & #convView .cv-row:not(.is-recording) {padding:5px 8px;gap:3px;box-shadow:none!important;backdrop-filter:none;border-radius:15px!important}
+  & #convView .cv-row:not(.is-recording) {padding:5px 8px;gap:3px;box-shadow:none!important;backdrop-filter:none;border-radius:var(--tp-r-lg)!important}
   & #convView #cvText {font-size:14px;max-height:88px}
   & #convView .composer-tools .composer-chip {font-size:12px;padding-inline:4px;gap:4px}
   /* Reserve the same action row in every tile. Focusing a composer must
@@ -76,7 +76,7 @@ html[data-console="1"] #consoleWall {
   & .cside-photo {flex:none}
   & .cside-document {
     position:relative;display:flex;align-items:center;flex:none;gap:6px;height:42px;padding:0 12px 0 8px;
-    max-width:min(200px,75%);border-radius:8px;font-size:12px;background:var(--mono-sf,var(--card));border:1px solid var(--line);
+    max-width:min(200px,75%);border-radius:var(--tp-r-sm);font-size:12px;background:var(--mono-sf,var(--card));border:1px solid var(--line);
   }
   & .cside-document span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   & .cside-document svg {width:16px;height:16px;flex:none}
@@ -84,22 +84,22 @@ html[data-console="1"] #consoleWall {
   & .cside .cside-remove {right:-4px;top:-4px}
   & .cside-composer.composer-drop-target {outline-offset:-2px}
   & .cside-notice {max-height:3em;overflow:auto}
-  & .cside .cside-stop {color:var(--mono-bg,var(--card));background:var(--mono-tx,var(--text));border-radius:999px}
+  & .cside .cside-stop {color:var(--mono-bg,var(--card));background:var(--mono-tx,var(--text));border-radius:var(--tp-r-full)}
   & .cside .cside-stop:hover {filter:brightness(1.12)}
   & .cside-settings {flex:1 1 0;min-width:0;gap:2px;align-items:center}
   & .cside-picker {min-width:0;max-width:100%;flex:0 1 auto}
   & .cside .cside-picker-btn {
     max-width:100%;min-width:0;min-height:28px;height:28px;padding:0 5px;gap:3px;
     background:transparent;color:var(--mono-tx2,var(--text));box-shadow:none;
-    border:none;border-radius:6px;font:500 12px/1.3 var(--console-ui-font);
+    border:none;border-radius:var(--tp-r-xs);font:400 12px/1.3 var(--console-ui-font);
   }
   & .cside .cside-picker-btn:is(:hover,[aria-expanded=true]) {background:var(--mono-hov,var(--console-side-hover))}
   & .cside .cside-pop {
     width:max-content;max-width:min(250px,80cqw);min-width:min(178px,75cqw);
-    border-radius:10px;background:var(--mono-menu,var(--card));border:1px solid var(--mono-mbd,var(--line));
+    border-radius:var(--tp-r-md);background:var(--mono-menu,var(--card));border:1px solid var(--mono-mbd,var(--line));
     scrollbar-width:thin;box-shadow:var(--mono-sh,0 8px 24px #0002);overscroll-behavior:contain
   }
-  & .cside .cside-pop-item {border-radius:6px;min-height:28px;color:var(--mono-tx,var(--text));white-space:nowrap}
+  & .cside .cside-pop-item {border-radius:var(--tp-r-xs);min-height:28px;color:var(--mono-tx,var(--text));white-space:nowrap}
   & .cside .cside-pop-item:is(:hover,:focus-visible) {background:var(--mono-hov,var(--console-side-hover))}
   & .cside .cside-pop-item.is-selected {background:var(--mono-act,var(--console-side-active))}
   & .cside .cside-check {color:var(--mono-acc,var(--blue))}
@@ -110,7 +110,7 @@ html[data-console="1"] #consoleWall {
   }
   & .cside .cside-actions .cside-round {color:white;background:var(--mono-pri,var(--blue))}
   & .cside-round svg {pointer-events:none;display:block;width:18px;height:18px}
-  & .cside .cside-stop::before {content:"";width:11px;height:11px;border-radius:2px;background:currentColor}
+  & .cside .cside-stop::before {content:"";width:11px;height:11px;border-radius:var(--tp-r-xs);background:currentColor}
   & .cside .cside-actions .cside-queue {
     border:0;background:transparent;color:var(--mono-tx2,var(--text));padding:0 5px;font-size:12px;
   }
@@ -126,12 +126,12 @@ html[data-console="1"] #consoleWall {
 html[data-console-wall="1"][data-console-stage="chat"] .cg-navigation {display:none}
 html[data-console-wall="1"] #consoleMain .cw-preview,html[data-console="1"] #consoleMain .cw-preview {
   pointer-events:none;z-index:45;background:color-mix(in srgb,var(--cg-sheet,var(--card)) 75%,transparent);
-  border-radius:18px;
+  border-radius:var(--tp-r-lg);
 }
-.cw-outline {border:2px dashed var(--muted);border-radius:18px;display:grid;place-content:center;text-align:center;min-width:0;
+.cw-outline {border:2px dashed var(--muted);border-radius:var(--tp-r-lg);display:grid;place-content:center;text-align:center;min-width:0;
  padding:18px;overflow:hidden;overflow-wrap:anywhere;font:600 14px/1.55 var(--console-ui-font)}
 .cw-outline.cw-chosen {background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);border-color:var(--blue)}
-.cw-undo {position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--cg-sheet,var(--card));border-radius:20px;
+.cw-undo {position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--cg-sheet,var(--card));border-radius:var(--tp-r-lg);
   padding:4px 12px;box-shadow:0 3px 18px #14255033;z-index:55;font-size:13px}
 .cw-undo button.cw-btn {margin-left:8px;color:var(--blue)}
 @media(max-width:950px) {

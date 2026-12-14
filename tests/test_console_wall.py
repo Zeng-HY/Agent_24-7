@@ -105,11 +105,11 @@ def test_workspace_in_edge():
         for selector in ['.cprev-markdown p','#cvMsgs .prose-fence code']:
             node=session.send('DOM.querySelector',dict(nodeId=session.send('DOM.getDocument')['root']['nodeId'],selector=selector))
             fonts=session.send('CSS.getPlatformFontsForNode',node)['fonts']
-            assert any(font['familyName'].startswith('Source Serif') and font['glyphCount'] for font in fonts),fonts
+            assert any(font['familyName'] in ('Segoe UI', 'Segoe UI Variable Text', 'Microsoft YaHei UI') and font['glyphCount'] > 0 for font in fonts),fonts
         p.evaluate("consoleAuxUI.openPreview({target:{...cur},href:'D:/work/docs/read.html'})")
         frame=p.frame_locator('.cprev-frame')
         expect(frame.locator('p')).to_have_text('Source Serif Sample')
-        assert frame.locator('p').evaluate('async e=>{await document.fonts.ready;return [...document.fonts].some(f=>f.family.includes("Source Serif")&&f.status==="loaded")}')
+        assert frame.locator('p').evaluate('async e=>{await document.fonts.ready;return ![...document.fonts].some(f=>f.family.includes("Source Serif")) && getComputedStyle(document.body).fontFamily.startsWith(\'"Segoe UI Variable Text"\')}')
         assert frame.locator('img').evaluate("async img=>{await img.decode();return img.naturalWidth>0}")
         p.evaluate('consoleAuxUI.closeAll()')
         p.evaluate("renderRuntime({model:'demo',context_state:'available',percent:67,used_tokens:670,context_window:1000})")

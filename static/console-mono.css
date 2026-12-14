@@ -4,7 +4,7 @@
    Define the palette once for the main view, overlays and split readers. */
 html[data-console="1"] .console-preference select {
   color:var(--text);background:var(--card);border:1px solid var(--line);
-  font:inherit;border-radius:7px;padding:4px 8px;min-width:110px;
+  font:inherit;border-radius:var(--tp-r-sm);padding:4px 8px;min-width:110px;
 }
 
 html[data-console="1"][data-console-design="mono"] {
@@ -31,8 +31,8 @@ html[data-console="1"][data-console-design="mono"] {
   --mono-menu:#fff;
   --mono-mbd:#dcd9d1;
   --mono-sh:0 12px 32px rgba(40,34,24,.13);
-  --mono-font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
-  --mono-monospace:"Cascadia Mono","Cascadia Code",Consolas,"Microsoft YaHei UI",monospace;
+  --mono-font:var(--tp-font-ui);
+  --mono-monospace:var(--tp-font-code);
   &[data-theme="dark"] {
     color-scheme:dark;
     --mono-side:#181817;
@@ -102,14 +102,14 @@ html[data-console="1"][data-console-design="mono"] {
   & :is(#consoleResizer,#consoleAuxResizer):hover::after {background:var(--mono-acc)}
   & [role="menu"], & .sheet .box {font-family:var(--mono-font)}
   & #settingsSheet .box {
-    border-radius:14px;
+    border-radius:var(--tp-r-lg);
     background:var(--mono-menu);
     border:1px solid var(--mono-mbd);
     color:var(--mono-tx);
     box-shadow:var(--mono-sh);
   }
 
-  /* Document tabs and secondary chats. Keep the reader's Source Serif and
+  /* Document tabs and secondary chats. Keep the reader's prose font and
      the original colours inside embedded documents and photographs. */
   &[data-console-aux="1"] #consoleAuxPane {
     background:var(--mono-bg)!important;
@@ -128,27 +128,27 @@ html[data-console="1"][data-console-design="mono"] {
     background:var(--mono-side);border-color:var(--mono-bd);min-height:42px;padding:5px 7px;
   }
   & #consoleAuxPane .console-aux-tab {
-    height:31px;min-height:30px;border-radius:6px;
+    height:31px;min-height:30px;border-radius:var(--tp-r-xs);
     border-color:transparent;font:13px var(--mono-font);color:var(--mono-tx2);
     &.is-active {color:var(--mono-tx);background:var(--mono-act);box-shadow:none}
   }
   & #consoleAuxPane .console-aux-head-actions button {
-    color:var(--mono-tx2);width:28px;height:28px;min-height:28px;border-radius:6px;
+    color:var(--mono-tx2);width:28px;height:28px;min-height:28px;border-radius:var(--tp-r-xs);
   }
   & #consoleAuxPane .cprev {
     --cp-canvas:var(--mono-bg);--cp-border:var(--mono-bd);
     --cp-accent:var(--mono-link);--cp-tint:var(--mono-sf);
     color:var(--mono-tx);font:13px/1.5 var(--mono-font);
   }
-  & #consoleAuxPane .cprev-markdown {font-size:16px}
+  & #consoleAuxPane .cprev-markdown {font-size:var(--tp-fs-body)}
   & .cprev :is(.cprev-toolbar,.cprev-tools) {
     padding:6px 8px;gap:4px;
     & :is(button,input) {
-      font-size:12px;min-height:26px;color:var(--mono-tx2);border-radius:5px;
+      font-size:12px;min-height:26px;color:var(--mono-tx2);border-radius:var(--tp-r-xs);
       background:transparent;border-color:transparent;box-shadow:none;
     }
     & button:is(:hover,[aria-pressed=true]) {color:var(--mono-tx);background:var(--mono-act)}
-    & .cprev-switch {border-radius:7px;padding:1px}
+    & .cprev-switch {border-radius:var(--tp-r-sm);padding:1px}
     & .cprev-title {font-size:13px}
   }
   & :is(#consoleAuxPane,#consoleWall) section.cside {
@@ -161,7 +161,7 @@ html[data-console="1"][data-console-design="mono"] {
     inset:5px;gap:5px;
     & .cw-tile {
       background:var(--mono-bg);
-      border:1px solid var(--mono-bd2);border-radius:9px;box-shadow:none;
+      border:1px solid var(--mono-bd2);border-radius:var(--tp-r-sm);box-shadow:none;
     }
     & .cw-active {border-color:var(--mono-acc)}
     & .cw-head {background:var(--mono-side);border-color:var(--mono-bd)}
@@ -172,12 +172,12 @@ html[data-console="1"][data-console-design="mono"] {
     & .cw-body .cside-header {display:none}
     & .cside .cside-send {color:white;background:var(--mono-pri)}
   }
-  & .cw-outline {color:var(--mono-tx2);border-radius:10px}
+  & .cw-outline {color:var(--mono-tx2);border-radius:var(--tp-r-md)}
   & .cw-outline.cw-chosen {border-color:var(--mono-acc);color:var(--mono-tx);background:var(--mono-act)}
   & .console-file-menu {
     color:var(--mono-tx);border:1px solid var(--mono-mbd);
-    background:var(--mono-menu);border-radius:10px;box-shadow:var(--mono-sh);backdrop-filter:none;
-    & button {font:13px/1.4 var(--mono-font);color:inherit;border-radius:6px;min-height:30px}
+    background:var(--mono-menu);border-radius:var(--tp-r-md);box-shadow:var(--mono-sh);backdrop-filter:none;
+    & button {font:13px/1.4 var(--mono-font);color:inherit;border-radius:var(--tp-r-xs);min-height:30px}
     & button:is(:hover,:focus-visible) {background:var(--mono-mh)}
   }
 }
