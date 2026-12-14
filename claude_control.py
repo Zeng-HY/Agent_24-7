@@ -267,6 +267,11 @@ def has_open_tool_call(path):
     return any(not given for given in newest.values())
 
 
+class TurnEnded(chats.InputNotSubmitted):
+    def __init__(self):
+        super().__init__("这一轮已结束")
+
+
 class Controller:
     ticket_lock=threading.Lock()  # 11-24: tickets are also handed out by a read in the background, outside self.lock
     window_sink=threading.local()  # 11-24: per thread, the dict a window read fills for _read_keeping
@@ -592,7 +597,7 @@ class Controller:
         """Live running/step/timer snapshot when Claude Code's new hooks are active on this conversation, cross-checked
         against the conversation record (a manual PC Stop emits no Stop hook). None when hooks are inactive."""
         hooks=self.hooks
-        if hooks is None or not hooks.is_active(item['id']):return None
+        if hooks is None or not getattr(hooks, 'is_active', lambda tid: False)(item['id']):return None
         hstate=hooks.conv_state(item['id']) or {}
         try:info=chats.summary(item)
         except (OSError,chats.ChatError):info={}
@@ -755,6 +760,45 @@ class Controller:
                 name=next((o.get('name') for o in catalog.get('model') or [] if o.get('selected')),None)
                 if name:return name
         return None
+    def delivery_plan(self, tid, item, intent="auto", has_images=False):
+        hs = self._bounded_hook_status(item)
+        return self._delivery_plan(tid, item, hs)
+
+    def _bounded_hook_status(self, item):
+        status = []
+        def read():
+            try:
+                status.append(self._hook_status(item))
+            except (OSError, chats.ChatError):
+                pass
+        if self.hooks is not None:
+            worker = threading.Thread(target=read, daemon=True)
+            worker.start()
+            worker.join(2)
+        return status[0] if status else None
+
+    def _delivery_plan(self, tid, item, hs):
+        import claude_headless
+        cli = item.get("cli")
+        sdk_alive = getattr(getattr(self, "sdk", None), "has_live_cli", None)
+        if hs and hs.get("running"):
+            route = "hook"
+        elif cli and claude_headless.is_busy_headless(cli):
+            route = "headless"
+        elif cli and sdk_alive and sdk_alive(cli):
+            route = "sdk"
+        else:
+            route = "idle"
+        running = route != "idle"
+        path = chats.conv_path(item) if running and not (hs or {}).get("anchor") else None
+        turn = (hs or {}).get("anchor") or (turn_anchor(path) if path and path.is_file() else None)
+        enter = "steer" if route == "hook" else "queued" if running else "send"
+        modes = dict(turn=turn, enter=enter, steer=route == "hook", send=not running,
+                     queue=running, next_invocation=False, steer_images=route == "hook",
+                     can_fork=False, can_answer_free_text=False)
+        return dict(running=running, route=route, turn=turn, enter=enter,
+                    after_turn="queued" if running else "send", modes_now=modes)
+
     def _quiet_state(self,tid,item):
         """Non-intrusive native state read for the PC central console: never unminimizes or touches Windows UIA."""
         import claude_headless
@@ -768,8 +812,9 @@ class Controller:
             runtime={**runtime,'context_window':window,'percent':round(runtime['used_tokens']/window*100,1),
                      'context_state':'available','approximate':True}
         cli_id=str(item.get('cli') or (tid[6:] if tid.startswith('local_') else '')).strip()
-        busy_headless=bool(cli_id and claude_headless.is_busy_headless(cli_id))
-        running=busy_headless or (chats.summary(item).get('status')=='running')
+        hs=self._bounded_hook_status(item)
+        plan=self._delivery_plan(tid,item,hs)
+        running=plan["running"]
         modes=self.modes if self.modes else list(claude_headless.NATIVE_MODES)
         result={'settings':eff_settings,'runtime':runtime,'available':True,'on_screen':False,'actions':[],'queued':[],
                 'running':running,'observed_at':int(time.time()*1000),'mode_options':modes,
@@ -777,8 +822,10 @@ class Controller:
                 'native_control':True,
                 'recorded_label':self._model_name(recorded.get('model')) or model_name_from_id(recorded.get('model') or model)}
         self._hook_queued(item,result)
-        settled=self._settle(item,result,path)
-        if busy_headless and not settled.get('stop_token'):
+        settled=self._settle(item,result,path,hs=hs)
+        settled["running"]=running
+        settled["modes_now"]=plan["modes_now"]
+        if plan["route"] in ("headless", "sdk") and not settled.get('stop_token'):
             settled['running']=True
             rev=signature([tid,'headless',turn_anchor(path)])
             settled['stop_revision']=rev
@@ -812,10 +859,10 @@ class Controller:
             data={'available':False,'reason':plain_error(exc),'settings':settings(item),'actions':[]}
             window={}  # a read that timed out may still fill the other one
         return self._settle(item,data),window or None
-    def _settle(self,item,data,path=None):
+    def _settle(self,item,data,path=None,hs=...):
         """data with what the hooks, or else the record, say of the turn now: running, step, its times, the queue Teleply
         holds and Stop."""
-        hs=self._hook_status(item,path)
+        if hs is ...:hs=self._hook_status(item,path)
         if hs is not None:return self._apply_hook_status(item,dict(data),hs)
         try:
             info=chats.summary(item)
@@ -1671,7 +1718,7 @@ class Controller:
             item=chats.find('claude',tid)
             self.desktop.run(self._dismiss_popup,item,timeout=12);self.menu_context=None;return {'ok':True}
 
-    def send_steer(self,tid,text,expected_anchor,request_id,display=None,silent=False):
+    def send_steer(self,tid,text,expected_anchor,request_id,display=None,silent=False,body=None):
         """Submit once, then promote only the newly observed exact-text queued item.
 
         steer_submissions keeps a repeat of the same number from being submitted twice while this service runs; the
@@ -1687,11 +1734,6 @@ class Controller:
             item=chats.find('claude',tid);text=chats.clean_text(text)
             import codex_control
             deliveries=getattr(self,'deliveries',None);recorded=False
-            if deliveries is not None:
-                prior=deliveries._begin(request_id,tid,{'id':tid,'request_id':request_id,'intent':'steer',
-                                                       'expected_turn':expected_anchor,'text':text})
-                if prior:return prior
-                recorded=True
             def refused(exc):
                 """A 插话 that definitely did not get submitted is 未接收 in the record; one that may have is left alone."""
                 if recorded:codex_control.reject_delivery(deliveries,request_id,exc)
@@ -1699,8 +1741,13 @@ class Controller:
             if hooks is not None and text and not text.lstrip().startswith('/'):
                 hs=self._hook_status(item)
                 if hs is not None and hs.get('running'):
-                    if expected_anchor and hs.get('anchor') and expected_anchor!=hs['anchor']:
-                        exc=chats.InputNotSubmitted('Claude 当前轮次已变化，尚未发送补充指令');refused(exc);raise exc
+                    if body is None and expected_anchor and hs.get("anchor") and expected_anchor != hs["anchor"]:
+                        raise chats.InputNotSubmitted("Claude 当前轮次已变化，尚未发送补充指令")
+                    if deliveries is not None:
+                        prior=deliveries._begin(request_id,tid,body or {'id':tid,'request_id':request_id,'intent':'steer',
+                                                               'expected_turn':expected_anchor,'text':text})
+                        if prior:return prior
+                        recorded=True
                     try:_,duplicate=hooks.enqueue_steer(tid,text,display if display is not None else text,request_id)
                     except ValueError:
                         exc=chats.ChatError('请求编号已用于其他消息');refused(exc);raise exc from None
@@ -1710,36 +1757,10 @@ class Controller:
                             'check_text':display if display is not None else text,
                             'text':'已交给遥应，会在当前这一步做完后交给 Claude',
                             'accepted_at':int(time.time()*1000)}
+                    if body is not None:
+                        from agents.base import choose_send
+                        result.update(choose_send(body, True, hs.get("anchor")))
                     self.steer_submissions[request_id]={'fingerprint':fingerprint,'result':result}
                     if recorded:deliveries._finish(request_id,result)
                     return result
-            if silent:
-                exc=chats.InputNotSubmitted('当前轮次未通过后台钩子运行或已结束，为避免唤起 Claude 桌面窗口未执行插话；可等本轮结束后直接发送')
-                refused(exc);raise exc
-            def run():
-                state=self._read(item)
-                if not state.get('on_screen') or not state.get('running') or not expected_anchor or state.get('turn_anchor')!=expected_anchor:
-                    raise chats.InputNotSubmitted('Claude 当前轮次已变化或未打开该会话，尚未发送补充指令')
-                _,_,doc=self._document(item);before={q['id'] for _,q in self._queued(doc)}
-                self.steer_submissions[request_id]={'fingerprint':fingerprint}
-                result=self.desktop.send('claude',tid,text)
-                deadline=time.monotonic()+3
-                while time.monotonic()<deadline:
-                    try:
-                        _,_,doc=self._document(item);candidates=[(b,q) for b,q in self._queued(doc) if q['id'] not in before and chats.norm(q['full_text'])==chats.norm(text)]
-                        if len(candidates)==1:
-                            self._invoke(candidates[0][0]);return {**result,'steer_requested':True,'text':'已提交补充指令并请求立即读取'}
-                        if len(candidates)>1:break
-                        if chats.Desktop.check('claude',tid,result['offset'],text)['delivered']:
-                            return {**result,'steer_requested':True,'text':'补充指令已进入 Claude 的输入记录'}
-                    except Exception:break
-                    time.sleep(.15)
-                return {**result,'steer_requested':False,'text':'消息已提交，立即读取状态尚未确认；不会重复发送'}
-            try:
-                result=self.desktop.run(run,timeout=60)
-                self.steer_submissions[request_id]={'fingerprint':fingerprint,'result':result}
-                if recorded:deliveries._finish(request_id,result)
-                return result
-            except chats.SendNotSubmitted as exc:
-                self.steer_submissions.pop(request_id,None);refused(exc);raise
-            finally:self.cache.pop(tid,None)
+            raise TurnEnded()

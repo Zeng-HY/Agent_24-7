@@ -15,6 +15,9 @@ def route(r):
  if path in ['/account/ui.js','/account/ui.css']:
   name='relay_account.'+path.rsplit('.',1)[1];return r.fulfill(path=str(ROOT/name),content_type='application/javascript' if name.endswith('js') else 'text/css')
  name=path.removeprefix('/account/').lstrip('/')
+ body = fixture.static_body(name)
+ if body is not None:
+     return r.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
  if (ROOT/'static'/name).is_file():return r.fulfill(path=str(ROOT/'static'/name),content_type=mimetypes.guess_type(name)[0] or 'application/javascript')
  if path=='/account/config':return r.fulfill(json={'email_enabled':False})
  if path=='/account/state':return r.fulfill(json={'devices':[{'id':did,'label':'测试电脑','online':online[0],'connectable':online[0],'legacy':True}],'email':'','usage':{}})

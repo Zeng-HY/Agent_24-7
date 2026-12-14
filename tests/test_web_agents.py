@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from motion_check import static_body
 import remote  # noqa: E402
 from agents import legacy as agent_legacy, registry as agent_registry  # noqa: E402
 
@@ -27,6 +28,10 @@ def render_page(machine: dict) -> bytes:
 
 
 def serve_static(route, path: str) -> bool:
+    body = static_body(path.lstrip("/"))
+    if body is not None:
+        route.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
+        return True
     static_file = ROOT / "static" / path.lstrip("/")
     if path != "/" and static_file.is_file():
         ctype = {

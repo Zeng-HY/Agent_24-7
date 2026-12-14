@@ -17,6 +17,7 @@ import claude_headless
 import console_layout
 import relay_controller
 import remote
+import static_parts
 from agents.claude import ClaudeAgent
 
 
@@ -157,7 +158,7 @@ class DesktopConsoleBackendTests(unittest.TestCase):
             "action": "create_group",
             "name": "遥应中控台工作组",
             "color": "green",
-            "folder": r"D:\Work\agent_remote",
+            "folder": str(self.root),
             "items": ["claude:local_1"],
             "metas": {"claude:local_1": {"app": "claude", "id": "local_1", "title": "Claude 方案会话", "folder": "agent_remote"}},
         })
@@ -397,7 +398,7 @@ class DesktopConsoleBackendTests(unittest.TestCase):
         idx_dir.mkdir()
         spawned_calls = []
 
-        def fake_spawn(exe, *, cli_id, cwd, resume, user_msg, model_id=None, effort_cli=None, perm_cli=None, title="", fork_from_cli=None, spawned_from=None):
+        def fake_spawn(exe, *, cli_id, cwd, resume, user_msg, model_id=None, effort_cli=None, perm_cli=None, title="", fork_from_cli=None, spawned_from=None, keep_open=False, tpath=None):
             spawned_calls.append({
                 "cli_id": cli_id,
                 "resume": resume,
@@ -521,7 +522,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     recorded_silent_headers.append((path, self.headers.get("X-Teleply-Silent") or ""))
                 if path in remote.STATIC_FILES:
                     fname, ctype = remote.STATIC_FILES[path]
-                    raw = (remote.HERE / "static" / fname).read_bytes()
+                    raw = static_parts.read(remote.HERE / "static", fname)
                     if fname == "manifest.webmanifest":
                         raw = raw.replace(b"__TELEPLY_VERSION__", remote.VERSION.encode("ascii"))
                     self._send_bytes(200, raw, ctype)
@@ -721,9 +722,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
 
                 if mono:
                     self.assertEqual(page.get_attribute("html","data-console-design"), "mono")
-                    self.assertEqual(page.locator("#consoleSidebar #consoleAgentStrip button").count(), 4)
+                    self.assertEqual(page.locator("#consoleSidebar .mono-agents .mono-agent").count(), 4)
                     self.assertTrue(page.locator("#consoleSidebar .chips").is_hidden())
-                    page.click(".mono-filter")
 
                 # 2) Two-pane layout + single-row filter chips (no awkward 2-row wrapping!)
                 layout_metrics = page.evaluate("""() => {
@@ -772,23 +772,35 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertEqual(before_positions, hover_positions, "Hovering a row must cause 0.00px shift on neighboring rows")
                 page.mouse.move(700, 100)
 
-                # 2c) Multi-Select Source Filter Chips: select Codex + Claude + Antigravity (excluding DeepSeek!)
-                page.click('#consoleSidebar .chip[data-app="codex"]')
-                page.click('#consoleSidebar .chip[data-app="claude"]')
-                page.click('#consoleSidebar .chip[data-app="antigravity"]')
-                page.wait_for_function("""() => {
-                    const keys = [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key);
-                    return keys.length === 3 && !keys.includes('deepseek:ds-1');
-                }""")
-                multi_state = page.evaluate("""() => ({
-                    activeChips: [...document.querySelectorAll('#consoleSidebar .chip.on')].map(b => b.dataset.app),
-                    shownApps: [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key.split(':')[0]),
-                })""")
-                self.assertEqual(multi_state["activeChips"], ["codex", "claude", "antigravity"])
-                self.assertNotIn("deepseek", multi_state["shownApps"])
-                # Click "全部" to restore all 4
-                page.click('#consoleSidebar .chip[data-app="all"]')
-                page.wait_for_function("() => document.querySelectorAll('#convList .console-conv-row').length === 4")
+                if mono:
+                    # 2c) Mono: one row of agents; a click shows only that agent, a second click shows all again (12-14 U3-2 glue)
+                    codex = '#consoleSidebar .mono-agent[data-app="codex"]'
+                    page.click(codex)
+                    page.wait_for_function("""() => {
+                        const keys = [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key);
+                        return keys.length > 0 && keys.every(k => k.startsWith('codex:'));
+                    }""")
+                    self.assertEqual(page.get_attribute(codex, "aria-pressed"), "true")
+                    page.click(codex)
+                    page.wait_for_function("() => document.querySelectorAll('#convList .console-conv-row').length === 4")
+                else:
+                    # 2c) Multi-Select Source Filter Chips: select Codex + Claude + Antigravity (excluding DeepSeek!)
+                    page.click('#consoleSidebar .chip[data-app="codex"]')
+                    page.click('#consoleSidebar .chip[data-app="claude"]')
+                    page.click('#consoleSidebar .chip[data-app="antigravity"]')
+                    page.wait_for_function("""() => {
+                        const keys = [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key);
+                        return keys.length === 3 && !keys.includes('deepseek:ds-1');
+                    }""")
+                    multi_state = page.evaluate("""() => ({
+                        activeChips: [...document.querySelectorAll('#consoleSidebar .chip.on')].map(b => b.dataset.app),
+                        shownApps: [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key.split(':')[0]),
+                    })""")
+                    self.assertEqual(multi_state["activeChips"], ["codex", "claude", "antigravity"])
+                    self.assertNotIn("deepseek", multi_state["shownApps"])
+                    # Click "全部" to restore all 4
+                    page.click('#consoleSidebar .chip[data-app="all"]')
+                    page.wait_for_function("() => document.querySelectorAll('#convList .console-conv-row').length === 4")
 
                 # 3) Draft preservation while switching across all 4 agents in the right-pane New Chat stage
                 page.fill("#newText", "请帮我核查这段多智能体中控台逻辑")
@@ -817,7 +829,11 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     page.click(".mono-theme")
 
                 # 4) Phase 3: Create a Custom Group via UI Dialog ("遥应核心开发")
-                page.click("#consoleNewGroupBtn")
+                if mono:
+                    page.click("#consoleViewMoreBtn")
+                    page.click("#monoViewMenu button:has-text('新建分组…')")
+                else:
+                    page.click("#consoleNewGroupBtn")
                 page.wait_for_selector("#consoleGroupDialog[open]")
                 page.fill("#consoleGroupNameInput", "遥应核心开发")
                 page.click("#consoleGroupSaveBtn")
@@ -879,7 +895,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertFalse(chat_state["sidebarInert"])
                 self.assertIn("Claude", chat_state["agentPillText"])
 
-                # 8b) Verify Source Serif 4 prose font, offline KaTeX math, [!IMPORTANT] callout, and NO phone-only notes!
+                # 8b) Verify the sans UI prose font (no serif since 12-14 U1b), offline KaTeX math, [!IMPORTANT] callout, and NO phone-only notes!
                 page.wait_for_selector("#cvMsgs .bub.assistant .reply-text .tp-math-inline .katex")
                 prose_check = page.evaluate("""() => {
                     const reply = document.querySelector('#cvMsgs .bub.assistant .reply-text');
@@ -894,7 +910,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                         rawText: reply?.textContent || '',
                     };
                 }""")
-                self.assertIn("Source Serif 4", prose_check["fontFamily"])
+                self.assertIn("Segoe UI Variable Text", prose_check["fontFamily"])
+                self.assertNotIn("Source Serif", prose_check["fontFamily"])
                 self.assertTrue(prose_check["hasInlineMath"], "Inline KaTeX $E = mc^2$ must render")
                 self.assertTrue(prose_check["hasBlockMath"], "Display KaTeX $$...$$ must render")
                 self.assertTrue(prose_check["hasCallout"], "> [!IMPORTANT] callout must render")
@@ -907,7 +924,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 # 8c) Slash Command & Local Skill Autocomplete (/write -> /write-clear-chinese)
                 page.click("#cvText")
                 page.fill("#cvText", "/write")
-                page.wait_for_selector("#consoleSlashPalette:not([hidden]) .console-slash-item")
+                page.wait_for_selector("#referenceSuggestions:not([hidden]) [role=option]")
                 page.press("#cvText", "Tab")
                 self.assertEqual(page.input_value("#cvText"), "/write-clear-chinese ")
 
@@ -926,7 +943,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertTrue(preview_state["noModalDialog"], "Must preview docked in 3rd column instead of blocking modal dialog")
                 self.assertEqual(preview_state["tabCount"], 1)
                 self.assertEqual(preview_state["mdHeading"], "右侧内置预览规范")
-                self.assertIn("Source Serif 4", preview_state["fontFamily"])
+                self.assertIn("Segoe UI Variable Text", preview_state["fontFamily"])
+                self.assertNotIn("Source Serif", preview_state["fontFamily"])
                 self.assertTrue(preview_state["mainCurStillClaude"])
 
                 # Open SideChat as 2nd tab in #consoleAuxPane while main chat stays untouched in center
@@ -984,16 +1002,11 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 page.fill("#cvText", "接着上面的设计规范继续推进")
                 page.click("#cvAgentSwitch")
                 page.wait_for_selector("#agentSwitchMenu.is-open")
-                page.locator("#agentSwitchMenu .agent-switch-item", has_text="引用当前对话切到 Antigravity").click()
-                page.wait_for_function("() => document.documentElement.dataset.consoleStage === 'new'")
-                switched = page.evaluate("""() => ({
-                    app: window.newChatUI.currentApp(),
-                    text: document.getElementById('newText').value,
-                    refs: [...document.querySelectorAll('#newRefs .reference-chip')].map(n => n.textContent),
-                })""")
-                self.assertEqual(switched["app"], "antigravity")
-                self.assertEqual(switched["text"], "接着上面的设计规范继续推进")
-                self.assertTrue(any("Claude 方案撰写会话" in r for r in switched["refs"]), switched["refs"])
+                page.locator("#agentSwitchMenu .agent-switch-item", has_text="换成 Antigravity 接着做").click()
+                page.locator("#relayCard", has_text="交给 Antigravity 接着做").wait_for()
+                page.keyboard.press("Escape")
+                page.locator("#relayCard").wait_for(state="hidden")
+                self.assertEqual(page.input_value("#cvText"), "接着上面的设计规范继续推进")
 
                 # 9) Every fetch /api/ call carried X-Teleply-Silent: 1, and failed Codex/Claude state never exposes 电脑上打开 or calls /open
                 self.assertTrue(len(recorded_silent_headers) > 0)
@@ -1030,7 +1043,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     self.assertIn("favicon-dark.svg", page.locator(".console-brand-mark").evaluate("n=>getComputedStyle(n).backgroundImage"))
                 elif glass:
                     self.assertIn("radial-gradient", page.evaluate("getComputedStyle(document.body).backgroundImage"))
-                    self.assertNotEqual(page.evaluate("getComputedStyle(document.querySelector('#consoleSidebar')).backdropFilter"), "none")
+                    # 12-14 U1b: no large-area blur any more (it kept the GPU busy); the glass look is the gradient and the sheets
+                    self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#consoleSidebar')).backdropFilter"), "none")
                 else:
                     self.assertIn("20, 20, 20", dark_check["sidebarBg"])
                     self.assertIn("0, 0, 0", dark_check["mainBg"])

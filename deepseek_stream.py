@@ -68,7 +68,44 @@ def tool_label(data):
     return name+(' · '+str(detail)[:220] if detail else '')
 
 
+def _plan_call(data):
+    import chats
+    name = str(data.get("name") or "")
+    if not any(word in name.lower() for word in ("todo", "plan", "task")):
+        return None
+    args = data.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return None
+    if not isinstance(args, dict):
+        return None
+    statuses = {"todo": "pending", "pending": "pending", "doing": "in_progress", "active": "in_progress",
+                "in_progress": "in_progress", "done": "completed", "finished": "completed", "completed": "completed",
+                "cancelled": "skipped", "skipped": "skipped", "failed": "failed", "error": "failed"}
+    for key, rows in args.items():
+        if not isinstance(rows, list) or not rows:
+            continue
+        items, fields = [], set()
+        for row in rows:
+            if not isinstance(row, dict):
+                break
+            label = next((k for k in ("content", "text", "title", "step", "task") if isinstance(row.get(k), str)), None)
+            state = next((k for k in ("status", "state") if isinstance(row.get(k), str) and row[k] in statuses), None)
+            if not label or not state:
+                break
+            items.append({"text": row[label], "status": statuses[row[state]]})
+            fields.update((f"{key}[].{label}", f"{key}[].{state}"))
+        else:
+            chats.record_plan_adapter("deepseek", name, fields)
+            return chats.plan_card(items)
+    return None
+
+
 def merge_row(previous,row):
+    if previous and previous.get('role') == 'plan' and row.get('role') == 'tool':
+        return previous
     if previous and row.get('role')=='tool':
         row={**row,'order':previous['order'],'tool_label':previous.get('tool_label','工具')}
         row['text']={'running':'正在执行：','completed':'已完成：','failed':'执行失败：'}[row['tool_status']]+row['tool_label']
@@ -106,6 +143,11 @@ def public_messages(records,sid=None):
             call=data.get('callId') or message.get('toolCallId')
             if not call:continue
             ident='tool:'+str(call);previous=rows.get(ident,{})
+            if kind == 'tool/result' and previous.get('role') == 'plan':
+                continue
+            if kind == 'tool/call' and (card := _plan_call(data)):
+                rows[ident] = {**base, **card, 'id': ident, 'order': seq}
+                continue
             label=tool_label(data) if kind=='tool/call' else previous.get('tool_label','工具')
             status='running' if kind=='tool/call' else 'failed' if message.get('isError') else 'completed'
             rows[ident]={**base,'id':ident,'role':'tool','order':previous.get('order',seq),
@@ -138,7 +180,8 @@ def public_messages(records,sid=None):
                 url='/api/deepseek/image?'+urlencode({'id':sid,'attachment':attachment['attachmentId']})
                 attached.append({'name':attachment.get('name') or '图片','url':url,'thumbnail':url+'&thumb=1'})
             if attached:row['images']=attached
-        rows[row['id']]=row
+        import chats
+        rows[row['id']]=chats.split_user_context(row)
     return sorted(rows.values(),key=lambda r:r['order'])
 
 

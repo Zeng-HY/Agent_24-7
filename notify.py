@@ -425,7 +425,6 @@ class Notifier:
         self._own_url = page_url or (lambda: machines.own_url(machines.tailscale_status()))
         self.lock = threading.Lock()
         self.since = clock()                         # turns that ended before this are not sent
-        self.sizes: dict[str, tuple] = {}            # conversation file -> (size, mtime) when last read
         self.reads: dict[tuple, dict] = {}           # (app, id) -> {offset, scan}: read only what was added
         self.ended: dict[tuple, str] = {}            # (app, id) -> key of its newest turn end seen, sent or not
         # (app, id) -> {since, key, title, source}; also decides the 2 s poll while a turn runs
@@ -738,9 +737,12 @@ class Notifier:
         except OSError:
             return None
         slot = self.reads.get(conv)
-        if slot and st.st_ino == slot.get("inode") and st.st_dev == slot.get("dev") and st.st_size >= slot["offset"]:
-            if st.st_size == slot["offset"]:
-                return slot["scan"]
+        signature = (st.st_size, st.st_mtime_ns)
+        same_file = slot and slot.get("path") == path and st.st_ino == slot.get("inode") and st.st_dev == slot.get("dev")
+        previous = slot.get("signature") if slot else None
+        if same_file and signature == previous:
+            return slot["scan"]
+        if same_file and previous and st.st_size > previous[0]:
             try:
                 with path.open("rb") as f:
                     f.seek(slot["offset"])
@@ -751,7 +753,7 @@ class Notifier:
             if cut >= 0:
                 scan_lines(slot["scan"], data[:cut + 1].splitlines())
                 slot["offset"] += cut + 1
-            self.sizes[str(path)] = (st.st_size, st.st_mtime_ns)
+            slot["signature"] = signature
             return slot["scan"]
         start = max(0, st.st_size - HISTORY_BYTES)
         try:
@@ -768,8 +770,7 @@ class Notifier:
         complete = data.rfind(b"\n") + 1
         scan = new_scan(item["app"])
         scan_lines(scan, data[:complete].splitlines())
-        self.reads[conv] = {"offset": start + shift + complete, "inode": st.st_ino, "dev": st.st_dev, "scan": scan}
-        self.sizes[str(path)] = (st.st_size, st.st_mtime_ns)
+        self.reads[conv] = {"path": path, "signature": signature, "offset": start + shift + complete, "inode": st.st_ino, "dev": st.st_dev, "scan": scan}
         return scan
 
     def _running(self, item: dict, scan: dict | None = None) -> None:
@@ -877,7 +878,6 @@ class Notifier:
 
     def _count_from_now(self) -> None:
         self.since = self.clock()
-        self.sizes.clear()
         self.ended.clear()
         self.reads.clear()
         self.reported_running.clear()

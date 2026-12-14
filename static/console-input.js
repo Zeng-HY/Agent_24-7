@@ -6,47 +6,32 @@
   document.addEventListener('blur', e => composing.delete(e.target), true);
 
   function decision(app, state, requested) {
-    if (!state || state.prompt || state.available === false || ['unknown', 'waiting'].includes(state.status) ||
-        typeof state.running !== 'boolean') return {reason: '请先核对当前会话状态'};
-    if (app === 'claude' && state.backend_managed && state.running)
-      return {reason: '当前后台 Claude 会话不支持指定轮次插话'};
-    if (app === 'claude' && requested === 'queue' && state.running && state.hook_queue_available &&
-        state.turn_anchor && Agents.modesNow(app,state).includes('steer')) {
-      return {mode:'queue',turn:state.turn_anchor};
-    }
-    if (!state.running && requested === 'queue') return {reason: '当前没有可排队任务'};
-    // Some providers can only deliver a normal message at their next invocation.
-    // Require an explicit click; neither keyboard shortcut may silently use it.
-    if (app === 'antigravity' && state.running && Agents.modesNow(app,state).includes('send')) {
-      if (requested === 'next_invocation') return {mode:requested,turn:state.turn_started || null};
-      return {reason:'此助手运行时只支持普通发送，请点发送按钮',ordinary:true};
-    }
-    const mode = requested || (state.running ? 'steer' : 'send');
-    if ((mode === 'send') === state.running || !Agents.modesNow(app, state).includes(mode))
-      return {reason: '当前会话不支持此发送动作'};
-    const turn = state.running && (state.active_turn_id || state.turn_anchor || state.turn_id);
-    if (state.running && !turn) return {reason: '请先核对当前运行轮次'};
-    return {mode, turn: turn || null};
+    return {intent: requested === 'queue' ? 'after_turn' : 'auto',
+      turn: state?.modes_now?.turn || state?.active_turn_id || state?.turn_anchor || state?.turn_id || null};
   }
 
   async function verify(me, initial) {
     const prefix = Agents.isLegacy?.(me.app) ? '/api/' : '/api/agents/';
     const state = await api(prefix + encodeURIComponent(me.app) + '/state?id=' +
       encodeURIComponent(me.id) + '&fresh=1&silent=1', null, 20000);
-    const action = decision(me.app, state, initial.mode);
-    if (action.reason || action.turn !== initial.turn)
-      throw Error(action.reason || '当前轮次已变化，请重新确认');
-    return action;
+    let intent = initial.intent;
+    if (state && !state.modes_now) {
+      if (!state.running) intent = 'send';
+      else if (me.app === 'antigravity') intent = 'next_invocation';
+      else intent = intent === 'after_turn' ? 'queue' : 'steer';
+    }
+    return {intent, turn: initial.turn || (state?.running ? decision(me.app,state).turn : null)};
   }
 
   async function restoreRejected(me, item, version) {
     if (!item || !cur || chatKey(cur) !== chatKey(me) || version !== workspaceUI.version ||
         workspaceUI.composing || $('cvText').value || codexUI.attachmentCount() || window.referencesUI?.count()) return;
+    workspaceUI.setDraftId(item.draft_id);
     $('cvText').value = item.originalText;
     saveDraft();
     autoGrow();
     if (item.references?.length) referencesUI.restore(me, item.references);
-    await codexUI.restoreSubmission(item);
+    if(item.images?.length || item.settings)await codexUI.restoreSubmission(item);
     updateSendButton();
   }
 
@@ -63,11 +48,12 @@
     if (['sending', 'unconfirmed'].includes(pendingSends.get(chatKey(me))?.state))
       return {reason: '请先核对上一条消息'};
     if (window.filesUI?.picking?.(me) || window.referencesUI?.pendingCount(me) || window.codexUI?.blocked())
-      return {reason: '请先检查附件状态'};
+      return {reason: '图片还在上传，传完再发'};
     return decision(me.app, controlStateFor(me), requested);
   }
   async function main(requested) {
-    if (sending || !cur || checking.has(cur) || window.newChatUI?.isPreview(cur) || window.workspaceUI?.composing) return;
+    if(!cur)return toast('请选择会话',true);
+    if (sending || checking.has(cur) || window.newChatUI?.isPreview(cur) || window.workspaceUI?.composing) return;
     if (hasCandidate(false) || composing.has($('cvText'))) return;
     if (!$('cvText').value.trim() && !window.codexUI?.attachmentCount()) return;
     const action = mainAction(requested);
@@ -82,13 +68,13 @@
     checking.add(me);
     updateSendButton();
     try {
-      await verify(me, action);
+      const wire = await verify(me, action);
       if (cur !== me || draft !== $('cvText').value || composing.has($('cvText')) ||
           draftVersion !== window.workspaceUI?.version || before !== attachments() || hasCandidate(false)) return;
       const current = mainAction(requested);
-      if (current.mode !== action.mode || current.turn !== action.turn)
+      if (current.intent !== action.intent)
         return toast(current.reason || '当前轮次已变化，请重新确认', true);
-      return await sendConv(action.mode, action);
+      return await sendConv(wire.intent, wire);
     } catch (e) { toast(e.message, true); }
     finally { checking.delete(me); if (cur===me) updateSendButton(); }
   }
@@ -97,8 +83,8 @@
     const primary = $('cvBtn'), queue = $('cvQueueBtn');
     if (!desktop() || !cur) { if (queue) queue.hidden = true; return; }
     const action = mainAction(), queued = mainAction('queue');
-    const label = action.mode === 'steer' ? '插话 (Enter)' : '发送';
-    primary.title = action.ordinary ? '普通发送 · 助手下一次调用时读取' : action.reason || label;
+    const state = controlStateFor(cur);
+    primary.title = action.reason || (state?.running && ({steer:'回车插话，Ctrl+回车排到本轮结束后',next_invocation:'回车发送，它下一步会读到',queued:'回车排到本轮结束后'})[state.modes_now?.enter]) || '回车发送';
     primary.setAttribute('aria-label', primary.title);
     primary.setAttribute('aria-keyshortcuts','Enter');
     const field = $('cvText');
@@ -112,14 +98,14 @@
     if (row) row.dataset.primaryAction = stopMode ? 'stop' : 'send';
     if (busy) primary.disabled=true;
     if (!field.disabled && (field.placeholder.startsWith('Enter 插话') ||
-        (action.mode === 'steer' && !field.placeholder.includes('规划')))) field.placeholder='输入消息…';
+        (state?.modes_now?.enter === 'steer' && !field.placeholder.includes('规划')))) field.placeholder='输入消息…';
     if (queue) {
       queue.hidden = !draft || busy || !!queued.reason;
       queue.title = '本轮结束后发送 (Ctrl+Enter)';
       queue.setAttribute('aria-keyshortcuts','Control+Enter');
       queue.disabled = primary.disabled || !!queued.reason;
     }
-    primary.disabled ||= !!action.reason && !action.ordinary;
+    primary.disabled ||= !!action.reason;
   }
 
   function key(e, submit, candidate) {
@@ -144,22 +130,7 @@
       e.stopImmediatePropagation();
     }
   }, true);
-  function primary() { return main(mainAction().ordinary ? 'next_invocation' : null); }
-  // Keep stop available in the conversation menu while the input is occupied.
-  const menuStop=el('button','menu-row','停止当前轮');
-  menuStop.hidden=true;
-  $('convMenu').querySelector('.sh-body').append(menuStop);
-  function syncMenuStop() {
-    const row=$('cvBtn').closest('.cv-row');
-    const stop=row.querySelector('.stop-turn:not([hidden])');
-    menuStop.hidden=!stop || row.dataset.primaryAction==='stop' || !controlStateFor(cur)?.running;
-    menuStop.disabled=!!stop?.disabled;
-    const owner=cur;
-    menuStop.onclick=()=>{
-      closeSheet('convMenu');
-      if (stop?.isConnected && !stop.hidden && cur===owner && controlStateFor(owner)?.running) stop.click();
-    };
-  }
-  window.consoleInput = {desktop, decision, verify, main, primary, paint, key, restoreRejected, syncMenuStop};
+  function primary() { return main(null); }
+  window.consoleInput = {desktop, decision, verify, main, primary, paint, key, restoreRejected};
   updateSendButton();
 })();

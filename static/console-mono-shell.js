@@ -5,7 +5,10 @@
   const scope = 'html[data-console="1"][data-console-design="mono"]';
   let instance;
 
-  function mount() {
+  let shellHooks = {};
+  let waitingExpanded = false;
+  function mount(hooks) {
+    if (hooks && typeof hooks === 'object') shellHooks = hooks;
     if (!root.matches(scope)) return destroy();
     const sidebar = document.getElementById('consoleSidebar');
     const strip = document.getElementById('consoleAgentStrip');
@@ -39,40 +42,62 @@
 
     const agents = document.createElement('nav');
     agents.className = 'mono-agents';
-    agents.setAttribute('aria-label', '切换助手');
+    agents.setAttribute('aria-label', '按助手筛选');
     sidebar.querySelector('.console-view-bar').before(agents);
-    // Filtering the existing conversation list and switching assistants are
-    // separate actions. Only show the multi-selection chips on demand.
-    const filters = sidebar.querySelector('.console-filter-stack');
-    const chipList = filters.querySelector('.chips');
-    const filter = document.createElement('button');
-    filter.type = 'button';
-    filter.className = 'mono-filter';
-    filter.title = '筛选对话来源';
-    filter.setAttribute('aria-label',filter.title);
-    filter.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.4" aria-hidden="true"><path d="M1.5 4h13M4 8h8M6.5 12h3"/></svg>';
-    function toggleFilter(open) {
-      filters.classList.toggle('show-app-filters',open);
-      filter.setAttribute('aria-expanded',String(open));
+    const waiting = el('section','mono-waiting');
+    waiting.setAttribute('aria-label','等你处理');
+    agents.before(waiting);
+    const more = el('button','console-head-btn');
+    more.id = 'consoleViewMoreBtn';
+    more.title = '视图和分组';
+    more.setAttribute('aria-label', more.title);
+    more.setAttribute('aria-haspopup','menu');
+    more.innerHTML = Icons.svg('ellipsis',{size:16});
+    sidebar.querySelector('.console-head-actions').append(more);
+    const menu = el('div','sheet popover');
+    menu.id = 'monoViewMenu';
+    menu.setAttribute('aria-label',more.title);
+    const menuBox = el('div','box');
+    menu.append(menuBox);
+    document.body.append(menu);
+    function item(label, icon, action, pressed) {
+      const button = el('button');
+      button.append(Icons.el(icon,{size:16}), el('span','menu-label',label));
+      if (pressed !== undefined) button.setAttribute('aria-pressed',String(pressed));
+      button.onclick = () => { closeSheet(menu.id); action(); };
+      menuBox.append(button);
     }
-    toggleFilter(false);
-    filter.onclick = () => toggleFilter(filter.getAttribute('aria-expanded') !== 'true');
-    filters.querySelector('.console-search-row').append(filter);
-    // Keep the original focus target: switchAgent anchors its menu to it.
-    const originalParent = strip.parentNode;
-    const originalNext = strip.nextSibling;
-    agents.append(strip);
-    agents.addEventListener('click', event => {
-      if (event.target.closest('button') && root.dataset.cgDrawerOpen === '1' &&
-          !document.getElementById('agentSwitchMenu')?.offsetWidth) {
-        document.querySelector('.cg-shade')?.click();
-      }
-    });
-
+    const divider = () => menuBox.append(el('div','agent-switch-divider'));
+    more.onclick = () => {
+      const views = sidebar.querySelectorAll('.console-view-switch button');
+      const summary = root.dataset.consoleSummary === '1';
+      const compact = root.dataset.consoleRows === 'compact';
+      menuBox.replaceChildren(el('div','console-menu-head','视图'));
+      item('按分组看','menu',()=>shellHooks.applySidebarView?.('recent'),views[0]?.getAttribute('aria-checked') === 'true');
+      item('按文件夹看','folder',()=>shellHooks.applySidebarView?.('projects'),views[1]?.getAttribute('aria-checked') === 'true');
+      divider();
+      item('显示摘要行','message-square-text',()=>{
+        const value = summary ? '0' : '1';
+        root.dataset.consoleSummary = value;
+        try {localStorage.setItem('teleply.console.summary',value);} catch {}
+        const input = document.querySelector('input[name=consoleSummary]');
+        if (input) input.checked = !summary;
+        renderConvs();
+      },summary);
+      item('紧凑行高','sheet',()=>window.consoleDevice?.setRowHeight(compact ? 32 : 28),compact);
+      divider();
+      item('新建分组…','folder-plus',()=>window.consoleUI.openGroupDialog(null));
+      if (typeof window.consoleUI?.collapseAllGroups === 'function')
+        item('全部折叠','chevron-right',()=>window.consoleUI.collapseAllGroups());
+      divider();
+      item('列表排序和筛选…','list-filter',()=>window.listDisplayUI?.open(more));
+      openSheet(menu.id,more);
+    };
+    let agentSignature;
     const theme = document.createElement('button');
     theme.type = 'button';
     theme.className = 'icon-btn mono-theme';
-    theme.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 3a7 7 0 0 1 0 14Z" fill="currentColor"/></svg>';
+    theme.innerHTML = Icons.svg('sun-moon', {size: null});
     function syncTheme() {
       theme.title = root.dataset.theme === 'dark' ? '切换浅色' : '切换深色';
       theme.setAttribute('aria-label',theme.title);
@@ -87,7 +112,7 @@
     split.setAttribute('aria-haspopup','dialog');
     split.className = 'mono-split';
     split.title = '选择要并排查看的对话';
-    split.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg><span>分屏</span>';
+    split.innerHTML = Icons.svg('columns-2', {size: null}) + '<span>分屏</span>';
     const picker = el('div','sheet popover');
     picker.id='monoSplitPicker';
     picker.setAttribute('aria-label',split.title);
@@ -130,10 +155,8 @@
     document.querySelector('#convView .cv-console-tools')?.append(split);
     let frame;
     function sync() {
-      filter.classList.toggle('is-filtered',!!chipList?.querySelector('.chip.on:not([data-app="all"])'));
       const loaded = typeof convItems === 'undefined' ? [] : convItems || [];
       const current = typeof cur === 'undefined' ? null : cur;
-      const currentApp = root.dataset.consoleStage === 'new' ? window.newChatUI?.currentApp() : current?.app;
       candidates = new Map();
       const counts = new Map();
       for (const item of loaded) {
@@ -145,13 +168,56 @@
         counts.set(item.app, count);
         if (item.id !== current?.id || item.app !== current?.app) candidates.set(item.app + ':' + item.id, item);
       }
-      for (const button of strip.children) {
-        const id = button.dataset.app;
-        const c = counts.get(id);
-        const value = c ? [c.running && c.running + ' 运行中', c.waiting && c.waiting + ' 待处理'].filter(Boolean).join(' · ') || c.total + ' 个对话' : '';
-        button.dataset.monoStatus = value;
-        button.title = [window.Agents?.name(id), c && '已载入 ' + c.total + ' 个对话'].filter(Boolean).join(' · ');
-        button.setAttribute('aria-pressed', String(id === currentApp));
+      const apps = Agents.list();
+      const signature = JSON.stringify([convApp,apps.map(({id})=>[id,Agents.name(id),counts.get(id)])]);
+      if (signature !== agentSignature) {
+        agentSignature = signature;
+        agents.replaceChildren(...apps.map(({id})=>{
+          const {running,waiting,total} = counts.get(id) || {running:0,waiting:0,total:0};
+          const name = Agents.name(id);
+          const button = el('button','mono-agent');
+          button.dataset.app = id;
+          button.innerHTML = Agents.icon(id);
+          const count = el('span','mono-agent-count',String(running));
+          count.hidden = !running;
+          button.append(count);
+          button.title = [name,running && running+' 个运行中',waiting && waiting+' 个等你处理','已载入 '+total+' 个对话'].filter(Boolean).join(' · ');
+          button.setAttribute('aria-label','只看 '+name+' 的对话');
+          button.setAttribute('aria-pressed',String(convApp === id));
+          button.onclick = () => window.setConvApp(convApp === id ? 'all' : id);
+          return button;
+        }));
+      }
+      agents.hidden = apps.length < 2; // One agent: a one-button filter changes nothing.
+      const pending = loaded.filter(c=>!c.group && c.status === 'waiting').sort((a,b)=>b.updated-a.updated);
+      const failed = window.workspaceUI?.failures?.() || [];
+      waiting.hidden = !pending.length && !failed.length;
+      waiting.replaceChildren(el('div','mono-waiting-head','等你处理 · '+(pending.length+failed.length)));
+      if(failed.length){
+        const latest=failed[0];
+        const row=el('button','mono-waiting-row mono-waiting-failed');
+        row.title=Array.from(latest.text).slice(0,40).join('');
+        row.append(el('span','mono-waiting-mark','!'),el('span','mono-waiting-title',failed.length+' 条没发出去'),
+          el('span','mono-waiting-when',new Date(latest.started).toTimeString().slice(0,5)));
+        row.onclick=()=>window.workspaceUI.focusFailure(latest.rid);
+        waiting.append(row);
+      }
+      for (const c of pending.slice(0,waitingExpanded ? pending.length : 4)) {
+        const row = el('button','mono-waiting-row');
+        row.dataset.key = c.app+':'+c.id;
+        row.innerHTML = Agents.icon(c.app);
+        row.append(el('span','mono-waiting-title',c.title || '无标题对话'),el('span','mono-waiting-when',ago(c.updated)));
+        row.onclick = () => {
+          window.openConv(c);
+          // The pending card's number keys listen on the main input: land there so 1-9 answer at once.
+          document.getElementById('cvText')?.focus({preventScroll:true});
+        };
+        waiting.append(row);
+      }
+      if (!waitingExpanded && pending.length > 4) {
+        const expand = el('button','mono-waiting-more','还有 '+(pending.length-4)+' 条');
+        expand.onclick = () => {waitingExpanded = true; sync();};
+        waiting.append(expand);
       }
       split.hidden = !window.consoleWall || !current;
       split.disabled = !candidates.size;
@@ -161,25 +227,20 @@
     function schedule() {
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; sync(); });
     }
+    window.addEventListener("teleply-outbox-changed",schedule);
     const observer = new MutationObserver(schedule);
     observer.observe(strip, {childList:true});
     observer.observe(root, {attributes:true, attributeFilter:['data-console-stage']});
     const newApps = document.querySelector('#newSheet .new-apps');
     if (newApps) observer.observe(newApps, {attributes:true, subtree:true, attributeFilter:['aria-checked']});
     instance = {strip, sync, dispose() {
+      window.removeEventListener("teleply-outbox-changed",schedule);
       observer.disconnect();
       cancelAnimationFrame(frame);
-      if (strip.parentNode === agents) {
-        originalParent.insertBefore(strip, originalNext?.parentNode === originalParent ? originalNext : null);
-        for (const button of strip.children) {
-          delete button.dataset.monoStatus;
-          button.removeAttribute('title');
-        }
-      }
-      toggleFilter(false);
+      if (menu.classList.contains('is-open')) closeSheet(menu.id);
       window.removeEventListener('teleply-theme-change',syncTheme);
       if(picker.classList.contains('is-open'))closeSheet(picker.id);
-      [brand, agents, collapse, split, picker, filter, theme].forEach(n => n.remove());
+      [brand, agents, collapse, split, picker, more, menu, waiting, theme].forEach(n => n.remove());
     }};
     sync();
   }

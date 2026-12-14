@@ -10,6 +10,7 @@ from urllib.parse import urlsplit,parse_qs
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from remote import STATIC_FILES
+import static_parts
 
 SCENARIOS={'stream':'实时：进度缺项与重连','history':'历史：旧缓存与超过60条记录','order':'顺序：A 先发，B 后补充','activity':'过程：补充分段与结束收起','keyboard':'键盘：关闭、旋转与返回','markdown':'排版：列表、折叠、代码、表格、附件'}
 NOW=int(time.time()*1000)
@@ -95,7 +96,7 @@ addEventListener('load',()=>{
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--host',default='127.0.0.1');parser.add_argument('--port',type=int,default=8769);args=parser.parse_args()
-    assets={url:((ROOT/'static'/name).read_bytes(),mime) for url,(name,mime) in STATIC_FILES.items() if (ROOT/'static'/name).is_file()}
+    assets={url:(static_parts.read(ROOT/'static',name),mime) for url,(name,mime) in STATIC_FILES.items() if static_parts.exists(ROOT/'static',name)}
     assets['/']=((ROOT/'remote.html').read_text(encoding='utf-8').replace('<head>','<head><script>if(!localStorage.getItem("lbr_outbox_v1"))localStorage.setItem("lbr_outbox_v1",'+json.dumps(json.dumps(SEED))+');</script>',1).replace('</body>',BOOT+'</body>').encode(),'text/html; charset=utf-8')
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass

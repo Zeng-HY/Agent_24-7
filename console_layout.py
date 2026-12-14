@@ -9,10 +9,13 @@ DeepSeek Harness DB, or Antigravity DB).
 """
 from __future__ import annotations
 
+import copy
+from collections import OrderedDict
 from itertools import chain
 import json
 import os
 import re
+from types import SimpleNamespace
 import secrets
 import subprocess
 import threading
@@ -33,6 +36,29 @@ MAX_ITEMS_PER_GROUP = 500
 MAX_PINNED = 200
 MAX_DOCKED = 1000
 MAX_PROJECTS = 300
+UNDO_SECONDS = 10
+UNDO_KEEP = 20
+STRUCTURE = ('pinned', 'pinned_sort', 'pinned_collapsed', 'groups', 'docked', 'project_order')
+
+
+def clean_group_folder(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
+        text = text[1:-1].strip()
+    if not text:
+        return ""
+    if len(text) > 512:
+        raise ValueError("文件夹路径太长（最多 512 字）")
+    path = Path(text)
+    if not path.is_absolute():
+        raise ValueError(r"请填完整的文件夹路径，例如 D:\Projects\demo")
+    try:
+        exists = path.is_dir()
+    except OSError:
+        exists = False
+    if not exists:
+        raise ValueError("这台电脑上没有这个文件夹：" + text)
+    return os.path.normpath(text)
 
 
 def valid_conv_key(value: Any) -> str:
@@ -84,10 +110,13 @@ def _dedupe_keys(items: Any, limit: int) -> list[str]:
 
 
 class ConsoleLayoutStore:
-    def __init__(self, path: Path | str | None = None):
+    def __init__(self, path: Path | str | None = None, relations=None):
+        self.relations = relations
         self.path = Path(path or (app_paths.DATA / "console-layout.json"))
         self.lock = threading.RLock()
         self._revision = None
+        self._undo = OrderedDict()
+        self._snaps = None
 
     def _default(self) -> dict[str, Any]:
         return {
@@ -112,7 +141,7 @@ class ConsoleLayoutStore:
         base["pinned_collapsed"] = bool(raw.get("pinned_collapsed") is True)
 
         # 1) Normalize docked map (child -> parent), breaking self-links and cycles
-        raw_docked = raw.get("docked")
+        raw_docked = self.relations.docked_map() if self.relations is not None else raw.get("docked")
         docked: dict[str, str] = {}
         if isinstance(raw_docked, dict):
             for ck, pk in raw_docked.items():
@@ -181,6 +210,10 @@ class ConsoleLayoutStore:
                 }
                 if folder:
                     entry["folder"] = folder
+                    entry["default_folder_for_new"] = g.get("default_folder_for_new") is not False
+                agent = g.get("default_agent")
+                if isinstance(agent, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", agent):
+                    entry["default_agent"] = agent
                 groups.append(entry)
         base["groups"] = groups
 
@@ -223,7 +256,7 @@ class ConsoleLayoutStore:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return self._default()
+            return self._normalize({}) if self.relations is not None else self._default()
         return self._normalize(raw)
 
     def _write_unlocked(self, state: dict[str, Any]) -> dict[str, Any]:
@@ -242,236 +275,318 @@ class ConsoleLayoutStore:
 
     def revision(self) -> int:
         with self.lock:
+            rel_rev = self.relations.revision() if self.relations is not None else None
             try:
                 stat = os.stat(self.path)
-                key = (stat.st_mtime_ns, stat.st_size)
+                key = (stat.st_mtime_ns, stat.st_size, rel_rev)
             except OSError:
-                key = None
+                key = (None, None, rel_rev)
             if self._revision is None or self._revision[0] != key:
-                layout = self._read_unlocked() if key is not None else self._default()
+                layout = self._read_unlocked()
                 self._revision = (key, layout_revision(layout))
             return self._revision[1]
 
-    def apply(self, body: dict[str, Any]) -> dict[str, Any]:
+    def _undock(self, state, key):
+        if self.relations is not None:
+            if isinstance(self._snaps, dict) and key not in self._snaps:
+                self._snaps[key] = self.relations.child_snapshot(*key.split(':', 1))
+            self.relations.unlink_dock(*key.split(':', 1))
+        state["docked"].pop(key, None)
+
+    def _dock(self, state, key, parent_key):
+        if self.relations is not None:
+            if isinstance(self._snaps, dict) and key not in self._snaps:
+                self._snaps[key] = self.relations.child_snapshot(*key.split(':', 1))
+            self.relations.link(parent_key.split(':', 1), key.split(':', 1), 'manual', replace=True)
+        state["docked"][key] = parent_key
+
+    def apply(self, body: dict[str, Any], known_folders=None) -> dict[str, Any]:
         if not isinstance(body, dict):
             raise ValueError("请求格式无效")
         with self.lock:
-            if "layout" in body and isinstance(body["layout"], dict) and not body.get("action"):
-                return self._write_unlocked(dict(body["layout"]))
+            self._snaps = {}
+            try:
+                state = self._read_unlocked()
+                before = copy.deepcopy(state)
+                saved = self._apply_unlocked(body, state, known_folders)
+                if str(body.get('action')).strip() == 'sync_meta':
+                    return saved
+                token = 'und_' + secrets.token_hex(8)
+                after = copy.deepcopy({k: saved[k] for k in STRUCTURE})
+                self._undo[token] = (time.monotonic(), before, after, self._snaps)
+                if len(self._undo) > UNDO_KEEP:
+                    self._undo.popitem(last=False)
+                return {**saved, 'undo_token': token}
+            finally:
+                self._snaps = None
 
-            state = self._read_unlocked()
-            action = str(body.get("action") or "").strip()
-            if not action:
-                raise ValueError("缺少布局操作类型")
+    def undo(self, token) -> dict:
+        with self.lock:
+            entry = self._undo.get(token)
+            if not entry or time.monotonic() - entry[0] > UNDO_SECONDS:
+                self._undo.pop(token, None)
+                raise ValueError('这一步已经不能撤销了（只能在 10 秒内撤销）')
+            _, before, after, snaps = entry
+            current = self._read_unlocked()
+            if any(current[k] != after[k] for k in STRUCTURE):
+                raise ValueError('这之后侧栏又改过，不能撤销这一步')
+            del self._undo[token]
+            for key, snapshot in snaps.items():
+                self.relations.restore_child(*key.split(':', 1), snapshot)
+            before['meta_cache'].update(current['meta_cache'])
+            return {**self._write_unlocked(before), 'undone': True}
 
-            # Merge optional metadata dictionary or single meta record
-            def remember_meta(k: str, m: Any) -> None:
-                cleaned = _clean_meta(m)
-                if cleaned:
-                    state["meta_cache"][k] = cleaned
+    def _apply_unlocked(self, body, state, known_folders):
+        def group_folder(raw):
+            folder = clean_group_folder(raw)
+            if folder and known_folders is not None and not any(
+                os.path.normcase(os.path.normpath(path)) == os.path.normcase(folder)
+                for path in known_folders
+            ):
+                raise ValueError('手机上只能选电脑上已有的项目文件夹')
+            return folder
 
-            if isinstance(body.get("metas"), dict):
-                for mk, mv in body["metas"].items():
-                    if isinstance(mk, str) and KEY_RE.fullmatch(mk.strip()):
-                        remember_meta(mk.strip(), mv)
+        def default_agent():
+            from agents import registry
+            value = body.get('default_agent', '')
+            if value != '' and value not in [agent.id for agent in registry.load()]:
+                raise ValueError(f'不认识的助手：{value}')
+            return value
 
-            if action == "create_group":
+        if "layout" in body and isinstance(body["layout"], dict) and not body.get("action"):
+            return self._write_unlocked(dict(body["layout"]))
+
+        action = str(body.get("action") or "").strip()
+        if not action:
+            raise ValueError("缺少布局操作类型")
+
+        # Merge optional metadata dictionary or single meta record
+        def remember_meta(k: str, m: Any) -> None:
+            cleaned = _clean_meta(m)
+            if cleaned:
+                state["meta_cache"][k] = cleaned
+
+        if isinstance(body.get("metas"), dict):
+            for mk, mv in body["metas"].items():
+                if isinstance(mk, str) and KEY_RE.fullmatch(mk.strip()):
+                    remember_meta(mk.strip(), mv)
+
+        if action == "create_group":
+            name = str(body.get("name") or "").strip()[:60]
+            if not name:
+                raise ValueError("请输入分组名称")
+            if len(state["groups"]) >= MAX_GROUPS:
+                raise ValueError("自定义分组数量已达上限")
+            color = str(body.get("color") or "blue").strip()
+            if color not in ALLOWED_COLORS:
+                color = "blue"
+            folder = group_folder(body.get("folder"))
+            agent = default_agent()
+            gid = f"grp_{secrets.token_hex(4)}"
+            while any(g["id"] == gid for g in state["groups"]):
+                gid = f"grp_{secrets.token_hex(4)}"
+            init_items = _dedupe_keys(body.get("items"), MAX_ITEMS_PER_GROUP)
+            if init_items:
+                init_set = set(init_items)
+                for k in init_items:
+                    self._undock(state, k)
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x not in init_set]
+            new_group: dict[str, Any] = {
+                "id": gid,
+                "name": name,
+                "color": color,
+                "items": init_items,
+                "sort": "manual",
+                "collapsed": False,
+            }
+            if folder:
+                new_group["folder"] = folder
+                new_group["default_folder_for_new"] = body.get("default_folder_for_new") is not False
+            if agent:
+                new_group["default_agent"] = agent
+            state["groups"].insert(0, new_group)
+            saved = self._write_unlocked(state)
+            return {**saved, "created_group_id": gid}
+
+        if action in ("rename_group", "bind_folder", "set_group_defaults"):
+            gid = str(body.get("group_id") or "").strip()
+            hit = next((g for g in state["groups"] if g["id"] == gid), None)
+            if not hit:
+                raise ValueError("找不到这个分组")
+            if action == "set_group_defaults":
+                if "default_agent" in body:
+                    hit["default_agent"] = default_agent()
+                if "default_folder_for_new" in body:
+                    if not hit.get("folder"):
+                        raise ValueError("这个分组还没绑文件夹")
+                    if not isinstance(body["default_folder_for_new"], bool):
+                        raise ValueError("默认文件夹选项必须是布尔值")
+                    hit["default_folder_for_new"] = body["default_folder_for_new"]
+                return self._write_unlocked(state)
+            if action == "rename_group" and "name" in body:
                 name = str(body.get("name") or "").strip()[:60]
                 if not name:
-                    raise ValueError("请输入分组名称")
-                if len(state["groups"]) >= MAX_GROUPS:
-                    raise ValueError("自定义分组数量已达上限")
-                color = str(body.get("color") or "blue").strip()
-                if color not in ALLOWED_COLORS:
-                    color = "blue"
-                folder = str(body.get("folder") or "").strip()[:512]
-                gid = f"grp_{secrets.token_hex(4)}"
-                while any(g["id"] == gid for g in state["groups"]):
-                    gid = f"grp_{secrets.token_hex(4)}"
-                init_items = _dedupe_keys(body.get("items"), MAX_ITEMS_PER_GROUP)
-                if init_items:
-                    init_set = set(init_items)
-                    for k in init_items:
-                        state["docked"].pop(k, None)
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x not in init_set]
-                new_group: dict[str, Any] = {
-                    "id": gid,
-                    "name": name,
-                    "color": color,
-                    "items": init_items,
-                    "sort": "manual",
-                    "collapsed": False,
-                }
-                if folder:
-                    new_group["folder"] = folder
-                state["groups"].insert(0, new_group)
-                saved = self._write_unlocked(state)
-                return {**saved, "created_group_id": gid}
-
-            if action == "rename_group":
-                gid = str(body.get("group_id") or "").strip()
-                hit = next((g for g in state["groups"] if g["id"] == gid), None)
-                if not hit:
-                    raise ValueError("找不到这个分组")
-                if "name" in body:
-                    name = str(body.get("name") or "").strip()[:60]
-                    if not name:
-                        raise ValueError("分组名称不能为空")
-                    hit["name"] = name
-                if "color" in body and str(body.get("color")) in ALLOWED_COLORS:
-                    hit["color"] = str(body["color"])
-                if "folder" in body:
-                    folder = str(body.get("folder") or "").strip()[:512]
+                    raise ValueError("分组名称不能为空")
+                hit["name"] = name
+            if action == "rename_group" and "color" in body and str(body.get("color")) in ALLOWED_COLORS:
+                hit["color"] = str(body["color"])
+            if "folder" in body:
+                raw = str(body.get("folder") or "").strip()
+                # A phone renaming a group sends the folder it already has: check only a folder that changes (12-14 D2 glue).
+                if action == "bind_folder" or raw != hit.get("folder", ""):
+                    folder = group_folder(raw)
                     if folder:
                         hit["folder"] = folder
+                        hit.setdefault("default_folder_for_new", True)
                     else:
                         hit.pop("folder", None)
-                return self._write_unlocked(state)
+                        hit.pop("default_folder_for_new", None)
+            return self._write_unlocked(state)
 
-            if action == "delete_group":
-                gid = str(body.get("group_id") or "").strip()
-                before = len(state["groups"])
-                state["groups"] = [g for g in state["groups"] if g["id"] != gid]
-                if len(state["groups"]) == before:
-                    raise ValueError("找不到这个分组")
-                return self._write_unlocked(state)
+        if action == "delete_group":
+            gid = str(body.get("group_id") or "").strip()
+            before = len(state["groups"])
+            state["groups"] = [g for g in state["groups"] if g["id"] != gid]
+            if len(state["groups"]) == before:
+                raise ValueError("找不到这个分组")
+            return self._write_unlocked(state)
 
-            if action == "toggle_group":
-                gid = str(body.get("group_id") or "").strip()
-                if gid == "__pinned__":
-                    if "collapsed" in body:
-                        state["pinned_collapsed"] = bool(body["collapsed"])
-                    else:
-                        state["pinned_collapsed"] = not state["pinned_collapsed"]
-                    return self._write_unlocked(state)
-                hit = next((g for g in state["groups"] if g["id"] == gid), None)
-                if not hit:
-                    raise ValueError("找不到这个分组")
+        if action == "toggle_group":
+            gid = str(body.get("group_id") or "").strip()
+            if gid == "__pinned__":
                 if "collapsed" in body:
-                    hit["collapsed"] = bool(body["collapsed"])
+                    state["pinned_collapsed"] = bool(body["collapsed"])
                 else:
-                    hit["collapsed"] = not hit["collapsed"]
+                    state["pinned_collapsed"] = not state["pinned_collapsed"]
+                return self._write_unlocked(state)
+            hit = next((g for g in state["groups"] if g["id"] == gid), None)
+            if not hit:
+                raise ValueError("找不到这个分组")
+            if "collapsed" in body:
+                hit["collapsed"] = bool(body["collapsed"])
+            else:
+                hit["collapsed"] = not hit["collapsed"]
+            return self._write_unlocked(state)
+
+        if action == "set_group_sort":
+            gid = str(body.get("group_id") or "").strip()
+            sort = str(body.get("sort") or "")
+            if sort not in ALLOWED_SORTS:
+                raise ValueError("排序方式无效")
+            if gid == "__pinned__":
+                state["pinned_sort"] = sort
+                return self._write_unlocked(state)
+            hit = next((g for g in state["groups"] if g["id"] == gid), None)
+            if not hit:
+                raise ValueError("找不到这个分组")
+            hit["sort"] = sort
+            return self._write_unlocked(state)
+
+        if action == "reorder_groups":
+            order = body.get("group_ids")
+            if not isinstance(order, list):
+                raise ValueError("分组顺序列表无效")
+            by_id = {g["id"]: g for g in state["groups"]}
+            reordered: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for gid in order:
+                if isinstance(gid, str) and gid in by_id and gid not in seen:
+                    seen.add(gid)
+                    reordered.append(by_id[gid])
+            for g in state["groups"]:
+                if g["id"] not in seen:
+                    reordered.append(g)
+            state["groups"] = reordered
+            return self._write_unlocked(state)
+
+        if action == "move_item":
+            key = valid_conv_key(body.get("key"))
+            remember_meta(key, body.get("meta"))
+            target_kind = str(body.get("target_kind") or "").strip()
+            raw_index = body.get("index")
+            idx = int(raw_index) if isinstance(raw_index, (int, float)) and not isinstance(raw_index, bool) else None
+
+            if target_kind == "pinned":
+                self._undock(state, key)
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x != key]
+                state["pinned"] = [x for x in state["pinned"] if x != key]
+                pos = len(state["pinned"]) if idx is None else max(0, min(len(state["pinned"]), idx))
+                state["pinned"].insert(pos, key)
+                state["pinned_collapsed"] = False
+                if idx is not None:
+                    state["pinned_sort"] = "manual"
                 return self._write_unlocked(state)
 
-            if action == "set_group_sort":
-                gid = str(body.get("group_id") or "").strip()
-                sort = str(body.get("sort") or "")
-                if sort not in ALLOWED_SORTS:
-                    raise ValueError("排序方式无效")
-                if gid == "__pinned__":
-                    state["pinned_sort"] = sort
-                    return self._write_unlocked(state)
+            if target_kind == "group":
+                gid = str(body.get("target_id") or "").strip()
                 hit = next((g for g in state["groups"] if g["id"] == gid), None)
                 if not hit:
-                    raise ValueError("找不到这个分组")
-                hit["sort"] = sort
-                return self._write_unlocked(state)
-
-            if action == "reorder_groups":
-                order = body.get("group_ids")
-                if not isinstance(order, list):
-                    raise ValueError("分组顺序列表无效")
-                by_id = {g["id"]: g for g in state["groups"]}
-                reordered: list[dict[str, Any]] = []
-                seen: set[str] = set()
-                for gid in order:
-                    if isinstance(gid, str) and gid in by_id and gid not in seen:
-                        seen.add(gid)
-                        reordered.append(by_id[gid])
-                for g in state["groups"]:
-                    if g["id"] not in seen:
-                        reordered.append(g)
-                state["groups"] = reordered
-                return self._write_unlocked(state)
-
-            if action == "move_item":
-                key = valid_conv_key(body.get("key"))
-                remember_meta(key, body.get("meta"))
-                target_kind = str(body.get("target_kind") or "").strip()
-                raw_index = body.get("index")
-                idx = int(raw_index) if isinstance(raw_index, (int, float)) and not isinstance(raw_index, bool) else None
-
-                if target_kind == "pinned":
-                    state["docked"].pop(key, None)
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x != key]
-                    state["pinned"] = [x for x in state["pinned"] if x != key]
-                    pos = len(state["pinned"]) if idx is None else max(0, min(len(state["pinned"]), idx))
-                    state["pinned"].insert(pos, key)
-                    state["pinned_collapsed"] = False
-                    if idx is not None:
-                        state["pinned_sort"] = "manual"
-                    return self._write_unlocked(state)
-
-                if target_kind == "group":
-                    gid = str(body.get("target_id") or "").strip()
-                    hit = next((g for g in state["groups"] if g["id"] == gid), None)
-                    if not hit:
-                        raise ValueError("找不到目标分组")
-                    was_in_same = key in hit["items"]
-                    state["docked"].pop(key, None)
-                    state["pinned"] = [x for x in state["pinned"] if x != key]
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x != key]
-                    pos = len(hit["items"]) if idx is None else max(0, min(len(hit["items"]), idx))
-                    hit["items"].insert(pos, key)
-                    hit["collapsed"] = False
-                    if was_in_same and idx is not None:
-                        hit["sort"] = "manual"
-                    return self._write_unlocked(state)
-
-                if target_kind == "parent":
-                    parent_key = valid_conv_key(body.get("target_id"))
-                    if parent_key == key:
-                        raise ValueError("不能将对话挂靠到它自己下面")
-                    remember_meta(parent_key, body.get("parent_meta"))
-                    # Check cycle before docking
-                    cur_p: str | None = parent_key
-                    depth = 0
-                    while cur_p is not None:
-                        if cur_p == key:
-                            raise ValueError("不能形成循环挂靠")
-                        if depth >= 5:
-                            raise ValueError("挂靠层级过深")
-                        cur_p = state["docked"].get(cur_p)
-                        depth += 1
-                    state["pinned"] = [x for x in state["pinned"] if x != key]
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x != key]
-                    state["docked"][key] = parent_key
-                    return self._write_unlocked(state)
-
-                if target_kind == "ungrouped":
-                    state["docked"].pop(key, None)
-                    state["pinned"] = [x for x in state["pinned"] if x != key]
-                    for g in state["groups"]:
-                        g["items"] = [x for x in g["items"] if x != key]
-                    return self._write_unlocked(state)
-
-                raise ValueError("未知的目标挂靠位置")
-
-            if action == "unpin_item":
-                key = valid_conv_key(body.get("key"))
+                    raise ValueError("找不到目标分组")
+                was_in_same = key in hit["items"]
+                self._undock(state, key)
                 state["pinned"] = [x for x in state["pinned"] if x != key]
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x != key]
+                pos = len(hit["items"]) if idx is None else max(0, min(len(hit["items"]), idx))
+                hit["items"].insert(pos, key)
+                hit["collapsed"] = False
+                if was_in_same and idx is not None:
+                    hit["sort"] = "manual"
                 return self._write_unlocked(state)
 
-            if action == "undock_item":
-                key = valid_conv_key(body.get("key"))
-                state["docked"].pop(key, None)
+            if target_kind == "parent":
+                parent_key = valid_conv_key(body.get("target_id"))
+                if parent_key == key:
+                    raise ValueError("不能将对话挂靠到它自己下面")
+                remember_meta(parent_key, body.get("parent_meta"))
+                # Check cycle before docking
+                cur_p: str | None = parent_key
+                depth = 0
+                while cur_p is not None:
+                    if cur_p == key:
+                        raise ValueError("不能形成循环挂靠")
+                    if depth >= 5:
+                        raise ValueError("挂靠层级过深")
+                    cur_p = state["docked"].get(cur_p)
+                    depth += 1
+                state["pinned"] = [x for x in state["pinned"] if x != key]
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x != key]
+                self._dock(state, key, parent_key)
                 return self._write_unlocked(state)
 
-            if action == "reorder_projects":
-                order = body.get("project_order")
-                if not isinstance(order, list):
-                    raise ValueError("项目顺序列表无效")
-                state["project_order"] = [str(x).strip()[:320] for x in order if isinstance(x, str) and str(x).strip()]
+            if target_kind == "ungrouped":
+                self._undock(state, key)
+                state["pinned"] = [x for x in state["pinned"] if x != key]
+                for g in state["groups"]:
+                    g["items"] = [x for x in g["items"] if x != key]
                 return self._write_unlocked(state)
 
-            if action == "sync_meta":
-                return self._write_unlocked(state)
+            raise ValueError("未知的目标挂靠位置")
 
-            raise ValueError(f"不支持的布局操作：{action}")
+        if action == "unpin_item":
+            key = valid_conv_key(body.get("key"))
+            state["pinned"] = [x for x in state["pinned"] if x != key]
+            return self._write_unlocked(state)
+
+        if action == "undock_item":
+            key = valid_conv_key(body.get("key"))
+            self._undock(state, key)
+            return self._write_unlocked(state)
+
+        if action == "reorder_projects":
+            order = body.get("project_order")
+            if not isinstance(order, list):
+                raise ValueError("项目顺序列表无效")
+            state["project_order"] = [str(x).strip()[:320] for x in order if isinstance(x, str) and str(x).strip()]
+            return self._write_unlocked(state)
+
+        if action == "sync_meta":
+            return self._write_unlocked(state)
+
+        raise ValueError(f"不支持的布局操作：{action}")
 
 
 LAYOUT_ROWS_MAX = 600
@@ -1012,7 +1127,7 @@ def _sidechat_signature(body: dict) -> str:
     settings = body.get("settings") if isinstance(body.get("settings"), dict) else {}
     return json.dumps([str(parent.get("app") or ""), str(parent.get("id") or ""), str(body.get("app") or ""),
                        str(body.get("mode") or "side_chat"), str(body.get("text") or ""), str(body.get("quote") or ""),
-                       settings, body.get("draft_id"), body.get("attachments")], ensure_ascii=False, sort_keys=True, default=str)
+                       settings, body.get("draft_id"), body.get("attachments"), str(body.get("carry") or "")], ensure_ascii=False, sort_keys=True, default=str)
 
 
 def create_console_sidechat(server, body):
@@ -1063,6 +1178,62 @@ def create_console_sidechat(server, body):
         entry["at"] = time.monotonic()
         entry["done"].set()
     return result
+
+
+def match_folder(new_chats: Any, target_app: str, target_agent: Any, parent_cwd: str) -> tuple[str, bool]:
+    """The folder a new conversation in target_app uses for work that started in parent_cwd.
+
+    Exact registered folder, else the deepest registered ancestor, else projectless when the agent
+    allows it, else the first registered folder. Returns (folder, projectless); folder is "" when
+    projectless. Shared by side chats and relay (switching assistants mid-task).
+    """
+    known_folders = new_chats.folders(target_app if getattr(target_agent, "new_folder_list_own_only", False) else "")
+    chosen_folder = ""
+    if parent_cwd:
+        norm_want = str(Path(parent_cwd).resolve()).casefold()
+        exact = next((f["path"] for f in known_folders if f["path"].casefold() == norm_want), "")
+        if exact:
+            chosen_folder = exact
+        else:
+            # Find deepest registered ancestor folder (e.g. D:\Work for a worktree under D:\Work\lanes)
+            ancestors = [
+                f["path"] for f in known_folders
+                if norm_want.startswith(f["path"].casefold().rstrip("\\/") + "\\")
+            ]
+            if ancestors:
+                chosen_folder = max(ancestors, key=len)
+    if chosen_folder:
+        return chosen_folder, False
+    if target_agent.can("new_projectless"):
+        return "", True
+    if known_folders:
+        return known_folders[0]["path"], False
+    raise ValueError(f"未找到可用于 {target_app} 的工作目录")
+
+
+SIDE_FULL_MAX = 12000
+
+
+def _sidechat_context(server, parent_app, parent_id, target_app, carry):
+    """Build the context block for the first message of a side chat."""
+    if carry not in ("smart", "full") or not (parent_app and parent_id):
+        return ""
+    import digests
+    try:
+        body = digests._digests(SimpleNamespace(server=server)).for_target(
+            parent_app, parent_id, target_app, "", carry)["body"]
+    except Exception as exc:
+        log = getattr(server, "log", None)
+        if log is not None:
+            log.write(f"侧问没带上主对话摘要：{type(exc).__name__}: {exc}")
+        return ""
+    if len(body) > SIDE_FULL_MAX:
+        head, _, rest = body.partition("\n")
+        cut = "\n…（更早的省略）\n"
+        head = head[:SIDE_FULL_MAX - len(cut)]
+        room = SIDE_FULL_MAX - len(head) - len(cut)
+        body = head + cut + (rest[-room:] if room else "")
+    return digests.wrap("侧边提问", body)
 
 
 def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any]:
@@ -1124,34 +1295,48 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
     settings = body.get("settings") if isinstance(body.get("settings"), dict) else None
 
     layout_store: ConsoleLayoutStore = getattr(server, "console_layout", None) or ConsoleLayoutStore()
-    delegations = getattr(server, "delegations", None)
 
     def _dock_under_parent(child_app: str, child_id: str, child_title: str, child_folder: str, native_lineage: bool) -> None:
-        if not (parent_app and parent_id):
+        if native_lineage or not (parent_app and parent_id):
             return
-        if delegations is not None and child_app != parent_app:
+        child_key = f"{child_app}:{child_id}"
+        parent_key = f"{parent_app}:{parent_id}"
+        child_meta = dict(app=child_app, id=child_id, title=child_title, folder=child_folder)
+        parent_meta = dict(app=parent_app, id=parent_id, title=parent_title or "主对话",
+                           folder=Path(parent_cwd).name if parent_cwd else "")
+
+        def report(exc):
+            if getattr(server, "log", None) is not None:
+                server.log.write(f"侧问挂靠没记上：{child_key} → {parent_key}：{exc}")
+
+        if getattr(layout_store, "relations", None) is not None:
             try:
-                delegations.record_link(child_app, child_id, parent_app, parent_id, source="side_chat")
-            except Exception:
-                pass
-        if not native_lineage:
-            try:
-                layout_store.apply({
-                    "action": "move_item",
-                    "key": f"{child_app}:{child_id}",
-                    "target_kind": "parent",
-                    "target_id": f"{parent_app}:{parent_id}",
-                    "meta": {"app": child_app, "id": child_id, "title": child_title, "folder": child_folder},
-                    "parent_meta": {"app": parent_app, "id": parent_id, "title": parent_title or "主对话", "folder": Path(parent_cwd).name if parent_cwd else ""},
-                })
-            except Exception:
-                pass
+                result = layout_store.relations.link((parent_app, parent_id), (child_app, child_id), "side_chat")
+                if result["conflict"]:
+                    report("已有其他父对话")
+            except Exception as exc:
+                report(exc)
+            action = dict(action="sync_meta", metas={child_key: child_meta, parent_key: parent_meta})
+        else:
+            action = dict(action="move_item", key=child_key, target_kind="parent", target_id=parent_key,
+                          meta=child_meta, parent_meta=parent_meta)
+        try:
+            layout_store.apply(action)
+        except Exception as exc:
+            report(exc)
+
+    carry = str(body.get("carry") or "").strip()
+    if carry not in ("", "selection", "smart", "full"):
+        raise ValueError("带入方式无效")
+    native = mode == "fork" or (target_app == parent_app == "claude" and bool(parent_id))
+    context = "" if native else _sidechat_context(server, parent_app, parent_id, target_app, carry)
+    carry_info = {"carry": {"mode": carry, "chars": len(context)}} if context else {}
 
     # Route 1: Claude target (100% direct headless claude.exe — supports native btw SideChat, --fork-session, and cross-agent)
     if target_app == "claude":
         same_claude_parent = parent_app == "claude" and bool(parent_id)
         effective_quote = quote
-        if not same_claude_parent and parent_title:
+        if not context and not same_claude_parent and parent_title:
             header_ctx = f"[关联主对话（{parent_app}）：{parent_title}]"
             effective_quote = f"{header_ctx}\n{quote}".strip() if quote else header_ctx
         res = claude_headless.create_sidechat_headless(
@@ -1161,12 +1346,14 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
             cwd=parent_cwd,
             text=text,
             quote=effective_quote,
+            context=context,
             mode=mode if same_claude_parent else "side_chat",
             settings=settings,
         )
         _dock_under_parent("claude", res["id"], res["title"], res["folder"], native_lineage=same_claude_parent)
         return {
             **res,
+            **carry_info,
             "parent": parent_id,
             "parent_app": parent_app or "claude",
             "kind": res.get("kind") if same_claude_parent else "side_chat",
@@ -1174,7 +1361,9 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
 
     # Build compiled prompt with optional quote / parent context for Codex, DeepSeek, Antigravity
     parts: list[str] = []
-    if parent_title and mode in ("side_chat", "cross_agent"):
+    if context:
+        parts.append(context)
+    elif parent_title and mode in ("side_chat", "cross_agent"):
         parts.append(f"[侧边提问 · 关联主对话：{parent_title}]")
     if quote:
         parts.append("\n".join("> " + ln for ln in quote[:2400].splitlines()))
@@ -1199,6 +1388,7 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
             return {
                 "ok": True,
                 "app": "codex",
+                **carry_info,
                 "id": forked["id"],
                 "title": chats.one_line(text, 60) or forked.get("title") or "分叉对话",
                 "cwd": parent_cwd,
@@ -1213,31 +1403,7 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
     if new_chats is None:
         raise RuntimeError("新建会话服务未初始化")
 
-    # Match parent_cwd against registered folders for target_app (or closest parent directory)
-    known_folders = new_chats.folders(target_app if getattr(target_agent, "new_folder_list_own_only", False) else "")
-    chosen_folder = ""
-    if parent_cwd:
-        norm_want = str(Path(parent_cwd).resolve()).casefold()
-        exact = next((f["path"] for f in known_folders if f["path"].casefold() == norm_want), "")
-        if exact:
-            chosen_folder = exact
-        else:
-            # Find deepest registered ancestor folder (e.g. D:\Work for a worktree under D:\Work\lanes)
-            ancestors = [
-                f["path"] for f in known_folders
-                if norm_want.startswith(f["path"].casefold().rstrip("\\/") + "\\")
-            ]
-            if ancestors:
-                chosen_folder = max(ancestors, key=len)
-
-    projectless = False
-    if not chosen_folder:
-        if target_agent.can("new_projectless"):
-            projectless = True
-        elif known_folders:
-            chosen_folder = known_folders[0]["path"]
-        else:
-            raise ValueError(f"未找到可用于 {target_app} 的工作目录")
+    chosen_folder, projectless = match_folder(new_chats, target_app, target_agent, parent_cwd)
 
     # The shared creation service checks each image against new:<draft_id>.
     # Never allocate a different draft after the browser uploaded its images.
@@ -1290,6 +1456,7 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
     return {
         "ok": True,
         "app": target_app,
+        **carry_info,
         "id": child_id,
         "title": child_title,
         "cwd": chosen_folder or parent_cwd,

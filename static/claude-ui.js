@@ -27,6 +27,11 @@ function initializeclaudeUI(){
     const p=data.prompt;if(p&&(p.choices?.length||p.nav?.length))return p;const acts=data.actions||[];if(!acts.length)return null;
     return {title:'',progress:null,choices:acts.map(a=>({name:a.name,label:a.name,description:'',token:a.token})),nav:[],other:null};}
   function renderAsk(me,data){
+    if(window.pendingCardsUI?.owns()){
+      ask=null; $('cvOpts').querySelector('.ask-pill')?.remove();
+      if(askOpen())closeSheet(askSheet.id);
+      pendingCardsUI.show(me,data?.pending,{refresh:()=>refresh(me,true)}); return;
+    }
     const p=askParts(data),box=$('cvOpts');
     if(!p){ask=null;box.replaceChildren();if(askOpen())closeSheet(askSheet.id);return;}
     ask={me,p,plan:data.settings?.mode==='plan',choosing:ask?.me===me?ask.choosing:null,error:''};
@@ -93,6 +98,12 @@ function initializeclaudeUI(){
   };
   function paint(me,data){
     if(!active(me)||switchIdentity(me,data.canonical_id))return;
+    const input=$('cvText');
+    if(data.keeper===true && data.background_tasks>0){
+      input.placeholder=`后台还有 ${data.background_tasks} 个子任务在跑，回车会作为新一轮发给它`;
+    }else if(input.placeholder?.startsWith('后台还有')){
+      input.placeholder='输入消息…';
+    }
     stop.hidden=!Agents.canNow(me.app,'stop',data)||!data.stop_token||data.running===false;
     stop.disabled=false;stop.setAttribute('aria-busy','false');
     stop.onclick=()=>{if(!active(me)||stop.hidden)return;stop.setAttribute('aria-busy','true');choose(me,{token:data.stop_token},stop);};
@@ -109,7 +120,7 @@ function initializeclaudeUI(){
     note.hidden=true;
     renderQueue(me);document.querySelectorAll('#cvMsgs .task-card').forEach(markTask);
     if(data.runtime)renderRuntime(data.runtime);
-    const sig=JSON.stringify([data.action_revision,data.actions,data.prompt]);if(sig===actionSig)return;actionSig=sig;
+    const sig=JSON.stringify([data.action_revision,data.actions,data.prompt,data.pending]);if(sig===actionSig)return;actionSig=sig;
     renderAsk(me,data);
   }
   // No polling while a choice is being clicked on the PC: a poll holds the service's Claude lock for ~1.4 s.

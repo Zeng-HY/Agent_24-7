@@ -9,8 +9,8 @@ import remote
 from motion_check import ORIGIN, handle
 from test_web_antigravity import render_page, serve_static
 
-STYLES = ["console.css", "console-preview.css", "console-sidechat.css", "console-glass.css", "console-composer.css", "console-file-menu.css", "console-wall.css", "console-mono.css", "console-mono-shell.css", "console-mono-thread.css", "console-mono-composer.css", "console-mono-menus.css", "console-settings.css"]
-SCRIPTS = ["console-settings.js", "console-preview.js", "console-sidechat.js", "console-glass.js", "console-file-menu.js", "console-wall.js", "console-mono-shell.js", "console-mono-menus.js", "console-ui.js", "console-input.js"]
+STYLES = ["console.css", "console-preview.css", "console-sidechat.css", "console-glass.css", "console-composer.css", "console-file-menu.css", "console-wall.css", "console-mono.css", "console-mono-shell.css", "console-mono-thread.css", "console-mono-composer.css", "console-mono-menus.css", "console-settings.css", "usage-meter.css"]
+SCRIPTS = ["console-settings.js", "console-preview.js", "console-sidechat.js", "console-glass.js", "console-file-menu.js", "console-wall.js", "console-mono-shell.js", "console-mono-menus.js", "console-ui.js", "console-input.js", "usage-meter.js"]
 
 
 def test_p1_console_assets_are_conditional():
@@ -57,6 +57,10 @@ class Scene:
             return route.fulfill(content_type="text/html; charset=utf-8", body=render_page(machine))
         if url.path == "/api/status":
             return route.fulfill(json={} if self.revision is None else {"list_revision": self.revision})
+        if url.path == "/api/agents/codex/send":
+            payload = request.post_data_json
+            return route.fulfill(json={"ok": True, "request_id": payload["request_id"], "draft_id": payload["draft_id"],
+                                       "delivered_as": "send", "reason_code": "", "text": ""})
         if url.path == "/api/codex/send":
             return route.fulfill(json={"accepted": True})
         if self.fail_script and url.path == "/katex/katex.min.js":
@@ -201,10 +205,11 @@ def test_accepted_send(scene, console):
     scene.open(console)
     scene.enter_chat()
     scene.page.locator("#cvText").fill("测试消息")
-    with scene.page.expect_response(lambda res: urlsplit(res.url).path == "/api/codex/send"):
+    send_path = "/api/agents/codex/send" if console else "/api/codex/send"
+    with scene.page.expect_response(lambda res: urlsplit(res.url).path == send_path):
         scene.page.locator("#cvBtn").click()
     scene.page.wait_for_timeout(1000 if console else 2000)
-    sent_at = scene.times("/api/codex/send")[-1]
+    sent_at = scene.times(send_path)[-1]
     delays = [when - sent_at for when in scene.times("/api/chats") if when >= sent_at]
     if console:
         assert len(delays) == 1 and delays[0] <= 1
@@ -252,7 +257,7 @@ def test_desktop_composer_icon_alignment(browser, scale):
         measure = """selectors => selectors.map(selector => {
           const button = document.querySelector(selector);
           const box = button.getBoundingClientRect();
-          const icon = button.querySelector('svg path').getBoundingClientRect();
+          const icon = button.querySelector('svg').getBoundingClientRect();
           const x = box.x + box.width / 2, y = box.y + box.height / 2;
           return [y, icon.x + icon.width / 2 - x, icon.y + icon.height / 2 - y, icon.width];
         })"""
@@ -286,7 +291,7 @@ def test_console_copy_body_icon_and_feedback(scene):
     })""")
     button = page.locator("#cvMsgs .bub.assistant .message-copy").last
     button.wait_for()
-    assert button.text_content() == "" and button.locator("svg").count() == 1
+    assert button.text_content().strip() == "" and button.locator("svg.tp-ico").count() == 1
     assert button.get_attribute("aria-label") == "复制正文"
     before = button.locator("path").get_attribute("d")
     button.focus()
@@ -346,7 +351,8 @@ def test_copy_id_targets_clicked_conversation_or_branch(scene):
     page.locator('#convList [data-key="codex:c2"]').first.click(button="right")
     copy.click()
     assert page.evaluate("idCopies")==["c2"]
-    page.locator('.console-view-switch button').last.click()
+    page.locator("#consoleViewMoreBtn").click()
+    page.locator("#monoViewMenu button:has-text('按文件夹看')").click()
     page.locator('.tree-proj').first.click()
     page.locator('.tree-item[data-id="codex:parent-001"]').click(button="right")
     copy.click()

@@ -266,7 +266,7 @@
 
   function downloadCard(body,name,reason){
     const card=el('p','artifact-file');
-    card.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 3H5v18h14V8zM14 3v5h5"/></svg>';
+    card.innerHTML=Icons.svg('file', {size: 24});
     card.append(document.createTextNode(' '+name));body.append(card);
     body.append(el('p','',reason||'此文件可下载后使用相应应用打开。'));
   }
@@ -274,8 +274,8 @@
     if(v>=1<<20)return (v/(1<<20)).toFixed(v>=10<<20?0:1)+' MB';if(v>=1024)return Math.ceil(v/1024)+' KB';return v+' B';};
   const zipTime=ms=>{if(!ms)return '';const d=new Date(Number(ms));if(Number.isNaN(d.getTime()))return '';
     const pad=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes());};
-  const ZIP_FOLDER='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7V5h6l2 2h10v13H3z"/></svg>';
-  const ZIP_FILE='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M14 3H5v18h14V8zM14 3v5h5"/></svg>';
+  const ZIP_FOLDER=Icons.svg('folder', {size: null});
+  const ZIP_FILE=Icons.svg('file', {size: null});
   function buildZipPage(body,data){
     const entries=[...(data.entries||[])].sort((a,b)=>a.dir===b.dir?a.name.localeCompare(b.name,'zh-CN',{numeric:true}):a.dir?-1:1);
     const total=Number(data.total)||entries.length;
@@ -330,10 +330,10 @@
     const host=el('div','image-viewer');host.setAttribute('role','dialog');host.setAttribute('aria-modal','true');host.setAttribute('aria-label','看图');
     const bar=el('header','viewer-bar');
     const shut=el('button','viewer-btn');shut.type='button';shut.setAttribute('aria-label','返回');
-    shut.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m14 6-6 6 6 6"/></svg>';
+    shut.innerHTML=Icons.svg('chevron-left', {size: null});
     const count=el('span','viewer-count');const actions=el('div','viewer-actions');
     const save=el('a','viewer-btn');save.setAttribute('download','');save.setAttribute('aria-label','下载原文件');
-    save.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11m-4-4 4 4 4-4M5 19h14"/></svg>';
+    save.innerHTML=Icons.svg('download', {size: null});
     const filePage=el('button','viewer-btn','文件页');filePage.type='button';
     actions.append(save,filePage);bar.append(shut,count,actions);
     const stage=el('div','viewer-stage'),picture=el('img','viewer-picture');picture.alt='';picture.draggable=false;
@@ -441,7 +441,7 @@
     const valid=()=>active===s&&!s.controller.signal.aborted;
     const dialog=el('dialog','artifact-panel');s.dialog=dialog;dialog.setAttribute('aria-label','附件详情');
     const header=el('header','artifact-header'),back=el('button','tp-icon-button');back.type='button';back.setAttribute('aria-label','返回聊天');
-    back.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m14 6-6 6 6 6"/></svg>';back.onclick=()=>close(true);
+    back.innerHTML=Icons.svg('chevron-left', {size: null});back.onclick=()=>close(true);
     const heading=el('div','tp-header-title');heading.append(el('strong','',file.name||'附件'));
     const tools=el('div','tp-toolbar'),save=el('button','tp-button','下载');tools.append(save);header.append(back,heading,tools);
     const info=el('div','artifact-info'),full=el('details'),summary=el('summary','','文件详情');full.append(summary,el('div','artifact-name',file.name||'附件'));info.append(full);

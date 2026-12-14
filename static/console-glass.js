@@ -14,7 +14,7 @@
     toggle.type = 'button';
     toggle.className = 'cg-navigation';
     toggle.setAttribute('aria-controls', 'consoleSidebar');
-    toggle.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>';
+    toggle.innerHTML = Icons.svg('panel-left', {size: 18});
     const shade = document.createElement('button');
     shade.type = 'button';
     shade.className = 'cg-shade';

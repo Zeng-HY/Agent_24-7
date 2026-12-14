@@ -31,8 +31,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
 
+import antigravity_context  # 12-14: context use from the trajectory metadata
 import app_paths
 import pc_clock
+from . import base
 from .base import Agent, AgentError, NotFound, make_manifest, attach_children, child_row, paginate_children, readonly_child, root_parent
 
 # The island asks only for these four kinds of work; the tools that are not one of them say nothing.
@@ -639,6 +641,21 @@ def _tool_message(call: dict, status: str) -> dict | None:
     if not name:
         return None
     args = call.get("args")
+    if name == "update_steps":
+        import chats
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                return None
+        steps = args.get("steps") if isinstance(args, dict) else None
+        if not isinstance(steps, list):
+            return None
+        statuses = {"done": "completed", "in_progress": "in_progress", "skipped": "skipped",
+                    "cancelled": "skipped", "failed": "failed", "error": "failed"}
+        items = [{"text": step["title"], "status": statuses.get(str(step.get("status")), "pending")}
+                 for step in steps if isinstance(step, dict) and isinstance(step.get("title"), str)]
+        return chats.plan_card(items) if items else None
     value = ""
     if isinstance(args, dict):
         # A command says what it does in its own one-line summary when Antigravity records one.
@@ -785,6 +802,13 @@ def _records(path: Path, hide_warm_up: bool = True) -> list[dict]:
     return messages
 
 
+def _record_tool(call, status, cut_fields, record, index):
+    if call.get("name") == "update_steps" and "tool_calls" in cut_fields:
+        return {"role": "plan", "items": [], "text": "清单（内容被截断）",
+                "_plan_index": index, "_step": record.get("step_index")}
+    return _tool_message(call, status)
+
+
 def _records_one(record: dict) -> list[dict]:
     kind = _text(record.get("type"))
     status = _text(record.get("status"))
@@ -834,7 +858,7 @@ def _records_one(record: dict) -> list[dict]:
             found.append(message)
         calls = record.get("tool_calls")
         if isinstance(calls, list):
-            for call in calls:
+            for index, call in enumerate(calls):
                 if not isinstance(call, dict):
                     continue
                 if _text(call.get("name")) == "finish":
@@ -853,7 +877,7 @@ def _records_one(record: dict) -> list[dict]:
                             message["_step"] = record.get("step_index")
                         found.append(message)
                     continue
-                message = _tool_message(call, status)
+                message = _record_tool(call, status, cut_fields, record, index)
                 if message:
                     message["time"] = time_text
                     found.append(message)
@@ -864,9 +888,9 @@ def _records_one(record: dict) -> list[dict]:
         calls = record.get("tool_calls")
         if isinstance(calls, list) and calls:
             found = []
-            for call in calls:
+            for index, call in enumerate(calls):
                 if isinstance(call, dict):
-                    message = _tool_message(call, status)
+                    message = _record_tool(call, status, cut_fields, record, index)
                     if message:
                         message["time"] = time_text
                         found.append(message)
@@ -1018,7 +1042,7 @@ def _full_records(path: Path, steps: set[int]) -> dict:
 def _fill_cut(messages: list[dict], conv_id: str) -> None:
     steps = set()
     for message in messages:
-        if (message.get("_truncated") or message.get("_finish_cut")) and isinstance(message.get("_step"), int):
+        if (message.get("_truncated") or message.get("_finish_cut") or "_plan_index" in message) and isinstance(message.get("_step"), int):
             steps.add(message["_step"])
     if not steps:
         return
@@ -1027,6 +1051,13 @@ def _fill_cut(messages: list[dict], conv_id: str) -> None:
         record = full.get(message.get("_step")) if isinstance(message.get("_step"), int) else None
         if not record:
             continue
+        if "_plan_index" in message:
+            calls = record.get("tool_calls") or []
+            index = message["_plan_index"]
+            if index < len(calls) and isinstance(calls[index], dict) and calls[index].get("name") == "update_steps":
+                card = _tool_message(calls[index], "")
+                if card:
+                    message.update(card)
         if message.get("_truncated"):
             content = record.get("content")
             if content is not None:
@@ -2028,6 +2059,10 @@ class AntigravityAgent(Agent):
     new_folder_list_own_only = True
 
     def build_manifest(self) -> dict:
+        extra = {}
+        if "checklist" in base.CAPABILITIES:
+            extra = {"checklist": "update_steps", "delivery_modes_running": ["next_invocation"],
+                     "images_in": ["send", "next_invocation"], "switch_target": True, "can_read_local_files": True}
         return make_manifest(
             ident="antigravity",
             zh="Antigravity",
@@ -2035,10 +2070,11 @@ class AntigravityAgent(Agent):
             order=40,
             color="#4285F4",
             color_dark="#8AB4F8",
-            icon={"kind": "builtin", "key": "generic"},
+            icon={"kind": "builtin", "key": "antigravity"},
             legacy=False,
             min_protocol=2,
             capabilities={
+                **extra,
                 "list": True,
                 "read": True,
                 "search": True,
@@ -2248,10 +2284,13 @@ class AntigravityAgent(Agent):
         if not path.is_file():
             raise NotFound("没找到这个对话的记录文件")
         messages = [dict(message) for message in _records(path)]
+        import chats
         _fill_cut(messages, item["id"])
         _link_deliveries(item["id"], messages, messages)
         for message in messages:
             message.pop("_truncated", None)
+            chats.split_user_context(message)
+            message.pop("_plan_index", None)
             message.pop("_finish_cut", None)
             message.pop("_step", None)
             message.pop("_picture", None)
@@ -2271,7 +2310,9 @@ class AntigravityAgent(Agent):
         path = _transcript_path(item["id"])
         out = {"app": self.id, "id": item["id"], "title": item["title"],
                "folder": item.get("folder", ""), "cwd": item.get("cwd", ""),
-               "status": item.get("status", "unknown"), "runtime": {},
+               "status": item.get("status", "unknown"),
+               "runtime": antigravity_context.runtime_for(str(item["id"]), item.get("updated"),
+                                                          item.get("status") == "running", _rpc),
                # 11-27: the page's own timer is counted from these against the phone's own now.
                "turn_started": pc_clock.to_true_seconds(int(item.get("turn_started") or 0)),
                "turn_ended": pc_clock.to_true_seconds(int(item.get("turn_ended") or 0)),
@@ -2305,10 +2346,13 @@ class AntigravityAgent(Agent):
                 end = min(len(messages), at + size // 2 + 1)
         start = max(0, end - size)
         page = [dict(message) for message in messages[start:end]]
+        import chats
         _fill_cut(page, item["id"])
         _link_deliveries(item["id"], messages, page, start)
         for message in page:
             message.pop("_truncated", None)
+            chats.split_user_context(message)
+            message.pop("_plan_index", None)
             message.pop("_finish_cut", None)
             message.pop("_step", None)
             message.pop("_picture", None)
@@ -2336,10 +2380,16 @@ class AntigravityAgent(Agent):
             if questions:
                 status = "waiting"
         return {"available": True, "running": running, "status": status, "turn_id": "",
+                "modes_now": {"turn": None, "enter": "next_invocation" if running else "send",
+                              "steer": False, "send": not running, "queue": False, "next_invocation": True,
+                              "steer_images": False, "can_fork": self.manifest()["capabilities"]["fork"], "can_answer_free_text": False},
                 # 11-27: the phone counts this turn up from these against its own now.
                 "turn_started": pc_clock.to_true_seconds(int(item.get("turn_started") or 0)),
                 "turn_ended": pc_clock.to_true_seconds(int(item.get("turn_ended") or 0)), "step": step,
-                "settings": {}, "runtime": {}, "questions": questions, "tasks": [],
+                "settings": {},
+                "runtime": antigravity_context.runtime_for(str(item["id"]), item.get("updated"), running, _rpc)
+                if item.get("id") else {},
+                "questions": questions, "tasks": [],
                 "queued": [], "queue_available": False, "stop_token": ""}
 
     # -- acting
@@ -2362,6 +2412,8 @@ class AntigravityAgent(Agent):
         rid = str(payload.get("request_id") or "")
         digest = request_digest or _digest(payload)
         desktop = {"desktop": payload} if "desktop_intent" in payload else {}
+        if any(key in payload for key in ("intent", "draft_id", "expected_turn")) and not desktop:
+            desktop["request"] = payload
         if not rid:
             return self._dispatch(conv_id, text, media, rid, **desktop)
         # Review 11-30: the row says "dispatching" until Antigravity has taken the message, so a desktop that stops
@@ -2393,7 +2445,7 @@ class AntigravityAgent(Agent):
         _log_delivery(result["delivery_state"])
         return result
 
-    def _dispatch(self, conv_id, text, media, rid, *, desktop=None):
+    def _dispatch(self, conv_id, text, media, rid, *, desktop=None, request=None):
         if _hub(0) is None:
             raise ControlError(f"{NOT_OPEN}，开了再发", 409)
         item = self._find(conv_id, fresh=True)
@@ -2426,7 +2478,19 @@ class AntigravityAgent(Agent):
             elif len(_SENT) >= 64:
                 _SENT.pop(next(iter(_SENT)), None)
             _SENT[cid_key] = {"at": time.time(), "count": len(before), "text": text}
-        return {"ok": True, "accepted": True, "pressed": False, "offset": 0,
+        extra = {}
+        if request is not None and strategy in ("direct", "next_invocation"):
+            reason = ""
+            note = ""
+            if strategy == "next_invocation":
+                reason, note = "no_steer_support", "Antigravity 运行中不能插话，它下一步会读到这条"
+            elif request.get("expected_turn"):
+                reason, note = "turn_ended", "这一轮已结束，已作为新消息发送"
+            elif request.get("intent") in ("after_turn", "queue"):
+                reason = "after_turn_idle"
+            extra = {"draft_id": request.get("draft_id") or "", "reason_code": reason,
+                     "delivered_as": "send" if strategy == "direct" else strategy}
+        return {**extra, "ok": True, "accepted": True, "pressed": False, "offset": 0,
                 "request_id": rid,
                 "text": note,
                 "delivery_state": state,
@@ -2725,7 +2789,7 @@ class AntigravityAgent(Agent):
     def validate_new_references(self, refs):
         import chats
         if not isinstance(refs, list) or any(not isinstance(r, dict) or r.get("kind") not in
-                                              ("chat", "file", "folder") for r in refs):
+                                              ("chat", "file", "folder", "quote") for r in refs):
             raise chats.ChatError("Antigravity 不能用技能，只能引用对话、附文件")
 
     def prepare_new_submission(self, svc, rid, data, body):
@@ -2901,6 +2965,17 @@ class AntigravityAgent(Agent):
         import time
         started = time.monotonic()
         images = []
+
+        def reject(message, status, reason=""):
+            result = {"error": message, "not_submitted": True}
+            if reason:
+                result["reason_code"] = reason
+            if any(key in body for key in ("intent", "draft_id", "expected_turn")):
+                result.update(ok=False, request_id=body.get("request_id") or "", draft_id=body.get("draft_id") or "",
+                              state="rejected", last_error_code=reason or "send_failed",
+                              last_error_text=message, retryable=True)
+            handler._json(result, status)
+
         try:
             rid = str(body.get("request_id") or "")
             digest = _digest(body)
@@ -2930,7 +3005,7 @@ class AntigravityAgent(Agent):
             if "references" in body:
                 refs = body["references"]
                 if not isinstance(refs, list) or any(
-                    not isinstance(ref, dict) or ref.get("kind") not in ("chat", "file", "folder")
+                    not isinstance(ref, dict) or ref.get("kind") not in ("chat", "file", "folder", "quote")
                     for ref in refs
                 ):
                     raise ControlError("Antigravity 不能用技能，只能引用对话、附文件", 400)
@@ -2941,6 +3016,9 @@ class AntigravityAgent(Agent):
                     payload["text"], _ = references.compose(
                         self.id, str(body.get("id") or ""), str(body.get("text") or ""), refs)
                 except chats.ChatError as exc:
+                    if getattr(exc, "reason_code", ""):
+                        reject(str(exc), 400, exc.reason_code)
+                        return
                     raise ControlError(str(exc), 400) from exc
             if media and not str(payload.get("text") or "").strip():
                 payload["text"] = "请查看这些图片。"
@@ -2953,10 +3031,9 @@ class AntigravityAgent(Agent):
                     pass
             handler._json(self._with_server_ms(handler, started, result))
         except ControlError as exc:
-            handler._json({"error": str(exc), "not_submitted": True}, exc.status)
+            reject(str(exc), exc.status)
         except Exception as exc:
-            handler._json({"error": str(exc) or "图片没有发出去", "not_submitted": True},
-                          getattr(exc, "status", 400))
+            reject("消息没有发出去，请核对后重试", getattr(exc, "status", 400))
 
     # -- notify
     def notify_conversations(self, limit: int) -> tuple[list[dict], list[dict]]:

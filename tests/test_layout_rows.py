@@ -64,6 +64,7 @@ def test_layout_and_status_http(http_server):
     server, get = http_server
     store = server.console_layout
     state = store.apply({"layout": {"pinned": ["codex:a"]}})
+    assert state.pop("undo_token").startswith("und_")  # only the write reply carries it (12-14 D2)
     server.history = SimpleNamespace(catalog=lambda: CATALOG, revision=lambda watch: 42)
     server.tasks = SimpleNamespace(apply_status=lambda rows: rows)
 

@@ -592,7 +592,7 @@ class TestingAgentEndToEndTests(unittest.TestCase):
                 self.assertEqual(notify.agent_push_fields(app), {})
             self.assertEqual(notify.agent_push_fields("antigravity"),
                              {"app_name": "Antigravity", "app_color": "#4285F4",
-                              "app_icon": "generic", "min_protocol": 2})
+                              "app_icon": "antigravity", "min_protocol": 2})
 
 
 if __name__ == "__main__":

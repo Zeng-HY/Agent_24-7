@@ -38,3 +38,13 @@ def _desktop_unlocked(monkeypatch):
     """Tests never depend on whether this PC happens to be locked while they run."""
     import claude_headless
     monkeypatch.setattr(claude_headless, "desktop_locked", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_claude_usage_and_catalog(monkeypatch, tmp_path):
+    """12-14: this PC has a real Claude usage cache (~/.claude.json) and model catalog: tests read empty paths, never them."""
+    import claude_context
+    import claude_usage
+    monkeypatch.setattr(claude_usage, "CACHE_FILE", tmp_path / "isolated-claude.json")
+    monkeypatch.setattr(claude_usage, "_last_probe", [None])
+    monkeypatch.setattr(claude_context, "CATALOG_DIR", tmp_path / "isolated-model-catalog")

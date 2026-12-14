@@ -31,76 +31,68 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   & #consoleSidebar .console-brand-mark {
     /* Embedded mode also shows the approved mark inside the navigation. */
     display: flex !important; width: 22px; height: 22px; border: 0;
-    border-radius: 5px; box-shadow: none; background: center / contain no-repeat url("/favicon.svg");
+    border-radius: var(--tp-r-xs); box-shadow: none; background: center / contain no-repeat url("/favicon.svg");
   }
   &[data-theme="dark"] #consoleSidebar .console-brand-mark { background-image: url("/favicon-dark.svg") }
   & #consoleSidebar .console-brand-mark svg, & #consoleSidebar #appTitle { display: none }
   & #consoleSidebar .app-heading { min-width: 0; overflow: hidden }
   & .mono-brand-name { font-size: 14px; font-weight: 600; color: var(--mono-tx); white-space: nowrap }
   & .mono-brand-name small { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--mono-tx3) }
-  & #consoleSidebar .app-heading button { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--mono-tx2); font-size: 11px }
+  & #consoleSidebar .app-heading button { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--mono-tx2); font-size: 12px }
   & #consoleSidebar .console-head-actions { gap: 1px }
   & #consoleSidebar :is(.console-head-btn,header button[aria-label="新建对话"],.list-display) {
     width: 28px; min-width: 28px; height: 28px; min-height: 28px;
-    padding: 5px; border: 0; border-radius: 5px; background: transparent;
+    padding: 5px; border: 0; border-radius: var(--tp-r-xs); background: transparent;
     box-shadow: none; color: var(--mono-tx2);
   }
   & #consoleSidebar :is(.console-head-btn,header button[aria-label="新建对话"],.list-display):hover { background: var(--mono-hov) }
   & #consoleSidebar .console-filter-stack { order: 1; padding: 0 10px 4px; gap: 4px }
   & #consoleSidebar .conversation-search input {
-    height: 30px; min-height: 30px; border: 1px solid var(--mono-bd); border-radius: 6px;
+    height: 30px; min-height: 30px; border: 1px solid var(--mono-bd); border-radius: var(--tp-r-xs);
     background: var(--mono-bg); box-shadow: none; color: var(--mono-tx); font-size: 13px;
   }
   & #consoleSidebar .chips { justify-content: flex-start; gap: 4px }
   & #consoleSidebar .console-filter-stack:not(.show-app-filters) .chips {display:none}
-  & #consoleSidebar .mono-filter {
-    display:grid;place-items:center;flex:none;width:26px;height:27px;min-height:27px;
-    color:var(--mono-tx2);background:transparent;border:0;border-radius:5px;padding:0;box-shadow:none;
-    &:is(:hover,[aria-expanded="true"],.is-filtered){background:var(--mono-act);color:var(--mono-sel)}
-  }
   & #consoleSidebar .conv.console-conv-row .ct {font-weight:400}
   & #consoleSidebar .conv.console-conv-row.is-current .ct {font-weight:600}
   & #consoleSidebar .chip {
-    min-height: 23px; height: 23px; color: var(--mono-tx2); background: transparent; border-radius: 4px;
+    min-height: 23px; height: 23px; color: var(--mono-tx2); background: transparent; border-radius: var(--tp-r-xs);
   }
   & #consoleSidebar .chip[data-app].on { background: var(--mono-act); color: var(--mono-tx); box-shadow: none; border-color: var(--mono-bd2) }
-  & #consoleSidebar .mono-agents { order: 2; padding: 4px 8px 6px; flex: none }
-  & #consoleSidebar .mono-agents::before {
-    content: "助手"; display: block; padding: 3px 10px 5px; color: var(--mono-tx3); font-size: 12px;
-  }
-  & #consoleSidebar #consoleAgentStrip {
-    position: static; transform: none; display: grid; width: 100% !important; height: auto;
-    border: 0 !important; border-radius: 0; padding: 0; box-shadow: none !important;
-    backdrop-filter: none; background: transparent !important;
-  }
-  & #consoleSidebar #consoleAgentStrip::before { content: none }
-  & #consoleSidebar #consoleAgentStrip button {
-    height: 32px; padding-inline: 10px; justify-content: flex-start; gap: 8px;
-    background: transparent; border-radius: 6px; color: var(--mono-tx2); font: 500 13px var(--mono-font);
-  }
-  & #consoleSidebar #consoleAgentStrip button:hover { background: var(--mono-hov) }
-  & #consoleSidebar #consoleAgentStrip button[aria-pressed="true"] { background: var(--mono-act); color: var(--mono-tx) }
-  & #consoleSidebar #consoleAgentStrip button::after {
-    content: attr(data-mono-status); margin-left: auto; color: var(--mono-tx3);
-    font: 400 12px var(--mono-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  & #consoleSidebar .console-view-bar { order: 3; padding: 3px 8px }
-  & #consoleSidebar .console-view-switch { padding: 0; gap: 3px; background: transparent }
-  & #consoleSidebar .console-view-switch button { min-height: 26px; height: 26px; border-radius: 5px; color: var(--mono-tx2) }
-  & #consoleSidebar .console-view-switch button[aria-checked="true"] { background: var(--mono-act); box-shadow: none; color: var(--mono-tx) }
-  & #consoleSidebar .console-side-scroll { order: 4; scrollbar-width: thin }
-  & #consoleSidebar .console-side-foot { order: 5; min-height: 40px; background: var(--mono-side); color: var(--mono-tx3) }
+  & :is(#consoleNewGroupBtn,.list-display,#consoleAgentStrip) { display: none !important }
+  & #consoleSidebar .mono-agents { order: 3; display: flex; gap: 2px; padding: 2px 10px 6px }
+  & #consoleSidebar .mono-agents[hidden] { display: none }
+  & .mono-agent { display: inline-flex; align-items: center; justify-content: center; height: 28px; min-height: 28px; min-width: 36px; padding: 0 8px; gap: 4px; border: 0; border-radius: var(--tp-r-xs); background: transparent; color: var(--mono-tx2) }
+  & .mono-agent[aria-pressed="true"] { background: var(--mono-act); color: var(--mono-tx) }
+  & .mono-agent-count { font-size: 12px }
+  /* A <section>, so drop the page-wide card look (background, border, radius, margin) it would pick up. */
+  & #consoleSidebar .mono-waiting { order: 2; margin: 0; padding: 2px 8px 6px; border: 0; border-radius: 0; background: none; box-shadow: none }
+  & .mono-waiting-head { padding: 3px 10px 5px; font-size: 12px; color: var(--mono-tx3) }
+  & :is(.mono-waiting-row,.mono-waiting-more) { display: flex; align-items: center; width: 100%; height: 32px; min-height: 32px; text-align: left; gap: 8px; padding: 0 10px; border: 0; border-radius: var(--tp-r-xs); background: transparent; font-size: 13px; color: var(--mono-tx2) }
+  & :is(.mono-agent,.mono-waiting-row,.mono-waiting-more):hover { background: var(--mono-hov) }
+  & .mono-waiting-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  & .mono-waiting-when { font-size: 12px; font-weight: 400; color: var(--mono-tx3); flex: none }
+  & :is(.mono-agent,.mono-waiting-row,.mono-waiting-more) { font-weight: 400 }
+  & .mono-waiting-row :is(.mark,.mark-img) { width: 15px; height: 15px; flex: none }
+  & .mono-agent :is(.mark,.mark-img) { width: 16px; height: 16px; flex: none }
+  &[data-console-rows="compact"] { --mono-row-height: 28px }
+  &[data-console-rows="compact"] #consoleSidebar :is(.tree-row,.conv.console-conv-row,.mono-waiting-row) { min-height: 28px }
+  &[data-console-rows="compact"] #consoleSidebar .mono-waiting-row { height: 28px }
+  & :is(.mono-agent,.mono-waiting-row,.mono-waiting-more,#consoleViewMoreBtn,#monoViewMenu button):focus-visible { outline: 2px solid var(--mono-acc) }
+  & #consoleSidebar .console-view-bar { order: 4; display: none }
+  & #consoleSidebar .console-side-scroll { order: 5; scrollbar-width: thin }
+  & #consoleSidebar .console-side-foot { order: 6; min-height: 40px; background: var(--mono-side); color: var(--mono-tx3) }
   & #consoleSidebar :is(.tree-row,.conv.console-conv-row) {
-    border: 0; border-radius: 6px; min-height: 32px; margin-block: 0; color: var(--mono-tx2); font-size: 13px;
+    border: 0; border-radius: var(--tp-r-xs); min-height: 32px; margin-block: 0; color: var(--mono-tx2); font-size: 13px;
   }
   & #consoleSidebar :is(.conv.console-conv-row,.tree-row):hover { background: var(--mono-hov); box-shadow: none }
   & #consoleSidebar :is(.conv.console-conv-row,.tree-row).is-current { background: var(--mono-act); box-shadow: none }
   & #consoleSidebar :is(.conv.console-conv-row,.tree-row).is-current::after { content: none }
   & #consoleSidebar :is(.console-conv-row .ct,.tree-proj) { color: var(--mono-tx) }
-  & #consoleSidebar :is(.console-conv-row .cm,.tree-time) { font-size: 11px; color: var(--mono-tx3) }
+  & #consoleSidebar :is(.console-conv-row .cm,.tree-time) { font-size: 12px; color: var(--mono-tx3) }
   & #consoleSidebar .tree-add { height: 26px; width: 26px; margin: 0 }
   &:not([data-console-summary="1"]) #consoleSidebar {
-    & .conv.console-conv-row { height: 32px; align-items: center; padding-block: 0 }
+    & .conv.console-conv-row { height: var(--mono-row-height,32px); align-items: center; padding-block: 0 }
     & .tree-name small, & .console-conv-row .c2 { display: none }
     & .console-avatar-dot:not(.waiting) {
       background: var(--mono-side); border: 2px solid var(--mono-bd2); border-top-color: var(--mono-acc);
@@ -109,7 +101,7 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   }
   & .cg-navigation {
     left: 7px; top: 11px; width: 30px; height: 30px; min-height: 30px;
-    color: var(--mono-tx2); background: var(--mono-bg); box-shadow: none; border: 0; border-radius: 6px;
+    color: var(--mono-tx2); background: var(--mono-bg); box-shadow: none; border: 0; border-radius: var(--tp-r-xs);
   }
   &:not([data-sidebar-collapsed="1"]):not([data-cg-drawer="1"]) .cg-navigation { display: none }
   & #convView .cv-top {
@@ -123,7 +115,7 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   }
   & #convView .cv-top #cvTitle { min-width: 0; max-width: 50%; text-align:left; font: 600 14px var(--mono-font) }
   & #convView .cv-top > button[aria-label="对话菜单"] {order:1;flex:none}
-  & #convView .cv-top > button[aria-label="对话菜单"]:is(:hover,:focus-visible) {background:var(--mono-hov);border-radius:6px}
+  & #convView .cv-top > button[aria-label="对话菜单"]:is(:hover,:focus-visible) {background:var(--mono-hov);border-radius:var(--tp-r-xs)}
   & #convView .cv-top #ctxRing {order:3;flex:none}
   & #convView .cv-top #cvMeta { order:2; text-align:left; flex: 0 2 auto; min-width: 0; font-size: 12px; margin: 0; color: var(--mono-tx3) }
   & #convView .cv-console-tools {
@@ -132,16 +124,21 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   }
   & #convView .cv-top .cv-console-tools :is(button,.mono-split), & #convView #cvAgentSwitch {
     min-height: 28px; height: 28px; color: var(--mono-tx2); border: 0;
-    border-radius: 5px; background: transparent; box-shadow: none; font-size: 13px;
+    border-radius: var(--tp-r-xs); background: transparent; box-shadow: none; font-size: 13px;
   }
   & #convView .cv-console-tools :is(button,.mono-split):hover, & .cg-navigation:hover { background: var(--mono-hov) }
   & #convView .cv-top #cvPreviewProjectDir { width: auto; gap: 5px; padding-inline: 6px }
-  & #cvPreviewProjectDir::after { content: "文件预览"; white-space: nowrap }
+  & #cvPreviewProjectDir::after { content: "文件"; white-space: nowrap }
+  & #convView .cv-top :is(.cv-sidechat-btn, #cvPreviewProjectDir, .mono-split) {
+    display: inline-flex; align-items: center; gap: 6px; width: auto; height: 28px; min-height: 28px; padding: 0 8px;
+    border-radius: var(--tp-r-xs); font: 400 var(--tp-fs-ui)/var(--tp-lh-ui) var(--tp-font-ui);
+  }
+  & #convView .cv-top :is(.cv-sidechat-btn, #cvPreviewProjectDir, .mono-split) svg { width: 16px; height: 16px }
   & .mono-split { position: relative; display: inline-flex; align-items: center; gap: 5px; padding-inline: 6px; white-space: nowrap }
   & .mono-split svg { width: 15px; height: 15px }
   & .mono-split:focus-visible { outline: 2px solid var(--mono-acc) }
   & .mono-split:disabled { opacity: .5 }
-  & .mono-split[hidden] { display: none }
+  & #convView .cv-top :is(.cv-sidechat-btn, #cvPreviewProjectDir, .mono-split)[hidden] { display: none }
   /* Keep the per-chat reference-and-switch menu reachable even when the assistant list is open. */
   & #convView .cv-top #cvAgentSwitch {
     display: inline-flex; justify-content: center; width: 30px; padding: 0;
@@ -169,20 +166,7 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
     & .console-side-scroll { overflow: visible; flex: 1 0 auto }
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  html[data-console="1"][data-console-design="mono"] #consoleSidebar .console-avatar-dot:not(.waiting) {
-    animation: mono-shell-running 1s linear infinite;
-  }
-  @keyframes mono-shell-running { to { transform: rotate(360deg) } }
-}
 
-/* Project navigation: assistant heading, project, conversation, branch. */
-html[data-console="1"][data-console-design="mono"] #consoleSidebar:has(.console-project-host:not([hidden])) {
-  & .mono-agents::before, & #consoleAgentStrip button::after {display:none}
-  & #consoleAgentStrip {display:flex;gap:4px}
-  & #consoleAgentStrip button {flex:1;justify-content:center;gap:0;padding:0 4px;font-size:0;height:29px}
-  & #consoleAgentStrip button :is(.mark,.mark-img) {width:16px;height:16px}
-}
 html[data-console="1"] #consoleSidebar .console-project-host .nav-tree[role=tree] {
   --tree-line:var(--mono-bd2,var(--console-side-border));
   --tree-muted:var(--mono-tx3,var(--muted));
@@ -190,7 +174,7 @@ html[data-console="1"] #consoleSidebar .console-project-host .nav-tree[role=tree
   & > .tree-group + .tree-group {
     margin-top:9px;padding-top:8px;border-top:1px solid var(--tree-line);
   }
-  & .tree-row {min-width:0;gap:7px;padding-right:7px;min-height:30px;border-radius:6px}
+  & .tree-row {min-width:0;gap:7px;padding-right:7px;min-height:30px;border-radius:var(--tp-r-xs)}
   & .tree-row:focus-visible {outline:2px solid var(--mono-link,var(--blue));outline-offset:-2px}
   & .tree-row.tree-app {
     min-height:32px;padding-left:7px;margin:0;font:600 14px/20px var(--console-ui-font);
@@ -203,15 +187,9 @@ html[data-console="1"] #consoleSidebar .console-project-host .nav-tree[role=tree
   & .tree-count {flex:none;font:400 12px/18px var(--console-ui-font);font-variant-numeric:tabular-nums;color:var(--tree-muted)}
   & .tree-app + .tree-kids > .tree-kids-in {margin-left:15px;border-left:1px solid var(--tree-line);padding-left:6px}
   & .tree-row.tree-proj {padding-left:7px;font:400 13px/19px var(--console-ui-font);color:var(--mono-tx2,var(--text))}
-  & .tree-proj .fd {width:15px;height:15px;stroke-width:1.65;color:var(--tree-muted)}
+  & .tree-proj .fd {width:15px;height:15px;color:var(--tree-muted)}
   & .tree-proj[aria-expanded=true] {color:var(--mono-tx,var(--text));font-weight:600}
   & .tree-proj[aria-expanded=true] .fd {color:var(--mono-acc,var(--blue))}
-  & .tree-proj .tree-add {position:absolute;right:24px;width:26px;height:26px;opacity:0;pointer-events:none}
-  & .tree-add svg {width:16px;height:16px}
-  & .tree-add:hover {background:var(--mono-act,var(--console-side-active))}
-  & .tree-proj:has(.tree-add) .tree-count {min-width:21px;text-align:center}
-  & .tree-proj:is(:hover,:focus-within) .tree-add {opacity:1;pointer-events:auto}
-  & .tree-proj:is(:hover,:focus-within):has(.tree-add) .tree-count {visibility:hidden}
   & .tree-proj + .tree-kids > .tree-kids-in {margin-left:14px;border-left:1px solid var(--tree-line)}
   & .tree-row:is(.tree-item,.tree-more) {padding-left:24px;font-size:13px}
   & .tree-item .tree-name {color:var(--mono-tx2,var(--text))}
@@ -225,3 +203,5 @@ html[data-console="1"] #consoleSidebar .console-project-host .nav-tree[role=tree
     & .tree-proj:has(.tree-add) .tree-count {visibility:hidden}
   }
 }
+
+html[data-console="1"] .mono-waiting-mark{display:inline-grid;place-items:center;flex:0 0 16px;width:16px;height:16px;border-radius:var(--tp-r-lg);background:var(--red);color:white;font-size:12px;font-weight:600}

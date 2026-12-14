@@ -105,15 +105,17 @@ def test_workspace_in_edge():
         for selector in ['.cprev-markdown p','#cvMsgs .prose-fence code']:
             node=session.send('DOM.querySelector',dict(nodeId=session.send('DOM.getDocument')['root']['nodeId'],selector=selector))
             fonts=session.send('CSS.getPlatformFontsForNode',node)['fonts']
-            assert any(font['familyName'].startswith('Source Serif') and font['glyphCount'] for font in fonts),fonts
+            assert any(font['familyName'] in ('Segoe UI', 'Segoe UI Variable Text', 'Microsoft YaHei UI') and font['glyphCount'] > 0 for font in fonts),fonts
         p.evaluate("consoleAuxUI.openPreview({target:{...cur},href:'D:/work/docs/read.html'})")
         frame=p.frame_locator('.cprev-frame')
         expect(frame.locator('p')).to_have_text('Source Serif Sample')
-        assert frame.locator('p').evaluate('async e=>{await document.fonts.ready;return [...document.fonts].some(f=>f.family.includes("Source Serif")&&f.status==="loaded")}')
+        assert frame.locator('p').evaluate('async e=>{await document.fonts.ready;return ![...document.fonts].some(f=>f.family.includes("Source Serif")) && getComputedStyle(document.body).fontFamily.startsWith(\'"Segoe UI Variable Text"\')}')
         assert frame.locator('img').evaluate("async img=>{await img.decode();return img.naturalWidth>0}")
         p.evaluate('consoleAuxUI.closeAll()')
         p.evaluate("renderRuntime({model:'demo',context_state:'available',percent:67,used_tokens:670,context_window:1000})")
-        p.locator('#ctxRing').click()
+        # 12-14 Q4: the console hides #ctxRing; the meter at the composer's bottom-right opens the same sheet.
+        p.locator('#usageMeter').click()
+        p.locator('#usageMeterPop').get_by_role('button', name='会话状态').click()
         expect(p.locator('#runtimeSheet .runtime-meter')).to_have_text('67%')
         p.keyboard.press('Escape')
         p.evaluate("codexUI.previewImage({url:'/apple-touch-icon.png',name:'image.png'})")
@@ -271,7 +273,7 @@ def test_second_tile_images_and_isolated_drafts():
                 'nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1)')
             image(third,'drop')
             third.locator('.cw-head button').last.click()
-            p.locator('.cw-undo button').click()
+            p.locator('#consoleUndoBar button').click()
             expect(third.locator('.cside-photo')).to_have_count(1)
             second.locator('textarea').fill('看这张图')
             with p.expect_response('**/api/agents/codex/send'):
@@ -296,7 +298,7 @@ def test_second_tile_images_and_isolated_drafts():
                 dict(name='note.md',mimeType='text/markdown',buffer=b'## Test'))
             expect(third.locator('.cside-document')).to_contain_text('note.md')
             third.locator('.cw-head button').last.click()
-            p.locator('.cw-undo button').click()
+            p.locator('#consoleUndoBar button').click()
             expect(third.locator('.cside-picker-val')).to_have_text(['Other model','高'])
             expect(third.locator('.cside-document')).to_contain_text('note.md')
             expect(second.locator('.cside-picker-val')).to_have_text(['GPT-6.3-Astra','低'])

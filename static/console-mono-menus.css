@@ -23,7 +23,7 @@ html[data-console="1"][data-console-design="mono"] :is(.sheet, #newPicker).popov
     overscroll-behavior: contain;
     scrollbar-width: thin;
     border: 1px solid var(--mono-mbd) !important;
-    border-radius: 8px;
+    border-radius: var(--tp-r-md);
     background: var(--mono-menu) !important;
     box-shadow: var(--mono-sh) !important;
     backdrop-filter: none;
@@ -85,7 +85,7 @@ html[data-console="1"][data-console-design="mono"] :is(.sheet, #newPicker).popov
     padding: 5px 8px;
     margin: 0;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--tp-r-sm);
     box-shadow: none;
     color: var(--mono-tx);
     background: transparent;
@@ -129,8 +129,8 @@ html[data-console="1"][data-console-design="mono"] :is(.sheet, #newPicker).popov
   & :is(.sh-body > .big, #newFastRow) {
     display: flex; align-items: center; gap: 6px; width: fit-content;
     margin: 4px 0 0; padding: 4px 8px; min-height: 30px;
-    color: var(--mono-tx); background: var(--mono-sf); border-radius: 5px;
-    font: 500 13px/18px var(--mono-font);
+    color: var(--mono-tx); background: var(--mono-sf); border-radius: var(--tp-r-xs);
+    font: 400 13px/18px var(--mono-font);
   }
   & input { accent-color: var(--mono-sel) }
   & .new-search { padding: 2px 2px 4px; background: var(--mono-menu) }
@@ -143,7 +143,7 @@ html[data-console="1"][data-console-design="mono"] :is(.sheet, #newPicker).popov
   }
   & #newSearch, &#monoSplitPicker input {
     padding: 5px 8px; min-height: 30px; color: var(--mono-tx); background: var(--mono-in);
-    border: 1px solid var(--mono-bd2); border-radius: 5px; font: inherit;
+    border: 1px solid var(--mono-bd2); border-radius: var(--tp-r-xs); font: inherit;
   }
   & #newPickerResults { max-height: none; overflow: visible }
   & .new-pick-row {

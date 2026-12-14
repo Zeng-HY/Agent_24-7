@@ -42,6 +42,11 @@
   }
   // Control observations may enrich a visible source node, never create a tail.
   function sourceRow(rows,id){return id&&rows.find(r=>r.message&&(r.message.id===id||r.message.source_id===id));}
+  function annotate(row,item){
+    if(item.state==='cancelled')return;
+    if(item.reply_text && (item.reason_code || item.delivered_as==='steer'))row.delivery_note=item.reply_text;
+    if(item.delivered_as==='queued' && ['after_turn','backend_session'].includes(item.reason_code))row.delivery_cancel=item.rid;
+  }
   function decorate(rows){
     for(let i=rows.length-1;i>=0;i--)if(rows[i].key?.startsWith('pending:'))rows.splice(i,1);
     const control=window.codexUI?.observations()||{},items=window.workspaceUI?.observations()||[];
@@ -49,11 +54,12 @@
     for(const item of items){
       const candidates=rows.filter(r=>r.message?.role==='user'&&!claimed.has(r)&&matches(r.message,item));
       const row=candidates.length===1?candidates[0]:null;
-      if(row){claimed.add(row);row.key='outbox:'+item.rid;row.images=row.images||item.images?.map(v=>v.meta).filter(Boolean);row.receipt={k:'done',text:'电脑已接收'};window.workspaceUI?.acceptSource(item.rid,row.message);continue;}
+      if(row){annotate(row,item);claimed.add(row);row.key='outbox:'+item.rid;row.images=row.images||item.images?.map(v=>v.meta).filter(Boolean);row.receipt={k:'done',text:'电脑已接收'};window.workspaceUI?.acceptSource(item.rid,row.message);continue;}
       if(item.recorded||item.resolution?.status==='recorded')continue;
-      if(item.state==='queued'||item.body?.intent==='queue'&&['sending','queued','unconfirmed','cancelled'].includes(item.state))continue;
+      if(!item.delivered_as && (item.state==='queued'||item.body?.intent==='queue'&&['sending','queued','unconfirmed','cancelled'].includes(item.state)))continue;
       const positioned=item.position_version===2&&Object.hasOwn(item,'predecessor')&&!window.readingUI?.historyWindow;
       const bubble={key:'outbox:'+item.rid,workspace:{...item,body:undefined},created:item.started/1000};
+      annotate(bubble,item);
       if(positioned){const before=rows.length;place(rows,bubble,item);if(rows.length>before)continue;}
       unresolved.push(item);
     }

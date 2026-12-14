@@ -340,6 +340,24 @@ def conversation_row(item, *, include_children=True):
     return row
 
 
+def latest_checklist(messages):
+    for row in reversed(messages[-2000:]):
+        if not isinstance(row, dict) or row.get("role") != "plan":
+            continue
+        items = row.get("items")
+        if not isinstance(items, list) or not items:
+            continue
+        steps = []
+        for item in items:
+            if isinstance(item, dict):
+                status = item.get("status")
+                if status not in ("pending", "in_progress", "completed", "skipped", "failed"):
+                    status = "pending"
+                steps.append({"text": item.get("text", ""), "status": status})
+        return {"items": steps, "updated": row.get("time", ""), "source": row.get("tool", "")}
+    return None
+
+
 class History:
     def __init__(self,roots=None,secret='',warm=None,delegations=None,refresh=None):
         self.delegations=delegations
@@ -597,7 +615,7 @@ class History:
               for v in found]
         return status_resolver(rows) if status_resolver else rows
 
-    def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None,group_delegated=False):
+    def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None,group_delegated=False,tree_sources=None):
         """One page of conversations. `apps` (when given) is the assistants this client can read: they are left
         out before the page and its total are counted, so an old phone's page is not shortened by ones it cannot see."""
         self.watch()
@@ -621,7 +639,7 @@ class History:
             if filter_before_tree:
                 found=[v for v in found if v.get('status')==status]
                 stray=[v for v in stray if v.get('status')==status]
-            forest=self.delegations.build_tree(found)
+            forest=self.delegations.build_tree(found,sources=tree_sources)
             if wanted is None or query:
                 found=list(delegations.walk(forest)) if query else forest
             else:
@@ -673,7 +691,7 @@ class History:
     def _tree_row(self,item):
         return self.child_row(item)|self._tree_fields(item)
 
-    def children(self,app,tid,offset=0,limit=50,group_delegated=False,apps=None,status_resolver=None):
+    def children(self,app,tid,offset=0,limit=50,group_delegated=False,apps=None,status_resolver=None,tree_sources=None):
         """More children of one conversation, or more of the Ungrouped bucket, past the first CHILDREN_SHOWN."""
         from agents import registry
         from agents.base import AgentError, UnknownAgent, Unsupported
@@ -682,7 +700,7 @@ class History:
             if group_delegated and self.delegations is not None:
                 import delegations
                 catalog=[v for v in self.catalog() if apps is None or v['app'] in apps]
-                forest=self.delegations.build_tree(self._delegation_catalog(catalog,status_resolver))
+                forest=self.delegations.build_tree(self._delegation_catalog(catalog,status_resolver),sources=tree_sources)
                 if any(delegations.key(leaf)==(app,tid) for root in forest for branch in root['children']
                        for leaf in branch['children']):
                     return {'items':[],'total':0,'offset':max(0,offset)}
@@ -838,7 +856,7 @@ class History:
                 message={**message,'length':len(text),'truncated':len(text)>6000}
                 if len(text)>6000:message['text']=text[:6000]
             messages.append(message)
-        return {**page,'messages':messages}
+        return {**page,'messages':messages,'checklist':None}
 
     def public_message(self,m,item=None,entry=None,full=False,lite=False,app=None,tid=None,
                        agent=None,cache_on=None):
@@ -884,6 +902,9 @@ class History:
                     candidate=entry.by_id.get(ledger['message_id'])
                     if candidate and candidate.get('role')=='user':m=candidate
                 result={'request_id':rid,'status':'recorded' if m else 'unresolved'}
+                # 12-14: the seven ledger fields of the shared interface, with their defaults when there is no record
+                from codex_control import delivery_fields
+                result.update(delivery_fields(ledger))
                 if m:result.update(message_id=m['id'],source_id=m.get('source_id'),order=m.get('order'),turn_id=m.get('turn_id'),evidence='source_client_id' if by_request.get(rid) is m else 'delivery_ledger_identity')
                 elif ledger:result['delivery_state']=ledger.get('state')
                 out.append(result)
@@ -943,7 +964,7 @@ class History:
                        'turn_ended':pc_clock.to_true_seconds(seconds(tr.get('ended_at')))}
                 items.append(self.public_message(timed,item=item,entry=entry,lite=lite,app=app,tid=tid,
                                                  cache_on=m))
-            return chats.public(item)|self._lineage_meta(app,tid)|{'messages':items, 'status':chats._status(entry.state,entry.mtime/1e9),
+            return chats.public(item)|self._lineage_meta(app,tid)|{'messages':items, 'checklist':latest_checklist(rows), 'status':chats._status(entry.state,entry.mtime/1e9),
                 'size':entry.size,'runtime':agent.runtime(entry.path),'modified':entry.mtime//1000000,
                 # 0.6.4: the turn's own times, Unix seconds; each message of that turn carries them too.
                 'turn_started':pc_clock.to_true_seconds(seconds(clock.get('started_at'))),

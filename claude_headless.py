@@ -111,13 +111,177 @@ _REFUSALS = {
 def _refusal(reason: str, locked: bool = False, **fields) -> chats.InputNotSubmitted:
     return chats.InputNotSubmitted(_REFUSALS[reason][1 if locked else 0].format(**fields))
 
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 _AUTH_CACHE: tuple[float, str, tuple[bool, int], bool] | None = None
 _OCCUPANCY_CACHE: tuple[float, set[str], set[str], bool] | None = None
 _LOG = None
 _ACTIVE_PIDS: set[int] = set()
 _ACTIVE_CLIS: set[str] = set()
 _ACTIVE_PROCS: dict[str, subprocess.Popen] = {}
+
+
+KEEP_MAX = 3
+KEEP_STALE_SECONDS = 1200
+KEEP_SWEEP_SECONDS = 30
+KEEP_CLOSE_WAIT = 10
+_KEEP = [True]
+_KEEPERS: dict[str, dict] = {}
+_sweeper = None
+
+
+def keep_enabled() -> bool:
+    with _LOCK:
+        return _KEEP[0]
+
+
+def set_keep_enabled(value: bool):
+    with _LOCK:
+        _KEEP[0] = value
+
+
+def open_subagents(tpath) -> int:
+    if not tpath:
+        return 0
+    directory = Path(tpath).with_suffix("") / "subagents"
+    if not directory.is_dir():
+        return 0
+    cutoff = time.time() - KEEP_STALE_SECONDS
+    count = 0
+    for log in directory.glob("agent-*.jsonl"):
+        try:
+            if log.stat().st_mtime < cutoff:
+                continue
+        except OSError:
+            continue
+        try:
+            meta = json.loads(log.with_suffix(".meta.json").read_bytes())
+        except (OSError, ValueError):
+            meta = {}
+        if not isinstance(meta, dict) or meta.get("finished") is not True:
+            count += 1
+    return count
+
+
+def _close_keeper(key, expected=None, idle_only=False):
+    with _LOCK:
+        entry = _KEEPERS.get(key)
+        if not entry or (expected is not None and entry is not expected):
+            return
+        if idle_only and (entry["busy"] or key in _NEXT_TURN_CTX):
+            return
+        proc = _KEEPERS.pop(key)["proc"]
+    try:
+        proc.stdin.close()
+    except Exception:
+        pass
+
+    def reap():
+        try:
+            proc.wait(timeout=KEEP_CLOSE_WAIT)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    threading.Thread(target=reap, daemon=True).start()
+
+
+def _enforce_limit(keep):
+    while True:
+        with _LOCK:
+            live = [(key, entry) for key, entry in _KEEPERS.items() if entry["proc"].poll() is None]
+            if len(live) <= KEEP_MAX:
+                return
+            key, victim = min(((k, e) for k, e in live if k != keep),
+                              key=lambda pair: (pair[1]["busy"], pair[1]["used"]))
+        _close_keeper(key, victim)
+
+
+def _turn_ended(key, proc):
+    with _LOCK:
+        entry = _KEEPERS.get(key)
+        if not entry or entry["proc"] is not proc:
+            return
+        entry["turn_result"].set()
+        entry.update(busy=False, used=time.monotonic(), idle_sweeps=0)
+        path = entry["tpath"]
+    if open_subagents(path):
+        _enforce_limit(key)
+    else:
+        _close_keeper(key, entry, idle_only=True)
+    _flush_next_turn(key)
+
+
+def _keeper_sweep():
+    global _sweeper
+    while True:
+        time.sleep(KEEP_SWEEP_SECONDS)
+        with _LOCK:
+            if not _KEEPERS:
+                _sweeper = None
+                return
+            candidates = []
+            for key, entry in list(_KEEPERS.items())[:KEEP_MAX]:
+                if entry["proc"].poll() is not None:
+                    del _KEEPERS[key]
+                elif not entry["busy"]:
+                    candidates.append((key, entry, entry["used"], entry["tpath"]))
+        for key, entry, used, path in candidates:
+            count = open_subagents(path)
+            with _LOCK:
+                if _KEEPERS.get(key) is not entry or entry["busy"] or entry["used"] != used:
+                    continue
+                entry["idle_sweeps"] = 0 if count else entry["idle_sweeps"] + 1
+                expired = entry["idle_sweeps"] >= 2
+            if expired:
+                _close_keeper(key, entry, idle_only=True)
+
+
+def _register_keeper(key, entry):
+    global _sweeper
+    with _LOCK:
+        _KEEPERS[key] = entry
+        if _sweeper is None:
+            _sweeper = threading.Thread(target=_keeper_sweep, daemon=True)
+            _sweeper.start()
+
+
+def send_to_keeper(cli_id, user_msg):
+    key = cli_id.lower()
+    with _LOCK:
+        entry = _KEEPERS.get(key)
+        if not entry:
+            return None
+        proc = entry["proc"]
+        if proc.poll() is not None:
+            del _KEEPERS[key]
+            return None
+        if entry["busy"]:
+            return None
+        result = threading.Event()
+        entry.update(turn_result=result, busy=True, used=time.monotonic(), idle_sweeps=0)
+        receipt = proc, entry["errors"], entry["exited"], result
+    try:
+        proc.stdin.write(json.dumps(user_msg, ensure_ascii=False) + "\n")
+        proc.stdin.flush()
+    except Exception:
+        _close_keeper(key, entry)
+        return None
+    return receipt
+
+
+def keeper_fields(tid):
+    try:
+        item = chats.find("claude", tid)
+    except chats.ChatError:
+        return {"background_tasks": 0, "keeper": False}
+    key = str(item.get("cli") or (tid[6:] if tid.startswith("local_") else "")).strip().lower()
+    with _LOCK:
+        entry = _KEEPERS.get(key)
+        alive = bool(entry and entry["proc"].poll() is None)
+    return {"background_tasks": open_subagents(chats.conv_path({"app": "claude", **item})), "keeper": alive}
+
 
 
 def reset_caches() -> None:
@@ -362,9 +526,148 @@ def desktop_occupied_cli_ids(*, force: bool = False) -> set[str]:
     return out
 
 
-def is_busy_headless(cli_id: str) -> bool:
+NEXT_TURN_MAX = 10
+_NEXT_TURN_CTX: dict[str, tuple[Any, dict]] = {}
+
+
+def _queue_path(key):
+    import app_paths
+    if not re.fullmatch(r"[a-z0-9_-]{1,128}", key):
+        raise chats.InputNotSubmitted("后台会话编号无效")
+    return Path(app_paths.DATA) / "claude-queues" / f"next-{key}.json"
+
+
+def _save_queue(path, data):
+    if not data["items"]:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
+    os.replace(tmp, path)
+
+
+def enqueue_next_turn(server, item, cli_id, tid, text, images, request_id, draft_id=""):
+    key = cli_id.strip().lower()
+    path = _queue_path(key)
     with _LOCK:
-        return str(cli_id or "").strip().lower() in _ACTIVE_CLIS
+        data = json.loads(path.read_bytes()) if path.exists() else dict(cli_id=key, tid=tid, items=[])
+        items = data["items"]
+        if not any(row["request_id"] == request_id for row in items):
+            if len(items) >= NEXT_TURN_MAX:
+                raise chats.InputNotSubmitted("后台会话已排了 10 条，请等这一轮结束")
+            items.append(dict(request_id=request_id, draft_id=draft_id, text=text, images=images, at=time.time()))
+            _save_queue(path, data)
+        _NEXT_TURN_CTX[key] = server, item
+        return len(items)
+
+
+def queue_delivery(server, item, tid, text, images, body, details):
+    rid = body["request_id"]
+    with _LOCK:
+        previous = server.codex._begin(rid, tid, body)
+        if previous:
+            return previous
+        try:
+            enqueue_next_turn(server, item, item["cli"], tid, text, images, rid, body.get("draft_id", ""))
+        except chats.SendNotSubmitted as exc:
+            codex_control.reject_delivery(server.codex, rid, exc)
+            raise
+        result = {**details, "queued": True, "delivery_state": "queued"}
+        server.codex._finish(rid, result)
+    is_alive(item["cli"])
+    return result
+
+
+def cancel_next_turn(cli_id, request_id):
+    key = cli_id.strip().lower()
+    path = _queue_path(key)
+    with _LOCK:
+        if not path.exists():
+            return False
+        data = json.loads(path.read_bytes())
+        items = [row for row in data["items"] if row["request_id"] != request_id]
+        if len(items) == len(data["items"]):
+            return False
+        _save_queue(path, {**data, "items": items})
+        if not items:
+            _NEXT_TURN_CTX.pop(key, None)
+        return True
+
+
+def _flush_next_turn(key):
+    from types import SimpleNamespace
+    with _LOCK:
+        if key not in _NEXT_TURN_CTX:
+            return
+        proc = _ACTIVE_PROCS.get(key)
+        if proc is not None and proc.poll() is None and _KEEPERS.get(key, {}).get("busy", True):
+            return
+        path = _queue_path(key)
+        if not path.is_file():
+            return
+        server, item = _NEXT_TURN_CTX.pop(key)
+        data = json.loads(path.read_bytes())
+        path.unlink()
+
+    def dispatch():
+        rows = data["items"]
+        images = [img for row in rows for img in row["images"]]
+        text = "\n\n".join(row["text"] for row in rows)
+        try:
+            result = send_existing_headless(SimpleNamespace(server=server, queued_dispatch=True), item,
+                                            data["tid"], text, images[:5],
+                                            {"request_id": rows[0]["request_id"], "silent": True},
+                                            allow_window_fallback=False)
+            used = 0
+            for row in rows:
+                used += len(row["images"])
+                from agents.base import send_details
+                receipt = {**result, **send_details(row, "queued", "backend_session")}
+                if used > 5 and row["images"]:
+                    receipt["last_error_text"] = "只带了前 5 张图片"
+                server.codex._finish(row["request_id"], receipt)
+        except chats.SendNotSubmitted as exc:
+            for row in rows:
+                codex_control.reject_delivery(server.codex, row["request_id"], exc)
+    threading.Thread(target=dispatch, name="claude-next-" + key[:8], daemon=True).start()
+
+
+def drop_stale_next_turns(server):
+    count = 0
+    directory = _queue_path("index").parent
+    with _LOCK:
+        for path in directory.glob("next-*.json"):
+            data = json.loads(path.read_bytes())
+            for row in data["items"]:
+                server.codex._finish(row["request_id"], dict(ok=False, state="rejected", delivery_state="rejected",
+                    request_id=row["request_id"], last_error_code="serve_restarted",
+                    last_error_text="遥应重启了，这条没有发出，请重发", retryable=True))
+                count += 1
+            path.unlink()
+    return count
+
+
+def is_alive(cli_id: str) -> bool:
+    key = str(cli_id or "").strip().lower()
+    with _LOCK:
+        proc = _ACTIVE_PROCS.get(key)
+        if proc is not None and proc.poll() is None:
+            return True
+        _ACTIVE_CLIS.discard(key)
+        if proc is not None:
+            _ACTIVE_PROCS.pop(key, None)
+            _ACTIVE_PIDS.discard(proc.pid)
+    _flush_next_turn(key)
+    return False
+
+
+def is_busy_headless(cli_id: str) -> bool:
+    if not is_alive(cli_id):
+        return False
+    with _LOCK:
+        return _KEEPERS.get(cli_id.strip().lower(), {}).get("busy", True)
+
 
 
 def stop_headless(cli_id: str) -> bool:
@@ -374,6 +677,7 @@ def stop_headless(cli_id: str) -> bool:
         return False
     with _LOCK:
         proc = _ACTIVE_PROCS.get(key)
+        _KEEPERS.pop(key, None)
     if proc is None or proc.poll() is not None:
         return False
     try:
@@ -930,6 +1234,8 @@ def _spawn_turn(
     fork_from_cli: str | None = None,
     spawned_from: dict[str, Any] | None = None,
     write_index: bool = True,
+    keep_open: bool = False,
+    tpath: Path | None = None,
 ) -> tuple[subprocess.Popen, list[str], threading.Event, threading.Event]:
     args = [
         str(exe),
@@ -996,6 +1302,8 @@ def _spawn_turn(
                             errors.append(evt["result"])
                         elif evt.get("type") == "result" and not evt.get("is_error"):
                             got_result.set()
+                        if keep_open and evt.get("type") == "result":
+                            _turn_ended(cli_id.lower(), proc)
             if proc.stderr is not None:
                 err_txt = proc.stderr.read().strip()
                 if err_txt:
@@ -1009,9 +1317,11 @@ def _spawn_turn(
             exited.set()
             with _LOCK:
                 _ACTIVE_PIDS.discard(proc.pid)
-                _ACTIVE_CLIS.discard(cli_id.lower())
                 if _ACTIVE_PROCS.get(cli_id.lower()) is proc:
+                    _ACTIVE_CLIS.discard(cli_id.lower())
                     _ACTIVE_PROCS.pop(cli_id.lower(), None)
+                if _KEEPERS.get(cli_id.lower(), {}).get("proc") is proc:
+                    del _KEEPERS[cli_id.lower()]
             if write_index:
                 write_session_index(
                     cli_id,
@@ -1021,12 +1331,17 @@ def _spawn_turn(
                     permission_mode=perm_cli,
                     spawned_from=spawned_from,
                 )
+            _flush_next_turn(cli_id.lower())
 
     try:
         assert proc.stdin is not None
         proc.stdin.write(json.dumps(user_msg, ensure_ascii=False) + "\n")
         proc.stdin.flush()
-        proc.stdin.close()
+        if keep_open:
+            _register_keeper(cli_id.lower(), dict(proc=proc, busy=True, used=time.monotonic(), tpath=tpath,
+                                                 errors=errors, exited=exited, turn_result=got_result, idle_sweeps=0))
+        else:
+            proc.stdin.close()
     except Exception as exc:
         with _LOCK:
             _ACTIVE_PIDS.discard(proc.pid)
@@ -1041,6 +1356,13 @@ def _spawn_turn(
 
     threading.Thread(target=_drain, name=f"claude-headless-{cli_id[:8]}", daemon=True).start()
     return proc, errors, exited, got_result
+
+
+def delivery_match(path, offset, text):
+    match = getattr(chats, "claude_delivery_match", None)
+    if match is not None:
+        return match(path, offset, text)
+    return {"stage": chats.claude_delivery_stage(path, offset, text), "uuid": ""}
 
 
 def _wait_transcript_delivery(
@@ -1058,7 +1380,7 @@ def _wait_transcript_delivery(
     while time.monotonic() < deadline:
         if path.is_file():
             if expected_text:
-                stage = chats.claude_delivery_stage(path, offset, expected_text)
+                stage = delivery_match(path, offset, expected_text)["stage"]
                 if stage == "received":
                     return True
                 if is_slash and chats.file_size(path) > offset:
@@ -1075,7 +1397,7 @@ def _wait_transcript_delivery(
             return True
         if exited.is_set():
             # Give filesystem one final check right after exit
-            if path.is_file() and expected_text and chats.claude_delivery_stage(path, offset, expected_text) == "received":
+            if path.is_file() and expected_text and delivery_match(path, offset, expected_text)["stage"] == "received":
                 return True
             if is_slash and not errors and (path.is_file() and chats.file_size(path) >= offset):
                 return True
@@ -1130,6 +1452,8 @@ def run_new_headless(svc: Any, rid: str, data: dict, trace: Any) -> None:
         cwd=cwd,
         resume=resume,
         user_msg=user_msg,
+        keep_open=keep_enabled(),
+        tpath=tpath,
         model_id=model_id,
         effort_cli=effort_cli,
         perm_cli=perm_cli,
@@ -1244,7 +1568,9 @@ def send_existing_headless(
 
     request_id = str(body.get("request_id", ""))
     recorded = False
-    if images or codex_control.recordable(request_id):
+    if getattr(handler, 'queued_dispatch', False) is True:
+        recorded = True
+    elif images or codex_control.recordable(request_id):
         previous = handler.server.codex._begin(request_id, tid, body)
         if previous:
             return previous
@@ -1257,18 +1583,26 @@ def send_existing_headless(
 
     try:
         user_msg = build_stream_user_message(text, images)
-        _proc, errors, exited, got_result = _spawn_turn(
-            exe,
-            cli_id=cli_id,
-            cwd=cwd,
-            resume=True,
-            user_msg=user_msg,
-            model_id=model_id,
-            effort_cli=effort_cli,
-            perm_cli=perm_cli,
-            title=str(item.get("title") or ""),
-            write_index=headless_born,
-        )
+        kept = send_to_keeper(cli_id, user_msg)
+        if kept is None:
+            with _LOCK:
+                if _KEEPERS.get(cli_id.lower(), {}).get("busy"):
+                    raise _refusal("busy", locked)
+            kept = _spawn_turn(
+                exe,
+                cli_id=cli_id,
+                cwd=cwd,
+                resume=True,
+                keep_open=keep_enabled(),
+                tpath=tpath,
+                user_msg=user_msg,
+                model_id=model_id,
+                effort_cli=effort_cli,
+                perm_cli=perm_cli,
+                title=str(item.get("title") or ""),
+                write_index=headless_born,
+            )
+        _proc, errors, exited, got_result = kept
         delivered = _wait_transcript_delivery(tpath, offset, text, bool(images), exited, errors, got_result)
     except chats.SendNotSubmitted as exc:
         if recorded:
@@ -1288,6 +1622,10 @@ def send_existing_headless(
         "text": "已在后台交给 Claude",
         "accepted_at": int(time.time() * 1000),
     }
+    if delivered and tpath and text:
+        message_id = delivery_match(tpath, offset, text).get("uuid")
+        if message_id:
+            result["evidence"] = {"source": "conversation_record", "message_id": message_id}
     if body.get("references") or images:
         result["check_text"] = text
     if recorded:
@@ -1303,6 +1641,7 @@ def create_sidechat_headless(
     cwd: str,
     text: str,
     quote: str = "",
+    context: str = "",
     mode: str = "side_chat",
     settings: dict | None = None,
 ) -> dict[str, Any]:
@@ -1322,6 +1661,9 @@ def create_sidechat_headless(
     if clean_quote:
         quoted_lines = "\n".join("> " + line for line in clean_quote[:2400].splitlines())
         prompt_text = f"{quoted_lines}\n\n{clean_text}"
+
+    if context:
+        prompt_text = f"{context}\n\n{prompt_text}"
 
     new_cli_id = str(uuid.uuid4())
     new_tid = f"local_{new_cli_id}"
@@ -1376,6 +1718,8 @@ def create_sidechat_headless(
         cwd=cwd,
         resume=False,
         user_msg=user_msg,
+        keep_open=keep_enabled(),
+        tpath=tpath,
         model_id=model_id,
         effort_cli=effort_cli,
         perm_cli=perm_cli,

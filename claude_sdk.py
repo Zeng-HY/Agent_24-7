@@ -249,23 +249,9 @@ def _config(raw):
 
 
 def _usage(raw):
-    """Normalize quota windows and render local reset times."""
-    windows = []
-    for key, minutes, kind, label, name in [("five_hour", 300, "5h", "5-hour limit", "5 小时"),
-                                            ("seven_day", 10080, "7d", "Weekly limit", "7 天")]:
-        row = (raw.get("rate_limits") or {}).get(key)
-        if not row:
-            continue
-        reset = row.get("resets_at")
-        stamp = int(datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp()) if reset else None
-        dt = datetime.fromtimestamp(stamp) if stamp else None
-        prefix = f"{dt.month}月{dt.day}日 " if dt and stamp-time.time() > 86400 else ""
-        used = row.get("utilization")
-        windows.append(dict(minutes=minutes, kind=kind, label=label, name=name, resets_at=stamp,
-                            resets_text=prefix + dt.strftime("%H:%M") if dt else "",
-                            used_percent=round(float(used if used is not None else row.get("utilization_precise") or 0))))
-    return dict(source="backend", windows=windows, text=" · ".join(f"{w['name']} {w['used_percent']}%" for w in windows),
-                extra_usage=raw.get("extra_usage"), subscription_type=raw.get("subscription_type") or "", minimized=False)
+    """Normalize quota windows and render local reset times (claude_usage.py, shared with the cache)."""
+    import claude_usage
+    return claude_usage.from_get_usage(raw)
 
 
 _cache = {}

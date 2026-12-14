@@ -54,11 +54,11 @@ def test_desktop_switch_drop_and_send():
         elif path == "/api/files/upload":
             uploads.append(query)
             route.fulfill(json={"kind": "file", "upload": str(len(uploads)), "name": "项目清单.xlsx"})
-        elif path.endswith("/send"):
+        elif path == "/api/agents/codex/send":
             payload = route.request.post_data_json
             sends.append(payload)
-            route.fulfill(json={"accepted": True, "delivery_state":
-                                "queued" if payload.get("intent") == "queue" else "accepted"})
+            route.fulfill(json={"ok": True, "request_id": payload["request_id"], "draft_id": payload["draft_id"],
+                                "delivered_as": "send", "reason_code": "", "text": ""})
         else:
             route.fulfill(json={"items": [], "ok": True})
 
@@ -85,7 +85,7 @@ def test_desktop_switch_drop_and_send():
         page.wait_for_function("referencesUI.pendingCount() === 0")
         assert len(uploads) == 2 and uploads[0]["draft"] == ["draft"] and uploads[1]["id"] == ["same-id"]
         page.evaluate("""() => codexUI.addImported(cur,{id:'photo', name:'photo.jpg'}, {size:5})""")
-        page.locator('#consoleAgentStrip [data-app="codex"]').click()
+        page.locator('#convList [data-key="codex:same-id"]').first.click()
         expect(page.locator(".generic-choice-tools")).to_have_count(0)
         expect(page.locator('.cv-row .composer-tools:visible')).to_have_count(1)
         expect(page.locator(".cv-row .stop-turn:visible")).to_have_count(1)
@@ -99,9 +99,10 @@ def test_desktop_switch_drop_and_send():
             expect(page.locator("#cvBtn")).to_be_visible()
             expect(page.locator(".cv-row .stop-turn:visible")).to_have_count(0)
             expect(page.locator("#cvQueueBtn")).to_be_visible()
-            with page.expect_request("**/api/codex/send"):
+            with page.expect_request("**/api/agents/codex/send"):
                 area.press(key)
             page.wait_for_function("!sending && !document.getElementById('cvText').value")
+            assert sends[-1]["text"] == "测试 " + mode
             assert sends[-1]["intent"] == mode
             assert sends[-1]["expected_turn"] == "running-turn"
         assert len(sends) == 2
@@ -239,33 +240,31 @@ def test_cross_agent_sidechat_isolated_images_and_replies():
             side.fill("仅发送文字")
             with p.expect_response("**/api/agents/codex/send"):
                 side.press("Enter")
-            assert sends[-1][1]["text"]=="仅发送文字" and "attachments" not in sends[-1][1]
+            assert sends[-1][1]["text"]=="仅发送文字" and sends[-1][1]["attachments"] == []
             expect(side).to_have_value("")
             state.update(available=False, status="unknown")
-            p.locator(".cside-head-btns button").last.click()
-            side.fill("恢复连接后插话")
-            expect(action).to_have_text("刷新状态")
-            # Recover only once the retry click starts. Otherwise the background
-            # poll can replace the button with a valid steer action before the
-            # simulated pointer even reaches it.
-            p.expose_function("recoverTestState", lambda: state.update(
-                available=True, status="running", running=True, active_turn_id="turn-2"))
-            action.evaluate("""el=>el.addEventListener('click',()=>window.recoverTestState(),
-                {capture:true, once:true})""")
-            action.click()
-            expect(action).to_have_text("插话")
-            assert len(sends)==3
+            side.fill("状态未知时发送")
             with p.expect_response("**/api/agents/codex/send"):
                 side.press("Enter")
+            assert len(sends)==4 and sends[-1][1]["text"]=="状态未知时发送"
+            assert sends[-1][1]["intent"]=="send" and "expected_turn" not in sends[-1][1]
+            expect(side).to_have_value("")
+            state.update(available=True, status="running", running=True, active_turn_id="turn-2")
+            side.fill("恢复连接后插话")
+            with p.expect_response("**/api/agents/codex/send"):
+                side.press("Enter")
+            assert len(sends)==5
             assert sends[-1][1]["intent"]=="steer" and sends[-1][1]["expected_turn"]=="turn-2"
             expect(side).to_have_value("")
             side.fill("下一轮再处理")
             with p.expect_response("**/api/agents/codex/send"):
                 side.press("Control+Enter")
+            assert len(sends)==6
             assert sends[-1][1]["intent"]=="queue" and sends[-1][1]["expected_turn"]=="turn-2"
             expect(p.locator("#cvText")).to_have_value("主对话草稿")
             assert p.evaluate("cur.id")=="ag" and not errors
-            p.locator(".console-view-switch button").last.click()
+            p.locator("#consoleViewMoreBtn").click()
+            p.locator("#monoViewMenu button:has-text('按文件夹看')").click()
             p.locator(".tree-proj").first.click()
             p.locator(".tree-item").first.wait_for()
             xs=[p.locator(".tree-"+kind+" .tree-name").first.bounding_box()["x"] for kind in ("app","proj","item")]

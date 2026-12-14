@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock,call,patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import chats
-from claude_control import Controller,signature
+from claude_control import Controller,TurnEnded,signature
 
 class Edit:
     def __init__(self,value='\n',bad=False):
@@ -592,7 +592,7 @@ class SendTests(unittest.TestCase):
         answer={'type':'assistant','timestamp':'2026-10-05T08:10:19Z','message':{'model':'claude-opus','stop_reason':'end_turn',
                 'usage':{'input_tokens':10,'cache_read_input_tokens':765000,'cache_creation_input_tokens':700},'content':[]}}
         out=chats.parse_runtime('claude',[json.dumps(v).encode() for v in (answer,boundary)])
-        self.assertEqual((out['used_tokens'],out['context_state'],out['source']),(12751,'partial','compact'))
+        self.assertEqual((out['used_tokens'],out['context_state'],out['source']),(12751,'available','compact'))  # 12-14: claude_context gives the share
     def test_midturn_attachment_proves_read_and_is_public_input(self):
         record={'type':'attachment','uuid':'attachment-id','timestamp':'now','attachment':{'type':'queued_command','prompt':'补充指令','humanTurn':True,'origin':{'kind':'human'},'source_uuid':'source-1'},'rendered':[{'content':'PRIVATE TRANSPORT WRAPPER'}]}
         raw=(json.dumps(record)+'\n').encode()
@@ -624,14 +624,15 @@ class SendTests(unittest.TestCase):
             path.write_bytes(b''.join(lines))
             self.assertEqual(chats.claude_delivery_stage(path,0,'先看第二个问题'),'received')
             self.assertEqual(chats.claude_delivery_stage(path,0,'别的话'),'unknown')
-    def test_new_steer_submits_and_promotes_once(self):
-        desktop=SimpleNamespace(run=lambda fn,*a,**kw:fn(*a),send=Mock(return_value={'ok':True,'offset':15,'pressed':True}))
-        c=Controller(desktop);c._read=Mock(return_value={'on_screen':True,'running':True,'turn_anchor':'turn'});c._document=Mock(return_value=(1,2,3));button=object()
-        c._queued=Mock(side_effect=[[],[(button,{'id':'new','full_text':'补充内容'})]]);c._invoke=Mock()
-        with patch('claude_control.chats.find',return_value={'id':'s'}):
-            result=c.send_steer('s','补充内容','turn','steer-request-001');self.assertTrue(result['steer_requested'])
-            self.assertEqual(c.send_steer('s','补充内容','turn','steer-request-001'),result)
-        desktop.send.assert_called_once();c._invoke.assert_called_once_with(button)
+    def test_steer_without_hook_raises_turn_ended(self):
+        desktop=SimpleNamespace(run=lambda fn,*a,**kw:fn(*a),send=Mock())
+        c=Controller(desktop)
+        c.hooks=None
+        c._invoke=Mock()
+        with patch('chats.find',return_value={'id':'s'}), self.assertRaises(TurnEnded):
+            c.send_steer('s','补充内容','turn','steer-request-001')
+        desktop.send.assert_not_called()
+        c._invoke.assert_not_called()
     def test_steer_rejects_changed_turn_before_send(self):
         desktop=SimpleNamespace(run=lambda fn,*a,**kw:fn(*a),send=Mock());c=Controller(desktop);c._read=lambda _:{'on_screen':True,'running':True,'turn_anchor':'new-turn'}
         with patch('claude_control.chats.find',return_value={'id':'s'}):
@@ -1034,23 +1035,29 @@ class SteerDeliveryTests(DeliveryRecordFixture):
         return ctrl,desktop
     def test_a_steer_keeps_a_record_and_the_same_number_replays_it(self):
         ctrl,desktop=self.controller()
-        with patch('chats.find',return_value=self.item),patch('chats.Desktop.check',return_value={'delivered':True}):
-            first=ctrl.send_steer('local_s','补充一句','anchor-1','steer-request-0001')
-        rec=self.bridge.receipt('local_s','steer-request-0001')
-        self.assertEqual(rec['state'],'accepted')
-        self.assertNotIn('missing',rec)
-        ctrl.steer_submissions.clear()  # as after a restart: only the record is left
-        with patch('chats.find',return_value=self.item),patch('chats.Desktop.check',return_value={'delivered':True}):
-            again=ctrl.send_steer('local_s','补充一句','anchor-1','steer-request-0001')
+        ctrl.hooks=Mock()
+        ctrl._hook_status=Mock(return_value={"running":True,"anchor":"anchor-1"})
+        ctrl.hooks.enqueue_steer.return_value=(None,False)
+        rid='steer-request-0001'
+        with patch('chats.find',return_value=self.item), \
+             patch('chats.conv_path',return_value=Path(self.tmp.name)/'log'), \
+             patch('chats.file_size',return_value=7):
+            first=ctrl.send_steer('local_s','补充一句','anchor-1',rid)
+            self.assertTrue(first['steer_requested'])
+            self.assertEqual(self.bridge.receipt('local_s',rid)['state'],'accepted')
+            ctrl.steer_submissions.clear()
+            again=ctrl.send_steer('local_s','补充一句','anchor-1',rid)
         self.assertEqual(again,first)
-        self.assertEqual(desktop.send.call_count,1)
-    def test_a_steer_that_never_got_submitted_is_rejected(self):
+        ctrl.hooks.enqueue_steer.assert_called_once_with('local_s','补充一句','补充一句',rid)
+        desktop.send.assert_not_called()
+
+    def test_a_steer_without_hook_is_left_for_the_send_route(self):
         ctrl,desktop=self.controller()
-        desktop.run=Mock(side_effect=chats.InputNotSubmitted('Claude 当前轮次已变化，尚未发送补充指令'))
-        with patch('chats.find',return_value=self.item):
-            with self.assertRaises(chats.InputNotSubmitted):
-                ctrl.send_steer('local_s','补充一句','anchor-1','steer-refusal-0001')
-        self.assertEqual(self.bridge.receipt('local_s','steer-refusal-0001')['state'],'rejected')
+        rid='steer-refusal-0001'
+        with patch('chats.find',return_value=self.item), self.assertRaises(TurnEnded):
+            ctrl.send_steer('local_s','补充一句','anchor-1',rid)
+        self.assertNotEqual(self.bridge.receipt('local_s',rid)['state'],'rejected')
+        desktop.send.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

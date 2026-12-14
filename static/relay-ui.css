@@ -1,0 +1,55 @@
+.relay-card {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--mono-bd, var(--line));
+  border-radius: var(--tp-r-md);
+  background: var(--mono-sf, var(--card));
+  font-size: 13px;
+}
+.relay-row, .relay-actions, .relay-card > strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.relay-actions { justify-content: flex-end; }
+.relay-card button { height: 28px; }
+.relay-card button[aria-pressed="true"] { background: var(--mono-act, var(--chip)); }
+.relay-card svg, .relay-strip svg { width: 16px; height: 16px; vertical-align: middle; }
+.relay-note, .relay-status, .relay-menu-hint, .relay-strip {
+  font-size: 12px;
+  color: var(--mono-tx3, var(--muted));
+}
+.relay-menu-hint, .relay-strip { padding: 6px 16px; }
+.relay-strip { border-bottom: 1px solid var(--mono-bd, var(--line)); }
+.relay-handoff-text { max-height: 240px; overflow: auto; white-space: pre-wrap; }
+
+.message-region:has(> .relay-strip:not([hidden])) { flex-direction: column; }
+#relayCard button, #relayStrip button {
+  min-height: 28px;
+  height: 28px;
+  padding: 2px 8px;
+  font: inherit;
+  border-radius: var(--tp-r-sm);
+}
+#relayStrip button { margin-inline-start: 4px; }
+#relayCard > strong { font-weight: 600; }
+
+/* Same column as the composer below it (console-mono-composer.css .cv-bottom). */
+html[data-console="1"] #convView #relayCard {
+  box-sizing: border-box;
+  width: min(calc(100% - 24px), 740px);
+  margin: 0 auto 8px;
+}
+.relay-warn { font-size: 12px; color: var(--mono-tx3, var(--muted)); }
+/* theme.css paints every dark-theme button #1e1e1e at a higher weight; keep the chosen option and the main button visible. */
+html[data-console="1"] #relayCard button[aria-pressed="true"] {
+  background: var(--mono-act, var(--chip));
+  border-color: var(--mono-tx3, var(--muted));
+}
+html[data-console="1"] #relayCard .tp-button.primary {
+  background: var(--mono-pri, var(--blue));
+  border-color: transparent;
+  color: #fff;
+}

@@ -74,8 +74,12 @@ import composer_commands  # what the box offers after / and how a typed command 
 import pc_files  # files on this computer attached by their path, and files sent up from the phone (10-20)
 import archives  # a left swipe archives a conversation; 设置 → 已归档对话 restores or deletes (10-20)
 import console_layout  # desktop central console sidebar groups, docking and manual ordering (12-10)
+import console_routes  # /api/console/* 等新接口登记在各自模块里（12-14 D1b）
+import digests  # 每个对话的短摘要和摘要文件，@ 引用和交回结论用（12-14 E）
+import linked  # 发消息时附挂靠清单（12-14 M）
 import usage_limits  # Codex's and Claude's limits and when they reset, and one Codex reset from the phone (11-17)
 import new_conversations
+import static_parts  # console-ui.js is joined from static/console-ui/ (12-14)
 import voice  # the microphone button: recordings from the phone turned into text with VoiceAnywhere's key
 import voice_local  # the same button, recognised on this PC while the user talks (SenseVoice + Qwen3-ASR)
 import voice_terms  # the voice dictionary: words to listen for and how to spell them
@@ -156,10 +160,19 @@ STATIC_FILES = {
     "/console-settings.js": ("console-settings.js", "application/javascript; charset=utf-8"),
     "/console-mono.css": ("console-mono.css", "text/css; charset=utf-8"),
     "/console-mono-shell.css": ("console-mono-shell.css", "text/css; charset=utf-8"),
+    "/relay-ui.css": ("relay-ui.css", "text/css; charset=utf-8"),
+    "/linked-ui.css": ("linked-ui.css", "text/css; charset=utf-8"),
     "/console-mono-thread.css": ("console-mono-thread.css", "text/css; charset=utf-8"),
     "/console-mono-composer.css": ("console-mono-composer.css", "text/css; charset=utf-8"),
+    "/usage-meter.js": ("usage-meter.js", "application/javascript; charset=utf-8"),
+    "/usage-meter.css": ("usage-meter.css", "text/css; charset=utf-8"),
     "/console-mono-menus.css": ("console-mono-menus.css", "text/css; charset=utf-8"),
     "/console-mono-shell.js": ("console-mono-shell.js", "application/javascript; charset=utf-8"),
+    "/relay-ui.js": ("relay-ui.js", "application/javascript; charset=utf-8"),
+    "/linked-ui.js": ("linked-ui.js", "application/javascript; charset=utf-8"),
+    "/thread-marks.js": ("thread-marks.js", "application/javascript; charset=utf-8"),
+    "/thread-marks.css": ("thread-marks.css", "text/css; charset=utf-8"),
+    "/console-drag.css": ("console-drag.css", "text/css; charset=utf-8"),
     "/console-mono-menus.js": ("console-mono-menus.js", "application/javascript; charset=utf-8"),
     "/console-ui.js": ("console-ui.js", "application/javascript; charset=utf-8"),
     "/console.css": ("console.css", "text/css; charset=utf-8"),
@@ -167,8 +180,6 @@ STATIC_FILES = {
     "/console-preview.css": ("console-preview.css", "text/css; charset=utf-8"),
     "/console-sidechat.js": ("console-sidechat.js", "application/javascript; charset=utf-8"),
     "/console-sidechat.css": ("console-sidechat.css", "text/css; charset=utf-8"),
-    "/fonts/source-serif-4-latin-normal.woff2": ("fonts/source-serif-4-latin-normal.woff2", "font/woff2"),
-    "/fonts/source-serif-4-latin-italic.woff2": ("fonts/source-serif-4-latin-italic.woff2", "font/woff2"),
     "/katex/katex.min.js": ("katex/katex.min.js", "application/javascript; charset=utf-8"),
     "/katex/katex.min.css": ("katex/katex.min.css", "text/css; charset=utf-8"),
     '/deepseek-ui.js': ('deepseek-ui.js','application/javascript; charset=utf-8'),
@@ -183,7 +194,9 @@ STATIC_FILES = {
     "/activity-ui.js": ("activity-ui.js", "application/javascript; charset=utf-8"),
     "/generic-ui.js": ("generic-ui.js", "application/javascript; charset=utf-8"),
     "/sidebar-ui.js": ("sidebar-ui.js", "application/javascript; charset=utf-8"),
+    "/icons.js": ("icons.js", "application/javascript; charset=utf-8"),
     "/delegation-ui.js": ("delegation-ui.js", "application/javascript; charset=utf-8"),
+    "/claude-keeper-ui.js": ("claude-keeper-ui.js", "application/javascript; charset=utf-8"),  # 设置 → Claude 后台进程 (12-14)
     "/reading-ui.js": ("reading-ui.js", "application/javascript; charset=utf-8"),
     "/voice-ui.js": ("voice-ui.js", "application/javascript; charset=utf-8"),
     "/notify-ui.js": ("notify-ui.js", "application/javascript; charset=utf-8"),
@@ -550,20 +563,35 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _console_local_only(self) -> bool:
+    def _console_local_quiet(self) -> bool:
         # Relays also connect over loopback, so reject their final-hop marker and other proxy headers.
         # Require the desktop page's exact origin in case a forwarding path omits its marker.
         peer_ip = self.client_address[0] if isinstance(getattr(self, 'client_address', None), tuple) and self.client_address else ''
+        if peer_ip not in console_layout.LOOPBACK_IPS:
+            return False
         port = self.server.server_address[1]
         origin = self.headers.get("Origin") or ""
-        if (peer_ip in console_layout.LOOPBACK_IPS
-                and not any(self.headers.get(name) for name in console_layout.PROXY_HEADERS)
-                and origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")):
+        return (not any(self.headers.get(name) for name in console_layout.PROXY_HEADERS)
+                and origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"))
+
+    def _console_local_only(self) -> bool:
+        if self._console_local_quiet():
             return True
         self._json({"error": "这个操作只能在这台电脑的遥应窗口里用"}, 403)
         return False
 
     def _json(self, obj, code: int = 200, extra: dict | None = None) -> None:
+        pending = getattr(self, "_linked_pending", None)
+        if pending is not None:
+            self._linked_pending = None
+            if code == 200 and isinstance(obj, dict) and obj.get("ok") is not False and not obj.get("error"):
+                obj = {**obj, "linked": pending["info"]}
+                try:
+                    linked.get(self.server).commit(pending)
+                except Exception as exc:
+                    log = getattr(self.server, "log", None)
+                    if log is not None:
+                        log.write(f"挂靠清单记账失败：{type(exc).__name__}: {exc}")
         target = getattr(self, "_touch_target", None)
         if target is not None:
             self._touch_target = None
@@ -706,14 +734,14 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path in STATIC_FILES:  # icons and the manifest carry no secrets; the phone fetches them without the cookie
             name, ctype = STATIC_FILES[path]
-            file = HERE / "static" / name
-            if not file.is_file():
+            if not static_parts.exists(HERE / "static", name):
                 self._json({"error": "没有这个文件"}, 404)
                 return
             versioned = (STATIC_LONG_CACHE and name.endswith(('.js', '.css'))
                          and parse_qs(urlsplit(self.path).query).get('v') == [VERSION])
             cache = STATIC_CACHE if versioned else "no-store"
-            self._send(200, file.read_bytes().replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii')) if name == 'manifest.webmanifest' else file.read_bytes(), ctype, {"Cache-Control": cache})
+            body = static_parts.read(HERE / "static", name)
+            self._send(200, body.replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii')) if name == 'manifest.webmanifest' else body, ctype, {"Cache-Control": cache})
             return
         if path in ("/", "/input-diagnostics"):
             if not self._authorized():
@@ -736,6 +764,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._authorized():
             self._refuse()
+            return
+        if console_routes.dispatch(self, "GET", path):
             return
         if path == "/api/agents":  # the assistants this computer has, each with its manifest
             if self._client_protocol() < 2:
@@ -807,7 +837,7 @@ class Handler(BaseHTTPRequestHandler):
             q=self._query();app=q.get('app',agent_legacy.DEFAULT_APP)
             if self._app_visible(app) is False:
                 self._json({'error':'没有这个来源'},404);return
-            try:self._json(self.server.references.search(app,q.get('id',''),q.get('kind','chat'),q.get('query',''),int(q.get('offset','0')),force=q.get('fresh')=='1',scan_id=q.get('scan_id','')))
+            try:self._json(self.server.references.search(app,q.get('id',''),q.get('kind','chat'),q.get('query',''),int(q.get('offset','0')),force=q.get('fresh')=='1',scan_id=q.get('scan_id',''),rank=q.get('rank','')))
             except (chats.ChatError,OSError,ValueError,TypeError) as exc:self._json({'error':str(exc)},400)
             return
         if path=='/api/composer/commands':  # 0.6.6: what the box offers after / (composer_commands.py)
@@ -895,7 +925,8 @@ class Handler(BaseHTTPRequestHandler):
                 # keeps asking for all of them; the filter below still trims what it may not read.
                 grouping=q.get('group_delegated')=='1'
                 result=self.history.conversations(q.get("app", "all"),limit,q.get("cursor", ""),q.get("query", ""),q.get('sort','updated'),q.get('status','all'),self.server.tasks.apply_status,
-                                                  apps=apps if grouping or self._client_protocol() < 2 else None,**({'group_delegated':True} if grouping else {}))
+                                                  apps=apps if grouping or self._client_protocol() < 2 else None,**({'group_delegated':True} if grouping else {}),
+                                                  **({'tree_sources':delegations.LEDGER_SOURCES} if q.get('tree')=='ledger' else {}))
                 result['items']=[v for v in self.server.tasks.apply_status(result['items']) if v.get('app') in apps]
                 self._json(result)
                 if self.cfg.get('delegation_infer') is True:
@@ -910,6 +941,7 @@ class Handler(BaseHTTPRequestHandler):
                     kwargs={}
                     if q.get('group_delegated')=='1':
                         kwargs=dict(group_delegated=True,apps=self._visible_apps(),status_resolver=self.server.tasks.apply_status)
+                    if q.get('tree')=='ledger':kwargs['tree_sources']=delegations.LEDGER_SOURCES
                     self._json(self.history.children(app,q.get('id',''),int(q.get('offset') or 0),int(q.get('limit') or 50),**kwargs))
                 except (chat_history.HistoryError,ValueError,TypeError) as exc:self._json({"error":str(exc)},getattr(exc,"status",400))
         elif path == "/api/chat":
@@ -1003,7 +1035,17 @@ class Handler(BaseHTTPRequestHandler):
         if headers is not None and headers.get("X-Teleply-Silent") == "1" and "silent" not in body:
             body["silent"] = True
         self._touch_target = _activity_target(path, body)
+        self._linked_pending = None
+        if self._touch_target is not None:
+            try:
+                self._linked_pending = linked.get(self.server).prepare(self, path, body)
+            except Exception as exc:
+                log = getattr(self.server, "log", None)
+                if log is not None:
+                    log.write(f"挂靠清单没加上：{type(exc).__name__}: {exc}")
         self._log_client_timing(body)
+        if console_routes.dispatch(self, "POST", path, body):
+            return
         if path.startswith("/api/agents/"):
             agent, sub = self._agent_for_unified(path)
             if agent is not None:
@@ -1016,9 +1058,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 child=delegations.relation_endpoint(body,'child')
                 parent=delegations.relation_endpoint(body,'parent')
-                if child[0]==parent[0]:raise ValueError('请选择另一助手的对话')
-                self.server.delegations.record_link(*child,*parent,label=body.get('label',''))
-                self._json({'ok':True})
+                res = self.server.delegations.link(parent, child, 'explicit', body.get('label', ''), replace=True)
+                self._json({'ok': True, 'rid': res['rid']})
             except ValueError as exc:self._json({'error':str(exc)},400)
             return
         if path == '/api/settings/delegation':
@@ -1116,7 +1157,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/console/layout':
             store = getattr(self.server, 'console_layout', None) or console_layout.ConsoleLayoutStore()
             try:
-                self._json(store.apply(body))
+                folder = str(body.get('folder') or '').strip()
+                known = None
+                if folder and not self._console_local_quiet():
+                    new_chats = getattr(self.server, 'new_chats', None)
+                    known = [f['path'] for f in new_chats.folders()] if new_chats else []
+                self._json(store.apply(body, known_folders=known))
             except ValueError as exc:
                 self._json({'error': str(exc)}, 400)
             except OSError:
@@ -1636,6 +1682,8 @@ def main(argv: list[str] | None = None) -> int:
     server = Server((cfg["bind"], cfg["port"]), Handler)
     server.log = log  # type: ignore[attr-defined]
     server.cfg = cfg  # type: ignore[attr-defined]
+    import claude_headless  # a windowless Claude stays open until its background subagents finish, unless switched off (12-14)
+    claude_headless.set_keep_enabled(cfg.get("claude_keep_for_subagents") is not False)
     input_lock = threading.Lock()  # one stream of keys and clicks into the desktop apps at a time
     server.desktop = chats.Desktop(log, input_lock) if chats else None  # type: ignore[attr-defined]
     server.codex = codex_control.Bridge()  # shares the existing desktop owner's IPC connection
@@ -1647,10 +1695,17 @@ def main(argv: list[str] | None = None) -> int:
     server.claude_reads = collections.deque(maxlen=60)  # when the page last read Claude's state, and from what (10-12)
     server.tasks = activity.TaskCenter(server.codex)
     server.delegations = delegations.Delegations()
-    server.console_layout = console_layout.ConsoleLayoutStore()  # type: ignore[attr-defined]
+    server.console_layout = console_layout.ConsoleLayoutStore(relations=server.delegations)  # type: ignore[attr-defined]
     server.history = chat_history.History(cfg.get('roots',[]),cfg['token'],delegations=server.delegations)
     server.files = pc_files.Files(cfg['token'], inbox=cfg.get('phone_files') or None)  # type: ignore[attr-defined]
     server.references = composer_references.References(server.history, files=server.files)
+    server.digests = digests.Digests(server.history, relations=server.delegations,
+                                     status_resolver=server.tasks.apply_status)
+    # 12-14 E: @ candidates rank by relations and groups, and a quoted conversation carries its digest
+    server.references.delegations = server.delegations
+    server.references.layout = server.console_layout
+    server.references.digests = server.digests
+    server.references.status_resolver = server.tasks.apply_status
     server.archives = archives.Archives(server.codex, server.history, log.write,  # type: ignore[attr-defined]
                                         apps=lambda: server.machine["apps"], claude=server.claude)
     server.usage = usage_limits.Usage(server.desktop, log.write, apps=lambda: server.machine["apps"])  # type: ignore[attr-defined]

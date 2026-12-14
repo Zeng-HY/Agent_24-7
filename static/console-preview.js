@@ -405,7 +405,6 @@
       reader.readAsDataURL(blob);
     });
   }
-  let htmlFonts;
   const htmlDataImage = /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif|x-icon|svg\+xml)[;,]/i;
 
   // HTML is parsed in an inert template, never in the desktop page. Resolve resources
@@ -463,12 +462,6 @@
   }
 
   async function htmlReadingView(frame, text, cwd, signal) {
-    htmlFonts ||= Promise.all(['normal','italic'].map(async style => {
-      const response = await fetch('/fonts/source-serif-4-latin-' + style + '.woff2');
-      if (!response.ok) throw Error('字体加载失败');
-      const src = await dataURL(await response.blob());
-      return '@font-face{font-family:"Source Serif 4";font-style:'+style+';font-weight:200 900;src:url("'+src+'") format("woff2")}';
-    })).then(rows=>rows.join('')).catch(()=>{htmlFonts=null;return '';});
     const inert=document.createElement('template');
     inert.innerHTML=text;
     const root=inert.content, assets=pageAssets(signal), embedded=new Set();
@@ -570,14 +563,13 @@
     }
     const content=document.createElement('template');
     content.content.append(safe);
-    const fonts=await htmlFonts;
     if(cancelled())return;
     const styled=!!content.content.querySelector('style');
-    const defaults=styled?'body{margin:8px}':'body{margin:16px;color:'+(document.documentElement.dataset.theme==='dark'?'#eee':'#202632')+';font:16px/1.72 "Source Serif 4","Microsoft YaHei UI",sans-serif}'+
+    const defaults=styled?'body{margin:8px}':'body{margin:16px;color:'+(document.documentElement.dataset.theme==='dark'?'#eee':'#202632')+';font:15px/25px "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif}'+
       'ul,ol{padding-left:1.5em}h1,h2,h3{line-height:1.35}figure{margin:1em 0}pre,blockquote{margin:1em 0;border-left:3px solid #829ad0;padding:.5em .9em;white-space:pre-wrap}code,kbd,pre{font-family:Consolas,monospace;font-size:.92em}table{display:block;overflow:auto;border-collapse:collapse}td,th{border:1px solid #8893a74d;padding:5px 9px}';
     const policy="default-src 'none'; script-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; object-src 'none'; form-action 'none'; base-uri 'none'; connect-src 'none'";
     frame.srcdoc='<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="referrer" content="no-referrer"><style>'+
-      fonts+defaults+'html{overflow-wrap:anywhere}img{max-width:100%;height:auto}.tp-embedded-gallery figure{margin:10px 0}.tp-embedded-gallery figcaption{text-align:center;font:12px system-ui;opacity:.7}</style></head><body>'+content.innerHTML+'</body></html>';
+      defaults+'html{overflow-wrap:anywhere}img{max-width:100%;height:auto}.tp-embedded-gallery figure{margin:10px 0}.tp-embedded-gallery figcaption{text-align:center;font:12px system-ui;opacity:.7}</style></head><body>'+content.innerHTML+'</body></html>';
     return slides;
   }
   // Only visible pictures allocate blobs. Disposing a tab or replacing a reply

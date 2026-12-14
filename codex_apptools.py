@@ -1677,8 +1677,10 @@ class AppToolsBridge:
             thread_data = self.client.read_thread(tid, include_turns=False, turn_id=file_state.get("turn_id"))
             running, active_flags, kind = self._parse_pipe_status(thread_data, file_state)
 
+            questions = self._build_questions(tid, file_state.get("turn_id") if running else None, active_flags)
+            waiting = any(q.get("status") == "pending" for q in questions)
             # Polling queue drain when hooks aren't handling Stop
-            if not running and self.queues.has_any(tid):
+            if kind == "idle" and not running and not waiting and self.queues.has_any(tid):
                 if self.hooks is None or not getattr(self.hooks, "is_trusted", lambda: False)():
                     if self.drain_if_idle(tid, already_checked_idle=True):
                         running = True
@@ -1686,7 +1688,6 @@ class AppToolsBridge:
 
             settings = self._read_settings(path)
             active_turn_id = file_state.get("turn_id") if running else None
-            questions = self._build_questions(tid, active_turn_id, active_flags)
             queued = [
                 {"id": v["id"], "text": v.get("text", ""), "status": v.get("status", "queued")}
                 for v in self.queues.list_items(tid)
@@ -1822,7 +1823,10 @@ class AppToolsBridge:
             body_text = f"{body_text}\n\n{joined}".strip() if body_text else joined
         return body_text
 
-    def send(self, body: dict, timing=None) -> dict:
+    def send_planned(self, body):
+        return self.send(body, route_intent=True)
+
+    def send(self, body: dict, timing=None, *, route_intent=False) -> dict:
         tid = str(body.get("id", ""))
         rid = str(body.get("request_id", ""))
         text = str(body.get("text", "")).strip()
@@ -1845,7 +1849,7 @@ class AppToolsBridge:
             raise AppToolsError("请填写消息或添加图片，文字不能超过 20000 字", 400, code="invalid_text", not_submitted=True)
 
         intent = body.get("intent", "auto")
-        if intent not in ("auto", "steer", "queue"):
+        if intent not in ("auto", "steer", "send", "next_invocation", "queue", "after_turn"):
             raise AppToolsError("无效的发送方式", 400, code="invalid_intent", not_submitted=True)
 
         started = time.monotonic()
@@ -1859,18 +1863,32 @@ class AppToolsBridge:
                 item = chats.find("codex", tid)
                 path = Path(item["path"]) if item.get("path") else None
                 file_state = latest_turn_state(path)
-                if "desktop_intent" in body:
-                    snapshot = self._timed_read_thread(tid, turn_id=file_state.get("turn_id"), times=times)
-                    running, flags, kind = self._parse_pipe_status(snapshot, file_state)
-                    mode = body["desktop_intent"]
-                    valid = ((mode == "send" and intent == "auto" and kind == "idle")
-                             or (mode in ("steer", "queue") and mode == intent and running
-                                 and body.get("expected_turn") and body["expected_turn"] == file_state.get("turn_id")))
-                    if not valid or any(q.get("status") == "pending" for q in
-                                        self._build_questions(tid, file_state.get("turn_id"), flags)):
-                        raise AppToolsError("当前轮次已变化，请核对后再发送", 409, code="turn_changed", not_submitted=True)
+                details = {}
+                if route_intent:
+                    from agents.base import choose_send
+                    mode = "queue" if intent in ("queue", "after_turn") else "auto"
+                    running = self._cached_running_for_send(tid, path, mode)
+                    if running is None:
+                        snapshot = self._timed_read_thread(tid, turn_id=file_state.get("turn_id"), times=times)
+                        running, flags, _ = self._parse_pipe_status(snapshot, file_state)
+                        questions = self._build_questions(tid, file_state.get("turn_id"), flags)
+                    else:
+                        questions = self._status_cache[tid][1].get("questions", ())
+                    waiting = any(q.get("status") == "pending" for q in questions)
+                    details = choose_send(body, running, file_state.get("turn_id"), waiting, "Codex")
                 else:
-                    running = self._running_for_send(tid, path, file_state, intent, times)
+                    if "desktop_intent" in body:
+                        snapshot = self._timed_read_thread(tid, turn_id=file_state.get("turn_id"), times=times)
+                        running, flags, kind = self._parse_pipe_status(snapshot, file_state)
+                        mode = body["desktop_intent"]
+                        valid = ((mode == "send" and intent == "auto" and kind == "idle")
+                                 or (mode in ("steer", "queue") and mode == intent and running
+                                     and body.get("expected_turn") and body["expected_turn"] == file_state.get("turn_id")))
+                        if not valid or any(q.get("status") == "pending" for q in
+                                            self._build_questions(tid, file_state.get("turn_id"), flags)):
+                            raise AppToolsError("当前轮次已变化，请核对后再发送", 409, code="turn_changed", not_submitted=True)
+                    else:
+                        running = self._running_for_send(tid, path, file_state, intent, times)
 
                 current_settings = self._read_settings(path)
                 desired = self._validate_settings(body.get("settings"), current_settings)
@@ -1894,7 +1912,7 @@ class AppToolsBridge:
                     v["used"] = True
                     self.legacy._write_meta(v)
 
-                if intent == "queue" and running:
+                if details.get("delivered_as") == "queued" or (not details and intent == "queue" and running):
                     entry = {
                         "id": rid,
                         "thread_id": tid,
@@ -1918,6 +1936,7 @@ class AppToolsBridge:
                         "compiled_prompt": prompt,
                         "evidence": {"source": "teleply_queue"},
                     }
+                    result.update(details)
                     self.legacy._finish(rid, result)
                     self._status_cache.pop(tid, None)
                     self._ensure_drainer()
@@ -1936,10 +1955,7 @@ class AppToolsBridge:
                     )
                 except AppToolsError as exc:
                     if exc.not_submitted:
-                        self.legacy._finish(
-                            rid,
-                            {"ok": False, "delivery_state": "rejected", "request_id": rid, "text": str(exc)},
-                        )
+                        codex_control.reject_delivery(self.legacy, rid, exc)
                     raise
 
                 if self.hooks is not None:
@@ -1960,6 +1976,7 @@ class AppToolsBridge:
                     "compiled_prompt": prompt,
                     "evidence": {"source": "app_tools_ack"},
                 }
+                response.update(details)
                 self.legacy._finish(rid, response)
                 self._status_cache.pop(tid, None)
                 self._watch_delivery(tid, delivery_sig)
@@ -1983,8 +2000,9 @@ class AppToolsBridge:
                     thread_data = self._timed_read_thread(
                         tid, turn_id=file_state.get("turn_id"), times=times
                     )
-                    running, _, kind = self._parse_pipe_status(thread_data, file_state)
-                    if running or kind != "idle":
+                    running, flags, kind = self._parse_pipe_status(thread_data, file_state)
+                    if running or kind != "idle" or any(q.get("status") == "pending" for q in
+                                                         self._build_questions(tid, file_state.get("turn_id"), flags)):
                         return False
                 first = self.queues.pop_first(tid)
                 if first is None:
@@ -2403,7 +2421,7 @@ class AppToolsBridge:
         if status == "queued":
             still_queued = any(v["id"] == rid for v in self.queues.list_items(tid))
             if still_queued:
-                return {"state": "queued", "request_id": rid, "result": result}
+                return {**codex_control.delivery_fields(body), "state": "queued", "request_id": rid, "result": result}
 
         # Check rollout transcript for matching self-delegation / hook_prompt to upgrade ack -> delivered
         existing_ev = result.get("evidence") or {}
@@ -2433,7 +2451,7 @@ class AppToolsBridge:
 
         if status == "accepted" and not body.get("question_id"):
             result["submission"] = {k: body.get(k) for k in ("text", "attachments", "settings", "plan_id", "references")}
-        return {"state": status, "request_id": rid, "result": result}
+        return {**codex_control.delivery_fields(body), "state": status, "request_id": rid, "result": result}
 
     def delivery_locations(self, tid: str, request_ids: list[str]) -> dict:
         out = self.legacy.delivery_locations(tid, request_ids)
@@ -2446,6 +2464,7 @@ class AppToolsBridge:
             ev = (rec.get("result") or {}).get("evidence") or {}
             if ev.get("message_id"):
                 out[rid] = {
+                    **codex_control.delivery_fields(rec),
                     "state": rec["state"],
                     "client_id": (rec.get("result") or {}).get("client_id"),
                     "message_id": ev["message_id"],

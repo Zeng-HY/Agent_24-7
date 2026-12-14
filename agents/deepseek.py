@@ -66,10 +66,17 @@ class DeepSeekAgent(Agent):
                 "restore": True,
                 "delete": False,
                 "usage": False,
+                "balance": True,  # 12-14: the open platform wallets (deepseek_balance.py)
                 "waiting": True,
                 "attachments": True,
                 "slash_commands": True,
                 "settings": ["model", "permission"],
+                "delivery_modes_running": ['steer', 'queue'],
+                "images_in": ['send', 'steer'],
+                "switch_target": True,
+                "can_read_local_files": True,
+                "background_tasks": False,
+                "checklist": None,
                 "send_modes": ["send", "steer", "queue"],
                 "statuses": ["running", "waiting", "idle", "unknown"],
             },
@@ -395,8 +402,8 @@ class DeepSeekAgent(Agent):
             raise chats.ChatError("完全权限或自动审查需要先确认")
 
     def validate_new_references(self, refs: list) -> None:
-        if any(isinstance(r, dict) and r.get("kind") not in ("chat", "file", "folder") for r in refs):
-            raise chats.ChatError("DeepSeek 不能用技能，只能引用对话、附文件")
+        if any(isinstance(r, dict) and r.get("kind") not in ("chat", "file", "folder", "quote") for r in refs):
+            raise chats.ChatError("DeepSeek 不能用技能，只能引用对话、文字和附文件")
 
     def prepare_new_submission(self, svc, rid: str, data: dict, body: dict) -> None:
         import deepseek_control
@@ -477,7 +484,7 @@ class DeepSeekAgent(Agent):
     def _upload_for_chat(self, handler, tid: str, name: str, raw: bytes) -> dict:
         return handler.server.codex.upload(tid, name, raw, self.id)
 
-    def _run_deepseek(self, handler, fn) -> None:
+    def _run_deepseek(self, handler, fn, body=None) -> None:
         import codex_control
         import deepseek_control
         try:
@@ -486,13 +493,26 @@ class DeepSeekAgent(Agent):
                 handler._json(result)
         except (deepseek_control.DeepSeekError, codex_control.ControlError, chats.ChatError) as exc:
             reply = {"error": str(exc), "not_submitted": bool(getattr(exc, "not_submitted", False))}
-            for key in ("code", "model", "image_models"):
+            if body is not None and reply["not_submitted"]:
+                from .base import rejected_send
+                reply.update(rejected_send(body, exc))
+            for key in ("code", "reason_code", "model", "image_models"):
                 value = getattr(exc, key, None)
                 if value is not None and value != "":
                     reply[key] = value
             handler._json(reply, getattr(exc, "status", 400))
         except (ValueError, TypeError, KeyError):
             handler._json({"error": "DeepSeek 请求或接口格式不兼容"}, 400)
+
+    def http_get(self, handler, sub: str) -> None:
+        if sub == "balance":  # 12-14: the console meter's wallets; read at most every 5 minutes, 30 s on 刷新
+            import deepseek_balance
+            live = handler._query().get("live") == "1"
+            self._run_deepseek(handler, lambda bridge: deepseek_balance.read(bridge, live=live) if bridge is not None
+                               else {"available": False, "source": "deepseek_platform",
+                                     "reason": "DeepSeek 没有在这台电脑上运行"})
+            return
+        super().http_get(handler, sub)
 
     def http_state(self, handler) -> None:
         q = handler._query()
@@ -525,13 +545,16 @@ class DeepSeekAgent(Agent):
 
     def http_send(self, handler, body: dict) -> None:
         import time
-        payload = {**body, "intent": "steer"} if body.get("intent") == "auto" else body
         started = time.monotonic()
         def run(bridge):
-            result = bridge.send(payload)
+            if hasattr(type(bridge), "send_planned"):
+                result = bridge.send_planned(body)
+            else:
+                payload = {**body, "intent": "steer"} if body.get("intent") == "auto" else body
+                result = bridge.send(payload)
             result["accepted_at"] = int(time.time() * 1000)
             return self._with_server_ms(handler, started, result)
-        self._run_deepseek(handler, run)
+        self._run_deepseek(handler, run, body)
 
     def http_stop(self, handler, body: dict) -> None:
         turn = body.get("expected_turn") if "expected_turn" in body else body.get("turn_id")
@@ -543,7 +566,12 @@ class DeepSeekAgent(Agent):
         action = action_map.get(body.get("action"), body.get("action"))
         self._run_deepseek(handler, lambda bridge: bridge.queue_action(body.get("id"), item_id, action))
 
+    def pending_source(self, handler, conv_id: str) -> dict:
+        return handler.server.deepseek.state(conv_id)
+
     def http_answer(self, handler, body: dict) -> None:
+        if "pending_id" in body:
+            return self.http_answer_pending(handler, body)
         if "choice" in body:
             self._run_deepseek(
                 handler,

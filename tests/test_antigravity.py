@@ -133,7 +133,7 @@ class DetectTests(Base):
                          ("antigravity", 40, False, 2))
         self.assertEqual((manifest["name"]["zh"], manifest["name"]["en"]), ("Antigravity", "Antigravity"))
         self.assertEqual((manifest["color"], manifest["color_dark"], manifest["icon"]),
-                         ("#4285F4", "#8AB4F8", {"kind": "builtin", "key": "generic"}))
+                         ("#4285F4", "#8AB4F8", {"kind": "builtin", "key": "antigravity"}))
         self.assertEqual(manifest["ui"], {"card_layout": "generic.v1", "waiting_text": "等待你处理"})
         self.assertEqual(manifest["sources"], {"catalog": "sqlite", "transcript": "jsonl",
                                                "control": "local-api", "live": "file-poll"})

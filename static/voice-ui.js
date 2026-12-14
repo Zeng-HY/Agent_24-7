@@ -75,10 +75,10 @@
     @media(prefers-reduced-motion:reduce){.cv-row.is-finishing .mic-btn svg,.voice-inline.is-finishing .mic-btn svg{animation:none}}`;
   document.head.append(style);
 
-  const ICON_MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
-  const ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-  const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-  const ICON_WAIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>';
+  const ICON_MIC = Icons.svg('mic', {size: null});
+  const ICON_OK = Icons.svg('check', {size: null});
+  const ICON_X = Icons.svg('x', {size: null});
+  const ICON_WAIT = Icons.svg('loader-circle', {size: null});
 
   function currentChat() { return typeof cur !== 'undefined' && cur ? {...cur} : null; }
   function sameChat(chat) { const now = currentChat(); return !chat || !now || (chat.app === now.app && chat.id === now.id); }

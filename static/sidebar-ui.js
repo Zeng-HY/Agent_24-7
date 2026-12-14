@@ -52,8 +52,6 @@
 .mark.codex{color:#1e222a}.mark.claude{fill:#d97757}.mark.deepseek{fill:#4d6bfe}.mark-img{width:24px;height:24px;object-fit:contain;border-radius:6px;flex:none}
 /* running: a slow breathing ring round the green dot */
 .tree-dot{position:absolute;left:26px;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:var(--green)}
-.tree-dot::after{content:'';position:absolute;inset:0;border-radius:inherit;background:inherit;animation:lbrPing 1.8s ${E} infinite}
-@keyframes lbrPing{0%{transform:scale(1);opacity:.55}100%{transform:scale(2.8);opacity:0}}
 /* a conversation just made from the phone: lit up the next time the drawer shows it */
 .tree-item.fresh{animation:lbrGlow 1.6s ease-out}
 @keyframes lbrGlow{0%,30%{background:#fff4cc}100%{background:transparent}}
@@ -62,10 +60,10 @@
 @keyframes lbrRowIn{from{opacity:0;transform:translateX(-10px)}}
 #settingsBtn svg{transition:transform .46s ${E}}#settingsBtn.spin svg{transform:rotate(90deg)}`;
   document.head.append(css);
-  const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
-  const PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-  const folder = () => '<svg class="fd" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V6.5A2.5 2.5 0 0 1 5.5 4H9l2.5 2.5h7A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5V8Zm0 1h18"/></svg>';
-  const LOOSE = '<svg class="fd loose" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5 3V8a3 3 0 0 1 2-3Z"/></svg>';
+  const CHEV = Icons.svg('chevron-right', {size: null});
+  const PLUS = Icons.svg('plus', {size: null});
+  const folder = () => Icons.svg('folder', {size: null, cls: 'fd'});
+  const LOOSE = Icons.svg('message-square', {size: null, cls: 'fd loose'});
 
   const folded = (key, open) => key in folds ? !folds[key] : !open; // apps start open, projects closed
   function setFold(key, open) { folds[key] = open; try { localStorage.setItem(FOLDS, JSON.stringify(folds)); } catch (e) {} }
@@ -221,7 +219,10 @@
           ph.title = p.folder || p.name;
           ph.insertBefore(el('span','tree-count',String(p.count ?? p.items.length)),ph.lastElementChild);
         }
-        if (p.folder || p.projectless) ph.insertBefore(plus(app.app, p), ph.querySelector('.tree-chev'));
+        if (p.folder || p.projectless) {
+          ph._consoleProject = {app: app.app, folder: p.folder || '', projectless: !!p.projectless, name: p.name};
+          ph.insertBefore(plus(app.app, p), ph.querySelector('.tree-chev'));
+        }
         const seen = new Set(), list = [...p.items, ...(extra.get(pk) || [])].filter(c => !seen.has(c.id) && seen.add(c.id));
         list.forEach((c, j) => { const r = item(c); r.style.setProperty('--i', Math.min(j, 10)); rows.append(r); });
         if (list.length < p.count) {

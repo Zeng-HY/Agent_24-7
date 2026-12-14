@@ -129,6 +129,8 @@ class ClaudeHeadlessTests(unittest.TestCase):
             patch.object(chats, "HOME", self.home),
             patch.object(chats, "CLAUDE_PROJECTS", self.projects_dir),
             patch.object(claude_headless, "CLAUDE_PROJECTLESS", self.home / "Documents" / "Claude"),
+            # FakePopen answers only when stdin closes; keeping the process open is tested in test_claude_keeper.py (12-14)
+            patch.object(claude_headless, "_KEEP", [False]),
         ]
         for p in self.patches:
             p.start()
@@ -628,26 +630,42 @@ class ClaudeHeadlessTests(unittest.TestCase):
         self.assertIn("这是 Claude 侧边对话", str(ctx.exception))
         desktop.send.assert_not_called()
 
-    def test_phone_send_refused_while_teleply_turn_is_running(self):
+    def test_phone_send_queued_while_teleply_turn_is_running(self):
         from agents.claude import ClaudeAgent
+        from claude_control import Controller
 
-        desktop = self._no_window_desktop()
+        desktop = self._window_desktop()
         handler = self._handler(desktop, "img-busy")
-        tid = f"local_{self.seed_id}"
-        with claude_headless._LOCK:
-            claude_headless._ACTIVE_CLIS.add(self.seed_id.lower())
-        try:
-            with patch("claude_headless.can_run_headless", return_value=True) as logged_in, \
-                 patch("claude_headless.subprocess.Popen", side_effect=self._NO_CLAUDE_EXE):
-                with self.assertRaises(chats.InputNotSubmitted) as ctx:
-                    ClaudeAgent().chat_send_with_references(
-                        handler, {"id": tid, "request_id": "req_busy_0001", "text": "手机来的"})
-        finally:
-            with claude_headless._LOCK:
-                claude_headless._ACTIVE_CLIS.discard(self.seed_id.lower())
-        self.assertIn("Claude 还在处理上一条消息，这条没发出去。等它答完再发。", str(ctx.exception))
-        desktop.send.assert_not_called()
-        logged_in.assert_not_called()
+        handler.server.claude = Controller(desktop, catalog_path=self.root / "models.json")
+        handler._json = Mock()
+        agent = ClaudeAgent()
+        key = self.seed_id.lower()
+        proc = SimpleNamespace(pid=123, poll=lambda: None)
+        body = {"id": f"local_{self.seed_id}", "request_id": "req_busy_0001", "text": "手机来的"}
+
+        with patch.multiple(claude_headless, _ACTIVE_CLIS={key}, _ACTIVE_PROCS={key: proc},
+                            _ACTIVE_PIDS={proc.pid}, _NEXT_TURN_CTX={}), \
+             patch("claude_headless.subprocess.Popen", side_effect=self._NO_CLAUDE_EXE):
+            agent.http_send(handler, body)
+            reply, = handler._json.call_args.args
+            self.assertTrue(reply["ok"])
+            self.assertEqual(reply["delivered_as"], "queued")
+            self.assertEqual(reply["reason_code"], "backend_session")
+            self.assertEqual(reply["text"], "这个后台会话不能插话，已排到本轮结束后")
+            queue = self.data_dir / "claude-queues" / f"next-{key}.json"
+            items = json.loads(queue.read_bytes())["items"]
+            self.assertEqual([item["text"] for item in items], ["手机来的"])
+            desktop.send.assert_not_called()
+
+        with patch.multiple(claude_headless, _ACTIVE_CLIS={key}, _ACTIVE_PROCS={},
+                            _ACTIVE_PIDS=set(), _NEXT_TURN_CTX={}), \
+             patch("claude_headless.subprocess.Popen", side_effect=self._NO_CLAUDE_EXE):
+            handler._json.reset_mock()
+            agent.http_send(handler, {**body, "request_id": "req_busy_0002"})
+            reply, = handler._json.call_args.args
+            self.assertNotIn("Claude 还在处理上一条消息，这条没发出去。等它答完再发。", str(reply))
+            self.assertEqual(reply["delivered_as"], "send")
+            desktop.send.assert_called_once()
 
     def test_console_next_step_button_windowless_or_window(self):
         import claude_control

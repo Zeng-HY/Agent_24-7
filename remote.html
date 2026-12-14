@@ -17,6 +17,7 @@
 <link rel="manifest" href="/manifest.webmanifest?v=__TELEPLY_VERSION__">
 <title>Teleply</title>
 <!--machine-->
+<script src="/icons.js"></script>
 <script src="/agents.js"></script>
 <script>
 // Pointer taps and programmatic dialog focus must not leave keyboard rings on iOS.
@@ -215,6 +216,11 @@ document.addEventListener('keydown',event=>{if(event.key==='Tab')document.docume
   .plan-row.done .plan-mark { border:0; background:var(--green); }
   .plan-row.done .plan-mark::after { content:''; position:absolute; left:5.5px; top:2.5px; width:4px; height:8px; border:solid #fff; border-width:0 1.8px 1.8px 0; transform:rotate(45deg); }
   .plan-row.done .plan-text { color:var(--muted); }
+  .plan-row.skipped .plan-mark { border:1.5px dashed var(--muted); }
+  .plan-row.skipped .plan-text { color:var(--muted); text-decoration:line-through; }
+  .plan-row.failed .plan-mark { border:0; background:var(--red, #d93025); }
+  .plan-row.failed .plan-mark::after { content:'×'; position:absolute; inset:0; color:#fff; font-size:12px; line-height:16px; text-align:center; }
+  .plan-row.failed .plan-text { color:var(--red, #d93025); }
   .next-card { margin:16px 0; padding:14px 16px; border:1px solid var(--line); border-radius:16px; background:var(--card); }
   .next-card.closed { margin:12px 0; padding:0; border:0; background:transparent; }
   .next-recap { font-size:14px; line-height:1.65; color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -363,7 +369,7 @@ if (document.documentElement.dataset.console === '1') {
   } catch {}
 }
 </script>
-<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-glass.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-file-menu.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-wall.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-shell.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-thread.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-menus.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-settings.css?v=__TELEPLY_VERSION__">');</script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-glass.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-file-menu.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-wall.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-shell.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/relay-ui.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/linked-ui.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-thread.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-menus.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-settings.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/usage-meter.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/thread-marks.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-drag.css?v=__TELEPLY_VERSION__">');</script>
 </head>
 <body>
 <header>
@@ -531,7 +537,7 @@ async function api(path, body, timeout) {
   finally { if (timer) clearTimeout(timer); }
   let j = null; try { j = await r.json(); } catch (e) {}
   if(r.ok)sessionExpiredSuppressed=false;
-  if (!r.ok) {if(r.status===401)showSessionExpired();const error=new Error((j && (j.error || j.text)) || ('HTTP ' + r.status));error.notSubmitted=j?.not_submitted===true;error.code=j?.code;error.draft=j?.draft||null;throw error;}
+  if (!r.ok) {if(r.status===401)showSessionExpired();const error=new Error((j && (j.last_error_text || j.error || j.text)) || ('HTTP ' + r.status));error.status=r.status;error.notSubmitted=j?.not_submitted===true || j?.state==="rejected";error.code=j?.code;error.draft=j?.draft||null;throw error;}
   return j;
 }
 
@@ -615,11 +621,11 @@ function takeInitialConvPage(app) {
 }
 function delegationQuery() {
   try {
-    const saved = localStorage.getItem('lbr_group_delegated');
-    if (saved === '1') return '&group_delegated=1';
-    if (saved === '0') return '';
     const isDesktop = document.documentElement.dataset.console === '1';
-    return isDesktop ? '&group_delegated=1' : '';
+    const saved = localStorage.getItem('lbr_group_delegated');
+    if (saved === '0') return '';
+    if (saved === '1' || isDesktop) return isDesktop ? '&group_delegated=1&tree=ledger' : '&group_delegated=1';
+    return '';
   }
   catch (_) { return ''; }
 }
@@ -858,6 +864,8 @@ function openConv(c, fromHistory = false) {
   window.referencesUI?.onOpen(cur);
   window.activityUI?.onOpen(cur);
   window.genericAgentUI?.onOpen(cur);
+  window.relayUI?.onOpen(cur);
+  window.linkedUI?.onOpen(cur);
   if (window.consoleInput?.desktop()) updateSendButton();
   window.navigationUI?.onOpen();
   loadConv(true);
@@ -1030,7 +1038,18 @@ function renderMsgs(list, note) {
         if(m.origin==='other_chat')n.prepend(el('div','message-origin','来自其他对话'));
         if (row.images) window.codexUI?.renderImages(n,row.images);
         window.readingUI?.decorateMessage(n,m);
+        if(m.role==='user')window.linkedUI?.decorate(n,m);
         if (row.receipt) window.workspaceUI?.paintReceipt(n,row.receipt);  // 电脑已接收 under a message sent from the phone
+      }
+      if(row.delivery_note){
+        const line=el('div','delivery-note',row.delivery_note);
+        line.style.cssText='font-size:12px;color:var(--muted)';
+        if(row.delivery_cancel){
+          const cancel=el('button','','取回');
+          cancel.onclick=()=>workspaceUI.cancel(row.delivery_cancel);
+          line.append(' · ',cancel);
+        }
+        n.append(line);
       }
       n.dataset.sig = sig;
     }
@@ -1052,13 +1071,29 @@ function renderMsgs(list, note) {
 // Claude's checklist (update_plan in Claude desktop, TodoWrite in Claude Code), as the desktop draws it: a ring for each step
 // still to do, a filled ring for the one under way, a tick for the ones done (10-15)
 function renderPlan(n, m) {
-  n.className = 'plan-card'; n.onclick = null; n.replaceChildren();
-  const done = m.items.filter(i => i.status === 'completed').length;
-  n.append(el('div', 'plan-head', '进度 ' + done + ' / ' + m.items.length));
-  for (const i of m.items) {
-    const row = el('div', 'plan-row ' + (i.status === 'completed' ? 'done' : i.status === 'in_progress' ? 'doing' : 'todo'));
-    row.append(el('span', 'plan-mark'), el('span', 'plan-text', i.text)); n.append(row);
+  if (!n.classList.contains('plan-card')) {
+    n.className = 'plan-card'; n.onclick = null;
+    n.replaceChildren(el('div', 'plan-head'));
   }
+  const states = {completed:'done', in_progress:'doing', skipped:'skipped', failed:'failed'};
+  const count = status => m.items.filter(item => item.status === status).length;
+  let heading = '进度 ' + count('completed') + ' / ' + m.items.length;
+  for (const [status, label] of [['failed','失败'], ['skipped','跳过']]) {
+    const total = count(status);
+    if (total) heading += ' · ' + label + ' ' + total;
+  }
+  n.firstElementChild.textContent = heading;
+  m.items.forEach((item, index) => {
+    let row = n.children[index + 1];
+    if (!row) {
+      row = el('div');
+      row.append(el('span','plan-mark'), el('span','plan-text'));
+      n.append(row);
+    }
+    row.className = 'plan-row ' + (Object.hasOwn(states,item.status) ? states[item.status] : 'todo');
+    if (row.lastChild.textContent !== item.text) row.lastChild.textContent = item.text;
+  });
+  while (n.children.length > m.items.length + 1) n.lastChild.remove();
 }
 
 // Claude's next-step box (10-16), as the desktop draws it at the end of a turn: a recap and, while it waits on you, its
@@ -1135,6 +1170,43 @@ async function sendConv(deliveryMode=null, action=null) {
   if (window.consoleInput?.desktop() && !action) return consoleInput.main(deliveryMode);
   if(window.newChatUI?.isPreview(cur))return;
   if (!cur || sending || window.workspaceUI?.composing) return;
+  if(window.consoleInput?.desktop() && action){
+    const me=cur, field=$('cvText'), text=field.value.trim();
+    const images=codexUI.imageSnapshot(me)||[], references=window.referencesUI?.snapshot(me)||[];
+    if(!text && !images.length && !references.length)return;
+    const body={id:me.id,text,intent:deliveryMode,request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join(''),
+      draft_id:workspaceUI.currentDraftId(),attachments:images.map(v=>v.meta.id),references};
+    Object.assign(body,window.linkedUI?.bodyFor(me)||{});
+    if(action.turn!=null)body.expected_turn=action.turn;
+    const saved=me.app==='codex'?JSON.parse(localStorage.getItem('lbr_codex_draft_'+chatKey(me)) || '{}'):{};
+    if(saved.settings){body.settings=saved.settings;body.expected_settings=saved.base;}
+    const replace=replaceDraftNext?.key===chatKey(me)?replaceDraftNext.draft:null;
+    if(replace)body.replace_draft=replace;
+    replaceDraftNext=null;
+    const ticket={request_id:body.request_id,text,started:Date.now(),state:'sending',note:'发送中…'};
+    const item=workspaceUI.capture(me,ticket,{images,references,body,transport:'agent',settings:saved.settings,base:saved.base});
+    const version=workspaceUI.version;
+    if(saved.settings)codexUI.restoreSubmission({...me,images:[]}).catch(()=>{});
+    else if(images.length)codexUI.clearImages(me);
+    sending=true;pendingSends.set(chatKey(me),ticket);persistPending();
+    updateSendButton();renderMsgs(currentMessages);
+    try{
+      const reply=await api('/api/agents/'+encodeURIComponent(me.app)+'/send',body);
+      if(reply.ok===false)throw Object.assign(Error(reply.last_error_text || reply.error || '发送失败'),{notSubmitted:true,draft:reply.draft});
+      window.linkedUI?.sent(me);
+      Object.assign(item,{delivered_as:reply.delivered_as,reason_code:reply.reason_code,reply_text:reply.text,
+        client_id:reply.client_id,source_id:reply.evidence?.message_id});
+      ticket.state=reply.delivered_as==='queued' || reply.queued || reply.delivery_state==='queued'?'queued':'accepted';
+      ticket.note=reply.text || '';
+      listTouched();boostUntil=Date.now()+90000;
+    }catch(err){
+      ticket.state=err.notSubmitted?'rejected':'unconfirmed';ticket.note=err.message;ticket.draft=err.draft;
+      if(err.notSubmitted)await consoleInput.restoreRejected(me,item,version);
+    }finally{
+      sending=false;persistPending();workspaceUI.update(me,ticket);updateSendButton();schedulePoll();
+    }
+    return;
+  }
   if (cur && !sending && Agents.isGenericLayout(cur.app)) {
     return sendGenericConv(deliveryMode,action);
   }
@@ -1145,7 +1217,6 @@ async function sendConv(deliveryMode=null, action=null) {
   const text = $('cvText').value.trim(); if (!text&&!images.length&&!window.referencesUI?.fileCount(cur)) return;  // files alone are a message (10-20)
   if(window.referencesUI?.pendingCount(cur)){toast('文件还在传到电脑，传完再发；没传上的点「重试」或去掉',true);return;}
   if(window.codexUI?.blocked())return;
-  if(images.length&&deliveryMode==='steer'){toast('图片请使用普通发送，文字可立即补充',true);return;}
   const me = cur, key = chatKey(me), previous = pendingSends.get(key);
   const references=window.referencesUI?.snapshot(me)||[];
   const steer=me.app==='claude'&&deliveryMode==='steer',expectedTurn=steer?(action?.turn || window.claudeUI?.turnAnchor()):null;
@@ -1182,7 +1253,6 @@ async function sendConv(deliveryMode=null, action=null) {
     if (action && e.notSubmitted) await consoleInput.restoreRejected(me,captured,version);
   } finally {
     persistPending(); window.workspaceUI?.update(me,ticket); sending = false; updateSendButton();
-    if (ticket.state === 'rejected') toast(ticket.note, true); // the message stays on screen with 恢复草稿
     if (cur && chatKey(cur) === key) {
       hideNote(); // delivered, queued (shown above the box) or unconfirmed (marked on the message)
       // Restore is an explicit action on the outbox card.
@@ -1535,17 +1605,15 @@ function quietMoment() { return !overlays.length && !sending && !window.voiceUI?
 function reloadForUpdate() { window.workspaceUI?.saveScene(); try { sessionStorage.setItem('lbr_page_updated', '1'); } catch (e) {} location.reload(); }
 
 // ---------------------------------------------------------------- shared mobile UI
-const ICONS = {
-  menu:'M4 6h16M4 12h16M4 18h16', back:'m14 5-7 7 7 7', close:'m6 6 12 12M18 6 6 18',
-  new:'M12 5H5v14h14v-7M14 4l6 6M11 13l2-5 5-5 3 3-5 5z',
-  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6', bookmark:'M6 4h12v17l-6-4-6 4z',
-  more:'M5 12h.01M12 12h.01M19 12h.01', plus:'M12 4v16M4 12h16', chevronDown:'M5 8.5 12 15.5 19 8.5', send:'M12 19V5M6 11l6-6 6 6', down:'M12 5v14m-6-6 6 6 6-6',
-  chat:'M4 4h16v12H9l-5 4z', window:'M3 4h18v13H3zM8 21h8M12 17v4', check:'m5 12 4 4L19 6',
-  fork:'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm12-12a9 9 0 0 1-9 9',
-  folder:'M3 7V5h6l2 2h10v13H3z', box:'M4 4h16v16H4z',
-  settings:'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'
-};
-function icon(name) { return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (name === 'more' ? '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>' : '<path d="' + (ICONS[name] || ICONS.more) + '"></path>') + '</svg>'; }
+// Legacy modules register additional path data at load time.
+const ICONS = Object.create(null);
+const ICON_NAMES = {menu:'menu', back:'chevron-left', close:'x', new:'square-pen', search:'search', bookmark:'bookmark', more:'ellipsis', plus:'plus', chevronDown:'chevron-down', send:'arrow-up', down:'arrow-down', chat:'message-square', window:'app-window', check:'check', fork:'git-branch', folder:'folder', box:'box', settings:'settings'};
+function icon(name) {
+  const key = ICON_NAMES[name] || name;
+  if (window.Icons?.has(key)) return Icons.svg(key, {size: null, cls: 'icon'});
+  if (ICONS[name]) return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + ICONS[name] + '"/></svg>';
+  return window.Icons ? Icons.svg(key, {size: null, cls: 'icon'}) : '';
+}
 function applyIcons(root = document) { root.querySelectorAll('[data-icon]').forEach(n => { n.innerHTML = icon(n.dataset.icon); }); }
 applyIcons();
 let serviceOnline = null, chatReadError = '', lastRuntime = null, currentMessages = [];
@@ -1880,6 +1948,7 @@ setMode('chat'); replaceUIState();
 <script src="/activity-ui.js"></script>
 <script src="/artifact-preview.js"></script>
 <script src="/delegation-ui.js" defer></script>
+<script src="/claude-keeper-ui.js" defer></script>
 <script src="/reading-ui.js"></script>
 <script src="/claude-ui.js"></script>
 <script src="/references-ui.js"></script>
@@ -1893,6 +1962,6 @@ setMode('chat'); replaceUIState();
 <script src="/archive-ui.js"></script>
 <script src="/interaction-ui.js"></script>
 <script src="/generic-ui.js"></script>
-<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-preview.js"><\/script><script src="/console-sidechat.js"><\/script><script src="/console-glass.js"><\/script><script src="/console-file-menu.js"><\/script><script src="/console-wall.js"><\/script><script src="/console-mono-shell.js"><\/script><script src="/console-mono-menus.js"><\/script><script src="/console-ui.js"><\/script><script src="/console-input.js"><\/script>');</script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-preview.js"><\/script><script src="/console-sidechat.js"><\/script><script src="/console-glass.js"><\/script><script src="/console-file-menu.js"><\/script><script src="/console-wall.js"><\/script><script src="/console-mono-shell.js"><\/script><script src="/relay-ui.js"><\/script><script src="/linked-ui.js"><\/script><script src="/thread-marks.js"><\/script><script src="/console-mono-menus.js"><\/script><script src="/console-ui.js"><\/script><script src="/console-input.js"><\/script><script src="/usage-meter.js"><\/script>');</script>
 </body>
 </html>

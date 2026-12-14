@@ -3,15 +3,15 @@
 
   const theme = 'html[data-console="1"][data-console-design="mono"]';
   const targets = new Map(Object.entries({
-    monoSplitPicker: '', convMenu: '', consoleRowMenu: '', consoleGroupMenu: '', agentSwitchMenu: '',
+    monoViewMenu: '', monoSplitPicker: '', convMenu: '', consoleRowMenu: '', consoleGroupMenu: '', agentSwitchMenu: '',
     newPicker: '#newFolderChoice', newPermissionSheet: '#newPermissionChoice',
     newModelSheet: '#newModelChoice', newStrengthSheet: '#newEffortChoice', modelSheet: '#modelChoice', modeSheet: '#modeChoice',
     claudeSettingSheet: '#claudeComposerTools button',
     deepseekModels: '#deepseekModel', deepseekPermissions: '#deepseekPermission',
     'generic-choice-model': '', 'generic-choice-effort': '', 'generic-choice-permission': '',
-    attachmentMenu: '', newAddMenu: '', referenceMenu: ''
+    attachmentMenu: '', newAddMenu: '', referenceMenu: '', linkedMenu: ''
   }));
-  const narrow = new Set(['convMenu', 'consoleRowMenu', 'consoleGroupMenu', 'attachmentMenu', 'newAddMenu', 'referenceMenu']);
+  const narrow = new Set(['monoViewMenu', 'convMenu', 'consoleRowMenu', 'consoleGroupMenu', 'attachmentMenu', 'newAddMenu', 'referenceMenu']);
   const records = new Map();
   let mounted = false;
 
@@ -41,7 +41,7 @@
     const above = Math.max(0, r.top - view.top - margin * 2);
     const below = Math.max(0, view.top + view.height - r.bottom - margin * 2);
     const natural = box.scrollHeight + box.offsetHeight - box.clientHeight;
-    const preferAbove = !['convMenu', 'consoleRowMenu', 'consoleGroupMenu'].includes(node.id)
+    const preferAbove = !['monoViewMenu', 'convMenu', 'consoleRowMenu', 'consoleGroupMenu'].includes(node.id)
       && r.top > view.top + view.height / 2;
     const up = preferAbove ? above >= natural || above > below : below < natural && above > below;
     const height = Math.min(view.height - margin * 2, Math.max(30, up ? above : below));

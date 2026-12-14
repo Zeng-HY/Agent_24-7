@@ -2,16 +2,62 @@
 (() => {
   const INPUT_VERSION='0.9.0',input=$('cvText');
   let composing=false,editVersion=0,pollingOutbox=false,restoring=false;
+  let draftId='',ownerKey='';
+  const otherDraftIds=new Map();
+  function selectOwner(){
+    const key=cur?chatKey(cur):'';
+    if(key===ownerKey)return;
+    if(draftId)otherDraftIds.set(ownerKey,draftId);
+    else otherDraftIds.delete(ownerKey);
+    ownerKey=key;
+    draftId=otherDraftIds.get(key)||'';
+  }
+  function currentDraftId(){
+    selectOwner();
+    return draftId ||= 'd_' + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+  }
+  function setDraftId(id){selectOwner();draftId=id || '';}
+  function clearDraftId(){setDraftId('');}
   const testMode=new URLSearchParams(location.search).get('input_test');
   const outboxKey='lbr_outbox_v1',sceneKey='lbr_scene_v1',dismissedKey='lbr_outbox_dismissed_v1';
   function read(key,def){try{return JSON.parse(localStorage.getItem(key))??def;}catch(e){return def;}}
   const dismissed=new Set(read(dismissedKey,[])||[]);
   const outbox=new Map((read(outboxKey,[])||[]).filter(v=>!dismissed.has(v.rid)).map(v=>[v.rid,v]));
   for(const item of outbox.values())if(item.state==='sending'||item.state==='pressed'){item.state='unconfirmed';item.note='正在核对上次发送结果';}
+  const armedReplace=new Map();
+  let failureSignature='';
+  function failures(){
+    return [...outbox.values()].filter(v=>v.state==='rejected').sort((a,b)=>b.started-a.started)
+      .map(({rid,app,id,originalText,text,started,attempts})=>({rid,app,id,text:originalText||text||'',started,attempts}));
+  }
+  function failureNode(rid){return document.querySelector('#cvMsgs [data-outbox-rid="'+CSS.escape(rid)+'"]');}
+  async function focusFailure(rid){
+    const item=outbox.get(rid);
+    if(!item||item.state!=='rejected')return;
+    if(!cur||chatKey(cur)!==chatKey(item)){
+      const c=await api('/api/chat?app='+item.app+'&id='+encodeURIComponent(item.id));
+      openConv(c);
+    }
+    const until=Date.now()+3000;
+    do{
+      const node=failureNode(rid);
+      if(node){node.focus();node.scrollIntoView({block:'center'});return;}
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }while(Date.now()<until);
+  }
   function saveOutbox(){
     localStorage.setItem(outboxKey,JSON.stringify([...outbox.values()]));
+    const signature=failures().map(v=>v.rid+':'+v.attempts).sort().join('|');
+    if(signature!==failureSignature){
+      failureSignature=signature;
+      window.dispatchEvent(new CustomEvent('teleply-outbox-changed'));
+    }
   }
-  const css=el('style');css.textContent=`.bub.user.outbox{transform-origin:100% 100%}.bub.user.outbox .outbox-refs{font-size:12px;opacity:.8;margin-top:4px}.bub.user.has-receipt{position:relative;margin-bottom:38px}.bub.user .send-receipt{position:absolute;right:6px;top:100%;margin-top:5px;font-size:12px;line-height:16px;font-weight:400;color:var(--muted);white-space:nowrap;pointer-events:none;-webkit-user-select:none;user-select:none}.bub.user .send-receipt.sending{animation:sendPulse 1.4s ease-in-out infinite}.bub.user .send-receipt.done::before{content:'✓ '}@keyframes sendPulse{50%{opacity:.35}}.bub.user.outbox.problem{position:relative}.bub.user.outbox.problem::before{content:'!';position:absolute;left:-30px;top:50%;margin-top:-10px;width:20px;height:20px;border-radius:50%;background:var(--red);color:#fff;font:700 13px/20px -apple-system,sans-serif;text-align:center}.bub.user.outbox.problem button.outbox-state{display:block;border:0;background:transparent;padding:0;margin-top:6px;min-height:28px;color:inherit;font-size:13px;font-weight:600;text-align:left}.bub.user.outbox .message-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}.bub.user.outbox.problem .message-actions button{border:0;border-radius:999px;background:rgba(255,255,255,.22);color:#fff;padding:6px 14px;min-height:36px;font-size:13px;font-weight:500}.bub.user.outbox.problem .message-actions button.outbox-replace{background:#fff;color:var(--blue)}.bub.user.outbox .outbox-why{flex-basis:100%;font-size:12px;line-height:1.5;opacity:.85;white-space:normal}.input-test-bar{padding:8px 12px;font-size:12px;background:#fff7ed;color:#92400e}.input-test-bar a{color:inherit}.diagnostic-events{max-height:50dvh;overflow:auto;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap}`;document.head.append(css);
+  const css=el('style');css.textContent=`.bub.user.outbox{transform-origin:100% 100%}.bub.user.outbox .outbox-refs{font-size:12px;opacity:.8;margin-top:4px}.bub.user.has-receipt{position:relative;margin-bottom:38px}.bub.user .send-receipt{position:absolute;right:6px;top:100%;margin-top:5px;font-size:12px;line-height:16px;font-weight:400;color:var(--muted);white-space:nowrap;pointer-events:none;-webkit-user-select:none;user-select:none}.bub.user .send-receipt.sending{animation:sendPulse 1.4s ease-in-out infinite}.bub.user .send-receipt.done::before{content:'✓ '}@keyframes sendPulse{50%{opacity:.35}}.bub.user.outbox.problem{position:relative}.bub.user.outbox.problem::before{content:'!';position:absolute;left:-30px;top:50%;margin-top:-10px;width:20px;height:20px;border-radius:50%;background:var(--red);color:#fff;font:700 13px/20px -apple-system,sans-serif;text-align:center}.bub.user.outbox.problem button.outbox-state{display:block;border:0;background:transparent;padding:0;margin-top:6px;min-height:28px;color:inherit;font-size:13px;font-weight:600;text-align:left}.bub.user.outbox .message-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}.bub.user.outbox.problem .message-actions button{border:0;border-radius:999px;background:rgba(255,255,255,.22);color:#fff;padding:6px 14px;min-height:36px;font-size:13px;font-weight:500}.bub.user.outbox.problem .message-actions button.outbox-replace{background:#fff;color:var(--blue)}.bub.user.outbox .outbox-why{flex-basis:100%;font-size:12px;line-height:1.5;opacity:.85;white-space:normal}.input-test-bar{padding:8px 12px;font-size:12px;background:#fff7ed;color:#92400e}.input-test-bar a{color:inherit}.diagnostic-events{max-height:50dvh;overflow:auto;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap}
+html[data-console="1"] .outbox-reason{font-size:13px;color:var(--muted)}
+html[data-console="1"] .outbox-attempts{font-size:12px;color:var(--muted)}
+html[data-console="1"] .bub.user.outbox.problem:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';background:var(--muted)}`;document.head.append(css);
   const events=[];
   function logEvent(e){if(!testMode)return;const vv=window.visualViewport;events.push({time:Math.round(performance.now()),event:e.type,inputType:e.inputType||null,composing,version:editVersion,focused:document.activeElement?.id||document.activeElement?.tagName,length:input.value.length,selection:[input.selectionStart,input.selectionEnd],visible:document.visibilityState,viewport:vv?{height:vv.height,top:vv.offsetTop,scale:vv.scale}:null});if(events.length>300)events.shift();}
   function saveScene(){
@@ -25,7 +71,7 @@
   input.addEventListener('compositionstart',e=>{composing=true;editVersion++;logEvent(e);updateSendButton();});
   input.addEventListener('compositionend',e=>{composing=false;editVersion++;saveDraft();logEvent(e);updateSendButton();});
   input.addEventListener('beforeinput',e=>{editVersion++;logEvent(e);});
-  input.addEventListener('input',e=>{editVersion++;clearTimeout(input._d);saveDraft();logEvent(e);});
+  input.addEventListener('input',e=>{if(sending || !input.value && !window.codexUI?.attachmentCount() && !window.referencesUI?.count())clearDraftId();editVersion++;clearTimeout(input._d);saveDraft();logEvent(e);});
   input.addEventListener('focus',logEvent);input.addEventListener('blur',e=>{composing=false;saveDraft();logEvent(e);updateSendButton();});
   ['pagehide','pageshow','blur','focus'].forEach(name=>window.addEventListener(name,e=>{logEvent(e);if(name==='pagehide')saveScene();else if(name==='pageshow'){fitView();fitOverlays();}}));
   document.addEventListener('visibilitychange',e=>{logEvent(e);if(document.hidden){saveScene();window.readingUI?.pauseStream();}else{fitView();fitOverlays();if(!composing&&!testMode){window.readingUI?.resumeStream();pollReceipts();}}});
@@ -38,7 +84,14 @@
     const rid=ticket.request_id||ticket.rid||('legacy-'+Date.now()+'-'+Math.random().toString(36).slice(2));ticket.rid=rid;
     const item={position_version:2,rid,app:me.app,id:me.id,started:ticket.started,state:'sending',note:ticket.note,text:ticket.text,originalText:extra.originalText??input.value,transport:extra.transport||'legacy',body:extra.body||null,images:extra.images||[],settings:extra.settings||null,base:extra.base||null,references:extra.references||[]};
     const tail=[...$('cvMsgs').children].filter(n=>!['empty','notice'].includes(n.dataset.key)).at(-1);item.predecessor=tail?._activity?.items.at(-1)?.id||tail?.dataset.key||currentMessages.at(-1)?.id||null;
-    outbox.set(rid,item);try{saveOutbox();}catch(e){outbox.delete(rid);throw Error('无法保存发送副本，未发送。请释放浏览器存储空间后重试');}
+    item.draft_id=extra.body?.draft_id || currentDraftId();
+    const previous=[...outbox.values()].filter(v=>v.state==='rejected' && v.app===me.app && v.id===me.id && v.draft_id===item.draft_id);
+    item.attempts=1+Math.max(0,...previous.map(v=>v.attempts || 1));
+    for(const old of previous){
+      if(item.predecessor==='outbox:'+old.rid)item.predecessor=old.predecessor;
+      outbox.delete(old.rid);
+    }
+    outbox.set(rid,item);try{saveOutbox();}catch(e){outbox.delete(rid);for(const old of previous)outbox.set(old.rid,old);throw Error('无法保存发送副本，未发送。请释放浏览器存储空间后重试');}
     if(!extra.plan){input.value='';editVersion++;writeDraft(me,'');window.referencesUI?.clear(me);autoGrow();updateSendButton();}
     if (follow) {
       for (const [id,at] of justSent) if (performance.now()-at >= 1500) justSent.delete(id);
@@ -78,7 +131,13 @@
   }
   // receivedAt: when the PC confirmed it; the bubble stands in until the conversation's own copy of it comes
   function received(item){if(item.state==='delivered'&&!item.receivedAt){item.receivedAt=Date.now();if(item.body?.intent==='queue')item.predecessor=currentMessages.at(-1)?.id||item.predecessor;}}
-  function update(me,ticket){const rid=ticket.request_id||ticket.rid,item=outbox.get(rid);if(!item)return;Object.assign(item,{state:ticket.state,note:ticket.note,offset:ticket.offset,check_text:ticket.check_text,draft:ticket.draft||null});received(item);try{saveOutbox();}catch(e){}if(cur&&chatKey(cur)===chatKey(me)){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}}
+  function update(me,ticket){const rid=ticket.request_id||ticket.rid,item=outbox.get(rid);if(!item)return;Object.assign(item,{state:ticket.state,note:ticket.note,offset:ticket.offset,check_text:ticket.check_text,draft:ticket.draft||null});if(['accepted','queued','delivered'].includes(ticket.state)){
+      selectOwner();
+      const key=chatKey(me);
+      if(ownerKey===key && draftId===item.draft_id)clearDraftId();
+      else if(otherDraftIds.get(key)===item.draft_id)otherDraftIds.delete(key);
+    }
+    received(item);try{saveOutbox();}catch(e){}if(cur&&chatKey(cur)===chatKey(me)){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}}
   // Text sitting in Claude's box on the PC turned this message away (10-12: an "e" typed there). Send it again, replacing
   // exactly that text: the card goes, the message comes back as it was (text, pictures, references) and is sent at once.
   async function resendReplacing(item){
@@ -92,18 +151,41 @@
   }
   async function dismiss(item){
     if(!item||item.state==='sending')return;
-    const accepted=await askConfirm('移除这条记录？电脑上已经收到的消息不受影响。');if(!accepted)return;
+    if(item.state!=='rejected' || !desktop()){
+      if(!await askConfirm('移除这条记录？电脑上已经收到的消息不受影响。'))return;
+    }
+    const saved={...item};
+    if(!removeRecord(item))return;
+    if(desktop()&&item.state==='rejected'&&window.consoleUndo){
+      window.consoleUndo.show('已移除',()=>undoDismiss(saved));
+    }else toast('已移除');
+  }
+  function removeRecord(item){
+    armedReplace.delete(item.rid);
     dismissed.add(item.rid);try{localStorage.setItem(dismissedKey,JSON.stringify([...dismissed]));}catch(e){dismissed.delete(item.rid);toast('保存失败，记录未移除',true);return;}
     outbox.delete(item.rid);try{saveOutbox();}catch(e){}
     const key=item.app+':'+item.id,ticket=pendingSends.get(key);if((ticket?.request_id||ticket?.rid)===item.rid){pendingSends.delete(key);persistPending();if(cur&&chatKey(cur)===key)hideNote();}
-    if(cur&&chatKey(cur)===key){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}toast('已移除');
+    if(cur&&chatKey(cur)===key){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}
+    return true;
+  }
+  function undoDismiss(saved){
+    dismissed.delete(saved.rid);
+    localStorage.setItem(dismissedKey,JSON.stringify([...dismissed]));
+    outbox.set(saved.rid,saved);
+    saveOutbox();
+    if(cur&&chatKey(cur)===chatKey(saved))renderMsgs(currentMessages);
+  }
+  function sameDraft(item){return draftId===item.draft_id&&input.value===(item.originalText??item.text??'');}
+  async function restoreAndDismiss(item){
+    if(!sameDraft(item)&&!draftOccupied())await restore(item);
+    if(cur&&chatKey(cur)===chatKey(item)&&sameDraft(item)){removeRecord(item);input.focus();}
   }
   async function restore(item){
     if(composing){toast('请先完成当前输入',true);return;}
     if(!cur||chatKey(cur)!==item.app+':'+item.id){const c=await api('/api/chat?app='+item.app+'&id='+encodeURIComponent(item.id));openConv(c);}
     const hasText=!!input.value.trim(),hasImages=window.codexUI?.attachmentCount()>0;
     if(hasText||hasImages||window.referencesUI?.count()){toast('当前有新草稿，请先处理；发送副本仍保留在卡片中',true);return;}
-    input.value=item.originalText??item.text??'';editVersion++;saveDraft();autoGrow();
+    setDraftId(item.draft_id);input.value=item.originalText??item.text??'';editVersion++;saveDraft();autoGrow();
     if(item.references?.length)referencesUI.restore(cur,item.references);
     if(Agents.can(item.app,'attachments'))await codexUI.restoreSubmission(item);
     updateSendButton();input.focus();
@@ -116,7 +198,8 @@
   // and once confirmed it went until the conversation's own copy came: a gap, as if it appeared only when the PC had it.
   const GRACE=120000,LONG_QUEUE=1800000;  // still unconfirmed, or queued, this long after it was sent: it needs a look
   function line(item){
-    if(item.state==='delivered')return {k:'done',text:'电脑已接收'};
+    if(item.state==='accepted'||item.state==='delivered')return {k:'done',text:'电脑已接收'};
+    if(item.delivered_as==='queued' && item.reply_text && item.state==='queued')return {k:'done',text:''};
     if(item.state==='queued'&&Date.now()-item.started<LONG_QUEUE)return {k:'queued',text:'已排队，这一轮结束后发出'};
     if(item.state==='sending'||item.state==='pressed')return {k:'sending',text:'发送中…'};
     if(item.state==='unconfirmed'&&Date.now()-item.started<GRACE)return {k:'sending',text:'确认中…'};
@@ -126,12 +209,15 @@
   function acceptSource(rid,message){const item=outbox.get(rid);if(!item)return;if(item.recorded&&item.source_id===message.id)return;item.recorded=true;item.source_id=message.id;item.state='delivered';received(item);try{saveOutbox();}catch{}}
   let resolving=false,lastResolution=0;
   async function resolveLocations(){
-    if(resolving||!cur||composing||document.hidden)return;const me={...cur};const pending=observations().filter(v=>!v.recorded&&!['rejected','cancelled'].includes(v.state));if(!pending.length)return;
-    resolving=true;try{for(let start=0;start<pending.length;start+=100){const result=await api('/api/chat/resolve',{app:me.app,id:me.id,request_ids:pending.slice(start,start+100).map(v=>v.rid)});
+    if(resolving||!cur||composing||document.hidden)return;const me={...cur};const pending=observations().filter(v=>!v.recorded&&(v.resolveTries||0)<15&&!['rejected','cancelled'].includes(v.state));if(!pending.length)return;
+    resolving=true;try{for(let start=0;start<pending.length;start+=100){for(const entry of pending.slice(start,start+100)){const item=outbox.get(entry.rid);if(item)item.resolveTries=(item.resolveTries||0)+1;}const result=await api('/api/chat/resolve',{app:me.app,id:me.id,request_ids:pending.slice(start,start+100).map(v=>v.rid)});
       for(const match of result.items||[]){const item=outbox.get(match.request_id);if(!item||item.id!==me.id||item.app!==me.app)continue;item.resolution=match;if(match.status==='recorded'){item.recorded=true;item.source_id=match.message_id;item.state='delivered';received(item);}}
     }saveOutbox();if(cur&&chatKey(cur)===chatKey(me))renderMsgs(currentMessages);
     }catch{}finally{resolving=false;lastResolution=Date.now();}
   }
+  function resetTries(){for(const item of outbox.values())item.resolveTries=0;}
+  window.addEventListener('pageshow',resetTries);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)resetTries();});
   let unresolved=[];
   const unresolvedButton=el('button','menu-row','待核对发送记录');unresolvedButton.hidden=true;
   $('convMenu').querySelector('.sh-body').append(unresolvedButton);
@@ -142,6 +228,10 @@
     node.classList.add('has-receipt');node.append(el('span','send-receipt '+said.k,said.text));}
   function renderOutbox(node,item){
     const sent=justSent.get(item.rid);justSent.delete(item.rid);if(performance.now()-sent<1500)queueMicrotask(()=>pop(node));  // drawn for the first time, just sent (and by then in the page)
+    node.onkeydown=null;
+    if(node.hasAttribute('data-outbox-rid')){
+      node.removeAttribute('tabindex');node.removeAttribute('aria-label');delete node.dataset.outboxRid;
+    }
     node.className='bub user outbox'+(item.line?'':' problem');node.replaceChildren();
     node.append(document.createTextNode(item.originalText||item.text||''));
     if(item.images?.length)codexUI?.renderImages(node,item.images.map(v=>v.meta).filter(Boolean));
@@ -149,14 +239,82 @@
     if(item.line){paintReceipt(node,item.line);return;}
     // a problem: the bubble says it, and tapping that shows what can be done about it
     const state=el('button','outbox-state',item.app==='codex'?(item.transport==='legacy'?'旧记录待核对 ›':({rejected:'未提交 ›',queued:'已排队 ›',cancelled:'已取消 ›'}[item.state]||'结果待核对 ›')):({rejected:'没发出去 ›',queued:'已排队 ›'}[item.state]||'没确认送达 ›')),actions=el('div','message-actions');actions.hidden=true;
+    if(item.state==='cancelled')state.textContent='已取消';
+    const failed=desktop()&&item.state==='rejected';
+    // Queued items keep their own label; only sends with no answer at all are "unsure".
+    if(desktop()&&!['rejected','cancelled','queued'].includes(item.state)){
+      node.classList.add('unsure');state.textContent='没确认送达 · 核对 ›';
+    }
+    if(failed){
+      node.tabIndex=0;node.dataset.outboxRid=item.rid;node.setAttribute('aria-label','没发出去的消息');
+      const note=Array.from(item.note||'');
+      const reason=el('div','outbox-reason','没发出去'+(note.length?'：'+note.slice(0,80).join('')+(note.length>80?'…':''):''));
+      reason.title=item.note||'';
+      const time=new Date(item.started).toTimeString().slice(0,5);
+      node.append(reason,el('div','outbox-attempts',(item.attempts>1?'已试 '+item.attempts+' 次 · ':'')+time));
+      actions.hidden=false;
+      const retry=el('button','','重发');
+      retry.onclick=async()=>{
+        if(draftOccupied() && (draftId!==item.draft_id || input.value!==item.originalText))return toast('请先处理当前草稿');
+        if(!draftOccupied())await restore(item);
+        else{
+          if(JSON.stringify(window.referencesUI?.snapshot(cur)||[])!==JSON.stringify(item.references||[]) ||
+            JSON.stringify(codexUI.imageSnapshot(cur).map(v=>v.meta?.id))!==JSON.stringify((item.images||[]).map(v=>v.meta?.id)))
+            return toast('请先处理当前草稿');
+        }
+        if(input.value===item.originalText && draftId===item.draft_id)await consoleInput.main(['queue','after_turn'].includes(item.body?.intent)?'queue':null);
+      };
+      actions.append(retry);
+    }
     state.setAttribute('aria-expanded','false');state.onclick=()=>{actions.hidden=!actions.hidden;state.setAttribute('aria-expanded',String(!actions.hidden));};
-    const why=()=>{if(item.note)actions.append(el('div','outbox-why',item.note));};  // the toast is gone by the time one looks
+    const why=()=>{if(item.note&&!failed)actions.append(el('div','outbox-why',item.note));};  // the toast is gone by the time one looks
     if(!['rejected','cancelled'].includes(item.state)){const check=el('button','','重新核对');check.onclick=async()=>{check.disabled=true;const result=await pollReceipts(item.rid);const latest=outbox.get(item.rid);if(!latest)return;toast(latest.state==='delivered'?'已送达':result?.errors?'暂时连不上电脑':latest.state==='queued'?'还在排队':'还没确认；不会自动重发',!!result?.errors);if(check.isConnected)check.disabled=false;};actions.append(check);why();}
     else{why();if(item.state==='rejected'&&item.draft){const shown=item.draft.length>8?item.draft.slice(0,8)+'…':item.draft,swap=el('button','outbox-replace','换掉电脑上的「'+shown+'」再发');swap.onclick=()=>resendReplacing(outbox.get(item.rid));actions.append(swap);}}
     const back=el('button','','恢复草稿');back.onclick=()=>{const latest=outbox.get(item.rid);if(latest)restore(latest);};
     const remove=el('button','','移除');remove.onclick=()=>dismiss(outbox.get(item.rid));
-    actions.append(back,remove);node.append(state,actions);
+    actions.append(back,remove);
+    if(!failed){node.append(state,actions);return;}
+    const swap=actions.querySelector('.outbox-replace');
+    if(swap)actions.append(swap);
+    node.append(actions);
+    const conflict=()=>draftOccupied()&&!sameDraft(item);
+    back.dataset.restoreFailure='';
+    const refresh=()=>{back.textContent=!conflict()?'恢复草稿':armedReplace.get(item.rid)>Date.now()?'再点一次替换':'替换草稿…';};
+    back.refreshLabel=refresh;
+    refresh();
+    back.onclick=async()=>{
+      if(conflict()){
+        if(!(armedReplace.get(item.rid)>Date.now())){
+          armedReplace.set(item.rid,Date.now()+5000);
+          refresh();
+          setTimeout(()=>failureNode(item.rid)?.querySelector('[data-restore-failure]')?.refreshLabel(),5001);
+          return;
+        }
+        input.value='';window.referencesUI?.clear(cur);window.codexUI?.clearImages?.(cur);clearDraftId();
+      }
+      await restoreAndDismiss(item);
+    };
+    node.onkeydown=e=>{
+      if(e.target!==node||e.isComposing)return;
+      if(e.key==='Enter')actions.firstElementChild.click();
+      else if(e.key==='Delete')remove.click();
+      else if(e.key==='Escape')input.focus();
+      else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
+        if(conflict())toast('输入框里有别的字，先点「替换草稿…」');else back.click();
+      }else return;
+      e.preventDefault();e.stopPropagation();
+    };
   }
+  input.addEventListener('input',()=>document.querySelectorAll('#cvMsgs [data-restore-failure]').forEach(b=>b.refreshLabel()));
+  input.addEventListener('keydown',e=>{
+    if(!desktop()||e.key!=='ArrowUp'||e.altKey||e.ctrlKey||e.shiftKey||e.metaKey||composing||e.isComposing||
+       input.selectionStart!==0||input.selectionEnd!==0||$('referenceSuggestions')?.getClientRects().length)return;
+    for(const item of failures()){
+      if(!cur||chatKey(cur)!==chatKey(item))continue;
+      const node=failureNode(item.rid);
+      if(node){e.preventDefault();node.focus();node.scrollIntoView({block:'nearest'});return;}
+    }
+  });
   function pendingQueue(me){return [...outbox.values()].filter(v=>v.app===me?.app&&v.id===me?.id&&v.body?.intent==='queue'&&['sending','queued','unconfirmed'].includes(v.state)).map(v=>({id:v.rid,text:v.originalText||v.text||'',status:v.state,local:true}));}
   function editableQueue(me,id){const item=outbox.get(id);return !!item&&item.app===me?.app&&item.id===me?.id&&!!item.body;}
   function draftOccupied(){return composing||!!input.value.trim()||!!window.codexUI?.attachmentCount()||!!window.referencesUI?.count();}
@@ -183,7 +341,7 @@
   async function pollReceipts(onlyRid=null){
     if(pollingOutbox||document.hidden||composing||testMode==='pause'||!cur)return;pollingOutbox=true;const me={...cur};
     // DeepSeek's queued ones are settled by the conversation's copy, as its receipt says accepted all the while
-    let errors=0;try{for(const item of [...outbox.values()].filter(v=>v.id===me.id&&v.app===me.app&&(!onlyRid||v.rid===onlyRid)&&['unconfirmed','pressed','queued'].includes(v.state)&&!(v.transport==='deepseek'&&v.state==='queued')).slice(-8)){
+    let errors=0;try{for(const item of [...outbox.values()].filter(v=>v.id===me.id&&v.app===me.app&&(!onlyRid||v.rid===onlyRid)&&['unconfirmed','pressed','queued'].includes(v.state)&&!(v.delivered_as==='queued' || v.transport==='deepseek'&&v.state==='queued')).slice(-8)){
       try{let delivered=false;
         if(item.transport==='codex'){const r=await api('/api/codex/receipt?id='+encodeURIComponent(item.id)+'&request_id='+item.rid);delivered=r.state==='accepted';item.client_id=r.result?.client_id||item.client_id;item.source_id=r.result?.evidence?.message_id||item.source_id;if(['queued','cancelled','rejected'].includes(r.state)){item.state=r.state;item.note=r.result?.text||r.state;}}
         else if(item.transport==='deepseek'){const r=await api('/api/deepseek/receipt?request_id='+encodeURIComponent(item.rid));if(r.state==='accepted'){if(item.body?.intent!=='queue')delivered=true;else{item.state='queued';item.note='已排队';}}}
@@ -208,7 +366,14 @@
       if(cur?.id!==c.id)return;const node=[...$('cvMsgs').children].find(n=>n.dataset.key===saved.anchor);if(node)$('cvMsgs').scrollTop+=node.getBoundingClientRect().top-$('cvMsgs').getBoundingClientRect().top-(saved.anchorOffset||0);
       if(saved.selection)input.setSelectionRange(Math.min(saved.selection[0],input.value.length),Math.min(saved.selection[1],input.value.length));
     }catch(e){}finally{restoring=false;}}
-  window.workspaceUI={get composing(){return composing;},get version(){return editVersion;},capture,update,observations,acceptSource,setUnresolved,resolveLocations,renderOutbox,paintReceipt,pollReceipts,saveScene,diagnostics,queued,pendingQueue,queueMenu,editQueued,editableQueue,dismissRid(rid){return dismiss(outbox.get(rid));},
+  async function cancel(rid){
+    const item=outbox.get(rid);if(!item)return;
+    try{
+      const res=await api('/api/agents/'+encodeURIComponent(item.app)+'/queue',{id:item.id,action:'cancel',request_id:rid});
+      if(res.ok){item.state='cancelled';const ticket=pendingSends.get(chatKey(item));if(ticket?.rid===rid){ticket.state='cancelled';persistPending();}saveOutbox();renderMsgs(currentMessages);}
+    }catch(err){toast(({409:'已经送出，取不回了',400:'这一家不支持取回'})[err.status] || err.message,true);}
+  }
+  window.workspaceUI={failures,focusFailure,cancel,currentDraftId,setDraftId,clearDraftId,get composing(){return composing;},get version(){return editVersion;},capture,update,observations,acceptSource,setUnresolved,resolveLocations,renderOutbox,paintReceipt,pollReceipts,saveScene,diagnostics,queued,pendingQueue,queueMenu,editQueued,editableQueue,dismissRid(rid){return dismiss(outbox.get(rid));},
     delivered(rid){return outbox.get(rid)?.state==='delivered';},
     has(rid){return outbox.has(rid)||dismissed.has(rid);},  // a send this page keeps (deepseek-ui.js: its draft has left the box)
     canPoll(){return !document.hidden&&!composing&&testMode!=='pause';},get paused(){return testMode==='pause';}};
