@@ -577,8 +577,10 @@ class Handler(BaseHTTPRequestHandler):
                 obj = {**obj, "linked": pending["info"]}
                 try:
                     linked.get(self.server).commit(pending)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log = getattr(self.server, "log", None)
+                    if log is not None:
+                        log.write(f"挂靠清单记账失败：{type(exc).__name__}: {exc}")
         target = getattr(self, "_touch_target", None)
         if target is not None:
             self._touch_target = None
@@ -1027,7 +1029,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self._linked_pending = linked.get(self.server).prepare(self, path, body)
             except Exception as exc:
-                self.log.write(f"挂靠清单没加上：{type(exc).__name__}: {exc}")
+                log = getattr(self.server, "log", None)
+                if log is not None:
+                    log.write(f"挂靠清单没加上：{type(exc).__name__}: {exc}")
         self._log_client_timing(body)
         if console_routes.dispatch(self, "POST", path, body):
             return

@@ -153,7 +153,9 @@ class Linked:
             status = digests.STATUS.get(item["status"])
             suffix += (f" · {status}" if status else "") + " · " + age(item["updated"])
             try:
-                fields = service.fields(*key) or {}
+                # Only the lines shown in the block read the record; the rest of a long list (the file) uses what is
+                # cached, so a send never reads 50 records first.
+                fields = service.fields(*key, cache_only=n > LINES_MAX) or {}
             except Exception:
                 fields = {}
             done, total = (fields.get("checklist") or [0, 0])[:2]

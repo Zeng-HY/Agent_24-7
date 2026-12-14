@@ -15,10 +15,13 @@ def ctx(tmp_path):
     rows = {}
     parent = ("codex", "parent")
     history = SimpleNamespace(catalog=lambda: list(rows.values()), revision=lambda: len(rows))
-    service = SimpleNamespace(
-        fields=lambda *k: dict(checklist=[1, 2], conclusion="结果", file_path="digest.md"),
-        get=lambda *k: dict(text="短摘要" * 2000),
-    )
+    calls = []
+
+    def fields(*k, cache_only=False):
+        calls.append(cache_only)
+        return dict(checklist=[1, 2], conclusion="结果", file_path="digest.md")
+
+    service = SimpleNamespace(fields=fields, get=lambda *k: dict(text="短摘要" * 2000))
     server = SimpleNamespace(
         history=history,
         tasks=SimpleNamespace(apply_status=lambda rows: rows),
@@ -43,7 +46,7 @@ def ctx(tmp_path):
 
     add(1)
     add(2)
-    return SimpleNamespace(m=manager, rows=rows, add=add, send=send, server=server, parent=parent)
+    return SimpleNamespace(m=manager, rows=rows, add=add, send=send, server=server, parent=parent, calls=calls)
 
 
 def test_first_send_attaches(ctx):
@@ -103,8 +106,11 @@ def test_explicit(ctx):
 def test_limits(ctx):
     for i in range(3, 10):
         ctx.add(i)
+    ctx.calls.clear()
     pending, text = ctx.send()
+    assert ctx.calls == [False] * 6 + [True] * 3  # lines past the block only read cached digests
     block = text.split("\n\n")[0]
+    assert "清单 1/2" in block and "结论：结果" not in block  # all nine are running, so no conclusion
     assert pending["info"]["count"] == 6 and block.endswith(linked.CLOSE)
     assert "［遥应·测试" in block and len(block) <= 1200
     assert max(map(len, block.splitlines())) <= 170
