@@ -38,7 +38,10 @@ def console_page():
 
 
 def test_topbar_child_count(console_page):
-    expect(console_page.locator("#convView .cv-console-tools > *")).to_have_count(3)
+    # 挂靠、侧边对话、文件，加上 console-mono-shell.js 追加的分屏；新建对话的「+」不在里面（12-14 U1c）
+    tools = console_page.locator("#convView .cv-console-tools > *")
+    expect(tools).to_have_count(4)
+    expect(console_page.locator('#convView .cv-console-tools [aria-label="在当前目录新建对话"]')).to_have_count(0)
 
 
 def test_console_dedupe_in_edge(console_page, tmp_path):
