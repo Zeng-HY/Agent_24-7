@@ -15,6 +15,7 @@ from itertools import chain
 import json
 import os
 import re
+from types import SimpleNamespace
 import secrets
 import subprocess
 import threading
@@ -1126,7 +1127,7 @@ def _sidechat_signature(body: dict) -> str:
     settings = body.get("settings") if isinstance(body.get("settings"), dict) else {}
     return json.dumps([str(parent.get("app") or ""), str(parent.get("id") or ""), str(body.get("app") or ""),
                        str(body.get("mode") or "side_chat"), str(body.get("text") or ""), str(body.get("quote") or ""),
-                       settings, body.get("draft_id"), body.get("attachments")], ensure_ascii=False, sort_keys=True, default=str)
+                       settings, body.get("draft_id"), body.get("attachments"), str(body.get("carry") or "")], ensure_ascii=False, sort_keys=True, default=str)
 
 
 def create_console_sidechat(server, body):
@@ -1208,6 +1209,31 @@ def match_folder(new_chats: Any, target_app: str, target_agent: Any, parent_cwd:
     if known_folders:
         return known_folders[0]["path"], False
     raise ValueError(f"未找到可用于 {target_app} 的工作目录")
+
+
+SIDE_FULL_MAX = 12000
+
+
+def _sidechat_context(server, parent_app, parent_id, target_app, carry):
+    """Build the context block for the first message of a side chat."""
+    if carry not in ("smart", "full") or not (parent_app and parent_id):
+        return ""
+    import digests
+    try:
+        body = digests._digests(SimpleNamespace(server=server)).for_target(
+            parent_app, parent_id, target_app, "", carry)["body"]
+    except Exception as exc:
+        log = getattr(server, "log", None)
+        if log is not None:
+            log.write(f"侧问没带上主对话摘要：{type(exc).__name__}: {exc}")
+        return ""
+    if len(body) > SIDE_FULL_MAX:
+        head, _, rest = body.partition("\n")
+        cut = "\n…（更早的省略）\n"
+        head = head[:SIDE_FULL_MAX - len(cut)]
+        room = SIDE_FULL_MAX - len(head) - len(cut)
+        body = head + cut + (rest[-room:] if room else "")
+    return digests.wrap("侧边提问", body)
 
 
 def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any]:
@@ -1299,11 +1325,18 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
         except Exception as exc:
             report(exc)
 
+    carry = str(body.get("carry") or "").strip()
+    if carry not in ("", "selection", "smart", "full"):
+        raise ValueError("带入方式无效")
+    native = mode == "fork" or (target_app == parent_app == "claude" and bool(parent_id))
+    context = "" if native else _sidechat_context(server, parent_app, parent_id, target_app, carry)
+    carry_info = {"carry": {"mode": carry, "chars": len(context)}} if context else {}
+
     # Route 1: Claude target (100% direct headless claude.exe — supports native btw SideChat, --fork-session, and cross-agent)
     if target_app == "claude":
         same_claude_parent = parent_app == "claude" and bool(parent_id)
         effective_quote = quote
-        if not same_claude_parent and parent_title:
+        if not context and not same_claude_parent and parent_title:
             header_ctx = f"[关联主对话（{parent_app}）：{parent_title}]"
             effective_quote = f"{header_ctx}\n{quote}".strip() if quote else header_ctx
         res = claude_headless.create_sidechat_headless(
@@ -1313,12 +1346,14 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
             cwd=parent_cwd,
             text=text,
             quote=effective_quote,
+            context=context,
             mode=mode if same_claude_parent else "side_chat",
             settings=settings,
         )
         _dock_under_parent("claude", res["id"], res["title"], res["folder"], native_lineage=same_claude_parent)
         return {
             **res,
+            **carry_info,
             "parent": parent_id,
             "parent_app": parent_app or "claude",
             "kind": res.get("kind") if same_claude_parent else "side_chat",
@@ -1326,7 +1361,9 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
 
     # Build compiled prompt with optional quote / parent context for Codex, DeepSeek, Antigravity
     parts: list[str] = []
-    if parent_title and mode in ("side_chat", "cross_agent"):
+    if context:
+        parts.append(context)
+    elif parent_title and mode in ("side_chat", "cross_agent"):
         parts.append(f"[侧边提问 · 关联主对话：{parent_title}]")
     if quote:
         parts.append("\n".join("> " + ln for ln in quote[:2400].splitlines()))
@@ -1351,6 +1388,7 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
             return {
                 "ok": True,
                 "app": "codex",
+                **carry_info,
                 "id": forked["id"],
                 "title": chats.one_line(text, 60) or forked.get("title") or "分叉对话",
                 "cwd": parent_cwd,
@@ -1418,6 +1456,7 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
     return {
         "ok": True,
         "app": target_app,
+        **carry_info,
         "id": child_id,
         "title": child_title,
         "cwd": chosen_folder or parent_cwd,
