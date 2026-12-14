@@ -2032,6 +2032,10 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
   border-color: #34363e;
 }
 
+.console-folder-row { display: flex; gap: 8px; align-items: center }
+.console-folder-row .console-dialog-input { flex: 1; min-width: 0 }
+.console-folder-row .tp-button { flex: none; height: 38px; min-height: 38px; padding: 0 14px; border-radius: 10px; font-size: 13px }
+
 .console-color-picks {
   display: flex;
   align-items: center;

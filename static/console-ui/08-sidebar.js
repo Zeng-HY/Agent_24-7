@@ -64,7 +64,22 @@
     folderInput.type = 'text';
     folderInput.placeholder = '例如：D:\\Projects\\my-app';
     folderInput.value = existingGroup?.folder || initialConv?.cwd || currentFolderForNew() || '';
-    folderField.append(folderInput);
+    const folderRow = el('div', 'console-folder-row');
+    folderRow.append(folderInput);
+    if (window.filesUI?.hasPicker?.()) {
+      const pickBtn = el('button', 'tp-button', '选择文件夹…');
+      pickBtn.id = 'consoleGroupFolderPick';
+      pickBtn.type = 'button';
+      pickBtn.onclick = () => filesUI.pickNative('folder', folderInput.value.trim(), () => d.open,
+        entries => {
+          const path = entries?.[0]?.path;
+          if (path) folderInput.value = path;
+          folderInput.focus();
+        },
+        'group-dialog', () => { pickBtn.disabled = !!filesUI.picking?.('group-dialog'); });
+      folderRow.append(pickBtn);
+    }
+    folderField.append(folderRow);
 
     body.append(nameField, colorField, folderField);
 

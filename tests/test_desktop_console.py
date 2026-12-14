@@ -158,7 +158,7 @@ class DesktopConsoleBackendTests(unittest.TestCase):
             "action": "create_group",
             "name": "遥应中控台工作组",
             "color": "green",
-            "folder": r"D:\Work\agent_remote",
+            "folder": str(self.root),
             "items": ["claude:local_1"],
             "metas": {"claude:local_1": {"app": "claude", "id": "local_1", "title": "Claude 方案会话", "folder": "agent_remote"}},
         })
