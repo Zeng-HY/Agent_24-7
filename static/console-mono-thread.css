@@ -263,3 +263,43 @@ html[data-console="1"][data-console-design="mono"] {
     & .diff-range { background: var(--mono-sf) }
   }
 }
+
+html[data-console="1"] {
+  & .pc-card, & .pc-collapsed {width:100%;box-sizing:border-box;border:1px solid var(--mono-bd2);--tp-r-md:10px;border-radius:var(--tp-r-md) var(--tp-r-md) 0 0;background:var(--mono-sf);color:var(--mono-tx)}
+  & .pc-card {max-height:40vh;overflow:auto;padding:8px 12px;font-size:13px}
+  & .pc-head, & .pc-option {display:flex;align-items:center;gap:6px}
+  & .pc-head svg {width:16px;height:16px}
+  & .pc-head strong {font-size:13px}
+  & .pc-count {margin-left:auto}
+  & .pc-body, & .pc-detail {white-space:pre-wrap;overflow:hidden;overflow-wrap:anywhere}
+  & .pc-detail {font:12px/1.5 var(--mono-monospace);margin:4px 0}
+  & .pc-option, & .pc-collapsed, & .step-bar-line {height:32px;text-align:left}
+  & .pc-host button, & .step-bar button {cursor:pointer;color:inherit;font-family:inherit}
+  & .pc-option, & .step-bar-line {width:100%;border:0;background:transparent}
+  & .pc-option:hover {background:var(--mono-hov)}
+  & .pc-option:has(.pc-confirm) {background:var(--mono-act)}
+  & .pc-num {flex:0 0 20px;text-align:center}
+  & :is(.pc-foot,.pc-cwd,.pc-desc) {font-size:12px;color:var(--mono-tx3)}
+  & .pc-error, & .step-failed {color:var(--mono-del)}
+  & .pc-error {font-size:12px}
+  & .step-bar-line {font-size:13px;color:var(--mono-tx2)}
+  & .step-bar-list {list-style:none;padding:0 12px;margin:0;max-height:240px;overflow:auto}
+  & .step-bar-list li {line-height:24px}
+  & .step-in_progress {color:var(--mono-acc);font-weight:600}
+  & .step-completed, & .step-skipped {color:var(--mono-tx3)}
+  & .step-skipped {text-decoration:line-through}
+}
+
+
+
+html[data-console="1"] #convView {
+  & #cvOpts:has(> .pc-host), & #cvSteps {
+    width:min(calc(100% - 24px),740px);
+    max-height:none;
+    padding:0;
+    margin-inline:auto;
+  }
+  & :is(.pc-host,.step-bar) button {min-height:0;font-size:13px}
+  & .pc-option {border-radius:var(--tp-r-xs);font-weight:normal;padding:0 6px}
+  & .pc-body, & .pc-detail {margin-block:4px}
+}
