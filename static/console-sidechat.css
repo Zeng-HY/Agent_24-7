@@ -686,3 +686,27 @@ html[data-console="1"] {
     background:var(--mono-hov,var(--console-side-hover));
   }
 }
+
+.cside-header:has(.cside-sub) { flex-wrap: wrap; }
+.cside-sub {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--mono-tx3, var(--muted));
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cside-handback-wrap { position: relative; }
+.cside-handback-wrap .cside-pop { top: calc(100% + 4px); bottom: auto; }
+.cside .cside-handback,
+.cside button.cside-handback:hover:not(:disabled) {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--mono-pri, var(--blue));
+  color: white;
+  border-radius: var(--tp-r-xs);
+}
+.cside .cside-handback:disabled { opacity: .45; }
