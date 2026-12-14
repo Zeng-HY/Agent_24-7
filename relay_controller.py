@@ -651,8 +651,7 @@ class DesktopController:
         self.window=webview.create_window('遥应',html=f'<html style="background:{init_bg}"></html>',width=init_w,height=init_h,min_size=init_min,hidden=self.hidden,js_api=None,background_color=init_bg)
         def configure():
             from relay_shell import Shell
-            lazy_rem=bool(self.binding.get('device') and getattr(self,'step',1)==0)
-            self.shell=Shell(self,lazy_remote=lazy_rem,enable_console=True)
+            self.shell=Shell(self,enable_console=True)
             self.ui_ready.set()
         self.window.events.before_show+=configure
         self.window.events.loaded+=lambda:self.ui_ready.set()
@@ -738,7 +737,7 @@ def smoke():
             while not hasattr(c,'shell') and time.monotonic()<deadline:
                 time.sleep(.04)
             shell = c.shell
-            assert all(event.wait(12) for event in (shell.topbar_ready,shell.local_ready,shell.remote_ready))
+            assert all(event.wait(12) for event in (shell.topbar_ready,shell.local_ready))
             def evaluate(control, script):
                 task = shell.form.Invoke(Func[Object](lambda: control.CoreWebView2.ExecuteScriptAsync(script)))
                 deadline = time.monotonic()+5
@@ -770,6 +769,8 @@ def smoke():
             evaluate(shell.local,'window.render('+json.dumps(state)+')')
             assert evaluate(shell.local,"document.getElementById('updateDetails').open")
             evaluate(shell.topbar,"document.getElementById('backBtn').click()")
+            shell.invoke(shell._ensure_remote_on_ui)
+            assert shell.remote_ready.wait(12)
             loaded = threading.Event()
             def watch():
                 shell.remote.CoreWebView2.NavigationCompleted += lambda sender,args:loaded.set()

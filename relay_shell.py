@@ -46,14 +46,15 @@ class Shell:
         from AgentRemoteChrome import FramelessHost
         from System import Action
         from System.Drawing import Color, Icon, Size
-        from System.Windows.Forms import TableLayoutPanel, Panel, RowStyle, SizeType, DockStyle, Padding, FormWindowState, Screen
-        from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind
+        from System.Windows.Forms import TableLayoutPanel, Panel, RowStyle, SizeType, DockStyle, Padding, FormWindowState, Screen, Timer
+        from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind, CoreWebView2MemoryUsageTargetLevel
         from Microsoft.Web.WebView2.WinForms import WebView2, CoreWebView2CreationProperties
 
         self.Action = Action
         self.Color = Color
         self.Size = Size
         self.FormWindowState = FormWindowState
+        self.MemoryLevel = CoreWebView2MemoryUsageTargetLevel
         self.Screen = Screen
         self.AccessKind = CoreWebView2HostResourceAccessKind
         self._WebView2 = WebView2
@@ -115,7 +116,8 @@ class Shell:
         self.topbar.Margin = Padding(0)
         self.topbar.DefaultBackgroundColor = bg
         top_props = CoreWebView2CreationProperties()
-        top_props.UserDataFolder = str(profile_dir / 'topbar-webview')
+        top_props.UserDataFolder = str(profile_dir / 'console-webview-client')
+        top_props.AdditionalBrowserArguments = self._browser_args()
         top_props.set_IsInPrivateModeEnabled(True)
         self.topbar.CreationProperties = top_props
 
@@ -139,13 +141,12 @@ class Shell:
             self.console.DefaultBackgroundColor = bg
             con_props = CoreWebView2CreationProperties()
             con_props.UserDataFolder = str(profile_dir / 'console-webview-client')
+            con_props.AdditionalBrowserArguments = self._browser_args()
             con_props.set_IsInPrivateModeEnabled(False)
             self.console.CreationProperties = con_props
             self.center.Controls.Add(self.console)
 
         self.remote = None
-        if not lazy_remote:
-            self._create_remote_control(bg)
 
         root.Controls.Add(self.topbar, 0, 0)
         root.Controls.Add(self.center, 0, 1)
@@ -170,9 +171,93 @@ class Shell:
             self.console.CoreWebView2InitializationCompleted += self._init_console
             self.console.EnsureCoreWebView2Async(None)
 
+        self._last_state = self.form.WindowState
+        self._sleep_timer = Timer()
+        self._sleep_timer.Interval = 30000
+        self._sleep_timer.Tick += self._sleep_webviews
+        self._slept = {}
+        self.form.Resize += self._on_form_resize
+        self.form.VisibleChanged += self._on_form_visible
+
+    def _browser_args(self) -> str:
+        return str(self.local.CreationProperties.AdditionalBrowserArguments or '')
+
+    def _on_form_resize(self, sender, args):
+        now = self.form.WindowState
+        minimized = self.FormWindowState.Minimized
+        if now == minimized and self._last_state != minimized:
+            self._sleep_timer.Start()
+        elif now != minimized and self._last_state == minimized:
+            self._sleep_timer.Stop()
+            self._wake_webviews()
+        self._last_state = now
+
+    def _on_form_visible(self, sender, args):
+        if self.form.Visible:
+            self._sleep_timer.Stop()
+            self._wake_webviews()
+        else:
+            self._sleep_timer.Start()
+
+    def _active_view(self):
+        if self.console_showing:
+            return self.console
+        return self.remote if self.remote_showing else self.local
+
+    def _sleep_webviews(self, sender=None, args=None):
+        self._sleep_timer.Stop()
+        if self.form.Visible and self.form.WindowState != self.FormWindowState.Minimized:
+            return
+        for ctrl in (self.topbar, self.local, self.console, self.remote):
+            try:
+                if ctrl is None or ctrl.CoreWebView2 is None or ctrl in self._slept:
+                    continue
+                # WinForms reports effective visibility as false for every child of a hidden form.
+                self._slept[ctrl] = ctrl.Visible if self.form.Visible else ctrl in (self.topbar, self._active_view())
+                ctrl.Visible = False
+                ctrl.CoreWebView2.MemoryUsageTargetLevel = self.MemoryLevel.Low
+                ctrl.CoreWebView2.TrySuspendAsync()
+            except Exception:
+                pass
+
+    def _wake_webviews(self):
+        def wake():
+            try:
+                if not self.form.Visible or self.form.WindowState == self.FormWindowState.Minimized:
+                    return
+                count = len(self._slept)
+                for ctrl, visible in self._slept.items():
+                    try:
+                        ctrl.Visible = visible
+                        ctrl.CoreWebView2.MemoryUsageTargetLevel = self.MemoryLevel.Normal
+                        ctrl.CoreWebView2.Resume()
+                    except Exception:
+                        pass
+                self._slept.clear()
+                if not count:
+                    for ctrl in (self._active_view(), self.topbar):
+                        ctrl.Visible = False
+                        ctrl.Visible = True
+                self.root.PerformLayout()
+                if self.console_showing:
+                    self.console.BringToFront()
+                    self.console.Focus()
+                log = getattr(self.c, 'log', None)
+                if log and self.console is not None:
+                    log(f'窗口恢复：状态 {self.form.WindowState}，睡过 {count} 个网页组件，'
+                        f'中控台 {self.console.Width}×{self.console.Height}，可见 {self.console.Visible}')
+            except Exception:
+                pass
+        self.begin_invoke(wake)
+
+    def _dispose_remote(self):
         if self.remote is not None:
-            self.remote.CoreWebView2InitializationCompleted += self._init_remote
-            self.remote.EnsureCoreWebView2Async(None)
+            self._slept.pop(self.remote, None)
+            self.center.Controls.Remove(self.remote)
+            self.remote.Dispose()
+            self.remote = None
+        self.remote_ready.clear()
+        self.remote_showing = False
 
     def _create_remote_control(self, bg=None):
         if self.remote is not None:
@@ -406,7 +491,7 @@ class Shell:
                 threading.Thread(target=webbrowser.open, args=(uri,), daemon=True).start()
 
     def _init_remote(self, sender, args):
-        if not args.IsSuccess or self.remote is None:
+        if not args.IsSuccess or sender != self.remote or self.remote is None:
             return
         core = self.remote.CoreWebView2
         self._harden_core(core)
@@ -668,8 +753,7 @@ class Shell:
         if not self.enable_console or self.console is None:
             return
         self._apply_console_bounds()
-        if self.remote is not None:
-            self.remote.Visible = False
+        self._dispose_remote()
         self.local.Visible = False
         self.console.Visible = True
         self.console.BringToFront()
@@ -714,8 +798,7 @@ class Shell:
 
     def local_view(self):
         def show():
-            if self.remote is not None:
-                self.remote.Visible = False
+            self._dispose_remote()
             if self.console is not None:
                 self.console.Visible = False
             self.local.Visible = True
@@ -726,10 +809,6 @@ class Shell:
 
     def clear_account(self):
         self.pending_url = None
-        def clear():
-            if self.remote is not None and self.remote_ready.is_set() and self.remote.CoreWebView2 is not None:
-                self.remote.CoreWebView2.Navigate('about:blank')
-        self.invoke(clear)
         if self.enable_console and getattr(self.c, 'page', '') == 'console' and not getattr(self.c, 'step', 0):
             self.console_view()
         else:
@@ -742,6 +821,7 @@ class Shell:
 
     def _dispose(self):
         self._save_console_bounds()
+        self._sleep_timer.Dispose()
         self.disposed = True
         try:
             self.host.Dispose()
