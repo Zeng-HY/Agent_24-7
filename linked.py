@@ -251,6 +251,8 @@ class Linked:
             if cached and cached[1] == text:
                 body["text"] = cached[2]
                 return cached[3]
+            if getattr(self.server, "history", None) is None:
+                return None
             selected = self._selection(
                 target, body.get("linked"), body.get("linked_mode"), self.children(*target)
             )
