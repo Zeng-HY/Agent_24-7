@@ -47,6 +47,18 @@ function initializereferencesUI(){
     refresh(me);
     return true;
   }
+  // Hand a child's conclusion back into the parent's draft, then show the parent with the caret in its input.
+  // Shared by the side chat header, the 挂靠 panel and the ↳ rows in the main thread.
+  async function handback(from,to,mode='smart',selection=''){
+    const result=await api('/api/console/handback',{from:{app:from.app,id:String(from.id)},to:{app:to.app,id:String(to.id)},
+      mode,...(mode==='selection'?{selection}:{})});
+    if(!addHandback(to,result))return false;
+    if(cur?.app!==to.app || String(cur?.id)!==String(to.id)){
+      await openConv(await api('/api/chat?app='+to.app+'&id='+encodeURIComponent(to.id)));
+    }
+    $('cvText').focus();
+    return true;
+  }
   function addQuote(me,{text,source}){
     text=String(text??'').trim();
     if(!me||!text||typeof source?.app!=='string'||!source.app||typeof source.id!=='string'||!source.id)return false;
@@ -380,7 +392,7 @@ function initializereferencesUI(){
     openPicker('chat');pickerPick=onPick;panel.querySelector('b').textContent=title;
     $('referenceCaption').textContent='选择对话后，引文会放进它的草稿。';
   }
-  window.referencesUI={repaint(){main.paint();},attach,insertTrigger,addChat,addHandback,setSlashSource(fn){slashSource=fn;},registerCommand(cmd){commands.set(cmd.name,cmd);},addQuote,pickChat,onOpen(){hide();closeCarry();main.paint();},onClose(){hide();closeCarry();pickerTarget=null;pickerPick=null;},onSheetClose(id){if(id===panel.id){generation++;pickerTarget=null;pickerPick=null;}},
+  window.referencesUI={repaint(){main.paint();},attach,insertTrigger,addChat,addHandback,handback,setSlashSource(fn){slashSource=fn;},registerCommand(cmd){commands.set(cmd.name,cmd);},addQuote,pickChat,onOpen(){hide();closeCarry();main.paint();},onClose(){hide();closeCarry();pickerTarget=null;pickerPick=null;},onSheetClose(id){if(id===panel.id){generation++;pickerTarget=null;pickerPick=null;}},
     count(){return entries().length;},snapshot(me=cur){return entries(me).filter(v=>!(isFile(v)&&v.status)).map(v=>({...v}));},
     clear(me){drafts.set(chatKey(me),[]);try{save(me);}catch(e){}refresh(me);},
     restore(me,refs){if(entries(me).length)throw Error('当前已有引用，请先处理');drafts.set(chatKey(me),(refs||[]).map(v=>({...v})));save(me);refresh(me);},openPicker,

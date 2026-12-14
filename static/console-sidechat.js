@@ -683,15 +683,8 @@
     async function doHandback(mode,selection){
       handingBack=true;
       liveHeader();
-      try{
-        const result=await api('/api/console/handback',{from:{app,id:conv.id},to:{app:parent.app,id:parent.id},
-          mode,...(mode==='selection'?{selection}:{})});
-        if(!window.referencesUI.addHandback(parent,result))return;
-        if(cur?.id!==parent.id || cur?.app!==parent.app){
-          await openConv(await api('/api/chat?app='+parent.app+'&id='+encodeURIComponent(parent.id)));
-        }
-        $('cvText').focus();
-      }catch(err){showHandbackNote('交回没成功：'+err.message);}
+      try{await window.referencesUI.handback({app,id:conv.id},parent,mode,selection);}
+      catch(err){showHandbackNote('交回没成功：'+err.message);}
       finally{handingBack=false;if(!dead)liveHeader();}
     }
     function openHandbackMenu(){
