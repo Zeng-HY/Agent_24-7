@@ -92,7 +92,7 @@
       choices('带上：','relay-carry',[['smart','智能交接摘要'],['full','全文'],['position','只给位置']],v=>{ body.carry=v; preview(); }).append(size);
       const row = el('div','relay-row','文件夹：');
       row.append(folder); box.append(row);
-      if (running) choices('原对话还在跑：','relay-when',[['wait','等它跑完再交接'],['parallel','同时进行']],v=>{when=v;}).append('两家可能改同一个文件');
+      if (running) choices('原对话还在跑：','relay-when',[['wait','等它跑完再交接'],['parallel','同时进行']],v=>{when=v;}).append(el('span','relay-warn','两家可能改同一个文件'));
       box.append(el('div','relay-note','原对话留在 '+name(from.app)+' 里不动，新对话建在 '+name(app)+' 里。输入框里的话会作为第一句发过去；空着就发「请先读交接内容，再接着做」。'));
       if (window.codexUI?.attachmentCount?.() || window.referencesUI?.count?.()) box.append(el('div','relay-note','图片和引用标签不会带过去，留在原对话的草稿里。'));
     }
@@ -102,7 +102,8 @@
     const actions = el('div','relay-actions');
     actions.append(cancel,send); box.append(status,actions);
     state.submit = submit;
-    cancel.focus();
+    // The first sentence is typed in the main input, so the caret goes there; Enter hands over, Esc closes.
+    $('cvText')?.focus({preventScroll:true});
     preview();
     let lastPayload, requestId;
     async function submit() {
@@ -203,7 +204,10 @@
   }
   document.addEventListener('keydown',e=>{
     if (!active || (e.target !== $('cvText') && !$('relayCard').contains(e.target)) || e.isComposing || e.keyCode===229 || $('referenceSuggestions')?.getClientRects().length) return;
-    if (e.key==='Enter' && !e.shiftKey && !e.altKey) active.submit();
+    if (e.key==='Enter' && !e.shiftKey && !e.altKey) {
+      if (e.target.closest?.('button')) return; // Enter on a focused button (取消, 全文…) does what that button says.
+      active.submit();
+    }
     else if (e.key==='Escape') closeCard();
     else return;
     e.preventDefault(); e.stopImmediatePropagation();

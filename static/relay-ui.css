@@ -35,3 +35,21 @@
 }
 #relayStrip button { margin-inline-start: 4px; }
 #relayCard > strong { font-weight: 600; }
+
+/* Same column as the composer below it (console-mono-composer.css .cv-bottom). */
+html[data-console="1"] #convView #relayCard {
+  box-sizing: border-box;
+  width: min(calc(100% - 24px), 740px);
+  margin: 0 auto 8px;
+}
+.relay-warn { font-size: 12px; color: var(--mono-tx3, var(--muted)); }
+/* theme.css paints every dark-theme button #1e1e1e at a higher weight; keep the chosen option and the main button visible. */
+html[data-console="1"] #relayCard button[aria-pressed="true"] {
+  background: var(--mono-act, var(--chip));
+  border-color: var(--mono-tx3, var(--muted));
+}
+html[data-console="1"] #relayCard .tp-button.primary {
+  background: var(--mono-pri, var(--blue));
+  border-color: transparent;
+  color: #fff;
+}

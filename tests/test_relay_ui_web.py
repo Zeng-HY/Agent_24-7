@@ -193,3 +193,26 @@ def test_slash_switch(relay):
     page.fill('#cvText', '/')
     page.get_by_role('option').filter(has_text='换助手接着做').click()
     expect(page.locator('#agentSwitchMenu')).to_be_visible()
+
+
+def test_card_keys_and_column(relay):
+    # The caret lands in the main input; typing then Enter hands over. Enter on a focused
+    # option picks that option instead. The card sits in the composer's column.
+    page, calls, _, open_chat = relay
+    open_chat()
+    box = card(page)
+    expect(page.locator('#cvText')).to_be_focused()
+    page.keyboard.type('示例二')
+    expect(page.locator('#cvText')).to_have_value('示例二')
+    full = box.get_by_text('全文', exact=True)
+    full.focus()
+    page.keyboard.press('Enter')
+    expect(full).to_have_attribute('aria-pressed', 'true')
+    assert not submissions(calls)
+    card_box = box.bounding_box()
+    row_box = page.locator('#convView .cv-row').bounding_box()
+    assert abs(card_box['x'] - row_box['x']) <= 1 and abs(card_box['width'] - row_box['width']) <= 1
+    page.press('#cvText', 'Enter')
+    page.wait_for_function("cur.app === 'claude' && cur.id === 'n1'")
+    body, = submissions(calls)
+    assert body['first_text'] == '示例二' and body['carry'] == 'full'
