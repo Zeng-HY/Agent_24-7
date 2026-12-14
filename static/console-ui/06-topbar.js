@@ -24,6 +24,11 @@
   function openAgentSwitchPopover() {
     if (!cur) return;
     agentMenuBox.replaceChildren();
+    if (window.relayUI) {
+      relayUI.fillMenu(agentMenuBox, () => closeSheet(agentMenu.id));
+      openSheet(agentMenu.id, agentPill);
+      return;
+    }
     const candidates = Agents.list().filter(a => Agents.can(a.id, 'new'));
     const dirLabel = cur.folder || (currentFolderForNew().split(/[\\/]/).pop()) || '当前目录';
     const curGrp = groupForConvKey(cur.app + ':' + cur.id);
