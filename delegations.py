@@ -325,6 +325,27 @@ class Delegations:
                 return True
             return False
 
+    def record_relay(self, src, dst, chain_id, hid) -> str:
+        src, dst = [endpoint(dict(app=a, id=i)) for a, i in (src, dst)]
+        if src == dst:
+            raise ValueError('不能接力给它自己')
+        stamp = int(time.time() * 1000)
+        meta = json.dumps(dict(chain_id=chain_id, hid=hid), ensure_ascii=False)
+        with self._write() as db:
+            row = db.execute("INSERT INTO relations VALUES(?,'relay',?,?,?,?,'relay','',?,?,?) "
+                             "ON CONFLICT(kind,from_app,from_id,to_app,to_id) DO UPDATE SET "
+                             "updated_at=excluded.updated_at, meta=excluded.meta RETURNING rid",
+                             ('rel_' + secrets.token_hex(6), *src, *dst, stamp, stamp, meta)).fetchone()
+            self._bump(db)
+            return row[0]
+
+    def relay_edges(self, app, tid) -> list[dict]:
+        with self.db() as db:
+            rows = db.execute("SELECT * FROM relations WHERE kind='relay' AND "
+                              "((from_app=? AND from_id=?) OR (to_app=? AND to_id=?)) "
+                              "ORDER BY updated_at,rid", (app, tid, app, tid))
+            return [dict(row) | dict(meta=json.loads(row['meta'])) for row in rows]
+
     def touch_reference(self, src, target, source) -> None:
         src, target = [endpoint({'app': app, 'id': tid}) for app, tid in (src, target)]
         if source not in ('chat', 'quote', 'handback'):
