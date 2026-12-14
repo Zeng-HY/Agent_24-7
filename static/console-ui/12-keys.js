@@ -47,6 +47,8 @@
     const when = input => input?.id === 'cvText' && !!cur && !window.newChatUI?.isPreview?.(cur);
     refs.registerCommand({name:'switch', title:'换助手接着做', detail:'把这件事交给另一家接着做', when,
       run: () => $('cvAgentSwitch')?.click()});
+    refs.registerCommand({name:'linked', title:'附带挂靠', detail:'选下一条消息带上哪些挂靠的对话', when,
+      run: () => window.linkedUI?.openMenu()});
     refs.registerCommand({name:'side', title:'侧问', detail:'在右栏开一条侧边对话', when,
       run: () => openSideChatTab({parentConv:{...cur}})});
     refs.registerCommand({name:'quote', title:'引用对话', detail:'插入 @，从候选里选一条对话', when,
@@ -65,6 +67,11 @@
     // An overlay (including a project picker) may already have consumed Escape.
     if (!isDesktop() || e.isComposing || e.defaultPrevented || overlays.length) return;
     if (document.querySelector('dialog[open]')) return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      window.linkedUI?.openMenu();
+      return;
+    }
     // Alt+S: Open SideChat in right auxiliary pane (carrying any selected text!)
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 's') {
       e.preventDefault();
