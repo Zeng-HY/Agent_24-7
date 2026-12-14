@@ -580,30 +580,86 @@ class ClaudeHeadlessTests(unittest.TestCase):
             self.assertEqual(claude_headless._PERMISSION_TO_CLI[word], "default")
         self.assertEqual(claude_headless.resolve_cli_settings(None, None, "manual")[2], "default")
 
-    def test_side_chat_read_only_for_phone_but_open_to_console(self):
+    def test_teleply_side_chat_open_to_phone_and_console(self):
         from agents.claude import ClaudeAgent
 
-        cli = "34343434-1111-2222-3333-444444444444"
-        tid = self._seed_teleply(cli, spawned_from={"sessionId": f"local_{self.seed_id}", "btw": True})
         desktop = self._no_window_desktop()
-        handler = self._handler(desktop, "img-btw")
-        with patch("claude_headless.can_run_headless", return_value=True), \
-             patch("claude_headless.desktop_occupied_cli_ids", return_value=set()), \
-             patch("claude_headless.subprocess.Popen", side_effect=self._NO_CLAUDE_EXE):
-            with self.assertRaises(chats.InputNotSubmitted) as ctx:
-                ClaudeAgent().chat_send_with_references(
-                    handler, {"id": tid, "request_id": "req_btw_0001", "text": "手机发给侧边对话"})
-        self.assertIn("这是 Claude 侧边对话", str(ctx.exception))
-        spawned: list[FakePopen] = []
-        with patch("claude_headless.can_run_headless", return_value=True), \
-             patch("claude_headless.desktop_occupied_cli_ids", return_value=set()), \
-             patch("claude_headless.subprocess.Popen", side_effect=self._popen(spawned)):
-            res = ClaudeAgent().chat_send_with_references(
-                handler, {"id": tid, "request_id": "req_btw_0002", "text": "中控台发给侧边对话", "silent": True})
-        self._join_drain()
-        self.assertTrue(res["delivered"])
-        self.assertEqual(spawned[0].args[spawned[0].args.index("--resume") + 1], cli)
-        desktop.send.assert_not_called()
+        handler = self._handler(desktop, "btw-send")
+        for index, options in enumerate(({}, {"silent": True})):
+            cli = str(uuid.uuid4())
+            tid = self._seed_teleply(cli, spawned_from={"sessionId": f"local_{self.seed_id}", "btw": True})
+            spawned = []
+            with patch("claude_headless.can_run_headless", return_value=True), patch(
+                "claude_headless.subprocess.Popen", side_effect=self._popen(spawned)
+            ):
+                res = ClaudeAgent().chat_send_with_references(
+                    handler, dict(id=tid, request_id=f"req_btw_000{index}", text="侧问", **options))
+                self._join_drain()
+            self.assertTrue(res["delivered"])
+            self.assertEqual(spawned[0].args[spawned[0].args.index("--resume") + 1], cli)
+            desktop.send.assert_not_called()
+
+    def test_desktop_side_chat_read_only_for_phone(self):
+        from agents.claude import ClaudeAgent
+
+        tid = self._seed_desktop("local_9a9a9a9a-1111-2222-3333-444444444444",
+                                 "9b9b9b9b-1111-2222-3333-444444444444",
+                                 spawnedFrom={"sessionId": f"local_{self.seed_id}", "btw": True})
+        handler = self._handler(self._no_window_desktop(), "readonly")
+        lines = []
+        claude_headless.set_log(lines.append)
+        self.addCleanup(claude_headless.set_log, None)
+        with self.assertRaisesRegex(chats.InputNotSubmitted, "这是 Claude 侧边对话"):
+            ClaudeAgent().chat_send_with_references(handler, dict(id=tid, text="侧问"))
+        self.assertIn("Claude 消息没发出去：btw_readonly " + tid[:14], lines)
+
+    def test_side_chat_capabilities_by_origin(self):
+        from agents.claude import ClaudeAgent, readonly_child, _BTW_READONLY_NOTE
+
+        handler = self._handler(self._no_window_desktop(), "caps")
+        parent = {"sessionId": f"local_{self.seed_id}", "btw": True}
+        tid = self._seed_teleply(str(uuid.uuid4()), spawned_from=parent)
+        desktop = self._seed_desktop(f"local_{uuid.uuid4()}", str(uuid.uuid4()), spawnedFrom=parent)
+        self.assertIsNone(ClaudeAgent().capabilities_now(handler, tid))
+        self.assertEqual(ClaudeAgent().capabilities_now(handler, desktop), readonly_child(_BTW_READONLY_NOTE))
+
+    def test_console_send_queued_while_side_chat_busy(self):
+        from agents.claude import ClaudeAgent
+
+        key = str(uuid.uuid4())
+        tid = self._seed_teleply(key, spawned_from={"sessionId": f"local_{self.seed_id}", "btw": True})
+        handler = self._handler(self._no_window_desktop(), "busy-side")
+        proc = SimpleNamespace(pid=123, poll=lambda: None)
+        body = dict(id=tid, request_id="req_btwq_0001", text="第二条", silent=True)
+        lines = []
+        claude_headless.set_log(lines.append)
+        self.addCleanup(claude_headless.set_log, None)
+        with patch.multiple(claude_headless, _ACTIVE_CLIS={key}, _ACTIVE_PROCS={key: proc},
+                            _ACTIVE_PIDS={proc.pid}, _NEXT_TURN_CTX={}), patch(
+            "claude_headless.subprocess.Popen", side_effect=self._NO_CLAUDE_EXE
+        ):
+            res = ClaudeAgent().chat_send_with_references(handler, body)
+            self.assertEqual(res["delivered_as"], "queued")
+            self.assertEqual(res["reason_code"], "backend_session")
+            with self.assertRaisesRegex(chats.InputNotSubmitted, "Claude 还在处理上一条消息，这条没发出去。等它答完再发。"):
+                ClaudeAgent().chat_send_with_references(handler, {**body, "request_id": ""})
+        items = json.loads((self.data_dir / "claude-queues" / f"next-{key}.json").read_bytes())["items"]
+        self.assertEqual([item["text"] for item in items], ["第二条"])
+        self.assertIn("Claude 消息没发出去：busy " + tid[:14], lines)
+
+    def test_refusal_is_logged(self):
+        from agents.claude import ClaudeAgent
+
+        tid = self._seed_teleply(str(uuid.uuid4()))
+        handler = self._handler(self._no_window_desktop(), "login")
+        lines = []
+        claude_headless.set_log(lines.append)
+        self.addCleanup(claude_headless.set_log, None)
+        with patch("claude_headless.can_run_headless", return_value=False), self.assertRaisesRegex(
+            chats.InputNotSubmitted, "还没登录"
+        ):
+            ClaudeAgent().chat_send_with_references(handler, dict(id=tid, text="示例", silent=True))
+        self.assertIn("Claude 消息没发出去：not_logged_in " + tid[:14], lines)
 
     def test_desktop_side_chat_never_uses_window_route(self):
         from agents.claude import ClaudeAgent
