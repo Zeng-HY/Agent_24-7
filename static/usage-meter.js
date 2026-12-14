@@ -7,6 +7,8 @@
   const current = () => typeof cur !== 'undefined' ? cur : null;
   const runtime = () => typeof lastRuntime !== 'undefined' ? lastRuntime : null;
   const supported = app => typeof Agents !== 'undefined' && Agents.can(app, 'usage');
+  const hasBalance = app => typeof Agents !== 'undefined' && Agents.can(app, 'balance');
+  const money = w => (w.currency === 'CNY' ? '¥' : '$') + Number(w.balance).toFixed(2);
   const name = app => typeof Agents !== 'undefined' ? Agents.name(app) : app;
   function element(tag, cls, text) {
     const node = document.createElement(tag);
@@ -52,14 +54,14 @@
     return true;
   }
   async function load(app, live) {
-    if (document.hidden || !app || !supported(app) || typeof api === 'undefined') return;
+    if (document.hidden || !app || !(supported(app) || hasBalance(app)) || typeof api === 'undefined') return;
     const entry = cache.get(app) || {};
     if (entry.loading) return;
     cache.set(app, entry);
     entry.loading = true;
     draw();
     try {
-      entry.data = await api('/api/agents/' + encodeURIComponent(app) + '/usage' + (live ? '?live=1' : ''), null, TIMEOUT_MS);
+      entry.data = await api('/api/agents/' + encodeURIComponent(app) + (supported(app) ? '/usage' : '/balance') + (live ? '?live=1' : ''), null, TIMEOUT_MS);
       entry.error = '';
     } catch (e) {
       entry.error = e?.message || '读取失败';
@@ -88,12 +90,20 @@
     button.querySelector('.usage-ctx').textContent = pct === null ? '' : pct + '%';
     const short = tight && ({'5h':'5小时', weekly:'本周'}[tight.kind] || tight.name.slice(0, 8));
     quota.textContent = tight ? short + ' ' + tight.used_percent + '%' : '';
+    const balance = !supported(app) && hasBalance(app);
+    const wallets = balance && data?.available ? data.wallets || [] : [];
+    const wallet = wallets.find(w => w.kind === 'normal') || wallets[0];
+    if (wallet) quota.textContent = '余额 ' + money(wallet);
     level(ring, pct);
     level(quota, tight?.used_percent);
     const when = tight && reset(tight);
     const desc = tight ? tight.name + '额度已用 ' + tight.used_percent + '%' + (when ? '，' + when + '重置' : '')
       : supported(app) ? '额度暂无数据' : '没有订阅额度';
     button.title = name(app) + ' · ' + (pct === null ? '上下文暂无数据' : '上下文约 ' + pct + '%') + '；' + desc;
+    if (balance) {
+      const label = name(app) + ' ' + (quota.textContent || '余额暂无数据');
+      button.title = pct === null ? label : '上下文 ' + pct + '%，' + label;
+    }
     button.setAttribute('aria-label', button.title);
     if (panel) drawPanel(app, r, pct, entry, rows);
   }
@@ -122,12 +132,23 @@
       note(context, app === 'antigravity' ? 'Antigravity 的上下文占比还读不到'
         : r?.context_state === 'waiting' ? '上下文等待更新' : '还没有上下文记录（发一条消息后会有）');
     }
-    quota.append(element('strong', '', name(app) + ' 额度'));
+    const balance = !supported(app) && hasBalance(app);
+    quota.append(element('strong', '', name(app) + (balance ? ' 余额' : ' 额度')));
     const data = entry.data;
-    if (!supported(app)) note(quota, app === 'deepseek' ? 'DeepSeek 按用量计费，没有订阅额度' : name(app) + '没有可读的订阅额度');
+    if (!supported(app) && !balance) note(quota, app === 'deepseek' ? 'DeepSeek 按用量计费，没有订阅额度' : name(app) + '没有可读的订阅额度');
     else if (!data && entry.loading) note(quota, '正在读…');
     else if (!data && entry.error) note(quota, '读取失败：' + entry.error);
     else if (data?.available === false) note(quota, data.reason || '额度暂不可用');
+    else if (balance && data?.available) {
+      for (const wallet of data.wallets || []) {
+        const line = element('div', 'usage-wallet');
+        line.append(element('span', '', wallet.kind === 'bonus' ? '赠送余额' : '充值余额'),
+          element('span', '', money(wallet)));
+        quota.append(line);
+      }
+      note(quota, '按用量计费，没有订阅额度');
+      if (data.stale) note(quota, '余额是上次读到的');
+    }
     else if (!rows.length) note(quota, '没有额度数据');
     for (const row of rows) {
       const box = element('div', 'usage-window');
@@ -148,7 +169,7 @@
     }
     const refresh = element('button', '', entry.loading ? '正在读…' : '刷新');
     refresh.dataset.action = 'refresh';
-    refresh.disabled = !!entry.loading || !supported(app);
+    refresh.disabled = !!entry.loading || !(supported(app) || hasBalance(app));
     refresh.onclick = () => load(app, true);
     const status = element('button', '', '会话状态');
     status.dataset.action = 'status';
