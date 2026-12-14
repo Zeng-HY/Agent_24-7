@@ -968,7 +968,7 @@ def record_plan_adapter(app, tool, fields):
             pass
 
 
-def _codex_plan(name, arguments):
+def _codex_plan(app, name, arguments):
     try:
         args = json.loads(arguments)
     except (TypeError, ValueError):
@@ -986,7 +986,7 @@ def _codex_plan(name, arguments):
     fields = {"plan[].step", "plan[].status"}
     if "explanation" in args:
         fields.add("explanation")
-    record_plan_adapter("codex", name, fields)
+    record_plan_adapter(app, name, fields)
     return plan_card(items)
 
 
@@ -1041,10 +1041,11 @@ def parse_codex(lines: list[bytes], context: dict | None = None,
                     qs = _parse_rui_questions(payload.get('arguments'))
                     if qs:
                         rui_calls[str(payload['call_id'])] = {'questions': qs, 'time': ts}
+                app = 'codex'
                 if kind == 'function_call' and name.rsplit('.', 1)[-1] == 'update_plan':
-                    card = _codex_plan(name, payload.get('arguments'))
+                    card = _codex_plan(app, name, payload.get('arguments'))
                     msgs.append({**(card or {'role': 'tool', 'text': name}), 'time': ts})
-                step=_step_of('codex',name,str(payload.get('input') or ''))
+                step=_step_of(app,name,str(payload.get('input') or ''))
                 if step:state['step']=step
             elif kind == 'function_call_output':
                 ans = _extract_rui_hook_answer(payload.get('output'))

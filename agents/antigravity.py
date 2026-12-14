@@ -2964,7 +2964,7 @@ class AntigravityAgent(Agent):
             result = {"error": message, "not_submitted": True}
             if reason:
                 result["reason_code"] = reason
-            if any(key in body for key in ("intent", "request_id", "draft_id", "expected_turn")):
+            if any(key in body for key in ("intent", "draft_id", "expected_turn")):
                 result.update(ok=False, request_id=body.get("request_id") or "", draft_id=body.get("draft_id") or "",
                               state="rejected", last_error_code=reason or "send_failed",
                               last_error_text=message, retryable=True)

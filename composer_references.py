@@ -203,9 +203,14 @@ class References:
         return {'prefix':'\n\n'.join(parts),'native':native,'files':len(attached),'uploads':uploads}
     def _quote(self, app, tid, ref):
         source = ref.get("source")
-        names = {"codex": "Codex", "claude": "Claude", "antigravity": "Antigravity", "deepseek": "DeepSeek"}
-        if not isinstance(source, dict) or not isinstance(source.get("app"), str) or source["app"] not in names or not isinstance(source.get("id"), str) or not source["id"] or not isinstance(ref.get("text"), str):
+        from agents import registry
+        if (not isinstance(source, dict) or not isinstance(source.get("id"), str)
+                or not source["id"] or not isinstance(ref.get("text"), str)):
             raise chats.ChatError("引用无效，请重新选择")
+        try:
+            name = registry.get(source.get("app")).manifest()["name"]["zh"]
+        except registry.UnknownAgent:
+            raise chats.ChatError("引用无效，请重新选择") from None
         same = (app, tid) == (source["app"], source["id"])
         stamp = ""
         if source.get("time"):
@@ -221,7 +226,7 @@ class References:
                     if (v["app"], v["id"]) == (source["app"], source["id"])), None) or "未命名对话"
             title = "".join(c for c in str(title) if c.isprintable())[:200]
             title = title.replace("[遥应·", "［遥应·").replace("[/遥应·", "［/遥应·")
-            origin = f"—— 来自 {names[source['app']]}「{title}」"
+            origin = f"—— 来自 {name}「{title}」"
         words = ref["text"].replace("[遥应·", "［遥应·").replace("[/遥应·", "［/遥应·")
         origin += stamp
         if len(words) > 2000:
