@@ -1,0 +1,322 @@
+  function openSameDirNew(targetApp, withRef = false, targetGroupId = '', overrideFolder = '', carryText = true) {
+    const app = targetApp || cur?.app || Agents.ids()[0];
+    const folder = overrideFolder || currentFolderForNew();
+    const unsent = ($('cvText')?.value || '').trim();
+    pendingNewGroupId = targetGroupId || '';
+    syncNewGroupTargetBadge();
+    const payload = {
+      app,
+      ...(folder ? {folder, name: (!overrideFolder && cur?.folder) || folder.split(/[\\/]/).pop()} : {}),
+      ...(unsent && carryText && !overrideFolder ? {text: $('cvText').value} : {}),
+      ...(withRef && cur ? {
+        reference: {
+          kind: 'chat',
+          app: cur.app,
+          id: cur.id,
+          title: cur.title || '当前对话',
+          folder: cur.folder || '',
+        },
+      } : {}),
+    };
+    window.openNewSheet?.(payload);
+  }
+
+  function openAgentSwitchPopover() {
+    if (!cur) return;
+    agentMenuBox.replaceChildren();
+    const candidates = Agents.list().filter(a => Agents.can(a.id, 'new'));
+    const dirLabel = cur.folder || (currentFolderForNew().split(/[\\/]/).pop()) || '当前目录';
+    const curGrp = groupForConvKey(cur.app + ':' + cur.id);
+
+    for (const a of candidates) {
+      const isCurrent = a.id === cur.app;
+      const row = el('button', 'agent-switch-item');
+      row.type = 'button';
+      row.insertAdjacentHTML('afterbegin', Agents.icon(a.id));
+      const textWrap = el('span', 'agent-switch-text');
+      textWrap.append(
+        el('strong', '', '用 ' + Agents.name(a.id) + ' 新建对话'),
+        el('small', '', '在「' + dirLabel + '」开启新对话' + (curGrp ? ' · 自动归入「' + curGrp.name + '」' : '') + (($('cvText')?.value || '').trim() ? '（保留草稿）' : ''))
+      );
+      row.append(textWrap);
+      if (isCurrent) row.append(el('span', 'hint', '当前来源'));
+      row.onclick = () => {
+        closeSheet(agentMenu.id);
+        openSameDirNew(a.id, false, curGrp?.id || '');
+      };
+      agentMenuBox.append(row);
+    }
+
+    const others = candidates.filter(a => a.id !== cur.app);
+    if (others.length) {
+      agentMenuBox.append(el('div', 'agent-switch-divider'));
+      for (const a of others) {
+        const row = el('button', 'agent-switch-item');
+        row.type = 'button';
+        row.insertAdjacentHTML('afterbegin', Agents.icon(a.id));
+        const textWrap = el('span', 'agent-switch-text');
+        textWrap.append(
+          el('strong', '', '引用当前对话切到 ' + Agents.name(a.id)),
+          el('small', '', '自动带上 @' + (cur.title || '当前对话').slice(0, 22))
+        );
+        row.append(textWrap);
+        row.onclick = () => {
+          closeSheet(agentMenu.id);
+          openSameDirNew(a.id, true, curGrp?.id || '');
+        };
+        agentMenuBox.append(row);
+      }
+    }
+    openSheet(agentMenu.id, agentPill);
+  }
+
+  agentPill.onclick = openAgentSwitchPopover;
+
+  // Clean #cvMeta on desktop so it doesn't repeat the agent name already shown in #cvAgentSwitch
+  function syncActiveMetaLine() {
+    if (!isDesktop() || !cur) return;
+    const metaNode = $('cvMeta');
+    if (!metaNode) return;
+    const bits = [];
+    const grp = groupForConvKey(cur.app + ':' + cur.id);
+    if (grp) bits.push('分组：' + grp.name);
+    const parentKey = layout.docked?.[cur.app + ':' + cur.id];
+    if (parentKey) {
+      const pMeta = layout.meta_cache?.[parentKey];
+      if (pMeta?.title) bits.push('挂靠于「' + pMeta.title.slice(0, 16) + '」');
+    }
+    if (cur.folder) bits.push(cur.folder);
+    // The transcript can still say running after the control stream has published a question.
+    const pending = $('cvOpts')?.querySelector('.gc-wrap') &&
+      window.genericAgentUI?.lastControl?.(cur)?.questions?.find?.(card => card?.status === 'pending');
+    if (pending) bits.push(pending.kind === 'approval' ? '等待批准' : '等待回答');
+    else if (cur.status === 'waiting') bits.push('等待你处理');
+    else if (cur.status === 'running') bits.push('● 运行中');
+    else if (cur.status === 'unknown') bits.push('状态不明');
+    const nextText = bits.join(' · ') || Agents.name(cur.app);
+    if (metaNode.textContent !== nextText) metaNode.textContent = nextText;
+  }
+
+  const CHILD_KIND_META = {
+    side_chat: {tag: '侧边', cls: 'kind-side', group: 'side'},
+    fork: {tag: '分叉', cls: 'kind-fork', group: 'fork'},
+    delegated: {tag: '跨助手', cls: 'kind-delegated', group: 'sub'},
+    side_session: {tag: '子会话', cls: 'kind-sub', group: 'sub'},
+    subagent: {tag: '子任务', cls: 'kind-sub', group: 'sub'},
+    manual: {tag: '挂靠', cls: 'kind-dock', group: 'side'},
+  };
+
+  function collectBranchesForConv(targetConv, liveMap = null, dockedChildrenMap = null) {
+    if (!targetConv || !targetConv.app || !targetConv.id) return [];
+    const map = liveMap || buildLiveConvMap();
+    const key = targetConv.app + ':' + targetConv.id;
+    const liveRow = map.get(key);
+    const out = [];
+    const seen = new Set([key]);
+    const pushChild = (item, fallbackKind = '') => {
+      if (!item || !item.id) return;
+      const app = item.app || targetConv.app;
+      const ck = app + ':' + item.id;
+      if (seen.has(ck)) return;
+      seen.add(ck);
+      const liveHit = map.get(ck);
+      out.push({
+        ...(liveHit || {}),
+        ...item,
+        app,
+        kind: item.kind || liveHit?.kind || fallbackKind || 'side_chat',
+        manualDocked: fallbackKind === 'manual' && !item.kind && !liveHit?.kind,
+      });
+    };
+
+    if (Array.isArray(targetConv.branches)) {
+      targetConv.branches.forEach(b => pushChild(b, b.kind || 'side_chat'));
+    }
+    if (Array.isArray(liveRow?.children)) {
+      liveRow.children.forEach(ch => pushChild(ch, ch.kind || 'subagent'));
+    }
+    if (Array.isArray(targetConv.children)) {
+      targetConv.children.forEach(ch => pushChild(ch, ch.kind || 'subagent'));
+    }
+    for (const extraCh of (convMoreKids.get(key) || [])) {
+      pushChild(extraCh, extraCh.kind || 'subagent');
+    }
+
+    const manualKeys = dockedChildrenMap
+      ? (dockedChildrenMap.get(key) || [])
+      : Object.entries(layout.docked || {}).filter(([, pk]) => pk === key).map(([ck]) => ck);
+    for (const mk of manualKeys) {
+      const resolved = resolveConvByKey(mk, map);
+      if (resolved) pushChild(resolved, 'manual');
+    }
+    return out;
+  }
+
+  function syncBranchesTopPill() {
+    if (!isDesktop() || !cur) {
+      branchesTopBtn.hidden = true;
+      return;
+    }
+    const items = collectBranchesForConv(cur);
+    const total = Math.max(items.length, Number(cur.branch_count) || 0, Number(buildLiveConvMap().get(cur.app + ':' + cur.id)?.child_count) || 0);
+    if (!total) {
+      branchesTopBtn.hidden = true;
+      return;
+    }
+    const hasRunning = items.some(b => b.status === 'running' || b.status === 'waiting');
+    const allSub = items.length > 0 && items.every(b => b.kind === 'subagent' || b.kind === 'delegated' || b.kind === 'side_session');
+    const noun = allSub ? '子任务' : '支线';
+    branchesTopBtn.hidden = false;
+    branchesTopBtn.innerHTML =
+      FORK_BRANCH_SVG +
+      '<span>' + noun + ' · ' + total + '</span>' +
+      (hasRunning ? '<span class="cv-branch-live-dot"></span>' : '') +
+      '<span class="cv-agent-caret" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25 6 7.75l3.5-3.5"/></svg></span>';
+  }
+
+  function openConsoleBranchesPopover(anchorEl = branchesTopBtn) {
+    if (!cur) return;
+    branchesMenuBox.replaceChildren();
+    const items = collectBranchesForConv(cur);
+
+    const groups = [
+      ['side', '侧边对话与并排挂靠', items.filter(b => (CHILD_KIND_META[b.kind]?.group || 'side') === 'side')],
+      ['fork', '上下文分叉', items.filter(b => CHILD_KIND_META[b.kind]?.group === 'fork')],
+      ['sub', '关联子任务', items.filter(b => CHILD_KIND_META[b.kind]?.group === 'sub')],
+    ].filter(([, , list]) => list.length > 0);
+
+    if (!groups.length) {
+      branchesMenuBox.append(el('div', 'console-branches-empty', '这条对话还没有侧边提问或分叉'));
+    } else {
+      for (const [gid, heading, list] of groups) {
+        const sec = el('div', 'console-branch-group');
+        sec.append(el('div', 'console-menu-head', heading + '（' + list.length + '）'));
+        for (const b of list) {
+          const meta = CHILD_KIND_META[b.kind] || CHILD_KIND_META.side_chat;
+          const row = el('div', 'console-branch-pop-row');
+
+          const mainBtn = el('button', 'console-branch-pop-main');
+          mainBtn.type = 'button';
+          mainBtn.insertAdjacentHTML('afterbegin', Agents.icon(b.app || cur.app));
+          const tag = el('span', 'console-child-tag ' + meta.cls, meta.tag);
+          const titleWrap = el('span', 'console-branch-pop-text');
+          titleWrap.append(el('strong', '', b.title || '未命名支线'));
+          const statusBits = [];
+          if (b.status === 'running') statusBits.push('● 运行中');
+          else if (b.status === 'waiting') statusBits.push('等待处理');
+          if (b.updated) statusBits.push(ago(b.updated));
+          if (statusBits.length) titleWrap.append(el('small', '', statusBits.join(' · ')));
+          mainBtn.append(tag, titleWrap);
+
+          const preferSidePane = gid === 'side';
+          mainBtn.title = preferSidePane ? '在右侧副窗格并排打开' : '在主窗口打开';
+          mainBtn.onclick = () => {
+            closeSheet(branchesMenu.id);
+            if (preferSidePane) {
+              openSideChatTab({parentConv: {...cur}, sideConv: {...b, app: b.app || cur.app}});
+            } else {
+              openChild({...b, app: b.app || cur.app}, cur);
+            }
+          };
+
+          const altBtn = el('button', 'console-branch-pop-alt', preferSidePane ? '主窗' : '侧栏');
+          altBtn.type = 'button';
+          altBtn.title = preferSidePane ? '切换到主对话窗口查看' : '在右侧副窗格并排打开';
+          altBtn.onclick = ev => {
+            ev.stopPropagation();
+            closeSheet(branchesMenu.id);
+            if (preferSidePane) {
+              openConv({...b, app: b.app || cur.app, parent: b.parent || cur.id, parent_title: cur.title});
+            } else {
+              openSideChatTab({parentConv: {...cur}, sideConv: {...b, app: b.app || cur.app}});
+            }
+          };
+
+          row.append(mainBtn, altBtn);
+          sec.append(row);
+        }
+        branchesMenuBox.append(sec);
+      }
+    }
+
+    const foot = el('div', 'console-branches-foot');
+    const newSideAction = el('button', 'console-branch-foot-btn', '+ 新建侧边提问');
+    newSideAction.type = 'button';
+    newSideAction.onclick = () => {
+      closeSheet(branchesMenu.id);
+      openSideChatTab({parentConv: {...cur}, forceNew: true});
+    };
+    foot.append(newSideAction);
+
+    if (typeof window.canForkNow === 'function' && window.canForkNow(cur)) {
+      const newForkAction = el('button', 'console-branch-foot-btn is-fork', '⑂ 从当前进度分叉…');
+      newForkAction.type = 'button';
+      newForkAction.onclick = () => {
+        closeSheet(branchesMenu.id);
+        if (['claude', 'codex'].includes(cur.app)) {
+          openSideChatTab({parentConv: {...cur}, forceNew: true, initialMode: 'fork'});
+        } else {
+          window.openForkSheet?.();
+        }
+      };
+      foot.append(newForkAction);
+    }
+    branchesMenuBox.append(foot);
+
+    openSheet(branchesMenu.id, anchorEl && !anchorEl.hidden ? anchorEl : sideChatTopBtn);
+  }
+
+  branchesTopBtn.onclick = () => openConsoleBranchesPopover(branchesTopBtn);
+
+  const baseOpenBranchesSheet = window.openBranchesSheet;
+  window.openBranchesSheet = function () {
+    if (isDesktop()) {
+      openConsoleBranchesPopover(!branchesTopBtn.hidden ? branchesTopBtn : sideChatTopBtn);
+      return;
+    }
+    return baseOpenBranchesSheet?.apply(this, arguments);
+  };
+
+  function syncActiveHeader() {
+    root.dataset.hasCur = cur ? '1' : '0';
+    if ($('convOpenBtn') && isDesktop()) $('convOpenBtn').hidden = true;
+    if (!cur) {
+      branchesTopBtn.hidden = true;
+      return;
+    }
+    agentPill.innerHTML = Agents.icon(cur.app) + '<span>' + esc(Agents.name(cur.app)) + '</span><span class="cv-agent-caret">' + icon('chevronDown') + '</span>';
+    syncBranchesTopPill();
+    syncActiveMetaLine();
+    window.consoleGlass?.sync();
+    if (root.dataset.consoleDesign === 'mono') window.consoleMonoShell?.sync?.();
+    window.consoleWall?.sync();
+  }
+
+  const cvMetaNode = $('cvMeta');
+  let rewritingMeta = false;
+  if (cvMetaNode) {
+    new MutationObserver(() => {
+      if (!isDesktop() || !cur || rewritingMeta) return;
+      rewritingMeta = true;
+      try { syncActiveMetaLine(); } finally { rewritingMeta = false; }
+    }).observe(cvMetaNode, {childList: true, characterData: true, subtree: true});
+  }
+
+  // The computer selector already displays the device name.
+  const statusNode = $('serviceStatus');
+  let rewritingStatus = false;
+  function formatDesktopServiceStatus() {
+    if (!isDesktop() || !statusNode || rewritingStatus) return;
+    const name = window.MACHINE?.name;
+    if (!name) return;
+    const firstText = [...statusNode.childNodes].find(n => n.nodeType === Node.TEXT_NODE);
+    if (firstText && firstText.nodeValue === '已连接' + name) {
+      rewritingStatus = true;
+      firstText.nodeValue = '本机服务在线';
+      rewritingStatus = false;
+    }
+  }
+  if (statusNode) {
+    new MutationObserver(formatDesktopServiceStatus).observe(statusNode, {childList: true, characterData: true, subtree: true});
+  }
+

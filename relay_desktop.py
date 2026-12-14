@@ -465,7 +465,7 @@ def main():
         return 0 if result==[True] else 1
     if args.self_test:
         try:
-            import aiohttp,webview,win32crypt,win32security,comtypes,remote
+            import aiohttp,webview,win32crypt,win32security,comtypes,remote,static_parts
             assert remote.chats is not None
             from agents import registry as agent_registry
             loaded = agent_registry.load()
@@ -479,7 +479,7 @@ def main():
             from message_files import references
             assert references('[file](<D:/candidate/file (1).md>)')==['D:/candidate/file (1).md']
             for asset in ('markdown-it.min.js','purify.min.js','markdown-ui.js','message-projection.js','scroll-anchor.js','console-ui.js','console.css','console-settings.js','console-settings.css','console-preview.js','console-preview.css','console-sidechat.js','console-sidechat.css','katex/katex.min.js','fonts/source-serif-4-latin-normal.woff2'):
-                assert (ASSETS/'static'/asset).is_file()
+                assert static_parts.exists(ASSETS/'static',asset)
             import relay_controller,relay_updates,relay_instance,relay_shell
             from win32com.shell import shell as win_shell
             assert win_shell.SHParseDisplayName and win_shell.SHOpenFolderAndSelectItems

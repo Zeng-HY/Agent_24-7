@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import mimetypes
 from playwright.sync_api import sync_playwright
-from motion_check import handle,ORIGIN
+from motion_check import handle,ORIGIN, static_body
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'build/code-panels';OUT.mkdir(parents=True,exist_ok=True)
 COMMAND='Get-Content "D:/示例/中文 (1).txt"\r\n'+'\n'.join(f'Write-Output "line {i} '+('long-code-'*32)+'"' for i in range(60))
@@ -12,7 +12,11 @@ SOURCE='\n'.join(f'代码 {i}: '+('value '*25) for i in range(75))+'\n'
 TEXT='普通正文与 `行内代码`。\n\n```markdown\n'+SOURCE+'```\n\n```text\n请根据给定材料写一段简洁提示词。\n```'
 
 def route(r):
-    path=urlsplit(r.request.url).path;f=ROOT/'static'/path.lstrip('/')
+    path=urlsplit(r.request.url).path
+    body = static_body(path.lstrip('/'))
+    if body is not None:
+        return r.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
+    f=ROOT/'static'/path.lstrip('/')
     if f.is_file():return r.fulfill(path=str(f),content_type=mimetypes.guess_type(f.name)[0] or 'application/octet-stream')
     return handle(r,r.request)
 

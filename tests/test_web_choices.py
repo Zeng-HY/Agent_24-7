@@ -6,6 +6,7 @@ import unittest
 
 from playwright.sync_api import expect, sync_playwright
 
+from motion_check import static_body
 import remote
 from agents import registry
 
@@ -51,6 +52,9 @@ class WebChoicesTests(unittest.TestCase):
             return route.fulfill(content_type="text/event-stream", body=": idle\n\n")
         if path.startswith("/api/"):
             return route.fulfill(json={})
+        body = static_body(path.lstrip("/"))
+        if body is not None:
+            return route.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
         asset = ROOT / "static" / path.lstrip("/")
         if asset.is_file():
             return route.fulfill(path=asset)

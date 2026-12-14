@@ -3,7 +3,7 @@ from pathlib import Path
 import sys,mimetypes,json
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
-from motion_check import handle,ORIGIN
+from motion_check import handle,ORIGIN, static_body
 ROOT=Path(__file__).resolve().parents[1]
 
 def run(engine):
@@ -13,6 +13,9 @@ def run(engine):
         def route(r):
             path=urlsplit(r.request.url).path
             if path=='/api/chat/resolve':return r.fulfill(json={'items':[{'request_id':'old-request','status':'recorded','message_id':'old-source','order':10,'turn_id':'old-turn','evidence':'source_client_id'}]})
+            body = static_body(path.lstrip('/'))
+            if body is not None:
+                return r.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
             file=ROOT/'static'/path.lstrip('/')
             if file.is_file():return r.fulfill(path=str(file),content_type=mimetypes.guess_type(file.name)[0] or 'application/octet-stream')
             return handle(r,r.request)

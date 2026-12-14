@@ -76,6 +76,7 @@ import archives  # a left swipe archives a conversation; 设置 → 已归档对
 import console_layout  # desktop central console sidebar groups, docking and manual ordering (12-10)
 import usage_limits  # Codex's and Claude's limits and when they reset, and one Codex reset from the phone (11-17)
 import new_conversations
+import static_parts  # console-ui.js is joined from static/console-ui/ (12-14)
 import voice  # the microphone button: recordings from the phone turned into text with VoiceAnywhere's key
 import voice_local  # the same button, recognised on this PC while the user talks (SenseVoice + Qwen3-ASR)
 import voice_terms  # the voice dictionary: words to listen for and how to spell them
@@ -708,14 +709,14 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path in STATIC_FILES:  # icons and the manifest carry no secrets; the phone fetches them without the cookie
             name, ctype = STATIC_FILES[path]
-            file = HERE / "static" / name
-            if not file.is_file():
+            if not static_parts.exists(HERE / "static", name):
                 self._json({"error": "没有这个文件"}, 404)
                 return
             versioned = (STATIC_LONG_CACHE and name.endswith(('.js', '.css'))
                          and parse_qs(urlsplit(self.path).query).get('v') == [VERSION])
             cache = STATIC_CACHE if versioned else "no-store"
-            self._send(200, file.read_bytes().replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii')) if name == 'manifest.webmanifest' else file.read_bytes(), ctype, {"Cache-Control": cache})
+            body = static_parts.read(HERE / "static", name)
+            self._send(200, body.replace(b'__TELEPLY_VERSION__', VERSION.encode('ascii')) if name == 'manifest.webmanifest' else body, ctype, {"Cache-Control": cache})
             return
         if path in ("/", "/input-diagnostics"):
             if not self._authorized():

@@ -17,6 +17,9 @@ def route(r):
     def out(v,status=200):r.fulfill(status=status,content_type='application/json',body=json.dumps(v))
     if path=='/':return r.fulfill(content_type='text/html',body=scoped_page((ROOT/'remote.html').read_bytes(),DEVICE))
     name=path.lstrip('/')
+    body = fixture.static_body(name)
+    if body is not None:
+        return r.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
     if name and (ROOT/'static'/name).is_file():return r.fulfill(path=str(ROOT/'static'/name),content_type=mimetypes.guess_type(name)[0] or 'application/javascript')
     if path=='/api/codex/state':return out(state)
     if path=='/api/codex/receipt':return out(receipts.get(parse_qs(u.query)['request_id'][0],{'state':'unknown'}))

@@ -3,13 +3,16 @@ from pathlib import Path
 import mimetypes
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
-from motion_check import handle,ORIGIN
+from motion_check import handle,ORIGIN, static_body
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'build/conversation-candidate';OUT.mkdir(parents=True,exist_ok=True)
 def route(r):
     path=urlsplit(r.request.url).path
     if path=='/api/chat/files':return r.fulfill(json={'items':[{'id':'fixture','index':0,'message_id':'md','name':'image.png','kind':'image','state':'current'}]})
     if path=='/api/file':return r.fulfill(path=str(ROOT/'static/icon-192.png')) if (ROOT/'static/icon-192.png').exists() else r.fulfill(status=404)
+    body = static_body(path.lstrip('/'))
+    if body is not None:
+        return r.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
     f=ROOT/'static'/path.lstrip('/')
     if f.is_file():return r.fulfill(path=str(f),content_type=mimetypes.guess_type(f.name)[0] or 'application/octet-stream')
     return handle(r,r.request)

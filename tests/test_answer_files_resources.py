@@ -308,6 +308,9 @@ class AnswerFilesResources(unittest.TestCase):
             if path == "/api/events":
                 return js({"error": "fixture"}, 404)
             return js({})
+        body = fake.static_body(path.lstrip("/"))
+        if body is not None:
+            return 200, "application/javascript; charset=utf-8", body, {}
         file = ROOT / "static" / path.lstrip("/")
         if path != "/" and file.is_file():
             ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
