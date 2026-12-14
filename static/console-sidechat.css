@@ -710,3 +710,9 @@ html[data-console="1"] {
   border-radius: var(--tp-r-xs);
 }
 .cside .cside-handback:disabled { opacity: .45; }
+/* theme.css paints every dark-theme button #1e1e1e at a higher weight; this one stays the filled main button. */
+html[data-console="1"] .cside .cside-handback {
+  background: var(--mono-pri, var(--blue));
+  color: white;
+  border-color: transparent;
+}

@@ -153,3 +153,26 @@ def test_failure_note(panel):
     expect(page.locator('.cside-notice')).to_contain_text('交回没成功')
     expect(page.locator('#referenceChips .reference-chip')).to_have_count(0)
     expect(page.locator('#toast.show')).to_have_count(0)
+
+
+def test_dark_button_and_compact_chip(panel):
+    # theme.css paints dark-theme buttons #1e1e1e; the hand-back button stays filled,
+    # and the chip's × keeps desktop size instead of the phone's 44px.
+    page, start, _ = panel
+    start()
+    page.evaluate("TeleplyTheme.set('dark')")
+    page.wait_for_timeout(700)
+    want, got = page.evaluate('''() => {
+        const probe = document.createElement('div');
+        probe.style.background = 'var(--mono-pri)';
+        document.querySelector('.cside').append(probe);
+        const want = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return [want, getComputedStyle(document.querySelector('.cside-handback')).backgroundColor];
+    }''')
+    assert want == got
+    pick(page)
+    chip = page.locator('#referenceChips .reference-chip[data-kind=handback]')
+    expect(chip).to_be_visible()
+    assert chip.locator('button').bounding_box()['height'] < 40
+    assert chip.bounding_box()['height'] < 44

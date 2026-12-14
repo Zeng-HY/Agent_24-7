@@ -133,6 +133,8 @@ function initializereferencesUI(){
     .reference-popup [aria-disabled=true]{opacity:.65}
     #referenceCarryMenu button{display:block;width:100%;height:30px;text-align:left;padding:0 10px;border:0;background:transparent;color:inherit;font-size:13px}
     .reference-chip[data-kind=chat] button{min-width:0;min-height:0;padding:4px}
+    html[data-console="1"] .reference-chip button{min-width:0;min-height:0;padding:4px 6px}
+    html[data-console="1"][data-theme=dark] .reference-chip button{background:transparent}
     .reference-total{align-self:center}
   `;
   function size(r,mode=r.carry||'smart'){
