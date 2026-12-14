@@ -54,7 +54,7 @@ def test_top_row_more_button(page):
 def test_view_menu_items_and_switch(page):
     box = menu(page)
     assert box.locator('.console-menu-head, .menu-label').all_text_contents() == [
-        '视图', '按分组看', '按文件夹看', '显示摘要行', '紧凑行高', '新建分组…', '列表排序和筛选…']
+        '视图', '按分组看', '按文件夹看', '显示摘要行', '紧凑行高', '新建分组…', '全部折叠', '列表排序和筛选…']
     for button in box.locator('button').all():
         expect(button.locator('.tp-ico')).to_have_count(1)
     expect(box.get_by_text('按分组看').locator('..')).to_have_attribute('aria-pressed', 'true')

@@ -95,18 +95,21 @@ def test_row_menu_order(scene):
     menu = page.locator('#consoleRowMenu')
     row(page).click(button='right')
     items = labels(menu)
-    assert items[:9] == ['打开', '在右栏打开', '加入分屏', '挂到当前对话下', '挂到另一条对话下…',
-                         '置顶', '移到分组', '示例一', '新建分组…']
-    assert '复制对话 ID' in items[9:]
+    assert items[:10] == ['打开', '在右栏打开', '加入分屏', '引用到当前草稿', '挂到当前对话下', '挂到另一条对话下…',
+                          '置顶', '移到分组', '示例一', '新建分组…']
+    assert '复制对话 ID' in items[10:]
     assert not any(s.startswith('移出') for s in items)
     scene.layout['groups'][0]['items'] = ['codex:c4']
     menu.get_by_role('button', name='示例一').click()
     expect(row(page)).to_have_attribute('data-zone', 'group')
     row(page).click(button='right')
     assert labels(menu)[-1] == '移出「示例一」'
-    page.evaluate('window.referencesUI.addChat = () => true')
     row(page).dispatch_event('contextmenu')
-    assert labels(menu)[3:5] == ['引用到当前草稿', '挂到当前对话下']
+    menu.get_by_role('button', name='引用到当前草稿').click()
+    chip = page.locator('#referenceChips .reference-chip-main')
+    expect(chip).to_have_count(1)
+    assert [[v['kind'], v['app'], v['id']] for v in page.evaluate('referencesUI.snapshot()')] == [['chat', 'codex', 'c4']]
+    row(page).dispatch_event('contextmenu')
     menu.get_by_role('button', name='打开', exact=True).click()
     page.wait_for_function("cur.id === 'c4'")
 

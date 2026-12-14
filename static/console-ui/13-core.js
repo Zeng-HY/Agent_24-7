@@ -5,6 +5,7 @@
     syncActiveHeader,
     syncActiveRowHighlight,
     openGroupDialog,
+    collapseAllGroups,
     getLayout: () => layout,
     mutateLayout,
     onConversationActivated() {
