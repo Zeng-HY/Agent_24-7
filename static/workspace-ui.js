@@ -2,6 +2,22 @@
 (() => {
   const INPUT_VERSION='0.9.0',input=$('cvText');
   let composing=false,editVersion=0,pollingOutbox=false,restoring=false;
+  let draftId='',ownerKey='';
+  const otherDraftIds=new Map();
+  function selectOwner(){
+    const key=cur?chatKey(cur):'';
+    if(key===ownerKey)return;
+    if(draftId)otherDraftIds.set(ownerKey,draftId);
+    else otherDraftIds.delete(ownerKey);
+    ownerKey=key;
+    draftId=otherDraftIds.get(key)||'';
+  }
+  function currentDraftId(){
+    selectOwner();
+    return draftId ||= 'd_' + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+  }
+  function setDraftId(id){selectOwner();draftId=id || '';}
+  function clearDraftId(){setDraftId('');}
   const testMode=new URLSearchParams(location.search).get('input_test');
   const outboxKey='lbr_outbox_v1',sceneKey='lbr_scene_v1',dismissedKey='lbr_outbox_dismissed_v1';
   function read(key,def){try{return JSON.parse(localStorage.getItem(key))??def;}catch(e){return def;}}
@@ -25,7 +41,7 @@
   input.addEventListener('compositionstart',e=>{composing=true;editVersion++;logEvent(e);updateSendButton();});
   input.addEventListener('compositionend',e=>{composing=false;editVersion++;saveDraft();logEvent(e);updateSendButton();});
   input.addEventListener('beforeinput',e=>{editVersion++;logEvent(e);});
-  input.addEventListener('input',e=>{editVersion++;clearTimeout(input._d);saveDraft();logEvent(e);});
+  input.addEventListener('input',e=>{if(sending || !input.value && !window.codexUI?.attachmentCount() && !window.referencesUI?.count())clearDraftId();editVersion++;clearTimeout(input._d);saveDraft();logEvent(e);});
   input.addEventListener('focus',logEvent);input.addEventListener('blur',e=>{composing=false;saveDraft();logEvent(e);updateSendButton();});
   ['pagehide','pageshow','blur','focus'].forEach(name=>window.addEventListener(name,e=>{logEvent(e);if(name==='pagehide')saveScene();else if(name==='pageshow'){fitView();fitOverlays();}}));
   document.addEventListener('visibilitychange',e=>{logEvent(e);if(document.hidden){saveScene();window.readingUI?.pauseStream();}else{fitView();fitOverlays();if(!composing&&!testMode){window.readingUI?.resumeStream();pollReceipts();}}});
@@ -38,7 +54,14 @@
     const rid=ticket.request_id||ticket.rid||('legacy-'+Date.now()+'-'+Math.random().toString(36).slice(2));ticket.rid=rid;
     const item={position_version:2,rid,app:me.app,id:me.id,started:ticket.started,state:'sending',note:ticket.note,text:ticket.text,originalText:extra.originalText??input.value,transport:extra.transport||'legacy',body:extra.body||null,images:extra.images||[],settings:extra.settings||null,base:extra.base||null,references:extra.references||[]};
     const tail=[...$('cvMsgs').children].filter(n=>!['empty','notice'].includes(n.dataset.key)).at(-1);item.predecessor=tail?._activity?.items.at(-1)?.id||tail?.dataset.key||currentMessages.at(-1)?.id||null;
-    outbox.set(rid,item);try{saveOutbox();}catch(e){outbox.delete(rid);throw Error('无法保存发送副本，未发送。请释放浏览器存储空间后重试');}
+    item.draft_id=extra.body?.draft_id || currentDraftId();
+    const previous=[...outbox.values()].filter(v=>v.state==='rejected' && v.app===me.app && v.id===me.id && v.draft_id===item.draft_id);
+    item.attempts=1+Math.max(0,...previous.map(v=>v.attempts || 1));
+    for(const old of previous){
+      if(item.predecessor==='outbox:'+old.rid)item.predecessor=old.predecessor;
+      outbox.delete(old.rid);
+    }
+    outbox.set(rid,item);try{saveOutbox();}catch(e){outbox.delete(rid);for(const old of previous)outbox.set(old.rid,old);throw Error('无法保存发送副本，未发送。请释放浏览器存储空间后重试');}
     if(!extra.plan){input.value='';editVersion++;writeDraft(me,'');window.referencesUI?.clear(me);autoGrow();updateSendButton();}
     if (follow) {
       for (const [id,at] of justSent) if (performance.now()-at >= 1500) justSent.delete(id);
@@ -78,7 +101,13 @@
   }
   // receivedAt: when the PC confirmed it; the bubble stands in until the conversation's own copy of it comes
   function received(item){if(item.state==='delivered'&&!item.receivedAt){item.receivedAt=Date.now();if(item.body?.intent==='queue')item.predecessor=currentMessages.at(-1)?.id||item.predecessor;}}
-  function update(me,ticket){const rid=ticket.request_id||ticket.rid,item=outbox.get(rid);if(!item)return;Object.assign(item,{state:ticket.state,note:ticket.note,offset:ticket.offset,check_text:ticket.check_text,draft:ticket.draft||null});received(item);try{saveOutbox();}catch(e){}if(cur&&chatKey(cur)===chatKey(me)){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}}
+  function update(me,ticket){const rid=ticket.request_id||ticket.rid,item=outbox.get(rid);if(!item)return;Object.assign(item,{state:ticket.state,note:ticket.note,offset:ticket.offset,check_text:ticket.check_text,draft:ticket.draft||null});if(['accepted','queued','delivered'].includes(ticket.state)){
+      selectOwner();
+      const key=chatKey(me);
+      if(ownerKey===key && draftId===item.draft_id)clearDraftId();
+      else if(otherDraftIds.get(key)===item.draft_id)otherDraftIds.delete(key);
+    }
+    received(item);try{saveOutbox();}catch(e){}if(cur&&chatKey(cur)===chatKey(me)){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}}
   // Text sitting in Claude's box on the PC turned this message away (10-12: an "e" typed there). Send it again, replacing
   // exactly that text: the card goes, the message comes back as it was (text, pictures, references) and is sent at once.
   async function resendReplacing(item){
@@ -92,7 +121,9 @@
   }
   async function dismiss(item){
     if(!item||item.state==='sending')return;
-    const accepted=await askConfirm('移除这条记录？电脑上已经收到的消息不受影响。');if(!accepted)return;
+    if(item.state!=='rejected' || !desktop()){
+      if(!await askConfirm('移除这条记录？电脑上已经收到的消息不受影响。'))return;
+    }
     dismissed.add(item.rid);try{localStorage.setItem(dismissedKey,JSON.stringify([...dismissed]));}catch(e){dismissed.delete(item.rid);toast('保存失败，记录未移除',true);return;}
     outbox.delete(item.rid);try{saveOutbox();}catch(e){}
     const key=item.app+':'+item.id,ticket=pendingSends.get(key);if((ticket?.request_id||ticket?.rid)===item.rid){pendingSends.delete(key);persistPending();if(cur&&chatKey(cur)===key)hideNote();}
@@ -103,7 +134,7 @@
     if(!cur||chatKey(cur)!==item.app+':'+item.id){const c=await api('/api/chat?app='+item.app+'&id='+encodeURIComponent(item.id));openConv(c);}
     const hasText=!!input.value.trim(),hasImages=window.codexUI?.attachmentCount()>0;
     if(hasText||hasImages||window.referencesUI?.count()){toast('当前有新草稿，请先处理；发送副本仍保留在卡片中',true);return;}
-    input.value=item.originalText??item.text??'';editVersion++;saveDraft();autoGrow();
+    setDraftId(item.draft_id);input.value=item.originalText??item.text??'';editVersion++;saveDraft();autoGrow();
     if(item.references?.length)referencesUI.restore(cur,item.references);
     if(Agents.can(item.app,'attachments'))await codexUI.restoreSubmission(item);
     updateSendButton();input.focus();
@@ -116,7 +147,8 @@
   // and once confirmed it went until the conversation's own copy came: a gap, as if it appeared only when the PC had it.
   const GRACE=120000,LONG_QUEUE=1800000;  // still unconfirmed, or queued, this long after it was sent: it needs a look
   function line(item){
-    if(item.state==='delivered')return {k:'done',text:'电脑已接收'};
+    if(item.state==='accepted'||item.state==='delivered')return {k:'done',text:'电脑已接收'};
+    if(item.delivered_as==='queued' && item.reply_text && item.state==='queued')return {k:'done',text:''};
     if(item.state==='queued'&&Date.now()-item.started<LONG_QUEUE)return {k:'queued',text:'已排队，这一轮结束后发出'};
     if(item.state==='sending'||item.state==='pressed')return {k:'sending',text:'发送中…'};
     if(item.state==='unconfirmed'&&Date.now()-item.started<GRACE)return {k:'sending',text:'确认中…'};
@@ -126,12 +158,15 @@
   function acceptSource(rid,message){const item=outbox.get(rid);if(!item)return;if(item.recorded&&item.source_id===message.id)return;item.recorded=true;item.source_id=message.id;item.state='delivered';received(item);try{saveOutbox();}catch{}}
   let resolving=false,lastResolution=0;
   async function resolveLocations(){
-    if(resolving||!cur||composing||document.hidden)return;const me={...cur};const pending=observations().filter(v=>!v.recorded&&!['rejected','cancelled'].includes(v.state));if(!pending.length)return;
-    resolving=true;try{for(let start=0;start<pending.length;start+=100){const result=await api('/api/chat/resolve',{app:me.app,id:me.id,request_ids:pending.slice(start,start+100).map(v=>v.rid)});
+    if(resolving||!cur||composing||document.hidden)return;const me={...cur};const pending=observations().filter(v=>!v.recorded&&(v.resolveTries||0)<15&&!['rejected','cancelled'].includes(v.state));if(!pending.length)return;
+    resolving=true;try{for(let start=0;start<pending.length;start+=100){for(const entry of pending.slice(start,start+100)){const item=outbox.get(entry.rid);if(item)item.resolveTries=(item.resolveTries||0)+1;}const result=await api('/api/chat/resolve',{app:me.app,id:me.id,request_ids:pending.slice(start,start+100).map(v=>v.rid)});
       for(const match of result.items||[]){const item=outbox.get(match.request_id);if(!item||item.id!==me.id||item.app!==me.app)continue;item.resolution=match;if(match.status==='recorded'){item.recorded=true;item.source_id=match.message_id;item.state='delivered';received(item);}}
     }saveOutbox();if(cur&&chatKey(cur)===chatKey(me))renderMsgs(currentMessages);
     }catch{}finally{resolving=false;lastResolution=Date.now();}
   }
+  function resetTries(){for(const item of outbox.values())item.resolveTries=0;}
+  window.addEventListener('pageshow',resetTries);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)resetTries();});
   let unresolved=[];
   const unresolvedButton=el('button','menu-row','待核对发送记录');unresolvedButton.hidden=true;
   $('convMenu').querySelector('.sh-body').append(unresolvedButton);
@@ -149,6 +184,22 @@
     if(item.line){paintReceipt(node,item.line);return;}
     // a problem: the bubble says it, and tapping that shows what can be done about it
     const state=el('button','outbox-state',item.app==='codex'?(item.transport==='legacy'?'旧记录待核对 ›':({rejected:'未提交 ›',queued:'已排队 ›',cancelled:'已取消 ›'}[item.state]||'结果待核对 ›')):({rejected:'没发出去 ›',queued:'已排队 ›'}[item.state]||'没确认送达 ›')),actions=el('div','message-actions');actions.hidden=true;
+    if(item.state==='cancelled')state.textContent='已取消';
+    if(item.state==='rejected' && desktop()){
+      state.textContent='没发出去'+(item.attempts>1?'（第 '+item.attempts+' 次）':'')+' ›';
+      const retry=el('button','','重发');
+      retry.onclick=async()=>{
+        if(draftOccupied() && (draftId!==item.draft_id || input.value!==item.originalText))return toast('请先处理当前草稿',true);
+        if(!draftOccupied())await restore(item);
+        else{
+          if(JSON.stringify(window.referencesUI?.snapshot(cur)||[])!==JSON.stringify(item.references||[]) ||
+            JSON.stringify(codexUI.imageSnapshot(cur).map(v=>v.meta?.id))!==JSON.stringify((item.images||[]).map(v=>v.meta?.id)))
+            return toast('请先处理当前草稿',true);
+        }
+        if(input.value===item.originalText && draftId===item.draft_id)await consoleInput.main(['queue','after_turn'].includes(item.body?.intent)?'queue':null);
+      };
+      actions.append(retry);
+    }
     state.setAttribute('aria-expanded','false');state.onclick=()=>{actions.hidden=!actions.hidden;state.setAttribute('aria-expanded',String(!actions.hidden));};
     const why=()=>{if(item.note)actions.append(el('div','outbox-why',item.note));};  // the toast is gone by the time one looks
     if(!['rejected','cancelled'].includes(item.state)){const check=el('button','','重新核对');check.onclick=async()=>{check.disabled=true;const result=await pollReceipts(item.rid);const latest=outbox.get(item.rid);if(!latest)return;toast(latest.state==='delivered'?'已送达':result?.errors?'暂时连不上电脑':latest.state==='queued'?'还在排队':'还没确认；不会自动重发',!!result?.errors);if(check.isConnected)check.disabled=false;};actions.append(check);why();}
@@ -183,7 +234,7 @@
   async function pollReceipts(onlyRid=null){
     if(pollingOutbox||document.hidden||composing||testMode==='pause'||!cur)return;pollingOutbox=true;const me={...cur};
     // DeepSeek's queued ones are settled by the conversation's copy, as its receipt says accepted all the while
-    let errors=0;try{for(const item of [...outbox.values()].filter(v=>v.id===me.id&&v.app===me.app&&(!onlyRid||v.rid===onlyRid)&&['unconfirmed','pressed','queued'].includes(v.state)&&!(v.transport==='deepseek'&&v.state==='queued')).slice(-8)){
+    let errors=0;try{for(const item of [...outbox.values()].filter(v=>v.id===me.id&&v.app===me.app&&(!onlyRid||v.rid===onlyRid)&&['unconfirmed','pressed','queued'].includes(v.state)&&!(v.delivered_as==='queued' || v.transport==='deepseek'&&v.state==='queued')).slice(-8)){
       try{let delivered=false;
         if(item.transport==='codex'){const r=await api('/api/codex/receipt?id='+encodeURIComponent(item.id)+'&request_id='+item.rid);delivered=r.state==='accepted';item.client_id=r.result?.client_id||item.client_id;item.source_id=r.result?.evidence?.message_id||item.source_id;if(['queued','cancelled','rejected'].includes(r.state)){item.state=r.state;item.note=r.result?.text||r.state;}}
         else if(item.transport==='deepseek'){const r=await api('/api/deepseek/receipt?request_id='+encodeURIComponent(item.rid));if(r.state==='accepted'){if(item.body?.intent!=='queue')delivered=true;else{item.state='queued';item.note='已排队';}}}
@@ -208,7 +259,14 @@
       if(cur?.id!==c.id)return;const node=[...$('cvMsgs').children].find(n=>n.dataset.key===saved.anchor);if(node)$('cvMsgs').scrollTop+=node.getBoundingClientRect().top-$('cvMsgs').getBoundingClientRect().top-(saved.anchorOffset||0);
       if(saved.selection)input.setSelectionRange(Math.min(saved.selection[0],input.value.length),Math.min(saved.selection[1],input.value.length));
     }catch(e){}finally{restoring=false;}}
-  window.workspaceUI={get composing(){return composing;},get version(){return editVersion;},capture,update,observations,acceptSource,setUnresolved,resolveLocations,renderOutbox,paintReceipt,pollReceipts,saveScene,diagnostics,queued,pendingQueue,queueMenu,editQueued,editableQueue,dismissRid(rid){return dismiss(outbox.get(rid));},
+  async function cancel(rid){
+    const item=outbox.get(rid);if(!item)return;
+    try{
+      const res=await api('/api/agents/'+encodeURIComponent(item.app)+'/queue',{id:item.id,action:'cancel',request_id:rid});
+      if(res.ok){item.state='cancelled';const ticket=pendingSends.get(chatKey(item));if(ticket?.rid===rid){ticket.state='cancelled';persistPending();}saveOutbox();renderMsgs(currentMessages);}
+    }catch(err){toast(({409:'已经送出，取不回了',400:'这一家不支持取回'})[err.status] || err.message,true);}
+  }
+  window.workspaceUI={cancel,currentDraftId,setDraftId,clearDraftId,get composing(){return composing;},get version(){return editVersion;},capture,update,observations,acceptSource,setUnresolved,resolveLocations,renderOutbox,paintReceipt,pollReceipts,saveScene,diagnostics,queued,pendingQueue,queueMenu,editQueued,editableQueue,dismissRid(rid){return dismiss(outbox.get(rid));},
     delivered(rid){return outbox.get(rid)?.state==='delivered';},
     has(rid){return outbox.has(rid)||dismissed.has(rid);},  // a send this page keeps (deepseek-ui.js: its draft has left the box)
     canPoll(){return !document.hidden&&!composing&&testMode!=='pause';},get paused(){return testMode==='pause';}};

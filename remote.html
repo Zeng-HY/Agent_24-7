@@ -531,7 +531,7 @@ async function api(path, body, timeout) {
   finally { if (timer) clearTimeout(timer); }
   let j = null; try { j = await r.json(); } catch (e) {}
   if(r.ok)sessionExpiredSuppressed=false;
-  if (!r.ok) {if(r.status===401)showSessionExpired();const error=new Error((j && (j.error || j.text)) || ('HTTP ' + r.status));error.notSubmitted=j?.not_submitted===true;error.code=j?.code;error.draft=j?.draft||null;throw error;}
+  if (!r.ok) {if(r.status===401)showSessionExpired();const error=new Error((j && (j.last_error_text || j.error || j.text)) || ('HTTP ' + r.status));error.status=r.status;error.notSubmitted=j?.not_submitted===true || j?.state==="rejected";error.code=j?.code;error.draft=j?.draft||null;throw error;}
   return j;
 }
 
@@ -1032,6 +1032,16 @@ function renderMsgs(list, note) {
         window.readingUI?.decorateMessage(n,m);
         if (row.receipt) window.workspaceUI?.paintReceipt(n,row.receipt);  // 电脑已接收 under a message sent from the phone
       }
+      if(row.delivery_note){
+        const line=el('div','delivery-note',row.delivery_note);
+        line.style.cssText='font-size:12px;color:var(--muted)';
+        if(row.delivery_cancel){
+          const cancel=el('button','','取回');
+          cancel.onclick=()=>workspaceUI.cancel(row.delivery_cancel);
+          line.append(' · ',cancel);
+        }
+        n.append(line);
+      }
       n.dataset.sig = sig;
     }
     retained.add(row.key);
@@ -1135,6 +1145,41 @@ async function sendConv(deliveryMode=null, action=null) {
   if (window.consoleInput?.desktop() && !action) return consoleInput.main(deliveryMode);
   if(window.newChatUI?.isPreview(cur))return;
   if (!cur || sending || window.workspaceUI?.composing) return;
+  if(window.consoleInput?.desktop() && action){
+    const me=cur, field=$('cvText'), text=field.value.trim();
+    const images=codexUI.imageSnapshot(me)||[], references=window.referencesUI?.snapshot(me)||[];
+    if(!text && !images.length && !references.length)return;
+    const body={id:me.id,text,intent:deliveryMode,request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join(''),
+      draft_id:workspaceUI.currentDraftId(),attachments:images.map(v=>v.meta.id),references};
+    if(action.turn!=null)body.expected_turn=action.turn;
+    const saved=me.app==='codex'?JSON.parse(localStorage.getItem('lbr_codex_draft_'+chatKey(me)) || '{}'):{};
+    if(saved.settings){body.settings=saved.settings;body.expected_settings=saved.base;}
+    const replace=replaceDraftNext?.key===chatKey(me)?replaceDraftNext.draft:null;
+    if(replace)body.replace_draft=replace;
+    replaceDraftNext=null;
+    const ticket={request_id:body.request_id,text,started:Date.now(),state:'sending',note:'发送中…'};
+    const item=workspaceUI.capture(me,ticket,{images,references,body,transport:'agent',settings:saved.settings,base:saved.base});
+    const version=workspaceUI.version;
+    if(saved.settings)codexUI.restoreSubmission({...me,images:[]}).catch(()=>{});
+    else if(images.length)codexUI.clearImages(me);
+    sending=true;pendingSends.set(chatKey(me),ticket);persistPending();
+    updateSendButton();renderMsgs(currentMessages);
+    try{
+      const reply=await api('/api/agents/'+encodeURIComponent(me.app)+'/send',body);
+      if(reply.ok===false)throw Object.assign(Error(reply.last_error_text || reply.error || '发送失败'),{notSubmitted:true,draft:reply.draft});
+      Object.assign(item,{delivered_as:reply.delivered_as,reason_code:reply.reason_code,reply_text:reply.text,
+        client_id:reply.client_id,source_id:reply.evidence?.message_id});
+      ticket.state=reply.delivered_as==='queued' || reply.queued || reply.delivery_state==='queued'?'queued':'accepted';
+      ticket.note=reply.text || '';
+      listTouched();boostUntil=Date.now()+90000;
+    }catch(err){
+      ticket.state=err.notSubmitted?'rejected':'unconfirmed';ticket.note=err.message;ticket.draft=err.draft;
+      if(err.notSubmitted)await consoleInput.restoreRejected(me,item,version);
+    }finally{
+      sending=false;persistPending();workspaceUI.update(me,ticket);updateSendButton();schedulePoll();
+    }
+    return;
+  }
   if (cur && !sending && Agents.isGenericLayout(cur.app)) {
     return sendGenericConv(deliveryMode,action);
   }
@@ -1145,7 +1190,6 @@ async function sendConv(deliveryMode=null, action=null) {
   const text = $('cvText').value.trim(); if (!text&&!images.length&&!window.referencesUI?.fileCount(cur)) return;  // files alone are a message (10-20)
   if(window.referencesUI?.pendingCount(cur)){toast('文件还在传到电脑，传完再发；没传上的点「重试」或去掉',true);return;}
   if(window.codexUI?.blocked())return;
-  if(images.length&&deliveryMode==='steer'){toast('图片请使用普通发送，文字可立即补充',true);return;}
   const me = cur, key = chatKey(me), previous = pendingSends.get(key);
   const references=window.referencesUI?.snapshot(me)||[];
   const steer=me.app==='claude'&&deliveryMode==='steer',expectedTurn=steer?(action?.turn || window.claudeUI?.turnAnchor()):null;
@@ -1182,7 +1226,6 @@ async function sendConv(deliveryMode=null, action=null) {
     if (action && e.notSubmitted) await consoleInput.restoreRejected(me,captured,version);
   } finally {
     persistPending(); window.workspaceUI?.update(me,ticket); sending = false; updateSendButton();
-    if (ticket.state === 'rejected') toast(ticket.note, true); // the message stays on screen with 恢复草稿
     if (cur && chatKey(cur) === key) {
       hideNote(); // delivered, queued (shown above the box) or unconfirmed (marked on the message)
       // Restore is an explicit action on the outbox card.
