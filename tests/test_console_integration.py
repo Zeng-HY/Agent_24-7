@@ -85,7 +85,7 @@ def test_desktop_switch_drop_and_send():
         page.wait_for_function("referencesUI.pendingCount() === 0")
         assert len(uploads) == 2 and uploads[0]["draft"] == ["draft"] and uploads[1]["id"] == ["same-id"]
         page.evaluate("""() => codexUI.addImported(cur,{id:'photo', name:'photo.jpg'}, {size:5})""")
-        page.locator('#consoleAgentStrip [data-app="codex"]').click()
+        page.locator('#convList [data-key="codex:same-id"]').first.click()
         expect(page.locator(".generic-choice-tools")).to_have_count(0)
         expect(page.locator('.cv-row .composer-tools:visible')).to_have_count(1)
         expect(page.locator(".cv-row .stop-turn:visible")).to_have_count(1)
@@ -263,7 +263,8 @@ def test_cross_agent_sidechat_isolated_images_and_replies():
             assert sends[-1][1]["intent"]=="queue" and sends[-1][1]["expected_turn"]=="turn-2"
             expect(p.locator("#cvText")).to_have_value("主对话草稿")
             assert p.evaluate("cur.id")=="ag" and not errors
-            p.locator(".console-view-switch button").last.click()
+            p.locator("#consoleViewMoreBtn").click()
+            p.locator("#monoViewMenu button:has-text('按文件夹看')").click()
             p.locator(".tree-proj").first.click()
             p.locator(".tree-item").first.wait_for()
             xs=[p.locator(".tree-"+kind+" .tree-name").first.bounding_box()["x"] for kind in ("app","proj","item")]

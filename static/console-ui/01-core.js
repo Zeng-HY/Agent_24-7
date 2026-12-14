@@ -231,7 +231,17 @@ function initializeConsoleUI() {
   }
 
   const DEVICE_ID_KEY = 'lbr_console_device_id', DEVICE_SAVE_MS = 800;
-  const DEVICE_FIELDS = ['left_width', 'right_width', 'view', 'theme'];
+  const DEVICE_FIELDS = ['left_width', 'right_width', 'view', 'theme', 'row_height'];
+  const ROWS_KEY = 'teleply.console.rows';
+  root.dataset.consoleRows = 'standard';
+  try {
+    if (localStorage.getItem(ROWS_KEY) === '28') root.dataset.consoleRows = 'compact';
+  } catch {}
+
+  function applyRowHeight(h) {
+    root.dataset.consoleRows = h === 28 ? 'compact' : 'standard';
+    try { localStorage.setItem(ROWS_KEY, String(h)); } catch {}
+  }
   let deviceState = {}, devicePending = {}, deviceTimer = 0, deviceLoaded = false, deviceStarted = false;
 
   function deviceId() {
@@ -276,6 +286,8 @@ function initializeConsoleUI() {
     if (validWidth(left, MIN_W, MAX_W)) values.left_width = left;
     if (validWidth(right, AUX_MIN_W, AUX_MAX_W)) values.right_width = right;
     if (validView(view)) values.view = view;
+    const rows = Number(localStorage.getItem(ROWS_KEY));
+    if ([28, 32].includes(rows)) values.row_height = rows;
     if (validTheme(theme)) values.theme = theme;
     return values;
   }
@@ -302,6 +314,7 @@ function initializeConsoleUI() {
     }
     if (validView(view) && view !== sidebarView) applySidebarView(view);
     if (validTheme(theme) && theme !== window.TeleplyTheme?.get()) window.TeleplyTheme?.set(theme);
+    if ([28, 32].includes(saved.row_height)) applyRowHeight(saved.row_height);
     deviceLoaded = true;
     const local = localDeviceValues();
     const missing = {};
@@ -312,7 +325,13 @@ function initializeConsoleUI() {
   }
 
   addEventListener('teleply-theme-change', e => saveDeviceLayout({theme: e.detail?.mode}));
-  window.consoleDevice = {id: deviceId, get: k => deviceState[k], save: saveDeviceLayout};
+  window.consoleDevice = {id: deviceId, get: k => deviceState[k], save: saveDeviceLayout,
+    setRowHeight(h) {
+      if (![28, 32].includes(h)) return;
+      applyRowHeight(h);
+      saveDeviceLayout({row_height: h});
+    }
+  };
 
 
   async function mutateLayout(payload, silentToast = '') {

@@ -722,9 +722,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
 
                 if mono:
                     self.assertEqual(page.get_attribute("html","data-console-design"), "mono")
-                    self.assertEqual(page.locator("#consoleSidebar #consoleAgentStrip button").count(), 4)
+                    self.assertEqual(page.locator("#consoleSidebar .mono-agents .mono-agent").count(), 4)
                     self.assertTrue(page.locator("#consoleSidebar .chips").is_hidden())
-                    page.click(".mono-filter")
 
                 # 2) Two-pane layout + single-row filter chips (no awkward 2-row wrapping!)
                 layout_metrics = page.evaluate("""() => {
@@ -818,7 +817,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     page.click(".mono-theme")
 
                 # 4) Phase 3: Create a Custom Group via UI Dialog ("遥应核心开发")
-                page.click("#consoleNewGroupBtn")
+                page.click("#consoleViewMoreBtn")
+                page.click("#monoViewMenu button:has-text('新建分组…')")
                 page.wait_for_selector("#consoleGroupDialog[open]")
                 page.fill("#consoleGroupNameInput", "遥应核心开发")
                 page.click("#consoleGroupSaveBtn")

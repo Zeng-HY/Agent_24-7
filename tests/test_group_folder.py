@@ -92,7 +92,8 @@ def test_group_folder_dialog(native, tmp_path):
         if native:
             page.evaluate(r"""() => { filesUI.pickNative = (kind, start, alive, accept) =>
                 accept([{kind: 'folder', path: 'D:\\demo\\proj', name: 'proj'}], () => true); }""")
-        page.locator('#consoleNewGroupBtn').click()
+        page.locator('#consoleViewMoreBtn').click()
+        page.locator("#monoViewMenu button:has-text('新建分组…')").click()
         picker = page.locator('#consoleGroupFolderPick')
         if native:
             picker.click()

@@ -53,43 +53,30 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   }
   & #consoleSidebar .chips { justify-content: flex-start; gap: 4px }
   & #consoleSidebar .console-filter-stack:not(.show-app-filters) .chips {display:none}
-  & #consoleSidebar .mono-filter {
-    display:grid;place-items:center;flex:none;width:26px;height:27px;min-height:27px;
-    color:var(--mono-tx2);background:transparent;border:0;border-radius:var(--tp-r-xs);padding:0;box-shadow:none;
-    &:is(:hover,[aria-expanded="true"],.is-filtered){background:var(--mono-act);color:var(--mono-sel)}
-  }
   & #consoleSidebar .conv.console-conv-row .ct {font-weight:400}
   & #consoleSidebar .conv.console-conv-row.is-current .ct {font-weight:600}
   & #consoleSidebar .chip {
     min-height: 23px; height: 23px; color: var(--mono-tx2); background: transparent; border-radius: var(--tp-r-xs);
   }
   & #consoleSidebar .chip[data-app].on { background: var(--mono-act); color: var(--mono-tx); box-shadow: none; border-color: var(--mono-bd2) }
-  & #consoleSidebar .mono-agents { order: 2; padding: 4px 8px 6px; flex: none }
-  & #consoleSidebar .mono-agents::before {
-    content: "助手"; display: block; padding: 3px 10px 5px; color: var(--mono-tx3); font-size: 12px;
-  }
-  & #consoleSidebar #consoleAgentStrip {
-    position: static; transform: none; display: grid; width: 100% !important; height: auto;
-    border: 0 !important; border-radius: 0; padding: 0; box-shadow: none !important;
-    backdrop-filter: none; background: transparent !important;
-  }
-  & #consoleSidebar #consoleAgentStrip::before { content: none }
-  & #consoleSidebar #consoleAgentStrip button {
-    height: 32px; padding-inline: 10px; justify-content: flex-start; gap: 8px;
-    background: transparent; border-radius: var(--tp-r-xs); color: var(--mono-tx2); font: 400 13px var(--mono-font);
-  }
-  & #consoleSidebar #consoleAgentStrip button:hover { background: var(--mono-hov) }
-  & #consoleSidebar #consoleAgentStrip button[aria-pressed="true"] { background: var(--mono-act); color: var(--mono-tx) }
-  & #consoleSidebar #consoleAgentStrip button::after {
-    content: attr(data-mono-status); margin-left: auto; color: var(--mono-tx3);
-    font: 400 12px var(--mono-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  & #consoleSidebar .console-view-bar { order: 3; padding: 3px 8px }
-  & #consoleSidebar .console-view-switch { padding: 0; gap: 3px; background: transparent }
-  & #consoleSidebar .console-view-switch button { min-height: 26px; height: 26px; border-radius: var(--tp-r-xs); color: var(--mono-tx2) }
-  & #consoleSidebar .console-view-switch button[aria-checked="true"] { background: var(--mono-act); box-shadow: none; color: var(--mono-tx) }
-  & #consoleSidebar .console-side-scroll { order: 4; scrollbar-width: thin }
-  & #consoleSidebar .console-side-foot { order: 5; min-height: 40px; background: var(--mono-side); color: var(--mono-tx3) }
+  & :is(#consoleNewGroupBtn,.list-display,#consoleAgentStrip) { display: none !important }
+  & #consoleSidebar .mono-agents { order: 3; display: flex; gap: 2px; padding: 2px 10px 6px }
+  & .mono-agent { display: inline-flex; align-items: center; justify-content: center; height: 28px; min-width: 36px; padding: 0 8px; gap: 4px; border: 0; border-radius: var(--tp-r-xs); background: transparent; color: var(--mono-tx2) }
+  & .mono-agent[aria-pressed="true"] { background: var(--mono-act); color: var(--mono-tx) }
+  & .mono-agent-count { font-size: 12px }
+  & .mono-waiting { order: 2; padding: 2px 8px 6px }
+  & .mono-waiting-head { padding: 3px 10px 5px; font-size: 12px; color: var(--mono-tx3) }
+  & :is(.mono-waiting-row,.mono-waiting-more) { display: flex; align-items: center; width: 100%; height: 32px; text-align: left; gap: 8px; padding: 0 10px; border: 0; border-radius: var(--tp-r-xs); background: transparent; font-size: 13px; color: var(--mono-tx2) }
+  & :is(.mono-agent,.mono-waiting-row,.mono-waiting-more):hover { background: var(--mono-hov) }
+  & .mono-waiting-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  & .mono-waiting-when { font-size: 12px; color: var(--mono-tx3) }
+  &[data-console-rows="compact"] { --mono-row-height: 28px }
+  &[data-console-rows="compact"] #consoleSidebar :is(.tree-row,.conv.console-conv-row,.mono-waiting-row) { min-height: 28px }
+  &[data-console-rows="compact"] #consoleSidebar .mono-waiting-row { height: 28px }
+  & :is(.mono-agent,.mono-waiting-row,.mono-waiting-more,#consoleViewMoreBtn,#monoViewMenu button):focus-visible { outline: 2px solid var(--mono-acc) }
+  & #consoleSidebar .console-view-bar { order: 4; display: none }
+  & #consoleSidebar .console-side-scroll { order: 5; scrollbar-width: thin }
+  & #consoleSidebar .console-side-foot { order: 6; min-height: 40px; background: var(--mono-side); color: var(--mono-tx3) }
   & #consoleSidebar :is(.tree-row,.conv.console-conv-row) {
     border: 0; border-radius: var(--tp-r-xs); min-height: 32px; margin-block: 0; color: var(--mono-tx2); font-size: 13px;
   }
@@ -100,7 +87,7 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   & #consoleSidebar :is(.console-conv-row .cm,.tree-time) { font-size: 12px; color: var(--mono-tx3) }
   & #consoleSidebar .tree-add { height: 26px; width: 26px; margin: 0 }
   &:not([data-console-summary="1"]) #consoleSidebar {
-    & .conv.console-conv-row { height: 32px; align-items: center; padding-block: 0 }
+    & .conv.console-conv-row { height: var(--mono-row-height,32px); align-items: center; padding-block: 0 }
     & .tree-name small, & .console-conv-row .c2 { display: none }
     & .console-avatar-dot:not(.waiting) {
       background: var(--mono-side); border: 2px solid var(--mono-bd2); border-top-color: var(--mono-acc);
@@ -175,13 +162,6 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   }
 }
 
-/* Project navigation: assistant heading, project, conversation, branch. */
-html[data-console="1"][data-console-design="mono"] #consoleSidebar:has(.console-project-host:not([hidden])) {
-  & .mono-agents::before, & #consoleAgentStrip button::after {display:none}
-  & #consoleAgentStrip {display:flex;gap:4px}
-  & #consoleAgentStrip button {flex:1;justify-content:center;gap:0;padding:0 4px;font-size:0;height:29px}
-  & #consoleAgentStrip button :is(.mark,.mark-img) {width:16px;height:16px}
-}
 html[data-console="1"] #consoleSidebar .console-project-host .nav-tree[role=tree] {
   --tree-line:var(--mono-bd2,var(--console-side-border));
   --tree-muted:var(--mono-tx3,var(--muted));
