@@ -242,7 +242,9 @@ class Shell:
                 if self.console_showing:
                     self.console.BringToFront()
                     self.console.Focus()
-                log = getattr(self.c, 'log', None)
+                # The controller's logger is `_log` (relay_controller.py); reading `log` wrote nothing on the real
+                # machine (12-14 dev.91 check: no 「窗口恢复」 line after a minimise and restore).
+                log = getattr(self.c, '_log', None) or getattr(self.c, 'log', None)
                 if log and self.console is not None:
                     log(f'窗口恢复：状态 {self.form.WindowState}，睡过 {count} 个网页组件，'
                         f'中控台 {self.console.Width}×{self.console.Height}，可见 {self.console.Visible}')
