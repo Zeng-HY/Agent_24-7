@@ -265,7 +265,7 @@ html[data-console="1"][data-console-design="mono"] {
 }
 
 html[data-console="1"] {
-  & .pc-card, & .pc-collapsed {width:100%;box-sizing:border-box;border:1px solid var(--mono-bd2);border-radius:10px 10px 0 0;background:var(--mono-sf);color:var(--mono-tx)}
+  & .pc-card, & .pc-collapsed {width:100%;box-sizing:border-box;border:1px solid var(--mono-bd2);--tp-r-md:10px;border-radius:var(--tp-r-md) var(--tp-r-md) 0 0;background:var(--mono-sf);color:var(--mono-tx)}
   & .pc-card {max-height:40vh;overflow:auto;padding:8px 12px;font-size:13px}
   & .pc-head, & .pc-option {display:flex;align-items:center;gap:6px}
   & .pc-head svg {width:16px;height:16px}
@@ -285,7 +285,7 @@ html[data-console="1"] {
   & .step-bar-line {font-size:13px;color:var(--mono-tx2)}
   & .step-bar-list {list-style:none;padding:0 12px;margin:0;max-height:240px;overflow:auto}
   & .step-bar-list li {line-height:24px}
-  & .step-in_progress {color:var(--mono-acc);font-weight:bold}
+  & .step-in_progress {color:var(--mono-acc);font-weight:600}
   & .step-completed, & .step-skipped {color:var(--mono-tx3)}
   & .step-skipped {text-decoration:line-through}
 }
@@ -300,6 +300,6 @@ html[data-console="1"] #convView {
     margin-inline:auto;
   }
   & :is(.pc-host,.step-bar) button {min-height:0;font-size:13px}
-  & .pc-option {border-radius:4px;font-weight:normal;padding:0 6px}
+  & .pc-option {border-radius:var(--tp-r-xs);font-weight:normal;padding:0 6px}
   & .pc-body, & .pc-detail {margin-block:4px}
 }
