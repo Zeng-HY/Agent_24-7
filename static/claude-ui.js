@@ -93,6 +93,12 @@ function initializeclaudeUI(){
   };
   function paint(me,data){
     if(!active(me)||switchIdentity(me,data.canonical_id))return;
+    const input=$('cvText');
+    if(data.keeper===true && data.background_tasks>0){
+      input.placeholder=`后台还有 ${data.background_tasks} 个子任务在跑，回车会作为新一轮发给它`;
+    }else if(input.placeholder?.startsWith('后台还有')){
+      input.placeholder='输入消息…';
+    }
     stop.hidden=!Agents.canNow(me.app,'stop',data)||!data.stop_token||data.running===false;
     stop.disabled=false;stop.setAttribute('aria-busy','false');
     stop.onclick=()=>{if(!active(me)||stop.hidden)return;stop.setAttribute('aria-busy','true');choose(me,{token:data.stop_token},stop);};

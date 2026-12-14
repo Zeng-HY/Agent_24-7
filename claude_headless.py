@@ -120,6 +120,170 @@ _ACTIVE_CLIS: set[str] = set()
 _ACTIVE_PROCS: dict[str, subprocess.Popen] = {}
 
 
+KEEP_MAX = 3
+KEEP_STALE_SECONDS = 1200
+KEEP_SWEEP_SECONDS = 30
+KEEP_CLOSE_WAIT = 10
+_KEEP = [True]
+_KEEPERS: dict[str, dict] = {}
+_sweeper = None
+
+
+def keep_enabled() -> bool:
+    with _LOCK:
+        return _KEEP[0]
+
+
+def set_keep_enabled(value: bool):
+    with _LOCK:
+        _KEEP[0] = value
+
+
+def open_subagents(tpath) -> int:
+    if not tpath:
+        return 0
+    directory = Path(tpath).with_suffix("") / "subagents"
+    if not directory.is_dir():
+        return 0
+    cutoff = time.time() - KEEP_STALE_SECONDS
+    count = 0
+    for log in directory.glob("agent-*.jsonl"):
+        try:
+            if log.stat().st_mtime < cutoff:
+                continue
+        except OSError:
+            continue
+        try:
+            meta = json.loads(log.with_suffix(".meta.json").read_bytes())
+        except (OSError, ValueError):
+            meta = {}
+        if not isinstance(meta, dict) or meta.get("finished") is not True:
+            count += 1
+    return count
+
+
+def _close_keeper(key, expected=None, idle_only=False):
+    with _LOCK:
+        entry = _KEEPERS.get(key)
+        if not entry or (expected is not None and entry is not expected):
+            return
+        if idle_only and (entry["busy"] or key in _NEXT_TURN_CTX):
+            return
+        proc = _KEEPERS.pop(key)["proc"]
+    try:
+        proc.stdin.close()
+    except Exception:
+        pass
+
+    def reap():
+        try:
+            proc.wait(timeout=KEEP_CLOSE_WAIT)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    threading.Thread(target=reap, daemon=True).start()
+
+
+def _enforce_limit(keep):
+    while True:
+        with _LOCK:
+            live = [(key, entry) for key, entry in _KEEPERS.items() if entry["proc"].poll() is None]
+            if len(live) <= KEEP_MAX:
+                return
+            key, victim = min(((k, e) for k, e in live if k != keep),
+                              key=lambda pair: (pair[1]["busy"], pair[1]["used"]))
+        _close_keeper(key, victim)
+
+
+def _turn_ended(key, proc):
+    with _LOCK:
+        entry = _KEEPERS.get(key)
+        if not entry or entry["proc"] is not proc:
+            return
+        entry["turn_result"].set()
+        entry.update(busy=False, used=time.monotonic(), idle_sweeps=0)
+        path = entry["tpath"]
+    if open_subagents(path):
+        _enforce_limit(key)
+    else:
+        _close_keeper(key, entry, idle_only=True)
+    _flush_next_turn(key)
+
+
+def _keeper_sweep():
+    global _sweeper
+    while True:
+        time.sleep(KEEP_SWEEP_SECONDS)
+        with _LOCK:
+            if not _KEEPERS:
+                _sweeper = None
+                return
+            candidates = []
+            for key, entry in list(_KEEPERS.items())[:KEEP_MAX]:
+                if entry["proc"].poll() is not None:
+                    del _KEEPERS[key]
+                elif not entry["busy"]:
+                    candidates.append((key, entry, entry["used"], entry["tpath"]))
+        for key, entry, used, path in candidates:
+            count = open_subagents(path)
+            with _LOCK:
+                if _KEEPERS.get(key) is not entry or entry["busy"] or entry["used"] != used:
+                    continue
+                entry["idle_sweeps"] = 0 if count else entry["idle_sweeps"] + 1
+                expired = entry["idle_sweeps"] >= 2
+            if expired:
+                _close_keeper(key, entry, idle_only=True)
+
+
+def _register_keeper(key, entry):
+    global _sweeper
+    with _LOCK:
+        _KEEPERS[key] = entry
+        if _sweeper is None:
+            _sweeper = threading.Thread(target=_keeper_sweep, daemon=True)
+            _sweeper.start()
+
+
+def send_to_keeper(cli_id, user_msg):
+    key = cli_id.lower()
+    with _LOCK:
+        entry = _KEEPERS.get(key)
+        if not entry:
+            return None
+        proc = entry["proc"]
+        if proc.poll() is not None:
+            del _KEEPERS[key]
+            return None
+        if entry["busy"]:
+            return None
+        result = threading.Event()
+        entry.update(turn_result=result, busy=True, used=time.monotonic(), idle_sweeps=0)
+        receipt = proc, entry["errors"], entry["exited"], result
+    try:
+        proc.stdin.write(json.dumps(user_msg, ensure_ascii=False) + "\n")
+        proc.stdin.flush()
+    except Exception:
+        _close_keeper(key, entry)
+        return None
+    return receipt
+
+
+def keeper_fields(tid):
+    try:
+        item = chats.find("claude", tid)
+    except chats.ChatError:
+        return {"background_tasks": 0, "keeper": False}
+    key = str(item.get("cli") or (tid[6:] if tid.startswith("local_") else "")).strip().lower()
+    with _LOCK:
+        entry = _KEEPERS.get(key)
+        alive = bool(entry and entry["proc"].poll() is None)
+    return {"background_tasks": open_subagents(chats.conv_path({"app": "claude", **item})), "keeper": alive}
+
+
+
 def reset_caches() -> None:
     global _AUTH_CACHE, _OCCUPANCY_CACHE
     with _LOCK:
@@ -437,7 +601,7 @@ def _flush_next_turn(key):
         if key not in _NEXT_TURN_CTX:
             return
         proc = _ACTIVE_PROCS.get(key)
-        if proc is not None and proc.poll() is None:
+        if proc is not None and proc.poll() is None and _KEEPERS.get(key, {}).get("busy", True):
             return
         path = _queue_path(key)
         if not path.is_file():
@@ -499,7 +663,10 @@ def is_alive(cli_id: str) -> bool:
 
 
 def is_busy_headless(cli_id: str) -> bool:
-    return is_alive(cli_id)
+    if not is_alive(cli_id):
+        return False
+    with _LOCK:
+        return _KEEPERS.get(cli_id.strip().lower(), {}).get("busy", True)
 
 
 
@@ -510,6 +677,7 @@ def stop_headless(cli_id: str) -> bool:
         return False
     with _LOCK:
         proc = _ACTIVE_PROCS.get(key)
+        _KEEPERS.pop(key, None)
     if proc is None or proc.poll() is not None:
         return False
     try:
@@ -1066,6 +1234,8 @@ def _spawn_turn(
     fork_from_cli: str | None = None,
     spawned_from: dict[str, Any] | None = None,
     write_index: bool = True,
+    keep_open: bool = False,
+    tpath: Path | None = None,
 ) -> tuple[subprocess.Popen, list[str], threading.Event, threading.Event]:
     args = [
         str(exe),
@@ -1132,6 +1302,8 @@ def _spawn_turn(
                             errors.append(evt["result"])
                         elif evt.get("type") == "result" and not evt.get("is_error"):
                             got_result.set()
+                        if keep_open and evt.get("type") == "result":
+                            _turn_ended(cli_id.lower(), proc)
             if proc.stderr is not None:
                 err_txt = proc.stderr.read().strip()
                 if err_txt:
@@ -1148,6 +1320,8 @@ def _spawn_turn(
                 if _ACTIVE_PROCS.get(cli_id.lower()) is proc:
                     _ACTIVE_CLIS.discard(cli_id.lower())
                     _ACTIVE_PROCS.pop(cli_id.lower(), None)
+                if _KEEPERS.get(cli_id.lower(), {}).get("proc") is proc:
+                    del _KEEPERS[cli_id.lower()]
             if write_index:
                 write_session_index(
                     cli_id,
@@ -1163,7 +1337,11 @@ def _spawn_turn(
         assert proc.stdin is not None
         proc.stdin.write(json.dumps(user_msg, ensure_ascii=False) + "\n")
         proc.stdin.flush()
-        proc.stdin.close()
+        if keep_open:
+            _register_keeper(cli_id.lower(), dict(proc=proc, busy=True, used=time.monotonic(), tpath=tpath,
+                                                 errors=errors, exited=exited, turn_result=got_result, idle_sweeps=0))
+        else:
+            proc.stdin.close()
     except Exception as exc:
         with _LOCK:
             _ACTIVE_PIDS.discard(proc.pid)
@@ -1274,6 +1452,8 @@ def run_new_headless(svc: Any, rid: str, data: dict, trace: Any) -> None:
         cwd=cwd,
         resume=resume,
         user_msg=user_msg,
+        keep_open=keep_enabled(),
+        tpath=tpath,
         model_id=model_id,
         effort_cli=effort_cli,
         perm_cli=perm_cli,
@@ -1403,18 +1583,26 @@ def send_existing_headless(
 
     try:
         user_msg = build_stream_user_message(text, images)
-        _proc, errors, exited, got_result = _spawn_turn(
-            exe,
-            cli_id=cli_id,
-            cwd=cwd,
-            resume=True,
-            user_msg=user_msg,
-            model_id=model_id,
-            effort_cli=effort_cli,
-            perm_cli=perm_cli,
-            title=str(item.get("title") or ""),
-            write_index=headless_born,
-        )
+        kept = send_to_keeper(cli_id, user_msg)
+        if kept is None:
+            with _LOCK:
+                if _KEEPERS.get(cli_id.lower(), {}).get("busy"):
+                    raise _refusal("busy", locked)
+            kept = _spawn_turn(
+                exe,
+                cli_id=cli_id,
+                cwd=cwd,
+                resume=True,
+                keep_open=keep_enabled(),
+                tpath=tpath,
+                user_msg=user_msg,
+                model_id=model_id,
+                effort_cli=effort_cli,
+                perm_cli=perm_cli,
+                title=str(item.get("title") or ""),
+                write_index=headless_born,
+            )
+        _proc, errors, exited, got_result = kept
         delivered = _wait_transcript_delivery(tpath, offset, text, bool(images), exited, errors, got_result)
     except chats.SendNotSubmitted as exc:
         if recorded:
@@ -1526,6 +1714,8 @@ def create_sidechat_headless(
         cwd=cwd,
         resume=False,
         user_msg=user_msg,
+        keep_open=keep_enabled(),
+        tpath=tpath,
         model_id=model_id,
         effort_cli=effort_cli,
         perm_cli=perm_cli,
