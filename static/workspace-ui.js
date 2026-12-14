@@ -241,7 +241,8 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
     const state=el('button','outbox-state',item.app==='codex'?(item.transport==='legacy'?'旧记录待核对 ›':({rejected:'未提交 ›',queued:'已排队 ›',cancelled:'已取消 ›'}[item.state]||'结果待核对 ›')):({rejected:'没发出去 ›',queued:'已排队 ›'}[item.state]||'没确认送达 ›')),actions=el('div','message-actions');actions.hidden=true;
     if(item.state==='cancelled')state.textContent='已取消';
     const failed=desktop()&&item.state==='rejected';
-    if(desktop()&&!['rejected','cancelled'].includes(item.state)){
+    // Queued items keep their own label; only sends with no answer at all are "unsure".
+    if(desktop()&&!['rejected','cancelled','queued'].includes(item.state)){
       node.classList.add('unsure');state.textContent='没确认送达 · 核对 ›';
     }
     if(failed){

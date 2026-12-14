@@ -20,12 +20,12 @@ def scene(edge):
         page.close()
 
 
-def start(scene, chat="c6", console=True):
+def start(scene, chat="c6", console=True, state="rejected", age_ms=60000, **extra):
     item = dict(position_version=2, predecessor=f"{chat}-a12", rid="r-fail", app="codex", id=chat,
-                started=int(time.time()*1000)-60000, state="rejected", note="示例原因",
+                started=int(time.time()*1000)-age_ms, state=state, note="示例原因",
                 text="示例一", originalText="示例一", transport="agent",
                 body=dict(draft_id="d_fail", intent="auto"), draft_id="d_fail",
-                attempts=2, images=[], references=[])
+                attempts=2, images=[], references=[], **extra)
     page = scene.page
     page.add_init_script("localStorage.lbr_outbox_v1=" + json.dumps(json.dumps([item])))
     scene.open(console=console)
@@ -126,6 +126,18 @@ def test_waiting_row_for_failures(scene):
     assert scene.page.evaluate("cur.id") == "c4"
     bubble.get_by_text("移除").click()
     expect(waiting).to_be_hidden()
+
+
+@pytest.mark.parametrize("state, extra, label, unsure", [
+    ("queued", {"delivered_as": "queued"}, "已排队 ›", False),
+    ("unconfirmed", {}, "没确认送达 · 核对 ›", True),
+])
+def test_long_waits_keep_their_label(scene, state, extra, label, unsure):
+    # Both are past the 30-minute mark; only a send with no answer at all gets the gray question mark.
+    bubble = start(scene, state=state, age_ms=40 * 60 * 1000, **extra)
+    expect(bubble.locator(".outbox-state")).to_have_text(label)
+    assert ("unsure" in bubble.get_attribute("class").split()) is unsure
+    expect(bubble.get_by_role("button", name="重发")).to_have_count(0)
 
 
 def test_phone_unchanged(scene):
