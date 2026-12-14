@@ -83,7 +83,7 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
     const follow = !desktop() || (box.scrollHeight - box.clientHeight - from < 52 && extra.body?.intent !== 'queue');
     const rid=ticket.request_id||ticket.rid||('legacy-'+Date.now()+'-'+Math.random().toString(36).slice(2));ticket.rid=rid;
     const item={position_version:2,rid,app:me.app,id:me.id,started:ticket.started,state:'sending',note:ticket.note,text:ticket.text,originalText:extra.originalText??input.value,transport:extra.transport||'legacy',body:extra.body||null,images:extra.images||[],settings:extra.settings||null,base:extra.base||null,references:extra.references||[]};
-    const tail=[...$('cvMsgs').children].filter(n=>!['empty','notice'].includes(n.dataset.key)).at(-1);item.predecessor=tail?._activity?.items.at(-1)?.id||tail?.dataset.key||currentMessages.at(-1)?.id||null;
+    const tail=[...$('cvMsgs').children].filter(n=>!['empty','notice'].includes(n.dataset.key)&&!n.dataset.key?.startsWith('mark:')).at(-1);item.predecessor=tail?._activity?.items.at(-1)?.id||tail?.dataset.key||currentMessages.at(-1)?.id||null;
     item.draft_id=extra.body?.draft_id || currentDraftId();
     const previous=[...outbox.values()].filter(v=>v.state==='rejected' && v.app===me.app && v.id===me.id && v.draft_id===item.draft_id);
     item.attempts=1+Math.max(0,...previous.map(v=>v.attempts || 1));
