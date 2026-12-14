@@ -104,7 +104,8 @@ def _dedupe_keys(items: Any, limit: int) -> list[str]:
 
 
 class ConsoleLayoutStore:
-    def __init__(self, path: Path | str | None = None):
+    def __init__(self, path: Path | str | None = None, relations=None):
+        self.relations = relations
         self.path = Path(path or (app_paths.DATA / "console-layout.json"))
         self.lock = threading.RLock()
         self._revision = None
@@ -132,7 +133,7 @@ class ConsoleLayoutStore:
         base["pinned_collapsed"] = bool(raw.get("pinned_collapsed") is True)
 
         # 1) Normalize docked map (child -> parent), breaking self-links and cycles
-        raw_docked = raw.get("docked")
+        raw_docked = self.relations.docked_map() if self.relations is not None else raw.get("docked")
         docked: dict[str, str] = {}
         if isinstance(raw_docked, dict):
             for ck, pk in raw_docked.items():
@@ -243,7 +244,7 @@ class ConsoleLayoutStore:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return self._default()
+            return self._normalize({}) if self.relations is not None else self._default()
         return self._normalize(raw)
 
     def _write_unlocked(self, state: dict[str, Any]) -> dict[str, Any]:
@@ -262,15 +263,26 @@ class ConsoleLayoutStore:
 
     def revision(self) -> int:
         with self.lock:
+            rel_rev = self.relations.revision() if self.relations is not None else None
             try:
                 stat = os.stat(self.path)
-                key = (stat.st_mtime_ns, stat.st_size)
+                key = (stat.st_mtime_ns, stat.st_size, rel_rev)
             except OSError:
-                key = None
+                key = (None, None, rel_rev)
             if self._revision is None or self._revision[0] != key:
-                layout = self._read_unlocked() if key is not None else self._default()
+                layout = self._read_unlocked()
                 self._revision = (key, layout_revision(layout))
             return self._revision[1]
+
+    def _undock(self, state, key):
+        if self.relations is not None:
+            self.relations.unlink_dock(*key.split(':', 1))
+        state["docked"].pop(key, None)
+
+    def _dock(self, state, key, parent_key):
+        if self.relations is not None:
+            self.relations.link(parent_key.split(':', 1), key.split(':', 1), 'manual', replace=True)
+        state["docked"][key] = parent_key
 
     def apply(self, body: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(body, dict):
@@ -312,7 +324,7 @@ class ConsoleLayoutStore:
                 if init_items:
                     init_set = set(init_items)
                     for k in init_items:
-                        state["docked"].pop(k, None)
+                        self._undock(state, k)
                     for g in state["groups"]:
                         g["items"] = [x for x in g["items"] if x not in init_set]
                 new_group: dict[str, Any] = {
@@ -415,7 +427,7 @@ class ConsoleLayoutStore:
                 idx = int(raw_index) if isinstance(raw_index, (int, float)) and not isinstance(raw_index, bool) else None
 
                 if target_kind == "pinned":
-                    state["docked"].pop(key, None)
+                    self._undock(state, key)
                     for g in state["groups"]:
                         g["items"] = [x for x in g["items"] if x != key]
                     state["pinned"] = [x for x in state["pinned"] if x != key]
@@ -432,7 +444,7 @@ class ConsoleLayoutStore:
                     if not hit:
                         raise ValueError("找不到目标分组")
                     was_in_same = key in hit["items"]
-                    state["docked"].pop(key, None)
+                    self._undock(state, key)
                     state["pinned"] = [x for x in state["pinned"] if x != key]
                     for g in state["groups"]:
                         g["items"] = [x for x in g["items"] if x != key]
@@ -461,11 +473,11 @@ class ConsoleLayoutStore:
                     state["pinned"] = [x for x in state["pinned"] if x != key]
                     for g in state["groups"]:
                         g["items"] = [x for x in g["items"] if x != key]
-                    state["docked"][key] = parent_key
+                    self._dock(state, key, parent_key)
                     return self._write_unlocked(state)
 
                 if target_kind == "ungrouped":
-                    state["docked"].pop(key, None)
+                    self._undock(state, key)
                     state["pinned"] = [x for x in state["pinned"] if x != key]
                     for g in state["groups"]:
                         g["items"] = [x for x in g["items"] if x != key]
@@ -480,7 +492,7 @@ class ConsoleLayoutStore:
 
             if action == "undock_item":
                 key = valid_conv_key(body.get("key"))
-                state["docked"].pop(key, None)
+                self._undock(state, key)
                 return self._write_unlocked(state)
 
             if action == "reorder_projects":
@@ -1146,28 +1158,35 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
     settings = body.get("settings") if isinstance(body.get("settings"), dict) else None
 
     layout_store: ConsoleLayoutStore = getattr(server, "console_layout", None) or ConsoleLayoutStore()
-    delegations = getattr(server, "delegations", None)
 
     def _dock_under_parent(child_app: str, child_id: str, child_title: str, child_folder: str, native_lineage: bool) -> None:
-        if not (parent_app and parent_id):
+        if native_lineage or not (parent_app and parent_id):
             return
-        if delegations is not None and child_app != parent_app:
+        child_key = f"{child_app}:{child_id}"
+        parent_key = f"{parent_app}:{parent_id}"
+        child_meta = dict(app=child_app, id=child_id, title=child_title, folder=child_folder)
+        parent_meta = dict(app=parent_app, id=parent_id, title=parent_title or "主对话",
+                           folder=Path(parent_cwd).name if parent_cwd else "")
+
+        def report(exc):
+            if getattr(server, "log", None) is not None:
+                server.log.write(f"侧问挂靠没记上：{child_key} → {parent_key}：{exc}")
+
+        if getattr(layout_store, "relations", None) is not None:
             try:
-                delegations.record_link(child_app, child_id, parent_app, parent_id, source="side_chat")
-            except Exception:
-                pass
-        if not native_lineage:
-            try:
-                layout_store.apply({
-                    "action": "move_item",
-                    "key": f"{child_app}:{child_id}",
-                    "target_kind": "parent",
-                    "target_id": f"{parent_app}:{parent_id}",
-                    "meta": {"app": child_app, "id": child_id, "title": child_title, "folder": child_folder},
-                    "parent_meta": {"app": parent_app, "id": parent_id, "title": parent_title or "主对话", "folder": Path(parent_cwd).name if parent_cwd else ""},
-                })
-            except Exception:
-                pass
+                result = layout_store.relations.link((parent_app, parent_id), (child_app, child_id), "side_chat")
+                if result["conflict"]:
+                    report("已有其他父对话")
+            except Exception as exc:
+                report(exc)
+            action = dict(action="sync_meta", metas={child_key: child_meta, parent_key: parent_meta})
+        else:
+            action = dict(action="move_item", key=child_key, target_kind="parent", target_id=parent_key,
+                          meta=child_meta, parent_meta=parent_meta)
+        try:
+            layout_store.apply(action)
+        except Exception as exc:
+            report(exc)
 
     # Route 1: Claude target (100% direct headless claude.exe — supports native btw SideChat, --fork-session, and cross-agent)
     if target_app == "claude":

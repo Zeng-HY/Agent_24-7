@@ -899,7 +899,8 @@ class Handler(BaseHTTPRequestHandler):
                 # keeps asking for all of them; the filter below still trims what it may not read.
                 grouping=q.get('group_delegated')=='1'
                 result=self.history.conversations(q.get("app", "all"),limit,q.get("cursor", ""),q.get("query", ""),q.get('sort','updated'),q.get('status','all'),self.server.tasks.apply_status,
-                                                  apps=apps if grouping or self._client_protocol() < 2 else None,**({'group_delegated':True} if grouping else {}))
+                                                  apps=apps if grouping or self._client_protocol() < 2 else None,**({'group_delegated':True} if grouping else {}),
+                                                  **({'tree_sources':delegations.LEDGER_SOURCES} if q.get('tree')=='ledger' else {}))
                 result['items']=[v for v in self.server.tasks.apply_status(result['items']) if v.get('app') in apps]
                 self._json(result)
                 if self.cfg.get('delegation_infer') is True:
@@ -914,6 +915,7 @@ class Handler(BaseHTTPRequestHandler):
                     kwargs={}
                     if q.get('group_delegated')=='1':
                         kwargs=dict(group_delegated=True,apps=self._visible_apps(),status_resolver=self.server.tasks.apply_status)
+                    if q.get('tree')=='ledger':kwargs['tree_sources']=delegations.LEDGER_SOURCES
                     self._json(self.history.children(app,q.get('id',''),int(q.get('offset') or 0),int(q.get('limit') or 50),**kwargs))
                 except (chat_history.HistoryError,ValueError,TypeError) as exc:self._json({"error":str(exc)},getattr(exc,"status",400))
         elif path == "/api/chat":
@@ -1020,9 +1022,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 child=delegations.relation_endpoint(body,'child')
                 parent=delegations.relation_endpoint(body,'parent')
-                if child[0]==parent[0]:raise ValueError('请选择另一助手的对话')
-                self.server.delegations.record_link(*child,*parent,label=body.get('label',''))
-                self._json({'ok':True})
+                res = self.server.delegations.link(parent, child, 'explicit', body.get('label', ''), replace=True)
+                self._json({'ok': True, 'rid': res['rid']})
             except ValueError as exc:self._json({'error':str(exc)},400)
             return
         if path == '/api/settings/delegation':
@@ -1653,7 +1654,7 @@ def main(argv: list[str] | None = None) -> int:
     server.claude_reads = collections.deque(maxlen=60)  # when the page last read Claude's state, and from what (10-12)
     server.tasks = activity.TaskCenter(server.codex)
     server.delegations = delegations.Delegations()
-    server.console_layout = console_layout.ConsoleLayoutStore()  # type: ignore[attr-defined]
+    server.console_layout = console_layout.ConsoleLayoutStore(relations=server.delegations)  # type: ignore[attr-defined]
     server.history = chat_history.History(cfg.get('roots',[]),cfg['token'],delegations=server.delegations)
     server.files = pc_files.Files(cfg['token'], inbox=cfg.get('phone_files') or None)  # type: ignore[attr-defined]
     server.references = composer_references.References(server.history, files=server.files)
