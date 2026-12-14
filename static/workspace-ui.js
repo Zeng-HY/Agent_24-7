@@ -28,22 +28,25 @@
   let failureSignature='';
   function failures(){
     return [...outbox.values()].filter(v=>v.state==='rejected').sort((a,b)=>b.started-a.started)
-      .map(({rid,app,id,originalText,text,started,attempts})=>({rid,app,id,text:originalText||text||'',started,attempts}));
+      .map(({rid,app,id,title,originalText,text,started,attempts})=>({rid,app,id,title:title||'',text:originalText||text||'',started,attempts}));
   }
   function failureNode(rid){return document.querySelector('#cvMsgs [data-outbox-rid="'+CSS.escape(rid)+'"]');}
   async function focusFailure(rid){
     const item=outbox.get(rid);
-    if(!item||item.state!=='rejected')return;
+    if(!item||item.state!=='rejected')return 'gone';
     if(!cur||chatKey(cur)!==chatKey(item)){
-      const c=await api('/api/chat?app='+item.app+'&id='+encodeURIComponent(item.id));
-      openConv(c);
+      try{
+        const c=await api('/api/chat?app='+item.app+'&id='+encodeURIComponent(item.id));
+        await openConv(c);
+      }catch(e){return 'no_chat';}
     }
     const until=Date.now()+3000;
     do{
       const node=failureNode(rid);
-      if(node){node.focus();node.scrollIntoView({block:'center'});return;}
+      if(node){node.focus();node.scrollIntoView({block:'center'});return 'ok';}
       await new Promise(resolve=>setTimeout(resolve,100));
     }while(Date.now()<until);
+    return 'no_bubble';
   }
   function saveOutbox(){
     localStorage.setItem(outboxKey,JSON.stringify([...outbox.values()]));
@@ -82,7 +85,7 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
     const box = $('cvMsgs'), from = box.scrollTop;
     const follow = !desktop() || (box.scrollHeight - box.clientHeight - from < 52 && extra.body?.intent !== 'queue');
     const rid=ticket.request_id||ticket.rid||('legacy-'+Date.now()+'-'+Math.random().toString(36).slice(2));ticket.rid=rid;
-    const item={position_version:2,rid,app:me.app,id:me.id,started:ticket.started,state:'sending',note:ticket.note,text:ticket.text,originalText:extra.originalText??input.value,transport:extra.transport||'legacy',body:extra.body||null,images:extra.images||[],settings:extra.settings||null,base:extra.base||null,references:extra.references||[]};
+    const item={position_version:2,rid,app:me.app,id:me.id,title:me.title||'',started:ticket.started,state:'sending',note:ticket.note,text:ticket.text,originalText:extra.originalText??input.value,transport:extra.transport||'legacy',body:extra.body||null,images:extra.images||[],settings:extra.settings||null,base:extra.base||null,references:extra.references||[]};
     const tail=[...$('cvMsgs').children].filter(n=>!['empty','notice'].includes(n.dataset.key)&&!n.dataset.key?.startsWith('mark:')).at(-1);item.predecessor=tail?._activity?.items.at(-1)?.id||tail?.dataset.key||currentMessages.at(-1)?.id||null;
     item.draft_id=extra.body?.draft_id || currentDraftId();
     const previous=[...outbox.values()].filter(v=>v.state==='rejected' && v.app===me.app && v.id===me.id && v.draft_id===item.draft_id);
