@@ -1190,7 +1190,10 @@ class Bridge:
         except sqlite3.Error:
             return {}
         try:
-            sql = "SELECT id,state,result,data FROM deliveries WHERE thread=?"
+            # Older read-only ledgers have identity evidence but no JSON data column.
+            columns = {info[1] for info in con.execute("PRAGMA table_info(deliveries)")}
+            data_column = "data" if "data" in columns else "'{}'"
+            sql = f"SELECT id,state,result,{data_column} FROM deliveries WHERE thread=?"
             params = [tid]
             if request_ids is not None:
                 if not request_ids:
