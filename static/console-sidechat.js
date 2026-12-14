@@ -37,6 +37,7 @@
     let app = conv?.app || (available.some(a => a.id === preferred) ? preferred : available[0]?.id);
     let quote = options.quoteText || '', mode = options.initialMode || '', picked = {}, carry = 'smart', carrySeq = 0;
     let updateSelection = null;
+    let sideRuntime = null;
     let createId = '', createSig = '', control = null, unconfirmed = null;
     const expanded = new Map();
     const expanding = new Set();
@@ -121,7 +122,7 @@
     const composer = node('div', 'cside-composer');
     const refChips = node('div', 'reference-chips cside-refs');
     const input = node('textarea');
-    input.rows = wall ? 1 : 2;
+    input.rows = 1;
     input.placeholder = '输入侧边问题…';
     input.setAttribute('aria-label', wall ? '输入消息' : '侧边对话消息');
     const composerFoot = node('div', 'cside-composer-foot');
@@ -136,6 +137,8 @@
     stop.title='停止当前轮';
     const controls = node('div', 'cside-actions');
     controls.append(stop, queueBtn, send);
+    const meter = !wall && window.usageMeter?.attach ? window.usageMeter.attach({app: () => app || '', runtime: () => conv ? sideRuntime : null}) : null;
+    if (meter) controls.prepend(meter.button);
     // Each side tab owns its own pictures. No references to the main draft.
     const photos = [], documents = [], previews = node('div','cside-photos');
     const chooser = node('input');
@@ -186,8 +189,7 @@
     function acceptsPhotos(){
       if(!app)return false;
       if(conv)return agents.canNow(app,'attachments',control);
-      return mode!=='fork' && app!=='claude' &&
-        (['codex','deepseek'].includes(app)||agents.can(app,'new_attachments'));
+      return mode!=='fork' && (app==='claude' || ['codex','deepseek'].includes(app)||agents.can(app,'new_attachments'));
     }
     function discard(photo){
       URL.revokeObjectURL(photo.url);
@@ -308,7 +310,7 @@
       const content=!!(input.value.trim()||photos.length||documents.length);
       const draft=!!(content||quote||composing);
       const supportsImages=acceptsPhotos();
-      add.hidden=!options.monitor && !supportsImages;
+      add.hidden=false;
       add.disabled=busy || !supportsImages || (!wall && photos.length>=5);
       add.title=!supportsImages ? (agents.noteNow?.(app,'attachments',control)||'当前会话暂不支持图片') :
         !wall && photos.length>=5?'每条消息最多 5 张图片':addLabel;
@@ -318,13 +320,12 @@
       send.disabled=busy || composing || !app || !content || !!((photos.length||documents.length)&&!supportsImages);
       const steer=control?.modes_now ? control.modes_now.enter==='steer' : control?.running && agents.modesNow(app,control).includes('steer');
       const label=busy?'提交中…':steer?'插话':'发送';
-      if(send.textContent!==label || (wall && !send.hasAttribute('aria-label'))){
+      // Whitespace inside the SVG must not replace the pressed icon on textarea blur.
+      if(send.textContent.trimEnd()!==label || !send.hasAttribute('aria-label')){
         send.textContent=label;
-        if(wall){
-          send.setAttribute('aria-label',label);
-          if(!busy)send.insertAdjacentHTML('beforeend',icon('send'));
-          send.classList.toggle('cside-round',!busy);
-        }
+        send.setAttribute('aria-label',label);
+        if(!busy)send.insertAdjacentHTML('beforeend',icon('send'));
+        send.classList.toggle('cside-round',!busy);
       }
       send.title=send.textContent;
       notice.textContent=handbackNote || ((photos.length||documents.length) && !supportsImages ? add.title : '');
@@ -334,7 +335,7 @@
     function sizeInput() {
       syncAction();
       input.style.height = 'auto';
-      const rawH = input.scrollHeight + (wall ? 0 : 2);
+      const rawH = input.scrollHeight;
       const maxH = wall ? 88 : 148;
       input.style.height = Math.min(maxH, rawH) + 'px';
       input.style.overflowY = rawH > maxH ? 'auto' : 'hidden';
@@ -480,14 +481,14 @@
         folder: branchItem.folder || parent?.folder || '',
       };
       if (options.onSwitchBranch?.({...nextConv}) === false) return;
-      draftId='';records=[];control=null;
+      draftId='';records=[];control=null;sideRuntime=null;
       conv = nextConv; syncSource();
       app = targetApp;
       live();
     }
 
     function showCarry() {
-      return parent && mode !== 'fork' && !(parent.app === 'claude' && app === 'claude');
+      return !!parent && mode !== 'fork';
     }
 
     function startup() {
@@ -535,7 +536,7 @@
         carrySection.hidden = !showCarry();
         if (!showCarry()) {
           if (mode === 'fork') hint.textContent = '继承主对话完整前文，适合顺着当前思路往另一个方向深挖，不打断主线。';
-          else hint.textContent = parent ? '同一个 Claude 对话里的侧问，本来就看得到前文。' : '开启独立侧边上下文，不干扰左侧主对话。';
+          else hint.textContent = '开启独立侧边上下文，不干扰左侧主对话。';
           return;
         }
         for (const btn of segments.children) btn.setAttribute('aria-pressed', String(btn.value === carry));
@@ -546,7 +547,7 @@
           hint.textContent = '带上主对话最近的原文（最多 1.2 万字）和你选中的文字。';
           size.textContent = '较长，最多 1.2 万字';
         } else {
-          hint.textContent = '带上遥应整理的主对话摘要和你选中的文字，别家助手能接上前面在做什么。';
+          hint.textContent = '带上遥应整理的主对话摘要和你选中的文字，' + (parent.app === app ? '侧问' : '别家助手') + '能接上前面在做什么。';
           size.textContent = '约 1.2k 字以内';
           window.api('/api/console/digest?' + new URLSearchParams({app: parent.app, id: parent.id, mode: 'smart', cache_only: '1'}))
             .then(result => {
@@ -903,6 +904,8 @@
             const state = needsState ? await window.api(prefix + enc(target.app) + '/state?id=' + enc(target.id) + '&silent=1',null,20000).catch(() => null) : control;
             if (dead || conv !== target) return;
             control = state;
+            sideRuntime = state?.runtime || page.runtime || null;
+            meter?.update();
             deck?.show(conv, state?.pending, {refresh});
             if(wall)syncTileSettings(target,state);
             syncAction();
@@ -1384,6 +1387,7 @@
     return {
       destroy() {
         dead = true;
+        meter?.destroy();
         history.reset();
         for(const p of photos)URL.revokeObjectURL(p.url);
         closePop();
