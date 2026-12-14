@@ -24,10 +24,40 @@
   const dismissed=new Set(read(dismissedKey,[])||[]);
   const outbox=new Map((read(outboxKey,[])||[]).filter(v=>!dismissed.has(v.rid)).map(v=>[v.rid,v]));
   for(const item of outbox.values())if(item.state==='sending'||item.state==='pressed'){item.state='unconfirmed';item.note='正在核对上次发送结果';}
+  const armedReplace=new Map();
+  let failureSignature='';
+  function failures(){
+    return [...outbox.values()].filter(v=>v.state==='rejected').sort((a,b)=>b.started-a.started)
+      .map(({rid,app,id,originalText,text,started,attempts})=>({rid,app,id,text:originalText||text||'',started,attempts}));
+  }
+  function failureNode(rid){return document.querySelector('#cvMsgs [data-outbox-rid="'+CSS.escape(rid)+'"]');}
+  async function focusFailure(rid){
+    const item=outbox.get(rid);
+    if(!item||item.state!=='rejected')return;
+    if(!cur||chatKey(cur)!==chatKey(item)){
+      const c=await api('/api/chat?app='+item.app+'&id='+encodeURIComponent(item.id));
+      openConv(c);
+    }
+    const until=Date.now()+3000;
+    do{
+      const node=failureNode(rid);
+      if(node){node.focus();node.scrollIntoView({block:'center'});return;}
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }while(Date.now()<until);
+  }
   function saveOutbox(){
     localStorage.setItem(outboxKey,JSON.stringify([...outbox.values()]));
+    const signature=failures().map(v=>v.rid+':'+v.attempts).sort().join('|');
+    if(signature!==failureSignature){
+      failureSignature=signature;
+      window.dispatchEvent(new CustomEvent('teleply-outbox-changed'));
+    }
   }
-  const css=el('style');css.textContent=`.bub.user.outbox{transform-origin:100% 100%}.bub.user.outbox .outbox-refs{font-size:12px;opacity:.8;margin-top:4px}.bub.user.has-receipt{position:relative;margin-bottom:38px}.bub.user .send-receipt{position:absolute;right:6px;top:100%;margin-top:5px;font-size:12px;line-height:16px;font-weight:400;color:var(--muted);white-space:nowrap;pointer-events:none;-webkit-user-select:none;user-select:none}.bub.user .send-receipt.sending{animation:sendPulse 1.4s ease-in-out infinite}.bub.user .send-receipt.done::before{content:'✓ '}@keyframes sendPulse{50%{opacity:.35}}.bub.user.outbox.problem{position:relative}.bub.user.outbox.problem::before{content:'!';position:absolute;left:-30px;top:50%;margin-top:-10px;width:20px;height:20px;border-radius:50%;background:var(--red);color:#fff;font:700 13px/20px -apple-system,sans-serif;text-align:center}.bub.user.outbox.problem button.outbox-state{display:block;border:0;background:transparent;padding:0;margin-top:6px;min-height:28px;color:inherit;font-size:13px;font-weight:600;text-align:left}.bub.user.outbox .message-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}.bub.user.outbox.problem .message-actions button{border:0;border-radius:999px;background:rgba(255,255,255,.22);color:#fff;padding:6px 14px;min-height:36px;font-size:13px;font-weight:500}.bub.user.outbox.problem .message-actions button.outbox-replace{background:#fff;color:var(--blue)}.bub.user.outbox .outbox-why{flex-basis:100%;font-size:12px;line-height:1.5;opacity:.85;white-space:normal}.input-test-bar{padding:8px 12px;font-size:12px;background:#fff7ed;color:#92400e}.input-test-bar a{color:inherit}.diagnostic-events{max-height:50dvh;overflow:auto;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap}`;document.head.append(css);
+  const css=el('style');css.textContent=`.bub.user.outbox{transform-origin:100% 100%}.bub.user.outbox .outbox-refs{font-size:12px;opacity:.8;margin-top:4px}.bub.user.has-receipt{position:relative;margin-bottom:38px}.bub.user .send-receipt{position:absolute;right:6px;top:100%;margin-top:5px;font-size:12px;line-height:16px;font-weight:400;color:var(--muted);white-space:nowrap;pointer-events:none;-webkit-user-select:none;user-select:none}.bub.user .send-receipt.sending{animation:sendPulse 1.4s ease-in-out infinite}.bub.user .send-receipt.done::before{content:'✓ '}@keyframes sendPulse{50%{opacity:.35}}.bub.user.outbox.problem{position:relative}.bub.user.outbox.problem::before{content:'!';position:absolute;left:-30px;top:50%;margin-top:-10px;width:20px;height:20px;border-radius:50%;background:var(--red);color:#fff;font:700 13px/20px -apple-system,sans-serif;text-align:center}.bub.user.outbox.problem button.outbox-state{display:block;border:0;background:transparent;padding:0;margin-top:6px;min-height:28px;color:inherit;font-size:13px;font-weight:600;text-align:left}.bub.user.outbox .message-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}.bub.user.outbox.problem .message-actions button{border:0;border-radius:999px;background:rgba(255,255,255,.22);color:#fff;padding:6px 14px;min-height:36px;font-size:13px;font-weight:500}.bub.user.outbox.problem .message-actions button.outbox-replace{background:#fff;color:var(--blue)}.bub.user.outbox .outbox-why{flex-basis:100%;font-size:12px;line-height:1.5;opacity:.85;white-space:normal}.input-test-bar{padding:8px 12px;font-size:12px;background:#fff7ed;color:#92400e}.input-test-bar a{color:inherit}.diagnostic-events{max-height:50dvh;overflow:auto;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap}
+html[data-console="1"] .outbox-reason{font-size:13px;color:var(--muted)}
+html[data-console="1"] .outbox-attempts{font-size:12px;color:var(--muted)}
+html[data-console="1"] .bub.user.outbox.problem:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';background:var(--muted)}`;document.head.append(css);
   const events=[];
   function logEvent(e){if(!testMode)return;const vv=window.visualViewport;events.push({time:Math.round(performance.now()),event:e.type,inputType:e.inputType||null,composing,version:editVersion,focused:document.activeElement?.id||document.activeElement?.tagName,length:input.value.length,selection:[input.selectionStart,input.selectionEnd],visible:document.visibilityState,viewport:vv?{height:vv.height,top:vv.offsetTop,scale:vv.scale}:null});if(events.length>300)events.shift();}
   function saveScene(){
@@ -124,10 +154,31 @@
     if(item.state!=='rejected' || !desktop()){
       if(!await askConfirm('移除这条记录？电脑上已经收到的消息不受影响。'))return;
     }
+    const saved={...item};
+    if(!removeRecord(item))return;
+    if(desktop()&&item.state==='rejected'&&window.consoleUndo){
+      window.consoleUndo.show('已移除',()=>undoDismiss(saved));
+    }else toast('已移除');
+  }
+  function removeRecord(item){
+    armedReplace.delete(item.rid);
     dismissed.add(item.rid);try{localStorage.setItem(dismissedKey,JSON.stringify([...dismissed]));}catch(e){dismissed.delete(item.rid);toast('保存失败，记录未移除',true);return;}
     outbox.delete(item.rid);try{saveOutbox();}catch(e){}
     const key=item.app+':'+item.id,ticket=pendingSends.get(key);if((ticket?.request_id||ticket?.rid)===item.rid){pendingSends.delete(key);persistPending();if(cur&&chatKey(cur)===key)hideNote();}
-    if(cur&&chatKey(cur)===key){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}toast('已移除');
+    if(cur&&chatKey(cur)===key){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}
+    return true;
+  }
+  function undoDismiss(saved){
+    dismissed.delete(saved.rid);
+    localStorage.setItem(dismissedKey,JSON.stringify([...dismissed]));
+    outbox.set(saved.rid,saved);
+    saveOutbox();
+    if(cur&&chatKey(cur)===chatKey(saved))renderMsgs(currentMessages);
+  }
+  function sameDraft(item){return draftId===item.draft_id&&input.value===(item.originalText??item.text??'');}
+  async function restoreAndDismiss(item){
+    if(!sameDraft(item)&&!draftOccupied())await restore(item);
+    if(cur&&chatKey(cur)===chatKey(item)&&sameDraft(item)){removeRecord(item);input.focus();}
   }
   async function restore(item){
     if(composing){toast('请先完成当前输入',true);return;}
@@ -177,6 +228,10 @@
     node.classList.add('has-receipt');node.append(el('span','send-receipt '+said.k,said.text));}
   function renderOutbox(node,item){
     const sent=justSent.get(item.rid);justSent.delete(item.rid);if(performance.now()-sent<1500)queueMicrotask(()=>pop(node));  // drawn for the first time, just sent (and by then in the page)
+    node.onkeydown=null;
+    if(node.hasAttribute('data-outbox-rid')){
+      node.removeAttribute('tabindex');node.removeAttribute('aria-label');delete node.dataset.outboxRid;
+    }
     node.className='bub user outbox'+(item.line?'':' problem');node.replaceChildren();
     node.append(document.createTextNode(item.originalText||item.text||''));
     if(item.images?.length)codexUI?.renderImages(node,item.images.map(v=>v.meta).filter(Boolean));
@@ -185,29 +240,80 @@
     // a problem: the bubble says it, and tapping that shows what can be done about it
     const state=el('button','outbox-state',item.app==='codex'?(item.transport==='legacy'?'旧记录待核对 ›':({rejected:'未提交 ›',queued:'已排队 ›',cancelled:'已取消 ›'}[item.state]||'结果待核对 ›')):({rejected:'没发出去 ›',queued:'已排队 ›'}[item.state]||'没确认送达 ›')),actions=el('div','message-actions');actions.hidden=true;
     if(item.state==='cancelled')state.textContent='已取消';
-    if(item.state==='rejected' && desktop()){
-      state.textContent='没发出去'+(item.attempts>1?'（第 '+item.attempts+' 次）':'')+' ›';
+    const failed=desktop()&&item.state==='rejected';
+    if(desktop()&&!['rejected','cancelled'].includes(item.state)){
+      node.classList.add('unsure');state.textContent='没确认送达 · 核对 ›';
+    }
+    if(failed){
+      node.tabIndex=0;node.dataset.outboxRid=item.rid;node.setAttribute('aria-label','没发出去的消息');
+      const note=Array.from(item.note||'');
+      const reason=el('div','outbox-reason','没发出去'+(note.length?'：'+note.slice(0,80).join('')+(note.length>80?'…':''):''));
+      reason.title=item.note||'';
+      const time=new Date(item.started).toTimeString().slice(0,5);
+      node.append(reason,el('div','outbox-attempts',(item.attempts>1?'已试 '+item.attempts+' 次 · ':'')+time));
+      actions.hidden=false;
       const retry=el('button','','重发');
       retry.onclick=async()=>{
-        if(draftOccupied() && (draftId!==item.draft_id || input.value!==item.originalText))return toast('请先处理当前草稿',true);
+        if(draftOccupied() && (draftId!==item.draft_id || input.value!==item.originalText))return toast('请先处理当前草稿');
         if(!draftOccupied())await restore(item);
         else{
           if(JSON.stringify(window.referencesUI?.snapshot(cur)||[])!==JSON.stringify(item.references||[]) ||
             JSON.stringify(codexUI.imageSnapshot(cur).map(v=>v.meta?.id))!==JSON.stringify((item.images||[]).map(v=>v.meta?.id)))
-            return toast('请先处理当前草稿',true);
+            return toast('请先处理当前草稿');
         }
         if(input.value===item.originalText && draftId===item.draft_id)await consoleInput.main(['queue','after_turn'].includes(item.body?.intent)?'queue':null);
       };
       actions.append(retry);
     }
     state.setAttribute('aria-expanded','false');state.onclick=()=>{actions.hidden=!actions.hidden;state.setAttribute('aria-expanded',String(!actions.hidden));};
-    const why=()=>{if(item.note)actions.append(el('div','outbox-why',item.note));};  // the toast is gone by the time one looks
+    const why=()=>{if(item.note&&!failed)actions.append(el('div','outbox-why',item.note));};  // the toast is gone by the time one looks
     if(!['rejected','cancelled'].includes(item.state)){const check=el('button','','重新核对');check.onclick=async()=>{check.disabled=true;const result=await pollReceipts(item.rid);const latest=outbox.get(item.rid);if(!latest)return;toast(latest.state==='delivered'?'已送达':result?.errors?'暂时连不上电脑':latest.state==='queued'?'还在排队':'还没确认；不会自动重发',!!result?.errors);if(check.isConnected)check.disabled=false;};actions.append(check);why();}
     else{why();if(item.state==='rejected'&&item.draft){const shown=item.draft.length>8?item.draft.slice(0,8)+'…':item.draft,swap=el('button','outbox-replace','换掉电脑上的「'+shown+'」再发');swap.onclick=()=>resendReplacing(outbox.get(item.rid));actions.append(swap);}}
     const back=el('button','','恢复草稿');back.onclick=()=>{const latest=outbox.get(item.rid);if(latest)restore(latest);};
     const remove=el('button','','移除');remove.onclick=()=>dismiss(outbox.get(item.rid));
-    actions.append(back,remove);node.append(state,actions);
+    actions.append(back,remove);
+    if(!failed){node.append(state,actions);return;}
+    const swap=actions.querySelector('.outbox-replace');
+    if(swap)actions.append(swap);
+    node.append(actions);
+    const conflict=()=>draftOccupied()&&!sameDraft(item);
+    back.dataset.restoreFailure='';
+    const refresh=()=>{back.textContent=!conflict()?'恢复草稿':armedReplace.get(item.rid)>Date.now()?'再点一次替换':'替换草稿…';};
+    back.refreshLabel=refresh;
+    refresh();
+    back.onclick=async()=>{
+      if(conflict()){
+        if(!(armedReplace.get(item.rid)>Date.now())){
+          armedReplace.set(item.rid,Date.now()+5000);
+          refresh();
+          setTimeout(()=>failureNode(item.rid)?.querySelector('[data-restore-failure]')?.refreshLabel(),5001);
+          return;
+        }
+        input.value='';window.referencesUI?.clear(cur);window.codexUI?.clearImages?.(cur);clearDraftId();
+      }
+      await restoreAndDismiss(item);
+    };
+    node.onkeydown=e=>{
+      if(e.target!==node||e.isComposing)return;
+      if(e.key==='Enter')actions.firstElementChild.click();
+      else if(e.key==='Delete')remove.click();
+      else if(e.key==='Escape')input.focus();
+      else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
+        if(conflict())toast('输入框里有别的字，先点「替换草稿…」');else back.click();
+      }else return;
+      e.preventDefault();e.stopPropagation();
+    };
   }
+  input.addEventListener('input',()=>document.querySelectorAll('#cvMsgs [data-restore-failure]').forEach(b=>b.refreshLabel()));
+  input.addEventListener('keydown',e=>{
+    if(!desktop()||e.key!=='ArrowUp'||e.altKey||e.ctrlKey||e.shiftKey||e.metaKey||composing||e.isComposing||
+       input.selectionStart!==0||input.selectionEnd!==0||$('referenceSuggestions')?.getClientRects().length)return;
+    for(const item of failures()){
+      if(!cur||chatKey(cur)!==chatKey(item))continue;
+      const node=failureNode(item.rid);
+      if(node){e.preventDefault();node.focus();node.scrollIntoView({block:'nearest'});return;}
+    }
+  });
   function pendingQueue(me){return [...outbox.values()].filter(v=>v.app===me?.app&&v.id===me?.id&&v.body?.intent==='queue'&&['sending','queued','unconfirmed'].includes(v.state)).map(v=>({id:v.rid,text:v.originalText||v.text||'',status:v.state,local:true}));}
   function editableQueue(me,id){const item=outbox.get(id);return !!item&&item.app===me?.app&&item.id===me?.id&&!!item.body;}
   function draftOccupied(){return composing||!!input.value.trim()||!!window.codexUI?.attachmentCount()||!!window.referencesUI?.count();}
@@ -266,7 +372,7 @@
       if(res.ok){item.state='cancelled';const ticket=pendingSends.get(chatKey(item));if(ticket?.rid===rid){ticket.state='cancelled';persistPending();}saveOutbox();renderMsgs(currentMessages);}
     }catch(err){toast(({409:'已经送出，取不回了',400:'这一家不支持取回'})[err.status] || err.message,true);}
   }
-  window.workspaceUI={cancel,currentDraftId,setDraftId,clearDraftId,get composing(){return composing;},get version(){return editVersion;},capture,update,observations,acceptSource,setUnresolved,resolveLocations,renderOutbox,paintReceipt,pollReceipts,saveScene,diagnostics,queued,pendingQueue,queueMenu,editQueued,editableQueue,dismissRid(rid){return dismiss(outbox.get(rid));},
+  window.workspaceUI={failures,focusFailure,cancel,currentDraftId,setDraftId,clearDraftId,get composing(){return composing;},get version(){return editVersion;},capture,update,observations,acceptSource,setUnresolved,resolveLocations,renderOutbox,paintReceipt,pollReceipts,saveScene,diagnostics,queued,pendingQueue,queueMenu,editQueued,editableQueue,dismissRid(rid){return dismiss(outbox.get(rid));},
     delivered(rid){return outbox.get(rid)?.state==='delivered';},
     has(rid){return outbox.has(rid)||dismissed.has(rid);},  // a send this page keeps (deepseek-ui.js: its draft has left the box)
     canPoll(){return !document.hidden&&!composing&&testMode!=='pause';},get paused(){return testMode==='pause';}};

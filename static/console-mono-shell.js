@@ -190,8 +190,18 @@
       }
       agents.hidden = apps.length < 2; // One agent: a one-button filter changes nothing.
       const pending = loaded.filter(c=>!c.group && c.status === 'waiting').sort((a,b)=>b.updated-a.updated);
-      waiting.hidden = !pending.length;
-      waiting.replaceChildren(el('div','mono-waiting-head','等你处理 · '+pending.length));
+      const failed = window.workspaceUI?.failures?.() || [];
+      waiting.hidden = !pending.length && !failed.length;
+      waiting.replaceChildren(el('div','mono-waiting-head','等你处理 · '+(pending.length+failed.length)));
+      if(failed.length){
+        const latest=failed[0];
+        const row=el('button','mono-waiting-row mono-waiting-failed');
+        row.title=Array.from(latest.text).slice(0,40).join('');
+        row.append(el('span','mono-waiting-mark','!'),el('span','mono-waiting-title',failed.length+' 条没发出去'),
+          el('span','mono-waiting-when',new Date(latest.started).toTimeString().slice(0,5)));
+        row.onclick=()=>window.workspaceUI.focusFailure(latest.rid);
+        waiting.append(row);
+      }
       for (const c of pending.slice(0,waitingExpanded ? pending.length : 4)) {
         const row = el('button','mono-waiting-row');
         row.dataset.key = c.app+':'+c.id;
@@ -217,12 +227,14 @@
     function schedule() {
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; sync(); });
     }
+    window.addEventListener("teleply-outbox-changed",schedule);
     const observer = new MutationObserver(schedule);
     observer.observe(strip, {childList:true});
     observer.observe(root, {attributes:true, attributeFilter:['data-console-stage']});
     const newApps = document.querySelector('#newSheet .new-apps');
     if (newApps) observer.observe(newApps, {attributes:true, subtree:true, attributeFilter:['aria-checked']});
     instance = {strip, sync, dispose() {
+      window.removeEventListener("teleply-outbox-changed",schedule);
       observer.disconnect();
       cancelAnimationFrame(frame);
       if (menu.classList.contains('is-open')) closeSheet(menu.id);
