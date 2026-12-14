@@ -63,7 +63,7 @@
         approve: true, answer: true, new: true, new_projectless: true, new_permission: false,
         archive: true, restore: true, delete: false, usage: true, waiting: true,
         attachments: true, slash_commands: true,
-        settings: ['model', 'effort', 'permission', 'mode'], send_modes: ['send', 'steer'],
+        settings: ['model', 'effort', 'permission', 'mode'], send_modes: ['send', 'steer', 'queue'],
         statuses: ['running', 'waiting', 'idle', 'unknown'],
       },
       params: {...DEFAULT_PARAMS, state_timeout_s: 20, new_timeout_s: 70, refresh_ms: 5000},
