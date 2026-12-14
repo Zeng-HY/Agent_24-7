@@ -1686,19 +1686,26 @@ class ClaudeAgent(Agent):
         handler._send(200, raw, "image/webp" if path.suffix == ".webp" else mimetypes.guess_type(path.name)[0] or "application/octet-stream",
                       {"X-Content-Type-Options": "nosniff"})
 
-    def resolve_aliases(self, server, tid, ids):
-        if getattr(chats, "claude_delivery_match", None):
+    def _match_deliveries(self, bridge, tid, ids=None):
+        """Find the record line of each delivery still waiting for one. A conversation that cannot be found (archived,
+        deleted, a record not written yet) leaves the ledger as it is: reading its history must not fail over this."""
+        if not getattr(chats, "claude_delivery_match", None):
+            return
+        try:
             item = chats.find(self.id, tid)
-            server.codex.match_claude_deliveries(tid, chats.conv_path(item), set(ids))
+            bridge.match_claude_deliveries(tid, chats.conv_path(item), ids)
+        except (chats.ChatError, OSError, ValueError):
+            pass
+
+    def resolve_aliases(self, server, tid, ids):
+        self._match_deliveries(server.codex, tid, set(ids))
         return server.codex.delivery_locations(tid, ids)
 
     def message_request_ids(self, tid):
         bridge = getattr(getattr(self, "_server", None), "codex", None)
         if bridge is None:
             return {}
-        if getattr(chats, "claude_delivery_match", None):
-            item = chats.find(self.id, tid)
-            bridge.match_claude_deliveries(tid, chats.conv_path(item))
+        self._match_deliveries(bridge, tid)
         return {row["message_id"]: rid for rid, row in bridge.delivery_locations(tid).items() if row.get("message_id")}
 
     def http_legacy_get(self, handler, sub: str) -> None:

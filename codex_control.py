@@ -90,6 +90,7 @@ def untaken(exc, codes=UNTAKEN):
 
 
 STUCK_AFTER = 600  # seconds: no send is still on its way to Codex this long after it began (relay and pipe give up first)
+MATCH_WINDOW_SECONDS = 86400  # a Claude delivery is looked for in its record for a day, then left as it is
 
 # A send's request number, as the delivery record takes it and as a receipt can be asked for it later. The phone's own
 # numbers are 12-80 letters, digits, '-' or '_' (11-26: every Claude send keeps a record now, not only picture sends).
@@ -1163,10 +1164,13 @@ class Bridge:
         match = getattr(chats, "claude_delivery_match", None)
         if not match or not path or not (self.data_root / "delivery.sqlite").is_file():
             return
+        # Only the last day's: a delivery that never shows up in the record would otherwise be looked for again, from
+        # its offset to the end of the record, every time the history is read.
         with self._db() as con:
             rows = con.execute("""SELECT id,result,data FROM deliveries WHERE thread=?
                 AND state IN ('accepted','queued') AND json_extract(result,'$.offset') IS NOT NULL
-                AND json_extract(result,'$.evidence.message_id') IS NULL""", (tid,)).fetchall()
+                AND json_extract(result,'$.evidence.message_id') IS NULL AND created>=?""",
+                (tid, time.time() - MATCH_WINDOW_SECONDS)).fetchall()
         for rid, raw, data in rows:
             if ids is not None and rid not in ids:
                 continue

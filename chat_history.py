@@ -884,6 +884,9 @@ class History:
                     candidate=entry.by_id.get(ledger['message_id'])
                     if candidate and candidate.get('role')=='user':m=candidate
                 result={'request_id':rid,'status':'recorded' if m else 'unresolved'}
+                # 12-14: the seven ledger fields of the shared interface, with their defaults when there is no record
+                from codex_control import delivery_fields
+                result.update(delivery_fields(ledger))
                 if m:result.update(message_id=m['id'],source_id=m.get('source_id'),order=m.get('order'),turn_id=m.get('turn_id'),evidence='source_client_id' if by_request.get(rid) is m else 'delivery_ledger_identity')
                 elif ledger:result['delivery_state']=ledger.get('state')
                 out.append(result)
