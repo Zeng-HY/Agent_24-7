@@ -1,1 +1,20 @@
-/* Drag targets in the desktop console: outlines, hints, refusals (lane C3). */
+/* 拖动对话时，能放的地方显示虚线框，指着的地方显示实线框，不能放的地方显示禁止光标（12-14 C3）。 */
+html[data-console-drag="conv"] #convView .cv-bottom,
+html[data-console-drag="conv"] #consoleAuxPane {
+  outline: 1px dashed var(--mono-tx3, var(--muted));
+  outline-offset: -3px;
+}
+
+html[data-console-drop="composer"] #convView .cv-bottom,
+html[data-console-drop="aux"] #consoleAuxPane {
+  outline: 2px solid var(--mono-acc, var(--blue));
+  outline-offset: -3px;
+}
+
+html[data-console-drop="refused"], html[data-console-drop="refused"] * {
+  cursor: not-allowed !important;
+}
+
+.console-drag-ghost.is-refused .console-drag-ghost-hint {
+  color: var(--red, #dc2626);
+}
