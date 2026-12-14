@@ -451,192 +451,201 @@
     }
   }
 
-  let deck = [], owner, activeId, refreshCards, hotkey, originalHint, deckSignature;
-  const drafts = new Map();
-  function restoreHint() {
-    if (originalHint !== undefined && $('cvText').placeholder.startsWith('写给 ')) {
-      $('cvText').placeholder = originalHint;
-    }
-    originalHint = undefined;
-  }
-  function clearPending() {
-    restoreHint();
-    $('pendingCards')?.remove();
-    drafts.clear();
-    deck = [];
-    deckSignature = undefined;
-    hotkey = null;
-    activeId = null;
-  }
-  function show(me, cards, {refresh} = {}) {
-    if (!desktop() || !cur || chatKeyOf(me) !== chatKeyOf(cur)) return;
-    if (owner !== chatKeyOf(me)) clearPending();
-    owner = chatKeyOf(me);
-    deck = Array.isArray(cards) ? cards : [];
-    if (!deck.length) { clearPending(); return; }
-    for (const id of drafts.keys()) if (!deck.some(c => c.id === id)) drafts.delete(id);
-    if (!deck.some(c => c.id === activeId)) { restoreHint(); activeId = deck[0].id; }
-    refreshCards = refresh;
-    const signature = JSON.stringify(deck);
-    if (signature === deckSignature && $('pendingCards')?.parentNode === $('cvOpts')) return;
-    deckSignature = signature;
-    drawPending(me);
-  }
-  function handleKey(e) {
-    if (!desktop() || !cur || owner !== chatKeyOf(cur) || !$('pendingCards') ||
-        e.isComposing || e.keyCode === 229 || $('referenceSuggestions')?.hidden === false) return;
-    if (hotkey?.(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
-  }
-  $('cvText').addEventListener('keydown', handleKey, true);
-  function drawPending(me) {
-    if (!cur || owner !== chatKeyOf(me) || owner !== chatKeyOf(cur)) return;
-    const index = deck.findIndex(c => c.id === activeId);
-    const card = deck[index];
-    if (!card) return;
-    let host = $('pendingCards');
-    if (!host) {
-      host = el('div','pc-host'); host.id = 'pendingCards';
-      $('cvOpts').prepend(host);
-      host.addEventListener('keydown',handleKey,true);
-    }
-    host.replaceChildren();
-    hotkey = null;
-    if (!drafts.has(card.id)) drafts.set(card.id, {page:0, answers:Object.create(null), checked:new Set()});
-    const st = drafts.get(card.id);
-    const input = $('cvText'), name = Agents.name(me.app);
-    const redraw = () => drawPending(me);
-    function button(cls, label, action) {
-      const b = el('button',cls,label); b.type = 'button'; b.onclick = action;
-      return b;
-    }
-    if (st.collapsed) {
-      const verb = {approval:' 在等你批准',question:' 在等你回答',plan_choice:' 的计划，等你决定'};
-      host.append(button('pc-collapsed',name + verb[card.kind] + ' · 展开' +
-        (deck.length > 1 ? '（共 ' + deck.length + ' 张）' : ''), () => { st.collapsed=false; redraw(); }));
-      return;
-    }
-    const wrap = el('div','pc-card'), head = el('div','pc-head');
-    wrap.dataset.kind = card.kind; wrap.setAttribute('role','group'); wrap.setAttribute('aria-label', card.title);
-    host.append(wrap); wrap.append(head);
-    head.innerHTML = Agents.icon(me.app); head.append(el('strong','pc-title',card.title));
-    if (card.progress) head.append(el('span','pc-progress',card.progress));
-    function switchCard(delta) {
-      restoreHint(); st.freeQuestion=null;
-      activeId = deck[(index + delta + deck.length) % deck.length].id; redraw();
-    }
-    if (deck.length > 1) head.append(button('pc-count',(index+1)+'/'+deck.length+' ›',()=>switchCard(1)));
-    let clipped = false;
-    for (const [field,tag] of [['body','div'],['detail','pre']]) {
-      if (!card[field]) continue;
-      const node = el(tag,'pc-'+field,card[field]);
-      wrap.append(node);
-      node.style.maxHeight = (field==='body' && card.kind==='plan_choice' ? 8 : 6)+'lh';
-      if (node.scrollHeight > node.clientHeight) clipped = true;
-      if (st.expanded) node.style.maxHeight='none';
-    }
-    if (clipped) wrap.append(button('pc-expand',st.expanded?'收起':'展开',()=>{st.expanded=!st.expanded;redraw();}));
-    if (card.cwd) wrap.append(el('div','pc-cwd','在 '+card.cwd));
-    const qs = card.questions || [], q = qs[st.page] || {};
-    if (q.header || q.text || qs.length>1) wrap.append(el('div','pc-qhead',
-      (qs.length>1?'问题 '+(st.page+1)+'/'+qs.length+' · ':'')+(q.header||q.text||'')));
-    const options = el('div','pc-options'); wrap.append(options);
-    const numbers = [];
-    async function post(payload, written) {
-      if (st.busy) return;
-      st.busy='正在提交…'; st.error=''; redraw();
-      try {
-        await api('/api/agents/'+encodeURIComponent(me.app)+'/answer',
-          {id:me.id,pending_id:card.id,request_id:uid(),...payload});
-        st.busy='已提交，正在核对…';
-        if (cur && chatKeyOf(cur)===chatKeyOf(me) && activeId===card.id) {
-          if (written !== undefined && input.value===written) clearWritten();
-          restoreHint();
-        }
-        st.freeQuestion=null;
-      } catch(e) { st.busy=''; st.error=e.message; }
-      redraw();
-      if (cur && chatKeyOf(cur) === chatKeyOf(me)) await refreshCards?.();
-    }
-    function clearWritten() {
-      input.value='';
-      input.dispatchEvent(new Event('input',{bubbles:true}));
-    }
-    function answer(keys,text,free=false) {
-      if (qs.length>1) {
-        st.answers[q.id]={keys,text};
-        if (st.page+1<qs.length) {
-          if (free) clearWritten();
-          restoreHint(); st.freeQuestion=null; st.armed=null; st.checked.clear(); st.page++; redraw(); return;
-        }
-        post({answers:st.answers},free?text:undefined);
-      } else {
-        post(q.multi || free ? {option_keys:keys,text} : {option_key:keys[0]},free?text:undefined);
+  function makeDeck({host, input, isCurrent}) {
+    let root, current;
+    let deck = [], owner, activeId, refreshCards, hotkey, originalHint, deckSignature;
+    const drafts = new Map();
+    function restoreHint() {
+      if (originalHint !== undefined && input.placeholder.startsWith('写给 ')) {
+        input.placeholder = originalHint;
       }
+      originalHint = undefined;
     }
-    function row(cls,label,action,numbered) {
-      const b=button('pc-option '+cls,'',action);
-      b.disabled=!!st.busy; b.onpointerdown=e=>e.preventDefault();
-      if (numbered) {
-        const num=numbers.length<9 ? numbers.push(action) : '';
-        b.append(el('span','pc-num',String(num)));
+    function clearPending() {
+      restoreHint();
+      root?.remove();
+      root = null;
+      drafts.clear();
+      deck = [];
+      deckSignature = undefined;
+      hotkey = null;
+      activeId = null;
+    }
+    function show(me, cards, {refresh} = {}) {
+      if (!isCurrent(me)) return;
+      if (owner !== chatKeyOf(me)) clearPending();
+      current = me;
+      owner = chatKeyOf(me);
+      deck = Array.isArray(cards) ? cards : [];
+      if (!deck.length) { clearPending(); return; }
+      for (const id of drafts.keys()) if (!deck.some(c => c.id === id)) drafts.delete(id);
+      if (!deck.some(c => c.id === activeId)) { restoreHint(); activeId = deck[0].id; }
+      refreshCards = refresh;
+      const signature = JSON.stringify(deck);
+      if (signature === deckSignature && root?.parentNode === host) return;
+      deckSignature = signature;
+      drawPending(me);
+    }
+    function handleKey(e) {
+      if (root?.parentNode !== host || !isCurrent(current) ||
+          e.isComposing || e.keyCode === 229 || $('referenceSuggestions')?.hidden === false) return;
+      if (hotkey?.(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }
+    input.addEventListener('keydown', handleKey, true);
+    function drawPending(me) {
+      if (!isCurrent(me) || owner !== chatKeyOf(me)) return;
+      const index = deck.findIndex(c => c.id === activeId);
+      const card = deck[index];
+      if (!card) return;
+      if (root?.parentNode !== host) {
+        root = el('div','pc-host');
+        if (host.id === 'cvOpts') root.id = 'pendingCards';
+        host.prepend(root);
+        root.addEventListener('keydown',handleKey,true);
       }
-      b.append(el('span','pc-label',label)); options.append(b); return b;
-    }
-    for (const o of card.answerable===false ? [] : q.options||[]) {
-      const b=row('',o.label,()=>{
-        st.freeQuestion=null; restoreHint();
-        if (q.multi) {
-          if (st.checked.has(o.key)) st.checked.delete(o.key); else st.checked.add(o.key);
-        } else if ((o.remembers||o.danger) && st.armed!==o.key) st.armed=o.key;
-        else { answer([o.key],''); return; }
+      root.replaceChildren();
+      hotkey = null;
+      if (!drafts.has(card.id)) drafts.set(card.id, {page:0, answers:Object.create(null), checked:new Set()});
+      const st = drafts.get(card.id);
+      const name = Agents.name(me.app);
+      const redraw = () => drawPending(me);
+      function button(cls, label, action) {
+        const b = el('button',cls,label); b.type = 'button'; b.onclick = action;
+        return b;
+      }
+      if (st.collapsed) {
+        const verb = {approval:' 在等你批准',question:' 在等你回答',plan_choice:' 的计划，等你决定'};
+        root.append(button('pc-collapsed',name + verb[card.kind] + ' · 展开' +
+          (deck.length > 1 ? '（共 ' + deck.length + ' 张）' : ''), () => { st.collapsed=false; redraw(); }));
+        return;
+      }
+      const wrap = el('div','pc-card'), head = el('div','pc-head');
+      wrap.dataset.kind = card.kind; wrap.setAttribute('role','group'); wrap.setAttribute('aria-label', card.title);
+      root.append(wrap); wrap.append(head);
+      head.innerHTML = Agents.icon(me.app); head.append(el('strong','pc-title',card.title));
+      if (card.progress) head.append(el('span','pc-progress',card.progress));
+      function switchCard(delta) {
+        restoreHint(); st.freeQuestion=null;
+        activeId = deck[(index + delta + deck.length) % deck.length].id; redraw();
+      }
+      if (deck.length > 1) head.append(button('pc-count',(index+1)+'/'+deck.length+' ›',()=>switchCard(1)));
+      let clipped = false;
+      for (const [field,tag] of [['body','div'],['detail','pre']]) {
+        if (!card[field]) continue;
+        const node = el(tag,'pc-'+field,card[field]);
+        wrap.append(node);
+        node.style.maxHeight = (field==='body' && card.kind==='plan_choice' ? 8 : 6)+'lh';
+        if (node.scrollHeight > node.clientHeight) clipped = true;
+        if (st.expanded) node.style.maxHeight='none';
+      }
+      if (clipped) wrap.append(button('pc-expand',st.expanded?'收起':'展开',()=>{st.expanded=!st.expanded;redraw();}));
+      if (card.cwd) wrap.append(el('div','pc-cwd','在 '+card.cwd));
+      const qs = card.questions || [], q = qs[st.page] || {};
+      if (q.header || q.text || qs.length>1) wrap.append(el('div','pc-qhead',
+        (qs.length>1?'问题 '+(st.page+1)+'/'+qs.length+' · ':'')+(q.header||q.text||'')));
+      const options = el('div','pc-options'); wrap.append(options);
+      const numbers = [];
+      async function post(payload, written) {
+        if (st.busy) return;
+        st.busy='正在提交…'; st.error=''; redraw();
+        try {
+          await api('/api/agents/'+encodeURIComponent(me.app)+'/answer',
+            {id:me.id,pending_id:card.id,request_id:uid(),...payload});
+          st.busy='已提交，正在核对…';
+          if (isCurrent(me) && owner===chatKeyOf(me) && activeId===card.id) {
+            if (written !== undefined && input.value===written) clearWritten();
+            restoreHint();
+          }
+          st.freeQuestion=null;
+        } catch(e) { st.busy=''; st.error=e.message; }
         redraw();
-      },true);
-      if (q.multi) b.children[0].after(el('span','pc-check',st.checked.has(o.key)?'☑':'☐'));
-      if (o.danger) b.querySelector('.pc-label').style.color='var(--mono-del)';
-      if (o.description) b.append(el('span','pc-desc',o.description));
-      if (st.armed===o.key) b.append(el('span','pc-confirm','再按 Enter 确认'));
-    }
-    if (card.answerable===false || card.free_text_where==='vendor_app' || q.secret) {
-      row('pc-vendor','在 '+name+' 里'+(card.answerable===false?'处理':'填写')+' ↗',async()=>{
-        try { await api('/api/agents/'+encodeURIComponent(me.app)+'/open',{id:me.id}); }
-        catch(e) { st.error=e.message; redraw(); }
-      },false);
-    } else if (q.allow_free_text && card.free_text_where==='here') {
-      row('pc-free','自己写…',()=>{
-        st.armed=null; st.checked.clear(); st.freeQuestion=q.id;
-        originalHint ??= input.placeholder;
-        input.placeholder='写给 '+name+' 的回答，Enter 提交'; input.focus(); redraw();
-      },true);
-    }
-    if (card.answerable!==false && card.nav?.length) {
-      const nav=el('div','pc-nav'); wrap.append(nav);
-      for (const n of card.nav) {
-        const b=button('',n.label,()=>post({option_key:n.key})); b.disabled=!!st.busy; nav.append(b);
+        if (isCurrent(me) && owner===chatKeyOf(me)) await refreshCards?.();
       }
+      function clearWritten() {
+        input.value='';
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+      function answer(keys,text,free=false) {
+        if (qs.length>1) {
+          st.answers[q.id]={keys,text};
+          if (st.page+1<qs.length) {
+            if (free) clearWritten();
+            restoreHint(); st.freeQuestion=null; st.armed=null; st.checked.clear(); st.page++; redraw(); return;
+          }
+          post({answers:st.answers},free?text:undefined);
+        } else {
+          post(q.multi || free ? {option_keys:keys,text} : {option_key:keys[0]},free?text:undefined);
+        }
+      }
+      function row(cls,label,action,numbered) {
+        const b=button('pc-option '+cls,'',action);
+        b.disabled=!!st.busy; b.onpointerdown=e=>e.preventDefault();
+        if (numbered) {
+          const num=numbers.length<9 ? numbers.push(action) : '';
+          b.append(el('span','pc-num',String(num)));
+        }
+        b.append(el('span','pc-label',label)); options.append(b); return b;
+      }
+      for (const o of card.answerable===false ? [] : q.options||[]) {
+        const b=row('',o.label,()=>{
+          st.freeQuestion=null; restoreHint();
+          if (q.multi) {
+            if (st.checked.has(o.key)) st.checked.delete(o.key); else st.checked.add(o.key);
+          } else if ((o.remembers||o.danger) && st.armed!==o.key) st.armed=o.key;
+          else { answer([o.key],''); return; }
+          redraw();
+        },true);
+        if (q.multi) b.children[0].after(el('span','pc-check',st.checked.has(o.key)?'☑':'☐'));
+        if (o.danger) b.querySelector('.pc-label').style.color='var(--mono-del)';
+        if (o.description) b.append(el('span','pc-desc',o.description));
+        if (st.armed===o.key) b.append(el('span','pc-confirm','再按 Enter 确认'));
+      }
+      if (card.answerable===false || card.free_text_where==='vendor_app' || q.secret) {
+        row('pc-vendor','在 '+name+' 里'+(card.answerable===false?'处理':'填写')+' ↗',async()=>{
+          try { await api('/api/agents/'+encodeURIComponent(me.app)+'/open',{id:me.id}); }
+          catch(e) { st.error=e.message; redraw(); }
+        },false);
+      } else if (q.allow_free_text && card.free_text_where==='here') {
+        row('pc-free','自己写…',()=>{
+          st.armed=null; st.checked.clear(); st.freeQuestion=q.id;
+          originalHint ??= input.placeholder;
+          input.placeholder='写给 '+name+' 的回答，Enter 提交'; input.focus(); redraw();
+        },true);
+      }
+      if (card.answerable!==false && card.nav?.length) {
+        const nav=el('div','pc-nav'); wrap.append(nav);
+        for (const n of card.nav) {
+          const b=button('',n.label,()=>post({option_key:n.key})); b.disabled=!!st.busy; nav.append(b);
+        }
+      }
+      if (st.error) wrap.append(el('div','pc-error',st.error));
+      wrap.append(el('div','pc-foot',st.busy || ((numbers.length?'按 1–'+numbers.length+' 选择 · ':'')+
+        'Enter 确认 · Esc 收起（不作答）'+(deck.length>1?' · Alt+←/→ 换一张':'')+' · 输入框里有字时用 Alt+数字')));
+      hotkey=e=>{
+        if (e.ctrlKey||e.metaKey||e.shiftKey) return false;
+        if (e.altKey && deck.length>1 && ['ArrowLeft','ArrowRight'].includes(e.key)) switchCard(e.key==='ArrowLeft'?-1:1);
+        else if (e.key==='Escape' && !e.altKey) {
+          if (st.armed) st.armed=null;
+          else if (st.freeQuestion) { st.freeQuestion=null; restoreHint(); }
+          else st.collapsed=true;
+          redraw();
+        } else if (st.busy) return !e.altKey && e.key==='Enter' && !!(st.armed || st.checked.size || st.freeQuestion);
+        else if (/^[1-9]$/.test(e.key) && (!input.value||e.altKey) && numbers[+e.key-1]) numbers[+e.key-1]();
+        else if (e.key==='Enter' && !e.altKey) {
+          if (st.armed) answer([st.armed],'');
+          else if (q.multi && st.checked.size) answer(q.options.map(o=>o.key).filter(k=>st.checked.has(k)),'');
+          else if (st.freeQuestion && input.value.trim()) answer([],input.value,true);
+          else return false;
+        } else return false;
+        return true;
+      };
     }
-    if (st.error) wrap.append(el('div','pc-error',st.error));
-    wrap.append(el('div','pc-foot',st.busy || ((numbers.length?'按 1–'+numbers.length+' 选择 · ':'')+
-      'Enter 确认 · Esc 收起（不作答）'+(deck.length>1?' · Alt+←/→ 换一张':'')+' · 输入框里有字时用 Alt+数字')));
-    hotkey=e=>{
-      if (e.ctrlKey||e.metaKey||e.shiftKey) return false;
-      if (e.altKey && deck.length>1 && ['ArrowLeft','ArrowRight'].includes(e.key)) switchCard(e.key==='ArrowLeft'?-1:1);
-      else if (e.key==='Escape' && !e.altKey) {
-        if (st.armed) st.armed=null;
-        else if (st.freeQuestion) { st.freeQuestion=null; restoreHint(); }
-        else st.collapsed=true;
-        redraw();
-      } else if (st.busy) return !e.altKey && e.key==='Enter' && !!(st.armed || st.checked.size || st.freeQuestion);
-      else if (/^[1-9]$/.test(e.key) && (!input.value||e.altKey) && numbers[+e.key-1]) numbers[+e.key-1]();
-      else if (e.key==='Enter' && !e.altKey) {
-        if (st.armed) answer([st.armed],'');
-        else if (q.multi && st.checked.size) answer(q.options.map(o=>o.key).filter(k=>st.checked.has(k)),'');
-        else if (st.freeQuestion && input.value.trim()) answer([],input.value,true);
-        else return false;
-      } else return false;
-      return true;
-    };
+    return {show, clear:clearPending};
   }
-  window.pendingCardsUI = {owns:desktop, show, clear:clearPending};
+  const mainDeck = makeDeck({host:$('cvOpts'), input:$('cvText'),
+    isCurrent:me => desktop() && !!cur && chatKeyOf(me) === chatKeyOf(cur)});
+  window.pendingCardsUI = {owns:desktop, show:mainDeck.show, clear:mainDeck.clear,
+    mount:({host,input}) => makeDeck({host,input,isCurrent:() => true})};
 
 
   function paint(me, control, force, view = main) {

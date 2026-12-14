@@ -309,8 +309,8 @@ function initializereferencesUI(){
           if(kind==='slash'){
             const match=fields=>v=>fields.some(f=>String(v[f]||'').toLowerCase().includes(query.toLowerCase()));
             const local=[...commands.values()].filter(v=>v.when(input)&&match(['name','title'])(v));
-            const remote=await slashSource(input).catch(()=>[]);
-            s.sections=[['遥应',local],[Agents.name(me?.app||window.newChatUI?.currentApp?.()||Agents.ids()[0])+' 的命令和技能',remote.filter(match(['name','title','detail'])).slice(0,24)]];
+            const remote=await (opts.slash || slashSource)(input).catch(()=>[]);
+            s.sections=[['遥应',local],[Agents.name(opts.app?.()||me?.app||window.newChatUI?.currentApp?.()||Agents.ids()[0])+' 的命令和技能',remote.filter(match(['name','title','detail'])).slice(0,24)]];
           }else{s.data=await search(me,kind,query);s.items=s.data.items||[];}
           if(active===s && document.activeElement===input && owner()?.app===s.me?.app && owner()?.id===s.me?.id)render(s);
         }catch{if(active===s)hide();}

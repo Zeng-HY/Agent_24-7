@@ -44,7 +44,7 @@
   withRefs(refs => {
     refs.setSlashSource(input => fetchSlashCatalog(input?.id === 'newText'));
     refs.attach($('newText'), {owner: () => null, kinds: ['slash']});
-    const when = input => input?.id !== 'newText' && !!cur && !window.newChatUI?.isPreview?.(cur);
+    const when = input => input?.id === 'cvText' && !!cur && !window.newChatUI?.isPreview?.(cur);
     refs.registerCommand({name:'side', title:'侧问', detail:'在右栏开一条侧边对话', when,
       run: () => openSideChatTab({parentConv:{...cur}})});
     refs.registerCommand({name:'quote', title:'引用对话', detail:'插入 @，从候选里选一条对话', when,
