@@ -67,6 +67,27 @@
     }
     return rows;
   }
+  function toolImages(images){
+    if(!document.getElementById('tool-images-css')){
+      const style=el('style');style.id='tool-images-css';
+      style.textContent=`.tool-images{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.tool-image{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:0;border:0;background:none;min-height:0;cursor:zoom-in}
+.tool-image img{display:block;max-width:160px;max-height:120px;object-fit:contain;border:1px solid var(--line);border-radius:8px;background:var(--panel-bg)}
+.tool-image-cap,.tool-image-more{font-size:12px;line-height:16px;color:var(--muted)}`;
+      document.head.append(style);
+    }
+    const group=el('div','tool-images');
+    for(const {url,thumbnail,name,width,height,bytes} of images.slice(0,6)){
+      const button=el('button','tool-image'),img=el('img');
+      button.type='button';button.setAttribute('aria-label','查看图片 '+(name||''));
+      Object.assign(img,{src:thumbnail||url,alt:name||'图片',loading:'lazy',decoding:'async'});
+      const size=bytes<1048576?Math.max(1,Math.round(bytes/1024))+' KB':(bytes/1048576).toFixed(1)+' MB';
+      button.append(img,el('span','tool-image-cap','图片 · '+width+'×'+height+' · '+size));
+      button.onclick=()=>window.codexUI?.previewImage({url,name});group.append(button);
+    }
+    if(images.length>6)group.append(el('span','tool-image-more','还有 '+(images.length-6)+' 张'));
+    return group;
+  }
   function render(node,group){
     let panels=codePanels.capture(node);
     const storageKey=chatKey(cur)+':'+(group.segmentId||group.id),model=state(group);
@@ -93,6 +114,7 @@
         title.append(status,el('span','activity-title',item.thinking?'思考摘要':item.role==='assistant'?'进度说明':toolTitle(item)));
         if(item.tool_status==='failed')title.append(el('span','activity-error','执行失败'));
         detail.append(title,codePanels.create(item.detail||item.text,'命令','command'));if(item.result)detail.append(codePanels.create(item.result,'结果','result'));
+        if(Array.isArray(item.images)&&item.images.length)detail.append(toolImages(item.images));
         if(Array.isArray(item.files))window.readingUI?.decorateFilesOnly?.(detail,item);
         body.append(detail);
         if(item.change_notice)body.append(el('div','hint',item.change_notice));

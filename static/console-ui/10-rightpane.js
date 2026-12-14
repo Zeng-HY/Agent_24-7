@@ -273,15 +273,20 @@
 
   // The popover belongs to the selection and to its original conversation.
   const selectionBar = el('div', 'console-selection');
-  const selSideBtn = el('button', 'console-sel-sidechat');
-  const copySelection = el('button', '', '复制');
-  selSideBtn.id = 'consoleSelSideChatBtn';
-  selSideBtn.type = copySelection.type = 'button';
-  selSideBtn.innerHTML = SIDECHAT_SVG + '<span>侧边追问</span>';
-  selectionBar.append(copySelection, selSideBtn);
+  function selectionAction(id, name, label, title) {
+    const button = el('button'); button.id = id; button.type = 'button'; button.title = title;
+    button.innerHTML = Icons.svg(name, {size:16}); button.append(el('span','',label));
+    return button;
+  }
+  const quoteBtn = selectionAction('consoleSelQuoteBtn','message-square-quote','引用','引用到草稿 (Ctrl+L)');
+  const selSideBtn = selectionAction('consoleSelSideChatBtn','panel-right-open','侧问','带着这段开侧问 (Alt+S)');
+  selSideBtn.className = 'console-sel-sidechat';
+  const sendBtn = selectionAction('consoleSelSendBtn','send','发给…','发给别的对话 (Ctrl+Shift+L)');
+  const copySelection = selectionAction('consoleSelCopyBtn','copy','复制','复制');
+  selectionBar.append(quoteBtn, selSideBtn, sendBtn, copySelection);
   selectionBar.hidden = true;
   document.body.append(selectionBar);
-  let selectedText = '', selectedSource = null, selectionFrame;
+  let selectedText = '', selectedSource = null, selectedOwner = null, selectionFrame;
   function hideSelection() {
     cancelAnimationFrame(selectionFrame);
     selectedText = '';
@@ -294,12 +299,21 @@
     const sel = window.getSelection();
     if (!sel?.rangeCount || sel.isCollapsed) return;
     const range = sel.getRangeAt(0);
-    const host = $('cvMsgs');
-    if (!host.contains(range.commonAncestorContainer)) return;
+    const ancestor = range.commonAncestorContainer;
+    const box = (ancestor.nodeType === 1 ? ancestor : ancestor.parentElement)?.closest('#cvMsgs, .cside-msgs');
+    if (!box) return;
+    const {app,id,title} = box.id === 'cvMsgs' ? cur : box.dataset;
+    if (app && id) selectedSource = {app,id,title:title || ''};
+    else {
+      const chat = box.closest('.cw-tile[data-chat]')?.dataset.chat || '';
+      const split = chat.indexOf(':');
+      if (split > 0 && split < chat.length-1) selectedSource = {app:chat.slice(0,split),id:chat.slice(split+1),title:''};
+    }
+    quoteBtn.hidden = sendBtn.hidden = !selectedSource;
     const text = sel.toString().trim();
     if (!text) return;
     const rect = range.getBoundingClientRect();
-    const bounds = host.getBoundingClientRect();
+    const bounds = box.getBoundingClientRect();
     if (rect.bottom < bounds.top || rect.top > bounds.bottom || !rect.width) return;
     selectionBar.hidden = false;
     const w = selectionBar.offsetWidth, h = selectionBar.offsetHeight;
@@ -308,26 +322,46 @@
     const top = rect.top - h - 8 >= bounds.top ? rect.top - h - 8 : rect.bottom + 8;
     if (left > right || top + h > Math.min(innerHeight, bounds.bottom)) return hideSelection();
     selectedText = text;
-    selectedSource = cur;
+    selectedOwner = cur;
     selectionBar.style.left = Math.min(right, Math.max(left, rect.left + (rect.width - w) / 2)) + 'px';
     selectionBar.style.top = top + 'px';
   }
   selectionBar.onmousedown = e => e.preventDefault();
+  quoteBtn.onclick = () => {
+    if (cur !== selectedOwner || !selectedSource) return hideSelection();
+    if (window.referencesUI.addQuote(cur,{text:selectedText,source:selectedSource})) {
+      if (selectedText.length > 2000) toast('引文超过 2000 字，只带首尾');
+      hideSelection(); window.getSelection()?.removeAllRanges(); $('cvText').focus();
+    }
+  };
+  sendBtn.onclick = () => {
+    if (cur !== selectedOwner || !selectedSource) return hideSelection();
+    const text = selectedText, source = selectedSource;
+    hideSelection();
+    window.referencesUI.pickChat('发给…', target => {
+      if (window.referencesUI.addQuote(target,{text,source})) window.openConv(target);
+    });
+  };
+  document.addEventListener('keydown', e => {
+    if (selectionBar.hidden || !(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'l') return;
+    const button = e.shiftKey ? sendBtn : quoteBtn;
+    if (!button.hidden) { e.preventDefault(); button.click(); }
+  });
   selSideBtn.onclick = () => {
-    if (cur !== selectedSource || !selectedText) return hideSelection();
+    if (cur !== selectedOwner || !selectedText) return hideSelection();
     const quoteText = selectedText;
     hideSelection();
     window.getSelection()?.removeAllRanges();
     openSideChatTab({parentConv: {...cur}, quoteText, forceNew: true});
   };
   copySelection.onclick = async () => {
-    if (cur !== selectedSource || !selectedText) return hideSelection();
+    if (cur !== selectedOwner || !selectedText) return hideSelection();
     try { await navigator.clipboard.writeText(selectedText); }
     catch { toast('请按 Ctrl+C 复制选中的文字', true); }
     hideSelection();
   };
-  $('cvMsgs').addEventListener('mouseup', e => {
-    if (e.button === 0) selectionFrame = requestAnimationFrame(updateSelectionPill);
+  document.addEventListener('mouseup', e => {
+    if (e.button === 0 && e.target.closest?.("#cvMsgs, .cside-msgs")) selectionFrame = requestAnimationFrame(updateSelectionPill);
   });
   document.addEventListener('keyup', e => {
     if (e.key === 'Escape') { hideSelection(); hideRowPreview(); }
