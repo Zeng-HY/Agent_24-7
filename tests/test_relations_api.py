@@ -175,8 +175,6 @@ def test_writes(relations):
 
 
 def test_real_store(relations, tmp_path):
-    if not hasattr(delegations.Delegations, 'link'):
-        pytest.skip('等 D1a 合并')
     relations.delegations = delegations.Delegations(tmp_path / 'r.sqlite')
     body = dict(parent=dict(app='claude', id='a'), child=dict(app='codex', id='b'))
     code, res = api(relations, 'POST', BASE + '/link', body)

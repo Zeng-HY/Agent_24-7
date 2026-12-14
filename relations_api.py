@@ -4,7 +4,7 @@ import chat_history
 import console_layout
 import delegations
 
-TREE_KIND = {'side_chat': 'side_chat', 'fork': 'fork', 'manual': 'manual'}
+TREE_KIND = delegations.TREE_KIND
 CHILDREN_MAX = 100
 SIBLINGS_MAX = 30
 NATIVE_PAGE = 100
