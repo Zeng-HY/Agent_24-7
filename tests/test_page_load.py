@@ -9,8 +9,8 @@ import remote
 from motion_check import ORIGIN, handle
 from test_web_antigravity import render_page, serve_static
 
-STYLES = ["console.css", "console-preview.css", "console-sidechat.css", "console-glass.css", "console-composer.css", "console-file-menu.css", "console-wall.css", "console-mono.css", "console-mono-shell.css", "console-mono-thread.css", "console-mono-composer.css", "console-mono-menus.css", "console-settings.css"]
-SCRIPTS = ["console-settings.js", "console-preview.js", "console-sidechat.js", "console-glass.js", "console-file-menu.js", "console-wall.js", "console-mono-shell.js", "console-mono-menus.js", "console-ui.js", "console-input.js"]
+STYLES = ["console.css", "console-preview.css", "console-sidechat.css", "console-glass.css", "console-composer.css", "console-file-menu.css", "console-wall.css", "console-mono.css", "console-mono-shell.css", "console-mono-thread.css", "console-mono-composer.css", "console-mono-menus.css", "console-settings.css", "usage-meter.css"]
+SCRIPTS = ["console-settings.js", "console-preview.js", "console-sidechat.js", "console-glass.js", "console-file-menu.js", "console-wall.js", "console-mono-shell.js", "console-mono-menus.js", "console-ui.js", "console-input.js", "usage-meter.js"]
 
 
 def test_p1_console_assets_are_conditional():

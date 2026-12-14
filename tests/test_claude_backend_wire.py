@@ -69,6 +69,9 @@ def test_controls_and_new_options(backend, monkeypatch):
 def test_usage_and_commands(backend, monkeypatch):
     agent, sdk, _, handler = backend
     svc = handler.server.usage
+    import claude_usage  # 12-14: no reading of this computer's ~/.claude.json, and a fresh probe gap
+    monkeypatch.setattr(claude_usage, "from_cache", lambda *a, **kw: None)
+    monkeypatch.setattr(claude_usage, "_last_probe", [None])
     sdk.probe_usage.return_value = {"available": True}
     assert agent.read_usage(svc, live=True) == {"available": True}
     sdk.probe_usage.assert_called_once_with(live=True)

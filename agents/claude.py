@@ -14,6 +14,8 @@ import claude_headless  # registers Teleply's own session index with chats.claud
 import claude_hooks
 import codex_control
 import tool_images
+import claude_context
+import claude_usage
 
 from .base import rejected_send, Agent, NotFound, make_manifest, attach_children, child_row, paginate_children, readonly_child
 
@@ -392,7 +394,7 @@ class ClaudeAgent(Agent):
                     out.update(used_tokens=after, usage_time=ts, context_state="partial", source="compact")
                 else:
                     out.update(used_tokens=None, usage_time=ts, context_state="waiting")
-        return out
+        return claude_context.apply(out)  # 12-14: the share needs the model's window (claude_context.py)
 
     def runtime_complete(self, out: dict) -> bool:
         return bool(out.get("model"))
@@ -694,21 +696,8 @@ class ClaudeAgent(Agent):
         return roots, set()
 
     def read_usage(self, svc, live: bool = False) -> dict:
-        import usage_limits
-        sdk = getattr(svc, "claude_sdk", None)
-        if sdk is not None:
-            try:
-                usage = sdk.probe_usage(live=live)
-                if usage.get("available"):
-                    return usage
-            except Exception:
-                pass
-        if svc.desktop is None:
-            return {"available": False, "reason": "这会儿读不到 Claude 窗口，请稍后再试"}
-        try:
-            return svc.desktop.run(usage_limits.claude_window, svc.desktop, timeout=10)
-        except Exception:
-            return {"available": False, "reason": "这会儿读不到 Claude 窗口，请稍后再试"}
+        # 12-14: Claude Code's own last reading first, claude.exe at most once in five minutes, then the window
+        return claude_usage.read(svc, live)
 
     def archive_available(self, svc) -> bool:
         return svc.claude is not None
