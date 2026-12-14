@@ -63,7 +63,7 @@
       row._disposeImages?.();
     }
     let dead = false, busy = false, source, timer, boost = 0;
-    let loading, queued = false, records = [], lastTitle, lastStatus, slashVersion = 0;
+    let loading, queued = false, records = [], lastTitle, lastStatus;
     let openPop = null, isVisible = true, dirty = false, lastRefreshAt = 0, liveSettingsSeq = 0;
     let codexLiveSettings = null, codexBaseSettings = null, codexEdited = false;
     let settingsSignature = '', settingsLoading = false, lastSettingsAt = 0;
@@ -117,7 +117,7 @@
       return !!beforeCursor;
     }
     const composer = node('div', 'cside-composer');
-    const menu = node('div', 'cside-menu');
+    const refChips = node('div', 'reference-chips cside-refs');
     const input = node('textarea');
     input.rows = wall ? 1 : 2;
     input.placeholder = '输入侧边问题…';
@@ -147,13 +147,24 @@
     let draftId='';
     const submissions=new Map();
     composerFoot.append(add,settingsBar,controls);
-    composer.append(menu,chooser,previews,input,notice,composerFoot);
+    composer.append(chooser,previews,refChips,input,notice,composerFoot);
     pane.append(historyTools,msgs,latest);
     const cards = node('div', 'cside-cards');
-    const cardView = window.genericCards?.mount?.(cards, refresh);
+    const deck = window.pendingCardsUI?.mount?.({host:cards, input});
+    let refs = null;
+    function attachRefs() {
+      refs = window.referencesUI.attach(input, {
+        owner: () => conv ? {app, id:conv.id, title:conv.title || '', folder:conv.folder || '', cwd:conv.cwd || ''} : null,
+        kinds:['chat','skill','slash'], chips:refChips, anchor:composer, app:() => app,
+        slash:() => cached(commandsCache, '/api/composer/commands?app=' + enc(app) +
+          (conv ? '&id=' + enc(conv.id) : '')).then(data => data.items || [])
+      });
+    }
+    if (window.referencesUI) attachRefs();
+    else addEventListener('teleply-references-ready', attachRefs, {once:true});
     root.append(header, setup, pane, cards, quoteBox, composer);
     containerEl.append(root);
-    latest.hidden = stop.hidden = menu.hidden = true;
+    latest.hidden = stop.hidden = true;
 
     function closePop() {
       if (!openPop) return;
@@ -165,10 +176,6 @@
     function onDocPointerDown(e) {
       if (openPop && !openPop.wrap.contains(e.target)) {
         closePop();
-      }
-      if (e.target !== input && !menu.contains(e.target)) {
-        ++slashVersion;
-        if (!menu.hidden) menu.hidden = true;
       }
     }
     document.addEventListener('pointerdown', onDocPointerDown, true);
@@ -498,7 +505,6 @@
           app = agent.id;
           mode = '';
           startup();
-          slash();
         }, 'cside-agent-chip');
         brand(chip, agent.id);
         chip.setAttribute('aria-pressed', String(agent.id === app));
@@ -793,9 +799,10 @@
             const state = needsState ? await window.api(prefix + enc(target.app) + '/state?id=' + enc(target.id) + '&silent=1',null,20000).catch(() => null) : control;
             if (dead || conv !== target) return;
             control = state;
+            deck?.show(conv, state?.pending, {refresh});
             if(wall)syncTileSettings(target,state);
             syncAction();
-            input.placeholder=wall?'输入消息…':control?.modes_now?.enter==='steer'?'补充消息…':'继续追问…';
+            if (!input.placeholder.startsWith('写给 ')) input.placeholder=wall?'输入消息…':control?.modes_now?.enter==='steer'?'补充消息…':'继续追问…';
             lastRefreshAt = Date.now();
             dirty = false;
             const firstLoad=!records.length;
@@ -813,7 +820,6 @@
             for (const key of ['title', 'status', 'cwd', 'folder', 'kind']) if (page[key]) conv[key] = page[key];
             if (state && agents.isGenericLayout?.(app)) {
               if (state.status) conv.status = state.status;
-              cardView?.paint(conv, state);
             }
             liveHeader(); paint();
             if(firstLoad)history.fillSparse(()=>records);
@@ -1174,7 +1180,6 @@
       let submission;
       closePop();
       busy = true; send.disabled = true; setup.inert = true; input.readOnly = true;
-      ++slashVersion; menu.hidden = true;
       drawQuote();
       try {
         const attachments=await uploadPhotos();
@@ -1213,7 +1218,7 @@
             id: conv.id,
             request_id: (crypto.randomUUID?.().replace(/-/g, '') || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')),
             text: outgoing,
-            draft_id:draftId,attachments,references,intent:wire.intent,
+            draft_id:draftId,attachments,references:[...references, ...(refs?.snapshot() || [])],intent:wire.intent,
             ...(wire.turn?{expected_turn:wire.turn}:{}),
             silent: true,
             ...(app === 'codex' && codexLiveSettings && codexEdited ? {settings: {...codexLiveSettings}, expected_settings: {...(codexBaseSettings || codexLiveSettings)}} : {})
@@ -1231,6 +1236,7 @@
           paint(); refresh();
         }
         for(const p of photos)URL.revokeObjectURL(p.url);
+        refs?.clear();
         photos.length=0;documents.length=0;draftId='';renderPhotos();
         input.value = '';
         if (quote === originalQuote) quote = '';
@@ -1247,36 +1253,15 @@
       }
     }
 
-    async function slash() {
-      const version = ++slashVersion, query = input.value;
-      menu.hidden = true; menu.replaceChildren();
-      if (!app || !/^\/\S*$/.test(query)) return;
-      try {
-        const data = await cached(commandsCache, '/api/composer/commands?app=' + enc(app) + (conv ? '&id=' + enc(conv.id) : ''));
-        if (dead || version !== slashVersion || document.activeElement !== input || input.value !== query) return;
-        for (const item of (data.items || []).filter(i => (i.text || '/' + i.name).startsWith(query)).slice(0, 6)) {
-          const command = item.text || '/' + item.name;
-          menu.append(button(command + (item.title ? ' · ' + item.title : ''), () => {
-            input.value = command + ' '; menu.hidden = true; sizeInput(); input.focus();
-          }));
-        }
-        menu.hidden = !menu.childElementCount;
-      } catch { /* Typing and sending remain available offline. */ }
-    }
-
-    input.oninput = () => { if(conv && !input.value && !photos.length && !documents.length && !quote)draftId='';sizeInput(); if(!composing)slash(); };
+    input.oninput = () => { if(conv && !input.value && !photos.length && !documents.length && !quote)draftId='';sizeInput(); };
     input.oncompositionstart=()=>{composing=true;syncAction();};
     input.oncompositionend=input.onblur=()=>{composing=false;syncAction();};
     input.onkeydown = e => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         if (openPop) { e.preventDefault(); closePop(); return; }
-        if (!menu.hidden) { e.preventDefault(); ++slashVersion; menu.hidden = true; return; }
       }
-      if (!menu.hidden && e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault(); if (!e.repeat) menu.querySelector('button')?.click(); return;
-      }
-      window.consoleInput?.key(e, submit, !menu.hidden);
+      window.consoleInput?.key(e, submit, !!refs?.isOpen());
     };
 
     drawQuote();
@@ -1289,7 +1274,9 @@
         history.reset();
         for(const p of photos)URL.revokeObjectURL(p.url);
         closePop();
-        cardView?.clear();
+        deck?.clear();
+        removeEventListener('teleply-references-ready', attachRefs);
+        refs?.destroy();
         visibleMessages.disconnect();
         for (const row of msgs.children)releaseRow(row);
         document.removeEventListener('pointerdown', onDocPointerDown, true);
