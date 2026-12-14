@@ -195,6 +195,17 @@ class Linked:
             os.replace(f.name, dest)
         return block
 
+    def fresh(self, target, items):
+        """Marks the children with news since the last report, by the same rule as _selection."""
+        previous = json.loads(self._read("SELECT reported FROM parents WHERE app=? AND id=?", target, "{}"))
+        out = []
+        for r in items:
+            old = previous.get(r["app"] + ":" + r["id"])
+            news = old is None or old.get("status") != r["status"] or (
+                r["status"] != "running" and r["updated"] > old.get("updated", 0))
+            out.append(dict(r, fresh=news))
+        return out
+
     def _selection(self, target, selection, mode, items):
         previous = json.loads(self._read("SELECT reported FROM parents WHERE app=? AND id=?", target, "{}"))
         states = {r["app"] + ":" + r["id"]: dict(status=r["status"], updated=r["updated"]) for r in items}
@@ -283,7 +294,7 @@ def preview(h, q, body):
     if h._app_visible(target[0]) is False or any(h._app_visible(r["app"]) is False for r in selection or ()):
         return h._json({"error": "没有这个来源"}, 404)
     service = get(h.server)
-    items = service.children(*target)
+    items = service.fresh(target, service.children(*target))
     selected = service._selection(target, selection, q.get("mode"), items)
     block = selected[0] if selected else None
     chars = len(block or "")

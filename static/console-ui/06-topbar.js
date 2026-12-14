@@ -169,15 +169,17 @@
       return;
     }
     const hasRunning = items.some(b => b.status === 'running' || b.status === 'waiting');
-    const allSub = items.length > 0 && items.every(b => b.kind === 'subagent' || b.kind === 'delegated' || b.kind === 'side_session');
-    const noun = allSub ? '子任务' : '支线';
+    branchesTopBtn.title = '挂靠在这条对话下的侧问、分叉、子代理和拖入的对话';
+    branchesTopBtn.setAttribute('aria-label', '查看挂靠的对话');
     branchesTopBtn.hidden = false;
     branchesTopBtn.innerHTML =
       FORK_BRANCH_SVG +
-      '<span>' + noun + ' · ' + total + '</span>' +
-      (hasRunning ? '<span class="cv-branch-live-dot"></span>' : '') +
+      '<span>挂靠 ' + total + '</span>' +
+      (hasRunning || window.linkedUI?.hasFresh?.(cur) ? '<span class="cv-branch-live-dot"></span>' : '') +
       '<span class="cv-agent-caret" aria-hidden="true">' + Icons.svg('chevron-down', {size: null}) + '</span>';
   }
+
+  document.addEventListener('teleply-linked-changed', syncBranchesTopPill);
 
   function openConsoleBranchesPopover(anchorEl = branchesTopBtn) {
     if (!cur) return;
@@ -185,13 +187,13 @@
     const items = collectBranchesForConv(cur);
 
     const groups = [
-      ['side', '侧边对话与并排挂靠', items.filter(b => (CHILD_KIND_META[b.kind]?.group || 'side') === 'side')],
-      ['fork', '上下文分叉', items.filter(b => CHILD_KIND_META[b.kind]?.group === 'fork')],
-      ['sub', '关联子任务', items.filter(b => CHILD_KIND_META[b.kind]?.group === 'sub')],
+      ['side', '侧问和拖入', items.filter(b => (CHILD_KIND_META[b.kind]?.group || 'side') === 'side')],
+      ['fork', '分叉', items.filter(b => CHILD_KIND_META[b.kind]?.group === 'fork')],
+      ['sub', '子代理和派出', items.filter(b => CHILD_KIND_META[b.kind]?.group === 'sub')],
     ].filter(([, , list]) => list.length > 0);
 
     if (!groups.length) {
-      branchesMenuBox.append(el('div', 'console-branches-empty', '这条对话还没有侧边提问或分叉'));
+      branchesMenuBox.append(el('div', 'console-branches-empty', '这条对话还没有挂靠'));
     } else {
       for (const [gid, heading, list] of groups) {
         const sec = el('div', 'console-branch-group');
@@ -237,6 +239,16 @@
             }
           };
 
+          const key = (b.app || cur.app) + ':' + b.id;
+          if (window.linkedUI?.items(cur).some(r => r.app + ':' + r.id === key)) {
+            const check = el('input', 'linked-check');
+            check.type = 'checkbox';
+            check.title = '下一条消息附带它';
+            check.setAttribute('aria-label', '下一条消息附带 ' + (b.title || b.id));
+            check.checked = linkedUI.isChecked(cur, key);
+            check.onchange = () => linkedUI.toggle(cur, key, check.checked);
+            row.append(check);
+          }
           row.append(mainBtn, altBtn);
           sec.append(row);
         }
@@ -266,7 +278,7 @@
       };
       foot.append(newForkAction);
     }
-    branchesMenuBox.append(foot);
+    branchesMenuBox.append(foot, el('div', 'console-branches-hint', 'Alt+S 新建侧问 · Alt+L 选下一条附带哪些'));
 
     openSheet(branchesMenu.id, anchorEl && !anchorEl.hidden ? anchorEl : sideChatTopBtn);
   }

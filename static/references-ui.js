@@ -62,7 +62,14 @@ function initializereferencesUI(){
   }
   function paint(me,chips){
     const focusedKey=chips.contains(document.activeElement)?document.activeElement.dataset.key:null;
-    chips.replaceChildren();let total=0;for(const ref of entries(me)){
+    const linkedFocus = !!document.activeElement?.closest?.('#linkedChipWrap');
+    chips.replaceChildren();
+    const linked = chips.id === 'referenceChips' ? window.linkedUI?.chip?.(me) : null;
+    if (linked) {
+      chips.append(linked);
+      if (linkedFocus) linked.querySelector('.linked-chip')?.focus({preventScroll:true});
+    }
+    let total=0;for(const ref of entries(me)){
       if(desktop() && ref.kind==='chat'){
         const chip=el('div','reference-chip'), main=el('button','reference-chip-main'), remove=el('button','reference-chip-remove','×');
         chip.dataset.kind='chat';
@@ -91,7 +98,7 @@ function initializereferencesUI(){
     if(desktop() && entries(me).some(v=>['chat','quote','handback'].includes(v.kind))){
       const sum=el('span','reference-total','引用'+sizeText(total));sum.title='约 '+Math.round(total*2/3)+' 个 token';chips.append(sum);
     }
-    chips.hidden=!entries(me).length;
+    chips.hidden=!entries(me).length&&!linked;
     if(focusedKey)Array.from(chips.querySelectorAll('.reference-chip-main')).find(b=>b.dataset.key===focusedKey)?.focus({preventScroll:true});
     updateSendButton();}
   function select(ref,me,token=null){if(!cur||chatKey(cur)!==chatKey(me)||workspaceUI.composing)return;
@@ -373,7 +380,7 @@ function initializereferencesUI(){
     openPicker('chat');pickerPick=onPick;panel.querySelector('b').textContent=title;
     $('referenceCaption').textContent='选择对话后，引文会放进它的草稿。';
   }
-  window.referencesUI={attach,insertTrigger,addChat,addHandback,setSlashSource(fn){slashSource=fn;},registerCommand(cmd){commands.set(cmd.name,cmd);},addQuote,pickChat,onOpen(){hide();closeCarry();main.paint();},onClose(){hide();closeCarry();pickerTarget=null;pickerPick=null;},onSheetClose(id){if(id===panel.id){generation++;pickerTarget=null;pickerPick=null;}},
+  window.referencesUI={repaint(){main.paint();},attach,insertTrigger,addChat,addHandback,setSlashSource(fn){slashSource=fn;},registerCommand(cmd){commands.set(cmd.name,cmd);},addQuote,pickChat,onOpen(){hide();closeCarry();main.paint();},onClose(){hide();closeCarry();pickerTarget=null;pickerPick=null;},onSheetClose(id){if(id===panel.id){generation++;pickerTarget=null;pickerPick=null;}},
     count(){return entries().length;},snapshot(me=cur){return entries(me).filter(v=>!(isFile(v)&&v.status)).map(v=>({...v}));},
     clear(me){drafts.set(chatKey(me),[]);try{save(me);}catch(e){}refresh(me);},
     restore(me,refs){if(entries(me).length)throw Error('当前已有引用，请先处理');drafts.set(chatKey(me),(refs||[]).map(v=>({...v})));save(me);refresh(me);},openPicker,

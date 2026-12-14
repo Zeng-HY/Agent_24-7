@@ -157,3 +157,16 @@ def test_routes(ctx):
     assert api("POST", settings, params)[1]["off"]
     assert api("GET", settings + "?app=codex&id=parent")[1]["off"]
     assert api("GET", settings + "?app=antigravity&id=p", protocol=1)[0] == 404
+
+
+def test_preview_marks_fresh(ctx):
+    def marks():
+        code, result = call_api(ctx.server, "GET", "/api/console/linked-preview?app=codex&id=parent")
+        assert code == 200
+        return {r["id"]: r["fresh"] for r in result["items"]}
+
+    assert marks() == {"1": True, "2": True}
+    ctx.m.commit(ctx.send()[0])
+    assert marks() == {"1": False, "2": False}
+    ctx.rows["1"]["status"] = "idle"
+    assert marks() == {"1": True, "2": False}

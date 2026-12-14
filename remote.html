@@ -369,7 +369,7 @@ if (document.documentElement.dataset.console === '1') {
   } catch {}
 }
 </script>
-<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-glass.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-file-menu.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-wall.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-shell.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/relay-ui.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-thread.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-menus.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-settings.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/usage-meter.css?v=__TELEPLY_VERSION__">');</script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<link rel="stylesheet" href="/console.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-preview.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-sidechat.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-glass.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-file-menu.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-wall.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-shell.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/relay-ui.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/linked-ui.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-thread.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-composer.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-mono-menus.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/console-settings.css?v=__TELEPLY_VERSION__"><link rel="stylesheet" href="/usage-meter.css?v=__TELEPLY_VERSION__">');</script>
 </head>
 <body>
 <header>
@@ -865,6 +865,7 @@ function openConv(c, fromHistory = false) {
   window.activityUI?.onOpen(cur);
   window.genericAgentUI?.onOpen(cur);
   window.relayUI?.onOpen(cur);
+  window.linkedUI?.onOpen(cur);
   if (window.consoleInput?.desktop()) updateSendButton();
   window.navigationUI?.onOpen();
   loadConv(true);
@@ -1037,6 +1038,7 @@ function renderMsgs(list, note) {
         if(m.origin==='other_chat')n.prepend(el('div','message-origin','来自其他对话'));
         if (row.images) window.codexUI?.renderImages(n,row.images);
         window.readingUI?.decorateMessage(n,m);
+        if(m.role==='user')window.linkedUI?.decorate(n,m);
         if (row.receipt) window.workspaceUI?.paintReceipt(n,row.receipt);  // 电脑已接收 under a message sent from the phone
       }
       if(row.delivery_note){
@@ -1174,6 +1176,7 @@ async function sendConv(deliveryMode=null, action=null) {
     if(!text && !images.length && !references.length)return;
     const body={id:me.id,text,intent:deliveryMode,request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join(''),
       draft_id:workspaceUI.currentDraftId(),attachments:images.map(v=>v.meta.id),references};
+    Object.assign(body,window.linkedUI?.bodyFor(me)||{});
     if(action.turn!=null)body.expected_turn=action.turn;
     const saved=me.app==='codex'?JSON.parse(localStorage.getItem('lbr_codex_draft_'+chatKey(me)) || '{}'):{};
     if(saved.settings){body.settings=saved.settings;body.expected_settings=saved.base;}
@@ -1190,6 +1193,7 @@ async function sendConv(deliveryMode=null, action=null) {
     try{
       const reply=await api('/api/agents/'+encodeURIComponent(me.app)+'/send',body);
       if(reply.ok===false)throw Object.assign(Error(reply.last_error_text || reply.error || '发送失败'),{notSubmitted:true,draft:reply.draft});
+      window.linkedUI?.sent(me);
       Object.assign(item,{delivered_as:reply.delivered_as,reason_code:reply.reason_code,reply_text:reply.text,
         client_id:reply.client_id,source_id:reply.evidence?.message_id});
       ticket.state=reply.delivered_as==='queued' || reply.queued || reply.delivery_state==='queued'?'queued':'accepted';
@@ -1958,6 +1962,6 @@ setMode('chat'); replaceUIState();
 <script src="/archive-ui.js"></script>
 <script src="/interaction-ui.js"></script>
 <script src="/generic-ui.js"></script>
-<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-preview.js"><\/script><script src="/console-sidechat.js"><\/script><script src="/console-glass.js"><\/script><script src="/console-file-menu.js"><\/script><script src="/console-wall.js"><\/script><script src="/console-mono-shell.js"><\/script><script src="/relay-ui.js"><\/script><script src="/console-mono-menus.js"><\/script><script src="/console-ui.js"><\/script><script src="/console-input.js"><\/script><script src="/usage-meter.js"><\/script>');</script>
+<script>if(document.documentElement.dataset.console==='1')document.write('<script src="/console-preview.js"><\/script><script src="/console-sidechat.js"><\/script><script src="/console-glass.js"><\/script><script src="/console-file-menu.js"><\/script><script src="/console-wall.js"><\/script><script src="/console-mono-shell.js"><\/script><script src="/relay-ui.js"><\/script><script src="/linked-ui.js"><\/script><script src="/console-mono-menus.js"><\/script><script src="/console-ui.js"><\/script><script src="/console-input.js"><\/script><script src="/usage-meter.js"><\/script>');</script>
 </body>
 </html>
