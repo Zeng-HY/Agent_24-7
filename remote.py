@@ -75,6 +75,7 @@ import pc_files  # files on this computer attached by their path, and files sent
 import archives  # a left swipe archives a conversation; 设置 → 已归档对话 restores or deletes (10-20)
 import console_layout  # desktop central console sidebar groups, docking and manual ordering (12-10)
 import console_routes  # /api/console/* 等新接口登记在各自模块里（12-14 D1b）
+import linked  # 发消息时附挂靠清单（12-14 M）
 import usage_limits  # Codex's and Claude's limits and when they reset, and one Codex reset from the phone (11-17)
 import new_conversations
 import static_parts  # console-ui.js is joined from static/console-ui/ (12-14)
@@ -568,6 +569,15 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _json(self, obj, code: int = 200, extra: dict | None = None) -> None:
+        pending = getattr(self, "_linked_pending", None)
+        if pending is not None:
+            self._linked_pending = None
+            if code == 200 and isinstance(obj, dict) and obj.get("ok") is not False and not obj.get("error"):
+                obj = {**obj, "linked": pending["info"]}
+                try:
+                    linked.get(self.server).commit(pending)
+                except Exception:
+                    pass
         target = getattr(self, "_touch_target", None)
         if target is not None:
             self._touch_target = None
@@ -1011,6 +1021,12 @@ class Handler(BaseHTTPRequestHandler):
         if headers is not None and headers.get("X-Teleply-Silent") == "1" and "silent" not in body:
             body["silent"] = True
         self._touch_target = _activity_target(path, body)
+        self._linked_pending = None
+        if self._touch_target is not None:
+            try:
+                self._linked_pending = linked.get(self.server).prepare(self, path, body)
+            except Exception as exc:
+                self.log.write(f"挂靠清单没加上：{type(exc).__name__}: {exc}")
         self._log_client_timing(body)
         if console_routes.dispatch(self, "POST", path, body):
             return

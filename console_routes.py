@@ -5,7 +5,7 @@ MODULES = ("relations_api", "digests", "linked", "relay", "search_index")
 PLANNED = {
     "relations_api": ("/api/console/relations", "/api/console/relations/link", "/api/console/relations/unlink"),
     "digests": ("/api/console/digest", "/api/console/handback"),
-    "linked": ("/api/console/linked-preview",),
+    "linked": ("/api/console/linked-preview", "/api/console/linked-settings"),
     "relay": ("/api/console/relay", "/api/console/relay/back", "/api/console/chain"),
     "search_index": ("/api/search",),
 }
