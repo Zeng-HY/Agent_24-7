@@ -8,7 +8,7 @@ import pytest
 import chats
 import claude_headless
 from console_layout import ConsoleLayoutStore, _create_console_sidechat
-from delegations import Delegations, LEDGER_SOURCES
+from delegations import CycleError, Delegations, LEDGER_SOURCES
 from test_delegations import api, ledger, row, server
 
 
@@ -30,15 +30,23 @@ def old_db(folder):
     return path
 
 
-def test_migration(tmp_path):
+def test_migration(tmp_path, monkeypatch):
     path = old_db(tmp_path)
+    inserted = {}
+    insert = Delegations._insert
+    def track_insert(db, parent, child, *args):
+        rid = insert(db, parent, child, *args)
+        inserted[child] = rid
+        return rid
+    monkeypatch.setattr(Delegations, '_insert', staticmethod(track_insert))
     store = Delegations(path)
     assert not store.migration_error
     assert store.stats() == {'links':4, 'unlinked':1}
-    assert store.docked_map() == {'codex:b':'claude:q','codex:d':'codex:a'}
+    assert store.docked_map() == {'codex:a':'claude:p','codex:b':'claude:q','codex:d':'codex:a'}
     edge = store.parent_edge('codex','a')
-    assert (edge['created_at'], edge['updated_at'], edge['label'], edge['source']) == (
-        1700000000000,1700000000000,'','explicit')
+    assert (edge['rid'], edge['created_at'], edge['label'], edge['source']) == (
+        inserted['codex','a'],1700000000000,'','manual')
+    assert '迁移：codex:a 已在 claude:p 下（explicit），改记 manual' in store.log_path.read_text('utf8')
     assert store.parent_edge('codex','c')['source'] == 'teleply_new'
     assert '迁移：codex:b 原来挂在 claude:p（inferred），按中控台改挂到 claude:q' in store.log_path.read_text('utf8')
     with store.db() as db:
@@ -81,11 +89,22 @@ def test_link_rules(ledger):
     assert ledger.link(p,c,'side_chat','test')['rid'] == rid
     assert ledger.revision() == rev+3
     assert ledger.link(q,c,'manual',replace=True)['rid'] != rid
-    with pytest.raises(ValueError,match='不能形成循环挂靠'):
+    count = ledger.stats()['links']
+    assert ledger.record_link(*q,*c) is False
+    assert ledger.stats()['links'] == count
+    with pytest.raises(CycleError,match='不能形成循环挂靠'):
         ledger.link(c,q,'manual')
     with pytest.raises(ValueError,match='不能挂到它自己下面'):
         ledger.link(c,c,'explicit')
     assert ledger.revision() == rev+4
+    old = ledger.parent_edge(*c)
+    assert ledger.link(p,c,'explicit',replace=True) == dict(rid=None, changed=False, conflict=old)
+    assert ledger.parent_edge(*c) == old
+    other = ('codex','other')
+    rid = ledger.link(q,other,'teleply_new')['rid']
+    assert ledger.link(q,other,'side_chat') == dict(rid=rid, changed=True, conflict=None)
+    assert ledger.link(q,other,'teleply_new',replace=True) == dict(rid=rid, changed=False, conflict=None)
+    assert ledger.parent_edge(*other)['source'] == 'side_chat'
 
 
 def test_unlinks(ledger):

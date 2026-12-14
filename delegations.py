@@ -15,11 +15,16 @@ import app_paths
 PRIORITY = {'explicit': 3, 'teleply_new': 3, 'manual': 3, 'side_chat': 3, 'fork': 3, 'hook_env': 2, 'inferred': 1}
 LEDGER_SOURCES = frozenset({'explicit', 'teleply_new', 'hook_env', 'inferred'})
 DOCK_SOURCES = frozenset({'manual', 'side_chat'})
+KEEP_OVER_LEDGER = frozenset({'manual', 'side_chat', 'fork'})
 TREE_KIND = {'side_chat': 'side_chat', 'fork': 'fork', 'manual': 'manual'}
 SCHEMA_VERSION = '2'
 ENV_APPS = {'ANTIGRAVITY_CONVERSATION_ID': 'antigravity', 'DSH_SESSION_ID': 'deepseek',
             'CLAUDE_SESSION_ID': 'claude', 'CODEX_THREAD_ID': 'codex'}
 TAIL = 128 * 1024
+
+
+class CycleError(ValueError):
+    pass
 
 
 def endpoint(value):
@@ -159,6 +164,10 @@ class Delegations:
                         continue
                     old = self._parent(db, child)
                     if old and (old['from_app'], old['from_id']) == parent:
+                        if old['source'] not in DOCK_SOURCES:
+                            db.execute("UPDATE relations SET source='manual', updated_at=? WHERE rid=?",
+                                       (int(time.time() * 1000), old['rid']))
+                            self._log(f"迁移：{ck} 已在 {pk} 下（{old['source']}），改记 manual")
                         continue
                     try:
                         self._record(db, parent, child, 'manual', '', True)
@@ -208,7 +217,7 @@ class Delegations:
         if not isinstance(label, str):
             raise ValueError('关系标签无效')
         if parent == child:
-            raise ValueError('不能挂到它自己下面')
+            raise CycleError('不能挂到它自己下面')
         return parent, child
 
     def link(self, parent, child, source, label='', replace=False, meta=None) -> dict:
@@ -231,7 +240,12 @@ class Delegations:
         old = self._parent(db, child)
         stamp = int(time.time() * 1000)
         if old:
-            if (old['from_app'], old['from_id']) == parent:
+            same_parent = (old['from_app'], old['from_id']) == parent
+            if source in LEDGER_SOURCES and old['source'] in KEEP_OVER_LEDGER:
+                if same_parent:
+                    return result | {'rid': old['rid']}
+                return result | {'conflict': dict(old)}
+            if same_parent:
                 result['rid'] = old['rid']
                 if (source != 'inferred' and PRIORITY[source] >= PRIORITY[old['source']]
                         and (source, label) != (old['source'], old['label'])):
@@ -248,7 +262,7 @@ class Delegations:
                 break
             ancestor = edge['from_app'], edge['from_id']
             if ancestor == child:
-                raise ValueError('不能形成循环挂靠')
+                raise CycleError('不能形成循环挂靠')
         payload = json.dumps(meta, ensure_ascii=False) if isinstance(meta, dict) else None
         if old:
             db.execute('DELETE FROM relations WHERE rid=?', (old['rid'],))
@@ -256,7 +270,10 @@ class Delegations:
         return result | {'changed': True, 'rid': self._insert(db, parent, child, source, label, stamp, payload)}
 
     def record_link(self, child_app, child_id, parent_app, parent_id, source='explicit', label=''):
-        return self.link((parent_app, parent_id), (child_app, child_id), source, label, replace=True)['changed']
+        try:
+            return self.link((parent_app, parent_id), (child_app, child_id), source, label, replace=True)['changed']
+        except CycleError:
+            return False
 
     def record_env_link(self, child_app, child_id, env_dict):
         if not isinstance(env_dict, dict):
