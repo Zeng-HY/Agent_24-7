@@ -66,6 +66,7 @@ class DeepSeekAgent(Agent):
                 "restore": True,
                 "delete": False,
                 "usage": False,
+                "balance": True,  # 12-14: the open platform wallets (deepseek_balance.py)
                 "waiting": True,
                 "attachments": True,
                 "slash_commands": True,
@@ -502,6 +503,16 @@ class DeepSeekAgent(Agent):
             handler._json(reply, getattr(exc, "status", 400))
         except (ValueError, TypeError, KeyError):
             handler._json({"error": "DeepSeek 请求或接口格式不兼容"}, 400)
+
+    def http_get(self, handler, sub: str) -> None:
+        if sub == "balance":  # 12-14: the console meter's wallets; read at most every 5 minutes, 30 s on 刷新
+            import deepseek_balance
+            live = handler._query().get("live") == "1"
+            self._run_deepseek(handler, lambda bridge: deepseek_balance.read(bridge, live=live) if bridge is not None
+                               else {"available": False, "source": "deepseek_platform",
+                                     "reason": "DeepSeek 没有在这台电脑上运行"})
+            return
+        super().http_get(handler, sub)
 
     def http_state(self, handler) -> None:
         q = handler._query()

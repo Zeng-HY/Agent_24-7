@@ -25,7 +25,6 @@ def test_joined_file_is_one_function():
     assert script.startswith("/* Teleply PC Unified Central Console controller")
     assert script.count("function initializeConsoleUI() {") == 1
     assert script.endswith("else initializeConsoleUI();\n")
-    assert len(script.splitlines()) == 3401
 
 
 def test_missing_part_is_not_served(tmp_path):

@@ -31,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
 
+import antigravity_context  # 12-14: context use from the trajectory metadata
 import app_paths
 import pc_clock
 from . import base
@@ -2309,7 +2310,9 @@ class AntigravityAgent(Agent):
         path = _transcript_path(item["id"])
         out = {"app": self.id, "id": item["id"], "title": item["title"],
                "folder": item.get("folder", ""), "cwd": item.get("cwd", ""),
-               "status": item.get("status", "unknown"), "runtime": {},
+               "status": item.get("status", "unknown"),
+               "runtime": antigravity_context.runtime_for(str(item["id"]), item.get("updated"),
+                                                          item.get("status") == "running", _rpc),
                # 11-27: the page's own timer is counted from these against the phone's own now.
                "turn_started": pc_clock.to_true_seconds(int(item.get("turn_started") or 0)),
                "turn_ended": pc_clock.to_true_seconds(int(item.get("turn_ended") or 0)),
@@ -2383,7 +2386,10 @@ class AntigravityAgent(Agent):
                 # 11-27: the phone counts this turn up from these against its own now.
                 "turn_started": pc_clock.to_true_seconds(int(item.get("turn_started") or 0)),
                 "turn_ended": pc_clock.to_true_seconds(int(item.get("turn_ended") or 0)), "step": step,
-                "settings": {}, "runtime": {}, "questions": questions, "tasks": [],
+                "settings": {},
+                "runtime": antigravity_context.runtime_for(str(item["id"]), item.get("updated"), running, _rpc)
+                if item.get("id") else {},
+                "questions": questions, "tasks": [],
                 "queued": [], "queue_available": False, "stop_token": ""}
 
     # -- acting

@@ -47,6 +47,7 @@ CAPABILITIES: dict[str, Any] = {
     "restore": False,
     "delete": False,
     "usage": False,
+    "balance": False,  # 12-14: a pay-as-you-go wallet the console meter reads (GET /api/agents/<id>/balance)
     "waiting": False,
     "attachments": False,
     "slash_commands": False,
