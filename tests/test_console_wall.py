@@ -113,7 +113,9 @@ def test_workspace_in_edge():
         assert frame.locator('img').evaluate("async img=>{await img.decode();return img.naturalWidth>0}")
         p.evaluate('consoleAuxUI.closeAll()')
         p.evaluate("renderRuntime({model:'demo',context_state:'available',percent:67,used_tokens:670,context_window:1000})")
-        p.locator('#ctxRing').click()
+        # 12-14 Q4: the console hides #ctxRing; the meter at the composer's bottom-right opens the same sheet.
+        p.locator('#usageMeter').click()
+        p.locator('#usageMeterPop').get_by_role('button', name='会话状态').click()
         expect(p.locator('#runtimeSheet .runtime-meter')).to_have_text('67%')
         p.keyboard.press('Escape')
         p.evaluate("codexUI.previewImage({url:'/apple-touch-icon.png',name:'image.png'})")

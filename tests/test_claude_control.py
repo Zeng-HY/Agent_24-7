@@ -187,7 +187,9 @@ class Tests(unittest.TestCase):
         self.assertEqual((value['used_tokens'],value['context_window'],value['percent']),(610000,1000000,61))
         self.assertIsNone(usage_from_label('Usage: Weekly 14%'))
         line={'type':'assistant','timestamp':'now','message':{'model':'actual-model','usage':{'input_tokens':2,'cache_read_input_tokens':200,'cache_creation_input_tokens':30,'output_tokens':9999}}}
-        value=chats.parse_runtime('claude',[json.dumps(line).encode()]);self.assertEqual(value['used_tokens'],232);self.assertIsNone(value['percent'])
+        value=chats.parse_runtime('claude',[json.dumps(line).encode()])
+        # 12-14 Q4: an unknown model falls back to the 200k window, so the share is known (and says where the window came from).
+        self.assertEqual((value['used_tokens'],value['context_window'],value['percent'],value['window_source']),(232,200000,0,'default'))
     def test_context_card_of_the_session_panel(self):
         # 10-26, Claude's dframe window: the Usage button names the plan's weekly use, the context is a card of its own
         from claude_control import usage_from_context

@@ -423,7 +423,8 @@ class UsageReadTests(unittest.TestCase):
         self.assertEqual("12:20", got["windows"][0]["resets_text"])
         self.assertIs(got["minimized"], False)
         timeout = self.usage(desktop=FakeDesktop(run_error=TimeoutError()))
-        self.assertEqual("这会儿读不到 Claude 窗口，请稍后再试", timeout.read(True)["claude"]["reason"])
+        # 12-14 Q4: the window is now the last of three sources (cache, probe, window); when all fail the reason says so.
+        self.assertEqual("这会儿读不到 Claude 的用量，请稍后再试", timeout.read(True)["claude"]["reason"])
 
     def test_now_is_given_so_the_phone_need_not_trust_its_own_clock(self):
         got = self.usage().read(True)
