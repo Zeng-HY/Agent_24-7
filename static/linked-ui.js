@@ -131,7 +131,8 @@
       menu.append(box);
       document.body.append(menu);
       box.onkeydown = e=>{
-        if (e.key==='Enter') {
+        // Enter on a focused button presses it; anywhere else it closes the menu.
+        if (e.key==='Enter' && !e.target.closest('button')) {
           e.preventDefault(); e.stopPropagation();
           closeSheet(menu.id); $('cvText').focus();
         } else if (['ArrowUp','ArrowDown'].includes(e.key)) {

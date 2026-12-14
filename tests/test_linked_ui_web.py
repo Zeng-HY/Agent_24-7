@@ -157,6 +157,29 @@ def test_peek_and_enter(linked):
     assert not options['sends']
 
 
+def test_menu_over_composer_and_enter_on_button(linked):
+    page, options, open_chat = linked
+    open_chat()
+    page.evaluate("TeleplyTheme.set('dark')")
+    page.wait_for_timeout(700)
+    box = menu(page)
+    page.mouse.move(5, 790)
+    page.wait_for_timeout(300)
+    rect = lambda s: page.locator(s).bounding_box()
+    panel, chip, conv = rect('#linkedMenu .box'), rect('#referenceChips .linked-chip'), rect('#convView')
+    assert conv['x'] <= panel['x'] <= chip['x']
+    assert round(panel['width']) == 360
+    assert rect('#linkedMenu .linked-foot button')['height'] < 30
+    style = "s => getComputedStyle(document.querySelector(s))"
+    assert page.evaluate(f"({style})('#linkedMenu .linked-peek').backgroundColor") == 'rgba(0, 0, 0, 0)'
+    box.locator('.linked-peek').focus()
+    page.keyboard.press('Enter')
+    expect(box.locator('pre')).to_be_visible()
+    expect(box).to_be_visible()
+    fonts = page.evaluate("[...document.querySelectorAll('#linkedMenu .box, #linkedMenu pre')].map(n => getComputedStyle(n).fontFamily)")
+    assert fonts[0] == fonts[1]
+    assert not options['sends']
+
 def test_topbar_checkbox(linked):
     page, _, open_chat = linked
     open_chat()

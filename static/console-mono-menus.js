@@ -9,7 +9,7 @@
     claudeSettingSheet: '#claudeComposerTools button',
     deepseekModels: '#deepseekModel', deepseekPermissions: '#deepseekPermission',
     'generic-choice-model': '', 'generic-choice-effort': '', 'generic-choice-permission': '',
-    attachmentMenu: '', newAddMenu: '', referenceMenu: ''
+    attachmentMenu: '', newAddMenu: '', referenceMenu: '', linkedMenu: ''
   }));
   const narrow = new Set(['monoViewMenu', 'convMenu', 'consoleRowMenu', 'consoleGroupMenu', 'attachmentMenu', 'newAddMenu', 'referenceMenu']);
   const records = new Map();
