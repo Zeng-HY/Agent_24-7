@@ -59,7 +59,8 @@ def test_console_dedupe_in_edge(console_page, tmp_path):
     page.evaluate("window.openNewSheet = payload => window.sameDir = payload")
     page.keyboard.press("Alt+n")
     assert page.evaluate("window.sameDir.app") in ("claude", "codex")
-    page.get_by_role("radio", name="按项目", exact=True).click()
+    page.locator("#consoleViewMoreBtn").click()
+    page.locator("#monoViewMenu").get_by_role("button", name="按文件夹看").click()
     project = page.locator(".tree-proj").filter(has_text="示例项目").first
     expect(project.locator(".tree-add")).to_have_css("display", "none")
     page.evaluate("window.newChatUI.open = payload => window.projectNew = payload")

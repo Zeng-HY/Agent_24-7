@@ -772,23 +772,35 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertEqual(before_positions, hover_positions, "Hovering a row must cause 0.00px shift on neighboring rows")
                 page.mouse.move(700, 100)
 
-                # 2c) Multi-Select Source Filter Chips: select Codex + Claude + Antigravity (excluding DeepSeek!)
-                page.click('#consoleSidebar .chip[data-app="codex"]')
-                page.click('#consoleSidebar .chip[data-app="claude"]')
-                page.click('#consoleSidebar .chip[data-app="antigravity"]')
-                page.wait_for_function("""() => {
-                    const keys = [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key);
-                    return keys.length === 3 && !keys.includes('deepseek:ds-1');
-                }""")
-                multi_state = page.evaluate("""() => ({
-                    activeChips: [...document.querySelectorAll('#consoleSidebar .chip.on')].map(b => b.dataset.app),
-                    shownApps: [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key.split(':')[0]),
-                })""")
-                self.assertEqual(multi_state["activeChips"], ["codex", "claude", "antigravity"])
-                self.assertNotIn("deepseek", multi_state["shownApps"])
-                # Click "全部" to restore all 4
-                page.click('#consoleSidebar .chip[data-app="all"]')
-                page.wait_for_function("() => document.querySelectorAll('#convList .console-conv-row').length === 4")
+                if mono:
+                    # 2c) Mono: one row of agents; a click shows only that agent, a second click shows all again (12-14 U3-2 glue)
+                    codex = '#consoleSidebar .mono-agent[data-app="codex"]'
+                    page.click(codex)
+                    page.wait_for_function("""() => {
+                        const keys = [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key);
+                        return keys.length > 0 && keys.every(k => k.startsWith('codex:'));
+                    }""")
+                    self.assertEqual(page.get_attribute(codex, "aria-pressed"), "true")
+                    page.click(codex)
+                    page.wait_for_function("() => document.querySelectorAll('#convList .console-conv-row').length === 4")
+                else:
+                    # 2c) Multi-Select Source Filter Chips: select Codex + Claude + Antigravity (excluding DeepSeek!)
+                    page.click('#consoleSidebar .chip[data-app="codex"]')
+                    page.click('#consoleSidebar .chip[data-app="claude"]')
+                    page.click('#consoleSidebar .chip[data-app="antigravity"]')
+                    page.wait_for_function("""() => {
+                        const keys = [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key);
+                        return keys.length === 3 && !keys.includes('deepseek:ds-1');
+                    }""")
+                    multi_state = page.evaluate("""() => ({
+                        activeChips: [...document.querySelectorAll('#consoleSidebar .chip.on')].map(b => b.dataset.app),
+                        shownApps: [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key.split(':')[0]),
+                    })""")
+                    self.assertEqual(multi_state["activeChips"], ["codex", "claude", "antigravity"])
+                    self.assertNotIn("deepseek", multi_state["shownApps"])
+                    # Click "全部" to restore all 4
+                    page.click('#consoleSidebar .chip[data-app="all"]')
+                    page.wait_for_function("() => document.querySelectorAll('#convList .console-conv-row').length === 4")
 
                 # 3) Draft preservation while switching across all 4 agents in the right-pane New Chat stage
                 page.fill("#newText", "请帮我核查这段多智能体中控台逻辑")
@@ -817,8 +829,11 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     page.click(".mono-theme")
 
                 # 4) Phase 3: Create a Custom Group via UI Dialog ("遥应核心开发")
-                page.click("#consoleViewMoreBtn")
-                page.click("#monoViewMenu button:has-text('新建分组…')")
+                if mono:
+                    page.click("#consoleViewMoreBtn")
+                    page.click("#monoViewMenu button:has-text('新建分组…')")
+                else:
+                    page.click("#consoleNewGroupBtn")
                 page.wait_for_selector("#consoleGroupDialog[open]")
                 page.fill("#consoleGroupNameInput", "遥应核心开发")
                 page.click("#consoleGroupSaveBtn")
