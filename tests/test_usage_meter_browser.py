@@ -30,7 +30,7 @@ def page(browser):
       <button id="ctxRing"></button><script>let cur=null,lastRuntime=null;</script></html>""")
     page.evaluate("""() => {
       window.calls=[]; window.statusCalls=0;
-      window.Agents={can:(app,cap)=>app!=='deepseek' && cap==='usage',
+      window.Agents={can:(app,cap)=>cap===(app==='deepseek' ? 'balance' : 'usage'),
         name:app=>({codex:'Codex',claude:'Claude',antigravity:'Antigravity',deepseek:'DeepSeek'})[app]};
       window.api=async(path, body, timeout)=>{
         calls.push(path);
@@ -124,6 +124,7 @@ def test_antigravity(page):
 
 
 def test_deepseek_keyboard(page):
+    page.evaluate("Agents.can=()=>false")
     select(page, "deepseek", dict(context_state="available", percent=45), [])
     expect(page.locator(".usage-ctx")).to_have_text("45%")
     page.locator("#usageMeter").click()
@@ -157,3 +158,54 @@ def test_error(page):
     page.evaluate("reason=>{failure=null;reply={available:false,reason}}", reason)
     page.get_by_text("刷新", exact=True).click()
     expect(panel).to_contain_text(reason)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_balance(page, theme):
+    page.evaluate("""theme => {
+      document.documentElement.dataset.theme = theme;
+      cur = {app:'deepseek', id:'c1'};
+      lastRuntime = {context_state:'available', percent:37.4};
+      reply = {available:true, as_of:Date.now(), wallets:[
+        {kind:'normal', currency:'CNY', balance:'12.345'},
+        {kind:'bonus', currency:'USD', balance:'5'}]};
+    }""", theme)
+    page.clock.run_for(1100)
+    path = "/api/agents/deepseek/balance"
+    assert page.evaluate("calls") == [path]
+    button = page.locator("#usageMeter")
+    expect(button).to_have_attribute("aria-label", "上下文 37%，DeepSeek 余额 ¥12.35")
+    expect(page.locator(".usage-ctx")).to_have_text("37%")
+    expect(page.locator(".usage-quota")).to_have_text("余额 ¥12.35")
+    assert page.locator(".usage-quota").get_attribute("data-level") is None
+    button.click()
+    panel = page.get_by_role("dialog")
+    expect(panel).to_contain_text("DeepSeek 余额")
+    expect(panel).to_contain_text("按用量计费，没有订阅额度")
+    expect(panel.locator(".usage-wallet span")).to_have_text(["充值余额", "¥12.35", "赠送余额", "$5.00"])
+    expect(panel.locator("section").nth(1).locator(".usage-bar")).to_have_count(0)
+    folder = os.environ.get("USAGE_METER_SCREENSHOTS")
+    if folder:
+        page.screenshot(path=str(Path(folder) / f"ds-{theme}.png"))
+    page.evaluate("reply.stale=true")
+    panel.get_by_text("刷新").click()
+    assert page.evaluate("calls") == [path, path + "?live=1"]
+    expect(panel).to_contain_text("余额是上次读到的")
+    page.evaluate("reply={available:false, reason:'暂时无法读取'}")
+    panel.get_by_text("刷新").click()
+    expect(page.locator(".usage-quota")).to_be_empty()
+    expect(panel).to_contain_text("暂时无法读取")
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_antigravity_context(page, theme):
+    page.evaluate("theme => document.documentElement.dataset.theme=theme", theme)
+    select(page, "antigravity", dict(context_state="available", percent=3.9, used_tokens=41000,
+                                    context_window=1048576), [window("5h", "5 小时", 32)])
+    expect(page.locator(".usage-ring:not(.is-empty)")).to_be_visible()
+    expect(page.locator(".usage-ctx")).to_have_text("4%")
+    page.locator("#usageMeter").click()
+    expect(page.get_by_role("dialog")).to_contain_text("41k / 1.0M tokens")
+    folder = os.environ.get("USAGE_METER_SCREENSHOTS")
+    if folder and theme == "light":
+        page.screenshot(path=str(Path(folder) / "ag-light.png"))
