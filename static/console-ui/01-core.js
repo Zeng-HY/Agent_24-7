@@ -107,6 +107,10 @@ function initializeConsoleUI() {
 
   function cacheLayoutLocally(next) {
     if (!next || typeof next !== 'object') return;
+    next = {...next};
+    delete next.undo_token;
+    delete next.undone;
+    delete next.rows;
     const createdId = next.created_group_id;
     layout = {
       ...defaultLayout(),
@@ -136,6 +140,181 @@ function initializeConsoleUI() {
     } catch (e) {}
   }
 
+  const UNDO_BAR_MS = 6000, UNDO_DONE_MS = 2000, UNDO_FAIL_MS = 3000;
+  const UNDO_BAR_ACTIONS = new Set(['move_item', 'unpin_item', 'undock_item', 'delete_group',
+    'reorder_groups', 'reorder_projects', 'create_group']);
+  let undoBar, undoLabel, undoButton, undoKey, undoFocus, undoRun, undoTimer;
+
+  function runUndo() {
+    if (!undoRun) return;
+    const run = undoRun;
+    undoRun = null;
+    undoButton.disabled = true;
+    run();
+  }
+
+  function hideUndoBar() {
+    clearTimeout(undoTimer);
+    undoRun = null;
+    if (undoBar) undoBar.hidden = true;
+  }
+
+  function showUndoBar(text, run, ms = UNDO_BAR_MS) {
+    clearTimeout(undoTimer);
+    if (!undoBar) {
+      const style = document.createElement('style');
+      style.id = 'consoleUndoStyle';
+      style.textContent = '.console-undo-bar{position:fixed;left:16px;bottom:16px;z-index:2147483000;display:flex;align-items:center;gap:10px;height:36px;padding:0 6px 0 12px;border-radius:8px;background:#2b2d31;color:#f3f4f6;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.18)}.console-undo-bar[hidden]{display:none}[data-theme=dark] .console-undo-bar{background:#3a3d42}.console-undo-btn{border:0;background:none;color:inherit;font:inherit;font-weight:600;cursor:pointer;padding:4px 8px;border-radius:6px}.console-undo-btn:hover{background:rgba(255,255,255,.12)}.console-undo-btn:focus-visible{outline:2px solid #8ab4f8}.console-undo-btn[hidden],.console-undo-key[hidden]{display:none}.console-undo-key{color:#9ca3af;font-size:12px;padding-right:6px}';
+      document.head.append(style);
+      undoBar = document.createElement('div');
+      undoBar.id = 'consoleUndoBar';
+      undoBar.className = 'console-undo-bar';
+      undoBar.hidden = true;
+      undoBar.setAttribute('role', 'status');
+      undoBar.setAttribute('aria-live', 'polite');
+      undoBar.innerHTML = '<span class="console-undo-text"></span><button type="button" class="console-undo-btn" aria-keyshortcuts="Control+Z">撤销</button><span class="console-undo-key">Ctrl+Z</span>';
+      [undoLabel, undoButton, undoKey] = undoBar.children;
+      undoButton.onclick = runUndo;
+      document.body.append(undoBar);
+    }
+    undoLabel.textContent = text;
+    undoButton.hidden = undoKey.hidden = typeof run !== 'function';
+    undoButton.disabled = false;
+    undoRun = run;
+    undoFocus = {el: document.activeElement, value: document.activeElement?.value};
+    undoBar.hidden = false;
+    undoTimer = setTimeout(hideUndoBar, ms);
+  }
+
+  function noteUndoBar(text, ms) {
+    showUndoBar(text, null, ms);
+  }
+
+  window.consoleUndo = {show: showUndoBar, note: noteUndoBar, hide: hideUndoBar};
+  document.addEventListener('keydown', e => {
+    if (!undoRun || undoBar.hidden || e.defaultPrevented || e.isComposing) return;
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+    const a = document.activeElement;
+    if ((a?.matches('input,textarea,select') || a?.isContentEditable) &&
+        (a !== undoFocus.el || a.value !== undoFocus.value)) return;
+    e.preventDefault();
+    runUndo();
+  });
+
+  function undoText(payload, silentToast) {
+    const {action, target_kind, target_id} = payload;
+    if (!UNDO_BAR_ACTIONS.has(action)) return '';
+    if (action === 'create_group' && !(Array.isArray(payload.items) && payload.items.length)) return '';
+    if (silentToast) return silentToast;
+    if (action === 'move_item') {
+      const group = layout.groups.find(g => g.id === target_id);
+      return {group: '已移入「' + (group?.name || '分组') + '」', pinned: '已置顶',
+        ungrouped: '已移出分组', parent: '已挂到「' + (layout.meta_cache[target_id]?.title || '另一条对话') + '」下'}[target_kind] || '';
+    }
+    return {unpin_item: '已取消置顶', undock_item: '已解除挂靠', delete_group: '已解散分组',
+      reorder_groups: '已调整分组顺序', reorder_projects: '已调整项目顺序',
+      create_group: '已新建分组「' + payload.name + '」'}[action];
+  }
+
+  async function undoLayout(token) {
+    try {
+      cacheLayoutLocally(await api('/api/console/layout/undo', {undo_token: token}));
+      if (isDesktop()) {
+        renderConvs();
+        applyProjectOrderToTree();
+        syncActiveHeader();
+      }
+      noteUndoBar('已撤销', UNDO_DONE_MS);
+    } catch (e) {
+      noteUndoBar(e.message || '撤销失败', UNDO_FAIL_MS);
+    }
+  }
+
+  const DEVICE_ID_KEY = 'lbr_console_device_id', DEVICE_SAVE_MS = 800;
+  const DEVICE_FIELDS = ['left_width', 'right_width', 'view', 'theme'];
+  let deviceState = {}, devicePending = {}, deviceTimer = 0, deviceLoaded = false, deviceStarted = false;
+
+  function deviceId() {
+    if (['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) return 'desktop';
+    let id = localStorage.getItem(DEVICE_ID_KEY);
+    if (!/^web_[0-9a-f]{12}$/.test(id)) {
+      const bytes = crypto.getRandomValues(new Uint8Array(6));
+      id = 'web_' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem(DEVICE_ID_KEY, id);
+    }
+    return id;
+  }
+
+  function saveDeviceLayout(changes) {
+    if (!isDesktop() || !deviceLoaded) return;
+    for (const [k, v] of Object.entries(changes)) {
+      if (JSON.stringify(deviceState[k]) === JSON.stringify(v)) continue;
+      devicePending[k] = deviceState[k] = v;
+    }
+    if (Object.keys(devicePending).length) {
+      clearTimeout(deviceTimer);
+      deviceTimer = setTimeout(flushDeviceLayout, DEVICE_SAVE_MS);
+    }
+  }
+
+  async function flushDeviceLayout() {
+    const changes = devicePending;
+    devicePending = {};
+    try { await api('/api/console/layout/device', {device: deviceId(), layout: changes}); } catch (e) {}
+  }
+
+  const validWidth = (w, min, max) => Number.isInteger(w) && w >= min && w <= max;
+  const validTheme = theme => ['system', 'light', 'dark'].includes(theme);
+  const validView = view => ['recent', 'projects'].includes(view);
+
+  function localDeviceValues() {
+    const values = {};
+    const left = Number(localStorage.getItem(SIDEBAR_W_KEY));
+    const right = Number(localStorage.getItem(AUX_W_KEY));
+    const view = localStorage.getItem(SIDEBAR_VIEW_KEY);
+    const theme = localStorage.getItem('teleply.theme.v1');
+    if (validWidth(left, MIN_W, MAX_W)) values.left_width = left;
+    if (validWidth(right, AUX_MIN_W, AUX_MAX_W)) values.right_width = right;
+    if (validView(view)) values.view = view;
+    if (validTheme(theme)) values.theme = theme;
+    return values;
+  }
+
+  async function loadDeviceLayout() {
+    if (!isDesktop() || deviceStarted) return;
+    deviceStarted = true;
+    let saved;
+    try {
+      saved = (await api('/api/console/layout/device?device=' + encodeURIComponent(deviceId()))).layout || {};
+    } catch (e) {
+      deviceLoaded = true;
+      return;
+    }
+    deviceState = {...saved};
+    const {left_width, right_width, view, theme} = saved;
+    if (validWidth(left_width, MIN_W, MAX_W)) {
+      localStorage.setItem(SIDEBAR_W_KEY, left_width);
+      root.style.setProperty('--console-sidebar-w', left_width + 'px');
+    }
+    if (validWidth(right_width, AUX_MIN_W, AUX_MAX_W)) {
+      localStorage.setItem(AUX_W_KEY, right_width);
+      root.style.setProperty('--console-aux-w', right_width + 'px');
+    }
+    if (validView(view) && view !== sidebarView) applySidebarView(view);
+    if (validTheme(theme) && theme !== window.TeleplyTheme?.get()) window.TeleplyTheme?.set(theme);
+    deviceLoaded = true;
+    const local = localDeviceValues();
+    const missing = {};
+    for (const k of DEVICE_FIELDS) {
+      if (saved[k] === undefined && local[k] !== undefined) missing[k] = local[k];
+    }
+    saveDeviceLayout(missing);
+  }
+
+  addEventListener('teleply-theme-change', e => saveDeviceLayout({theme: e.detail?.mode}));
+  window.consoleDevice = {id: deviceId, get: k => deviceState[k], save: saveDeviceLayout};
+
+
   async function mutateLayout(payload, silentToast = '') {
     try {
       const updated = await api('/api/console/layout', payload);
@@ -145,7 +324,10 @@ function initializeConsoleUI() {
         applyProjectOrderToTree();
         syncActiveHeader();
       }
-      if (silentToast) toast(silentToast);
+      const token = updated?.undo_token;
+      const text = token ? undoText(payload, silentToast) : '';
+      if (text) showUndoBar(text, () => undoLayout(token));
+      else if (silentToast) toast(silentToast);
       return {ok: true, createdId, layout};
     } catch (e) {
       toast(e.message || '保存布局失败', true);

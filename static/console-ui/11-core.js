@@ -136,6 +136,7 @@
       window.readingUI ? readingUI.loadList(false, true) : loadConvs();
     }
     fetchLayout();
+    loadDeviceLayout();
 
     if (cur) {
       showChatStage();
@@ -238,6 +239,7 @@
       const w = latestW || Math.max(MIN_W, Math.min(MAX_W, Math.round(ev.clientX)));
       root.style.setProperty('--console-sidebar-w', w + 'px');
       try { localStorage.setItem(SIDEBAR_W_KEY, String(w)); } catch (err) {}
+      saveDeviceLayout({left_width: w});
     };
     resizer.addEventListener('pointermove', onMove);
     resizer.addEventListener('pointerup', onUp);

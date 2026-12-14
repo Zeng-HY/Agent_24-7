@@ -1396,6 +1396,7 @@
   function applySidebarView(next) {
     sidebarView = next === 'projects' ? 'projects' : 'recent';
     try { localStorage.setItem(SIDEBAR_VIEW_KEY, sidebarView); } catch (e) {}
+    saveDeviceLayout({view: sidebarView});
     btnRecent.setAttribute('aria-checked', String(sidebarView === 'recent'));
     btnProjects.setAttribute('aria-checked', String(sidebarView === 'projects'));
     filterStack.hidden = sidebarView !== 'recent';
