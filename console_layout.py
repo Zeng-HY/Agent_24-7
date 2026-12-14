@@ -1281,8 +1281,8 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
             any(not isinstance(i, str) or not i for i in images) or len(set(images)) != len(images)):
         raise ValueError("最多添加 5 张不同的图片")
     if images:
-        if target_app == "claude" or mode == "fork" or not (
-            target_agent.can("new_attachments") or target_app in ("codex", "deepseek")
+        if mode == "fork" or not (
+            target_app == "claude" or target_agent.can("new_attachments") or target_app in ("codex", "deepseek")
         ):
             raise ValueError("此侧聊方式暂不支持首条附图，图片未发送")
         if not isinstance(draft_id, str) or not re.fullmatch("[a-f0-9]{32}", draft_id):
@@ -1328,7 +1328,7 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
     carry = str(body.get("carry") or "").strip()
     if carry not in ("", "selection", "smart", "full"):
         raise ValueError("带入方式无效")
-    native = mode == "fork" or (target_app == parent_app == "claude" and bool(parent_id))
+    native = mode == "fork"
     context = "" if native else _sidechat_context(server, parent_app, parent_id, target_app, carry)
     carry_info = {"carry": {"mode": carry, "chars": len(context)}} if context else {}
 
@@ -1339,6 +1339,15 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
         if not context and not same_claude_parent and parent_title:
             header_ctx = f"[关联主对话（{parent_app}）：{parent_title}]"
             effective_quote = f"{header_ctx}\n{quote}".strip() if quote else header_ctx
+        image_meta: list[dict] = []
+        if images:
+            import codex_control
+            try:
+                image_meta = [server.codex.attachment(i, "new:" + draft_id) for i in images]
+            except codex_control.ControlError as exc:
+                raise ValueError(f"{exc}，侧边对话没有创建") from None
+            if sum(int(m.get("original_size") or 0) for m in image_meta) > 50 << 20:
+                raise ValueError("图片合计不能超过 50 MB，侧边对话没有创建")
         res = claude_headless.create_sidechat_headless(
             server,
             parent_item=parent_item if same_claude_parent else None,
@@ -1349,7 +1358,15 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
             context=context,
             mode=mode if same_claude_parent else "side_chat",
             settings=settings,
+            images=image_meta,
         )
+        for m in image_meta:
+            try:
+                m["used"] = True
+                server.codex._write_meta(m)
+            except Exception as exc:
+                if getattr(server, "log", None) is not None:
+                    server.log.write(f"侧问图片没标记为已用：{exc}")
         _dock_under_parent("claude", res["id"], res["title"], res["folder"], native_lineage=same_claude_parent)
         return {
             **res,
