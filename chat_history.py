@@ -615,7 +615,7 @@ class History:
               for v in found]
         return status_resolver(rows) if status_resolver else rows
 
-    def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None,group_delegated=False):
+    def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None,group_delegated=False,tree_sources=None):
         """One page of conversations. `apps` (when given) is the assistants this client can read: they are left
         out before the page and its total are counted, so an old phone's page is not shortened by ones it cannot see."""
         self.watch()
@@ -639,7 +639,7 @@ class History:
             if filter_before_tree:
                 found=[v for v in found if v.get('status')==status]
                 stray=[v for v in stray if v.get('status')==status]
-            forest=self.delegations.build_tree(found)
+            forest=self.delegations.build_tree(found,sources=tree_sources)
             if wanted is None or query:
                 found=list(delegations.walk(forest)) if query else forest
             else:
@@ -691,7 +691,7 @@ class History:
     def _tree_row(self,item):
         return self.child_row(item)|self._tree_fields(item)
 
-    def children(self,app,tid,offset=0,limit=50,group_delegated=False,apps=None,status_resolver=None):
+    def children(self,app,tid,offset=0,limit=50,group_delegated=False,apps=None,status_resolver=None,tree_sources=None):
         """More children of one conversation, or more of the Ungrouped bucket, past the first CHILDREN_SHOWN."""
         from agents import registry
         from agents.base import AgentError, UnknownAgent, Unsupported
@@ -700,7 +700,7 @@ class History:
             if group_delegated and self.delegations is not None:
                 import delegations
                 catalog=[v for v in self.catalog() if apps is None or v['app'] in apps]
-                forest=self.delegations.build_tree(self._delegation_catalog(catalog,status_resolver))
+                forest=self.delegations.build_tree(self._delegation_catalog(catalog,status_resolver),sources=tree_sources)
                 if any(delegations.key(leaf)==(app,tid) for root in forest for branch in root['children']
                        for leaf in branch['children']):
                     return {'items':[],'total':0,'offset':max(0,offset)}

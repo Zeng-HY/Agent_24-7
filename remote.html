@@ -621,11 +621,11 @@ function takeInitialConvPage(app) {
 }
 function delegationQuery() {
   try {
-    const saved = localStorage.getItem('lbr_group_delegated');
-    if (saved === '1') return '&group_delegated=1';
-    if (saved === '0') return '';
     const isDesktop = document.documentElement.dataset.console === '1';
-    return isDesktop ? '&group_delegated=1' : '';
+    const saved = localStorage.getItem('lbr_group_delegated');
+    if (saved === '0') return '';
+    if (saved === '1' || isDesktop) return isDesktop ? '&group_delegated=1&tree=ledger' : '&group_delegated=1';
+    return '';
   }
   catch (_) { return ''; }
 }
