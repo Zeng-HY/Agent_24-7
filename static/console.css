@@ -5,30 +5,28 @@
  * Mobile (< 960px) retains its original single-column layout untouched.
  */
 
-/* Bundled offline Source Serif 4 variable font for English/Latin conversation prose */
-@font-face {
-  font-family: 'Source Serif 4';
-  font-style: normal;
-  font-weight: 200 900;
-  font-display: swap;
-  src: url('/fonts/source-serif-4-latin-normal.woff2') format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: 'Source Serif 4';
-  font-style: italic;
-  font-weight: 200 900;
-  font-display: swap;
-  src: url('/fonts/source-serif-4-latin-italic.woff2') format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+/* 12-14 U1: one type scale and five corner radii for the whole console (ui-line.md §2 and the icon table's last line) */
+html[data-console="1"] {
+  --tp-font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --tp-font-code: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  --tp-fs-aux: 12px; --tp-lh-aux: 16px;
+  --tp-fs-ui: 13px; --tp-lh-ui: 20px;
+  --tp-fs-title: 14px; --tp-lh-title: 20px;
+  --tp-fs-body: 15px; --tp-lh-body: 25px;
+  --tp-fs-input: 15px; --tp-lh-input: 24px;
+  --tp-fs-code: 13px; --tp-lh-code: 20px;
+  --tp-fs-table: 14px; --tp-lh-table: 22px;
+  --tp-fs-h1: 18px; --tp-lh-h1: 26px;
+  --tp-fs-h2: 16px; --tp-lh-h2: 24px;
+  --tp-fs-h3: 15px; --tp-lh-h3: 24px;
+  --tp-r-xs: 6px; --tp-r-sm: 8px; --tp-r-md: 12px; --tp-r-lg: 16px; --tp-r-full: 999px;
 }
 
 html[data-console="1"] {
   --console-sidebar-w: 364px;
-  --console-prose-font: 'Source Serif 4', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
-  --console-ui-font: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
-  --console-mono-font: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  --console-prose-font: var(--tp-font-ui);
+  --console-ui-font: var(--tp-font-ui);
+  --console-mono-font: var(--tp-font-code);
   --console-side-canvas: #f3f4f6;
   --console-side-surface: #ffffff;
   --console-side-hover: rgba(15, 23, 42, 0.045);
@@ -142,7 +140,7 @@ html[data-console="1"] .console-brand-mark {
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   background: var(--console-side-surface);
   color: var(--text, #1d2330);
   border: 1px solid var(--console-side-border);
@@ -192,7 +190,7 @@ html[data-console="1"] #consoleSidebar > header button[aria-label="新建对话"
   min-width: 34px;
   min-height: 34px;
   padding: 0;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   border: 1px solid var(--console-side-border);
   background: var(--console-side-surface);
   color: var(--text);
@@ -230,7 +228,7 @@ html[data-console="1"] #consoleSidebar > header button[aria-label="新建对话"
   display: flex;
   gap: 3px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   background: rgba(15, 23, 42, 0.055);
 }
 
@@ -244,11 +242,11 @@ html[data-console="1"][data-theme="dark"] .console-view-switch {
   height: 30px;
   padding: 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--tp-r-sm);
   background: transparent;
   color: var(--muted);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -307,11 +305,11 @@ html[data-console="1"][data-theme="dark"] .console-view-switch button[aria-check
   position: absolute;
   right: 8px;
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--tp-r-xs);
   border: 1px solid var(--console-side-border);
   background: var(--console-side-canvas);
   color: var(--muted);
-  font: 500 10.5px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font: 400 12px/1.35 var(--tp-font-code);
   pointer-events: none;
   opacity: 0.8;
 }
@@ -333,7 +331,7 @@ html[data-console="1"] #consoleSidebar .conversation-search input {
   min-height: 34px;
   font-size: 13px;
   padding: 0 54px 0 31px;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   background: var(--console-side-surface);
   border: 1px solid var(--console-side-border);
   color: var(--text);
@@ -359,7 +357,7 @@ html[data-console="1"] #consoleSidebar .list-display {
   min-width: 34px;
   min-height: 34px;
   padding: 0;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   border: 1px solid var(--console-side-border);
   background: var(--console-side-surface);
   color: var(--muted);
@@ -400,10 +398,10 @@ html[data-console="1"] #consoleSidebar .chip {
   height: 27px;
   min-height: 27px;
   padding: 0 8.5px;
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
   border: 1px solid transparent;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   background: transparent;
   color: var(--muted);
   white-space: nowrap;
@@ -486,7 +484,7 @@ html[data-console="1"] #consoleSidebar #convHint:empty {
   min-height: 30px;
   padding: 2px 6px 2px 8px;
   margin: 6px 0 2px;
-  border-radius: 8px;
+  border-radius: var(--tp-r-sm);
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
@@ -552,11 +550,11 @@ html[data-console="1"] #consoleSidebar #convHint:empty {
 
 .console-group-count {
   flex: none;
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--muted);
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
   background: rgba(15, 23, 42, 0.05);
   font-variant-numeric: tabular-nums;
 }
@@ -598,7 +596,7 @@ html[data-console="1"][data-theme="dark"] .console-group-count {
   min-height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--tp-r-xs);
   background: transparent;
   color: var(--muted);
   display: inline-flex;
@@ -655,7 +653,7 @@ html[data-console="1"][data-theme="dark"] .console-mini-btn:hover {
 .console-group-empty {
   margin: 2px 6px 6px 14px;
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: var(--tp-r-sm);
   border: 1px dashed var(--console-side-border);
   color: var(--muted);
   font-size: 12px;
@@ -670,12 +668,12 @@ html[data-console="1"][data-theme="dark"] .console-mini-btn:hover {
   gap: 6px;
   margin: 4px 4px 8px;
   padding: 7px 10px;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   border: 1px dashed var(--console-side-border);
   background: transparent;
   color: var(--muted);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
 }
@@ -713,7 +711,7 @@ html[data-console="1"] #consoleSidebar .conv.console-conv-row {
   padding: 8px 9px 8px 10px;
   margin: 1px 0;
   border: 1px solid transparent;
-  border-radius: 11px;
+  border-radius: var(--tp-r-md);
   cursor: pointer;
   transform: none !important;
   transition: background-color 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
@@ -752,7 +750,7 @@ html[data-console="1"] #consoleSidebar .tree-row.is-current::after {
   top: 8px;
   bottom: 8px;
   width: 3px;
-  border-radius: 3px;
+  border-radius: var(--tp-r-xs);
   background: var(--blue);
 }
 
@@ -762,7 +760,7 @@ html[data-console="1"] #consoleSidebar .tree-row.is-current::after {
   width: 26px;
   height: 26px;
   margin-top: 1px;
-  border-radius: 8px;
+  border-radius: var(--tp-r-sm);
   background: var(--console-side-surface);
   border: 1px solid var(--console-side-border);
   display: inline-flex;
@@ -829,7 +827,7 @@ html[data-console="1"] #consoleSidebar .console-conv-row .ct {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 19px;
   color: var(--text);
 }
@@ -841,7 +839,7 @@ html[data-console="1"] #consoleSidebar .console-conv-row.is-live .ct {
 
 html[data-console="1"] #consoleSidebar .console-conv-row .cm {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 19px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -862,7 +860,7 @@ html[data-console="1"] #consoleSidebar .console-conv-row .cm {
   min-height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--tp-r-xs);
   background: transparent;
   color: var(--muted);
   align-items: center;
@@ -943,11 +941,11 @@ html[data-console="1"][data-theme="dark"] .console-meta-status.waiting {
   height: 18px;
   min-height: 18px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
   background: rgba(15, 23, 42, 0.06);
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 400;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -989,13 +987,13 @@ html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child {
   grid-template-columns: 20px minmax(0, 1fr);
   column-gap: 7px;
   padding: 6px 8px;
-  border-radius: 9px;
+  border-radius: var(--tp-r-sm);
 }
 
 html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-row-avatar {
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  border-radius: var(--tp-r-xs);
 }
 
 html[data-console="1"] #consoleSidebar .conv.console-conv-row.is-child .console-row-avatar .mark,
@@ -1051,7 +1049,7 @@ html[data-console="1"][data-theme="dark"] .console-sec-head.is-drop-over {
   position: fixed;
   height: 2px;
   background: var(--tp-focus, #2563eb);
-  border-radius: 2px;
+  border-radius: var(--tp-r-xs);
   pointer-events: none;
   z-index: 9998;
   display: none;
@@ -1074,7 +1072,7 @@ html[data-console="1"][data-theme="dark"] .console-sec-head.is-drop-over {
   top: 0;
   max-width: 290px;
   padding: 7px 12px 7px 9px;
-  border-radius: 11px;
+  border-radius: var(--tp-r-md);
   background: var(--console-side-surface);
   color: var(--text);
   border: 1px solid var(--tp-focus);
@@ -1116,9 +1114,9 @@ html[data-console="1"][data-theme="dark"] .console-sec-head.is-drop-over {
 }
 
 .console-drag-ghost-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--tp-focus);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 :root[data-theme="dark"] .console-drag-ghost-hint {
@@ -1172,7 +1170,7 @@ html[data-console="1"] #consoleSidebar .tree-row:hover {
   min-width: 32px;
   min-height: 32px;
   padding: 6px;
-  border-radius: 8px;
+  border-radius: var(--tp-r-sm);
   color: var(--muted);
 }
 
@@ -1275,7 +1273,7 @@ html[data-console="1"] #convView .cv-top {
 }
 
 html[data-console="1"] #convView .cv-top #cvTitle {
-  font-size: 15.5px;
+  font-size: var(--tp-fs-title);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -1298,7 +1296,7 @@ html[data-console="1"] .cv-agent-pill {
   height: 36px;
   padding: 0 12px 0 10px;
   border: 1px solid var(--console-side-border);
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
   background: var(--console-side-canvas);
   color: var(--text);
   font-size: 13px;
@@ -1365,7 +1363,7 @@ html[data-console="1"][data-theme="dark"] #convView .cv-top > button[aria-label=
   background: #1a1b1f;
 }
 
-/* ==================== Antigravity-Inspired Reading Prose, Source Serif 4, KaTeX & Callouts ==================== */
+/* ==================== Antigravity-Inspired Reading Prose, KaTeX & Callouts ==================== */
 html[data-console="1"] #convView #cvMsgs {
   max-width: none;
   width: 100%;
@@ -1378,7 +1376,7 @@ html[data-console="1"] #convView #cvMsgs .bub.user {
   background: var(--console-user-bub-bg);
   color: var(--console-user-bub-ink);
   border: 1px solid var(--console-user-bub-border);
-  border-radius: 18px 18px 5px 18px;
+  border-radius: var(--tp-r-lg) var(--tp-r-lg) var(--tp-r-xs) var(--tp-r-lg);
   padding: 11px 16px;
   font-size: 16px;
   line-height: 1.625;
@@ -1401,7 +1399,7 @@ html[data-console="1"] #convView #cvMsgs .activity-progress {
 
 html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text :is(h1, h2, h3, h4) {
   font-family: var(--console-ui-font);
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.012em;
   line-height: 1.38;
   color: var(--text);
@@ -1412,10 +1410,13 @@ html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text :is(h1, h2, 
   margin-top: 0.15em;
 }
 
-html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h1 { font-size: 19.5px; }
-html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h2 { font-size: 17.5px; }
-html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h3 { font-size: 16px; }
-html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h4 { font-size: 16px; }
+html[data-console="1"] :is(#consoleAuxPane .cside-reply, #consoleAuxPane .cprev-markdown, #consoleWall .cside-reply) h1,
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h1 { font-size: var(--tp-fs-h1); line-height: var(--tp-lh-h1); font-weight: 600; }
+html[data-console="1"] :is(#consoleAuxPane .cside-reply, #consoleAuxPane .cprev-markdown, #consoleWall .cside-reply) h2,
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h2 { font-size: var(--tp-fs-h2); line-height: var(--tp-lh-h2); font-weight: 600; }
+html[data-console="1"] :is(#consoleAuxPane .cside-reply, #consoleAuxPane .cprev-markdown, #consoleWall .cside-reply) h3,
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h3 { font-size: var(--tp-fs-h3); line-height: var(--tp-lh-h3); font-weight: 600; }
+html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text h4 { font-size: var(--tp-fs-h3); line-height: var(--tp-lh-h3); font-weight: 600; }
 
 html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text p {
   margin: 0.6em 0;
@@ -1435,17 +1436,17 @@ html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text li {
 }
 
 html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text strong {
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text);
 }
 
 /* Antigravity-style crisp inline code span */
 html[data-console="1"] #convView #cvMsgs .bub.assistant .reply-text :not(pre) > code {
   font-family: var(--console-mono-font);
-  font-size: 0.855em;
+  font-size: 13px;
   padding: 1.5px 6px;
   margin: 0 1px;
-  border-radius: 6px;
+  border-radius: var(--tp-r-xs);
   background: rgba(15, 23, 42, 0.055);
   border: 1px solid rgba(15, 23, 42, 0.075);
   color: #1e293b;
@@ -1464,11 +1465,11 @@ html[data-console="1"] #convView #cvMsgs a.inline-file {
   gap: 4px;
   font-family: var(--console-ui-font);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.4;
   padding: 1px 8px;
   margin: 0 1px;
-  border-radius: 6px;
+  border-radius: var(--tp-r-xs);
   background: rgba(37, 99, 235, 0.075);
   border: 1px solid rgba(37, 99, 235, 0.16);
   color: #1d4ed8;
@@ -1509,7 +1510,7 @@ html[data-console="1"] #convView #cvMsgs a.inline-file.is-folder::before {
 html[data-console="1"] #convView #cvMsgs .table-scroll {
   margin: 12px 0;
   border: 1px solid var(--console-side-border);
-  border-radius: 11px;
+  border-radius: var(--tp-r-md);
   overflow-x: auto;
 }
 
@@ -1543,7 +1544,7 @@ html[data-console="1"] #convView #cvMsgs blockquote {
   padding: 8px 14px;
   border-left: 3px solid var(--line);
   background: rgba(15, 23, 42, 0.025);
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 var(--tp-r-md) var(--tp-r-md) 0;
   color: var(--muted);
 }
 
@@ -1557,7 +1558,7 @@ html[data-console="1"][data-theme="dark"] #convView #cvMsgs blockquote {
   z-index: 90;
   max-height: 270px;
   overflow-y: auto;
-  border-radius: 14px;
+  border-radius: var(--tp-r-lg);
   border: 1px solid var(--console-composer-border);
   background: var(--card, #fff);
   box-shadow: 0 12px 36px rgba(15, 23, 42, 0.16);
@@ -1584,7 +1585,7 @@ html[data-console="1"][data-theme="dark"] #convView #cvMsgs blockquote {
   width: 100%;
   padding: 8px 11px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--tp-r-sm);
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -1626,9 +1627,9 @@ html[data-console="1"][data-theme="dark"] #convView #cvMsgs blockquote {
 
 .console-slash-scope {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
   background: rgba(15, 23, 42, 0.055);
   color: var(--muted);
 }
@@ -1656,7 +1657,7 @@ html[data-console="1"] #convView .cv-bottom {
 html[data-console="1"] #convView .cv-row {
   background: var(--console-composer-bg) !important;
   border: 1px solid var(--console-composer-border) !important;
-  border-radius: 20px !important;
+  border-radius: var(--tp-r-lg) !important;
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
@@ -1741,11 +1742,11 @@ html[data-console="1"] #consoleMain #newSheet .sh-head b {
   gap: 6px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
   background: rgba(37, 99, 235, 0.08);
   color: var(--tp-focus);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 html[data-console="1"][data-theme="dark"] .console-new-group-target {
@@ -1769,7 +1770,7 @@ html[data-console="1"]:not([data-has-cur="1"]) #consoleMain #newSheet .sh-head >
 
 html[data-console="1"][data-has-cur="1"] #consoleMain #newSheet .sh-head > button {
   margin-left: auto;
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
   padding: 0 14px;
   min-height: 34px;
   height: 34px;
@@ -1788,7 +1789,7 @@ html[data-console="1"] #consoleMain #newSheet .sh-body {
 html[data-console="1"] #consoleMain #newSheet .new-apps {
   padding: 4px;
   gap: 4px;
-  border-radius: 14px;
+  border-radius: var(--tp-r-lg);
   background: var(--console-side-canvas);
   border: 1px solid var(--console-side-border);
 }
@@ -1802,9 +1803,9 @@ html[data-console="1"] #consoleMain #newSheet .new-apps button {
   min-height: 40px;
   height: 40px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--muted);
 }
 
@@ -1826,7 +1827,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-apps butto
 html[data-console="1"] #consoleMain #newSheet .new-composer {
   background: var(--console-composer-bg) !important;
   border: 1px solid var(--console-composer-border) !important;
-  border-radius: 20px !important;
+  border-radius: var(--tp-r-lg) !important;
   padding: 14px 16px 12px !important;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03), 0 10px 28px rgba(15, 23, 42, 0.05) !important;
   transition: border-color 140ms ease, box-shadow 140ms ease;
@@ -1871,7 +1872,7 @@ html[data-console="1"] #consoleMain #newSheet .new-folder {
   margin-top: 0 !important;
   padding: 10px 14px;
   min-height: 54px;
-  border-radius: 14px;
+  border-radius: var(--tp-r-lg);
   background: var(--console-side-canvas);
   border: 1px solid var(--console-side-border);
   transition: background-color 120ms ease, border-color 120ms ease;
@@ -1935,7 +1936,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 .agent-switch-item .agent-switch-text strong {
   display: block;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .agent-switch-item .agent-switch-text small {
@@ -1969,7 +1970,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 .console-dialog {
   width: min(420px, calc(100vw - 32px));
   border: 1px solid var(--console-side-border);
-  border-radius: 20px;
+  border-radius: var(--tp-r-lg);
   padding: 0;
   background: var(--card, #fff);
   color: var(--text);
@@ -1995,7 +1996,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 }
 
 .console-dialog-head b {
-  font-size: 15.5px;
+  font-size: var(--tp-fs-title);
   font-weight: 600;
 }
 
@@ -2009,17 +2010,17 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 .console-field-label {
   display: block;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--muted);
   margin-bottom: 5px;
 }
 
-.console-dialog-input {
+html[data-console="1"] .console-dialog-input {
   box-sizing: border-box;
   width: 100%;
   height: 38px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   border: 1px solid var(--line);
   background: var(--page-bg, #fff);
   color: var(--text);
@@ -2034,7 +2035,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 
 .console-folder-row { display: flex; gap: 8px; align-items: center }
 .console-folder-row .console-dialog-input { flex: 1; min-width: 0 }
-.console-folder-row .tp-button { flex: none; height: 38px; min-height: 38px; padding: 0 14px; border-radius: 10px; font-size: 13px }
+.console-folder-row .tp-button { flex: none; height: 38px; min-height: 38px; padding: 0 14px; border-radius: var(--tp-r-md); font-size: 13px }
 
 .console-color-picks {
   display: flex;
@@ -2043,6 +2044,8 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 }
 
 .console-color-btn {
+  min-width: 0;
+  min-height: 0;
   width: 26px;
   height: 26px;
   padding: 0;
@@ -2057,7 +2060,6 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
 
 .console-color-btn[aria-checked="true"] {
   border-color: var(--text);
-  transform: scale(1.08);
 }
 
 .console-color-btn span {
@@ -2073,6 +2075,8 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
   padding: 10px 18px 15px;
   border-top: 1px solid var(--line);
 }
+html[data-console="1"][data-console-design="mono"] .console-dialog-foot .tp-button.primary { background: var(--mono-pri); border-color: var(--mono-pri); color: #fff }
+html[data-console="1"][data-console-design="mono"] .console-dialog-foot .tp-button.primary:disabled { opacity: .45 }
 
 .console-parent-list {
   max-height: 300px;
@@ -2090,7 +2094,7 @@ html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hov
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -2218,13 +2222,13 @@ html[data-console="1"][data-console-aux="1"] #consoleAuxPane {
   max-width: 196px;
   height: 30px;
   padding: 0 7px 0 10px;
-  border-radius: 8px;
+  border-radius: var(--tp-r-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
   font-family: var(--console-ui-font);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
   flex: none;
   transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
@@ -2285,7 +2289,7 @@ html[data-console="1"][data-theme="dark"] .console-aux-tab.is-active {
   width: 17px;
   height: 17px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--tp-r-xs);
   padding: 0;
   background: transparent;
   color: var(--muted);
@@ -2356,15 +2360,15 @@ html[data-console="1"][data-theme="dark"] #consoleAuxPane .cside {
 html[data-console="1"] #consoleAuxPane .cside-reply,
 html[data-console="1"] #consoleAuxPane .cprev-markdown {
   font-family: var(--console-prose-font);
-  font-size: 14.5px;
-  line-height: 1.7;
+  font-size: var(--tp-fs-body);
+  line-height: var(--tp-lh-body);
 }
 
 html[data-console="1"] #consoleAuxPane :is(.cside-reply, .cprev-markdown) code:not(pre code) {
   font-family: var(--console-mono-font);
-  font-size: 0.87em;
+  font-size: 13px;
   padding: 1.5px 5px;
-  border-radius: 5px;
+  border-radius: var(--tp-r-xs);
   background: rgba(15, 23, 42, 0.055);
   border: 1px solid rgba(15, 23, 42, 0.065);
 }
@@ -2383,7 +2387,7 @@ html[data-console="1"] #convView .cv-top .cv-sidechat-btn {
   min-height: 36px;
   padding: 0 11px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--tp-r-md);
   background: transparent;
   color: var(--text);
   font-family: var(--console-ui-font);
@@ -2411,7 +2415,7 @@ html[data-console="1"] #convView .cv-top .cv-sidechat-btn svg {
   gap: 5px;
   height: 30px;
   padding: 0 11px;
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
   border: 1px solid var(--console-composer-border);
   background: var(--card, #ffffff);
   color: var(--text);
@@ -2468,7 +2472,7 @@ html[data-console="1"] ::-webkit-scrollbar-track {
 
 html[data-console="1"] ::-webkit-scrollbar-thumb {
   background: rgba(100, 116, 139, 0.24);
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
 }
 
 html[data-console="1"] ::-webkit-scrollbar-thumb:hover {
@@ -2493,7 +2497,7 @@ html[data-console="1"] #convView .cv-top .ctx-ring {
   height: 32px;
   min-width: 32px;
   min-height: 32px;
-  border-radius: 999px;
+  border-radius: var(--tp-r-full);
   flex: none;
 }
 
@@ -2518,7 +2522,7 @@ html[data-console="1"] #convView .cv-top .cv-branches-pill {
   min-height: 32px;
   padding: 0 10px;
   border: 1px solid rgba(37, 99, 235, 0.18);
-  border-radius: 9px;
+  border-radius: var(--tp-r-sm);
   background: rgba(37, 99, 235, 0.06);
   color: #1d4ed8;
   font-family: var(--console-ui-font);
@@ -2588,7 +2592,7 @@ html[data-console="1"] #convView .cv-top .cv-branches-pill svg {
   min-height: 38px;
   padding: 6px 8px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--tp-r-sm);
   background: transparent;
   color: var(--text);
   display: flex;
@@ -2617,7 +2621,7 @@ html[data-console="1"] #convView .cv-top .cv-branches-pill svg {
 .console-branch-pop-text strong {
   display: block;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2625,7 +2629,7 @@ html[data-console="1"] #convView .cv-top .cv-branches-pill svg {
 
 .console-branch-pop-text small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -2635,11 +2639,11 @@ html[data-console="1"] #convView .cv-top .cv-branches-pill svg {
   height: 26px;
   padding: 0 8px;
   border: 1px solid var(--console-side-border);
-  border-radius: 7px;
+  border-radius: var(--tp-r-sm);
   background: var(--console-side-canvas);
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 400;
   cursor: pointer;
 }
 
@@ -2661,7 +2665,7 @@ html[data-console="1"] #convView .cv-top .cv-branches-pill svg {
   flex: 1;
   min-height: 31px;
   padding: 4px 10px;
-  border-radius: 8px;
+  border-radius: var(--tp-r-sm);
   border: 1px solid var(--console-side-border);
   background: var(--console-side-canvas);
   color: var(--text);
@@ -2683,8 +2687,8 @@ html[data-console="1"] #convView .cv-top .cv-branches-pill svg {
   align-items: center;
   height: 17px;
   padding: 0 5.5px;
-  border-radius: 5px;
-  font-size: 10.5px;
+  border-radius: var(--tp-r-xs);
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
   background: rgba(37, 99, 235, 0.1);
@@ -2743,7 +2747,7 @@ html[data-console="1"][data-theme="dark"] .console-child-tag.kind-dock {
   min-height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--tp-r-xs);
   background: transparent;
   color: var(--muted);
   display: inline-flex;
@@ -2785,7 +2789,7 @@ html[data-console="1"][data-theme="dark"] .console-branch-pill.is-open {
   min-height: 26px;
   padding: 2px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--tp-r-sm);
   background: transparent;
   color: var(--blue);
   font-size: 12px;

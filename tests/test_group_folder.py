@@ -104,7 +104,7 @@ def test_group_folder_dialog(native, tmp_path):
                 assert field.bounding_box()['y'] == picker.bounding_box()['y']
                 for control in (field, picker):
                     assert control.bounding_box()['height'] == 38
-                    expect(control).to_have_css('border-radius', '10px')
+                    expect(control).to_have_css('border-radius', '12px')
                 assert picker.evaluate('b => b.scrollWidth <= b.clientWidth')
                 dest = Path(os.environ.get('GROUP_DIALOG_SCREENSHOTS', tmp_path))
                 page.screenshot(path=dest / f'group-{theme}.png')
