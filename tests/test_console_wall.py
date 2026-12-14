@@ -273,7 +273,7 @@ def test_second_tile_images_and_isolated_drafts():
                 'nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth+1)')
             image(third,'drop')
             third.locator('.cw-head button').last.click()
-            p.locator('.cw-undo button').click()
+            p.locator('#consoleUndoBar button').click()
             expect(third.locator('.cside-photo')).to_have_count(1)
             second.locator('textarea').fill('看这张图')
             with p.expect_response('**/api/agents/codex/send'):
@@ -298,7 +298,7 @@ def test_second_tile_images_and_isolated_drafts():
                 dict(name='note.md',mimeType='text/markdown',buffer=b'## Test'))
             expect(third.locator('.cside-document')).to_contain_text('note.md')
             third.locator('.cw-head button').last.click()
-            p.locator('.cw-undo button').click()
+            p.locator('#consoleUndoBar button').click()
             expect(third.locator('.cside-picker-val')).to_have_text(['Other model','高'])
             expect(third.locator('.cside-document')).to_contain_text('note.md')
             expect(second.locator('.cside-picker-val')).to_have_text(['GPT-6.3-Astra','低'])

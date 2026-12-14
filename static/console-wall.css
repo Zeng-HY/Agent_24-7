@@ -30,7 +30,7 @@
 .cw-number,.cw-status {font:12px var(--console-ui-font);color:var(--muted)}
 .cw-active .cw-number,.cw-tile[data-state="waiting"] .cw-status {color:var(--blue);font-weight:600}
 .cw-tile[data-state="running"] .cw-status {color:var(--green)}
-.cw-head button.cw-btn,.cw-undo button.cw-btn {
+.cw-head button.cw-btn {
   white-space:nowrap;flex:none;min-height:29px;min-width:27px;padding:3px 5px;
   border:0;background:transparent;font:13px var(--console-ui-font);color:var(--muted);border-radius:var(--tp-r-sm);
 }
@@ -131,9 +131,6 @@ html[data-console-wall="1"] #consoleMain .cw-preview,html[data-console="1"] #con
 .cw-outline {border:2px dashed var(--muted);border-radius:var(--tp-r-lg);display:grid;place-content:center;text-align:center;min-width:0;
  padding:18px;overflow:hidden;overflow-wrap:anywhere;font:600 14px/1.55 var(--console-ui-font)}
 .cw-outline.cw-chosen {background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);border-color:var(--blue)}
-.cw-undo {position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--cg-sheet,var(--card));border-radius:var(--tp-r-lg);
-  padding:4px 12px;box-shadow:0 3px 18px #14255033;z-index:55;font-size:13px}
-.cw-undo button.cw-btn {margin-left:8px;color:var(--blue)}
 @media(max-width:950px) {
   .cw-grid:not(.cw-zoom):is([data-count="5"],[data-count="6"]) {
     grid-template-columns:repeat(2,minmax(270px,1fr));grid-template-rows:repeat(3,minmax(280px,1fr));
