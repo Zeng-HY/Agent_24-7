@@ -7,7 +7,18 @@
         "running": true,
         "status": "running",
         "turn_id": "turn-1",
-        "questions": []
+        "questions": [],
+        "modes_now": {
+          "turn": "turn-1",
+          "enter": "steer",
+          "steer": true,
+          "send": false,
+          "queue": true,
+          "next_invocation": false,
+          "steer_images": true,
+          "can_fork": true,
+          "can_answer_free_text": false
+        }
       }
     },
     "calls": [
@@ -49,7 +60,18 @@
         "stop_token": "tok-stop",
         "actions": [],
         "images": [],
-        "catalog_quiet": true
+        "catalog_quiet": true,
+        "modes_now": {
+          "turn": null,
+          "enter": "steer",
+          "steer": true,
+          "send": false,
+          "queue": false,
+          "next_invocation": false,
+          "steer_images": true,
+          "can_fork": false,
+          "can_answer_free_text": false
+        }
       }
     },
     "calls": [
@@ -71,7 +93,18 @@
         "available": true,
         "running": true,
         "turn_id": "ds-turn-1",
-        "queued": []
+        "queued": [],
+        "modes_now": {
+          "turn": "ds-turn-1",
+          "enter": "steer",
+          "steer": true,
+          "send": false,
+          "queue": true,
+          "next_invocation": false,
+          "steer_images": true,
+          "can_fork": true,
+          "can_answer_free_text": false
+        }
       }
     },
     "calls": [
@@ -123,6 +156,13 @@
     "result": {
       "status": 409,
       "body": {
+        "ok": false,
+        "state": "rejected",
+        "request_id": "req-err",
+        "draft_id": "",
+        "last_error_code": "not_taken",
+        "last_error_text": "桌面未接管",
+        "retryable": true,
         "error": "桌面未接管",
         "not_submitted": true,
         "code": "not_taken"
@@ -254,17 +294,39 @@
       "body": {
         "ok": true,
         "steer_requested": true,
-        "text": "已提交补充指令并请求立即读取",
+        "text": "插话",
+        "request_id": "req-steer-123456",
+        "draft_id": "",
+        "delivered_as": "steer",
+        "reason_code": "",
         "check_text": "补充一下"
       }
     },
     "calls": [
+      [
+        "codex.delivery_locations",
+        "cl-1",
+        [
+          "req-steer-123456"
+        ]
+      ],
+      [
+        "claude.delivery_plan",
+        "cl-1",
+        "auto",
+        false
+      ],
       [
         "claude.send_steer",
         "cl-1",
         "补充一下",
         "anc-1",
         "req-steer-123456"
+      ],
+      [
+        "codex._finish",
+        "req-steer-123456",
+        true
       ]
     ]
   },
@@ -1832,6 +1894,13 @@
     },
     "calls": [
       [
+        "codex.delivery_locations",
+        "cl-1",
+        [
+          "req-2"
+        ]
+      ],
+      [
         "history.resolve_requests",
         "claude",
         "cl-1",
@@ -2207,6 +2276,7 @@
       "current_file": "a.py",
       "activity_title": "修改文件 · a.py",
       "result": "ok",
+      "images": [],
       "changes": [
         {
           "path": "a.py",
@@ -2227,12 +2297,13 @@
       "model_time": "2026-01-02T03:04:05Z",
       "usage_time": "2026-01-02T03:04:05Z",
       "used_tokens": 100,
-      "context_window": null,
-      "percent": null,
-      "context_state": "partial",
+      "context_window": 200000,
+      "percent": 0,
+      "context_state": "available",
       "turn_time": null,
       "model_turn_id": null,
-      "source": "last_request"
+      "source": "last_request",
+      "window_source": "default"
     }
   }
 }

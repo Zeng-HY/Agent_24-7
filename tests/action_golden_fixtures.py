@@ -321,7 +321,14 @@ def build() -> dict:
                 calls.append(["claude.task_step", tid, title, button])
                 return {"ok": True, "text": "已在电脑上开始了"}
 
-            def send_steer(self, tid, text, expected_turn, request_id, display=None, silent=False):
+            def delivery_plan(self, tid, item, intent="auto", has_images=False):
+                # 12-14 wave 1: a send asks for the live route first. This fake conversation is running under hooks (state() says so).
+                calls.append(["claude.delivery_plan", tid, intent, has_images])
+                modes = {"turn": "anc-1", "enter": "steer", "steer": True, "send": False, "queue": True,
+                         "next_invocation": False, "steer_images": True, "can_fork": False, "can_answer_free_text": False}
+                return {"running": True, "route": "hook", "turn": "anc-1", "enter": "steer", "after_turn": "queued", "modes_now": modes}
+
+            def send_steer(self, tid, text, expected_turn, request_id, display=None, silent=False, body=None):
                 calls.append(["claude.send_steer", tid, text, expected_turn, request_id])
                 return {"ok": True, "steer_requested": True, "text": "已提交补充指令并请求立即读取"}
 

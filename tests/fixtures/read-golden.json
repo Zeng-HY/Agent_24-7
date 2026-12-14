@@ -31,7 +31,8 @@
       {
         "role": "user",
         "text": "帮我看看",
-        "time": "2026-01-02T03:04:05Z"
+        "time": "2026-01-02T03:04:05Z",
+        "source_id": "u-1"
       },
       {
         "role": "assistant",
@@ -101,12 +102,12 @@
       ],
       "state": {
         "current_turn_id": "turn-1",
-        "running": false,
         "turn_ended": "2026-01-02T03:04:06Z",
-        "turn_time": "2026-01-02T03:04:06Z",
-        "latest_event_time": "2026-01-02T03:04:06Z",
         "turn_started": "2026-01-02T03:04:05Z",
-        "step": ""
+        "step": "",
+        "running": false,
+        "latest_event_time": "2026-01-02T03:04:06Z",
+        "turn_time": "2026-01-02T03:04:06Z"
       }
     },
     "claude": {
@@ -115,8 +116,9 @@
           "role": "user",
           "text": "帮我看看",
           "time": "2026-01-02T03:04:05Z",
+          "source_id": "u-1",
           "activity_turn": "user:u-1",
-          "id": "fc0e51a39db86903b3a894fb:1",
+          "id": "u-1",
           "order": 153
         },
         {
@@ -129,11 +131,11 @@
         }
       ],
       "state": {
-        "running": true,
         "turn_ended": "",
-        "latest_event_time": "2026-01-02T03:04:06Z",
         "turn_started": "2026-01-02T03:04:05Z",
-        "step": ""
+        "step": "",
+        "running": true,
+        "latest_event_time": "2026-01-02T03:04:06Z"
       }
     }
   },
@@ -294,9 +296,9 @@
         "before_id": null,
         "time": "1970-01-01T00:00:01+00:00",
         "text": "正在做",
+        "streaming": true,
         "length": 3,
-        "truncated": false,
-        "streaming": true
+        "truncated": false
       }
     ],
     "live_ids": [
