@@ -120,7 +120,7 @@ function initializeclaudeUI(){
     note.hidden=true;
     renderQueue(me);document.querySelectorAll('#cvMsgs .task-card').forEach(markTask);
     if(data.runtime)renderRuntime(data.runtime);
-    const sig=JSON.stringify([data.action_revision,data.actions,data.prompt]);if(sig===actionSig)return;actionSig=sig;
+    const sig=JSON.stringify([data.action_revision,data.actions,data.prompt,data.pending]);if(sig===actionSig)return;actionSig=sig;
     renderAsk(me,data);
   }
   // No polling while a choice is being clicked on the PC: a poll holds the service's Claude lock for ~1.4 s.

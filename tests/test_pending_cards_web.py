@@ -187,3 +187,10 @@ def test_hooks_present():
         name = 'paint(me,' if app == 'generic' else 'renderAsk(me,'
         fn = (static / f'{app}-ui.js').read_text('utf8').split('function ' + name)[1].split('function ')[0]
         assert 'pendingCardsUI' in fn
+
+
+def test_claude_repaints_when_only_pending_changes():
+    # Claude skips renderAsk when nothing it compares has changed; a new or answered card must count (12-14 U2-C glue).
+    source = (Path(__file__).resolve().parents[1] / 'static' / 'claude-ui.js').read_text('utf8')
+    sig = source.split('const sig=JSON.stringify([')[1].split(']')[0]
+    assert 'data.pending' in sig
