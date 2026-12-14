@@ -836,7 +836,8 @@
   function buildChainIndex(liveMap) {
     const index = new Map();
     for (const ch of layout.chains || []) {
-      const segs = (ch.keys || []).filter(k => !index.has(k)).map(k => resolveConvByKey(k, liveMap)).filter(Boolean);
+      // resolveConvByKey returns a placeholder for any well-formed key; count only segments the list or the meta cache knows.
+      const segs = (ch.keys || []).filter(k => !index.has(k) && (liveMap.has(k) || !!layout.meta_cache?.[k])).map(k => resolveConvByKey(k, liveMap)).filter(Boolean);
       if (segs.length < 2) continue;
       const latest = segs.find(s => s.app + ':' + s.id === ch.latest) || segs[segs.length - 1];
       const view = {chain_id: ch.chain_id, keys: segs.map(s => s.app + ':' + s.id), segs, latest};
