@@ -203,3 +203,5 @@ html[data-console="1"] #consoleSidebar .console-project-host .nav-tree[role=tree
     & .tree-proj:has(.tree-add) .tree-count {visibility:hidden}
   }
 }
+
+html[data-console="1"] .mono-waiting-mark{display:inline-grid;place-items:center;flex:0 0 16px;width:16px;height:16px;border-radius:var(--tp-r-lg);background:var(--red);color:white;font-size:12px;font-weight:600}
