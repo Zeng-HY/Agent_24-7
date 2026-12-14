@@ -1002,16 +1002,11 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 page.fill("#cvText", "接着上面的设计规范继续推进")
                 page.click("#cvAgentSwitch")
                 page.wait_for_selector("#agentSwitchMenu.is-open")
-                page.locator("#agentSwitchMenu .agent-switch-item", has_text="引用当前对话切到 Antigravity").click()
-                page.wait_for_function("() => document.documentElement.dataset.consoleStage === 'new'")
-                switched = page.evaluate("""() => ({
-                    app: window.newChatUI.currentApp(),
-                    text: document.getElementById('newText').value,
-                    refs: [...document.querySelectorAll('#newRefs .reference-chip')].map(n => n.textContent),
-                })""")
-                self.assertEqual(switched["app"], "antigravity")
-                self.assertEqual(switched["text"], "接着上面的设计规范继续推进")
-                self.assertTrue(any("Claude 方案撰写会话" in r for r in switched["refs"]), switched["refs"])
+                page.locator("#agentSwitchMenu .agent-switch-item", has_text="换成 Antigravity 接着做").click()
+                page.locator("#relayCard", has_text="交给 Antigravity 接着做").wait_for()
+                page.keyboard.press("Escape")
+                page.locator("#relayCard").wait_for(state="hidden")
+                self.assertEqual(page.input_value("#cvText"), "接着上面的设计规范继续推进")
 
                 # 9) Every fetch /api/ call carried X-Teleply-Silent: 1, and failed Codex/Claude state never exposes 电脑上打开 or calls /open
                 self.assertTrue(len(recorded_silent_headers) > 0)
