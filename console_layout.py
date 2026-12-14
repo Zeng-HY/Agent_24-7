@@ -36,6 +36,7 @@ MAX_ITEMS_PER_GROUP = 500
 MAX_PINNED = 200
 MAX_DOCKED = 1000
 MAX_PROJECTS = 300
+MAX_CHAINS = 300
 UNDO_SECONDS = 10
 UNDO_KEEP = 20
 STRUCTURE = ('pinned', 'pinned_sort', 'pinned_collapsed', 'groups', 'docked', 'project_order')
@@ -127,6 +128,7 @@ class ConsoleLayoutStore:
             "pinned_collapsed": False,
             "groups": [],
             "docked": {},
+            "chains": [],
             "project_order": [],
             "meta_cache": {},
         }
@@ -216,6 +218,32 @@ class ConsoleLayoutStore:
                     entry["default_agent"] = agent
                 groups.append(entry)
         base["groups"] = groups
+
+        # 3b) Relay chains: a chain keeps at most one place in pinned + groups, stored under its latest key
+        chains = self.relations.relay_chains(MAX_CHAINS) if self.relations is not None else []
+        base["chains"] = chains
+        latest_of: dict[str, str] = {}
+        for ch in chains:  # newest chain first; a key already taken stays with that chain
+            if ch["latest"] in docked_children:
+                continue
+            for k in ch["keys"]:
+                latest_of.setdefault(k, ch["latest"])
+        placed: set[str] = set()
+
+        def place(items: list[str]) -> list[str]:
+            out: list[str] = []
+            for k in items:
+                lk = latest_of.get(k)
+                if lk is None:
+                    out.append(k)
+                elif lk not in placed:
+                    placed.add(lk)
+                    out.append(lk)
+            return out
+
+        base["pinned"] = place(base["pinned"])
+        for g in groups:
+            g["items"] = place(g["items"])
 
         # 4) Normalize project_order
         raw_po = raw.get("project_order")
@@ -507,11 +535,16 @@ class ConsoleLayoutStore:
             raw_index = body.get("index")
             idx = int(raw_index) if isinstance(raw_index, (int, float)) and not isinstance(raw_index, bool) else None
 
+            chain_keys = next((ch["keys"] for ch in state.get("chains", []) if key in ch["keys"]), [])
+            if chain_keys and target_kind == "parent":
+                raise ValueError("接力链里的对话暂时不能挂到别的对话下")
+            drop = {key, *chain_keys}
+
             if target_kind == "pinned":
                 self._undock(state, key)
                 for g in state["groups"]:
-                    g["items"] = [x for x in g["items"] if x != key]
-                state["pinned"] = [x for x in state["pinned"] if x != key]
+                    g["items"] = [x for x in g["items"] if x not in drop]
+                state["pinned"] = [x for x in state["pinned"] if x not in drop]
                 pos = len(state["pinned"]) if idx is None else max(0, min(len(state["pinned"]), idx))
                 state["pinned"].insert(pos, key)
                 state["pinned_collapsed"] = False
@@ -524,11 +557,11 @@ class ConsoleLayoutStore:
                 hit = next((g for g in state["groups"] if g["id"] == gid), None)
                 if not hit:
                     raise ValueError("找不到目标分组")
-                was_in_same = key in hit["items"]
+                was_in_same = any(k in hit["items"] for k in drop)
                 self._undock(state, key)
-                state["pinned"] = [x for x in state["pinned"] if x != key]
+                state["pinned"] = [x for x in state["pinned"] if x not in drop]
                 for g in state["groups"]:
-                    g["items"] = [x for x in g["items"] if x != key]
+                    g["items"] = [x for x in g["items"] if x not in drop]
                 pos = len(hit["items"]) if idx is None else max(0, min(len(hit["items"]), idx))
                 hit["items"].insert(pos, key)
                 hit["collapsed"] = False
@@ -559,16 +592,18 @@ class ConsoleLayoutStore:
 
             if target_kind == "ungrouped":
                 self._undock(state, key)
-                state["pinned"] = [x for x in state["pinned"] if x != key]
+                state["pinned"] = [x for x in state["pinned"] if x not in drop]
                 for g in state["groups"]:
-                    g["items"] = [x for x in g["items"] if x != key]
+                    g["items"] = [x for x in g["items"] if x not in drop]
                 return self._write_unlocked(state)
 
             raise ValueError("未知的目标挂靠位置")
 
         if action == "unpin_item":
             key = valid_conv_key(body.get("key"))
-            state["pinned"] = [x for x in state["pinned"] if x != key]
+            chain_keys = next((ch["keys"] for ch in state.get("chains", []) if key in ch["keys"]), [])
+            drop = {key, *chain_keys}
+            state["pinned"] = [x for x in state["pinned"] if x not in drop]
             return self._write_unlocked(state)
 
         if action == "undock_item":
@@ -632,7 +667,7 @@ def layout_rows(layout: dict, catalog: list[dict], apps, apply_status=None) -> d
 
 
 def layout_revision(layout: dict) -> int:
-    fields = ("pinned", "pinned_sort", "pinned_collapsed", "groups", "docked", "project_order")
+    fields = ("pinned", "pinned_sort", "pinned_collapsed", "groups", "docked", "project_order", "chains")
     payload = json.dumps([layout.get(key) for key in fields], ensure_ascii=False,
                          sort_keys=True, separators=(",", ":"))
     return zlib.crc32(payload.encode("utf-8"))

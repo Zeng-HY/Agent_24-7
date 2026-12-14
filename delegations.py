@@ -346,6 +346,29 @@ class Delegations:
                               "ORDER BY updated_at,rid", (app, tid, app, tid))
             return [dict(row) | dict(meta=json.loads(row['meta'])) for row in rows]
 
+    def relay_chains(self, limit=300) -> list[dict]:
+        chains = {}
+        with self.db() as db:
+            rows = db.execute("SELECT from_app,from_id,to_app,to_id,created_at,updated_at,rid,meta "
+                              "FROM relations WHERE kind='relay' ORDER BY created_at,rid")
+            for row in rows:
+                try:
+                    meta = json.loads(row['meta'])
+                except (ValueError, TypeError):
+                    continue
+                chain_id = meta.get('chain_id') if isinstance(meta, dict) else None
+                if not isinstance(chain_id, str) or not chain_id.strip():
+                    continue
+                src = f"{row['from_app']}:{row['from_id']}"
+                dst = f"{row['to_app']}:{row['to_id']}"
+                at = row['updated_at']
+                chain = chains.setdefault(chain_id, dict(chain_id=chain_id, keys={}, latest=dst, at=at))
+                chain['keys'].update(dict.fromkeys((src, dst)))
+                if at >= chain['at']:
+                    chain.update(latest=dst, at=at)
+        ordered = sorted(chains.values(), key=lambda ch: (-ch['at'], ch['chain_id']))
+        return [ch | dict(keys=list(ch['keys'])) for ch in ordered[:max(0, limit)]]
+
     def touch_reference(self, src, target, source) -> None:
         src, target = [endpoint({'app': app, 'id': tid}) for app, tid in (src, target)]
         if source not in ('chat', 'quote', 'handback'):
