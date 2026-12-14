@@ -7,7 +7,10 @@ operations are filled in as the rest of the service learns to use them.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
+
+import pending_cards
 
 
 class AgentError(Exception):
@@ -298,6 +301,10 @@ class Agent:
             "next_invocation": False, "steer_images": running and "steer" in caps.get("images_in", ()),
             "can_fork": bool(caps.get("fork")), "can_answer_free_text": False,
         })
+        data["pending"] = pending_cards.cards_for(self.id, conv_id, data)
+        if isinstance(data["modes_now"], dict):
+            free_text = any(q["allow_free_text"] for card in data["pending"] for q in card["questions"])
+            data["modes_now"] = {**data["modes_now"], "can_answer_free_text": free_text}
         return data
 
     # -- this computer
@@ -773,7 +780,31 @@ class Agent:
         except Exception as exc:
             self._http_error(handler, exc)
 
+    def pending_source(self, handler, conv_id: str) -> dict:
+        return self.state(conv_id, fresh=True)
+
+    def http_answer_pending(self, handler, body: dict) -> None:
+        try:
+            conv_id = body.get("id", "")
+            state = self.pending_source(handler, conv_id)
+            pair = pending_cards.find(self.id, conv_id, state, body["pending_id"])
+            if pair is None:
+                return handler._json({"error": "这张卡片已经变了，请看最新的再答", "reason_code": "pending_changed"}, 409)
+            card, native = pair
+            if not card["answerable"]:
+                return handler._json({"error": "这一项只能在电脑上的原软件里处理", "reason_code": "answer_in_vendor_app"}, 409)
+            answers = pending_cards.normalize_answers(card, body)
+            payload = pending_cards.native_answer(self.id, conv_id, card, native, answers,
+                                                  body.get("request_id") or uuid.uuid4().hex)
+            return self.http_answer(handler, payload)
+        except pending_cards.AnswerError as exc:
+            handler._json({"error": str(exc), "reason_code": exc.reason_code}, 400)
+        except Exception as exc:
+            self._http_error(handler, exc)
+
     def http_answer(self, handler, body: dict) -> None:
+        if "pending_id" in body:
+            return self.http_answer_pending(handler, body)
         try:
             handler._json(self.answer(body))
         except Exception as exc:

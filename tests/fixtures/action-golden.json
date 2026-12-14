@@ -18,7 +18,8 @@
           "steer_images": true,
           "can_fork": true,
           "can_answer_free_text": false
-        }
+        },
+        "pending": []
       }
     },
     "calls": [
@@ -73,7 +74,8 @@
           "steer_images": true,
           "can_fork": false,
           "can_answer_free_text": false
-        }
+        },
+        "pending": []
       }
     },
     "calls": [
@@ -106,7 +108,8 @@
           "steer_images": true,
           "can_fork": true,
           "can_answer_free_text": false
-        }
+        },
+        "pending": []
       }
     },
     "calls": [

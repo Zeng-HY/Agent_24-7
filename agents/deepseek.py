@@ -566,7 +566,12 @@ class DeepSeekAgent(Agent):
         action = action_map.get(body.get("action"), body.get("action"))
         self._run_deepseek(handler, lambda bridge: bridge.queue_action(body.get("id"), item_id, action))
 
+    def pending_source(self, handler, conv_id: str) -> dict:
+        return handler.server.deepseek.state(conv_id)
+
     def http_answer(self, handler, body: dict) -> None:
+        if "pending_id" in body:
+            return self.http_answer_pending(handler, body)
         if "choice" in body:
             self._run_deepseek(
                 handler,
