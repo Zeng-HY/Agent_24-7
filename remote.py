@@ -813,7 +813,7 @@ class Handler(BaseHTTPRequestHandler):
             q=self._query();app=q.get('app',agent_legacy.DEFAULT_APP)
             if self._app_visible(app) is False:
                 self._json({'error':'没有这个来源'},404);return
-            try:self._json(self.server.references.search(app,q.get('id',''),q.get('kind','chat'),q.get('query',''),int(q.get('offset','0')),force=q.get('fresh')=='1',scan_id=q.get('scan_id','')))
+            try:self._json(self.server.references.search(app,q.get('id',''),q.get('kind','chat'),q.get('query',''),int(q.get('offset','0')),force=q.get('fresh')=='1',scan_id=q.get('scan_id',''),rank=q.get('rank','')))
             except (chats.ChatError,OSError,ValueError,TypeError) as exc:self._json({'error':str(exc)},400)
             return
         if path=='/api/composer/commands':  # 0.6.6: what the box offers after / (composer_commands.py)

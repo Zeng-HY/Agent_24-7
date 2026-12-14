@@ -50,12 +50,12 @@ function initializereferencesUI(){
     all.push(ref);try{save(me);}catch(e){all.pop();toast('引用未能保存，请释放浏览器存储空间',true);return;}
     if(token){input.setRangeText('',token.start,token.end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}
     hide();paint();if(overlays.some(o=>o.id===panel.id))closeSheet(panel.id);input.focus({preventScroll:true});autoGrow();}
-  function row(ref,me,token,index){const b=el('button','reference-result');b.textContent=(ref.kind==='skill'?'$':'@')+(ref.name||ref.title);const meta=ref.kind==='skill'?(ref.scope+' · '+ref.description):(Agents.name(ref.app)+' · '+(ref.folder||'无目录')+' · '+ago(ref.updated)+' · '+ref.id.slice(-6));b.append(el('small','',meta));b.setAttribute('role','option');b.setAttribute('aria-selected',String(index===selectedIndex));if(index!=null)b.id='reference-option-'+index;b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{
+  function row(ref,me,token,index){const b=el('button','reference-result');b.textContent=(ref.kind==='skill'?'$':'@')+(ref.name||ref.title);const label=({child:({side_chat:'侧问',fork:'分叉',manual:'挂靠',delegated:'派出',subagent:'子代理'}[ref.rel_kind]||'挂靠'),parent:'上级',sibling:'同级',group:'同分组',folder:'同文件夹'})[ref.relation];const meta=ref.kind==='skill'?(ref.scope+' · '+ref.description):((label?label+' · ':'')+Agents.name(ref.app)+' · '+(ref.folder||'无目录')+' · '+ago(ref.updated)+' · '+ref.id.slice(-6));b.append(el('small','',meta));b.setAttribute('role','option');b.setAttribute('aria-selected',String(index===selectedIndex));if(index!=null)b.id='reference-option-'+index;b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{
       if(pickerPick&&b.closest('#referencePicker')){
         const callback=pickerPick;closeSheet(panel.id);callback(ref);
       }else select(ref,me,token);
     };return b;}
-  async function search(me,kind,query,offset=0){return api('/api/composer/references?app='+me.app+'&id='+encodeURIComponent(me.id)+'&kind='+kind+'&query='+encodeURIComponent(query)+'&offset='+offset);}
+  async function search(me,kind,query,offset=0){return api('/api/composer/references?app='+me.app+'&id='+encodeURIComponent(me.id)+'&kind='+kind+'&query='+encodeURIComponent(query)+'&offset='+offset+(kind==='chat'&&document.documentElement.dataset.console==='1'?'&rank=relation':''));}
   function detect(){if(!cur||window.newChatUI?.isPreview(cur)||workspaceUI.composing||input.selectionStart!==input.selectionEnd||overlays.length){hide();return;}
     const end=input.selectionStart,match=input.value.slice(0,end).match(/(?:^|\s)([@$])([^\s@$\n]{0,60})$/u);if(!match){hide();return;}
     const text=match[1]+match[2],me={...cur},token={start:end-text.length,end,text};trigger=token;clearTimeout(timer);const version=++generation;selectedIndex=-1;

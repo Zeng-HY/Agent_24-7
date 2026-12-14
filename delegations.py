@@ -325,6 +325,25 @@ class Delegations:
                 return True
             return False
 
+    def touch_reference(self, src, target, source) -> None:
+        src, target = [endpoint({'app': app, 'id': tid}) for app, tid in (src, target)]
+        if source not in ('chat', 'quote', 'handback'):
+            raise ValueError('引用来源无效')
+        if src == target:
+            return
+        stamp = int(time.time() * 1000)
+        with self._write() as db:
+            db.execute("INSERT INTO relations VALUES(?,'reference',?,?,?,?,?,'',?,?,NULL) "
+                       "ON CONFLICT(kind,from_app,from_id,to_app,to_id) DO UPDATE SET "
+                       "updated_at=excluded.updated_at, source=excluded.source",
+                       ('rel_' + secrets.token_hex(6), *src, *target, source, stamp, stamp))
+
+    def references_from(self, app, tid, limit=50) -> list[dict]:
+        with self.db() as db:
+            return list(map(dict, db.execute("SELECT to_app,to_id,source,updated_at FROM relations "
+                            "WHERE kind='reference' AND from_app=? AND from_id=? ORDER BY updated_at DESC LIMIT ?",
+                            (app, tid, limit))))
+
     def parent_edge(self, app, tid) -> dict | None:
         with self.db() as db:
             row = self._parent(db, (app, tid))
