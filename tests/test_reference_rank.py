@@ -161,6 +161,20 @@ def test_resolve_digest(refs):
     assert '用户选定的对话参考' in r.compose('codex','C','正文',[ref])[0]
 
 
+def test_unreadable_conversation_is_a_clear_error(refs):
+    # 12-14 E2 merge: a record that cannot be read answers with the old 400 message, not a server error
+    from chat_history import HistoryError
+    r, _ = refs
+    def broken(*args):
+        raise HistoryError('记录文件不见了\n第二行')
+    r.digests.for_target = broken
+    r.digests.handback = broken
+    with pytest.raises(chats.ChatError, match='引用的对话读不出来，去掉这条引用再发：记录文件不见了$'):
+        r.compose('codex', 'C', '正文', [dict(kind='chat', app='codex', id='x')])
+    with pytest.raises(chats.ChatError, match='交回结论读不出来'):
+        r.compose('codex', 'C', '正文', [dict(kind='handback', app='codex', id='x', mode='smart')])
+
+
 def test_handback_ref(refs):
     r, _ = refs
     ref = dict(kind='handback',app='codex',id='x',mode='smart')

@@ -75,6 +75,7 @@ import pc_files  # files on this computer attached by their path, and files sent
 import archives  # a left swipe archives a conversation; 设置 → 已归档对话 restores or deletes (10-20)
 import console_layout  # desktop central console sidebar groups, docking and manual ordering (12-10)
 import console_routes  # /api/console/* 等新接口登记在各自模块里（12-14 D1b）
+import digests  # 每个对话的短摘要和摘要文件，@ 引用和交回结论用（12-14 E）
 import usage_limits  # Codex's and Claude's limits and when they reset, and one Codex reset from the phone (11-17)
 import new_conversations
 import static_parts  # console-ui.js is joined from static/console-ui/ (12-14)
@@ -1662,6 +1663,13 @@ def main(argv: list[str] | None = None) -> int:
     server.history = chat_history.History(cfg.get('roots',[]),cfg['token'],delegations=server.delegations)
     server.files = pc_files.Files(cfg['token'], inbox=cfg.get('phone_files') or None)  # type: ignore[attr-defined]
     server.references = composer_references.References(server.history, files=server.files)
+    server.digests = digests.Digests(server.history, relations=server.delegations,
+                                     status_resolver=server.tasks.apply_status)
+    # 12-14 E: @ candidates rank by relations and groups, and a quoted conversation carries its digest
+    server.references.delegations = server.delegations
+    server.references.layout = server.console_layout
+    server.references.digests = server.digests
+    server.references.status_resolver = server.tasks.apply_status
     server.archives = archives.Archives(server.codex, server.history, log.write,  # type: ignore[attr-defined]
                                         apps=lambda: server.machine["apps"], claude=server.claude)
     server.usage = usage_limits.Usage(server.desktop, log.write, apps=lambda: server.machine["apps"])  # type: ignore[attr-defined]

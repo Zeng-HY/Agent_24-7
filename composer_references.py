@@ -336,10 +336,14 @@ class References:
                     if carry not in ('smart', 'full', 'position', 'selection') or (carry == 'selection' and
                             (not isinstance(selection, str) or not 1 <= len(selection) <= 20000)):
                         raise chats.ChatError('引用方式无效，请重新选择')
+                    from agents.base import AgentError
+                    from chat_history import HistoryError
                     try:
                         part = self.digests.for_target(ref['app'], item['id'], app, tid, carry, selection)
                     except ValueError as exc:
                         raise chats.ChatError(str(exc)) from exc
+                    except (HistoryError, AgentError) as exc:  # 12-14: as the old path, not a 500
+                        raise chats.ChatError('引用的对话读不出来，去掉这条引用再发：'+(str(exc).splitlines() or [''])[0][:120]) from None
                     blocks.append(self.digests.wrap('引用', part['body']))
                     if part['receipt'] is not None:
                         receipts.append(part['receipt'])
@@ -363,10 +367,14 @@ class References:
                 mode = ref.get('mode')
                 if mode not in ('smart', 'last_reply', 'selection'):
                     raise chats.ChatError('引用方式无效，请重新选择')
+                from agents.base import AgentError
+                from chat_history import HistoryError
                 try:
                     res = self.digests.handback((ref['app'], ref['id']), (app, tid), mode, ref.get('selection'))
                 except ValueError as exc:
                     raise chats.ChatError(str(exc)) from exc
+                except (HistoryError, AgentError) as exc:
+                    raise chats.ChatError('交回结论读不出来，去掉它再发：'+(str(exc).splitlines() or [''])[0][:120]) from None
                 blocks.append(self.digests.wrap('交回结论', res['text']))
                 touched.append((ref['app'], ref['id'], 'handback'))
             elif ref['kind'] in FILE_KINDS:

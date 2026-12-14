@@ -73,7 +73,7 @@ function initializereferencesUI(){
     $('referenceCaption').textContent='选择对话后，引文会放进它的草稿。';
   }
   window.referencesUI={addQuote,pickChat,onOpen(){hide();paint();},onClose(){hide();pickerTarget=null;pickerPick=null;},onSheetClose(id){if(id===panel.id){generation++;pickerTarget=null;pickerPick=null;}},
-    count(){return entries().length;},snapshot(me=cur){return entries(me).filter(v=>!v.status).map(v=>({...v}));},
+    count(){return entries().length;},snapshot(me=cur){return entries(me).filter(v=>!(isFile(v)&&v.status)).map(v=>({...v}));},
     clear(me){drafts.set(chatKey(me),[]);try{save(me);}catch(e){}if(cur&&chatKey(cur)===chatKey(me))paint();},
     restore(me,refs){if(entries(me).length)throw Error('当前已有引用，请先处理');drafts.set(chatKey(me),(refs||[]).map(v=>({...v})));save(me);if(cur&&chatKey(cur)===chatKey(me))paint();},openPicker,
     // files (files-ui.js): ones picked on the computer, ones from the phone to send up, and how many are attached
