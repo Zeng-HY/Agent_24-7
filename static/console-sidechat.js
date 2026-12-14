@@ -1310,6 +1310,8 @@
           });
           if (!res?.ok || !res.id) throw Error(res?.error || '创建侧边对话失败');
           if (dead) return;
+          // Asked for the main thread's background but the server attached none (digest read failed): say so.
+          if (showCarry() && ['smart','full'].includes(carry) && !res.carry) window.toast?.('没读到主对话摘要，这次只带了标题' + (quote ? '和选中的文字' : ''));
           conv = {...res}; syncSource(); app = res.app;
           boost = Date.now() + 45000;
           options.onCreated?.({...conv});

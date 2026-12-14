@@ -40,7 +40,10 @@ def panel(edge):
             return route.fulfill(json=dict(mode='smart', text='示例', chars=900))
         if path == '/api/console/sidechat/create':
             calls.append(route.request.post_data_json)
-            return route.fulfill(json=dict(ok=True, app=calls[-1]['app'], id='s1', title='示例侧问'))
+            created = dict(ok=True, app=calls[-1]['app'], id='s1', title='示例侧问')
+            if calls[-1].get('carry') in ('smart', 'full'):
+                created['carry'] = dict(mode=calls[-1]['carry'], chars=900)
+            return route.fulfill(json=created)
         route.fulfill(json=dict(items=[], ok=True, running=False))
 
     page.route('**/*', handle)
@@ -84,6 +87,7 @@ def test_create_sends_carry(panel):
     expect(card.locator('.cside-carry-size')).to_have_text('较长，最多 1.2 万字')
     submit(page)
     assert calls[-1]['carry'] == 'full' and calls[-1]['app'] == 'claude'
+    expect(page.locator('#toast')).not_to_contain_text('没读到主对话摘要')
 
 
 def test_fork_hides_carry(panel):
@@ -108,3 +112,18 @@ def test_selection_label(panel):
     first.click()
     expect(card.locator('.cside-carry-size')).to_have_text('约 4 字')
     expect(launch().locator('.cside-carry button').first).to_have_text('只带标题')
+
+
+def test_says_when_background_missing(panel):
+    page, calls, launch = panel
+
+    def bare(route):
+        calls.append(route.request.post_data_json)
+        route.fulfill(json=dict(ok=True, app='claude', id='s1', title='示例侧问'))
+
+    page.route('**/api/console/sidechat/create', bare)
+    card = launch()
+    card.get_by_role('button', name='Claude').click()
+    submit(page)
+    assert calls[-1]['carry'] == 'smart'
+    expect(page.locator('#toast')).to_contain_text('没读到主对话摘要，这次只带了标题')
