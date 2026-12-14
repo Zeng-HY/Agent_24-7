@@ -33,9 +33,9 @@
   document.body.append(branchesMenu);
 
   const cvTools = el('div', 'tp-toolbar cv-console-tools');
-  const SIDECHAT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16"/><path d="M7 9h4M7 13h3"/></svg>';
-  const FOLDER_DOC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
-  const FORK_BRANCH_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 9.5c0 4.5-12 2.5-12 6"/></svg>';
+  const SIDECHAT_SVG = Icons.svg('messages-square', {size: null});
+  const FOLDER_DOC_SVG = Icons.svg('folder-open', {size: null});
+  const FORK_BRANCH_SVG = Icons.svg('git-branch', {size: null});
 
   const branchesTopBtn = el('button', 'cv-branches-pill');
   branchesTopBtn.id = 'cvBranchesPill';

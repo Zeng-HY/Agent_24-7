@@ -50,7 +50,7 @@
     filter.className = 'mono-filter';
     filter.title = '筛选对话来源';
     filter.setAttribute('aria-label',filter.title);
-    filter.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.4" aria-hidden="true"><path d="M1.5 4h13M4 8h8M6.5 12h3"/></svg>';
+    filter.innerHTML = Icons.svg('list-filter', {size: 16});
     function toggleFilter(open) {
       filters.classList.toggle('show-app-filters',open);
       filter.setAttribute('aria-expanded',String(open));
@@ -72,7 +72,7 @@
     const theme = document.createElement('button');
     theme.type = 'button';
     theme.className = 'icon-btn mono-theme';
-    theme.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 3a7 7 0 0 1 0 14Z" fill="currentColor"/></svg>';
+    theme.innerHTML = Icons.svg('sun-moon', {size: null});
     function syncTheme() {
       theme.title = root.dataset.theme === 'dark' ? '切换浅色' : '切换深色';
       theme.setAttribute('aria-label',theme.title);
@@ -87,7 +87,7 @@
     split.setAttribute('aria-haspopup','dialog');
     split.className = 'mono-split';
     split.title = '选择要并排查看的对话';
-    split.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg><span>分屏</span>';
+    split.innerHTML = Icons.svg('columns-2', {size: null}) + '<span>分屏</span>';
     const picker = el('div','sheet popover');
     picker.id='monoSplitPicker';
     picker.setAttribute('aria-label',split.title);

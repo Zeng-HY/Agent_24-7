@@ -32,13 +32,12 @@ body.chat-motion.chat-open>header,body.chat-motion.chat-open>[data-mode]{visibil
 #navSheet .relay-menu .menu-row:active{background:var(--line)}
 `;document.head.append(footerCSS);
   function prepareFooter(){
-    const paths={'账号与电脑':'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 8h5v9h-5',
-      '刷新':'M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-1.7L20 8M4 16l2.4 2.7A7 7 0 0 0 18 17'};
+    const names={'账号与电脑':'monitor-smartphone','刷新':'refresh-cw'};
     drawer.querySelectorAll('.relay-menu button').forEach(button=>{
       if(!button.dataset.footerReady){
-        const title=button.textContent.trim(),path=paths[title];button.dataset.footerReady='1';button.type='button';
-        if(path){const icon=el('span','nav-action-icon');icon.setAttribute('aria-hidden','true');
-          icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+        const title=button.textContent.trim(),name=names[title];button.dataset.footerReady='1';button.type='button';
+        if(name){const icon=el('span','nav-action-icon');icon.setAttribute('aria-hidden','true');
+          icon.innerHTML=Icons.svg(name, {size: 16});
           button.replaceChildren(icon,el('span','nav-action-label',title));}
       }
       tapTick(button);

@@ -53,8 +53,13 @@
       panel.style.left=Math.max(8,Math.min(x,innerWidth-panel.offsetWidth-8))+'px';
       panel.style.top=Math.max(8,Math.min(y,innerHeight-panel.offsetHeight-8))+'px';
     }
-    function item(label,run,enabled=true) {
+    function item(label,run,enabled=true,icon='') {
       const button=element('button',label);
+      if(icon){
+        const caption=element('span',label);
+        caption.className='menu-label';
+        button.replaceChildren(Icons.el(icon,{size:16}),caption);
+      }
       button.title=label;
       button.type='button';button.disabled=!enabled;button.setAttribute('role','menuitem');
       button.onclick=async()=>{
@@ -79,8 +84,8 @@
     (async()=>{
       if(web){
         status.textContent=href;
-        item('打开链接',()=>{window.open(href,'_blank','noopener,noreferrer');close();});
-        item('复制链接地址',()=>copy(href));finish();return;
+        item('打开链接',()=>{window.open(href,'_blank','noopener,noreferrer');close();}, true, 'external-link');
+        item('复制链接地址',()=>copy(href), true, 'copy');finish();return;
       }
       const file=target.file || await target.loadFile?.();
       if(!valid())return;
@@ -95,23 +100,23 @@
       const mark=target.literal?null:/(?:#L(\d+)(?:C(\d+))?(?:-L?\d+)?|:(\d+)(?::(\d+))?)$/i.exec(href);
       const line=mark?.[1]||mark?.[3]||file?.line||target.line;
       const col=mark?.[2]||mark?.[4];
-      if(selected)item('复制选中文字',()=>copy(selected));
+      if(selected)item('复制选中文字',()=>copy(selected), true, 'copy');
       item('在右侧预览',()=>{close();window.consoleAuxUI.openPreview({target:owner,file,href:m.path,literal:true,cwd:args.cwd,line:Number(line)||null,title:m.name});},
-        !m.missing && !!m.can_preview && !!window.consoleAuxUI?.openPreview);
+        !m.missing && !!m.can_preview && !!window.consoleAuxUI?.openPreview, 'panel-right');
       async function native(mode) {
         const result=await api('/api/console/open-local',{...args,mode});
         if(valid()){close(true);toast(result.text);}
       }
-      if(m.can_open)item(m.folder?'打开文件夹':'用默认应用打开',()=>native('open'),!m.missing);
-      item('在文件资源管理器中显示',()=>native('reveal'),!m.missing);
-      item(m.missing?'复制原路径':'复制路径',()=>copy(m.path));
-      if(m.relative)item('复制相对路径',()=>copy(m.relative));
-      item(m.folder?'复制文件夹名':'复制文件名',()=>copy(m.name));
-      if(line)item('复制带行号的路径',()=>copy(m.path+':'+line+(col?':'+col:'')));
+      if(m.can_open)item(m.folder?'打开文件夹':'用默认应用打开',()=>native('open'),!m.missing, m.folder ? 'folder-open' : 'app-window');
+      item('在文件资源管理器中显示',()=>native('reveal'),!m.missing, 'folder-open');
+      item(m.missing?'复制原路径':'复制路径',()=>copy(m.path), true, 'clipboard-copy');
+      if(m.relative)item('复制相对路径',()=>copy(m.relative), true, 'clipboard-copy');
+      item(m.folder?'复制文件夹名':'复制文件名',()=>copy(m.name), true, 'clipboard-copy');
+      if(line)item('复制带行号的路径',()=>copy(m.path+':'+line+(col?':'+col:'')), true, 'clipboard-copy');
       const canAttach=target.origin!=='sidechat' && owner.id && owner.id===main?.id && owner.app===main?.app;
       item(target.origin==='sidechat'?'侧聊暂不支持文件引用':'添加到草稿 · '+(owner.title||owner.name||owner.id||'当前对话'),
-        ()=>{window.referencesUI.addFiles(owner,[m.reference]);close(true);},!!(canAttach && m.reference && window.referencesUI));
-      if(target.closeTab)item('关闭标签页',()=>{close();target.closeTab();});
+        ()=>{window.referencesUI.addFiles(owner,[m.reference]);close(true);},!!(canAttach && m.reference && window.referencesUI), 'message-square-plus');
+      if(target.closeTab)item('关闭标签页',()=>{close();target.closeTab();}, true, 'x');
       finish();
     })().catch(e=>{if(valid()){status.textContent=e.message;place();}});
     panel.addEventListener('toggle',place,true);

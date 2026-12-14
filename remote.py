@@ -186,6 +186,7 @@ STATIC_FILES = {
     "/activity-ui.js": ("activity-ui.js", "application/javascript; charset=utf-8"),
     "/generic-ui.js": ("generic-ui.js", "application/javascript; charset=utf-8"),
     "/sidebar-ui.js": ("sidebar-ui.js", "application/javascript; charset=utf-8"),
+    "/icons.js": ("icons.js", "application/javascript; charset=utf-8"),
     "/delegation-ui.js": ("delegation-ui.js", "application/javascript; charset=utf-8"),
     "/claude-keeper-ui.js": ("claude-keeper-ui.js", "application/javascript; charset=utf-8"),  # 设置 → Claude 后台进程 (12-14)
     "/reading-ui.js": ("reading-ui.js", "application/javascript; charset=utf-8"),

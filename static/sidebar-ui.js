@@ -62,10 +62,10 @@
 @keyframes lbrRowIn{from{opacity:0;transform:translateX(-10px)}}
 #settingsBtn svg{transition:transform .46s ${E}}#settingsBtn.spin svg{transform:rotate(90deg)}`;
   document.head.append(css);
-  const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
-  const PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-  const folder = () => '<svg class="fd" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V6.5A2.5 2.5 0 0 1 5.5 4H9l2.5 2.5h7A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5V8Zm0 1h18"/></svg>';
-  const LOOSE = '<svg class="fd loose" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5 3V8a3 3 0 0 1 2-3Z"/></svg>';
+  const CHEV = Icons.svg('chevron-right', {size: null});
+  const PLUS = Icons.svg('plus', {size: null});
+  const folder = () => Icons.svg('folder', {size: null, cls: 'fd'});
+  const LOOSE = Icons.svg('message-square', {size: null, cls: 'fd loose'});
 
   const folded = (key, open) => key in folds ? !folds[key] : !open; // apps start open, projects closed
   function setFold(key, open) { folds[key] = open; try { localStorage.setItem(FOLDS, JSON.stringify(folds)); } catch (e) {} }

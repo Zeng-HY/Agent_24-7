@@ -12,7 +12,7 @@
   const canProjectless=app=>Agents.can(app,'new_projectless');
   const canPermission=app=>Agents.can(app,'new_permission')||Agents.can(app,'new_permission_options');
   const hasSkills=app=>Agents.isLegacy(app)?Agents.cardLayout(app)!=='deepseek.v1':Agents.can(app,'skills');
-  const SPARK='<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.8 4.7 4.7 1.8-4.7 1.8-1.8 4.7-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>';
+  const SPARK=Icons.svg('sparkles', {size: null, cls: 'icon'});
   let d;try{d={...empty(),...JSON.parse(localStorage.getItem(key)||'{}')};}catch{d=empty();}
   // files attached (10-20, files-ui.js) are references too: {kind:'file'|'folder', path, …}; one from the phone still going
   // up has a status, and nothing goes up before the page has loaded
@@ -50,7 +50,7 @@
   effortChoice.id='newEffortChoice';
   effortChoice.hidden=true;
   effortChoice.setAttribute('aria-haspopup','dialog');
-  effortChoice.innerHTML='<span><svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13V9M8 13V6M13 13V3"/></svg></span><span><strong></strong></span><span>⌄</span>';
+  effortChoice.innerHTML='<span>' + Icons.svg('signal-high', {size: null}) + '</span><span><strong></strong></span><span>⌄</span>';
   if(root.dataset.console==='1'){
     for(const choice of [...box.querySelectorAll('.new-folder'),effortChoice]){
       choice.lastElementChild.innerHTML=icon('chevronDown');
