@@ -74,6 +74,7 @@ import composer_commands  # what the box offers after / and how a typed command 
 import pc_files  # files on this computer attached by their path, and files sent up from the phone (10-20)
 import archives  # a left swipe archives a conversation; 设置 → 已归档对话 restores or deletes (10-20)
 import console_layout  # desktop central console sidebar groups, docking and manual ordering (12-10)
+import console_routes  # /api/console/* 等新接口登记在各自模块里（12-14 D1b）
 import usage_limits  # Codex's and Claude's limits and when they reset, and one Codex reset from the phone (11-17)
 import new_conversations
 import static_parts  # console-ui.js is joined from static/console-ui/ (12-14)
@@ -740,6 +741,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._refuse()
             return
+        if console_routes.dispatch(self, "GET", path):
+            return
         if path == "/api/agents":  # the assistants this computer has, each with its manifest
             if self._client_protocol() < 2:
                 self._json({"error": "这个地址需要新版客户端"}, 404)
@@ -1009,6 +1012,8 @@ class Handler(BaseHTTPRequestHandler):
             body["silent"] = True
         self._touch_target = _activity_target(path, body)
         self._log_client_timing(body)
+        if console_routes.dispatch(self, "POST", path, body):
+            return
         if path.startswith("/api/agents/"):
             agent, sub = self._agent_for_unified(path)
             if agent is not None:
