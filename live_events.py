@@ -6,6 +6,7 @@ from codex_control import ordered_turns
 
 # 11-12: a stream that died on an unexpected error ended silently (the log had no line at all). One line per
 # conversation a minute: the phone reconnects every few seconds and would otherwise fill the day's file.
+FULL_READ_SECONDS = 5
 _stream_error_at={}
 _stream_error_lock=threading.Lock()
 
@@ -106,6 +107,7 @@ def merge_live_messages(page,entry,state,previous=None,lite=False,public=None):
 
 def stream(handler,history,bridge,tasks,app,tid,lite=False):
     from agents import registry
+    from agents.base import AgentError
     agent=registry.get(app)
     if agent.native_stream(handler,tid,history,lite):
         return
@@ -120,6 +122,8 @@ def stream(handler,history,bridge,tasks,app,tid,lite=False):
             return publisher(m,item=item,entry=entry,app=app,tid=tid,lite=lite)
     handler.send_response(200);handler.send_header('Content-Type','text/event-stream; charset=utf-8');handler.send_header('Cache-Control','no-cache, no-store');handler.send_header('X-Accel-Buffering','no');handler.end_headers()
     handler.connection.settimeout(15)
+    previous_sig, previous_turn, last_read = None, None, 0
+    woke_early = False
     seq=0;previous={};previous_control=None;previous_meta=None;previous_live_ids=None;last_write=0
     try:
         while True:
@@ -127,31 +131,49 @@ def stream(handler,history,bridge,tasks,app,tid,lite=False):
                 if not handler.connection.recv(1,2):break
             if watcher is not None and watcher.closed:
                 watcher=agent.watch(bridge,tid)
-            page=history.conversation(app,tid,60,lite=lite)
-            control=agent.control(bridge,tid)
-            if control is not None and tasks is not None:tasks.observe(tid,control)
-            control=agent.attach_capabilities_now(handler,tid,control)
-            messages=page['messages'];live_ids=[];state=None
-            if watcher is not None:
-                with watcher.condition:record=watcher.snapshots.get(tid);state=copy.deepcopy(record[2]) if record else None
-            if agent.dedupe_twins:
-                messages,live_ids=agent.merge_live(page,entry,state,previous,lite,public)
-                page={**page,'messages':messages}
-            meta={k:page.get(k) for k in ('status','runtime','title','folder','activity_turns','activity_current')}
-            clean_control={k:v for k,v in (control or {}).items() if k!='observed_at'}
-            changed=[m for m in messages if previous.get(m['id'])!=m]
-            if seq==0:payload={'type':'snapshot','protocol':1,'app':app,'id':tid,'chat':page,'control':control}
-            elif changed or previous_control!=clean_control or previous_meta!=meta or previous_live_ids!=live_ids:
-                payload={'type':'update','protocol':1,'app':app,'id':tid,'messages':changed,'meta':meta}
-                if previous_control!=clean_control:payload['control']=control
-            else:payload=None
-            if payload is not None:
-                seq+=1;payload['seq']=seq;payload['streaming_ids']=live_ids
-                handler.wfile.write(('id: '+str(seq)+'\nevent: update\ndata: '+json.dumps(payload,ensure_ascii=False,separators=(',',':'))+'\n\n').encode('utf-8'));handler.wfile.flush();last_write=time.monotonic()
-                previous={m['id']:copy.deepcopy(m) for m in messages};previous_control=copy.deepcopy(clean_control);previous_meta=copy.deepcopy(meta);previous_live_ids=list(live_ids)
-            elif time.monotonic()-last_write>8:
+            try:
+                path = chats.conv_path(item) if item is not None else None
+                stat = path.stat() if path is not None else None
+            except (AgentError, KeyError, OSError, ValueError, TypeError):
+                stat = None
+            snap = id(watcher.snapshots.get(tid)) if watcher is not None else None
+            sig = (stat.st_size, stat.st_mtime_ns, snap) if stat else (None, None, snap)
+            now = time.monotonic()
+            payload = None
+            turn_state = getattr(entry, 'state', None) or {}
+            turn = (turn_state.get('running'), turn_state.get('current_turn_id'))
+            interval = FULL_READ_SECONDS if stat else 2
+            if not seq or woke_early or sig != previous_sig or turn != previous_turn or now - last_read >= interval:
+                previous_sig, previous_turn, last_read = sig, turn, now
+                page=history.conversation(app,tid,60,lite=lite)
+                control=agent.control(bridge,tid)
+                if control is not None and tasks is not None:tasks.observe(tid,control)
+                control=agent.attach_capabilities_now(handler,tid,control)
+                messages=page['messages'];live_ids=[];state=None
+                if watcher is not None:
+                    with watcher.condition:record=watcher.snapshots.get(tid);state=copy.deepcopy(record[2]) if record else None
+                if agent.dedupe_twins:
+                    messages,live_ids=agent.merge_live(page,entry,state,previous,lite,public)
+                    page={**page,'messages':messages}
+                meta={k:page.get(k) for k in ('status','runtime','title','folder','activity_turns','activity_current')}
+                clean_control={k:v for k,v in (control or {}).items() if k!='observed_at'}
+                changed=[m for m in messages if previous.get(m['id'])!=m]
+                if seq==0:payload={'type':'snapshot','protocol':1,'app':app,'id':tid,'chat':page,'control':control}
+                elif changed or previous_control!=clean_control or previous_meta!=meta or previous_live_ids!=live_ids:
+                    payload={'type':'update','protocol':1,'app':app,'id':tid,'messages':changed,'meta':meta}
+                    if previous_control!=clean_control:payload['control']=control
+                else:payload=None
+                if payload is not None:
+                    seq+=1;payload['seq']=seq;payload['streaming_ids']=live_ids
+                    handler.wfile.write(('id: '+str(seq)+'\nevent: update\ndata: '+json.dumps(payload,ensure_ascii=False,separators=(',',':'))+'\n\n').encode('utf-8'));handler.wfile.flush();last_write=time.monotonic()
+                    previous={m['id']:copy.deepcopy(m) for m in messages};previous_control=copy.deepcopy(clean_control);previous_meta=copy.deepcopy(meta);previous_live_ids=list(live_ids)
+            if payload is None and time.monotonic()-last_write>8:
                 handler.wfile.write(b': heartbeat\n\n');handler.wfile.flush();last_write=time.monotonic()
-            if not agent.wait_update(bridge,tid,1):
+            wait_started = time.monotonic()
+            waited = agent.wait_update(bridge,tid,1)
+            # The agent reports whether it waited, including ordinary one-second timeouts.
+            woke_early = waited and time.monotonic() - wait_started < 1
+            if not waited:
                 time.sleep(1)
     except ConnectionError:pass  # the phone hung up: not a fault of the computer's
     except Exception as exc:log_stream_error(handler,app,tid,exc)
