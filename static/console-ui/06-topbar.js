@@ -98,12 +98,12 @@
   }
 
   const CHILD_KIND_META = {
-    side_chat: {tag: '侧边', cls: 'kind-side', group: 'side'},
+    side_chat: {tag: '侧问', cls: 'kind-side', group: 'side'},
     fork: {tag: '分叉', cls: 'kind-fork', group: 'fork'},
-    delegated: {tag: '跨助手', cls: 'kind-delegated', group: 'sub'},
-    side_session: {tag: '子会话', cls: 'kind-sub', group: 'sub'},
-    subagent: {tag: '子任务', cls: 'kind-sub', group: 'sub'},
-    manual: {tag: '挂靠', cls: 'kind-dock', group: 'side'},
+    delegated: {tag: '派出', cls: 'kind-delegated', group: 'sub'},
+    side_session: {tag: '子代理', cls: 'kind-sub', group: 'sub'},
+    subagent: {tag: '子代理', cls: 'kind-sub', group: 'sub'},
+    manual: {tag: '拖入', cls: 'kind-dock', group: 'side'},
   };
 
   function collectBranchesForConv(targetConv, liveMap = null, dockedChildrenMap = null) {
