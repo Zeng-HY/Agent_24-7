@@ -1585,7 +1585,15 @@ class ClaudeAgent(Agent):
             return handler._json({"reason_code": "already_sent"}, 409)
         handler._json({"error": "这个助手还没有队列", "code": "unsupported"}, 400)
 
+    def pending_source(self, handler, conv_id: str) -> dict:
+        """12-14 P: the state http_state shows, read fresh, so the card ids match and its tokens are new."""
+        silent = handler.headers.get("X-Teleply-Silent") == "1"
+        quiet = self._owned_sdk(handler, conv_id) is None and (silent or _own_turn_running(conv_id))
+        return handler.server.claude.state(conv_id, True, silent=quiet)
+
     def http_answer(self, handler, body: dict) -> None:
+        if "pending_id" in body:  # 12-14 P: a card from pending[] (pending_cards.py) turned into the native answer below
+            return self.http_answer_pending(handler, body)
         tid = str(body.get("id", ""))
         if sdk := self._owned_sdk(handler, tid):
             self._run_claude_post(handler, "answer", lambda: sdk.answer_prompt(

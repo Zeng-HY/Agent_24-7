@@ -1,5 +1,6 @@
 """Shared pending-card contract, exercised with native-shaped synthetic prompts."""
 import copy
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -202,3 +203,24 @@ class PendingHttpTests(unittest.TestCase):
             code, result = self._call("POST", "/api/agents/testing/answer?t=secret",
                                       body=dict(id="session", pending_id=card["id"], option_key="1"))
         self.assertEqual((code, result["reason_code"]), (409, "answer_in_vendor_app"))
+
+    def test_claude_pending_route(self):
+        """12-14 merge: Claude's answer route reads the state afresh and turns the card into its token answer."""
+        state = dict(prompt=dict(title="请求修改\na.txt", choices=[
+            dict(name="Allow", label="允许", token="tok-allow"), dict(name="Deny", label="拒绝", token="tok-deny")]))
+        card, _ = pair("claude", state)
+        reads, chosen = [], []
+        self.server.machine["apps"].append("claude")
+        self.server.claude = SimpleNamespace(
+            sdk=None,
+            state=lambda tid, fresh=False, silent=False: reads.append((tid, fresh, silent)) or copy.deepcopy(state),
+            choose=lambda tid, token, value=None, silent=False: chosen.append((tid, token, silent)) or {"ok": True})
+        path = "/api/agents/claude/answer?t=secret"
+        with patch("agents.claude._own_turn_running", return_value=False):
+            code, result = self._call("POST", path, body=dict(id="session", pending_id=card["id"], option_key="2"))
+            self.assertEqual((code, result), (200, {"ok": True}))
+            self.assertEqual((reads, chosen), ([("session", True, False)], [("session", "tok-deny", False)]))
+            state["prompt"]["title"] = "请求修改\nb.txt"
+            code, result = self._call("POST", path, body=dict(id="session", pending_id=card["id"], option_key="1"))
+            self.assertEqual((code, result["reason_code"]), (409, "pending_changed"))
+            self.assertEqual(len(chosen), 1)
