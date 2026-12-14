@@ -70,6 +70,12 @@ class DeepSeekAgent(Agent):
                 "attachments": True,
                 "slash_commands": True,
                 "settings": ["model", "permission"],
+                "delivery_modes_running": ['steer', 'queue'],
+                "images_in": ['send', 'steer'],
+                "switch_target": True,
+                "can_read_local_files": True,
+                "background_tasks": False,
+                "checklist": None,
                 "send_modes": ["send", "steer", "queue"],
                 "statuses": ["running", "waiting", "idle", "unknown"],
             },
@@ -477,7 +483,7 @@ class DeepSeekAgent(Agent):
     def _upload_for_chat(self, handler, tid: str, name: str, raw: bytes) -> dict:
         return handler.server.codex.upload(tid, name, raw, self.id)
 
-    def _run_deepseek(self, handler, fn) -> None:
+    def _run_deepseek(self, handler, fn, body=None) -> None:
         import codex_control
         import deepseek_control
         try:
@@ -486,6 +492,9 @@ class DeepSeekAgent(Agent):
                 handler._json(result)
         except (deepseek_control.DeepSeekError, codex_control.ControlError, chats.ChatError) as exc:
             reply = {"error": str(exc), "not_submitted": bool(getattr(exc, "not_submitted", False))}
+            if body is not None and reply["not_submitted"]:
+                from .base import rejected_send
+                reply.update(rejected_send(body, exc))
             for key in ("code", "model", "image_models"):
                 value = getattr(exc, key, None)
                 if value is not None and value != "":
@@ -525,13 +534,16 @@ class DeepSeekAgent(Agent):
 
     def http_send(self, handler, body: dict) -> None:
         import time
-        payload = {**body, "intent": "steer"} if body.get("intent") == "auto" else body
         started = time.monotonic()
         def run(bridge):
-            result = bridge.send(payload)
+            if hasattr(type(bridge), "send_planned"):
+                result = bridge.send_planned(body)
+            else:
+                payload = {**body, "intent": "steer"} if body.get("intent") == "auto" else body
+                result = bridge.send(payload)
             result["accepted_at"] = int(time.time() * 1000)
             return self._with_server_ms(handler, started, result)
-        self._run_deepseek(handler, run)
+        self._run_deepseek(handler, run, body)
 
     def http_stop(self, handler, body: dict) -> None:
         turn = body.get("expected_turn") if "expected_turn" in body else body.get("turn_id")

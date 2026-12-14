@@ -111,7 +111,7 @@ _REFUSALS = {
 def _refusal(reason: str, locked: bool = False, **fields) -> chats.InputNotSubmitted:
     return chats.InputNotSubmitted(_REFUSALS[reason][1 if locked else 0].format(**fields))
 
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 _AUTH_CACHE: tuple[float, str, tuple[bool, int], bool] | None = None
 _OCCUPANCY_CACHE: tuple[float, set[str], set[str], bool] | None = None
 _LOG = None
@@ -362,9 +362,145 @@ def desktop_occupied_cli_ids(*, force: bool = False) -> set[str]:
     return out
 
 
-def is_busy_headless(cli_id: str) -> bool:
+NEXT_TURN_MAX = 10
+_NEXT_TURN_CTX: dict[str, tuple[Any, dict]] = {}
+
+
+def _queue_path(key):
+    import app_paths
+    if not re.fullmatch(r"[a-z0-9_-]{1,128}", key):
+        raise chats.InputNotSubmitted("后台会话编号无效")
+    return Path(app_paths.DATA) / "claude-queues" / f"next-{key}.json"
+
+
+def _save_queue(path, data):
+    if not data["items"]:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
+    os.replace(tmp, path)
+
+
+def enqueue_next_turn(server, item, cli_id, tid, text, images, request_id, draft_id=""):
+    key = cli_id.strip().lower()
+    path = _queue_path(key)
     with _LOCK:
-        return str(cli_id or "").strip().lower() in _ACTIVE_CLIS
+        data = json.loads(path.read_bytes()) if path.exists() else dict(cli_id=key, tid=tid, items=[])
+        items = data["items"]
+        if not any(row["request_id"] == request_id for row in items):
+            if len(items) >= NEXT_TURN_MAX:
+                raise chats.InputNotSubmitted("后台会话已排了 10 条，请等这一轮结束")
+            items.append(dict(request_id=request_id, draft_id=draft_id, text=text, images=images, at=time.time()))
+            _save_queue(path, data)
+        _NEXT_TURN_CTX[key] = server, item
+        return len(items)
+
+
+def queue_delivery(server, item, tid, text, images, body, details):
+    rid = body["request_id"]
+    with _LOCK:
+        previous = server.codex._begin(rid, tid, body)
+        if previous:
+            return previous
+        try:
+            enqueue_next_turn(server, item, item["cli"], tid, text, images, rid, body.get("draft_id", ""))
+        except chats.SendNotSubmitted as exc:
+            codex_control.reject_delivery(server.codex, rid, exc)
+            raise
+        result = {**details, "queued": True, "delivery_state": "queued"}
+        server.codex._finish(rid, result)
+    is_alive(item["cli"])
+    return result
+
+
+def cancel_next_turn(cli_id, request_id):
+    key = cli_id.strip().lower()
+    path = _queue_path(key)
+    with _LOCK:
+        if not path.exists():
+            return False
+        data = json.loads(path.read_bytes())
+        items = [row for row in data["items"] if row["request_id"] != request_id]
+        if len(items) == len(data["items"]):
+            return False
+        _save_queue(path, {**data, "items": items})
+        if not items:
+            _NEXT_TURN_CTX.pop(key, None)
+        return True
+
+
+def _flush_next_turn(key):
+    from types import SimpleNamespace
+    with _LOCK:
+        if key not in _NEXT_TURN_CTX:
+            return
+        proc = _ACTIVE_PROCS.get(key)
+        if proc is not None and proc.poll() is None:
+            return
+        path = _queue_path(key)
+        if not path.is_file():
+            return
+        server, item = _NEXT_TURN_CTX.pop(key)
+        data = json.loads(path.read_bytes())
+        path.unlink()
+
+    def dispatch():
+        rows = data["items"]
+        images = [img for row in rows for img in row["images"]]
+        text = "\n\n".join(row["text"] for row in rows)
+        try:
+            result = send_existing_headless(SimpleNamespace(server=server, queued_dispatch=True), item,
+                                            data["tid"], text, images[:5],
+                                            {"request_id": rows[0]["request_id"], "silent": True},
+                                            allow_window_fallback=False)
+            used = 0
+            for row in rows:
+                used += len(row["images"])
+                from agents.base import send_details
+                receipt = {**result, **send_details(row, "queued", "backend_session")}
+                if used > 5 and row["images"]:
+                    receipt["last_error_text"] = "只带了前 5 张图片"
+                server.codex._finish(row["request_id"], receipt)
+        except chats.SendNotSubmitted as exc:
+            for row in rows:
+                codex_control.reject_delivery(server.codex, row["request_id"], exc)
+    threading.Thread(target=dispatch, name="claude-next-" + key[:8], daemon=True).start()
+
+
+def drop_stale_next_turns(server):
+    count = 0
+    directory = _queue_path("index").parent
+    with _LOCK:
+        for path in directory.glob("next-*.json"):
+            data = json.loads(path.read_bytes())
+            for row in data["items"]:
+                server.codex._finish(row["request_id"], dict(ok=False, state="rejected", delivery_state="rejected",
+                    request_id=row["request_id"], last_error_code="serve_restarted",
+                    last_error_text="遥应重启了，这条没有发出，请重发", retryable=True))
+                count += 1
+            path.unlink()
+    return count
+
+
+def is_alive(cli_id: str) -> bool:
+    key = str(cli_id or "").strip().lower()
+    with _LOCK:
+        proc = _ACTIVE_PROCS.get(key)
+        if proc is not None and proc.poll() is None:
+            return True
+        _ACTIVE_CLIS.discard(key)
+        if proc is not None:
+            _ACTIVE_PROCS.pop(key, None)
+            _ACTIVE_PIDS.discard(proc.pid)
+    _flush_next_turn(key)
+    return False
+
+
+def is_busy_headless(cli_id: str) -> bool:
+    return is_alive(cli_id)
+
 
 
 def stop_headless(cli_id: str) -> bool:
@@ -1009,8 +1145,8 @@ def _spawn_turn(
             exited.set()
             with _LOCK:
                 _ACTIVE_PIDS.discard(proc.pid)
-                _ACTIVE_CLIS.discard(cli_id.lower())
                 if _ACTIVE_PROCS.get(cli_id.lower()) is proc:
+                    _ACTIVE_CLIS.discard(cli_id.lower())
                     _ACTIVE_PROCS.pop(cli_id.lower(), None)
             if write_index:
                 write_session_index(
@@ -1021,6 +1157,7 @@ def _spawn_turn(
                     permission_mode=perm_cli,
                     spawned_from=spawned_from,
                 )
+            _flush_next_turn(cli_id.lower())
 
     try:
         assert proc.stdin is not None
@@ -1043,6 +1180,13 @@ def _spawn_turn(
     return proc, errors, exited, got_result
 
 
+def delivery_match(path, offset, text):
+    match = getattr(chats, "claude_delivery_match", None)
+    if match is not None:
+        return match(path, offset, text)
+    return {"stage": chats.claude_delivery_stage(path, offset, text), "uuid": ""}
+
+
 def _wait_transcript_delivery(
     path: Path,
     offset: int,
@@ -1058,7 +1202,7 @@ def _wait_transcript_delivery(
     while time.monotonic() < deadline:
         if path.is_file():
             if expected_text:
-                stage = chats.claude_delivery_stage(path, offset, expected_text)
+                stage = delivery_match(path, offset, expected_text)["stage"]
                 if stage == "received":
                     return True
                 if is_slash and chats.file_size(path) > offset:
@@ -1075,7 +1219,7 @@ def _wait_transcript_delivery(
             return True
         if exited.is_set():
             # Give filesystem one final check right after exit
-            if path.is_file() and expected_text and chats.claude_delivery_stage(path, offset, expected_text) == "received":
+            if path.is_file() and expected_text and delivery_match(path, offset, expected_text)["stage"] == "received":
                 return True
             if is_slash and not errors and (path.is_file() and chats.file_size(path) >= offset):
                 return True
@@ -1244,7 +1388,9 @@ def send_existing_headless(
 
     request_id = str(body.get("request_id", ""))
     recorded = False
-    if images or codex_control.recordable(request_id):
+    if getattr(handler, 'queued_dispatch', False) is True:
+        recorded = True
+    elif images or codex_control.recordable(request_id):
         previous = handler.server.codex._begin(request_id, tid, body)
         if previous:
             return previous
@@ -1288,6 +1434,10 @@ def send_existing_headless(
         "text": "已在后台交给 Claude",
         "accepted_at": int(time.time() * 1000),
     }
+    if delivered and tpath and text:
+        message_id = delivery_match(tpath, offset, text).get("uuid")
+        if message_id:
+            result["evidence"] = {"source": "conversation_record", "message_id": message_id}
     if body.get("references") or images:
         result["check_text"] = text
     if recorded:

@@ -13,8 +13,9 @@ import chats
 import claude_headless  # registers Teleply's own session index with chats.claude_sessions()
 import claude_hooks
 import codex_control
+import tool_images
 
-from .base import Agent, NotFound, make_manifest, attach_children, child_row, paginate_children, readonly_child
+from .base import rejected_send, Agent, NotFound, make_manifest, attach_children, child_row, paginate_children, readonly_child
 
 
 def hook_settings(cfg: dict, claude: bool, log) -> None:
@@ -99,7 +100,7 @@ def _is_btw_session(conv_id: str) -> bool:
 
 
 @lru_cache(maxsize=4096)
-def _child_details(path, log_stamp, meta_stamp):
+def _child_details(path, log_stamp, meta_stamp, owner_alive: bool | None = None):
     try:
         meta = json.loads(path.with_suffix(".meta.json").read_bytes()) if meta_stamp else {}
     except (ValueError, OSError):
@@ -127,18 +128,20 @@ def _child_details(path, log_stamp, meta_stamp):
     if meta.get("finished") is not True:
         lines, _ = chats.read_tail(path, 256 << 10)
         _, state = chats.parse_claude(lines, include_sidechain=True)
+    if owner_alive is False and state.get("running"):
+        state = {**state, "running": False, "status": "stopped"}
     return path, log_stamp[1], title or "子智能体", state
 
 
 @lru_cache(maxsize=1024)
-def _child_files(directory, directory_mtime, signature):
+def _child_files(directory, directory_mtime, signature, owner_alive=None):
     stamps = {name: (size, mtime) for name, size, mtime in signature}
     files = []
     for name, stamp in stamps.items():
         if name.endswith(".jsonl"):
             path = directory / name
             try:
-                files.append(_child_details(path, stamp, stamps.get(path.with_suffix(".meta.json").name)))
+                files.append(_child_details(path, stamp, stamps.get(path.with_suffix(".meta.json").name), owner_alive))
             except OSError:
                 continue
     return files
@@ -157,8 +160,11 @@ def _own_turn_running(tid: str) -> bool:
 _ACTIVE_SDK = None
 
 
+
+
 class ClaudeAgent(Agent):
     id = "claude"
+    supports_queue_cancel = True
     hook_path = claude_hooks.PATH
     home_list = True
     new_requires_desktop = False
@@ -246,6 +252,12 @@ class ClaudeAgent(Agent):
                 "attachments": True,
                 "slash_commands": True,
                 "settings": ["model", "effort", "permission", "mode"],
+                "delivery_modes_running": ['steer', 'queue'],
+                "images_in": ['send', 'steer', 'queue'],
+                "switch_target": True,
+                "can_read_local_files": True,
+                "background_tasks": True,
+                "checklist": 'TodoWrite',
                 "send_modes": ["send", "steer"],
                 "statuses": ["running", "waiting", "idle", "unknown"],
             },
@@ -267,7 +279,9 @@ class ClaudeAgent(Agent):
                 if file.name.endswith((".jsonl", ".meta.json")):
                     stat = file.stat()
                     signature.append((file.name, stat.st_size, stat.st_mtime_ns))
-            files = _child_files(directory, directory.stat().st_mtime_ns, tuple(sorted(signature)))
+            controller = getattr(getattr(self, "_server", None), "claude", None)
+            owner_alive = controller.delivery_plan(item["id"], item)["running"] if controller else None
+            files = _child_files(directory, directory.stat().st_mtime_ns, tuple(sorted(signature)), owner_alive)
         except OSError:
             return []
         kids = []
@@ -275,7 +289,7 @@ class ClaudeAgent(Agent):
             kids.append(dict(app=self.id, id=item["id"] + _CHILD_MARK + file.stem[6:],
                              parent=item["id"], title=title, kind="subagent", readable=True,
                              cwd=item.get("cwd", ""), folder=item.get("folder", ""),
-                             updated=mtime // 1000000, status=chats._status(state, mtime / 1e9),
+                             updated=mtime // 1000000, status=state.get("status") or chats._status(state, mtime / 1e9),
                              _child_file=file))
         return kids
 
@@ -428,7 +442,12 @@ class ClaudeAgent(Agent):
                     m["tool_status"] = "failed" if block.get("is_error") else "completed"
                     if block.get("is_error"):
                         m["_changes"] = []
-                    m["result"] = str(block.get("content") or "")[:16000]
+                    m["result"], m["images"] = tool_images.claude_result(block.get("content"))
+                    from urllib.parse import urlencode
+                    for image in m["images"]:
+                        query = urlencode({"id": context.get("thread_id", ""), "image": image["id"]})
+                        image["url"] = "/api/agents/claude/tool-image?" + query
+                        image["thumbnail"] = image["url"] + "&thumb=1"
         kind = record.get("type")
         text = ""
         if isinstance(blocks, list):
@@ -1019,7 +1038,11 @@ class ClaudeAgent(Agent):
         desktop._send_claude(item, text, images, replace)
 
     def desktop_check(self, item: dict, offset: int, text: str) -> dict:
-        stage = chats.claude_delivery_stage(chats.conv_path(item), int(offset), text)
+        match = claude_headless.delivery_match(chats.conv_path(item), int(offset), text)
+        stage = match["stage"]
+        if match.get("uuid"):
+            return {"delivered": stage == "received", "queued": stage == "queued", "stage": stage,
+                    "evidence": {"source": "conversation_record", "message_id": match["uuid"]}}
         return {"delivered": stage == "received", "queued": stage == "queued", "stage": stage}
 
     @staticmethod
@@ -1089,14 +1112,14 @@ class ClaudeAgent(Agent):
             lines.append(claude_hooks.image_line(path))
         return lines
 
-    def _hook_queue_send(self, handler, item: dict, tid: str, text: str, images: list, body: dict):
+    def _hook_queue_send(self, handler, item: dict, tid: str, text: str, images: list, body: dict, *, planned=False):
         """A phone message sent while Claude runs, with hooks active: Teleply keeps it and the Stop hook hands it over.
         Returns the send result, or None for the old desktop path (idle, hooks inactive, or a slash command)."""
         import time
         hooks = self._hook_bridge(handler)
         if hooks is None or not text or text.lstrip().startswith("/") or not self._hook_running(handler, item):
             return None
-        if body.get("desktop_intent") == "queue":
+        if not planned and body.get("desktop_intent") == "queue":
             current = handler.server.claude._hook_status(item)
             if (not current or not current.get("running") or not body.get("expected_turn")
                     or current.get("anchor") != body["expected_turn"]):
@@ -1155,6 +1178,9 @@ class ClaudeAgent(Agent):
         import claude_hooks
         log = getattr(getattr(server, "log", None), "write", lambda _t: None)
         claude_headless.set_log(log)
+        self._server = server
+        claude_headless.drop_stale_next_turns(server)
+        tool_images.prune()
         bridge = claude_hooks.Bridge(
             log,
             notify=server.notifier.asking,
@@ -1194,6 +1220,8 @@ class ClaudeAgent(Agent):
 
     def on_server_close(self, server):
         global _ACTIVE_SDK
+        if getattr(self, "_server", None) is server:
+            self._server = None
         sdk = self._sdk_from_server(server)
         if sdk is not None:
             try:
@@ -1244,7 +1272,7 @@ class ClaudeAgent(Agent):
             return result
         return {**result, "server_ms": ms}
 
-    def chat_send_with_references(self, handler, body: dict) -> dict:
+    def chat_send_with_references(self, handler, body: dict, plan=None) -> dict:
         import time
         started = time.monotonic()
         tid = str(body.get("id", ""))
@@ -1262,12 +1290,60 @@ class ClaudeAgent(Agent):
                 text = "请查看这些图片。"
         if body.get("references"):
             text, _ = handler.server.references.compose(self.id, tid, text, body["references"])
+        sdk_tid = tid
         sdk = self._owned_sdk(handler, tid)
         hooks = None if sdk is not None else self._hook_bridge(handler)
-        requested = body.get("desktop_intent")
+        if plan is not None:
+            from agents.base import send_details, choose_send
+            from claude_control import TurnEnded
+            route = plan["route"]
+            rid = body.get("request_id", "")
+            ledger = handler.server.codex
+            details = choose_send(body, plan["running"], plan["turn"])
+            item = plan["item"]
+            if route == "headless":
+                details = send_details(body, "queued", "backend_session")
+                return claude_headless.queue_delivery(handler.server, item, tid, text, images, body, details)
+            if route == "hook" and details["delivered_as"] == "steer":
+                display = text
+                if images:
+                    text += "\n\n" + "\n".join(self._queue_images(handler, tid, images))
+                try:
+                    result = handler.server.claude.send_steer(tid, text, plan["turn"], rid, display=display,
+                                                              silent=True, body=body)
+                except TurnEnded:
+                    details = send_details(body, "send", "turn_ended")
+                    text = display
+                else:
+                    if result.get("reason_code") == "turn_changed":
+                        details = send_details(body, "steer", "turn_changed")
+                    result = {**self.steer_receipt(result), **details, "check_text": display}
+                    for image in images:
+                        image["used"] = True
+                        ledger._write_meta(image)
+                    if codex_control.recordable(rid):
+                        ledger._finish(rid, result)
+                    return self._with_server_ms(handler, started, result)
+            elif route == "hook":
+                queued = self._hook_queue_send(handler, item, tid, text, images, body, planned=True)
+                if queued is not None:
+                    result = {**queued, **details, "delivery_state": "queued"}
+                    if codex_control.recordable(rid):
+                        ledger._finish(rid, result)
+                    return self._with_server_ms(handler, started, result)
+                details = send_details(body, "send", "after_turn_idle")
+            elif route == "sdk":
+                if sdk is None:
+                    sdk = self._sdk_from_server(handler)
+                    managed = sdk.get_session(item["cli"]) if sdk else None
+                    if not managed:
+                        raise chats.InputNotSubmitted("后台 Claude 会话暂时无法定位，请重新打开对话")
+                    sdk_tid = managed["id"]
+                details = send_details(body, "queued", "backend_session")
+        requested = body.get("desktop_intent") if plan is None else None
         if requested and requested not in ("send", "queue"):
             raise chats.InputNotSubmitted("此请求需要使用独立的插话入口")
-        if hooks is not None and text and not text.lstrip().startswith("/") and hooks.is_active(tid):
+        if plan is None and hooks is not None and text and not text.lstrip().startswith("/") and hooks.is_active(tid):
             item = chats.find(self.id, tid)
             if self._hook_running(handler, item):
                 if requested == "send":
@@ -1301,6 +1377,10 @@ class ClaudeAgent(Agent):
                     handler, target_item, tid, text, images, body, allow_window_fallback=not btw, locked=locked
                 )
                 if headless_res is not None:
+                    if plan is not None:
+                        headless_res.update(details)
+                        if codex_control.recordable(rid):
+                            ledger._finish(rid, headless_res)
                     return self._with_server_ms(handler, started, headless_res)
             if btw:
                 # The Claude window has no tab for a side chat, so nothing below (the window route) may run for it.
@@ -1327,8 +1407,8 @@ class ClaudeAgent(Agent):
         replace = {"replace": body["replace_draft"][:chats.DRAFT_SHOWN]} if isinstance(body.get("replace_draft"), str) else {}
         try:
             if sdk is not None:
-                result = sdk.send_message(tid, text, images=images, attachments=body.get("attachments"),
-                                          intent=body.get("intent"), expected_turn=body.get("expected_turn") or body.get("turn_id"))
+                result = sdk.send_message(sdk_tid, text, images=images, attachments=body.get("attachments"),
+                                          intent=None if plan else body.get("intent"), expected_turn=None if plan else body.get("expected_turn") or body.get("turn_id"))
             elif images:
                 result = handler.desktop.send(self.id, tid, text, images, **replace)
             else:
@@ -1341,6 +1421,10 @@ class ClaudeAgent(Agent):
             if recorded and sdk is not None and getattr(exc, "not_submitted", False):
                 codex_control.reject_delivery(handler.server.codex, request_id, exc)
             raise
+        if plan is not None:
+            result.update(details)
+            if details["delivered_as"] == "queued":
+                result["delivery_state"] = "queued"
         result["accepted_at"] = int(time.time() * 1000)
         if sdk is not None:
             server_obj = vars(handler).get("server") if hasattr(handler, "__dict__") else None
@@ -1361,7 +1445,7 @@ class ClaudeAgent(Agent):
 
     # -- HTTP action handlers (shared by /api/agents/claude/* and /api/claude/*)
 
-    def _run_claude_post(self, handler, path_label: str, fn) -> None:
+    def _run_claude_post(self, handler, path_label: str, fn, body=None) -> None:
         import traceback
         import claude_control
         try:
@@ -1371,6 +1455,7 @@ class ClaudeAgent(Agent):
                 handler.log.write(f"Claude 操作 {path_label} 出错：\n" + traceback.format_exc())
             handler._json(
                 {
+                    **(rejected_send(body, exc) if body is not None and getattr(exc, "not_submitted", False) else {}),
                     "error": str(exc) if hasattr(exc, "status") else claude_control.plain_error(exc),
                     "not_submitted": bool(getattr(exc, "not_submitted", False)),
                     "code": getattr(exc, "code", None),
@@ -1402,6 +1487,9 @@ class ClaudeAgent(Agent):
                 quiet = False
             else:
                 quiet = silent or _own_turn_running(tid)
+            if sdk is not None:
+                plan = handler.server.claude.delivery_plan(tid, self._sdk_row(item))
+                extra["modes_now"] = plan["modes_now"]
             payload = {
                 **handler.server.claude.state(tid, q.get("fresh") == "1", silent=quiet),
                 **extra,
@@ -1433,53 +1521,37 @@ class ClaudeAgent(Agent):
         handler._json({"state": "unknown", "id": tid, "request_id": rid})
 
     def http_send(self, handler, body: dict) -> None:
-        import time
-        started = time.monotonic()
         tid = str(body.get("id") or "")
         if _CHILD_MARK in tid:
-            handler._json({"error": "这是子智能体记录，请回到主对话操作", "not_submitted": True}, 409)
+            exc = chats.InputNotSubmitted("这是子智能体记录，请回到主对话操作")
+            handler._json({**rejected_send(body, exc), "error": str(exc), "not_submitted": True}, 409)
             return
-        if self._owned_sdk(handler, tid):
-            self._run_claude_post(handler, "send", lambda: self.chat_send_with_references(handler, body))
-            return
-        silent_req = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
-        if _is_btw_session(tid) and not silent_req:
-            handler._json({"error": _BTW_READONLY_NOTE, "not_submitted": True}, 409)
-            return
-        if body.get("intent") == "steer" and (body.get("expected_turn") or body.get("turn_id")):
-            def run():
-                tid = str(body.get("id", ""))
-                text = str(body.get("text", ""))
-                if body.get("references"):
-                    text, _ = handler.server.references.compose(self.id, tid, text, body["references"])
-                display = text
-                hooks = self._hook_bridge(handler)
-                images = []
-                if body.get("attachments") and hooks is not None and hooks.is_active(tid):
-                    item = chats.find(self.id, tid)
-                    if self._hook_running(handler, item):
-                        ids = body["attachments"]
-                        if (not isinstance(ids, list) or len(ids) > 5
-                                or any(not isinstance(v, str) for v in ids) or len(set(ids)) != len(ids)):
-                            raise chats.InputNotSubmitted("图片请求无效，尚未发送")
-                        images = [handler.server.codex.attachment(v, tid) for v in ids]
-                        if any(v.get("app", "codex") != "claude" for v in images) or sum(v["original_size"] for v in images) > 50 << 20:
-                            raise chats.InputNotSubmitted("图片不属于此 Claude 会话或超过大小限制，尚未发送")
-                        if not text.strip():
-                            text = display = "请查看这些图片。"
-                        text = f"{text}\n\n" + "\n".join(self._queue_images(handler, tid, images))
-                        for image in images:
-                            image["used"] = True
-                            handler.server.codex._write_meta(image)
-                expected = str(body.get("expected_turn") or body.get("turn_id") or "")
-                silent = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
-                result = handler.server.claude.send_steer(tid, text, expected, str(body.get("request_id", "")), display=display, silent=silent)
-                result = self.steer_receipt(result)
-                result["check_text"] = display
-                return self._with_server_ms(handler, started, result)
-            self._run_claude_post(handler, "/api/claude/steer", run)
-            return
-        handler._chat_call(handler._send_with_references, {**body, "app": self.id}, timeout=60)
+        def run():
+            silent = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
+            if _is_btw_session(tid) and not silent:
+                raise chats.InputNotSubmitted(_BTW_READONLY_NOTE)
+            rid = body.get("request_id")
+            ledger = handler.server.codex
+            if codex_control.recordable(rid):
+                locations = ledger.delivery_locations(tid, [rid])
+                if isinstance(locations, dict) and rid in locations:
+                    return ledger._begin(rid, tid, body)
+            sdk = self._owned_sdk(handler, tid)
+            if sdk:
+                managed = sdk.get_session(tid)
+                if not isinstance(managed, dict):
+                    return self.chat_send_with_references(handler, body)
+                item = self._sdk_row(managed)
+            else:
+                item = chats.find(self.id, tid)
+            intent = "after_turn" if body.get("intent") in ("after_turn", "queue") else "auto"
+            plan = handler.server.claude.delivery_plan(tid, item, intent, bool(body.get("attachments")))
+            if not isinstance(plan, dict):
+                steer = body.get("intent") == "steer" and body.get("expected_turn")
+                plan = {"route": "hook" if steer else "idle", "running": bool(steer), "turn": steer or None}
+            payload = {**body, "request_id": secrets.token_hex(16)} if not rid and plan["running"] else body
+            return self.chat_send_with_references(handler, payload, {**plan, "item": item})
+        self._run_claude_post(handler, "send", run, body=body)
 
     def http_stop(self, handler, body: dict) -> None:
         tid = str(body.get("id", ""))
@@ -1505,6 +1577,21 @@ class ClaudeAgent(Agent):
         handler._json({"error": "停止 Claude 需要当前桌面令牌（token）"}, 400)
 
     def http_queue(self, handler, body: dict) -> None:
+        if body.get("action") == "cancel":
+            tid = body.get("id", "")
+            rid = body.get("request_id", "")
+            bridge = handler.server.codex
+            row = bridge.delivery_locations(tid, [rid]).get(rid, {})
+            if row.get("state") == "queued" and (row.get("reason_code") == "after_turn" or self._owned_sdk(handler, tid)):
+                return handler._json({"reason_code": "cancel_unsupported"}, 400)
+            try:
+                item = chats.find(self.id, tid)
+            except chats.ChatError:
+                return handler._json({"reason_code": "already_sent"}, 409)
+            if item.get("cli") and claude_headless.cancel_next_turn(item["cli"], rid):
+                handler.server.codex._finish(rid, {"ok": True, "state": "cancelled", "delivery_state": "cancelled"})
+                return handler._json({"ok": True, "state": "cancelled"})
+            return handler._json({"reason_code": "already_sent"}, 409)
         handler._json({"error": "这个助手还没有队列", "code": "unsupported"}, 400)
 
     def http_answer(self, handler, body: dict) -> None:
@@ -1565,6 +1652,55 @@ class ClaudeAgent(Agent):
             return self.http_adopt(handler, body)
         return super().http_post(handler, sub, body)
 
+    def http_get(self, handler, sub):
+        if sub != "tool-image":
+            return super().http_get(handler, sub)
+        import console_layout
+        from chat_history import HistoryError
+        import mimetypes
+        import os
+        import re
+        q = handler._query()
+        ident = q.get("image", "")
+        if not re.fullmatch(r"[0-9a-f]{32}", ident):
+            return handler._json({"error": "图片不属于这个对话"}, 403)
+        try:
+            _, entry = handler.server.history.transcript(self.id, q.get("id", ""))
+        except (chats.ChatError, HistoryError):
+            return handler._json({"error": "图片不属于这个对话"}, 403)
+        with entry.lock:
+            allowed = any(img.get("id") == ident for msg in entry.messages for img in msg.get("images") or [])
+        if not allowed:
+            return handler._json({"error": "图片不属于这个对话"}, 403)
+        directory = tool_images.ROOT / ident
+        thumb = q.get("thumb") == "1"
+        try:
+            path = directory / "thumb.webp" if thumb else next(directory.glob("image.*"))
+            if not thumb and any(h in handler.headers for h in console_layout.PROXY_HEADERS):
+                if path.stat().st_size > tool_images.RELAY_LIMIT:
+                    return handler._json({"reason_code": "too_large_for_relay"}, 413)
+            os.utime(directory)
+            raw = path.read_bytes()
+        except (StopIteration, FileNotFoundError):
+            return handler._json({"error": "图片缓存已清理"}, 404)
+        handler._send(200, raw, "image/webp" if path.suffix == ".webp" else mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                      {"X-Content-Type-Options": "nosniff"})
+
+    def resolve_aliases(self, server, tid, ids):
+        if getattr(chats, "claude_delivery_match", None):
+            item = chats.find(self.id, tid)
+            server.codex.match_claude_deliveries(tid, chats.conv_path(item), set(ids))
+        return server.codex.delivery_locations(tid, ids)
+
+    def message_request_ids(self, tid):
+        bridge = getattr(getattr(self, "_server", None), "codex", None)
+        if bridge is None:
+            return {}
+        if getattr(chats, "claude_delivery_match", None):
+            item = chats.find(self.id, tid)
+            bridge.match_claude_deliveries(tid, chats.conv_path(item))
+        return {row["message_id"]: rid for rid, row in bridge.delivery_locations(tid).items() if row.get("message_id")}
+
     def http_legacy_get(self, handler, sub: str) -> None:
         if sub == "state":
             self.http_state(handler)
@@ -1574,6 +1710,8 @@ class ClaudeAgent(Agent):
     def http_legacy_post(self, handler, sub: str, body: dict) -> None:
         if sub == "adopt":
             return self.http_adopt(handler, body)
+        if sub == "steer":
+            return self.http_send(handler, {**body, "intent": "auto"})
         path = "/api/claude/" + sub
         silent = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
         def run():
@@ -1595,14 +1733,6 @@ class ClaudeAgent(Agent):
                 return handler.server.claude.next_step(tid, str(body.get("tool_id", "")), int(body.get("index", -1)), str(body.get("label", "")), silent=silent, handler=handler)
             if sub == "task":
                 return handler.server.claude.task_step(tid, str(body.get("title", "")), str(body.get("button", "")), silent=silent)
-            if sub == "steer":
-                text = str(body.get("text", ""))
-                if body.get("references"):
-                    text, _ = handler.server.references.compose(self.id, tid, text, body["references"])
-                result = handler.server.claude.send_steer(tid, text, str(body.get("expected_turn", "")), str(body.get("request_id", "")), silent=silent)
-                result = self.steer_receipt(result)
-                result["check_text"] = text
-                return result
             raise chats.ChatError("没有这个操作")
         self._run_claude_post(handler, path, run)
 

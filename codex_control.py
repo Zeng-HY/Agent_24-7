@@ -101,6 +101,14 @@ def recordable(request_id) -> bool:
     return isinstance(request_id, str) and REQUEST_ID.fullmatch(request_id) is not None
 
 
+DELIVERY_FIELDS = {"draft_id": "", "attempts": 0, "delivered_as": "", "reason_code": "",
+                   "last_error_code": "", "last_error_text": "", "retryable": False}
+
+
+def delivery_fields(data):
+    return {key: data.get(key, default) for key, default in DELIVERY_FIELDS.items()}
+
+
 def reject_delivery(bridge, request_id, exc) -> None:
     """11-26 P6: a send the desktop turned away before submitting anything is 未接收 (rejected) with the reason, instead
     of staying 'dispatching' for good. The same request number sent again then gets that answer back, never "这次请求
@@ -109,7 +117,10 @@ def reject_delivery(bridge, request_id, exc) -> None:
         return
     try:
         bridge._finish(str(request_id), {"ok": False, "delivery_state": "rejected",
-                                         "request_id": str(request_id), "text": str(exc)[:350]})
+                                         "request_id": str(request_id), "text": str(exc)[:350],
+                                         "state": "rejected", "last_error_code": getattr(exc, "code", "") or type(exc).__name__,
+                                         "last_error_text": str(exc).partition("\n")[0].strip()[:120],
+                                         "retryable": bool(getattr(exc, "retryable", True))})
     except Exception:
         pass
 
@@ -1148,7 +1159,28 @@ class Bridge:
                 result[key] = pc_clock.to_true_seconds(result[key])
         return result
 
-    def delivery_locations(self,tid,request_ids):
+    def match_claude_deliveries(self, tid, path, ids=None):
+        match = getattr(chats, "claude_delivery_match", None)
+        if not match or not path or not (self.data_root / "delivery.sqlite").is_file():
+            return
+        with self._db() as con:
+            rows = con.execute("""SELECT id,result,data FROM deliveries WHERE thread=?
+                AND state IN ('accepted','queued') AND json_extract(result,'$.offset') IS NOT NULL
+                AND json_extract(result,'$.evidence.message_id') IS NULL""", (tid,)).fetchall()
+        for rid, raw, data in rows:
+            if ids is not None and rid not in ids:
+                continue
+            result = json.loads(raw)
+            text = result.get("check_text") or json.loads(data).get("text")
+            if not text:
+                continue
+            evidence = match(path, result["offset"], text)
+            if evidence.get("uuid"):
+                with self._db() as con:
+                    con.execute("""UPDATE deliveries SET result=json_set(result,'$.evidence.message_id',?)
+                        WHERE id=? AND thread=? AND result=?""", (evidence["uuid"], rid, tid, raw))
+
+    def delivery_locations(self,tid,request_ids=None):
         """Identity evidence only. Does not refresh receipts or change the ledger."""
         path=self.data_root/'delivery.sqlite'
         if not path.is_file():return {}
@@ -1158,11 +1190,20 @@ class Bridge:
         except sqlite3.Error:
             return {}
         try:
-            for rid in request_ids:
-                row=con.execute('SELECT state,result FROM deliveries WHERE thread=? AND id=?',(tid,rid)).fetchone()
-                if row:
-                    result=json.loads(row[1] or '{}')
-                    out[rid]={'state':row[0],'client_id':result.get('client_id'),'message_id':(result.get('evidence') or {}).get('message_id')}
+            # Older read-only ledgers have identity evidence but no JSON data column.
+            columns = {info[1] for info in con.execute("PRAGMA table_info(deliveries)")}
+            data_column = "data" if "data" in columns else "'{}'"
+            sql = f"SELECT id,state,result,{data_column} FROM deliveries WHERE thread=?"
+            params = [tid]
+            if request_ids is not None:
+                if not request_ids:
+                    return {}
+                sql += " AND id IN (" + ",".join("?" for rid in request_ids) + ")"
+                params.extend(request_ids)
+            for rid, state, raw_result, raw_data in con.execute(sql, params):
+                result = json.loads(raw_result or "{}")
+                out[rid] = {**delivery_fields(json.loads(raw_data or "{}")), "state": state,
+                            "client_id": result.get("client_id"), "message_id": (result.get("evidence") or {}).get("message_id")}
         except sqlite3.Error:
             return {}  # 11-12: a wiped file with no deliveries table means "no records", not an error
         finally:con.close()
@@ -1187,6 +1228,7 @@ class Bridge:
             raise ControlError("无效的发送请求编号", 400)
         fingerprint = hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         with self._db() as con:
+            con.execute("BEGIN IMMEDIATE")
             old = con.execute("SELECT thread,fingerprint,state,result FROM deliveries WHERE id=?", (rid,)).fetchone()
             if old:
                 if old[0] != tid or old[1] != fingerprint:
@@ -1202,12 +1244,23 @@ class Bridge:
             # Request fingerprint provides idempotency; question text/secret answers
             # need not be duplicated into the delivery ledger.
             stored = {k: v for k, v in body.items() if k != "answers"} if body.get("question_id") else body
+            draft = body.get("draft_id", "")
+            prior = con.execute("SELECT count(*) FROM deliveries WHERE thread=? AND json_extract(data,'$.draft_id')=?",
+                                (tid, draft)).fetchone()[0] if draft else 0
+            stored = {**stored, "draft_id": draft, "attempts": prior + 1}
             con.execute("INSERT INTO deliveries VALUES (?,?,?,?,?,?,?)", (rid, tid, fingerprint, "dispatching", "{}", json.dumps(stored,ensure_ascii=False), time.time()))
         return None
 
     def _finish(self, rid, result):
         with self._db() as con:
-            row = con.execute("SELECT created FROM deliveries WHERE id=?", (rid,)).fetchone()
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT created,data FROM deliveries WHERE id=?", (rid,)).fetchone()
+            if row:
+                data = json.loads(row[1])
+                data.update({k: result[k] for k in DELIVERY_FIELDS if k in result and k not in ("draft_id", "attempts")})
+                con.execute("UPDATE deliveries SET data=? WHERE id=?", (json.dumps(data, ensure_ascii=False), rid))
+                if result.get("state") == "rejected":
+                    result["draft_id"] = data.get("draft_id", "")
             con.execute("UPDATE deliveries SET state=?,result=? WHERE id=?", (result.get("delivery_state", "accepted"), json.dumps(result,ensure_ascii=False), rid))
         if self.dismiss_manager and result.get("delivery_state", "accepted") == "accepted":
             try:
@@ -1229,7 +1282,7 @@ class Bridge:
         """11-17: Codex turned the request away before doing anything, or no window had the conversation: the send is
         未接收 with the reason, so the phone offers 恢复草稿 / 移除 instead of 送达状态待确认 for good."""
         if untaken(exc):
-            self._finish(rid, {"ok": False, "delivery_state": "rejected", "request_id": rid, "text": str(exc)})
+            reject_delivery(self, rid, exc)
 
     def _never_arrived(self, tid, rid, body, created):
         """11-17: a message still 'dispatching' ten minutes after it began and found nowhere: not in Codex's queue (its
@@ -1318,7 +1371,7 @@ class Bridge:
                     status = "accepted"
             except (ControlError, chats.ChatError, OSError):
                 pass
-        if status in ("dispatching", "queued") and body.get("intent") == "queue":
+        if status in ("dispatching", "queued") and body.get("intent") == "queue" and body.get("reason_code") != "backend_session":
             try:
                 found = next((v for v in self._local_queue(tid) if v["id"] == rid), None)
             except ControlError:
@@ -1354,7 +1407,7 @@ class Bridge:
                 dismiss = self.dismiss_manager.result(rid)
                 if dismiss: result["desktop_dismiss"] = dismiss
             except Exception: pass
-        return {"state": status, "request_id": rid, "result": result}
+        return {**delivery_fields({**body, **result}), "state": status, "request_id": rid, "result": result}
 
     def delivery_evidence(self, tid):
         """Match the receiver's client_id exactly. Text similarity is not a receipt."""
@@ -1457,7 +1510,10 @@ class Bridge:
             self.cache.pop(tid, None)
             return result
 
-    def send(self, body, timing=None):
+    def send_planned(self, body):
+        return self.send(body, route_intent=True)
+
+    def send(self, body, timing=None, *, route_intent=False):
         phase=timing or (lambda *args:None)
         phase('send_lock','等待 Codex 发送通道')
         tid, rid = str(body.get("id", "")), str(body.get("request_id", ""))
@@ -1482,20 +1538,35 @@ class Bridge:
             item, owner, state = self.snapshot(tid, True)
             phase('send_validate','核对设置、引用与附件')
             intent = body.get("intent", "auto")
-            if intent not in ("auto", "steer", "queue"):
-                raise ControlError("无效的发送方式", 400)
-            running = is_running(state)
-            turn_id = ordered_turns(state)[-1].get("turnId") if running else None
-            if "desktop_intent" in body:
-                mode = body["desktop_intent"]
-                if not ((mode == "send" and intent == "auto" and not running) or
-                        (mode in ("steer", "queue") and intent == mode and running and turn_id
-                         and body.get("expected_turn") == turn_id)):
+            details = {}
+            if route_intent:
+                if intent not in ("auto", "steer", "send", "next_invocation", "queue", "after_turn"):
+                    raise ControlError("无效的发送方式", 400)
+                from agents.base import choose_send
+                running = is_running(state)
+                turns = ordered_turns(state)
+                turn_id = turns[-1].get("turnId") if running and turns else None
+                cards = native_questions(state) + native_approvals(state)
+                if turn_id and item.get("path") and Path(item["path"]).is_file():
+                    cards += async_questions(Path(item["path"]), turn_id)
+                waiting = any(q.get("status") == "pending" for q in cards)
+                details = choose_send(body, running, turn_id, waiting, "Codex")
+                intent = "queue" if details["delivered_as"] == "queued" else "auto"
+            else:
+                if intent not in ("auto", "steer", "queue"):
+                    raise ControlError("无效的发送方式", 400)
+                running = is_running(state)
+                turn_id = ordered_turns(state)[-1].get("turnId") if running else None
+                if "desktop_intent" in body:
+                    mode = body["desktop_intent"]
+                    if not ((mode == "send" and intent == "auto" and not running) or
+                            (mode in ("steer", "queue") and intent == mode and running and turn_id
+                             and body.get("expected_turn") == turn_id)):
+                        raise ControlError("当前轮次已变化，内容已保留；请重新发送")
+                if body.get("expected_turn") and body["expected_turn"] != turn_id:
                     raise ControlError("当前轮次已变化，内容已保留；请重新发送")
-            if body.get("expected_turn") and body["expected_turn"] != turn_id:
-                raise ControlError("当前轮次已变化，内容已保留；请重新发送")
-            if intent == "steer" and (not turn_id or not body.get("expected_turn")):
-                raise ControlError("立即补充需要核对当前运行轮次")
+                if intent == "steer" and (not turn_id or not body.get("expected_turn")):
+                    raise ControlError("立即补充需要核对当前运行轮次")
             if running and intent != "queue":
                 if body.get("settings") and normalize_settings(body["settings"]) != selected_settings(state):
                     raise ControlError("新模型设置需要排队；内容已保留")
@@ -1532,9 +1603,17 @@ class Bridge:
                 self._write_meta(v)
             try:
                 if running and intent != "queue":
-                    return self._steer(tid, rid, text, owner, turn_id, attached=attached, skills=skill_inputs)
-                if intent == "queue" and running:
-                    return self._enqueue(tid, rid, text, desired, attached, skill_inputs, owner, state)
+                    response = self._steer(tid, rid, text, owner, turn_id, attached=attached, skills=skill_inputs)
+                    if details:
+                        response.update(details)
+                        self._finish(rid, response)
+                    return response
+                if intent == "queue":
+                    response = self._enqueue(tid, rid, text, desired, attached, skill_inputs, owner, state)
+                    if details:
+                        response.update(details)
+                        self._finish(rid, response)
+                    return response
                 try:
                     phase('send_ack','提交消息并等待 Codex 回执')
                     result = self._pipe().call("thread-follower-start-turn", {"conversationId": tid, "turnStart": operation}, owner, 45)["result"]
@@ -1548,6 +1627,7 @@ class Bridge:
                 self._untaken(rid, exc)  # turned away before anything was done: 未接收, not unknown
                 raise
             response = {"ok": True, "accepted": True, "delivery_state": "accepted", "intent": "start", "request_id": rid, "text": "已交给 Codex", "settings": desired, "desktop_result": result}
+            response.update(details)
             phase('receipt','保存送达回执')
             self._finish(rid,response)
             self.cache.pop(tid,None)

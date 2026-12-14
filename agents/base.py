@@ -51,6 +51,12 @@ CAPABILITIES: dict[str, Any] = {
     "attachments": False,
     "slash_commands": False,
     "settings": [],
+    "delivery_modes_running": [],
+    "images_in": ["send"],
+    "switch_target": False,
+    "can_read_local_files": False,
+    "background_tasks": False,
+    "checklist": None,
     "send_modes": [],
     "statuses": ["running", "waiting", "idle", "unknown"],
 }
@@ -65,6 +71,42 @@ PARAMS: dict[str, Any] = {
     "max_image_bytes": 50 * 1024 * 1024,
     "max_text": 20000,
 }
+
+
+def rejected_send(body, exc):
+    return {"ok": False, "state": "rejected", "request_id": body.get("request_id", ""),
+            "draft_id": body.get("draft_id", ""), "last_error_code": getattr(exc, "code", "") or type(exc).__name__,
+            "last_error_text": str(exc).partition("\n")[0][:120], "retryable": bool(getattr(exc, "retryable", True))}
+
+
+def send_details(body, delivered_as, reason="", name=""):
+    labels = {
+        "turn_ended": "这一轮已结束，已作为新消息发送",
+        "turn_changed": "插进了新的一轮",
+        "backend_session": "这个后台会话不能插话，已排到本轮结束后",
+        "no_steer_support": "Antigravity 运行中不能插话，它下一步会读到这条",
+        "waiting_approval": f"{name}在等你批准，这条排在批准之后",
+        "after_turn": "已排到本轮结束后",
+        "after_turn_idle": "",
+        "steer_images_unsupported": "图片要等这一轮结束后发",
+        "": "插话" if delivered_as == "steer" else "",
+    }
+    return {"ok": True, "request_id": body.get("request_id", ""), "draft_id": body.get("draft_id", ""),
+            "delivered_as": delivered_as, "reason_code": reason, "text": labels[reason]}
+
+
+def choose_send(body, running, turn=None, waiting=False, name=""):
+    intent = body.get("intent", "auto")
+    after = intent in ("queue", "after_turn")
+    if waiting:
+        return send_details(body, "queued", "waiting_approval", name)
+    if running:
+        if after:
+            return send_details(body, "queued", "after_turn")
+        changed = turn and body.get("expected_turn") and body["expected_turn"] != turn
+        return send_details(body, "steer", "turn_changed" if changed else "")
+    ended = body.get("expected_turn") or intent == "steer"
+    return send_details(body, "send", "after_turn_idle" if after else "turn_ended" if ended else "")
 
 
 def make_manifest(
@@ -230,21 +272,32 @@ class Agent:
             return bool(self._now_capabilities(now).get(capability))
         return self.can(capability)
 
+    supports_queue_cancel = False
+
     def attach_capabilities_now(self, handler, conv_id: str, data: dict) -> dict:
-        """Attach capabilities_now / capability_notes for protocol 2; protocol 1 gets data untouched."""
+        """Report current send modes, plus runtime capabilities to protocol 2 clients."""
         if not isinstance(data, dict):
             return data
-        proto_fn = getattr(handler, "_client_protocol", None)
-        if not callable(proto_fn) or proto_fn() < 2:
-            return data
-        now = self.capabilities_now(getattr(handler, "server", None), conv_id)
-        if not isinstance(now, dict) or not isinstance(now.get("capabilities"), dict):
-            return data
-        return {
-            **data,
-            "capabilities_now": self._now_capabilities(now),
-            "capability_notes": now.get("notes") or {},
-        }
+        proto = getattr(handler, "_client_protocol", None)
+        if callable(proto) and proto() >= 2:
+            now = self.capabilities_now(getattr(handler, "server", None), conv_id)
+            if isinstance(now, dict) and isinstance(now.get("capabilities"), dict):
+                data = {**data, "capabilities_now": self._now_capabilities(now), "capability_notes": now.get("notes") or {}}
+        caps = data.get("capabilities_now") or self._manifest.get("capabilities", {})
+        running = bool(data.get("running") or data.get("status") in ("running", "waiting"))
+        modes = caps.get("send_modes", ())
+        steer = running and "steer" in modes
+        queue = running and "queue" in modes
+        waiting = "queue" in modes and (data.get("status") == "waiting" or any(
+            isinstance(q, dict) and q.get("status") == "pending" for q in data.get("questions") or []))
+        data.setdefault("modes_now", {
+            "turn": data.get("turn_id") or data.get("active_turn_id") or data.get("turn_anchor") or None,
+            "enter": "queued" if waiting else "steer" if steer else "queued" if queue else "send",
+            "steer": steer and not waiting, "send": not running and not waiting, "queue": queue or waiting,
+            "next_invocation": False, "steer_images": running and "steer" in caps.get("images_in", ()),
+            "can_fork": bool(caps.get("fork")), "can_answer_free_text": False,
+        })
+        return data
 
     # -- this computer
     def detect(self) -> bool:
@@ -817,6 +870,8 @@ class Agent:
         fn(handler)
 
     def http_post(self, handler, sub: str, body: dict) -> None:
+        if sub == "queue" and body.get("action") == "cancel" and not self.supports_queue_cancel:
+            return handler._json({"reason_code": "cancel_unsupported"}, 400)
         routes = {
             "choose": self.http_choose,
             "send": self.http_send,
