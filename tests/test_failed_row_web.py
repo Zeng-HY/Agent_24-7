@@ -42,20 +42,20 @@ def seed(scene, items):
 def test_row_names_chat_and_text(scene):
     rows = seed(scene, [{}])
     expect(rows).to_have_count(1)
-    expect(rows.locator(".mono-waiting-title")).to_have_text("没发出去：示例一")
-    expect(rows.locator(".mono-waiting-conv")).to_have_text("· 测试对话 4")
+    expect(rows.locator(".mono-waiting-title")).to_have_text("示例一")
+    expect(rows.locator(".mono-waiting-conv")).to_have_text("没发出去 · 测试对话 4")
     expect(rows.locator(".mono-waiting-row")).to_have_attribute("title", "测试对话 4：示例一")
     expect(scene.page.locator(".mono-waiting-head")).to_have_text("等你处理 · 1")
 
 
 def test_title_from_record(scene):
     rows = seed(scene, [dict(id="c99", title="示例标题")])
-    expect(rows.locator(".mono-waiting-conv")).to_have_text("· 示例标题")
+    expect(rows.locator(".mono-waiting-conv")).to_have_text("没发出去 · 示例标题")
 
 
 def test_unknown_chat(scene):
     rows = seed(scene, [dict(id="c99")])
-    expect(rows.locator(".mono-waiting-conv")).to_have_text("· 找不到原对话")
+    expect(rows.locator(".mono-waiting-conv")).to_have_text("没发出去 · 找不到原对话")
     scene.page.route("**/api/chat?*id=c99*", lambda route: route.fulfill(status=404, json={"error":"示例错误"}))
     rows.locator(".mono-waiting-row").click()
     expect(scene.page.locator("#toast")).to_contain_text("打不开原对话。这条可以点 × 清掉")
@@ -105,7 +105,18 @@ def test_long_text_and_empty(scene):
     message = "示例文"*10
     rows = seed(scene, [dict(text=message), dict(text="")])
     expect(rows.locator(".mono-waiting-title")).to_have_text(
-        ["没发出去："+message[:16]+"…", "没发出去：（只有图片或附件）"])
+        [message[:16]+"…", "（只有图片或附件）"])
+
+
+def test_text_gets_first_line(scene):
+    message = "示例文"*10
+    rows = seed(scene, [dict(text=message)])
+    expect(rows.locator(".mono-waiting-title")).to_have_text(message[:16]+"…")
+    got = rows.locator(".mono-waiting-title").evaluate("""el => {
+        const a = el.getBoundingClientRect(), b = el.parentElement.querySelector('.mono-waiting-conv').getBoundingClientRect();
+        return {width: Math.round(a.width), below: b.top >= a.bottom - 1};
+    }""")
+    assert got["below"] and got["width"] >= 120
 
 
 def test_capture_saves_title(scene):

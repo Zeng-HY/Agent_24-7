@@ -221,8 +221,8 @@
         row.setAttribute('aria-label','没发出去的消息，在「'+title+'」：'+chars.slice(0,40).join(''));
         row.append(el('span','mono-waiting-mark','!'));
         row.insertAdjacentHTML('beforeend',Agents.icon(item.app));
-        row.append(el('span','mono-waiting-title','没发出去：'+(preview(message,16)||'（只有图片或附件）')),
-          el('span','mono-waiting-conv','· '+preview(title,10)),el('span','mono-waiting-when',when));
+        row.append(el('span','mono-waiting-title',preview(message,16)||'（只有图片或附件）'),
+          el('span','mono-waiting-when',when),el('span','mono-waiting-conv','没发出去 · '+preview(title,12)));
         row.onclick = async () => {
           const r = await window.workspaceUI.focusFailure(item.rid);
           if (r === 'no_chat') toast('打不开原对话。这条可以点 × 清掉',true);

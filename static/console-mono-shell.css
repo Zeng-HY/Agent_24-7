@@ -78,6 +78,13 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   & #consoleSidebar .mono-waiting-dismiss { width:24px; height:24px; min-height:24px; flex:none; padding:0; border:0; border-radius:var(--tp-r-sm); background:transparent; color:var(--mono-tx3); font:400 15px/1 var(--mono-font); cursor:pointer }
   & #consoleSidebar .mono-waiting-dismiss:hover { background:var(--mono-hov); color:var(--mono-tx) }
   & #consoleSidebar .mono-waiting-dismiss:focus-visible { outline:2px solid var(--mono-acc) }
+  & #consoleSidebar .mono-waiting-failed .mono-waiting-row { display:grid; grid-template-columns:16px 15px minmax(0,1fr) auto; grid-template-rows:auto auto; column-gap:8px; row-gap:1px; height:auto; min-height:44px; padding:5px 10px; align-items:center }
+  &[data-console-rows="compact"] #consoleSidebar .mono-waiting-failed .mono-waiting-row { height:auto; min-height:40px; padding-block:3px }
+  & #consoleSidebar .mono-waiting-failed .mono-waiting-row > .mono-waiting-mark { grid-column:1; grid-row:1 / span 2 }
+  & #consoleSidebar .mono-waiting-failed .mono-waiting-row > :is(.mark,.mark-img) { grid-column:2; grid-row:1 / span 2 }
+  & #consoleSidebar .mono-waiting-failed .mono-waiting-title { grid-column:3; grid-row:1; color:var(--mono-tx) }
+  & #consoleSidebar .mono-waiting-failed .mono-waiting-when { grid-column:4; grid-row:1 }
+  & #consoleSidebar .mono-waiting-failed .mono-waiting-conv { grid-column:3 / span 2; grid-row:2; overflow:hidden; text-overflow:ellipsis }
   & :is(.mono-agent,.mono-waiting-row,.mono-waiting-more) { font-weight: 400 }
   & .mono-waiting-row :is(.mark,.mark-img) { width: 15px; height: 15px; flex: none }
   & .mono-agent :is(.mark,.mark-img) { width: 16px; height: 16px; flex: none }
