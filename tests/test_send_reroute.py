@@ -48,7 +48,7 @@ def test_claude_send(route, intent, expected, want, reason, monkeypatch, tmp_pat
         bridge._begin(body["request_id"],tid,body)
         calls.append("send")
         return {"ok":True}
-    def queue(h,item,tid,text,images,body):
+    def queue(h,item,tid,text,images,body,**kw):
         bridge._begin(body["request_id"],tid,body)
         calls.append("queued")
         return {"queued":True}

@@ -1112,14 +1112,14 @@ class ClaudeAgent(Agent):
             lines.append(claude_hooks.image_line(path))
         return lines
 
-    def _hook_queue_send(self, handler, item: dict, tid: str, text: str, images: list, body: dict):
+    def _hook_queue_send(self, handler, item: dict, tid: str, text: str, images: list, body: dict, *, planned=False):
         """A phone message sent while Claude runs, with hooks active: Teleply keeps it and the Stop hook hands it over.
         Returns the send result, or None for the old desktop path (idle, hooks inactive, or a slash command)."""
         import time
         hooks = self._hook_bridge(handler)
         if hooks is None or not text or text.lstrip().startswith("/") or not self._hook_running(handler, item):
             return None
-        if body.get("desktop_intent") == "queue":
+        if not planned and body.get("desktop_intent") == "queue":
             current = handler.server.claude._hook_status(item)
             if (not current or not current.get("running") or not body.get("expected_turn")
                     or current.get("anchor") != body["expected_turn"]):
@@ -1325,7 +1325,7 @@ class ClaudeAgent(Agent):
                         ledger._finish(rid, result)
                     return self._with_server_ms(handler, started, result)
             elif route == "hook":
-                queued = self._hook_queue_send(handler, item, tid, text, images, body)
+                queued = self._hook_queue_send(handler, item, tid, text, images, body, planned=True)
                 if queued is not None:
                     result = {**queued, **details, "delivery_state": "queued"}
                     if codex_control.recordable(rid):
@@ -1523,7 +1523,8 @@ class ClaudeAgent(Agent):
     def http_send(self, handler, body: dict) -> None:
         tid = str(body.get("id") or "")
         if _CHILD_MARK in tid:
-            handler._json({"error": "这是子智能体记录，请回到主对话操作", "not_submitted": True}, 409)
+            exc = chats.InputNotSubmitted("这是子智能体记录，请回到主对话操作")
+            handler._json({**rejected_send(body, exc), "error": str(exc), "not_submitted": True}, 409)
             return
         def run():
             silent = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"

@@ -1453,7 +1453,7 @@ class CodexAgent(Agent):
         except (codex_control.ControlError, chats.ChatError, OSError) as exc:
             handler._json({"error": str(exc)}, getattr(exc, "status", 400))
 
-    def _run_codex_post(self, handler, body: dict, fn, *, require_running: bool = True) -> None:
+    def _run_codex_post(self, handler, body: dict, fn, *, require_running: bool = True, sending=False) -> None:
         import traceback
         import codex_apptools
         import codex_control
@@ -1473,7 +1473,7 @@ class CodexAgent(Agent):
                     pass
             from .base import rejected_send
             handler._json(
-                {**(rejected_send(body, exc) if not_submitted and "text" in body else {}),
+                {**(rejected_send(body, exc) if not_submitted and sending else {}),
                  "error": str(exc), "not_submitted": not_submitted, "code": getattr(exc, "code", None)},
                 getattr(exc, "status", 400),
             )
@@ -1524,7 +1524,7 @@ class CodexAgent(Agent):
                 result = bridge.send(body)
             result["accepted_at"] = int(time.time() * 1000)
             return self._with_server_ms(handler, started, result)
-        self._run_codex_post(handler, body, run)
+        self._run_codex_post(handler, body, run, sending=True)
 
     def http_stop(self, handler, body: dict) -> None:
         payload = body
