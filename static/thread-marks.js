@@ -40,33 +40,56 @@
   }
   document.addEventListener('teleply-linked-changed', () => cur && refresh(cur));
 
+  // The left column's list has the live status and title; the relation list can lag behind it.
+  function withLive(marks) {
+    const index = new Map();
+    (function visit(items) {
+      for (const c of items || []) {
+        index.set(chatKey(c), c);
+        if (c.children) visit(c.children);
+      }
+    })(convItems);
+    return marks.map(m => {
+      const live = index.get(chatKey(m));
+      return {...m, status:live?.status || m.status, title:live?.title || m.title};
+    });
+  }
+  const sign = marks => JSON.stringify(marks.map(m => [chatKey(m), m.status, m.title]));
+  let shown = '', active = false;
+  // While a mark runs, check every 10 s until it stops, even when nothing else redraws the main thread
+  // (12-14 merge: the lane's timer ran once, so a side chat that finished stayed 「运行中」).
+  function poll() {
+    if (timer || document.visibilityState !== 'visible') return;
+    timer = setTimeout(async () => {
+      timer = 0;
+      const c = cur;
+      if (!c) return;
+      await refresh(c, true);           // redraws when the relation list changed
+      if (timer || cur !== c) return;   // that redraw armed the next check, or another conversation is open
+      const s = state.get(chatKey(c));
+      if (!s?.marks.length) return;
+      if (sign(withLive(s.marks)) !== shown) { if ($('cvMsgs').dataset.ready) renderMsgs(currentMessages); }
+      else if (active) poll();
+    }, 10000);
+  }
+
   function decorateRows(rows, list) {
     if (!cur) return stopTimer();
     const s = state.get(chatKey(cur));
     if (Date.now() - (s?.at || 0) > 60000) setTimeout(() => refresh(cur), 0);
     if (!s?.marks.length) return stopTimer();
-    const index = new Map();
-    function visit(items) {
-      for (const c of items) {
-        index.set(chatKey(c), c);
-        if (c.children) visit(c.children);
-      }
-    }
-    visit(convItems);
+    const live = withLive(s.marks);
+    shown = sign(live);
     const times = rows.map(r => Date.parse((r.message || r.activity?.items?.[0])?.time));
     const inserts = [];
-    for (const m of s.marks) {
-      const at = times.findLastIndex(time => Number.isFinite(time) && time <= m.created);
-      if (at < 0) continue;
-      const live = index.get(chatKey(m));
-      inserts.push({at, mark:{...m, status:live?.status || m.status, title:live?.title || m.title}});
+    for (const mark of live) {
+      const at = times.findLastIndex(time => Number.isFinite(time) && time <= mark.created);
+      if (at >= 0) inserts.push({at, mark});
     }
-    const running = inserts.some(({mark}) => mark.status === 'running');
+    active = inserts.some(({mark}) => mark.status === 'running');
     for (const {at, mark} of inserts.reverse()) rows.splice(at + 1, 0, {key:'mark:' + chatKey(mark), mark});
-    if (!running) stopTimer();
-    else if (!timer && document.visibilityState === 'visible') {
-      timer = setTimeout(() => { timer = 0; refresh(cur, true); }, 10000);
-    }
+    if (!active) stopTimer();
+    else poll();
   }
 
   function render(n, mark) {

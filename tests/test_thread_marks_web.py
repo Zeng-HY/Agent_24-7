@@ -192,3 +192,34 @@ def test_dark_compact(marks):
     expect(b).to_have_css('background-color','rgba(0, 0, 0, 0)')
     assert b.bounding_box()['height'] <= 24
     expect(n).to_have_css('font-size','12px')
+
+
+def test_running_mark_keeps_polling(marks):
+    # 12-14 merge: the relation list came back unchanged, so the lane's one-shot timer never ran again.
+    page, options, start = marks
+    d = options['relations']['children'][1]
+    d['status'] = 'running'
+    start()
+    count = len(options['queries'])
+    page.wait_for_timeout(10500)
+    assert len(options['queries']) > count
+    assert page.evaluate('threadMarks.polling()')
+    d['status'] = 'idle'
+    page.wait_for_timeout(10500)
+    expect(mark(page,'claude:d1').locator('.thread-mark-status')).to_have_text('空闲')
+    assert not page.evaluate('threadMarks.polling()')
+
+
+def test_live_status_change_redraws(marks):
+    # Only the left column learns that the side chat finished; the relation list still says running.
+    page, options, start = marks
+    options['relations']['children'][0]['status'] = 'running'
+    options['rows'][1]['status'] = 'running'
+    start()
+    expect(mark(page,'claude:n1').locator('.thread-mark-status')).to_have_text('运行中')
+    options['rows'][1]['status'] = 'idle'
+    page.evaluate("""() => { for (const c of convItems) { if (c.id === 'n1') c.status = 'idle';
+        for (const k of c.children || []) if (k.id === 'n1') k.status = 'idle'; } }""")
+    page.wait_for_timeout(10500)
+    expect(mark(page,'claude:n1').locator('.thread-mark-status')).to_have_text('空闲')
+    assert not page.evaluate('threadMarks.polling()')
