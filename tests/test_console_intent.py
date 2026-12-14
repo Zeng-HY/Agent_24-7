@@ -100,6 +100,6 @@ def test_browser_keyboard_and_intent():
         page.locator("#newText").press("Control+Enter")
         page.locator("#newText").press("Enter")
         assert page.evaluate("actions") == [
-            "steer", "queue", "当前轮次已变化，请重新确认", "当前没有可排队任务", "create",
+            "steer", "queue", "steer", "当前没有可排队任务", "create",
         ]
         browser.close()

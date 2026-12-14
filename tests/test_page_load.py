@@ -57,6 +57,10 @@ class Scene:
             return route.fulfill(content_type="text/html; charset=utf-8", body=render_page(machine))
         if url.path == "/api/status":
             return route.fulfill(json={} if self.revision is None else {"list_revision": self.revision})
+        if url.path == "/api/agents/codex/send":
+            payload = request.post_data_json
+            return route.fulfill(json={"ok": True, "request_id": payload["request_id"], "draft_id": payload["draft_id"],
+                                       "delivered_as": "send", "reason_code": "", "text": ""})
         if url.path == "/api/codex/send":
             return route.fulfill(json={"accepted": True})
         if self.fail_script and url.path == "/katex/katex.min.js":
@@ -201,10 +205,11 @@ def test_accepted_send(scene, console):
     scene.open(console)
     scene.enter_chat()
     scene.page.locator("#cvText").fill("测试消息")
-    with scene.page.expect_response(lambda res: urlsplit(res.url).path == "/api/codex/send"):
+    send_path = "/api/agents/codex/send" if console else "/api/codex/send"
+    with scene.page.expect_response(lambda res: urlsplit(res.url).path == send_path):
         scene.page.locator("#cvBtn").click()
     scene.page.wait_for_timeout(1000 if console else 2000)
-    sent_at = scene.times("/api/codex/send")[-1]
+    sent_at = scene.times(send_path)[-1]
     delays = [when - sent_at for when in scene.times("/api/chats") if when >= sent_at]
     if console:
         assert len(delays) == 1 and delays[0] <= 1
