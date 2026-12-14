@@ -302,7 +302,8 @@
       stop.hidden=!canStop || draft || busy;
       send.hidden=!stop.hidden;
       send.disabled=busy || composing || !app || !content || !!((photos.length||documents.length)&&!supportsImages);
-      const label=busy?'提交中…':control?.modes_now?.enter==='steer'?'插话':'发送';
+      const steer=control?.modes_now ? control.modes_now.enter==='steer' : control?.running && agents.modesNow(app,control).includes('steer');
+      const label=busy?'提交中…':steer?'插话':'发送';
       if(send.textContent!==label || (wall && !send.hasAttribute('aria-label'))){
         send.textContent=label;
         if(wall){
