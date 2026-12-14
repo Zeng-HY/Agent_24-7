@@ -55,7 +55,7 @@
     }
     function item(label,run,enabled=true,icon='') {
       const button=element('button',label);
-      if(icon){
+      if(icon && window.Icons){
         const caption=element('span',label);
         caption.className='menu-label';
         button.replaceChildren(Icons.el(icon,{size:16}),caption);
