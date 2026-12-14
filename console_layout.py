@@ -432,7 +432,8 @@ class ConsoleLayoutStore:
                 hit["color"] = str(body["color"])
             if "folder" in body:
                 raw = str(body.get("folder") or "").strip()
-                if known_folders is not None or action == "bind_folder" or raw != hit.get("folder", ""):
+                # A phone renaming a group sends the folder it already has: check only a folder that changes (12-14 D2 glue).
+                if action == "bind_folder" or raw != hit.get("folder", ""):
                     folder = group_folder(raw)
                     if folder:
                         hit["folder"] = folder

@@ -31,9 +31,12 @@ def valid_list(value, limit, valid_item):
     return isinstance(value, list) and len(value) <= limit and all(map(valid_item, value))
 
 
+TAB_MAX = 600  # a tab is 'side:<app>:<id>' or 'file:<path>', so 32 was too short (12-14 D2 glue)
+
+
 def valid_tabs(value):
     return isinstance(value, dict) and len(value) <= 200 and all(
-        matches(KEY_RE, key) and valid_list(tabs, 10, lambda t: isinstance(t, str) and 1 <= len(t) <= 32)
+        matches(KEY_RE, key) and valid_list(tabs, 10, lambda t: isinstance(t, str) and 1 <= len(t) <= TAB_MAX)
         for key, tabs in value.items())
 
 
@@ -62,7 +65,9 @@ def device_path(device):
 def read_device(path, device):
     try:
         saved = json.loads(path.read_text(encoding='utf8'))
-    except FileNotFoundError:
+    except (FileNotFoundError, ValueError):  # a damaged file must not block the next write
+        saved = None
+    if not isinstance(saved, dict) or not isinstance(saved.get('layout'), dict):
         saved = {'layout': {}, 'updated_at': 0}
     return {**saved, 'device': device}
 

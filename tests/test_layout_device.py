@@ -54,3 +54,17 @@ def test_desktop_local_origin(tmp_path, monkeypatch):
         assert status == 200
     finally:
         case.doCleanups()
+
+
+def test_device_tabs_and_damaged_file(backend, tmp_path):
+    """Tabs hold 'side:<app>:<id>' or 'file:<path>'; a damaged file reads as empty and the next write replaces it (12-14 D2 glue)."""
+    path = '/api/console/layout/device'
+    tab = 'file:' + 'D:/项目/' + '很长的文件夹名/' * 20
+    assert len(tab) <= 600
+    status, saved = api(backend, 'POST', path, dict(device='phone', layout=dict(right_tabs={'claude:a': [tab]})))
+    assert status == 200 and saved['layout']['right_tabs'] == {'claude:a': [tab]}
+    assert api(backend, 'POST', path, dict(device='phone', layout=dict(right_tabs={'claude:a': ['x'*601]})))[0] == 400
+    (tmp_path/'console-device'/'phone.json').write_text('{oops', encoding='utf8')
+    assert api(backend, 'GET', path+'?device=phone')[1]['layout'] == {}
+    status, saved = api(backend, 'POST', path, dict(device='phone', layout=dict(theme='light')))
+    assert status == 200 and saved['layout'] == {'theme': 'light'}

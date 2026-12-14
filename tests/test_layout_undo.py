@@ -97,3 +97,16 @@ def test_known_folders(store, tmp_path):
     with pytest.raises(ValueError, match='手机上只能选电脑上已有的项目文件夹'):
         store.apply(body, known_folders=known)
     store.apply(body, known_folders=None)
+
+
+def test_phone_rename_keeps_unknown_folder(store, tmp_path):
+    """A phone renaming a group sends the folder it already has; only a folder that changes is checked (12-14 D2 glue)."""
+    folder = tmp_path/'bound-on-pc'
+    folder.mkdir()
+    gid = group(store, folder=str(folder))['created_group_id']
+    saved = store.apply(dict(action='rename_group', group_id=gid, name='改名', folder=str(folder)), known_folders=[])
+    assert [g['name'] for g in saved['groups']] == ['改名']
+    with pytest.raises(ValueError, match='手机上只能选电脑上已有的项目文件夹'):
+        store.apply(dict(action='rename_group', group_id=gid, folder=str(tmp_path)), known_folders=[])
+    with pytest.raises(ValueError, match='手机上只能选电脑上已有的项目文件夹'):
+        store.apply(dict(action='bind_folder', group_id=gid, folder=str(folder)), known_folders=[])
