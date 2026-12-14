@@ -26,3 +26,5 @@ html[data-console="1"] #linkedMenu .linked-foot .tp-button {min-height:28px;heig
 html[data-console="1"] :is(.linked-peek-text,.teleply-context-text) {font-family:inherit;margin:4px 0}
 html[data-console="1"] #linkedMenu .linked-peek-text {padding:2px 8px;color:var(--mono-tx2,var(--text))}
 html[data-console="1"] .bub.user .teleply-context-line {font-weight:400}
+html[data-console="1"] .cside-user .teleply-context-line {display:block;margin-top:6px;font-size:12px;line-height:16px;font-weight:400;font-family:inherit;color:inherit;opacity:.72;background:transparent;border:0;padding:0;min-height:0;text-align:left}
+html[data-console="1"] .cside-user .teleply-context-text {opacity:.85}

@@ -811,6 +811,8 @@
           }
           row._disposeImages=window.consolePreviewUI?.attachImages?.(row,{...conv},conv?.cwd||'',m.files||[]);
         } else row = node('div', m.role === 'user' ? 'cside-user' : 'cside-note', m.text);
+        // Carried background (侧边提问 block) shows as one line under the question, like main-thread bubbles.
+        if (m.role === 'user') window.linkedUI?.decorate(row, m);
         if (m.role === 'user' && m.images?.length) window.codexUI?.renderImages(row,m.images);
         if(sent){
           if(sent.rejected){

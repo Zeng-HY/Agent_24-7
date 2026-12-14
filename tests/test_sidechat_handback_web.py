@@ -176,3 +176,20 @@ def test_dark_button_and_compact_chip(panel):
     expect(chip).to_be_visible()
     assert chip.locator('button').bounding_box()['height'] < 40
     assert chip.bounding_box()['height'] < 44
+
+
+def test_question_shows_carried_background(panel):
+    page, start, state = panel
+    state['chat']['messages'][-2]['teleply_context'] = [dict(kind='侧边提问', version=1, body='示例背景\n第二行')]
+    page.evaluate("TeleplyTheme.set('dark')")
+    page.wait_for_timeout(700)
+    start()
+    row = page.locator('.cside-user').filter(has_text='第 12 个问题')
+    line = row.locator('.teleply-context-line')
+    expect(line).to_have_text('附带了主对话的背景 · 约 8 字')
+    page.mouse.move(5, 700)
+    assert line.evaluate('n => getComputedStyle(n).backgroundColor') == 'rgba(0, 0, 0, 0)'
+    expect(row.locator('.teleply-context-text')).to_be_hidden()
+    line.click()
+    expect(row.locator('.teleply-context-text')).to_contain_text('第二行')
+    expect(page.locator('.cside-user .teleply-context-line')).to_have_count(1)
