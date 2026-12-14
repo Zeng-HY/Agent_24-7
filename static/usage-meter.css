@@ -41,3 +41,4 @@ html[data-console="1"] .usage-bar > [data-level="warn"] { background:#d97706 }
 html[data-console="1"] .usage-bar > [data-level="crit"] { background:var(--red) }
 html[data-console="1"] .usage-pop small { display:block; font-size:12px; color:var(--muted) }
 html[data-console="1"] .usage-pop footer button { height:28px; min-height:0; padding:0 10px; border-radius:var(--tp-r-sm); border:1px solid var(--mono-mbd, var(--line)); background:transparent; color:inherit; font:400 12px/1 var(--mono-font, inherit); box-shadow:none; cursor:pointer }
+html[data-console="1"] .cside-actions > .usage-meter {height:28px;padding:0 6px}

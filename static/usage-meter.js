@@ -3,9 +3,10 @@
   const TICK_MS = 1000, POLL_MS = 60000, OPEN_FRESH_MS = 30000, TIMEOUT_MS = 15000;
   const WARN = 80, CRIT = 95, NARROW = 460;
   const cache = new Map();
-  let button, panel, previousRuntime, previousId, previousApp;
   const current = () => typeof cur !== 'undefined' ? cur : null;
   const runtime = () => typeof lastRuntime !== 'undefined' ? lastRuntime : null;
+  const main = {app: () => current()?.app, chat: current, runtime, side: false};
+  const meters = new Set([main]);
   const supported = app => typeof Agents !== 'undefined' && Agents.can(app, 'usage');
   const hasBalance = app => typeof Agents !== 'undefined' && Agents.can(app, 'balance');
   const money = w => (w.currency === 'CNY' ? '¥' : '$') + Number(w.balance).toFixed(2);
@@ -34,20 +35,23 @@
     if (n >= 1e6) return (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M';
     return n >= 1000 ? Math.round(n / 1000) + 'k' : String(n);
   }
+  function newButton(m) {
+    const button = element('button', 'usage-meter');
+    if (m.side) button.classList.add('cside-usage');
+    else button.id = 'usageMeter';
+    button.type = 'button';
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-expanded', 'false');
+    button.innerHTML = '<svg class="usage-ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6.25"/><circle class="value" cx="8" cy="8" r="6.25" pathLength="100" transform="rotate(-90 8 8)"/></svg><span class="usage-ctx"></span><span class="usage-quota"></span>';
+    button.onclick = () => m.panel ? close(m) : open(m);
+    return button;
+  }
   function mount() {
     const send = document.querySelector('#cvBtn');
     if (!send) return false;
     const parent = send.parentElement;
     const anchor = parent.querySelector(':scope > .mic-btn') || send;
-    if (!button) {
-      button = element('button', 'usage-meter');
-      button.id = 'usageMeter';
-      button.type = 'button';
-      button.setAttribute('aria-haspopup', 'dialog');
-      button.setAttribute('aria-expanded', 'false');
-      button.innerHTML = '<svg class="usage-ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6.25"/><circle class="value" cx="8" cy="8" r="6.25" pathLength="100" transform="rotate(-90 8 8)"/></svg><span class="usage-ctx"></span><span class="usage-quota"></span>';
-      button.onclick = () => panel ? close() : open();
-    }
+    const button = main.button || (main.button = newButton(main));
     if (button.nextElementSibling !== anchor) parent.insertBefore(button, anchor);
     parent.classList.add('has-usage-meter');
     document.documentElement.dataset.usageMeter = '1';
@@ -59,7 +63,7 @@
     if (entry.loading) return;
     cache.set(app, entry);
     entry.loading = true;
-    draw();
+    for (const m of meters) draw(m);
     try {
       entry.data = await api('/api/agents/' + encodeURIComponent(app) + (supported(app) ? '/usage' : '/balance') + (live ? '?live=1' : ''), null, TIMEOUT_MS);
       entry.error = '';
@@ -68,15 +72,16 @@
     } finally {
       entry.at = Date.now();
       entry.loading = false;
-      draw();
+      for (const m of meters) draw(m);
     }
   }
-  function draw() {
-    const app = current()?.app;
+  function draw(m) {
+    const {button, panel} = m;
+    const app = m.app();
     if (!button) return;
     button.hidden = !app;
-    if (!app) { close(); return; }
-    const r = runtime(), entry = cache.get(app) || {}, data = entry.data;
+    if (!app) { close(m); return; }
+    const r = m.runtime(), entry = cache.get(app) || {}, data = entry.data;
     const pct = r?.context_state === 'available' && Number.isFinite(r.percent)
       ? Math.max(0, Math.min(100, Math.round(r.percent))) : null;
     const rows = data?.available && Array.isArray(data.windows) ? data.windows : [];
@@ -105,7 +110,7 @@
       button.title = pct === null ? label : '上下文 ' + pct + '%，' + label;
     }
     button.setAttribute('aria-label', button.title);
-    if (panel) drawPanel(app, r, pct, entry, rows);
+    if (panel) drawPanel(m, app, r, pct, entry, rows);
   }
   function meter(parent, title, pct) {
     const line = element('div', 'usage-line');
@@ -116,7 +121,8 @@
     bar.append(fill);
     parent.append(line, bar);
   }
-  function drawPanel(app, r, pct, entry, rows) {
+  function drawPanel(m, app, r, pct, entry, rows) {
+    const {button, panel} = m;
     const focus = panel.contains(document.activeElement) && document.activeElement.dataset.action;
     panel.replaceChildren();
     panel.setAttribute('aria-label', name(app) + '的额度和上下文');
@@ -171,58 +177,87 @@
     refresh.dataset.action = 'refresh';
     refresh.disabled = !!entry.loading || !(supported(app) || hasBalance(app));
     refresh.onclick = () => load(app, true);
-    const status = element('button', '', '会话状态');
-    status.dataset.action = 'status';
-    status.onclick = () => { close(); if (typeof openRuntime !== 'undefined') openRuntime(button); };
-    footer.append(refresh, status);
+    footer.append(refresh);
+    if (!m.side) {
+      const status = element('button', '', '会话状态');
+      status.dataset.action = 'status';
+      status.onclick = () => { close(m); if (typeof openRuntime !== 'undefined') openRuntime(button); };
+      footer.append(status);
+    }
     if (focus) (panel.querySelector('[data-action="' + focus + '"]:not(:disabled)') || panel).focus();
-    position();
+    position(m);
   }
-  function position() {
+  function position(m) {
+    const {button, panel} = m;
     if (!panel) return;
     const rect = button.getBoundingClientRect();
     panel.style.left = Math.max(0, rect.right - panel.offsetWidth) + 'px';
     panel.style.top = (rect.top < 320 ? rect.bottom + 8 : Math.max(0, rect.top - panel.offsetHeight - 8)) + 'px';
   }
-  function close() {
+  function close(m) {
+    const {button, panel} = m;
     if (!panel) return;
     panel.remove();
-    panel = null;
+    m.panel = null;
     button.setAttribute('aria-expanded', 'false');
   }
-  function open() {
-    const app = current()?.app;
-    if (panel || !app || !button) return;
-    panel = element('div', 'usage-pop');
-    panel.id = 'usageMeterPop';
+  function open(m) {
+    const {button} = m;
+    const app = m.app();
+    if (m.panel || !app || !button) return;
+    const panel = m.panel = element('div', 'usage-pop');
+    if (!m.side) panel.id = 'usageMeterPop';
     panel.tabIndex = -1;
     panel.setAttribute('role', 'dialog');
     panel.onkeydown = e => {
-      if (e.key === 'Escape') { e.stopPropagation(); close(); button.focus(); }
+      if (e.key === 'Escape') { e.stopPropagation(); close(m); button.focus(); }
     };
     document.body.append(panel);
     button.setAttribute('aria-expanded', 'true');
-    draw();
+    draw(m);
     panel.focus();
     const entry = cache.get(app);
     if (!entry || Date.now() - entry.at > OPEN_FRESH_MS) load(app, false);
   }
-  function tick() {
-    if (document.hidden || !mount()) return;
-    const chat = current(), app = chat?.app, r = runtime(), entry = cache.get(app);
-    button.classList.toggle('is-compact', button.parentElement.clientWidth < NARROW);
-    if (!app || previousApp !== app || previousId !== chat.id || previousRuntime !== r) draw();
-    previousApp = app;
-    previousId = chat?.id;
-    previousRuntime = r;
+  function poll(app) {
+    const entry = cache.get(app);
     if (app && (!entry || Date.now() - entry.at >= POLL_MS)) load(app, false);
-    position();
+  }
+  function tick() {
+    if (document.hidden) return;
+    mount();
+    for (const m of meters) {
+      const button = m.button;
+      if (!button?.isConnected) continue;
+      const app = m.app(), id = m.chat()?.id, r = m.runtime();
+      const box = (m.side && button.closest('.cside-composer')) || button.parentElement;
+      button.classList.toggle('is-compact', box.clientWidth < NARROW);
+      if (!app || m.prevApp !== app || m.prevId !== id || m.prevRuntime !== r) draw(m);
+      m.prevApp = app;
+      m.prevId = id;
+      m.prevRuntime = r;
+      poll(app);
+      position(m);
+    }
+  }
+  function attach({app, runtime}) {
+    const m = {app, chat: () => null, runtime, side: true};
+    m.button = newButton(m);
+    meters.add(m);
+    draw(m);
+    return {
+      button: m.button,
+      update() { draw(m); poll(app()); },
+      destroy() { close(m); meters.delete(m); m.button.remove(); }
+    };
   }
   document.addEventListener('click', e => {
-    if (panel && !panel.contains(e.target) && !button.contains(e.target)) close();
+    for (const m of meters) {
+      if (m.panel && !m.panel.contains(e.target) && !m.button.contains(e.target)) close(m);
+    }
   }, true);
   document.addEventListener('visibilitychange', tick);
-  window.usageMeter = {refresh: live => load(current()?.app, live), open, close};
+  window.usageMeter = {refresh: live => load(current()?.app, live), open: () => open(main), close: () => close(main), attach};
   tick();
   setInterval(tick, TICK_MS);
 })();
