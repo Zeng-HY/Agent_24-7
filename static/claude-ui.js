@@ -27,6 +27,11 @@ function initializeclaudeUI(){
     const p=data.prompt;if(p&&(p.choices?.length||p.nav?.length))return p;const acts=data.actions||[];if(!acts.length)return null;
     return {title:'',progress:null,choices:acts.map(a=>({name:a.name,label:a.name,description:'',token:a.token})),nav:[],other:null};}
   function renderAsk(me,data){
+    if(window.pendingCardsUI?.owns()){
+      ask=null; $('cvOpts').querySelector('.ask-pill')?.remove();
+      if(askOpen())closeSheet(askSheet.id);
+      pendingCardsUI.show(me,data?.pending,{refresh:()=>refresh(me,true)}); return;
+    }
     const p=askParts(data),box=$('cvOpts');
     if(!p){ask=null;box.replaceChildren();if(askOpen())closeSheet(askSheet.id);return;}
     ask={me,p,plan:data.settings?.mode==='plan',choosing:ask?.me===me?ask.choosing:null,error:''};

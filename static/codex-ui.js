@@ -323,6 +323,11 @@
   function answerOf(q){const v=ask.sel[q.id];return v.other?(v.text.trim()?[v.text.trim()]:[]):v.labels;}
   const answered=q=>answerOf(q).length>0;
   function renderAsk(me,data){
+    if(window.pendingCardsUI?.owns()){
+      ask=null; $('cvOpts').querySelector('.codex-ask')?.remove();
+      if(askOpen())closeSheet(askSheet.id);
+      pendingCardsUI.show(me,data?.pending,{refresh:()=>refresh(me,true)}); return;
+    }
     const box=$('cvOpts'),pending=(data?.questions||[]).filter(q=>q.status==='pending'&&q.questions?.length),card=pending[0];
     for(const [id,tid] of sentCards)if(tid===me.id&&!pending.some(q=>q.id===id))sentCards.delete(id);
     if(!card){if(ask?.editing&&ask.me.id===me.id){const latest=data?.questions?.find(q=>q.id===ask.card.id&&q.editable);if(latest){ask.card=latest;return;}}if(ask?.me.id===me.id){ask=null;if(askOpen())closeSheet(askSheet.id);}if(box.querySelector('.codex-ask'))box.replaceChildren();return;}

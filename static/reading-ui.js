@@ -173,7 +173,35 @@
   function reconcileLive(ids){loaded=messageProjection.reconcileLive(loaded,ids);}
   function render(){if(!cur||!me||chatKey(cur)!==chatKey(me))return;renderMsgs(loaded);painted=true;older.hidden=!hasMore;latest.hidden=!historyWindow;}
   function applyMeta(j){if(!cur)return;window.interactionUI?.meta(j);chatReadError='';updateConnection();cur.status=j.status||cur.status;cur.title=j.title||cur.title;if(j.cwd){cur.cwd=j.cwd;if($('convFolder'))$('convFolder').textContent=j.cwd;}$('cvTitle').textContent=cur.title;$('cvMeta').textContent=Agents.name(cur.app)+(cur.folder?' · '+cur.folder:'')+' · '+(STATUS[cur.status]||'');window.updateConvBranchUI?.(j);window.consoleUI?.syncActiveHeader?.();if(j.runtime!==undefined)renderRuntime(j.runtime);}
-  function onOpen(original,current){pager.reset();latest.hidden=true;closeMenu(true);pauseStream();loadGeneration++;fetching=null;me=current;loaded=[];expanded.clear();fullPending.clear();fullObserver?.disconnect?.();cursor=null;hasMore=false;historyWindow=!!original.has_newer;initialPage=Array.isArray(original.messages)?original:null;streamSeq=0;flows.clear();cancelAnimationFrame(frame);frame=0;keysSeen=null;painted=false;}
+  const openSteps = new Set();
+  function clearSteps() { $('cvSteps')?.remove(); }
+  function updateSteps(target, checklist, status) {
+    const items = checklist?.items;
+    if (document.documentElement.dataset.console!=='1' || !cur || chatKey(cur)!==chatKey(target) ||
+        !items?.length) { clearSteps(); return; }
+    const done=items.filter(i=>['completed','skipped'].includes(i.status)).length;
+    if (done===items.length && status!=='running') { clearSteps(); return; }
+    let bar=$('cvSteps');
+    if (!bar) { bar=el('div','step-bar'); bar.id='cvSteps'; $('cvOpts').before(bar); }
+    const key=chatKey(target), open=openSteps.has(key);
+    const current=items.find(i=>i.status==='in_progress'), next=items.find(i=>i.status==='pending');
+    const failed=items.filter(i=>i.status==='failed').length;
+    const label=current?'正在：'+current.text:next?'下一步：'+next.text:done===items.length?'已完成':'';
+    const line=el('button','step-bar-line','◔ 步骤 '+done+'/'+items.length+(label?' · '+label:''));
+    if (failed) line.append(el('span','step-failed',' · '+failed+' 步失败'));
+    line.append(open?' · 收起 ▴':' · 展开 ▾'); line.setAttribute('aria-expanded',String(open));
+    line.onclick=()=>{if(open)openSteps.delete(key);else openSteps.add(key);updateSteps(target,checklist,status);$('cvSteps').firstChild.focus();};
+    bar.replaceChildren(line);
+    if (open) {
+      const list=el('ol','step-bar-list'); bar.append(list);
+      const marks={completed:'✓',in_progress:'●',pending:'○',failed:'✕',skipped:'–'};
+      for (const item of items) list.append(el('li','step-'+item.status,marks[item.status]+' '+item.text));
+    }
+  }
+  window.stepBarUI={update:updateSteps,clear:clearSteps};
+
+
+  function onOpen(original,current){window.stepBarUI?.clear();pager.reset();latest.hidden=true;closeMenu(true);pauseStream();loadGeneration++;fetching=null;me=current;loaded=[];expanded.clear();fullPending.clear();fullObserver?.disconnect?.();cursor=null;hasMore=false;historyWindow=!!original.has_newer;initialPage=Array.isArray(original.messages)?original:null;streamSeq=0;flows.clear();cancelAnimationFrame(frame);frame=0;keysSeen=null;painted=false;}
   async function loadConversation(force=false){
     if(window.newChatUI?.isPreview(cur))return;
     if(!cur)return;if(!me||chatKey(me)!==chatKey(cur))onOpen({},cur);
@@ -185,6 +213,7 @@
       const initial=initialPage;initialPage=null;
       const shortPreview=desktopHistory && initial?.has_more && !initial.has_newer && initial.messages.length<pageSize;
       const j=initial&&!shortPreview?initial:await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n='+pageSize);if(generation!==loadGeneration||!cur||chatKey(cur)!==chatKey(target))return;
+      window.stepBarUI?.update(target,j.checklist || null,j.status || '');
       // A reply still being written is not in the record yet: kept through a fresh read (one follows every send), it does not
       // blink out until the stream brings it back (10-22). Over when the record says the turn is.
       const writing=force&&!initial?loaded.filter(m=>m.streaming):[];

@@ -145,6 +145,12 @@
     return (item.q.questions||[])[0]?.question||'DeepSeek 在问你';
   }
   function renderAsk(me,s){
+    if(window.pendingCardsUI?.owns()){
+      const box=$('cvOpts');
+      if(box.dataset.owner==='deepseek'){box.querySelector('.ask-pill')?.remove();delete box.dataset.owner;}
+      if(askOpen())closeSheet('deepseekAskSheet');
+      pendingCardsUI.show(me,s?.pending,{refresh:()=>refresh(me)}); return;
+    }
     const items=waits(me,s),box=$('cvOpts'),sig=JSON.stringify([me.id,items.map(i=>i.key),s.questions,(s.interactions||[]).map(v=>v.eventId)]);
     if(!items.length){askSig='';if(box.dataset.owner==='deepseek'){box.replaceChildren();delete box.dataset.owner;}if(askOpen())closeSheet('deepseekAskSheet');return;}
     if(sig===askSig&&box.dataset.owner==='deepseek')return;askSig=sig;
