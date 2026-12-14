@@ -1156,6 +1156,7 @@
   document.body.append(dropLine);
 
   function clearDropVisuals() {
+    delete document.documentElement.dataset.consoleDrop;
     dropLine.style.display = 'none';
     document.querySelectorAll('.is-drop-parent, .is-drop-over').forEach(n => {
       n.classList.remove('is-drop-parent', 'is-drop-over');
@@ -1193,6 +1194,7 @@
     let hoverExpandGroupId = '';
     let autoScrollFrame = 0;
     let lastClientY = startY;
+    let lastClientX = startX;
 
     const kind = convRow ? 'conv' : groupHead ? 'group' : 'project';
     const sourceNode = convRow || (groupHead ? groupHead.closest('.console-section') : projHead.closest('.tree-group'));
@@ -1206,10 +1208,17 @@
       hoverExpandGroupId = '';
     }
 
+    function refuse(text) {
+      ghost._hint.textContent = text;
+      ghost.classList.add('is-refused');
+      document.documentElement.dataset.consoleDrop = 'refused';
+    }
+
     function startDrag() {
       started = true;
       dragState = {kind, sourceKey};
       sourceNode.classList.add('is-dragging-source');
+      if (kind === 'conv') document.documentElement.dataset.consoleDrag = 'conv';
       ghost = el('div', 'console-drag-ghost');
       const top = el('div', 'console-drag-ghost-top');
       if (kind === 'conv') {
@@ -1229,9 +1238,10 @@
       const autoScrollTick = () => {
         if (!dragState) return;
         const rect = sideScroll.getBoundingClientRect();
-        if (lastClientY < rect.top + 38 && lastClientY > rect.top - 20) {
+        const nearX = lastClientX >= rect.left - 20 && lastClientX <= rect.right + 20;
+        if (nearX && lastClientY < rect.top + 38 && lastClientY > rect.top - 20) {
           sideScroll.scrollTop -= 7;
-        } else if (lastClientY > rect.bottom - 38 && lastClientY < rect.bottom + 20) {
+        } else if (nearX && lastClientY > rect.bottom - 38 && lastClientY < rect.bottom + 20) {
           sideScroll.scrollTop += 7;
         }
         autoScrollFrame = requestAnimationFrame(autoScrollTick);
@@ -1243,21 +1253,52 @@
       clearDropVisuals();
       dropTarget = null;
       if (!ghost) return;
+      ghost.classList.remove('is-refused');
       ghost.style.transform = `translate3d(${Math.min(window.innerWidth - 260, clientX + 14)}px, ${Math.min(window.innerHeight - 64, clientY + 10)}px, 0)`;
 
       const hit = document.elementFromPoint(clientX, clientY);
+      if (draggedConversation) {
+        const same = cur && cur.app === draggedConversation.app && String(cur.id) === String(draggedConversation.id);
+        if (hit?.closest('#convView .cv-bottom')) {
+          stopHoverExpand();
+          window.consoleWall?.clear();
+          if (!cur) refuse('这里不能放：先打开一条对话');
+          else if (same) refuse('这里不能放：不能引用自己');
+          else {
+            document.documentElement.dataset.consoleDrop = 'composer';
+            dropTarget = {type: 'compose'};
+            ghost._hint.textContent = '松手后：@ 引用到草稿';
+          }
+          return;
+        }
+        if (hit?.closest('#consoleAuxPane')) {
+          stopHoverExpand();
+          window.consoleWall?.clear();
+          if (same) refuse('这里不能放：这条已经在主区开着');
+          else {
+            document.documentElement.dataset.consoleDrop = 'aux';
+            dropTarget = {type: 'aux'};
+            ghost._hint.textContent = '松手后：在右栏打开';
+          }
+          return;
+        }
+      }
       if (draggedConversation && hit && main.contains(hit)) {
         stopHoverExpand();
         const result = window.consoleWall?.display(draggedConversation,clientX,clientY);
         if (result) {
-          ghost._hint.textContent = result.hint;
-          if (!result.blocked) dropTarget={type:'wall',slot:result.slot};
+          if (result.blocked) refuse(result.hint);
+          else {
+            ghost._hint.textContent = result.hint;
+            dropTarget = {type:'wall',slot:result.slot};
+          }
           return;
         }
       }
       window.consoleWall?.clear();
       if (splitOnly || !hit || !sidebar.contains(hit)) {
-        ghost._hint.textContent = '松开取消移动';
+        if (kind === 'conv') refuse('这里不能放，松开取消');
+        else ghost._hint.textContent = '松开取消移动';
         stopHoverExpand();
         return;
       }
@@ -1302,7 +1343,7 @@
       if (overNewGrp) {
         overNewGrp.classList.add('is-drop-over');
         dropTarget = {type: 'new-group'};
-        ghost._hint.textContent = '新建分组并挂靠这条对话';
+        ghost._hint.textContent = '松手后：新建分组，把它放进去';
         stopHoverExpand();
         return;
       }
@@ -1313,7 +1354,7 @@
         overGroupHead.classList.add('is-drop-over');
         const gName = overGroupHead.querySelector('.console-group-title')?.textContent || '分组';
         dropTarget = {type: 'into-group', groupId: gid, index: 0, label: gName};
-        ghost._hint.textContent = '放入分组「' + gName + '」';
+        ghost._hint.textContent = '松手后：放入分组「' + gName + '」';
         const sec = overGroupHead.closest('.console-section');
         if (sec?.classList.contains('is-collapsed') && hoverExpandGroupId !== gid) {
           stopHoverExpand();
@@ -1335,7 +1376,7 @@
           head?.classList.add('is-drop-over');
           const gName = sec.querySelector('.console-group-title')?.textContent || '分组';
           dropTarget = {type: 'into-group', groupId: gid, index: 0, label: gName};
-          ghost._hint.textContent = '放入分组「' + gName + '」';
+          ghost._hint.textContent = '松手后：放入分组「' + gName + '」';
           return;
         }
       }
@@ -1346,10 +1387,10 @@
         overSecHead.classList.add('is-drop-over');
         if (secType === 'pinned') {
           dropTarget = {type: 'into-pinned', index: 0};
-          ghost._hint.textContent = '移入置顶区';
+          ghost._hint.textContent = '松手后：移入置顶区';
         } else {
           dropTarget = {type: 'into-ungrouped'};
-          ghost._hint.textContent = '移出分组，放回默认列表';
+          ghost._hint.textContent = '松手后：移出分组，放回默认列表';
         }
         return;
       }
@@ -1367,7 +1408,7 @@
         if (ratio >= 0.28 && ratio <= 0.72 && targetZone !== 'child' && !isDescendantOf(targetKey, sourceKey)) {
           overRow.classList.add('is-drop-parent');
           dropTarget = {type: 'dock-parent', parentKey: targetKey, parentTitle: targetTitle};
-          ghost._hint.textContent = '↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下';
+          ghost._hint.textContent = '松手后：↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下';
           return;
         }
 
@@ -1379,7 +1420,7 @@
           dropLine.style.top = (before ? r.top - 1 : r.bottom + 1) + 'px';
           dropTarget = {type: 'insert-group', groupId: targetGroupId, targetKey, before};
           const g = (layout.groups || []).find(x => x.id === targetGroupId);
-          ghost._hint.textContent = '排入「' + (g?.name || '分组') + '」此位置';
+          ghost._hint.textContent = '松手后：排入「' + (g?.name || '分组') + '」这个位置';
           return;
         }
 
@@ -1389,7 +1430,7 @@
           dropLine.style.width = (r.width - 12) + 'px';
           dropLine.style.top = (before ? r.top - 1 : r.bottom + 1) + 'px';
           dropTarget = {type: 'insert-pinned', targetKey, before};
-          ghost._hint.textContent = '调整置顶顺序';
+          ghost._hint.textContent = '松手后：调整置顶顺序';
           return;
         }
 
@@ -1399,7 +1440,7 @@
           dropLine.style.width = (r.width - 12) + 'px';
           dropLine.style.top = (before ? r.top - 1 : r.bottom + 1) + 'px';
           dropTarget = {type: 'into-ungrouped'};
-          ghost._hint.textContent = '移出挂靠，放回默认列表';
+          ghost._hint.textContent = '松手后：移出挂靠，放回默认列表';
           return;
         }
 
@@ -1407,10 +1448,12 @@
         if (targetZone === 'ungrouped' && convRow.dataset.zone === 'ungrouped' && !isDescendantOf(targetKey, sourceKey)) {
           overRow.classList.add('is-drop-parent');
           dropTarget = {type: 'dock-parent', parentKey: targetKey, parentTitle: targetTitle};
-          ghost._hint.textContent = '↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下（或拖进上方分组手动排序）';
+          ghost._hint.textContent = '松手后：↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下（或拖进上方分组手动排序）';
           return;
         }
       }
+      if (overRow?.dataset.key === sourceKey) ghost._hint.textContent = '拖动以调整位置或挂靠';
+      else refuse('这里不能放');
     }
 
     function finishDrag(cancelled = false) {
@@ -1422,6 +1465,7 @@
       cancelAnimationFrame(autoScrollFrame);
       window.consoleWall?.clear();
       clearDropVisuals();
+      delete document.documentElement.dataset.consoleDrag;
       sourceNode.classList.remove('is-dragging-source');
       if (ghost) { ghost.remove(); ghost = null; }
 
@@ -1443,6 +1487,15 @@
     async function commitDrop(chosen) {
       const liveMap = buildLiveConvMap();
       if (chosen.type === 'wall') { window.consoleWall?.add(draggedConversation,chosen.slot); return; }
+      if (chosen.type === 'compose') {
+        window.referencesUI?.addChat(cur, draggedConversation);
+        $('cvText')?.focus();
+        return;
+      }
+      if (chosen.type === 'aux') {
+        openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...draggedConversation}});
+        return;
+      }
       if (chosen.type === 'reorder-group') {
         const ids = (layout.groups || []).map(g => g.id).filter(id => id !== sourceKey);
         const at = ids.indexOf(chosen.targetGroupId);
@@ -1536,6 +1589,7 @@
 
     const onMove = ev => {
       lastClientY = ev.clientY;
+      lastClientX = ev.clientX;
       if (!started) {
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
         startDrag();
@@ -1580,4 +1634,3 @@
 
   btnRecent.onclick = () => applySidebarView('recent');
   btnProjects.onclick = () => applySidebarView('projects');
-
