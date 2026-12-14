@@ -713,7 +713,7 @@ class Bridge:
         if not isinstance(text,str) or len(text)>20000 or not isinstance(ids,list) or len(ids)>5 or any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids):raise DeepSeekError('消息或图片数量超出限制',400,not_submitted=True)
         if body.get('references'):  # conversations and files (10-20: their paths go under the text); no skills
             if not getattr(self,'references',None):raise DeepSeekError('引用服务暂不可用',503,not_submitted=True)
-            if any(not isinstance(ref,dict) or ref.get('kind') not in ('chat','file','folder') for ref in body['references']):raise DeepSeekError('DeepSeek 不能用技能，只能引用对话、附文件',400,not_submitted=True)
+            if any(not isinstance(ref,dict) or ref.get('kind') not in ('chat','file','folder','quote') for ref in body['references']):raise DeepSeekError('DeepSeek 不能用技能，只能引用对话、文字和附文件',400,not_submitted=True)
             text,_=self.references.compose('deepseek',sid,text,body['references'])
         content=[{'type':'text','text':text}] if text.strip() else []
         total=0

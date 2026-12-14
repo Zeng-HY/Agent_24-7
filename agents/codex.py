@@ -1474,7 +1474,8 @@ class CodexAgent(Agent):
             from .base import rejected_send
             handler._json(
                 {**(rejected_send(body, exc) if not_submitted and sending else {}),
-                 "error": str(exc), "not_submitted": not_submitted, "code": getattr(exc, "code", None)},
+                 "error": str(exc), "not_submitted": not_submitted, "code": getattr(exc, "code", None),
+                 **({"reason_code": exc.reason_code} if getattr(exc, "reason_code", "") else {})},
                 getattr(exc, "status", 400),
             )
         except Exception:

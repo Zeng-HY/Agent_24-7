@@ -1448,6 +1448,7 @@ class ClaudeAgent(Agent):
                     "error": str(exc) if hasattr(exc, "status") else claude_control.plain_error(exc),
                     "not_submitted": bool(getattr(exc, "not_submitted", False)),
                     "code": getattr(exc, "code", None),
+                    **({"reason_code": exc.reason_code} if getattr(exc, "reason_code", "") else {}),
                 },
                 getattr(exc, "status", 409),
             )

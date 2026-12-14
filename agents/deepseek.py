@@ -401,8 +401,8 @@ class DeepSeekAgent(Agent):
             raise chats.ChatError("完全权限或自动审查需要先确认")
 
     def validate_new_references(self, refs: list) -> None:
-        if any(isinstance(r, dict) and r.get("kind") not in ("chat", "file", "folder") for r in refs):
-            raise chats.ChatError("DeepSeek 不能用技能，只能引用对话、附文件")
+        if any(isinstance(r, dict) and r.get("kind") not in ("chat", "file", "folder", "quote") for r in refs):
+            raise chats.ChatError("DeepSeek 不能用技能，只能引用对话、文字和附文件")
 
     def prepare_new_submission(self, svc, rid: str, data: dict, body: dict) -> None:
         import deepseek_control
@@ -495,7 +495,7 @@ class DeepSeekAgent(Agent):
             if body is not None and reply["not_submitted"]:
                 from .base import rejected_send
                 reply.update(rejected_send(body, exc))
-            for key in ("code", "model", "image_models"):
+            for key in ("code", "reason_code", "model", "image_models"):
                 value = getattr(exc, key, None)
                 if value is not None and value != "":
                     reply[key] = value
