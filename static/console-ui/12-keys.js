@@ -1,11 +1,3 @@
-  function hideSlashPalette() {
-    slashGen++;
-    slashPalette.hidden = true;
-    slashTargetInput = null;
-    slashMatches = [];
-    slashSelectedIdx = 0;
-  }
-
   async function fetchSlashCatalog(forNewStage) {
     const app = forNewStage ? (window.newChatUI?.currentApp?.() || Agents.ids()[0]) : cur?.app;
     const cid = forNewStage ? '' : (cur?.id || '');
@@ -45,113 +37,24 @@
     return items;
   }
 
-  function positionSlashPalette(inp) {
-    const anchor = inp.closest('.cv-row, .new-composer') || inp;
-    const r = anchor.getBoundingClientRect();
-    slashPalette.style.left = Math.max(12, r.left) + 'px';
-    slashPalette.style.width = Math.min(540, Math.max(280, r.width)) + 'px';
-    slashPalette.style.bottom = Math.max(12, window.innerHeight - r.top + 8) + 'px';
+  function withRefs(fn) {
+    if (window.referencesUI) fn(window.referencesUI);
+    else addEventListener('teleply-references-ready', () => fn(window.referencesUI), {once: true});
   }
-
-  function applySlashPick(item) {
-    if (!slashTargetInput || !item) return;
-    const inp = slashTargetInput;
-    const val = inp.value;
-    const m = val.match(/^\s*\/[^\s\n]*/);
-    const rest = m ? val.slice(m[0].length).replace(/^\s*/, '') : '';
-    const prefix = (item.text || ('/' + item.name)) + ' ';
-    inp.value = prefix + rest;
-    const pos = prefix.length;
-    inp.setSelectionRange(pos, pos);
-    inp.dispatchEvent(new Event('input', {bubbles: true}));
-    hideSlashPalette();
-    inp.focus({preventScroll: true});
-  }
-
-  function renderSlashPalette() {
-    slashPalette.replaceChildren();
-    if (!slashMatches.length || !slashTargetInput) {
-      slashPalette.hidden = true;
-      return;
-    }
-    slashMatches.forEach((item, idx) => {
-      const btn = el('button', 'console-slash-item');
-      btn.type = 'button';
-      btn.setAttribute('role', 'option');
-      btn.setAttribute('aria-selected', String(idx === slashSelectedIdx));
-      btn.append(
-        el('span', 'console-slash-cmd', item.text || ('/' + item.name)),
-        el('span', 'console-slash-desc', [item.title, item.detail].filter(Boolean).join(' · ') || '本地技能')
-      );
-      if (item.scope) btn.append(el('span', 'console-slash-scope', item.scope));
-      btn.onpointerdown = ev => ev.preventDefault();
-      btn.onclick = () => applySlashPick(item);
-      slashPalette.append(btn);
-    });
-    slashPalette.hidden = false;
-    positionSlashPalette(slashTargetInput);
-    const activeNode = slashPalette.children[slashSelectedIdx];
-    activeNode?.scrollIntoView?.({block: 'nearest'});
-  }
-
-  async function checkSlashTrigger(inp) {
-    if (!isDesktop() || !inp) { hideSlashPalette(); return; }
-    const forNew = inp.id === 'newText';
-    if (!forNew && !cur) { hideSlashPalette(); return; }
-    const val = inp.value;
-    // Match leading /command token on first line while cursor is inside that first token
-    const m = val.match(/^\/([A-Za-z0-9_:.-]{0,48})(?:\s|$)/);
-    if (!m || inp.selectionStart > 1 + m[1].length || val.includes('\n')) {
-      hideSlashPalette();
-      return;
-    }
-    const needle = m[1].toLowerCase();
-    const myGen = ++slashGen;
-    try {
-      const catalog = await fetchSlashCatalog(forNew);
-      if (myGen !== slashGen || document.activeElement !== inp) return;
-      const filtered = catalog.filter(it =>
-        !needle ||
-        String(it.name || '').toLowerCase().includes(needle) ||
-        String(it.title || '').toLowerCase().includes(needle) ||
-        String(it.detail || '').toLowerCase().includes(needle)
-      ).slice(0, 24);
-      if (!filtered.length) { hideSlashPalette(); return; }
-      slashTargetInput = inp;
-      slashMatches = filtered;
-      slashSelectedIdx = 0;
-      renderSlashPalette();
-    } catch (e) {
-      if (myGen === slashGen) hideSlashPalette();
-    }
-  }
-
-  for (const id of ['cvText', 'newText']) {
-    const inp = $(id);
-    if (!inp) continue;
-    inp.addEventListener('input', e => { if (!e.isComposing) checkSlashTrigger(inp); });
-    inp.addEventListener('click', () => checkSlashTrigger(inp));
-    inp.addEventListener('keydown', e => {
-      if (slashPalette.hidden || slashTargetInput !== inp || e.isComposing) return;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        slashSelectedIdx = (slashSelectedIdx + (e.key === 'ArrowDown' ? 1 : -1) + slashMatches.length) % slashMatches.length;
-        renderSlashPalette();
-      } else if ((e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey) || e.key === 'Tab') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        applySlashPick(slashMatches[slashSelectedIdx]);
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        hideSlashPalette();
-      }
-    }, true);
-  }
+  withRefs(refs => {
+    refs.setSlashSource(input => fetchSlashCatalog(input?.id === 'newText'));
+    refs.attach($('newText'), {owner: () => null, kinds: ['slash']});
+    const when = input => input?.id !== 'newText' && !!cur && !window.newChatUI?.isPreview?.(cur);
+    refs.registerCommand({name:'side', title:'侧问', detail:'在右栏开一条侧边对话', when,
+      run: () => openSideChatTab({parentConv:{...cur}})});
+    refs.registerCommand({name:'quote', title:'引用对话', detail:'插入 @，从候选里选一条对话', when,
+      run: input => refs.insertTrigger(input, '@')});
+    refs.registerCommand({name:'split', title:'分屏', detail:'把这条对话放进分屏', when: input => when(input) && window.consoleWall,
+      run: () => window.consoleWall.add({...cur})});
+    refs.registerCommand({name:'new', title:'新建对话', detail:'沿用这条对话的分组、文件夹和助手', when,
+      run: () => openSameDirNew(cur.app, false, groupForConvKey(cur.app + ':' + cur.id)?.id || '')});
+  });
   document.addEventListener('pointerdown', e => {
-    if (!slashPalette.hidden && e.target !== slashTargetInput && !slashPalette.contains(e.target)) {
-      hideSlashPalette();
-    }
     if (!selectionBar.contains(e.target)) hideSelection();
   }, true);
 

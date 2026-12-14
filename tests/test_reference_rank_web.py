@@ -20,8 +20,7 @@ def test_reference_request(edge, console):
             page.locator('#cvText').fill('@')
         if console:
             assert 'rank=relation' in request.value.url
-            expect(page.locator('.reference-result small').first).to_contain_text('侧问 · ')
-            assert page.locator('.reference-result small').first.inner_text().startswith('侧问 · ')
+            expect(page.locator('.reference-row .reference-row-tag').first).to_have_text('侧问')
         else:
             assert 'rank=' not in request.value.url
     finally:
@@ -41,7 +40,7 @@ def test_selected_chat_with_status_is_sent(edge):
         page.evaluate("openConv({app:'claude',id:'c1',title:'示例对话'})")
         with page.expect_request('**/api/composer/references?**'):
             page.locator('#cvText').fill('@')
-        page.locator('.reference-result').first.click()
+        page.locator('.reference-row').first.click()
         snapshot = page.evaluate("referencesUI.snapshot()")
         assert [(v['kind'], v['app'], v['id']) for v in snapshot] == [('chat', 'codex', 'sample')]
     finally:

@@ -909,7 +909,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 # 8c) Slash Command & Local Skill Autocomplete (/write -> /write-clear-chinese)
                 page.click("#cvText")
                 page.fill("#cvText", "/write")
-                page.wait_for_selector("#consoleSlashPalette:not([hidden]) .console-slash-item")
+                page.wait_for_selector("#referenceSuggestions:not([hidden]) [role=option]")
                 page.press("#cvText", "Tab")
                 self.assertEqual(page.input_value("#cvText"), "/write-clear-chinese ")
 
