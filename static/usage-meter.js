@@ -122,7 +122,7 @@
       note(context, app === 'antigravity' ? 'Antigravity 的上下文占比还读不到'
         : r?.context_state === 'waiting' ? '上下文等待更新' : '还没有上下文记录（发一条消息后会有）');
     }
-    quota.append(element('strong', '', name(app) + '额度'));
+    quota.append(element('strong', '', name(app) + ' 额度'));
     const data = entry.data;
     if (!supported(app)) note(quota, app === 'deepseek' ? 'DeepSeek 按用量计费，没有订阅额度' : name(app) + '没有可读的订阅额度');
     else if (!data && entry.loading) note(quota, '正在读…');

@@ -92,7 +92,7 @@ def test_claude_panel(page):
     button = page.locator("#usageMeter")
     button.press("Enter")
     panel = page.get_by_role("dialog")
-    for label in ["上下文", "158k / 1M tokens", "Claude额度", "每周（全部模型）"]:
+    for label in ["上下文", "158k / 1M tokens", "Claude 额度", "每周（全部模型）"]:
         expect(panel).to_contain_text(label)
     expect(panel.locator(".is-inactive")).to_contain_text("每周（Fable）")
     folder = os.environ.get("USAGE_METER_SCREENSHOTS")

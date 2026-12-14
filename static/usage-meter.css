@@ -25,7 +25,9 @@ html[data-console="1"] .usage-pop {
   background:var(--mono-menu, var(--card)); color:var(--text); box-shadow:0 12px 32px rgba(15,23,42,.16);
   font:13px/1.45 var(--mono-font, inherit);
 }
-html[data-console="1"] .usage-pop > * + * { margin-top:12px; padding-top:12px; border-top:1px solid var(--mono-mbd, var(--line)) }
+/* 12-14: remote.html styles every section and button page-wide (a card, 17px bold buttons); none of that belongs in here. */
+html[data-console="1"] .usage-pop > section { margin:0; padding:0; border:0; border-radius:0; background:none; box-shadow:none }
+html[data-console="1"] .usage-pop > :is(section, footer) + :is(section, footer) { margin-top:12px; padding-top:12px; border-top:1px solid var(--mono-mbd, var(--line)) }
 html[data-console="1"] .usage-line,
 html[data-console="1"] .usage-pop footer { display:flex; justify-content:space-between; align-items:center; gap:6px }
 html[data-console="1"] .usage-pop footer { justify-content:flex-end }
@@ -37,4 +39,4 @@ html[data-console="1"] .usage-bar > div { height:100%; border-radius:inherit; ba
 html[data-console="1"] .usage-bar > [data-level="warn"] { background:#d97706 }
 html[data-console="1"] .usage-bar > [data-level="crit"] { background:var(--red) }
 html[data-console="1"] .usage-pop small { display:block; font-size:12px; color:var(--muted) }
-html[data-console="1"] .usage-pop footer button { height:28px; border-radius:8px; border:1px solid var(--mono-mbd, var(--line)); background:transparent; color:inherit; cursor:pointer }
+html[data-console="1"] .usage-pop footer button { height:28px; min-height:0; padding:0 10px; border-radius:8px; border:1px solid var(--mono-mbd, var(--line)); background:transparent; color:inherit; font:500 12px/1 var(--mono-font, inherit); box-shadow:none; cursor:pointer }
