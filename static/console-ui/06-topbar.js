@@ -181,7 +181,7 @@
 
   document.addEventListener('teleply-linked-changed', syncBranchesTopPill);
 
-  function openConsoleBranchesPopover(anchorEl = branchesTopBtn) {
+  function openConsoleBranchesPopover(anchorEl = branchesTopBtn, focusFirst = false) {
     if (!cur) return;
     branchesMenuBox.replaceChildren();
     const items = collectBranchesForConv(cur);
@@ -202,6 +202,9 @@
           const meta = CHILD_KIND_META[b.kind] || CHILD_KIND_META.side_chat;
           const row = el('div', 'console-branch-pop-row');
 
+          const app = b.app || cur.app;
+          const key = app + ':' + b.id;
+          row.dataset.key = key;
           const mainBtn = el('button', 'console-branch-pop-main');
           mainBtn.type = 'button';
           mainBtn.insertAdjacentHTML('afterbegin', Agents.icon(b.app || cur.app));
@@ -226,20 +229,32 @@
             }
           };
 
-          const altBtn = el('button', 'console-branch-pop-alt', preferSidePane ? '主窗' : '侧栏');
-          altBtn.type = 'button';
-          altBtn.title = preferSidePane ? '切换到主对话窗口查看' : '在右侧副窗格并排打开';
-          altBtn.onclick = ev => {
-            ev.stopPropagation();
-            closeSheet(branchesMenu.id);
-            if (preferSidePane) {
-              openConv({...b, app: b.app || cur.app, parent: b.parent || cur.id, parent_title: cur.title});
-            } else {
-              openSideChatTab({parentConv: {...cur}, sideConv: {...b, app: b.app || cur.app}});
-            }
+          const actions = el('span', 'console-branch-actions');
+          const act = (name, text, run) => {
+            const btn = el('button', 'console-branch-act', text);
+            btn.type = 'button';
+            btn.dataset.act = name;
+            btn.onclick = ev => {
+              ev.stopPropagation();
+              closeSheet(branchesMenu.id);
+              run();
+            };
+            actions.append(btn);
           };
-
-          const key = (b.app || cur.app) + ':' + b.id;
+          if (preferSidePane) {
+            act('main', '在主区打开', () => openConv({...b, app, parent: b.parent || cur.id, parent_title: cur.title}));
+          } else {
+            act('side', '在右栏打开', () => openSideChatTab({parentConv: {...cur}, sideConv: {...b, app}}));
+          }
+          if (b.status !== 'running') {
+            act('handback', '交回结论', () => {
+              const to = {...cur};
+              window.referencesUI.handback({app, id: b.id}, to, 'smart').catch(err => toast('交回没成功：' + err.message, true));
+            });
+          }
+          if (layout.docked?.[key]) {
+            act('undock', '解除挂靠', () => mutateLayout({action: 'undock_item', key}, '已解除挂靠'));
+          }
           if (window.linkedUI?.items(cur).some(r => r.app + ':' + r.id === key)) {
             const check = el('input', 'linked-check');
             check.type = 'checkbox';
@@ -249,7 +264,7 @@
             check.onchange = () => linkedUI.toggle(cur, key, check.checked);
             row.append(check);
           }
-          row.append(mainBtn, altBtn);
+          row.append(mainBtn, actions);
           sec.append(row);
         }
         branchesMenuBox.append(sec);
@@ -281,14 +296,44 @@
     branchesMenuBox.append(foot, el('div', 'console-branches-hint', 'Alt+S 新建侧问 · Alt+L 选下一条附带哪些'));
 
     openSheet(branchesMenu.id, anchorEl && !anchorEl.hidden ? anchorEl : sideChatTopBtn);
+    if (focusFirst) requestAnimationFrame(() => branchesMenuBox.querySelector(branchFocusSelector)?.focus());
   }
 
-  branchesTopBtn.onclick = () => openConsoleBranchesPopover(branchesTopBtn);
+  const branchFocusSelector = '.console-branch-pop-main, .console-branch-foot-btn';
+  branchesTopBtn.onclick = e => openConsoleBranchesPopover(branchesTopBtn, e.detail === 0);
+  branchesMenu.addEventListener('keydown', e => {
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    const mains = [...branchesMenuBox.querySelectorAll(branchFocusSelector)];
+    const row = e.target.closest('.console-branch-pop-row');
+    const main = row?.querySelector('.console-branch-pop-main');
+    const action = e.target.matches('.console-branch-act');
+    const index = mains.indexOf(action ? main : e.target);
+    let next;
+    if (e.target === branchesMenu) {
+      if (['Home', 'ArrowDown'].includes(e.key)) next = mains[0];
+      if (['End', 'ArrowUp'].includes(e.key)) next = mains.at(-1);
+    } else if (index >= 0) {
+      switch (e.key) {
+        case 'ArrowDown': next = mains[(index + 1) % mains.length]; break;
+        case 'ArrowUp': next = mains[(index + mains.length - 1) % mains.length]; break;
+        case 'Home': if (!action) next = mains[0]; break;
+        case 'End': if (!action) next = mains.at(-1); break;
+        case 'ArrowRight':
+          next = action ? e.target.nextElementSibling : row?.querySelector('.console-branch-act');
+          break;
+        case 'ArrowLeft': if (action) next = e.target.previousElementSibling || main; break;
+      }
+    }
+    if (next) {
+      e.preventDefault();
+      next.focus();
+    }
+  });
 
   const baseOpenBranchesSheet = window.openBranchesSheet;
   window.openBranchesSheet = function () {
     if (isDesktop()) {
-      openConsoleBranchesPopover(!branchesTopBtn.hidden ? branchesTopBtn : sideChatTopBtn);
+      openConsoleBranchesPopover(!branchesTopBtn.hidden ? branchesTopBtn : sideChatTopBtn, true);
       return;
     }
     return baseOpenBranchesSheet?.apply(this, arguments);
