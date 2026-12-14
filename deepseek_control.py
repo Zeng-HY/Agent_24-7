@@ -704,7 +704,10 @@ class Bridge:
             return
         raise DeepSeekError('当前轮次已变化，请核对后再发送', 409, not_submitted=True)
 
-    def send(self,body):
+    def send_planned(self, body):
+        return self.send(body, route_intent=True)
+
+    def send(self,body, *, route_intent=False):
         started=time.monotonic()
         sid=body.get('id');self.find(sid);text=body.get('text','');ids=body.get('attachments',[])
         if not isinstance(text,str) or len(text)>20000 or not isinstance(ids,list) or len(ids)>5 or any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids):raise DeepSeekError('消息或图片数量超出限制',400)
@@ -724,7 +727,7 @@ class Bridge:
             content.append({'type':'image','mediaType':'image/png','data':base64.b64encode(raw).decode(),'name':meta['name']})
         if not content:raise DeepSeekError('请输入消息或添加图片',400)
         mode=body.get('intent','steer')
-        if mode not in ('queue','steer'):raise DeepSeekError('发送模式无效',400)
+        if mode not in ('auto','send','next_invocation','after_turn','queue','steer'):raise DeepSeekError('发送模式无效',400)
         rid=body.get('request_id')
         # 0.6.6: a slash command of DeepSeek's own list runs as its box runs it; sent as a prompt, the model read the words
         command=composer_commands.parse(text)
@@ -734,7 +737,16 @@ class Bridge:
                 raise DeepSeekError('原厂命令需要在空闲时执行', 409, not_submitted=True)
             return self.command(sid,body,text.strip())
         def operation():
-            self._check_desktop_intent(sid, body)
+            details = {}
+            mode = body.get("intent", "steer")
+            if route_intent:
+                from agents.base import choose_send
+                state = self.state(sid)
+                details = choose_send(body, state["status"] == "running", state.get("turn_id"),
+                                      state["status"] == "waiting", "DeepSeek")
+                mode = "queue" if details["delivered_as"] == "queued" else "steer"
+            else:
+                self._check_desktop_intent(sid, body)
             try:
                 result=self.client.call('session/prompt',{'request':{'sessionId':sid,'requestId':rid,'mode':mode,'content':content,'clientTimeZone':'Asia/Taipei'}})
             except DeepSeekError as exc:
@@ -748,7 +760,7 @@ class Bridge:
             if ids:self._note_images(self._model_of(sid),True)
             for ident in ids:
                 meta=self.uploads.attachment(ident,sid);meta['used']=True;self.uploads._write_meta(meta)
-            return {'accepted':True,'text':'已排队' if mode=='queue' else '已交给 DeepSeek','request_id':rid}
+            return {'accepted':True, 'text':'已排队' if mode=='queue' else '已交给 DeepSeek', 'request_id':rid, **details}
         try:result=self.once(rid,sid,body,operation)
         except DeepSeekError as exc:
             self._note_send(sid,text,len(ids),started,exc)

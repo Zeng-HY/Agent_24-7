@@ -274,6 +274,7 @@ def _child_status(row):
 
 class CodexAgent(Agent):
     id = "codex"
+    supports_queue_cancel = True
     helpers = (("deploy/windows/TeleplyCodexHook.cs", "TeleplyCodexHook.exe"),)
     home_list = True
     requires_running_state = True
@@ -318,6 +319,12 @@ class CodexAgent(Agent):
             "attachments": True,
             "slash_commands": True,
             "settings": ["model", "effort", "mode"],
+            "delivery_modes_running": ['steer', 'queue'],
+            "images_in": ['send', 'steer', 'queue'],
+            "switch_target": True,
+            "can_read_local_files": True,
+            "background_tasks": False,
+            "checklist": 'update_plan',
             "send_modes": ["send", "steer", "queue"],
             "statuses": ["running", "waiting", "idle", "unknown"],
         }
@@ -1464,8 +1471,10 @@ class CodexAgent(Agent):
                     not_submitted = backend.receipt(str(body.get("id", "")), str(body["request_id"]))["state"] in ("unknown", "rejected")
                 except Exception:
                     pass
+            from .base import rejected_send
             handler._json(
-                {"error": str(exc), "not_submitted": not_submitted, "code": getattr(exc, "code", None)},
+                {**(rejected_send(body, exc) if not_submitted and "text" in body else {}),
+                 "error": str(exc), "not_submitted": not_submitted, "code": getattr(exc, "code", None)},
                 getattr(exc, "status", 400),
             )
         except Exception:
@@ -1509,7 +1518,7 @@ class CodexAgent(Agent):
         import time
         started = time.monotonic()
         def run(bridge):
-            result = bridge.send(body)
+            result = bridge.send(body, route_intent=True)
             result["accepted_at"] = int(time.time() * 1000)
             return self._with_server_ms(handler, started, result)
         self._run_codex_post(handler, body, run)
@@ -1522,6 +1531,17 @@ class CodexAgent(Agent):
 
     def http_queue(self, handler, body: dict) -> None:
         import time
+        if body.get("action") == "cancel" and not body.get("message_id"):
+            import uuid
+            import codex_control
+            _, backend = self._backend(handler.server.codex)
+            try:
+                backend.queue_action({**body, "request_id": uuid.uuid4().hex, "message_id": body.get("request_id")})
+            except codex_control.ControlError as exc:
+                if exc.code == "queue_item_missing" or "已离开队列" in str(exc):
+                    return handler._json({"reason_code": "already_sent"}, 409)
+                return handler._json({"error": str(exc)}, exc.status)
+            return handler._json({"ok": True, "state": "cancelled"})
         payload = body
         if "message_id" not in body and body.get("item_id"):
             action_map = {"steer": "promote", "remove": "delete"}
