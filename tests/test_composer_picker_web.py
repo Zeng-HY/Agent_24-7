@@ -197,3 +197,20 @@ def test_phone_flat_list(picker):
     expect(picker.locator('.reference-list [role=option]').first).to_be_visible()
     picker.eval_on_selector('#attachmentMenu [data-reference-kind=chat]', 'b=>b.click()')
     expect(picker.locator('#referencePicker')).to_be_visible()
+
+
+def test_add_chat_from_sidebar(picker):
+    p = picker
+    add = "item => referencesUI.addChat(cur, item)"
+    assert p.evaluate(add, dict(app='codex', id='sample-3', title='示例3', folder='demo')) is True
+    chip = p.locator('#referenceChips .reference-chip-main')
+    expect(chip).to_have_count(1)
+    expect(chip).to_contain_text('示例3')
+    expect(chip).to_contain_text('约 900 字')
+    assert p.evaluate(add, dict(app='codex', id='sample-3', title='示例3')) is False
+    assert p.evaluate("() => referencesUI.addChat(cur, {...cur})") is False
+    assert p.evaluate(add, dict(app='codex', id='sample-4', title='示例4')) is True
+    assert p.evaluate(add, dict(app='codex', id='sample-5', title='示例5')) is True
+    assert p.evaluate(add, dict(app='codex', id='sample-6', title='示例6')) is False
+    assert [[v['kind'], v['id'], v['carry']] for v in snapshot(p)] == [
+        ['chat', 'sample-3', 'smart'], ['chat', 'sample-4', 'smart'], ['chat', 'sample-5', 'smart']]

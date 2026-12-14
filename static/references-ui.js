@@ -19,6 +19,18 @@ function initializereferencesUI(){
   for(const [kind,title] of [['chat','引用对话'],['skill','使用技能']])for(const parent of [menu.querySelector('.sh-body'),$('attachmentMenu').querySelector('.sh-body')]){const b=el('button','menu-row',title);b.dataset.referenceKind=kind;b.onclick=()=>{dismissOverlays();if(desktop())insertTrigger(input,kind==='chat'?'@':'$');else openPicker(kind);};parent.append(b);}
   const add=el('button','icon-btn');add.id='claudeReferenceAdd';add.innerHTML=icon('plus');add.setAttribute('aria-label','添加图片、文件、对话或技能');add.onclick=()=>codexUI.openAttachments(add);$('claudeComposerTools').prepend(add);
   function identity(v){return v.kind==='quote'?'quote:'+(v.source?.app||'')+':'+(v.source?.id||'')+':'+v.text:v.kind+':'+v.app+':'+v.id;}
+  // A conversation picked from the sidebar menu (「引用到当前草稿」), same limits as picking it with @ (12-14 U2-A glue).
+  function addChat(me,item){
+    if(!me||!item?.app||item.id==null)return false;
+    if(item.app===me.app&&String(item.id)===String(me.id))return false;
+    const ref={kind:'chat',app:item.app,id:String(item.id),title:item.title||Agents.name(item.app),folder:item.folder||'',updated:item.updated||0,carry:'smart'};
+    const all=entries(me);
+    if(all.some(v=>identity(v)===identity(ref))){toast('已经在草稿里');return false;}
+    if(all.filter(v=>!isFile(v)).length>=8||all.filter(v=>v.kind==='chat').length>=3){toast('最多引用 8 项，其中对话最多 3 段',true);return false;}
+    all.push(ref);
+    try{save(me);}catch(e){all.pop();toast('引用未能保存，请释放浏览器存储空间',true);return false;}
+    refresh(me);fillSize(me,ref,'smart');return true;
+  }
   function addQuote(me,{text,source}){
     text=String(text??'').trim();
     if(!me||!text||typeof source?.app!=='string'||!source.app||typeof source.id!=='string'||!source.id)return false;
@@ -337,7 +349,7 @@ function initializereferencesUI(){
     openPicker('chat');pickerPick=onPick;panel.querySelector('b').textContent=title;
     $('referenceCaption').textContent='选择对话后，引文会放进它的草稿。';
   }
-  window.referencesUI={attach,insertTrigger,setSlashSource(fn){slashSource=fn;},registerCommand(cmd){commands.set(cmd.name,cmd);},addQuote,pickChat,onOpen(){hide();closeCarry();main.paint();},onClose(){hide();closeCarry();pickerTarget=null;pickerPick=null;},onSheetClose(id){if(id===panel.id){generation++;pickerTarget=null;pickerPick=null;}},
+  window.referencesUI={attach,insertTrigger,addChat,setSlashSource(fn){slashSource=fn;},registerCommand(cmd){commands.set(cmd.name,cmd);},addQuote,pickChat,onOpen(){hide();closeCarry();main.paint();},onClose(){hide();closeCarry();pickerTarget=null;pickerPick=null;},onSheetClose(id){if(id===panel.id){generation++;pickerTarget=null;pickerPick=null;}},
     count(){return entries().length;},snapshot(me=cur){return entries(me).filter(v=>!(isFile(v)&&v.status)).map(v=>({...v}));},
     clear(me){drafts.set(chatKey(me),[]);try{save(me);}catch(e){}refresh(me);},
     restore(me,refs){if(entries(me).length)throw Error('当前已有引用，请先处理');drafts.set(chatKey(me),(refs||[]).map(v=>({...v})));save(me);refresh(me);},openPicker,
