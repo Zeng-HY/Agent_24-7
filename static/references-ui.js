@@ -177,7 +177,8 @@ function initializereferencesUI(){
   }
   const headings=['','挂靠在这条对话下','上级和同级','同组、同文件夹','其他对话'];
   function position(s){
-    const r=s.anchor.getBoundingClientRect(),wide=desktop()&&innerWidth>=1200;
+    // The preview column needs a wide input: in the right-pane side chat or a narrow split tile the list keeps to the input's width instead of covering the next pane.
+    const r=s.anchor.getBoundingClientRect(),wide=desktop()&&innerWidth>=1200&&r.width>=480;
     preview.hidden=!wide;popup.style.width=(wide?680:Math.min(440,Math.max(280,r.width)))+'px';
     popup.style.left=Math.max(0,Math.min(r.left,innerWidth-parseFloat(popup.style.width)))+'px';
     popup.style.bottom=innerHeight-r.top+8+'px';

@@ -196,3 +196,5 @@ def test_waiting_section(four, pending):
     expect(section.locator('.mono-waiting-more')).to_have_count(0)
     rows.filter(has_text='示例二').click()
     assert page.evaluate('cur.title') == '示例二'
+    # The card's number keys listen on the main input, so opening from here lands there.
+    expect(page.locator('#cvText')).to_be_focused()

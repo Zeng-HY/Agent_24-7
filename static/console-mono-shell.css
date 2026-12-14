@@ -61,6 +61,7 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   & #consoleSidebar .chip[data-app].on { background: var(--mono-act); color: var(--mono-tx); box-shadow: none; border-color: var(--mono-bd2) }
   & :is(#consoleNewGroupBtn,.list-display,#consoleAgentStrip) { display: none !important }
   & #consoleSidebar .mono-agents { order: 3; display: flex; gap: 2px; padding: 2px 10px 6px }
+  & #consoleSidebar .mono-agents[hidden] { display: none }
   & .mono-agent { display: inline-flex; align-items: center; justify-content: center; height: 28px; min-height: 28px; min-width: 36px; padding: 0 8px; gap: 4px; border: 0; border-radius: var(--tp-r-xs); background: transparent; color: var(--mono-tx2) }
   & .mono-agent[aria-pressed="true"] { background: var(--mono-act); color: var(--mono-tx) }
   & .mono-agent-count { font-size: 12px }

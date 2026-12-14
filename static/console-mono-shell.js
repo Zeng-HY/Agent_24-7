@@ -188,6 +188,7 @@
           return button;
         }));
       }
+      agents.hidden = apps.length < 2; // One agent: a one-button filter changes nothing.
       const pending = loaded.filter(c=>!c.group && c.status === 'waiting').sort((a,b)=>b.updated-a.updated);
       waiting.hidden = !pending.length;
       waiting.replaceChildren(el('div','mono-waiting-head','等你处理 · '+pending.length));
@@ -196,7 +197,11 @@
         row.dataset.key = c.app+':'+c.id;
         row.innerHTML = Agents.icon(c.app);
         row.append(el('span','mono-waiting-title',c.title || '无标题对话'),el('span','mono-waiting-when',ago(c.updated)));
-        row.onclick = () => window.openConv(c);
+        row.onclick = () => {
+          window.openConv(c);
+          // The pending card's number keys listen on the main input: land there so 1-9 answer at once.
+          document.getElementById('cvText')?.focus({preventScroll:true});
+        };
         waiting.append(row);
       }
       if (!waitingExpanded && pending.length > 4) {
