@@ -131,21 +131,6 @@
     }
   }, true);
   function primary() { return main(null); }
-  // Keep stop available in the conversation menu while the input is occupied.
-  const menuStop=el('button','menu-row','停止当前轮');
-  menuStop.hidden=true;
-  $('convMenu').querySelector('.sh-body').append(menuStop);
-  function syncMenuStop() {
-    const row=$('cvBtn').closest('.cv-row');
-    const stop=row.querySelector('.stop-turn:not([hidden])');
-    menuStop.hidden=!stop || row.dataset.primaryAction==='stop' || !controlStateFor(cur)?.running;
-    menuStop.disabled=!!stop?.disabled;
-    const owner=cur;
-    menuStop.onclick=()=>{
-      closeSheet('convMenu');
-      if (stop?.isConnected && !stop.hidden && cur===owner && controlStateFor(owner)?.running) stop.click();
-    };
-  }
-  window.consoleInput = {desktop, decision, verify, main, primary, paint, key, restoreRejected, syncMenuStop};
+  window.consoleInput = {desktop, decision, verify, main, primary, paint, key, restoreRejected};
   updateSendButton();
 })();
