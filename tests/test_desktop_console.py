@@ -17,6 +17,7 @@ import claude_headless
 import console_layout
 import relay_controller
 import remote
+import static_parts
 from agents.claude import ClaudeAgent
 
 
@@ -521,7 +522,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     recorded_silent_headers.append((path, self.headers.get("X-Teleply-Silent") or ""))
                 if path in remote.STATIC_FILES:
                     fname, ctype = remote.STATIC_FILES[path]
-                    raw = (remote.HERE / "static" / fname).read_bytes()
+                    raw = static_parts.read(remote.HERE / "static", fname)
                     if fname == "manifest.webmanifest":
                         raw = raw.replace(b"__TELEPLY_VERSION__", remote.VERSION.encode("ascii"))
                     self._send_bytes(200, raw, ctype)

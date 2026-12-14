@@ -114,6 +114,15 @@ def fake_tree():
             {"key": "other", "name": "其他对话", "count": 0, "updated": None, "folder": "", "projectless": True, "items": []}]}]}
 
 
+def static_body(name: str) -> bytes | None:
+    """12-14: console-ui.js is served joined from its parts (static_parts.py). Test servers that read static files
+    straight from disk ask here first: the joined bytes for such a file, None for any other."""
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import static_parts
+    return static_parts.joined(HERE / "static", name)
+
+
 def handle(route, request):
     u = urlsplit(request.url)
     path, q = u.path, parse_qs(u.query)
@@ -154,6 +163,9 @@ def handle(route, request):
         return js({}, 404)
     if path.startswith("/api/"):
         return js({})
+    body = static_body(path.lstrip("/"))
+    if body is not None:
+        return route.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
     file = HERE / "static" / path.lstrip("/")
     if path != "/" and file.is_file():
         ctype = {".js": "application/javascript; charset=utf-8", ".css":"text/css; charset=utf-8", ".png": "image/png"}.get(file.suffix, "application/octet-stream")

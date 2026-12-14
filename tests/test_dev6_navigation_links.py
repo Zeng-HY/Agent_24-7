@@ -81,6 +81,9 @@ class PhoneLinks(unittest.TestCase):
                         if local=='/api/file/meta':return out({'kind':'text'})
                         if local=='/api/file':return r.fulfill(content_type='text/plain',body='AUTHORIZED FIXTURE CONTENT')
                         if local.startswith('/api/'):return out({})
+                        body = fixture.static_body(local.lstrip('/'))
+                        if body is not None:
+                            return r.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
                         file=ROOT/'static'/local.lstrip('/')
                         if file.is_file():return r.fulfill(body=file.read_bytes(),content_type='application/javascript' if file.suffix=='.js' else 'image/png')
                         r.fulfill(body='external fixture',content_type='text/plain')

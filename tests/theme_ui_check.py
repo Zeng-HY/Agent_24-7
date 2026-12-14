@@ -3,12 +3,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import mimetypes
 from playwright.sync_api import sync_playwright
-from motion_check import handle, ORIGIN
+from motion_check import handle, ORIGIN, static_body
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'build/theme-check';OUT.mkdir(parents=True,exist_ok=True)
 def route(r):
     path=urlsplit(r.request.url).path
     name=path.rsplit('/',1)[-1]
+    body = static_body(name)
+    if body is not None:
+        return r.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
     if (ROOT/'static'/name).is_file():
         return r.fulfill(path=str(ROOT/'static'/name),content_type=mimetypes.guess_type(name)[0] or 'application/octet-stream')
     if path=='/account':return r.fulfill(path=str(ROOT/'relay_account.html'),content_type='text/html')

@@ -6,6 +6,7 @@ import pytest
 
 import console_layout
 import remote
+import static_parts
 
 
 @pytest.fixture
@@ -39,6 +40,7 @@ def http_server(tmp_path):
 
 
 @pytest.mark.parametrize("installed,path,expected", [
+    (True, "/console-ui.js?v={v}", "private, max-age=31536000, immutable"),
     (True, "/theme.js?v={v}", "private, max-age=31536000, immutable"),
     (True, "/theme.js", "no-store"),
     (True, "/theme.js?v=0.0.0", "no-store"),
@@ -56,3 +58,10 @@ def test_cache_headers(http_server, monkeypatch, installed, path, expected):
 
 def test_checkout_disables_cache():
     assert remote.STATIC_LONG_CACHE is False
+
+
+def test_console_ui_is_served_joined(http_server):
+    status, headers, body = http_server[1]("/console-ui.js")
+    assert status == 200
+    assert headers["Content-Type"] == "application/javascript; charset=utf-8"
+    assert body == static_parts.read(remote.HERE / "static", "console-ui.js")

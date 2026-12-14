@@ -150,6 +150,10 @@ def render_page(machine: dict) -> bytes:
 
 
 def serve_static(route, path: str) -> bool:
+    body = fake.static_body(path.lstrip("/"))
+    if body is not None:
+        route.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
+        return True
     static_file = ROOT / "static" / path.lstrip("/")
     if path != "/" and static_file.is_file():
         ctype = {".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",

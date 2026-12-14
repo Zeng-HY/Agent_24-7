@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
 
 import codex_control  # noqa: E402
 import machines  # noqa: E402
+from motion_check import static_body
 import remote  # noqa: E402
 from agents import antigravity, legacy as agent_legacy, registry as agent_registry  # noqa: E402
 from composer_references import References  # noqa: E402
@@ -42,6 +43,10 @@ def render_page(machine: dict) -> bytes:
 
 
 def serve_static(route, path: str) -> bool:
+    body = static_body(path.lstrip("/"))
+    if body is not None:
+        route.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=body)
+        return True
     static_file = ROOT / "static" / path.lstrip("/")
     if path != "/" and static_file.is_file():
         ctype = {".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
