@@ -1487,6 +1487,7 @@ class ClaudeAgent(Agent):
                 # 12-07: claude/catalog without fresh never opens the desktop's menus, so phones may read it ahead.
                 "catalog_quiet": True,
             }
+            payload.update(claude_headless.keeper_fields(tid))
             handler._json(self.attach_capabilities_now(handler, tid, payload))
         except Exception as exc:
             handler._json({"error": str(exc)}, getattr(exc, "status", 400))
@@ -1638,11 +1639,22 @@ class ClaudeAgent(Agent):
             handler._json({"error": str(exc), "code": exc.code}, exc.status)
 
     def http_post(self, handler, sub, body):
+        if sub == "keeper":
+            value = body.get("keep_for_subagents")
+            if not isinstance(value, bool):
+                return handler._json({"error": "开关值无效"}, 400)
+            import remote
+            handler.cfg["claude_keep_for_subagents"] = value
+            remote.save_config(handler.cfg)
+            claude_headless.set_keep_enabled(value)
+            return handler._json({"keep_for_subagents": value})
         if sub == "adopt":
             return self.http_adopt(handler, body)
         return super().http_post(handler, sub, body)
 
     def http_get(self, handler, sub):
+        if sub == "keeper":
+            return handler._json({"keep_for_subagents": claude_headless.keep_enabled()})
         if sub != "tool-image":
             return super().http_get(handler, sub)
         import console_layout
