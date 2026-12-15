@@ -12329,6 +12329,22 @@
         }
       }
     },
+    "置顶（段标题）": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned"
+          }
+        }
+      }
+    },
     "取消置顶": {
       "localizations": {
         "zh-Hans": {

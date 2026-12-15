@@ -166,6 +166,14 @@ struct ChatListView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 24)
                     .plainRow()
+            } else if mineActive && (model.listSource != "all" || model.listStatus != "all")
+                        && sections.allSatisfy({ $0.rows.isEmpty }) && !model.listPageBusy && failure == nil {
+                // The groups stay on screen; under them, what Android says too: nothing matches, and 清除筛选.
+                EmptyList(model: model, searching: false) {
+                    query = ""
+                    model.clearListFilters()
+                }
+                .plainRow()
             }
         }
     }
@@ -176,7 +184,8 @@ struct ChatListView: View {
         case let .section(id, title, count, folded, group):
             let label = HStack {
                 if let folded { Text(verbatim: folded ? "▸" : "▾") }
-                if id == "__pinned__" { Text("置顶") }
+                // Its own key: the heading is "Pinned" in English, while the menu's 置顶 is "Pin".
+                if id == "__pinned__" { Text("置顶（段标题）") }
                 else if id == "__other__" { Text("其他对话") }
                 else { Text(verbatim: title) }
                 Spacer()
