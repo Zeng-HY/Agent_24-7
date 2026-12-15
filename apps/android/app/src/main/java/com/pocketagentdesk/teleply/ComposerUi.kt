@@ -1,6 +1,7 @@
 package com.pocketagentdesk.teleply
 
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,11 +12,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,10 +55,14 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -951,6 +958,52 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
 // ---------------------------------------------------------------------------------------------
 // Attachments: the ＋ menu of both composers, and the tiles inside the card.
 
+/** Pictures a drop sends the photo way (the iPhone's list); any other file goes up as a file. */
+internal val DroppedPhotoTypes = setOf("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/gif")
+
+/**
+ * Files dragged in from another app (12-15: split screen, a tablet or foldable, a phone maker's cross-app drag) go
+ * to the open conversation's draft the way 手机文件 and 手机照片 go. A drag with no file in it (text) is left alone.
+ */
+@Composable
+fun attachDropModifier(vm: ReaderViewModel, enabled: Boolean, onHover: (Boolean) -> Unit): Modifier {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val allowed by rememberUpdatedState(enabled)
+    val hover by rememberUpdatedState(onHover)
+    val target = remember(vm, activity) {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) { hover(true) }
+            override fun onExited(event: DragAndDropEvent) { hover(false) }
+            override fun onEnded(event: DragAndDropEvent) { hover(false) }
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                hover(false)
+                val drag = event.toAndroidDragEvent()
+                val clip = drag.clipData ?: return false
+                val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+                if (uris.isEmpty() || !allowed) return false
+                activity?.requestDragAndDropPermissions(drag)  // read access to the other app's files, until this activity ends
+                vm.workspace.importUris(context, uris.map { it to (context.contentResolver.getType(it) in DroppedPhotoTypes) })
+                return true
+            }
+        }
+    }
+    return Modifier.dragAndDropTarget(shouldStartDragAndDrop = { allowed }, target = target)
+}
+
+/** Over the conversation while files are dragged over it (12-15). */
+@Composable
+fun BoxScope.AttachDropHint() {
+    val p = LocalTeleply.current
+    Box(
+        Modifier.matchParentSize().padding(8.dp)
+            .background(p.page.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+            .border(2.dp, p.accent, RoundedCornerShape(16.dp))
+            .testTag("attach-drop-hint"),
+        contentAlignment = Alignment.Center,
+    ) { Text("松手把文件加到这条消息", style = MaterialTheme.typography.titleSmall, color = p.accent) }
+}
+
 /** The phone's pickers for ＋, remembered by the composer so a result still arrives after the menu closed. */
 @Stable
 class AttachPickers internal constructor(private val start: () -> Unit, private val photoPicker: () -> Unit, private val filePicker: () -> Unit, private val cameraApp: () -> Unit) {
@@ -964,8 +1017,8 @@ fun rememberAttachPickers(vm: ReaderViewModel, onNote: (String) -> Unit): Attach
     val context = LocalContext.current
     var pickerKey by remember { mutableStateOf<ChatKey?>(null) }
     var shot by rememberSaveable { mutableStateOf<Uri?>(null) }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null && vm.workspace.state.value.key == pickerKey) vm.workspace.importUri(context, uri, true) }
-    val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null && vm.workspace.state.value.key == pickerKey) vm.workspace.importUri(context, uri, false) }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PICK_MOST)) { uris -> if (uris.isNotEmpty() && vm.workspace.state.value.key == pickerKey) vm.workspace.importUris(context, uris.map { it to true }) }
+    val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty() && vm.workspace.state.value.key == pickerKey) vm.workspace.importUris(context, uris.map { it to false }) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val uri = shot
         shot = null

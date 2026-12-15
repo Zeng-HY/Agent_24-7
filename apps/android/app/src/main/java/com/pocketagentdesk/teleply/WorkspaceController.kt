@@ -12,6 +12,30 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** One message takes this many files sent up from the phone (web files-ui.js MAX_PHONE). */
+const val PHONE_FILES = 10
+/** The photo picker lets this many be chosen at once; the room left decides how many go. */
+const val PICK_MOST = 10
+
+internal data class PickPlan<T>(val take: List<Pair<T, Boolean>>, val note: String?)
+
+/** Which of several picks go (12-15): pictures while the agent has room, other files while fewer than ten. */
+internal fun <T> pickPlan(picks: List<Pair<T, Boolean>>, images: Int, files: Int, maxImages: Int): PickPlan<T> {
+    var imageRoom = (maxImages - images).coerceAtLeast(0)
+    var fileRoom = (PHONE_FILES - files).coerceAtLeast(0)
+    var skippedImages = 0
+    var skippedFiles = 0
+    val take = picks.filter { (_, image) ->
+        if (image) { if (imageRoom > 0) { imageRoom--; true } else { skippedImages++; false } }
+        else { if (fileRoom > 0) { fileRoom--; true } else { skippedFiles++; false } }
+    }
+    val note = listOfNotNull(
+        if (skippedImages > 0) "这条消息最多 $maxImages 张图片，另外 $skippedImages 张没加" else null,
+        if (skippedFiles > 0) "这条消息最多从手机传 $PHONE_FILES 个文件，另外 $skippedFiles 个没加" else null,
+    ).joinToString("；").ifBlank { null }
+    return PickPlan(take, note)
+}
+
 /**
  * [choices] holds what the composer's model and mode menus list (spec 0.4 §4.3), read beside any open pane. [cards] is
  * where each Claude timeline button stands (next-step box, task card): pressing:label, done:what was done, error:why.
@@ -416,6 +440,17 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
             }
         }
     }
+    /** Several at once (12-15): the pickers' multi-select and files dragged in from another app. Each goes the way
+     *  importUri goes; what does not fit is left out and the status line says how many. */
+    fun importUris(context: Context, picks: List<Pair<Uri, Boolean>>) {
+        val k = key ?: return
+        if (!state.value.ready || picks.isEmpty()) return
+        val uploads = saved(k).rows("uploads") { it }
+        val plan = pickPlan(picks, uploads.count { it.optBoolean("image") }, uploads.count { !it.optBoolean("image") }, catalog().params(k.app).maxImages)
+        plan.take.forEach { (uri, image) -> importUri(context, uri, image) }
+        plan.note?.let { note -> update(k) { it.copy(error = note) } }
+    }
+
     fun importUri(context:Context,uri:Uri,image:Boolean) {
         val k=key ?: return;val service=api ?: return;val synthetic=fixture
         if(!state.value.ready) return
