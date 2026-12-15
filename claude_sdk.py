@@ -110,20 +110,23 @@ def find_transcript_path(cli_session_id: str, cwd: str | None = None) -> Path | 
     return next((p for p in root.glob("*/" + name) if p.is_file()), None)
 
 
-def _record_mtime_ms(s: dict) -> int:
+def _record_time_ms(s: dict) -> int:
+    """The record's last user or assistant line (12-16: Claude appends lines with no time when a session closes)."""
     path = find_transcript_path(str(s.get("cli") or ""), s.get("cwd"))
     if not path:
         return 0
     try:
-        return int(path.stat().st_mtime * 1000)
+        st = path.stat()
     except OSError:
         return 0
+    import chats
+    return chats.claude_last_message_ms(path, st) or int(st.st_mtime * 1000)
 
 
 def _public_session(s: dict) -> dict:
     cwd = s.get("cwd") or ""
     created = _ms(s.get("created") or s.get("updated"))
-    updated = max(_ms(s.get("updated") or created), _record_mtime_ms(s))
+    updated = max(_ms(s.get("updated") or created), _record_time_ms(s))
     return dict(s, app="claude", folder=Path(cwd).name if cwd else "",
                 origin=s.get("origin") or cwd, pinned=bool(s.get("pinned", False)),
                 created=created, updated=updated, source="backend", backend_managed=True)
