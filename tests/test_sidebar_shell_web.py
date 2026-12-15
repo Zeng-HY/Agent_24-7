@@ -273,3 +273,18 @@ def test_agent_multi_source_display(four):
     source.click()
     for name, pressed in [('Codex', 'true'), ('Claude', 'true'), ('全部应用', 'false')]:
         expect(box.get_by_role('button', name=name)).to_have_attribute('aria-pressed', pressed)
+
+
+def test_agent_menu_hides_from_current_selection(four):
+    page, requests = four(chats((app, 'idle') for app in APPS))
+    for app in ['codex', 'claude']:
+        agent_button(page, app).click()
+    agent_button(page, 'claude').click(button='right')
+    box = page.locator('#monoAgentMenu')
+    with page.expect_request(lambda r: urlsplit(r.url).path == '/api/chats'):
+        box.get_by_text('不看 Claude').click()
+    # Only Codex stays; DeepSeek and the rest do not come back.
+    expect_agents(page, 'codex')
+    assert requests[-1] == 'codex'
+    agent_button(page, 'codex').click(button='right')
+    expect(box.get_by_role('button', name='不看 Codex')).to_be_disabled()

@@ -100,8 +100,10 @@
         agentBox.append(button);
       }
       option('只看 '+name,'check',convApp === id,() => applyAgents([id]));
-      option('不看 '+name,'x',selected.length > 0 && !selected.includes(id),
-        () => applyAgents(Agents.list().map(a => a.id).filter(x => x !== id)));
+      // Take it out of what is on screen now: from [Codex, Claude], 不看 Claude leaves Codex alone
+      // instead of bringing back every other agent. With only this one shown there is nothing to take out.
+      option('不看 '+name,'x',convApp === id || (selected.length > 0 && !selected.includes(id)),
+        () => applyAgents((selected.length ? selected : Agents.list().map(a => a.id)).filter(x => x !== id)));
       option('显示全部','list-checks',convApp === 'all',() => window.setConvApp('all'));
       openSheet(agentMenu.id, anchor);
     }
