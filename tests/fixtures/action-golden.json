@@ -1708,6 +1708,22 @@
             "scope": "内置命令"
           },
           {
+            "name": "plan",
+            "text": "/plan",
+            "title": "计划模式",
+            "detail": "先出计划、不改文件；后面写要计划的事",
+            "input": "要计划的事",
+            "scope": "内置命令"
+          },
+          {
+            "name": "goal",
+            "text": "/goal",
+            "title": "长任务目标",
+            "detail": "设一个目标，Claude 停下前先检查做到没有；/goal clear 清除",
+            "input": "目标",
+            "scope": "内置命令"
+          },
+          {
             "name": "deploy",
             "text": "/deploy",
             "title": "",
