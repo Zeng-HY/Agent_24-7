@@ -222,10 +222,12 @@ struct NewChatSheet: View {
         let named = chosen?["label"].string() ?? ""
         let title = modelID.isEmpty ? (defaultLabel.isEmpty ? L("默认模型") : defaultLabel) : (named.isEmpty ? (saved["new_model_label"].string().isEmpty ? modelID : saved["new_model_label"].string()) : named)
             + (effortLabel.map { " · " + $0 } ?? "")
-        let detail = modelID.isEmpty ? L("跟电脑当前设置走") : L("新对话用这个模型")
+        let defaultEffort = options["default_effort_id"].string()
+        let detail = modelID.isEmpty && !defaultEffort.isEmpty
+            ? (app == "codex" ? effortName(defaultEffort) : options["default_effort_label"].string()) : ""
         Menu {
             Group {
-                CheckRow(title: defaultLabel.isEmpty ? L("默认（电脑当前设置）") : defaultLabel, on: modelID.isEmpty) {
+                CheckRow(title: L("自动"), on: modelID.isEmpty) {
                     workspace.edit("new_model", "")
                     workspace.edit("new_model_label", "")
                     workspace.edit("new_effort", "")
@@ -267,7 +269,7 @@ struct NewChatSheet: View {
         }
         .menuOrder(.fixed)
         .disabled(!ready)
-        .accessibilityLabel(Text(LF("模型与推理强度：%@，%@", title, detail)))
+        .accessibilityLabel(Text(detail.isEmpty ? LF("模型与推理强度：%@", title) : LF("模型与推理强度：%@，%@", title, detail)))
     }
 
     // MARK: 权限 (DeepSeek)
@@ -337,10 +339,12 @@ private struct ChoiceRowLabel: View {
                     .scaledFont(15, .medium, relativeTo: .callout)
                     .foregroundStyle(Palette.ink.opacity(enabled ? 1 : 0.6))
                     .lineLimit(1)
-                Text(L(detail))
-                    .captionFont()
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(1)
+                if !detail.isEmpty {
+                    Text(L(detail))
+                        .captionFont()
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.down")
