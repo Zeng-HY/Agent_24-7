@@ -331,5 +331,10 @@ def test_console_drop_path_and_copy(native):
         assert resolves == ([{"href": path, "literal": True}] if native else [])
         assert uploads == ["说明.txt"]
         assert page.evaluate("dropMessages") == ([["attach-paths", names]] if native else [])
+        # A console copy still going up (or failed) has no upload id and no from_phone yet: it is still a copy.
+        for status in ("uploading", "failed"):
+            label = page.evaluate("""status=>filesUI.chip({kind:'file',name:'表.csv',localId:'up-x',status},
+                {remove(){},retry(){}}).textContent""", status)
+            assert "上传副本 · " in label, label
         assert errors == []
         browser.close()

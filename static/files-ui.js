@@ -184,7 +184,7 @@
   // a chip for an attached file: name, progress or failure with 重试, ×; tapping the name shows where the file is
   function chip(v,{remove,retry:again}){
     const c=el('div','reference-chip is-file'+(v.status==='failed'?' is-failed':'')),name=el('span','',label(v));name.title=v.path||v.name;
-    if(isDesktopConsole())name.prepend(v.upload||v.from_phone?'上传副本 · ':'路径引用 · ');
+    if(isDesktopConsole())name.prepend(v.upload||v.from_phone||v.localId?'上传副本 · ':'路径引用 · ');  // a console copy going up has neither upload nor from_phone yet
     if(isDesktopConsole() && v.path && !v.status){
       const target={href:v.path,literal:true,title:v.name};
       name.tabIndex=0;
