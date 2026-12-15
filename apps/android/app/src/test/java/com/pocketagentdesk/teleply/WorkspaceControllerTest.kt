@@ -73,6 +73,24 @@ class WorkspaceControllerTest {
         assertNull(plan.note)
     }
 
+    /** 12-15: a drop is read only when another app hands over its content; never a path, never 遥应's own provider. */
+    @Test fun aDropReadsOnlyAnotherAppsContent() {
+        val own = "com.pocketagentdesk.teleply"
+        val other = "content://com.android.providers.media.documents/document/image%3A12"
+        val dropped = listOf(
+            other,
+            "content://com.example.files/root/报告.pdf",
+            "file:///data/data/com.pocketagentdesk.teleply/shared_prefs/reader.xml",
+            "content://com.pocketagentdesk.teleply.fileprovider/cache/a.jpg",
+            "content://$own/x",
+            "CONTENT://com.example.files/b.txt",
+            "https://example.com/a.pdf",
+            "content:///no-authority",
+        )
+        assertEquals(listOf(other, "content://com.example.files/root/报告.pdf", "CONTENT://com.example.files/b.txt"), droppedUris(dropped, own))
+        assertEquals(emptyList<String>(), droppedUris(emptyList(), own))
+    }
+
     /** 10-27: a Claude press whose reply was lost. 核对上次操作 reads Claude again and settles it with what it found; nothing is pressed again. */
     @Test fun aLostClaudePressIsCheckedAndSettledWithoutPressingAgain()=runTest {
         val claude=key.copy(app="claude");val api=ClaudePressApi();val shown=mutableListOf<JSONObject>()
