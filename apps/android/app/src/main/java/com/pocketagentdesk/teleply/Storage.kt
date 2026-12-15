@@ -17,14 +17,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.settings by preferencesDataStore("native_settings")
-data class Preferences(val origin: String = "", val theme: String = "system", val dynamic: Boolean = false, val scope: String = "", val device: String = "", val chat: String = "", val title: String = "", val app:String="codex", val groupDelegated:Boolean=false)
+data class Preferences(val origin: String = "", val theme: String = "system", val dynamic: Boolean = false, val scope: String = "", val device: String = "", val chat: String = "", val title: String = "", val app:String="codex", val groupDelegated:Boolean=false, val listGroup:String="mine")
 class SettingsStore(private val context: Context) {
     private fun loginKey(origin: String) = stringPreferencesKey("last_login_" + serviceOrigin(origin))
     suspend fun remembered(origin: String) = context.settings.data.first()[loginKey(origin)].orEmpty()
     suspend fun rememberLogin(origin: String, name: String?) {
         context.settings.edit { if (name == null) it.remove(loginKey(origin)) else it[loginKey(origin)] = name }
     }
-    val flow = context.settings.data.map { p -> Preferences(p[stringPreferencesKey("origin")] ?: "", p[stringPreferencesKey("theme")] ?: "system", p[booleanPreferencesKey("dynamic")] ?: false, p[stringPreferencesKey("scope")] ?: "", p[stringPreferencesKey("device")] ?: "", p[stringPreferencesKey("chat")] ?: "", p[stringPreferencesKey("title")] ?: "",p[stringPreferencesKey("app")] ?: "codex", p[booleanPreferencesKey("group_delegated")] ?: false) }
+    val flow = context.settings.data.map { p -> Preferences(p[stringPreferencesKey("origin")] ?: "", p[stringPreferencesKey("theme")] ?: "system", p[booleanPreferencesKey("dynamic")] ?: false, p[stringPreferencesKey("scope")] ?: "", p[stringPreferencesKey("device")] ?: "", p[stringPreferencesKey("chat")] ?: "", p[stringPreferencesKey("title")] ?: "",p[stringPreferencesKey("app")] ?: "codex", p[booleanPreferencesKey("group_delegated")] ?: false, p[stringPreferencesKey("list_group")] ?: "mine") }
+    suspend fun listGroup(value:String) { context.settings.edit { it[stringPreferencesKey("list_group")] = value } }
     suspend fun groupDelegated(enabled:Boolean) { context.settings.edit { it[booleanPreferencesKey("group_delegated")] = enabled } }
     suspend fun source(app:String) { context.settings.edit { it[stringPreferencesKey("app")]=app;it.remove(stringPreferencesKey("chat"));it.remove(stringPreferencesKey("title")) } }
     suspend fun origin(value: String) { context.settings.edit { p -> p[stringPreferencesKey("origin")] = value; listOf("scope","device","chat","title","app").forEach { p.remove(stringPreferencesKey(it)) } } }

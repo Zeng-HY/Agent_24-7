@@ -162,7 +162,14 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val extras=j.rows("uploads") { it }.size+j.rows("references") { it }.size
     val uploading=j.rows("uploads") { it }.any { it.string("status")!="ready" }
     val canCreate=ready && !s.busy && (j.string("first_message").isNotBlank() || extras>0) && !uploading && (caps.newProjectless || folder.isNotBlank())
-    NewComposer(vm,app,catalog,j,ready,s.busy,pickers,canCreate) { if(!fixture) rememberFolder(context,app,folder);c.create() }
+    // Files dragged in from another app join the first message, as they join a conversation's draft (12-15); only where
+    // ＋ offers 手机文件.
+    var dropping by remember { mutableStateOf(false) }
+    val drop=attachDropModifier(vm,enabled=ready && catalog.allowsNewAttachments(app) && caps.attachments) { dropping=it }
+    Box(Modifier.fillMaxWidth().then(drop)) {
+        NewComposer(vm,app,catalog,j,ready,s.busy,pickers,canCreate) { if(!fixture) rememberFolder(context,app,folder);c.create() }
+        if(dropping) AttachDropHint()
+    }
     if(note.isNotBlank()) Text(note,style=MaterialTheme.typography.note,color=p.muted)
     s.newNote?.let { Text(it,style=MaterialTheme.typography.note,color=p.muted) }
     Column(Modifier.fillMaxWidth()) {
@@ -186,7 +193,13 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
             val model=models.find { it.string("id")==modelId }
             val effortLabel=model?.rows("efforts") { it }?.find { it.string("id")==effortId }?.let { e -> if(layout=="codex.v1") effortName(e.string("id")) else e.string("label") }
             val modelName=if(modelId.isBlank()) data.json("models").string("default_model_label").ifBlank { "默认模型" } else (model?.string("label")?.ifBlank { null } ?: j.string("new_model_label").ifBlank { modelId })+(effortLabel?.let { " · $it" } ?: "")
-            NewChoiceRow(TeleplyIcons.Spark,modelName,if(modelId.isBlank()) "跟电脑当前设置走" else "新对话用这个模型","模型与推理强度",ready,"模型与推理强度",480.dp,scrolls=false) { NewModelMenu(vm) }
+            val defaults=data.json("models")
+            val detail=when {
+                modelId.isNotBlank() -> ""
+                layout=="codex.v1" -> effortName(defaults.string("default_effort_id"))
+                else -> defaults.string("default_effort_label")
+            }
+            NewChoiceRow(TeleplyIcons.Spark,modelName,detail,"模型与推理强度",ready,"模型与推理强度",480.dp,scrolls=false) { NewModelMenu(vm) }
         }
         if(catalog.allowsNewPermission(app)) {
             val options=data.json("permissions").rows("options") { it }
@@ -254,7 +267,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
                 val width=with(density) { anchor.bounds.width.toDp() }.coerceAtLeast(280.dp)
                 menus?.show(MenuRequest(anchor.bounds,MenuPlacement.BelowStart,menuLabel,width=width,scrolls=scrolls,maxHeight=maxHeight,content=menu))
             }
-            .semantics(mergeDescendants=true) { contentDescription="$label：$title，$detail" }
+            .semantics(mergeDescendants=true) { contentDescription=if(detail.isBlank()) "$label：$title" else "$label：$title，$detail" }
             .padding(horizontal=4.dp,vertical=10.dp),
         verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp),
@@ -262,7 +275,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
         Icon(icon,contentDescription=null,tint=p.muted,modifier=Modifier.size(22.dp))
         Column(Modifier.weight(1f)) {
             Text(title,style=MaterialTheme.typography.bodyLarge.copy(fontSize=15.sp,fontWeight=FontWeight.Medium),color=p.text.copy(alpha=if(enabled) 1f else 0.6f),maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text(detail,style=MaterialTheme.typography.bodySmall.copy(fontSize=12.sp),color=p.muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=2.dp))
+            if(detail.isNotBlank()) Text(detail,style=MaterialTheme.typography.bodySmall.copy(fontSize=12.sp),color=p.muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=2.dp))
         }
         Icon(TeleplyIcons.ChevronDown,contentDescription=null,tint=p.muted,modifier=Modifier.size(18.dp))
     }
@@ -323,7 +336,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val model=models.find { it.string("id")==modelId }
     val efforts=model?.rows("efforts") { it }.orEmpty().map { e -> e.string("id") to if(layout=="codex.v1") effortName(e.string("id")) else e.string("label").ifBlank { e.string("id") } }
     ChoiceList(if(efforts.isEmpty()) emptyList() else listOf("" to "默认")+efforts,j.string("new_effort"),true,{ e -> c.edit("new_effort",e) }) {
-        MenuRow(options.string("default_model_label").ifBlank { "默认（电脑当前设置）" },{ c.edit("new_model","");c.edit("new_model_label","");c.edit("new_effort","") },trailing=if(modelId.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
+        MenuRow("自动",{ c.edit("new_model","");c.edit("new_model_label","");c.edit("new_effort","") },trailing=if(modelId.isBlank()) MenuTrailing.Checked else MenuTrailing.None)
         models.forEach { m ->
             val id=m.string("id")
             MenuRow(m.string("label").ifBlank { id },{ if(id!=modelId) { c.edit("new_model",id);c.edit("new_model_label",m.string("label").ifBlank { id });c.edit("new_effort","") } },trailing=if(id==modelId) MenuTrailing.Checked else MenuTrailing.None)
