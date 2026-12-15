@@ -162,7 +162,14 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     val extras=j.rows("uploads") { it }.size+j.rows("references") { it }.size
     val uploading=j.rows("uploads") { it }.any { it.string("status")!="ready" }
     val canCreate=ready && !s.busy && (j.string("first_message").isNotBlank() || extras>0) && !uploading && (caps.newProjectless || folder.isNotBlank())
-    NewComposer(vm,app,catalog,j,ready,s.busy,pickers,canCreate) { if(!fixture) rememberFolder(context,app,folder);c.create() }
+    // Files dragged in from another app join the first message, as they join a conversation's draft (12-15); only where
+    // ＋ offers 手机文件.
+    var dropping by remember { mutableStateOf(false) }
+    val drop=attachDropModifier(vm,enabled=ready && catalog.allowsNewAttachments(app) && caps.attachments) { dropping=it }
+    Box(Modifier.fillMaxWidth().then(drop)) {
+        NewComposer(vm,app,catalog,j,ready,s.busy,pickers,canCreate) { if(!fixture) rememberFolder(context,app,folder);c.create() }
+        if(dropping) AttachDropHint()
+    }
     if(note.isNotBlank()) Text(note,style=MaterialTheme.typography.note,color=p.muted)
     s.newNote?.let { Text(it,style=MaterialTheme.typography.note,color=p.muted) }
     Column(Modifier.fillMaxWidth()) {
