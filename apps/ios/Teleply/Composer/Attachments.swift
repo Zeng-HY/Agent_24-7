@@ -672,7 +672,20 @@ struct PickerSheet: View {
 struct AttachmentDrop: ViewModifier {
     let model: AppModel
     let app: String
+    /// The new conversation's first message rather than an open conversation's draft.
+    var onNew = false
     @State private var targeted = false
+
+    /// Only where ＋ offers 手机文件 and the workspace holds this view's draft: an open conversation's, or the new
+    /// conversation's (a new assistant's only with new_attachments, as its ＋ shows).
+    private var allowed: Bool {
+        guard model.workspace.ready, let key = model.workspace.key, key.app == app else { return false }
+        if onNew {
+            return key.chat == "@new" && model.workspace.pane == "new"
+                && !(model.isGeneric(app) && !model.catalog.caps(app).newAttachments)
+        }
+        return key.chat != "@new" && model.offersAttachments(app)
+    }
 
     func body(content: Content) -> some View {
         content
@@ -683,13 +696,13 @@ struct AttachmentDrop: ViewModifier {
                                          isFolder: types.contains { $0.conforms(to: .directory) },
                                          hasNonTextData: types.contains { $0.conforms(to: .data) && !$0.conforms(to: .text) && !$0.conforms(to: .url) })
                 }
-                guard !files.isEmpty, model.workspace.ready, model.offersAttachments(app) else { return false }
+                guard !files.isEmpty, allowed else { return false }
                 let openedFor = model.workspace.key
                 Task { await importDropped(files, openedFor: openedFor) }
                 return true
             }
             .overlay {
-                if targeted {
+                if targeted && allowed {
                     RoundedRectangle(cornerRadius: 16)
                         .fill(Palette.page.opacity(0.85))
                         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.accent, lineWidth: 2))
@@ -716,7 +729,7 @@ struct AttachmentDrop: ViewModifier {
 
 extension View {
     /// See AttachmentDrop.
-    func attachmentDrop(model: AppModel, app: String) -> some View {
-        modifier(AttachmentDrop(model: model, app: app))
+    func attachmentDrop(model: AppModel, app: String, onNew: Bool = false) -> some View {
+        modifier(AttachmentDrop(model: model, app: app, onNew: onNew))
     }
 }

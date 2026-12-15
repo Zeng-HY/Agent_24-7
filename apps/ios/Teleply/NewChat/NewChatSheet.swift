@@ -427,6 +427,8 @@ private struct NewComposer: View {
         .padding(.bottom, 4)
         .background(Palette.sheet, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Palette.line, lineWidth: 1))
+        // Files dragged in from another app join the first message, as they join a conversation's draft (12-15).
+        .attachmentDrop(model: model, app: app, onNew: true)
     }
 }
 
