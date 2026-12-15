@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 import chats
+import composer_commands
 from agents.claude import ClaudeAgent
 from claude_control import Controller
 
@@ -79,11 +80,16 @@ def test_usage_and_commands(backend, monkeypatch):
     sdk.probe_usage.return_value = {"available": False}
     assert agent.read_usage(svc) is svc.desktop.run.return_value
     sdk.probe_commands.return_value = {"available": True, "commands": [
-        {"name": "review", "description": "Inspect", "argument_hint": "file"}]}
+        {"name": "review", "description": "Inspect", "argument_hint": "file"},
+        {"name": "goal", "description": "Set a goal", "argument_hint": "objective"}]}
     monkeypatch.setattr(agent, "find", lambda tid: {"cwd": "project"})
     refs = SimpleNamespace(skills=lambda *_: [{"name": "review"}, {"name": "local-skill"}])
     rows = agent.commands("sdk_abc", references=refs)
-    assert [row["detail"] for row in rows if row["name"] == "review"] == ["Inspect"]
+    assert [row["detail"] for row in rows if row["name"] == "review"] == ["审查当前的代码改动"]
+    goal = next(row for row in rows if row["name"] == "goal")
+    assert goal == dict(name="goal", text="/goal", title="长任务目标", input="目标", scope="内置命令",
+                        detail="设一个目标，Claude 停下前先检查做到没有；/goal clear 清除",
+                        description="Set a goal", argument_hint="objective")
     assert next(r for r in rows if r["name"] == "review")["argument_hint"] == "file"
     assert any(r["name"] == "local-skill" for r in rows)
     sdk.probe_commands.assert_called_once_with(cwd="project")
@@ -125,6 +131,51 @@ def test_create_and_reconcile(backend, monkeypatch):
     svc.desktop.run.assert_called_once()
     assert data["id"] == "local_other"
     sdk.create_session.assert_called_once()
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("/plan 整理桌面", "整理桌面"),
+    ("/plan", None),
+    ("/goal 回复 OK 就算完成", "/goal 回复 OK 就算完成"),
+])
+def test_backend_slash_send(backend, monkeypatch, text, expected):
+    agent, sdk, ctrl, handler = backend
+    sdk.get_session.return_value = {"id": "sdk_abc"}
+    sdk.send_message.return_value = {"accepted": True}
+    handler.server.codex._begin.return_value = None
+    monkeypatch.setattr(ctrl, "delivery_plan", Mock(return_value=dict(route="idle", running=False, turn=None)))
+    agent.http_send(handler, dict(id="sdk_abc", text=text))
+    if text.startswith("/plan"):
+        sdk.set_setting.assert_called_once_with("sdk_abc", "mode", value="plan")
+    else:
+        sdk.set_setting.assert_not_called()
+    if expected is None:
+        response, status = handler._json.call_args.args
+        assert status == 409 and response["not_submitted"] is True
+        assert response["error"] == composer_commands.CLAUDE_PLAN_ON
+        sdk.send_message.assert_not_called()
+    else:
+        assert handler._json.call_args.args[0]["accepted"]
+        sdk.send_message.assert_called_once()
+        assert sdk.send_message.call_args.args == ("sdk_abc", expected)
+
+
+@pytest.mark.parametrize("text", ["/plan 整理桌面", "/plan"])
+def test_new_backend_plan(backend, text):
+    agent, sdk, _, handler = backend
+    svc = Mock(claude_sdk=handler.server.new_chats.claude_sdk)
+    data = dict(folder="project", compiled=text, permission="auto", attachments=[])
+    sdk.create_session.return_value = dict(id="sdk_abc")
+    if text == "/plan":
+        with pytest.raises(chats.InputNotSubmitted) as exc:
+            agent.run_new(svc, "r", data, Mock())
+        assert str(exc.value) == composer_commands.CLAUDE_PLAN_NEEDS_WORDS
+        sdk.create_session.assert_not_called()
+    else:
+        agent.run_new(svc, "r", data, Mock())
+        sdk.create_session.assert_called_once()
+        assert sdk.create_session.call_args.args == ("project", "整理桌面")
+        assert sdk.create_session.call_args.kwargs["permission"] == "plan"
 
 
 def test_send_stop_answer(backend):

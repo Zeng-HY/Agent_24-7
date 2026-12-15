@@ -314,6 +314,10 @@
         mutateLayout({action: 'undock_item', key}, '已解除挂靠');
       }, {icon: 'unlink'});
     }
+    if (Agents.can(c.app, 'rename') && !c.chain && !c.kind) {
+      addMenuButton(rowMenuBox, '重命名', () => startConvRename(c, anchorNode.closest('.conv') ||
+        document.querySelector('#convList .conv[data-key="' + CSS.escape(key) + '"]')), {icon: 'pencil'});
+    }
     rowMenuBox.append(el('div', 'agent-switch-divider'));
     addMenuButton(rowMenuBox, isPinned ? '取消置顶' : '置顶', () => {
       if (isPinned) mutateLayout({action: 'unpin_item', key}, '已取消置顶');
@@ -406,6 +410,48 @@
     [ids[from], ids[to]] = [ids[to], ids[from]];
     await mutateLayout({action: 'reorder_groups', group_ids: ids});
     groupHead(g)?.focus();
+  }
+
+  function startConvRename(c, row) {
+    const label = row?.querySelector('.ct');
+    if (!label) return;
+    const field = el('input', 'console-conv-rename');
+    field.value = c.title || '';
+    field.maxLength = 80;
+    let finished = false;
+    const finish = async save => {
+      if (finished) return;
+      finished = true;
+      const title = field.value.trim();
+      field.replaceWith(label);
+      if (!save || !title || title === c.title) {
+        renderConvs();
+        return;
+      }
+      try {
+        const result = await api('/api/chat/rename', {app: c.app, id: c.id, title}, 60000);
+        c.title = result.title || title;
+        label.textContent = c.title;
+        renderConvs();
+        toast('已改名');
+        window.sidebarUI?.load?.(true);
+      } catch (e) {
+        toast('没改名：' + e.message, true);
+        renderConvs();
+      }
+    };
+    field.onkeydown = e => {
+      e.stopPropagation();
+      if (!e.isComposing && (e.key === 'Enter' || e.key === 'Escape')) {
+        e.preventDefault();
+        finish(e.key === 'Enter');
+      }
+    };
+    field.onclick = field.onpointerdown = e => e.stopPropagation();
+    field.onblur = () => finish(true);
+    label.replaceWith(field);
+    field.focus();
+    field.select();
   }
 
   function startGroupRename(g) {
@@ -789,6 +835,11 @@
     };
     row.addEventListener('keydown', async ev => {
       if (ev.target !== row || ev.isComposing || ev.repeat) return;
+      if (ev.key === 'F2' && Agents.can(c.app, 'rename') && !c.chain && !c.kind) {
+        ev.preventDefault();
+        startConvRename(c, row);
+        return;
+      }
       if (c.chain && !ev.altKey && !ev.ctrlKey && !ev.shiftKey && !ev.metaKey && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) {
         if ((ev.key === 'ArrowRight') !== chainIsOpen(c.chain)) { ev.preventDefault(); toggleChain(c.chain); }
         return;

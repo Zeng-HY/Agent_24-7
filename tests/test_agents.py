@@ -364,6 +364,25 @@ class TestingAgentEndToEndTests(unittest.TestCase):
                 code, _ = self._call(server, method, path, body=payload)
                 self.assertEqual(code, 404, f"protocol 1 should not reach {method} {path}")
 
+    def test_rename_api(self):
+        server = self._make_server()
+        agents = {app: registry.get(app, include_testing=True) for app in ("testing", "claude")}
+        with patch.object(registry, "get", side_effect=agents.__getitem__):
+            for app, title, error in [
+                ("testing", "  新  名字 ", None),
+                ("testing", " ", "名字不能为空"),
+                ("testing", "字" * 81, "名字最多 80 个字"),
+                ("claude", "名字", "这个助手的对话还不能在遥应里改名"),
+            ]:
+                with self.subTest(app=app, title=title):
+                    code, body = self._call(server, "POST", "/api/chat/rename?t=secret", protocol=2,
+                                            body={"app": app, "id": "test-waiting", "title": title})
+                    if error:
+                        self.assertEqual((code, body), (400, {"error": error}))
+                    else:
+                        self.assertEqual((code, body["title"]), (200, "新 名字"))
+                        self.assertIn(("test-waiting", "新 名字"), registry.get(app).renamed)
+
     def test_testing_agent_full_chain_protocol_two(self):
         server = self._make_server()
         with patch.dict(os.environ, {"TELEPLY_TEST_AGENTS": "1"}), \

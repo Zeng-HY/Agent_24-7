@@ -440,6 +440,14 @@ class Bridge:
         return copy.deepcopy(self.listing(fresh)['top'])
     def ungrouped(self, fresh=False):
         return copy.deepcopy(self.listing(fresh)['ungrouped'])
+    def rename(self, sid, title):
+        item = self.find(sid)
+        if item.get('kind') == 'subagent':
+            raise DeepSeekError('子智能体的名字由 DeepSeek 自己起，不能改', 400)
+        self.client.call('session/rename', {'request': {'sessionId': sid, 'title': title}})
+        self.listing(fresh=True)
+        return {'ok': True, 'id': sid, 'title': title}
+
     def find(self, sid):
         if not isinstance(sid,str) or not SESSION_ID.fullmatch(sid):raise DeepSeekError('DeepSeek 对话编号无效',400)
         value=self._kept()

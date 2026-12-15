@@ -143,10 +143,11 @@ class DetectTests(Base):
         self.assertTrue(capabilities["approve"] and capabilities["waiting"] and capabilities["answer"])
         self.assertTrue(capabilities["new_projectless"])
         self.assertTrue(capabilities["stop"] and capabilities["new"] and capabilities["attachments"])
+        self.assertTrue(capabilities["slash_commands"])
         self.assertTrue(capabilities["usage"])
         self.assertEqual(capabilities["statuses"], ["running", "waiting", "idle", "unknown"])
         for name in ("open", "queue", "steer", "archive", "restore",
-                     "delete", "slash_commands", "skills"):
+                     "delete", "skills"):
             self.assertFalse(capabilities[name], name)
         self.assertEqual(capabilities["settings"], ["model", "permission"])
         self.assertTrue(capabilities["new_attachments"])
@@ -792,6 +793,71 @@ class SendTests(ControlBase):
         super().setUp()
         self.build([fake.row("a", status="CASCADE_RUN_STATUS_IDLE")],
                    transcripts={"a": [fake.record(1, "USER_INPUT", "USER_EXPLICIT", "旧消息")]})
+
+    def slash_service(self, unavailable=False):
+        hub = self.hub()
+        send_rpc = antigravity._rpc
+        rows = [{"info": {"name": name, "type": kind, "icon": "sample"}, "title": title}
+                for name, kind, title in [("plan", "SLASH_COMMAND_TYPE_SYSTEM", "Plan"),
+                                          ("compact", "SLASH_COMMAND_TYPE_SYSTEM", "Compact"),
+                                          ("write-clear-chinese", "SKILL", "写清楚")]]
+
+        def rpc(method, body, timeout):
+            if method == "GetSlashCommands":
+                self.assertEqual(body, {"cascadeId": "a"})
+                self.assertEqual(timeout, 20)
+                if unavailable:
+                    raise OSError("unavailable")
+                return {"commands": rows}
+            return send_rpc(method, body, timeout)
+
+        calls = self.enterContext(patch.object(antigravity, "_rpc", side_effect=rpc))
+        return hub, rows[0]["info"], calls
+
+    def test_slash_catalog_and_cache(self):
+        _, _, calls = self.slash_service()
+        agent = antigravity.AGENT()
+        items = agent.commands("a")
+        self.assertEqual(agent.commands("a"), items)
+        calls.assert_called_once_with("GetSlashCommands", {"cascadeId": "a"}, timeout=20)
+        self.assertEqual([row["name"] for row in items], ["plan", "compact", "write-clear-chinese"])
+        self.assertEqual((items[0]["title"], items[0]["input"], items[0]["scope"]), ("计划模式", "要做的事", "内置命令"))
+        self.assertEqual(items[1]["input"], "")
+        self.assertEqual((items[2]["scope"], items[2]["title"]), ("技能", "写清楚"))
+
+    def test_native_slash_send_and_receipt(self):
+        hub, info, _ = self.slash_service()
+        agent = antigravity.AGENT()
+        agent.send({"id": "a", "request_id": "slash-1", "text": "/plan 列出三个步骤"})
+        self.assertEqual(hub.calls("SendUserCascadeMessage")[-1]["body"]["items"],
+                         [{"item": {"slashCommand": {"info": info}}}, {"text": "列出三个步骤"}])
+        expected = "/plan列出三个步骤"
+        db = antigravity._delivery_db()
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT text FROM requests WHERE rid='slash-1'").fetchone()[0], expected)
+        self.assertEqual(antigravity._SENT["a"]["text"], expected)
+        self.append_user_input(expected)
+        self.assertTrue(agent.check("a")["delivered"])
+
+    def test_slash_without_words_and_plain_text(self):
+        hub, info, _ = self.slash_service()
+        agent = antigravity.AGENT()
+        media = [{"mimeType": "image/png", "data": "AAAA"}]
+        agent.send({"id": "a", "text": "/plan"}, media=media)
+        body = hub.calls("SendUserCascadeMessage")[-1]["body"]
+        self.assertEqual(body["items"], [{"item": {"slashCommand": {"info": info}}}])
+        self.assertEqual(body["media"], media)
+        for words in ("/nothing 你好", "你好 /plan", "/Plan 你好"):
+            agent.send({"id": "a", "text": words})
+            self.assertEqual(hub.calls("SendUserCascadeMessage")[-1]["body"]["items"], [{"text": words}])
+
+    def test_unavailable_slash_catalog_sends_text(self):
+        hub, _, calls = self.slash_service(unavailable=True)
+        agent = antigravity.AGENT()
+        self.assertEqual(agent.commands("a"), [])
+        agent.send({"id": "a", "text": "/plan 你好"})
+        self.assertEqual(hub.calls("SendUserCascadeMessage")[-1]["body"]["items"], [{"text": "/plan 你好"}])
+        self.assertEqual(sum(call.args[0] == "GetSlashCommands" for call in calls.call_args_list), 2)
 
     def test_delivery_ids_join_paged_history_without_collapsing_repeat_sends(self):
         agent = antigravity.AGENT()

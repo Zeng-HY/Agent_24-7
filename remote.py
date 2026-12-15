@@ -1256,6 +1256,39 @@ class Handler(BaseHTTPRequestHandler):
                 self.log.write(traceback.format_exc())
                 self._json({'error': f'创建侧边对话失败：{exc}'}, 500)
             return
+        if path == '/api/chat/rename':
+            try:
+                app = str(body.get('app', ''))
+                if self._app_visible(app) is False:
+                    self._json({'error': '没有这个来源'}, 404)
+                    return
+                tid = str(body.get('id', '')).strip()
+                if not tid:
+                    raise chats.ChatError('缺少对话编号')
+                title = ' '.join(str(body.get('title', '')).split())
+                if not title:
+                    raise chats.ChatError('名字不能为空')
+                if len(title) > 80:
+                    raise chats.ChatError('名字最多 80 个字')
+                agent = agent_registry.get(app)
+                if not agent.can('rename'):
+                    raise chats.ChatError('这个助手的对话还不能在遥应里改名')
+                result = agent.rename_conv(self.server, tid, title)
+                history = getattr(self, 'history', None)
+                if hasattr(history, 'invalidate'):
+                    history.invalidate()
+                if hasattr(history, 'touch'):
+                    history.touch(app, tid)
+                self._json(result)
+            except chats.ChatError as exc:
+                self._json({'error': str(exc)}, getattr(exc, 'status', 400))
+            except Exception as exc:
+                if hasattr(exc, 'status'):
+                    self._json({'error': str(exc)}, exc.status)
+                else:
+                    self.log.write(traceback.format_exc())
+                    self._json({'error': f'{type(exc).__name__}: {str(exc)[:200]}'}, 500)
+            return
         if path in ('/api/chat/archive','/api/chat/unarchive','/api/chat/delete'):  # a left swipe, 撤销, 已归档对话 (archives.py)
             try:
                 archives=self.server.archives

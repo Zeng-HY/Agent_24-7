@@ -63,6 +63,7 @@ class DeepSeekAgent(Agent):
                 "new_permission": True,
                 "fork": True,
                 "archive": True,
+                "rename": True,
                 "restore": True,
                 "delete": False,
                 "usage": False,
@@ -209,6 +210,9 @@ class DeepSeekAgent(Agent):
 
     def delete_unavailable_reason(self) -> str:
         return "DeepSeek 没有删除对话的功能，只能恢复"
+
+    def rename_conv(self, svc, conv_id: str, title: str) -> dict:
+        return {**svc.deepseek.rename(conv_id, title), "app": self.id, "via": "deepseek"}
 
     def archive_conv(self, svc, conv_id: str) -> None:
         import archives

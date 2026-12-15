@@ -15,7 +15,12 @@ CLAUDE = (
     {'name': 'init', 'title': '生成 CLAUDE.md', 'detail': '读一遍这个项目，写一份给 Claude 看的说明'},
     {'name': 'review', 'title': '审查改动', 'detail': '审查当前的代码改动'},
     {'name': 'security-review', 'title': '安全审查', 'detail': '检查当前改动里的安全问题'},
+    {'name': 'plan', 'title': '计划模式', 'detail': '先出计划、不改文件；后面写要计划的事', 'input': '要计划的事'},
+    {'name': 'goal', 'title': '长任务目标', 'detail': '设一个目标，Claude 停下前先检查做到没有；/goal clear 清除', 'input': '目标'},
 )
+CLAUDE_PLAN_ON = '已切到计划模式。这条没有发出去：在「/plan」后面写上要计划的事再发送。'
+CLAUDE_PLAN_NEEDS_WORDS = '「/plan」后面要写上要计划的事，比如「/plan 整理桌面」。'
+
 # DeepSeek's own list (commands/list) in the phone's words; its descriptions are English. export downloads a ZIP on the
 # computer, so it is left out.
 DEEPSEEK = {
@@ -32,6 +37,11 @@ def parse(text):
     """(name, the words after it) when the message is one slash command, as '/compact', '要点'; None otherwise."""
     match = LINE.fullmatch((text or '').strip())
     return ('/' + match[1], (match[2] or '').strip()) if match else None
+
+
+def plan_words(text) -> str | None:
+    command = parse(text)
+    return command[1] if command and command[0] == '/plan' else None
 
 
 def item(name, title='', detail='', input='', scope='内置命令'):
