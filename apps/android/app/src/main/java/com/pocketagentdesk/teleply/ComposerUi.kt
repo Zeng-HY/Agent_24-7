@@ -1002,6 +1002,17 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
 internal val DroppedPhotoTypes = setOf("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/gif")
 
 /**
+ * Which dropped items 遥应 reads: only another app's content (content://). A file:// path, or a content address of
+ * 遥应's own providers, would be read with 遥应's own rights instead of the sender's, so a drag could hand over
+ * 遥应's private files.
+ */
+internal fun droppedUris(uris: List<String>, ownPackage: String): List<String> = uris.filter { raw ->
+    val authority = raw.substringAfter("://", "").substringBefore('/').substringAfterLast('@')
+    raw.startsWith("content://", ignoreCase = true) && authority.isNotEmpty() &&
+        authority != ownPackage && !authority.startsWith("$ownPackage.")
+}
+
+/**
  * Files dragged in from another app (12-15: split screen, a tablet or foldable, a phone maker's cross-app drag) go
  * to the open conversation's draft the way 手机文件 and 手机照片 go. A drag with no file in it (text) is left alone.
  */
@@ -1020,10 +1031,11 @@ fun attachDropModifier(vm: ReaderViewModel, enabled: Boolean, onHover: (Boolean)
                 hover(false)
                 val drag = event.toAndroidDragEvent()
                 val clip = drag.clipData ?: return false
-                val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+                val uris = droppedUris((0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri?.toString() }, context.packageName)
+                    .map { Uri.parse(it) }
                 if (uris.isEmpty() || !allowed) return false
                 activity?.requestDragAndDropPermissions(drag)  // read access to the other app's files, until this activity ends
-                vm.workspace.importUris(context, uris.map { it to (context.contentResolver.getType(it) in DroppedPhotoTypes) })
+                vm.workspace.importUris(context, uris.map { it to (runCatching { context.contentResolver.getType(it) }.getOrNull() in DroppedPhotoTypes) })
                 return true
             }
         }
