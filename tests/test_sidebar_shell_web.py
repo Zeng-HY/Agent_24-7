@@ -198,3 +198,78 @@ def test_waiting_section(four, pending):
     assert page.evaluate('cur.title') == '示例二'
     # The card's number keys listen on the main input, so opening from here lands there.
     expect(page.locator('#cvText')).to_be_focused()
+
+
+def agent_button(page, app):
+    return page.locator(f'.mono-agent[data-app="{app}"]')
+
+
+def expect_agents(page, *selected):
+    for app in APPS:
+        expect(agent_button(page, app)).to_have_attribute('aria-pressed', str(app in selected).lower())
+
+
+def test_agent_multi_selection_and_removal(four):
+    page, requests = four(chats((app, 'idle') for app in APPS))
+    for app, selected in [('codex', ['codex']), ('claude', ['codex', 'claude']),
+                          ('codex', ['claude']), ('claude', [])]:
+        with page.expect_request(lambda r: urlsplit(r.url).path == '/api/chats') as event:
+            agent_button(page, app).click()
+        expect_agents(page, *selected)
+        value = ','.join(selected) or 'all'
+        assert requests[-1] == value
+        assert page.evaluate('convApp') == value
+        assert page.evaluate("localStorage.getItem('lbr_console_apps')") == value
+    print('全部请求', urlsplit(event.value.url).query)
+
+
+def test_agent_full_selection(four):
+    page, _ = four(chats((app, 'idle') for app in APPS))
+    for app in APPS:
+        agent_button(page, app).click()
+    expect_agents(page)
+    assert page.evaluate('convApp') == 'all'
+
+
+def test_agent_context_menu(four):
+    page, requests = four(chats((app, 'idle') for app in APPS))
+    deepseek = agent_button(page, 'deepseek')
+    deepseek.click(button='right')
+    box = page.locator('#monoAgentMenu')
+    expect(box).to_be_visible()
+    expect(box.locator('button')).to_have_text(['只看 DeepSeek', '不看 DeepSeek', '显示全部'])
+    expect(box.get_by_text('显示全部').locator('..')).to_be_disabled()
+    with page.expect_request(lambda r: urlsplit(r.url).path == '/api/chats'):
+        box.get_by_text('不看 DeepSeek').click()
+    others = page.evaluate("Agents.list().map(a => a.id).filter(id => id !== 'deepseek')")
+    expect_agents(page, *others)
+    assert requests[-1] == ','.join(others)
+    deepseek.click(button='right')
+    expect(box.get_by_text('不看 DeepSeek').locator('..')).to_be_disabled()
+    box.get_by_text('显示全部').click()
+    expect_agents(page)
+
+
+def test_agent_keyboard_menu(four):
+    page, _ = four(chats((app, 'idle') for app in APPS))
+    claude = agent_button(page, 'claude')
+    claude.focus()
+    claude.press('Enter')
+    expect_agents(page, 'claude')
+    claude.press('Shift+F10')
+    box = page.locator('#monoAgentMenu')
+    expect(box).to_be_visible()
+    expect(box.get_by_role('button', name='只看 Claude')).to_be_disabled()
+
+
+def test_agent_multi_source_display(four):
+    page, _ = four(chats((app, 'idle') for app in APPS))
+    for app in ['codex', 'claude']:
+        agent_button(page, app).click()
+    page.evaluate("window.listDisplayUI.open(document.querySelector('#consoleViewMoreBtn'))")
+    box = page.locator('#displayMenu')
+    source = box.get_by_role('button', name='来源')
+    expect(source.locator('small')).to_have_text('Codex、Claude')
+    source.click()
+    for name, pressed in [('Codex', 'true'), ('Claude', 'true'), ('全部应用', 'false')]:
+        expect(box.get_by_role('button', name=name)).to_have_attribute('aria-pressed', pressed)
