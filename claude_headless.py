@@ -108,7 +108,8 @@ _REFUSALS = {
 }
 
 
-def _refusal(reason: str, locked: bool = False, **fields) -> chats.InputNotSubmitted:
+def _refusal(reason: str, locked: bool = False, tid: str = "", **fields) -> chats.InputNotSubmitted:
+    _note(f"Claude 消息没发出去：{reason}{'（锁屏）' if locked else ''}{(' ' + tid[:14]) if tid else ''}")
     return chats.InputNotSubmitted(_REFUSALS[reason][1 if locked else 0].format(**fields))
 
 _LOCK = threading.RLock()
@@ -1524,46 +1525,46 @@ def send_existing_headless(
     if stripped.startswith("/"):
         cmd_word = stripped.split()[0].lower()
         if cmd_word in _INTERACTIVE_ONLY_COMMANDS:
-            raise _refusal("terminal_only", locked, cmd=cmd_word)
+            raise _refusal("terminal_only", locked, tid=tid, cmd=cmd_word)
         if not (silent or headless_born or locked):
             return None
 
     cli_id = str(item.get("cli") or "").strip()
     if not cli_id:
         if strict:
-            raise _refusal("no_record", locked)
+            raise _refusal("no_record", locked, tid=tid)
         return None
 
     if is_busy_headless(cli_id):
-        raise _refusal("busy", locked)
+        raise _refusal("busy", locked, tid=tid)
 
     cwd = str(item.get("cwd") or item.get("origin") or "").strip()
     if not cwd or not Path(cwd).is_dir():
         if strict:
-            raise _refusal("no_folder", locked)
+            raise _refusal("no_folder", locked, tid=tid)
         return None
 
     exe = find_claude_exe()
     if exe is None:
         if strict:
-            raise _refusal("no_cli", locked)
+            raise _refusal("no_cli", locked, tid=tid)
         return None
 
     if not can_run_headless():
         if strict:
-            raise _refusal("not_logged_in", locked)
+            raise _refusal("not_logged_in", locked, tid=tid)
         return None
 
     occupied = desktop_occupied_cli_ids()
     if cli_id.lower() in occupied or tid.lower() in occupied:
         if strict:
-            raise _refusal("open_in_window", locked)
+            raise _refusal("open_in_window", locked, tid=tid)
         return None
     if OCCUPANCY_UNKNOWN in occupied and not headless_born:
         # Nobody can tell whether Claude Desktop holds it. One Teleply created is not in a window unless Desktop
         # has adopted it, and then it is no longer "headless" in the list.
         if strict:
-            raise _refusal("unknown_window", locked)
+            raise _refusal("unknown_window", locked, tid=tid)
         return None
 
     request_id = str(body.get("request_id", ""))
@@ -1587,7 +1588,7 @@ def send_existing_headless(
         if kept is None:
             with _LOCK:
                 if _KEEPERS.get(cli_id.lower(), {}).get("busy"):
-                    raise _refusal("busy", locked)
+                    raise _refusal("busy", locked, tid=tid)
             kept = _spawn_turn(
                 exe,
                 cli_id=cli_id,
@@ -1644,6 +1645,7 @@ def create_sidechat_headless(
     context: str = "",
     mode: str = "side_chat",
     settings: dict | None = None,
+    images: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Create and send a native Claude SideChat (`btw`) or Fork (`--fork-session`) headlessly."""
     exe = find_claude_exe()
@@ -1665,6 +1667,7 @@ def create_sidechat_headless(
     if context:
         prompt_text = f"{context}\n\n{prompt_text}"
 
+    user_msg = build_stream_user_message(prompt_text, images or [])
     new_cli_id = str(uuid.uuid4())
     new_tid = f"local_{new_cli_id}"
     title = chats.one_line(clean_text, 60) or "侧边提问"
@@ -1711,7 +1714,6 @@ def create_sidechat_headless(
         permission_mode=perm_cli,
         spawned_from=spawned_from,
     )
-    user_msg = build_stream_user_message(prompt_text, [])
     _proc, errors, exited, got_result = _spawn_turn(
         exe,
         cli_id=new_cli_id,
@@ -1727,7 +1729,7 @@ def create_sidechat_headless(
         fork_from_cli=fork_from_cli,
         spawned_from=spawned_from,
     )
-    _wait_transcript_delivery(tpath, offset, prompt_text, False, exited, errors, got_result)
+    _wait_transcript_delivery(tpath, offset, prompt_text, bool(images), exited, errors, got_result)
     write_session_index(
         new_cli_id,
         cwd=cwd,

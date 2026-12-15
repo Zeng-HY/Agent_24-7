@@ -866,6 +866,7 @@ function openConv(c, fromHistory = false) {
   window.genericAgentUI?.onOpen(cur);
   window.relayUI?.onOpen(cur);
   window.linkedUI?.onOpen(cur);
+  window.threadMarks?.onOpen(cur);
   if (window.consoleInput?.desktop()) updateSendButton();
   window.navigationUI?.onOpen();
   loadConv(true);
@@ -990,6 +991,7 @@ function renderMsgs(list, note) {
   window.readingUI?.decorateRows(rows);
   window.newChatUI?.decorateRows(rows);
   window.interactionUI?.decorate(rows);
+  window.threadMarks?.decorateRows(rows, list);
   // Replies that arrive while the conversation is on screen run out smoothly (reading-ui.js, 10-22). Not on the first
   // paint, not older pages put in front, and not a pile of new rows at once (回到最新, back from the background).
   const keys = new Set(rows.map(r => r.key));
@@ -1009,6 +1011,8 @@ function renderMsgs(list, note) {
         window.workspaceUI?.renderOutbox(n,row.workspace);
       } else if (row.custom) {
         window.codexUI?.renderCard(n,row.custom);
+      } else if (row.mark) {
+        window.threadMarks.render(n,row.mark);
       } else if (row.items) {
         n.className = 'tools'; let summary = n.querySelector('summary');
         if (!summary) { summary = el('summary'); n.prepend(summary); }
@@ -1593,6 +1597,7 @@ async function refreshStatus() {
         if (listRevision === null) listRevision = rev;
         else if (rev !== listRevision && Date.now() - listLoadedAt >= 3000) { listRevision = rev; loadConvs(); }
       }
+      window.consoleLayoutRevision?.(status.layout_revision);
     }
   } catch (e) {
     if (seq === statusSeq) serviceOnline = false;

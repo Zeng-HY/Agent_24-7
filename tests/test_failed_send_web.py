@@ -120,7 +120,7 @@ def test_waiting_row_for_failures(scene):
     start(scene, chat="c4")
     waiting = scene.page.locator(".mono-waiting")
     expect(waiting.locator(".mono-waiting-head")).to_have_text("等你处理 · 1")
-    waiting.get_by_text("1 条没发出去").click()
+    waiting.locator(".mono-waiting-failed .mono-waiting-row").click()
     bubble = scene.page.locator('[data-outbox-rid="r-fail"]')
     expect(bubble).to_be_focused()
     assert scene.page.evaluate("cur.id") == "c4"

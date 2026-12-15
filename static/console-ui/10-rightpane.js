@@ -236,6 +236,7 @@
         tab.status = 'running';
         renderAuxTabStrip();
         fetchLayout();
+        window.threadMarks?.refresh?.(effParent, true);
         window.readingUI ? readingUI.loadList(false, true) : loadConvs();
       },
       onTitleChange(newTitle, newStatus) {

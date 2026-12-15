@@ -91,3 +91,17 @@ def test_leave_account_disposes_control(shell, method):
     shell.center.Controls.Remove.assert_called_once_with(remote)
     assert shell.remote is None
     shell.remote_ready.clear.assert_called_once()
+
+
+def test_restore_writes_a_log_line(shell):
+    # 12-14 dev.91 on the real machine: no 「窗口恢复」 line, because the controller's logger is `_log`.
+    shell.c = SimpleNamespace(page="status", _log=Mock())
+    shell.console.Width, shell.console.Height = 1200, 800
+    shell.form.WindowState = "Minimized"
+    shell._on_form_resize(None, None)
+    shell._sleep_webviews()
+    shell.form.WindowState = "Maximized"
+    shell._on_form_resize(None, None)
+    shell.c._log.assert_called_once()
+    line = shell.c._log.call_args.args[0]
+    assert line.startswith('窗口恢复：状态 Maximized，睡过 4 个网页组件') and '1200×800' in line

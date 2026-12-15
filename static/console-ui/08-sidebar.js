@@ -284,6 +284,8 @@
 
   function openConvRowMenu(c, anchorNode, {open} = {}) {
     const key = c.app + ':' + c.id;
+    const target = c.chain ? c.chain.latest : c;
+    const inChain = chainByKey.has(key);
     const isPinned = (layout.pinned || []).includes(key);
     const curGroup = groupForConvKey(key);
     const curParent = layout.docked?.[key] || '';
@@ -291,20 +293,21 @@
     rowMenuBox.replaceChildren();
 
     const curKey = cur ? cur.app + ':' + cur.id : '';
-    addMenuButton(rowMenuBox, '打开', () => open ? open() : window.openConv({...c}), {icon: 'message-square'});
+    addMenuButton(rowMenuBox, c.chain ? '打开最新一段' : '打开', () => open ? open() : window.openConv({...c}), {icon: 'message-square'});
+    if (c.chain) addMenuButton(rowMenuBox, chainIsOpen(c.chain) ? '收起各段' : '展开各段', () => toggleChain(c.chain), {icon: 'chevron-right'});
     addMenuButton(rowMenuBox, '在右栏打开', () => {
-      openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...c}});
+      openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...target}});
     }, {icon: 'panel-right-open'});
-    if (window.consoleWall) addMenuButton(rowMenuBox, consoleWall.has(c) ? '定位到分屏' : '加入分屏', () => consoleWall.add(c), {icon: 'columns-2'});
+    if (window.consoleWall) addMenuButton(rowMenuBox, consoleWall.has(target) ? '定位到分屏' : '加入分屏', () => consoleWall.add(target), {icon: 'columns-2'});
     rowMenuBox.append(el('div', 'agent-switch-divider'));
     if (cur && key !== curKey && typeof window.referencesUI?.addChat === 'function') {
-      addMenuButton(rowMenuBox, '引用到当前草稿', () => referencesUI.addChat(cur, c), {icon: 'message-square-quote'});
+      addMenuButton(rowMenuBox, '引用到当前草稿', () => referencesUI.addChat(cur, target), {icon: 'message-square-quote'});
     }
-    if (cur && key !== curKey && curParent !== curKey && !layout.docked?.[curKey] && !isDescendantOf(curKey, key)) {
+    if (!inChain && cur && key !== curKey && curParent !== curKey && !layout.docked?.[curKey] && !isDescendantOf(curKey, key)) {
       addMenuButton(rowMenuBox, '挂到当前对话下', () => mutateLayout({action: 'move_item', key,
         target_kind: 'parent', target_id: curKey, meta: convMetaFor(c), parent_meta: convMetaFor(cur)}), {icon: 'git-branch'});
     }
-    addMenuButton(rowMenuBox, '挂到另一条对话下…', () => openDockParentDialog(c), {icon: 'link'});
+    if (!inChain) addMenuButton(rowMenuBox, '挂到另一条对话下…', () => openDockParentDialog(c), {icon: 'link'});
 
     if (curParent) {
       addMenuButton(rowMenuBox, '解除挂靠', () => {
@@ -612,23 +615,31 @@
     return convApp.split(',').includes(c.app);
   }
 
-  function buildDesktopConvRow(c, {zone = 'ungrouped', groupId = '', parentConv = null, manualChild = false, branchSummary = null, onToggleBranches = null} = {}) {
+  function buildDesktopConvRow(c, {zone = 'ungrouped', groupId = '', parentConv = null, manualChild = false, chainSegment = false, branchSummary = null, onToggleBranches = null} = {}) {
     const key = c.app + ':' + c.id;
     const isChild = !!parentConv;
     const isLive = c.status === 'running' || c.status === 'waiting';
     const row = el('div', 'conv console-conv-row' + (isChild ? ' is-child conv-child' : c.group ? ' conv-group' : '') + (isLive ? ' is-live' : ''));
     row.dataset.key = key;
     row.dataset.zone = zone;
+    if (c.chain) { row.classList.add('console-chain-row'); row.dataset.chainId = c.chain.chain_id; }
     row.tabIndex = 0;
-    row.setAttribute('aria-label', [Agents.name(c.app), c.title, isLive && (c.status === 'waiting' ? '等待处理' : '运行中')].filter(Boolean).join('，'));
+    row.setAttribute('aria-label', [c.chain && ('接力链 ' + c.chain.segs.length + ' 段'), Agents.name(c.app), c.title, isLive && (c.status === 'waiting' ? '等待处理' : '运行中')].filter(Boolean).join('，'));
     rowPreviews.set(row, c);
     if (groupId) row.dataset.groupId = groupId;
     if (manualChild) row.dataset.manualDocked = '1';
 
     // Left Column: Crisp Brand Icon Avatar + Live Status Dot
     const avatar = el('span', 'console-row-avatar');
-    avatar.title = Agents.name(c.app);
-    avatar.insertAdjacentHTML('afterbegin', Agents.icon(c.app));
+    if (c.chain) {
+      const apps = chainApps(c.chain);
+      avatar.classList.add('console-chain-avatar');
+      avatar.title = apps.map(a => Agents.name(a)).join(' → ');
+      avatar.innerHTML = '<span class="console-chain-icons" aria-hidden="true">' + apps.map(a => Agents.icon(a)).join('<span class="console-chain-sep">›</span>') + '</span>';
+    } else {
+      avatar.title = Agents.name(c.app);
+      avatar.insertAdjacentHTML('afterbegin', Agents.icon(c.app));
+    }
     if (isLive) {
       const dot = el('span', 'console-avatar-dot' + (c.status === 'waiting' ? ' waiting' : ''));
       avatar.append(dot);
@@ -637,7 +648,9 @@
     // Right Column: Title + Time/Menu, Status/Folder + Unified Branch Pill, Calm Preview
     const body = el('div', 'console-row-main');
     const l1 = el('div', 'c1');
-    if (isChild) {
+    if (chainSegment) {
+      l1.append(el('span', 'console-child-tag kind-relay', '接力'));
+    } else if (isChild) {
       const effectiveKind = manualChild && !c.kind ? 'manual' : (c.kind || 'side_chat');
       const kindMeta = CHILD_KIND_META[effectiveKind] || CHILD_KIND_META.side_chat;
       l1.append(el('span', 'console-child-tag ' + kindMeta.cls, kindMeta.tag));
@@ -645,7 +658,7 @@
     l1.append(el('span', 'ct', c.title || '无标题对话'));
     const singleLine = root.dataset.consoleSkin === 'glass' && root.dataset.consoleSummary !== '1';
     if (singleLine && c.status === 'waiting') l1.append(el('span', 'console-meta-status waiting', '待处理'));
-    else if (c.updated && !(singleLine && branchSummary)) {
+    else if (c.updated && !(singleLine && (branchSummary || c.chain))) {
       const time = ago(c.updated);
       l1.append(el('span', 'cm', singleLine && /^\d{2}-\d{2} /.test(time) ? time.slice(0,5) : time));
     }
@@ -694,6 +707,18 @@
         l2.append(el('span', 'console-meta-folder', metaLabel));
       }
 
+      if (c.chain) {
+        const open = chainIsOpen(c.chain);
+        const pill = el('button', 'console-dock-pill console-chain-pill' + (open ? ' is-open' : ''));
+        pill.type = 'button';
+        pill.setAttribute('aria-expanded', String(open));
+        pill.title = open ? '收起各段' : '展开各段';
+        const caret = el('span', 'console-chain-caret');
+        caret.innerHTML = Icons.svg('chevron-right', {size: 12});
+        pill.append(caret, el('span', '', c.chain.segs.length + ' 段'));
+        pill.onclick = e => { e.stopPropagation(); toggleChain(c.chain); };
+        if (singleLine) l1.append(pill); else l2.append(pill);
+      }
       if (branchSummary && branchSummary.total > 0 && onToggleBranches) {
         const pill = el('button', 'console-dock-pill console-branch-pill' + (branchSummary.open ? ' is-open' : '') + (branchSummary.running > 0 ? ' has-running' : ''));
         pill.type = 'button';
@@ -743,6 +768,16 @@
     const activate = ev => {
       if (Date.now() < suppressClickUntil) return;
       if (c.group) { toggleFold(c); return; }
+      if (c.chain) {
+        if (ev?.shiftKey) openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...c.chain.latest}});
+        else openConv(c.chain.latest);
+        return;
+      }
+      if (chainSegment) {
+        if (ev?.shiftKey) openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...c}});
+        else openConv(c);
+        return;
+      }
       // Shift+Click on any conversation, or clicking a side_chat child of the active main conversation, opens side-by-side in right pane!
       if (ev?.shiftKey || (c.kind === 'side_chat' && parentConv && cur && parentConv.app === cur.app && parentConv.id === cur.id)) {
         openSideChatTab({parentConv: parentConv || (cur ? {...cur} : null), sideConv: {...c}});
@@ -754,6 +789,10 @@
     };
     row.addEventListener('keydown', async ev => {
       if (ev.target !== row || ev.isComposing || ev.repeat) return;
+      if (c.chain && !ev.altKey && !ev.ctrlKey && !ev.shiftKey && !ev.metaKey && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) {
+        if ((ev.key === 'ArrowRight') !== chainIsOpen(c.chain)) { ev.preventDefault(); toggleChain(c.chain); }
+        return;
+      }
       if (ev.altKey && ['ArrowUp', 'ArrowDown'].includes(ev.key)) {
         const group = zone === 'group' && layout.groups.find(g => g.id === groupId);
         const items = zone === 'pinned' && (layout.pinned_sort || 'manual') === 'manual' ? layout.pinned :
@@ -789,10 +828,66 @@
   }
 
   const dockShowAll = new Set();
+  const CHAIN_OPEN_KEY = 'lbr_console_chain_open';
+  const chainOpen = new Set((() => { try { return JSON.parse(localStorage.getItem(CHAIN_OPEN_KEY) || '[]'); } catch (e) { return []; } })());
+  const chainShut = new Set();
+  let chainByKey = new Map();
+  function saveChainOpen() { try { localStorage.setItem(CHAIN_OPEN_KEY, JSON.stringify([...chainOpen].slice(-200))); } catch (e) {} }
+  function buildChainIndex(liveMap) {
+    const index = new Map();
+    for (const ch of layout.chains || []) {
+      // resolveConvByKey returns a placeholder for any well-formed key; count only segments the list or the meta cache knows.
+      const segs = (ch.keys || []).filter(k => !index.has(k) && (liveMap.has(k) || !!layout.meta_cache?.[k])).map(k => resolveConvByKey(k, liveMap)).filter(Boolean);
+      if (segs.length < 2) continue;
+      const latest = segs.find(s => s.app + ':' + s.id === ch.latest) || segs[segs.length - 1];
+      const view = {chain_id: ch.chain_id, keys: segs.map(s => s.app + ':' + s.id), segs, latest};
+      for (const k of view.keys) index.set(k, view);
+    }
+    return index;
+  }
+  function chainApps(view) {
+    const apps = view.segs.map(s => s.app);
+    if (view.latest !== view.segs[view.segs.length - 1]) apps.push(view.latest.app);
+    return apps.filter((a, i) => i === 0 || a !== apps[i - 1]).slice(-3);
+  }
+  function chainIsOpen(view) {
+    const curKey = cur ? cur.app + ':' + cur.id : '';
+    const onOlder = !!curKey && curKey !== view.latest.app + ':' + view.latest.id && view.keys.includes(curKey);
+    return chainOpen.has(view.chain_id) || (onOlder && !chainShut.has(view.chain_id));
+  }
+  function toggleChain(view) {
+    if (chainIsOpen(view)) { chainOpen.delete(view.chain_id); chainShut.add(view.chain_id); }
+    else { chainOpen.add(view.chain_id); chainShut.delete(view.chain_id); }
+    saveChainOpen();
+    renderConvs();
+  }
+  function foldChains(convs, seen) {
+    const out = [];
+    for (const c of convs) {
+      const view = chainByKey.get(c.app + ':' + c.id);
+      if (!view) { out.push(c); continue; }
+      if (seen.has(view.chain_id)) continue;
+      seen.add(view.chain_id);
+      out.push({...view.latest, chain: view});
+    }
+    return out;
+  }
 
   function appendConversationWithChildren(container, c, {zone, groupId = '', dockedChildrenMap, liveMap, depth = 0}) {
     const key = c.app + ':' + c.id;
-    const unifiedKids = depth < 3 ? collectBranchesForConv(c, liveMap, dockedChildrenMap) : [];
+    const kidPairs = [];
+    if (depth < 3) {
+      const seenKids = new Set();
+      for (const owner of c.chain ? c.chain.segs : [c]) {
+        for (const ch of collectBranchesForConv(owner, liveMap, dockedChildrenMap)) {
+          const k = ch.app + ':' + ch.id;
+          if (seenKids.has(k) || chainByKey.has(k)) continue;
+          seenKids.add(k);
+          kidPairs.push([ch, owner]);
+        }
+      }
+    }
+    const unifiedKids = kidPairs.map(p => p[0]);
     const totalCount = Math.max(unifiedKids.length, depth < 3 ? (Number(c.child_count) || 0) : 0);
     const hasManualDocked = unifiedKids.some(ch => ch.manualDocked);
     const activeChildInside = !!(cur && unifiedKids.some(ch => ch.app === cur.app && ch.id === cur.id));
@@ -832,16 +927,24 @@
     });
     if (c.group) row.setAttribute('aria-expanded', String(convFolds.has(convKey(c))));
     container.append(row);
+    if (c.chain && chainIsOpen(c.chain)) {
+      const segRail = el('div', 'console-children-rail console-chain-rail');
+      for (const seg of c.chain.segs) {
+        if (seg === c.chain.latest) continue;
+        segRail.append(buildDesktopConvRow(seg, {zone: 'chain', groupId, parentConv: c.chain.latest, chainSegment: true}));
+      }
+      if (segRail.childNodes.length) container.append(segRail);
+    }
 
     if (totalCount > 0 && isExpanded) {
       const rail = el('div', 'console-children-rail');
       const limited = unifiedKids.length > 3 && !dockShowAll.has(key);
-      for (const ch of limited ? unifiedKids.slice(0, 3) : unifiedKids) {
+      for (const [ch, owner] of limited ? kidPairs.slice(0, 3) : kidPairs) {
         const isManual = !!ch.manualDocked;
         const childRow = buildDesktopConvRow(ch, {
           zone: isManual ? 'child' : 'auto-child',
           groupId,
-          parentConv: c,
+          parentConv: owner,
           manualChild: isManual,
         });
         rail.append(childRow);
@@ -911,6 +1014,8 @@
 
     const searchInput = document.querySelector('.conversation-search input');
     const isSearching = !!(searchInput && searchInput.value.trim());
+    chainByKey = !isSearching && (!convApp || convApp === 'all') ? buildChainIndex(liveMap) : new Map();
+    const chainSeen = new Set();
 
     // Build reverse map: parentKey -> [childKey, ...]
     const dockedChildrenMap = new Map();
@@ -928,7 +1033,7 @@
       // 1) Pinned Section
       const pinnedKeys = (layout.pinned || []).filter(k => !dockedChildSet.has(k));
       pinnedKeys.forEach(k => claimedTopLevel.add(k));
-      const pinnedConvs = sortGroupItems(pinnedKeys, layout.pinned_sort || 'manual', liveMap).filter(matchesAppFilter);
+      const pinnedConvs = foldChains(sortGroupItems(pinnedKeys, layout.pinned_sort || 'manual', liveMap).filter(matchesAppFilter), chainSeen);
 
       if (pinnedConvs.length > 0) {
         const sec = el('div', 'console-section' + (layout.pinned_collapsed ? ' is-collapsed' : ''));
@@ -958,7 +1063,7 @@
       for (const g of layout.groups || []) {
         (g.items || []).forEach(k => claimedTopLevel.add(k));
         const groupConvsAll = sortGroupItems(g.items || [], g.sort || 'manual', liveMap);
-        const groupConvs = groupConvsAll.filter(matchesAppFilter);
+        const groupConvs = foldChains(groupConvsAll.filter(matchesAppFilter), chainSeen);
 
         const sec = el('div', 'console-section console-custom-group' + (g.collapsed ? ' is-collapsed' : ''));
         sec.dataset.groupId = g.id;
@@ -1063,7 +1168,7 @@
     const baseList = window.interactionUI?.list(convItems) || convItems || [];
     const remaining = isSearching
       ? baseList
-      : baseList.filter(c => !claimedTopLevel.has(c.app + ':' + c.id));
+      : foldChains(baseList.filter(c => !claimedTopLevel.has(c.app + ':' + c.id)), chainSeen);
 
     const hasOrganizedSections = !isSearching && ((layout.pinned || []).length > 0 || (layout.groups || []).length > 0);
     if (hasOrganizedSections) {
@@ -1092,7 +1197,7 @@
           previousGroup = heading;
         }
         const key = convKey(c);
-        if (c.group || c.child_count || c.children?.length || c.branches?.length ||
+        if (c.chain || c.group || c.child_count || c.children?.length || c.branches?.length ||
             dockedChildrenMap.has(key) || convMoreKids.get(key)?.length) {
           const tree = document.createDocumentFragment();
           appendConversationWithChildren(tree, c, {zone: 'ungrouped', dockedChildrenMap, liveMap});
@@ -1156,6 +1261,7 @@
   document.body.append(dropLine);
 
   function clearDropVisuals() {
+    delete document.documentElement.dataset.consoleDrop;
     dropLine.style.display = 'none';
     document.querySelectorAll('.is-drop-parent, .is-drop-over').forEach(n => {
       n.classList.remove('is-drop-parent', 'is-drop-over');
@@ -1193,6 +1299,7 @@
     let hoverExpandGroupId = '';
     let autoScrollFrame = 0;
     let lastClientY = startY;
+    let lastClientX = startX;
 
     const kind = convRow ? 'conv' : groupHead ? 'group' : 'project';
     const sourceNode = convRow || (groupHead ? groupHead.closest('.console-section') : projHead.closest('.tree-group'));
@@ -1206,10 +1313,17 @@
       hoverExpandGroupId = '';
     }
 
+    function refuse(text) {
+      ghost._hint.textContent = text;
+      ghost.classList.add('is-refused');
+      document.documentElement.dataset.consoleDrop = 'refused';
+    }
+
     function startDrag() {
       started = true;
       dragState = {kind, sourceKey};
       sourceNode.classList.add('is-dragging-source');
+      if (kind === 'conv') document.documentElement.dataset.consoleDrag = 'conv';
       ghost = el('div', 'console-drag-ghost');
       const top = el('div', 'console-drag-ghost-top');
       if (kind === 'conv') {
@@ -1229,9 +1343,10 @@
       const autoScrollTick = () => {
         if (!dragState) return;
         const rect = sideScroll.getBoundingClientRect();
-        if (lastClientY < rect.top + 38 && lastClientY > rect.top - 20) {
+        const nearX = lastClientX >= rect.left - 20 && lastClientX <= rect.right + 20;
+        if (nearX && lastClientY < rect.top + 38 && lastClientY > rect.top - 20) {
           sideScroll.scrollTop -= 7;
-        } else if (lastClientY > rect.bottom - 38 && lastClientY < rect.bottom + 20) {
+        } else if (nearX && lastClientY > rect.bottom - 38 && lastClientY < rect.bottom + 20) {
           sideScroll.scrollTop += 7;
         }
         autoScrollFrame = requestAnimationFrame(autoScrollTick);
@@ -1243,21 +1358,52 @@
       clearDropVisuals();
       dropTarget = null;
       if (!ghost) return;
+      ghost.classList.remove('is-refused');
       ghost.style.transform = `translate3d(${Math.min(window.innerWidth - 260, clientX + 14)}px, ${Math.min(window.innerHeight - 64, clientY + 10)}px, 0)`;
 
       const hit = document.elementFromPoint(clientX, clientY);
+      if (draggedConversation) {
+        const same = cur && cur.app === draggedConversation.app && String(cur.id) === String(draggedConversation.id);
+        if (hit?.closest('#convView .cv-bottom')) {
+          stopHoverExpand();
+          window.consoleWall?.clear();
+          if (!cur) refuse('这里不能放：先打开一条对话');
+          else if (same) refuse('这里不能放：不能引用自己');
+          else {
+            document.documentElement.dataset.consoleDrop = 'composer';
+            dropTarget = {type: 'compose'};
+            ghost._hint.textContent = '松手后：@ 引用到草稿';
+          }
+          return;
+        }
+        if (hit?.closest('#consoleAuxPane')) {
+          stopHoverExpand();
+          window.consoleWall?.clear();
+          if (same) refuse('这里不能放：这条已经在主区开着');
+          else {
+            document.documentElement.dataset.consoleDrop = 'aux';
+            dropTarget = {type: 'aux'};
+            ghost._hint.textContent = '松手后：在右栏打开';
+          }
+          return;
+        }
+      }
       if (draggedConversation && hit && main.contains(hit)) {
         stopHoverExpand();
         const result = window.consoleWall?.display(draggedConversation,clientX,clientY);
         if (result) {
-          ghost._hint.textContent = result.hint;
-          if (!result.blocked) dropTarget={type:'wall',slot:result.slot};
+          if (result.blocked) refuse(result.hint);
+          else {
+            ghost._hint.textContent = result.hint;
+            dropTarget = {type:'wall',slot:result.slot};
+          }
           return;
         }
       }
       window.consoleWall?.clear();
       if (splitOnly || !hit || !sidebar.contains(hit)) {
-        ghost._hint.textContent = '松开取消移动';
+        if (kind === 'conv') refuse('这里不能放，松开取消');
+        else ghost._hint.textContent = '松开取消移动';
         stopHoverExpand();
         return;
       }
@@ -1302,7 +1448,7 @@
       if (overNewGrp) {
         overNewGrp.classList.add('is-drop-over');
         dropTarget = {type: 'new-group'};
-        ghost._hint.textContent = '新建分组并挂靠这条对话';
+        ghost._hint.textContent = '松手后：新建分组，把它放进去';
         stopHoverExpand();
         return;
       }
@@ -1313,7 +1459,7 @@
         overGroupHead.classList.add('is-drop-over');
         const gName = overGroupHead.querySelector('.console-group-title')?.textContent || '分组';
         dropTarget = {type: 'into-group', groupId: gid, index: 0, label: gName};
-        ghost._hint.textContent = '放入分组「' + gName + '」';
+        ghost._hint.textContent = '松手后：放入分组「' + gName + '」';
         const sec = overGroupHead.closest('.console-section');
         if (sec?.classList.contains('is-collapsed') && hoverExpandGroupId !== gid) {
           stopHoverExpand();
@@ -1335,7 +1481,7 @@
           head?.classList.add('is-drop-over');
           const gName = sec.querySelector('.console-group-title')?.textContent || '分组';
           dropTarget = {type: 'into-group', groupId: gid, index: 0, label: gName};
-          ghost._hint.textContent = '放入分组「' + gName + '」';
+          ghost._hint.textContent = '松手后：放入分组「' + gName + '」';
           return;
         }
       }
@@ -1346,10 +1492,10 @@
         overSecHead.classList.add('is-drop-over');
         if (secType === 'pinned') {
           dropTarget = {type: 'into-pinned', index: 0};
-          ghost._hint.textContent = '移入置顶区';
+          ghost._hint.textContent = '松手后：移入置顶区';
         } else {
           dropTarget = {type: 'into-ungrouped'};
-          ghost._hint.textContent = '移出分组，放回默认列表';
+          ghost._hint.textContent = '松手后：移出分组，放回默认列表';
         }
         return;
       }
@@ -1367,7 +1513,7 @@
         if (ratio >= 0.28 && ratio <= 0.72 && targetZone !== 'child' && !isDescendantOf(targetKey, sourceKey)) {
           overRow.classList.add('is-drop-parent');
           dropTarget = {type: 'dock-parent', parentKey: targetKey, parentTitle: targetTitle};
-          ghost._hint.textContent = '↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下';
+          ghost._hint.textContent = '松手后：↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下';
           return;
         }
 
@@ -1379,7 +1525,7 @@
           dropLine.style.top = (before ? r.top - 1 : r.bottom + 1) + 'px';
           dropTarget = {type: 'insert-group', groupId: targetGroupId, targetKey, before};
           const g = (layout.groups || []).find(x => x.id === targetGroupId);
-          ghost._hint.textContent = '排入「' + (g?.name || '分组') + '」此位置';
+          ghost._hint.textContent = '松手后：排入「' + (g?.name || '分组') + '」这个位置';
           return;
         }
 
@@ -1389,7 +1535,7 @@
           dropLine.style.width = (r.width - 12) + 'px';
           dropLine.style.top = (before ? r.top - 1 : r.bottom + 1) + 'px';
           dropTarget = {type: 'insert-pinned', targetKey, before};
-          ghost._hint.textContent = '调整置顶顺序';
+          ghost._hint.textContent = '松手后：调整置顶顺序';
           return;
         }
 
@@ -1399,7 +1545,7 @@
           dropLine.style.width = (r.width - 12) + 'px';
           dropLine.style.top = (before ? r.top - 1 : r.bottom + 1) + 'px';
           dropTarget = {type: 'into-ungrouped'};
-          ghost._hint.textContent = '移出挂靠，放回默认列表';
+          ghost._hint.textContent = '松手后：移出挂靠，放回默认列表';
           return;
         }
 
@@ -1407,10 +1553,12 @@
         if (targetZone === 'ungrouped' && convRow.dataset.zone === 'ungrouped' && !isDescendantOf(targetKey, sourceKey)) {
           overRow.classList.add('is-drop-parent');
           dropTarget = {type: 'dock-parent', parentKey: targetKey, parentTitle: targetTitle};
-          ghost._hint.textContent = '↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下（或拖进上方分组手动排序）';
+          ghost._hint.textContent = '松手后：↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下（或拖进上方分组手动排序）';
           return;
         }
       }
+      if (overRow?.dataset.key === sourceKey) ghost._hint.textContent = '拖动以调整位置或挂靠';
+      else refuse('这里不能放');
     }
 
     function finishDrag(cancelled = false) {
@@ -1422,6 +1570,7 @@
       cancelAnimationFrame(autoScrollFrame);
       window.consoleWall?.clear();
       clearDropVisuals();
+      delete document.documentElement.dataset.consoleDrag;
       sourceNode.classList.remove('is-dragging-source');
       if (ghost) { ghost.remove(); ghost = null; }
 
@@ -1443,6 +1592,15 @@
     async function commitDrop(chosen) {
       const liveMap = buildLiveConvMap();
       if (chosen.type === 'wall') { window.consoleWall?.add(draggedConversation,chosen.slot); return; }
+      if (chosen.type === 'compose') {
+        window.referencesUI?.addChat(cur, draggedConversation);
+        $('cvText')?.focus();
+        return;
+      }
+      if (chosen.type === 'aux') {
+        openSideChatTab({parentConv: cur ? {...cur} : null, sideConv: {...draggedConversation}});
+        return;
+      }
       if (chosen.type === 'reorder-group') {
         const ids = (layout.groups || []).map(g => g.id).filter(id => id !== sourceKey);
         const at = ids.indexOf(chosen.targetGroupId);
@@ -1536,6 +1694,7 @@
 
     const onMove = ev => {
       lastClientY = ev.clientY;
+      lastClientX = ev.clientX;
       if (!started) {
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
         startDrag();
@@ -1580,4 +1739,3 @@
 
   btnRecent.onclick = () => applySidebarView('recent');
   btnProjects.onclick = () => applySidebarView('projects');
-

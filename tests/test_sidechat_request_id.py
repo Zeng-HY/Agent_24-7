@@ -128,7 +128,7 @@ def test_ag_to_codex_draft_images(monkeypatch):
     assert payload["request_id"] == "b"*32 and payload["attachments"] == ["img"]
     assert payload["parent"] == data["parent"] and payload["app"] == "codex"
     assert "> 片段" in payload["text"] and "请查看这些图片" in payload["text"]
-    for override in ({"draft_id": ""}, {"attachments": ["img"]*2}, {"app": "claude"},
+    for override in ({"draft_id": ""}, {"attachments": ["img"]*2},
                      {"parent": {"app":"codex", "id":"one"}, "mode":"fork"}):
         with pytest.raises(ValueError):
             layout.create_console_sidechat(server, {**data, **override})

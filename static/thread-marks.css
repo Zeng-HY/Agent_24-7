@@ -1,1 +1,18 @@
-/* ↳ rows in the main thread (lane C1). */
+/* 主对话正文里的挂靠标记行（12-14 C1）。 */
+#cvMsgs > .thread-mark {
+  display:flex; align-items:center; gap:6px; margin:6px 0; padding:2px 0;
+  font-size:12px; line-height:18px; font-weight:400;
+  color:var(--mono-tx3, var(--muted)); background:transparent; border:0;
+}
+.thread-mark .mark, .thread-mark .mark-img {width:14px; height:14px; flex:none}
+.thread-mark-title {
+  color:var(--mono-tx2, var(--text)); max-width:40ch;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.thread-mark-actions {display:inline-flex; gap:4px; margin-left:6px; opacity:0}
+.thread-mark:hover .thread-mark-actions, .thread-mark:focus-within .thread-mark-actions {opacity:1}
+html[data-console="1"] #cvMsgs .thread-mark .thread-mark-act {
+  min-height:22px; height:22px; padding:0 8px; font-size:12px; font-weight:400; font-family:inherit;
+  color:inherit; background:transparent; border:1px solid var(--mono-bd, var(--line)); border-radius:var(--tp-r-sm); cursor:pointer;
+}
+html[data-console="1"] #cvMsgs .thread-mark .thread-mark-act:hover {color:var(--mono-tx, var(--text))}

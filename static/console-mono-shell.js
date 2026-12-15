@@ -7,6 +7,20 @@
 
   let shellHooks = {};
   let waitingExpanded = false;
+  let failedExpanded = false;
+  function conversationTitle(items, target) {
+    for (const item of items) {
+      if (item.app === target.app && item.id === target.id && item.title) return item.title;
+      if (item.children) {
+        const title = conversationTitle(item.children, target);
+        if (title) return title;
+      }
+    }
+  }
+  function preview(value, limit) {
+    const chars = Array.from(value);
+    return chars.length > limit ? chars.slice(0,limit).join('')+'…' : value;
+  }
   function mount(hooks) {
     if (hooks && typeof hooks === 'object') shellHooks = hooks;
     if (!root.matches(scope)) return destroy();
@@ -193,14 +207,49 @@
       const failed = window.workspaceUI?.failures?.() || [];
       waiting.hidden = !pending.length && !failed.length;
       waiting.replaceChildren(el('div','mono-waiting-head','等你处理 · '+(pending.length+failed.length)));
-      if(failed.length){
-        const latest=failed[0];
-        const row=el('button','mono-waiting-row mono-waiting-failed');
-        row.title=Array.from(latest.text).slice(0,40).join('');
-        row.append(el('span','mono-waiting-mark','!'),el('span','mono-waiting-title',failed.length+' 条没发出去'),
-          el('span','mono-waiting-when',new Date(latest.started).toTimeString().slice(0,5)));
-        row.onclick=()=>window.workspaceUI.focusFailure(latest.rid);
-        waiting.append(row);
+      for (const [index,item] of failed.slice(0,failedExpanded ? failed.length : 3).entries()) {
+        const container = el('div','mono-waiting-item mono-waiting-failed');
+        container.dataset.rid = item.rid;
+        const row = el('button','mono-waiting-row');
+        const title = item.title || conversationTitle(loaded,item) || '找不到原对话';
+        const message = item.text.replace(/\s+/g,' ').trim();
+        const chars = Array.from(item.text);
+        const date = new Date(item.started);
+        const when = date.toDateString() === new Date().toDateString()
+          ? date.toTimeString().slice(0,5) : (date.getMonth()+1)+'月'+date.getDate()+'日';
+        row.title = title+'：'+chars.slice(0,80).join('');
+        row.setAttribute('aria-label','没发出去的消息，在「'+title+'」：'+chars.slice(0,40).join(''));
+        row.append(el('span','mono-waiting-mark','!'));
+        row.insertAdjacentHTML('beforeend',Agents.icon(item.app));
+        row.append(el('span','mono-waiting-title',preview(message,16)||'（只有图片或附件）'),
+          el('span','mono-waiting-when',when),el('span','mono-waiting-conv','没发出去 · '+preview(title,12)));
+        row.onclick = async () => {
+          const r = await window.workspaceUI.focusFailure(item.rid);
+          if (r === 'no_chat') toast('打不开原对话。这条可以点 × 清掉',true);
+          if (r === 'no_bubble') toast('在原对话里没找到这条消息。这条可以点 × 清掉',true);
+        };
+        const dismiss = el('button','mono-waiting-dismiss','×');
+        dismiss.type = 'button';
+        dismiss.title = '清掉这条';
+        dismiss.setAttribute('aria-label',dismiss.title);
+        dismiss.onclick = () => window.workspaceUI.dismissRid(item.rid);
+        row.onkeydown = e => {
+          if (e.isComposing || !['Delete','Backspace'].includes(e.key)) return;
+          e.preventDefault();
+          dismiss.onclick();
+          const neighbor = failed[index+1] || failed[index-1];
+          requestAnimationFrame(() => {
+            const button = neighbor && waiting.querySelector('[data-rid="'+CSS.escape(neighbor.rid)+'"] .mono-waiting-row');
+            (button || document.getElementById('cvText')).focus();
+          });
+        };
+        container.append(row,dismiss);
+        waiting.append(container);
+      }
+      if (!failedExpanded && failed.length > 3) {
+        const more = el('button','mono-waiting-more','还有 '+(failed.length-3)+' 条没发出去');
+        more.onclick = () => {failedExpanded = true; sync();};
+        waiting.append(more);
       }
       for (const c of pending.slice(0,waitingExpanded ? pending.length : 4)) {
         const row = el('button','mono-waiting-row');

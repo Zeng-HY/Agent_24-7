@@ -101,6 +101,19 @@ def _is_btw_session(conv_id: str) -> bool:
     return False
 
 
+def _btw_kind(conv_id: str) -> str:
+    """Identify the origin of a side chat, or return an empty string for ordinary chats."""
+    if not _is_btw_session(conv_id):
+        return ""
+    item = next((s for s in chats.claude_sessions(100000) if s["id"] == conv_id), None)
+    return "teleply" if item is not None and item.get("headless") is True else "desktop"
+
+
+def _refuse(tid: str, reason: str, text: str) -> chats.InputNotSubmitted:
+    claude_headless._note(f"Claude 消息没发出去：{reason} {tid[:14]}")
+    return chats.InputNotSubmitted(text)
+
+
 @lru_cache(maxsize=4096)
 def _child_details(path, log_stamp, meta_stamp, owner_alive: bool | None = None):
     try:
@@ -301,7 +314,7 @@ class ClaudeAgent(Agent):
         if self._owned_sdk(server, conv_id):
             return {"capabilities": {"backend_managed": True, "adopt_desktop": True,
                                      "settings": ["model", "effort", "fast", "mode"]}}
-        if conv_id and _is_btw_session(conv_id):
+        if conv_id and _btw_kind(conv_id) == "desktop":
             return readonly_child(_BTW_READONLY_NOTE)
         return None
 
@@ -1345,10 +1358,9 @@ class ClaudeAgent(Agent):
             raise chats.InputNotSubmitted("当前轮次已结束或不支持排队")
         if sdk is None:
             silent = body.get("silent") is True
-            btw = _is_btw_session(tid)
-            # A side chat stays read-only for phones; only the PC console (silent) writes to it.
-            if btw and not silent:
-                raise chats.InputNotSubmitted(_BTW_READONLY_NOTE)
+            btw = _btw_kind(tid)
+            if btw == "desktop" and not silent:
+                raise _refuse(tid, "btw_readonly", _BTW_READONLY_NOTE)
             try:
                 target_item = chats.find(self.id, tid)
             except chats.ChatError:
@@ -1361,6 +1373,13 @@ class ClaudeAgent(Agent):
             # with the desktop usable they keep the window route.
             locked = (not silent and not headless_born and target_item is not None and no_draft
                       and claude_headless.desktop_locked())
+            busy_cli = str((target_item or {}).get("cli") or "")
+            if (headless_born and busy_cli and codex_control.recordable(str(body.get("request_id", "")))
+                    and claude_headless.is_busy_headless(busy_cli)):
+                from agents.base import send_details
+                queued = claude_headless.queue_delivery(handler.server, target_item, tid, text, images, body,
+                                                        send_details(body, "queued", "backend_session"))
+                return self._with_server_ms(handler, started, queued)
             if headless_born or locked or (silent and target_item is not None and no_draft):
                 headless_res = claude_headless.send_existing_headless(
                     handler, target_item, tid, text, images, body, allow_window_fallback=not btw, locked=locked
@@ -1373,11 +1392,11 @@ class ClaudeAgent(Agent):
                     return self._with_server_ms(handler, started, headless_res)
             if btw:
                 # The Claude window has no tab for a side chat, so nothing below (the window route) may run for it.
-                raise chats.InputNotSubmitted(_BTW_READONLY_NOTE)
+                raise _refuse(tid, "btw_window", _BTW_READONLY_NOTE)
             if target_item is not None and claude_headless.is_busy_headless(str(target_item.get("cli") or "")):
                 # Teleply's own windowless turn is still writing this conversation: the window must not start a second
                 # writer. (No login check here: this only reads Teleply's own list of running turns.)
-                raise chats.InputNotSubmitted("Claude 还在处理上一条消息，这条没发出去。等它答完再发。")
+                raise _refuse(tid, "busy_window", "Claude 还在处理上一条消息，这条没发出去。等它答完再发。")
         # 11-26: every Claude send keeps a delivery record, words or pictures. The phone's 核对 reads it (so a message
         # that did arrive is never reported as 没收到), and a resend of the same number gets the first result back
         # instead of reaching Claude twice. A picture send always began its record, as before; a word-only send does
@@ -1519,8 +1538,8 @@ class ClaudeAgent(Agent):
             return
         def run():
             silent = body.get("silent") is True or handler.headers.get("X-Teleply-Silent") == "1"
-            if _is_btw_session(tid) and not silent:
-                raise chats.InputNotSubmitted(_BTW_READONLY_NOTE)
+            if not silent and _btw_kind(tid) == "desktop":
+                raise _refuse(tid, "btw_readonly", _BTW_READONLY_NOTE)
             rid = body.get("request_id")
             ledger = handler.server.codex
             if codex_control.recordable(rid):

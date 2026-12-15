@@ -86,7 +86,7 @@ def test_claude_target_gets_context(scene, headless):
 
 def test_native_gets_nothing(scene, headless, monkeypatch):
     server, digest = scene
-    create(server, parent=dict(app="claude", id="p"), app="claude", mode="side_chat", carry="smart")
+    create(server, parent=dict(app="claude", id="p"), app="claude", mode="fork", carry="smart")
     assert headless.call_args.kwargs["context"] == ""
     backend = Mock()
     backend.fork.return_value = {"id": "forked"}

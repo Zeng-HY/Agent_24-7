@@ -36,6 +36,7 @@ MAX_ITEMS_PER_GROUP = 500
 MAX_PINNED = 200
 MAX_DOCKED = 1000
 MAX_PROJECTS = 300
+MAX_CHAINS = 300
 UNDO_SECONDS = 10
 UNDO_KEEP = 20
 STRUCTURE = ('pinned', 'pinned_sort', 'pinned_collapsed', 'groups', 'docked', 'project_order')
@@ -127,6 +128,7 @@ class ConsoleLayoutStore:
             "pinned_collapsed": False,
             "groups": [],
             "docked": {},
+            "chains": [],
             "project_order": [],
             "meta_cache": {},
         }
@@ -216,6 +218,32 @@ class ConsoleLayoutStore:
                     entry["default_agent"] = agent
                 groups.append(entry)
         base["groups"] = groups
+
+        # 3b) Relay chains: a chain keeps at most one place in pinned + groups, stored under its latest key
+        chains = self.relations.relay_chains(MAX_CHAINS) if self.relations is not None else []
+        base["chains"] = chains
+        latest_of: dict[str, str] = {}
+        for ch in chains:  # newest chain first; a key already taken stays with that chain
+            if ch["latest"] in docked_children:
+                continue
+            for k in ch["keys"]:
+                latest_of.setdefault(k, ch["latest"])
+        placed: set[str] = set()
+
+        def place(items: list[str]) -> list[str]:
+            out: list[str] = []
+            for k in items:
+                lk = latest_of.get(k)
+                if lk is None:
+                    out.append(k)
+                elif lk not in placed:
+                    placed.add(lk)
+                    out.append(lk)
+            return out
+
+        base["pinned"] = place(base["pinned"])
+        for g in groups:
+            g["items"] = place(g["items"])
 
         # 4) Normalize project_order
         raw_po = raw.get("project_order")
@@ -507,11 +535,16 @@ class ConsoleLayoutStore:
             raw_index = body.get("index")
             idx = int(raw_index) if isinstance(raw_index, (int, float)) and not isinstance(raw_index, bool) else None
 
+            chain_keys = next((ch["keys"] for ch in state.get("chains", []) if key in ch["keys"]), [])
+            if chain_keys and target_kind == "parent":
+                raise ValueError("接力链里的对话暂时不能挂到别的对话下")
+            drop = {key, *chain_keys}
+
             if target_kind == "pinned":
                 self._undock(state, key)
                 for g in state["groups"]:
-                    g["items"] = [x for x in g["items"] if x != key]
-                state["pinned"] = [x for x in state["pinned"] if x != key]
+                    g["items"] = [x for x in g["items"] if x not in drop]
+                state["pinned"] = [x for x in state["pinned"] if x not in drop]
                 pos = len(state["pinned"]) if idx is None else max(0, min(len(state["pinned"]), idx))
                 state["pinned"].insert(pos, key)
                 state["pinned_collapsed"] = False
@@ -524,11 +557,11 @@ class ConsoleLayoutStore:
                 hit = next((g for g in state["groups"] if g["id"] == gid), None)
                 if not hit:
                     raise ValueError("找不到目标分组")
-                was_in_same = key in hit["items"]
+                was_in_same = any(k in hit["items"] for k in drop)
                 self._undock(state, key)
-                state["pinned"] = [x for x in state["pinned"] if x != key]
+                state["pinned"] = [x for x in state["pinned"] if x not in drop]
                 for g in state["groups"]:
-                    g["items"] = [x for x in g["items"] if x != key]
+                    g["items"] = [x for x in g["items"] if x not in drop]
                 pos = len(hit["items"]) if idx is None else max(0, min(len(hit["items"]), idx))
                 hit["items"].insert(pos, key)
                 hit["collapsed"] = False
@@ -559,16 +592,18 @@ class ConsoleLayoutStore:
 
             if target_kind == "ungrouped":
                 self._undock(state, key)
-                state["pinned"] = [x for x in state["pinned"] if x != key]
+                state["pinned"] = [x for x in state["pinned"] if x not in drop]
                 for g in state["groups"]:
-                    g["items"] = [x for x in g["items"] if x != key]
+                    g["items"] = [x for x in g["items"] if x not in drop]
                 return self._write_unlocked(state)
 
             raise ValueError("未知的目标挂靠位置")
 
         if action == "unpin_item":
             key = valid_conv_key(body.get("key"))
-            state["pinned"] = [x for x in state["pinned"] if x != key]
+            chain_keys = next((ch["keys"] for ch in state.get("chains", []) if key in ch["keys"]), [])
+            drop = {key, *chain_keys}
+            state["pinned"] = [x for x in state["pinned"] if x not in drop]
             return self._write_unlocked(state)
 
         if action == "undock_item":
@@ -632,7 +667,7 @@ def layout_rows(layout: dict, catalog: list[dict], apps, apply_status=None) -> d
 
 
 def layout_revision(layout: dict) -> int:
-    fields = ("pinned", "pinned_sort", "pinned_collapsed", "groups", "docked", "project_order")
+    fields = ("pinned", "pinned_sort", "pinned_collapsed", "groups", "docked", "project_order", "chains")
     payload = json.dumps([layout.get(key) for key in fields], ensure_ascii=False,
                          sort_keys=True, separators=(",", ":"))
     return zlib.crc32(payload.encode("utf-8"))
@@ -1281,8 +1316,8 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
             any(not isinstance(i, str) or not i for i in images) or len(set(images)) != len(images)):
         raise ValueError("最多添加 5 张不同的图片")
     if images:
-        if target_app == "claude" or mode == "fork" or not (
-            target_agent.can("new_attachments") or target_app in ("codex", "deepseek")
+        if mode == "fork" or not (
+            target_app == "claude" or target_agent.can("new_attachments") or target_app in ("codex", "deepseek")
         ):
             raise ValueError("此侧聊方式暂不支持首条附图，图片未发送")
         if not isinstance(draft_id, str) or not re.fullmatch("[a-f0-9]{32}", draft_id):
@@ -1328,7 +1363,7 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
     carry = str(body.get("carry") or "").strip()
     if carry not in ("", "selection", "smart", "full"):
         raise ValueError("带入方式无效")
-    native = mode == "fork" or (target_app == parent_app == "claude" and bool(parent_id))
+    native = mode == "fork"
     context = "" if native else _sidechat_context(server, parent_app, parent_id, target_app, carry)
     carry_info = {"carry": {"mode": carry, "chars": len(context)}} if context else {}
 
@@ -1339,6 +1374,15 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
         if not context and not same_claude_parent and parent_title:
             header_ctx = f"[关联主对话（{parent_app}）：{parent_title}]"
             effective_quote = f"{header_ctx}\n{quote}".strip() if quote else header_ctx
+        image_meta: list[dict] = []
+        if images:
+            import codex_control
+            try:
+                image_meta = [server.codex.attachment(i, "new:" + draft_id) for i in images]
+            except codex_control.ControlError as exc:
+                raise ValueError(f"{exc}，侧边对话没有创建") from None
+            if sum(int(m.get("original_size") or 0) for m in image_meta) > 50 << 20:
+                raise ValueError("图片合计不能超过 50 MB，侧边对话没有创建")
         res = claude_headless.create_sidechat_headless(
             server,
             parent_item=parent_item if same_claude_parent else None,
@@ -1349,7 +1393,15 @@ def _create_console_sidechat(server: Any, body: dict[str, Any]) -> dict[str, Any
             context=context,
             mode=mode if same_claude_parent else "side_chat",
             settings=settings,
+            images=image_meta,
         )
+        for m in image_meta:
+            try:
+                m["used"] = True
+                server.codex._write_meta(m)
+            except Exception as exc:
+                if getattr(server, "log", None) is not None:
+                    server.log.write(f"侧问图片没标记为已用：{exc}")
         _dock_under_parent("claude", res["id"], res["title"], res["folder"], native_lineage=same_claude_parent)
         return {
             **res,

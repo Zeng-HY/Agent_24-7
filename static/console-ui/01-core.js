@@ -78,6 +78,7 @@ function initializeConsoleUI() {
       pinned_sort: 'manual',
       pinned_collapsed: false,
       groups: [],
+      chains: [],
       docked: {},
       project_order: [],
       meta_cache: {},
@@ -117,6 +118,7 @@ function initializeConsoleUI() {
       ...next,
       groups: Array.isArray(next.groups) ? next.groups : [],
       pinned: Array.isArray(next.pinned) ? next.pinned : [],
+      chains: Array.isArray(next.chains) ? next.chains : [],
       docked: next.docked && typeof next.docked === 'object' ? next.docked : {},
       project_order: Array.isArray(next.project_order) ? next.project_order : [],
       meta_cache: next.meta_cache && typeof next.meta_cache === 'object' ? next.meta_cache : {},
@@ -139,6 +141,16 @@ function initializeConsoleUI() {
       }
     } catch (e) {}
   }
+
+  let seenLayoutRevision = null;
+  window.consoleLayoutRevision = rev => {
+    if (!Number.isInteger(rev)) return;
+    if (seenLayoutRevision === null) { seenLayoutRevision = rev; return; }
+    if (rev === seenLayoutRevision) return;
+    if (document.activeElement?.closest?.('#consoleSidebar input, #consoleSidebar textarea')) return;
+    seenLayoutRevision = rev;
+    fetchLayout();
+  };
 
   const UNDO_BAR_MS = 6000, UNDO_DONE_MS = 2000, UNDO_FAIL_MS = 3000;
   const UNDO_BAR_ACTIONS = new Set(['move_item', 'unpin_item', 'undock_item', 'delete_group',
