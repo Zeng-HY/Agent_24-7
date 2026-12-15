@@ -277,6 +277,53 @@ class ReaderViewModelTest {
     private suspend fun TestScope.ready(api:TestApi=TestApi(),store:TestStore=TestStore(),now: () -> Long = { System.currentTimeMillis() },accountDeleted:()->Unit={}):ReaderViewModel {
         val vm=ReaderViewModel(store,accountDeleted=accountDeleted,now=now) { api };advanceUntilIdle();vm.connect("https://example.invalid");advanceUntilIdle();vm.login("fixture","test");advanceUntilIdle();vm.select(api.a);advanceUntilIdle();return vm
     }
+    private class RenameApi(private val enabled: Boolean) : TestApi() {
+        val requests = mutableListOf<org.json.JSONObject>()
+        val fixture = FixtureApi()
+        override suspend fun agents(device: String) = listOf(AgentInfo("codex", caps = AgentCapabilities(list = true, rename = enabled)))
+        override suspend fun chats(device: String, query: String, cursor: String?) =
+            Page(listOf(fixture.world.firstPage().single { it.id == "plan-demo" }))
+        override suspend fun detail(device: String, route: String, query: Map<String, String?>, body: org.json.JSONObject?): org.json.JSONObject {
+            if (route == "chat/rename") requests += requireNotNull(body)
+            return fixture.detail(device, route, query, body)
+        }
+    }
+
+    @Test fun renameNormalizesTitleAndUpdatesList() = runTest(dispatcher) {
+        val api = RenameApi(true)
+        val vm = ready(api)
+        val chat = vm.state.value.chats.single()
+        vm.rename(chat, "  新  名字 ")
+        advanceUntilIdle()
+        val body = api.requests.single()
+        assertEquals(chat.app, body.getString("app"))
+        assertEquals(chat.id, body.getString("id"))
+        assertEquals("新 名字", body.getString("title"))
+        assertEquals("已改名", vm.state.value.notice)
+        assertEquals("新 名字", vm.state.value.chats.single().title)
+        assertEquals("新 名字", api.fixture.world.firstPage().single { it.id == chat.id }.title)
+    }
+
+    @Test fun renameRejectsBlankAnd81Characters() = runTest(dispatcher) {
+        val api = RenameApi(true)
+        val vm = ready(api)
+        for (title in listOf("   ", "字".repeat(81))) {
+            vm.notice(null)
+            vm.rename(vm.state.value.chats.single(), title)
+            advanceUntilIdle()
+            assertEquals("名字要 1 到 80 个字", vm.state.value.notice)
+            assertTrue(api.requests.isEmpty())
+        }
+    }
+
+    @Test fun renameRequiresCapability() = runTest(dispatcher) {
+        val api = RenameApi(false)
+        val vm = ready(api)
+        vm.rename(vm.state.value.chats.single(), "新名字")
+        advanceUntilIdle()
+        assertTrue(api.requests.isEmpty())
+    }
+
     @Test fun forkOpensChildOnceAndRestoresOnlyUnsentPrompt() = runTest(dispatcher) {
         for (sent in listOf(true, false)) {
             val calls = mutableListOf<String>()

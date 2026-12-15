@@ -1,5 +1,13 @@
 package com.pocketagentdesk.teleply
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import android.content.Context
 import androidx.core.content.edit
 import androidx.compose.animation.core.animateFloatAsState
@@ -524,17 +532,47 @@ private fun MissingLayoutRow(row: LayoutRow.Missing) {
 }
 
 @Composable
+internal fun RenameChatDialog(current: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    var value by remember(current) {
+        val end = current.offsetByCodePoints(0, current.codePointCount(0, current.length).coerceAtMost(80))
+        mutableStateOf(TextFieldValue(current.take(end), TextRange(0, end)))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("重命名对话") },
+        text = {
+            val keyboard = LocalSoftwareKeyboardController.current
+            OutlinedTextField(value, {
+                if (it.text.codePointCount(0, it.text.length) <= 80) value = it
+            }, modifier = Modifier.focusRequester(focus), singleLine = true)
+            LaunchedEffect(Unit) {
+                focus.requestFocus()
+                keyboard?.show()
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(value.text) }, enabled = value.text.isNotBlank()) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+@Composable
 private fun PinMenuRow(s: ReaderState, vm: ReaderViewModel, chat: Chat, swipe: SwipeState, modifier: Modifier = Modifier, first: Boolean = false) {
     val anchor = remember { MenuAnchor() }
     val menus = LocalMenuHost.current
     val pinned = chatKey(chat) in s.layout?.pinned.orEmpty()
     val label = if (pinned) "取消置顶" else "置顶"
     val canPin = s.layout != null && !s.listLocked && !chat.group && chat.app.isNotBlank() && chat.id.isNotBlank()
-    ChatRow(chat, first = first, enabled = !s.listLocked, modifier = modifier.menuAnchor(anchor), onLongClickLabel = label,
-        onLongClick = if (!canPin) null else ({
+    val canRename = !s.listLocked && !chat.group && chat.kind.isBlank() && chat.app.isNotBlank() && chat.id.isNotBlank() && s.catalog.can(chat.app) { it.rename }
+    val action = if (canPin && canRename) "更多操作" else if (canRename) "重命名" else label
+    var renaming by remember(chat.app, chat.id) { mutableStateOf(false) }
+    if (renaming && canRename) RenameChatDialog(chat.title, { vm.rename(chat, it); renaming = false }, { renaming = false })
+    ChatRow(chat, first = first, enabled = !s.listLocked, modifier = modifier.menuAnchor(anchor), onLongClickLabel = action,
+        onLongClick = if (!canPin && !canRename) null else ({
             if (swipe.open != null) swipe.open = null
-            else menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, label) {
-                MenuRow(label, { vm.setPinned(chat, !pinned) }, icon = TeleplyIcons.Pin)
+            else menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, action) {
+                if (canPin) MenuRow(label, { vm.setPinned(chat, !pinned) }, icon = TeleplyIcons.Pin)
+                if (canRename) MenuRow("重命名", { renaming = true }, icon = TeleplyIcons.Pencil)
             })
         })) {
         if (chat.kind.isNotBlank()) vm.openChild(chat, null) else vm.open(chat)

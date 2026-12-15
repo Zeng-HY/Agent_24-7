@@ -33,6 +33,13 @@ class AgentCapsTest {
         assertEquals("问题", api.history(device, first.string("id")).items.single().text)
     }
 
+    @Test fun renameRequiresManifestCapability() {
+        val manifest = JSONObject().put("id", "codex")
+        assertFalse(parseAgentInfo(manifest)!!.caps.rename)
+        manifest.put("capabilities", JSONObject().put("rename", true))
+        assertTrue(capsNow(parseAgentInfo(manifest)!!.caps, null).rename)
+    }
+
     @Test fun forkRequiresManifestAndRespectsReadOnlyOverride() {
         val manifest = JSONObject().put("id", "claude")
         assertFalse(parseAgentInfo(manifest)!!.caps.fork)

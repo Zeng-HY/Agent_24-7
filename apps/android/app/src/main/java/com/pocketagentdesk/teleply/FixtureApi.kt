@@ -68,6 +68,7 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "settings/delegation" -> world.delegationSettings(device,body)
         "chats/unlink" -> world.unlink(device,requireNotNull(body))
         "chats/children" -> world.children(device,query["id"].orEmpty(), query["offset"]?.toIntOrNull() ?: 0, query["group_delegated"] == "1")
+        "chat/rename" -> world.rename(body?.string("app").orEmpty(), body?.string("id").orEmpty(), body?.string("title").orEmpty())
         "chat/archive" -> world.archive(body?.string("app").orEmpty(), body?.string("id").orEmpty())
         "chat/unarchive" -> world.unarchive(body?.string("app").orEmpty(), body?.string("id").orEmpty())
         "chat/archived" -> world.archived()
@@ -216,10 +217,10 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         if (query == "expired") throw ServiceFailure(401)
         // 文件预览示例 is an older row (page 2) so that the demo's first page keeps the rows other examples count on;
         // searching for it finds it on the first page.
-        val previewMoved = sort == "updated" && world.sentAt(FixtureWorld.PREVIEW_CHAT) != null
+        val previewMoved = sort == "updated" && world.sentAt(world.previewChat) != null
         val rows = when {
-            cursor != null -> if (previewMoved) emptyList() else listOf(FixtureWorld.PREVIEW_CHAT)
-            query.isNotBlank() || previewMoved -> world.firstPage() + FixtureWorld.PREVIEW_CHAT
+            cursor != null -> if (previewMoved) emptyList() else listOf(world.previewChat)
+            query.isNotBlank() || previewMoved -> world.firstPage() + world.previewChat
             else -> world.firstPage()
         }
         val has = world.appsOf(device)
@@ -297,7 +298,7 @@ class FixtureWorld {
             .put("groups", JSONArray().put(group)).put("meta_cache", layoutMeta).apply {
                 if (withRows && layoutRevision != null) {
                     val rows = JSONObject()
-                    for (chat in firstPage() + PREVIEW_CHAT) {
+                    for (chat in firstPage() + previewChat) {
                         val key = chatKey(chat)
                         if (chat.app in appsOf(device) && (key in pinned || key in groupItems)) rows.put(key, item(chat).put("kind", chat.kind))
                     }
@@ -376,7 +377,7 @@ class FixtureWorld {
     fun agentsOf(device: String): List<AgentInfo>? {
         if (legacyAgents404) return null
         val has = appsOf(device).toSet()
-        return (AgentCatalogSnapshot.BuiltinAgents + TESTING_AGENT).filter { it.id in has }.map { it.copy(caps = it.caps.copy(fork = it.id in setOf("codex", "claude"))) }
+        return (AgentCatalogSnapshot.BuiltinAgents + TESTING_AGENT).filter { it.id in has }.map { it.copy(caps = it.caps.copy(rename = it.id in setOf("codex", "deepseek"), fork = it.id in setOf("codex", "claude"))) }
     }
     /** Signed in to the demo service (登录 with anything, 进入示例); its computers can be renamed or removed. */
     var signedIn = false
@@ -530,7 +531,7 @@ class FixtureWorld {
         if (nested.isEmpty()) return row
         return row.copy(branches = nested, branchCount = nested.size, children = row.children + nested, childCount = row.childCount + nested.size)
     }
-    fun firstPage() = (created.map { it.first }.reversed() + all()).map(::attachBranches).filter { "${it.app}:${it.id}" !in archivedKeys && "${it.app}:${it.id}" !in deleted }
+    fun firstPage() = (created.map { it.first }.reversed() + all()).map(::withRenamedTitle).map(::attachBranches).filter { "${it.app}:${it.id}" !in archivedKeys && "${it.app}:${it.id}" !in deleted }
 
     fun control(app: String, chat: String, fresh: Boolean): Control {
         stateReads += Triple(app, chat, fresh)
@@ -912,6 +913,18 @@ class FixtureWorld {
     private fun child(c: Chat): JSONObject = JSONObject().put("app", c.app).put("id", c.id).put("title", c.title).put("updated", c.updated).put("status", c.status).put("kind", c.kind).put("parent", c.parent)
         .put("parent_title",c.parentTitle).put("parent_app",c.parentApp).put("readable",c.readable).put("child_count",c.childCount)
         .put("children",JSONArray(c.children.map { child(it) }))
+
+    private val renamed = mutableMapOf<Pair<String, String>, String>()
+
+    val previewChat: Chat get() = withRenamedTitle(PREVIEW_CHAT)
+
+    private fun withRenamedTitle(row: Chat) = renamed[row.app to row.id]?.let { row.copy(title = it) } ?: row
+
+    fun rename(app: String, id: String, title: String): JSONObject {
+        if ((firstPage() + previewChat).none { it.app == app && it.id == id }) throw ServiceFailure(404)
+        renamed[app to id] = title
+        return JSONObject().put("ok", true).put("app", app).put("id", id).put("title", title).put("via", "fixture")
+    }
 
     fun archive(app: String, id: String): JSONObject {
         val row = all().find { it.app == app && it.id == id } ?: throw ServiceFailure(404)

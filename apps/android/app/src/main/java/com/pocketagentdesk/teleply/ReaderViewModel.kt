@@ -1157,6 +1157,33 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     // --- 左滑归档 and 撤销 (web archive-ui.js): the archive is made on the computer; the row leaves the list at once.
     private val archiving = mutableMapOf<String,Deferred<Boolean>>()
     private var undoSerial = 0L
+    fun rename(chat: Chat, title: String) {
+        val name = title.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        if (name.isEmpty() || name.codePointCount(0, name.length) > 80) {
+            notice("名字要 1 到 80 个字")
+            return
+        }
+        val s = state.value
+        if (chat.group || chat.kind.isNotBlank() || !s.catalog.can(chat.app) { it.rename }) return
+        val device = s.device ?: return
+        val service = api ?: return
+        viewModelScope.launch {
+            try {
+                service.detail(device.id, "chat/rename", body = org.json.JSONObject().put("app", chat.app).put("id", chat.id).put("title", name))
+                if (state.value.device?.id != device.id || state.value.scope != s.scope || state.value.origin != s.origin) return@launch
+                mutable.update { state ->
+                    state.copy(chats = state.chats.map { if (chatKey(it) == chatKey(chat)) it.copy(title = name) else it })
+                }
+                notice("已改名")
+                loadTree(true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice("没改名：" + (e.message ?: "电脑没有回应"))
+            }
+        }
+    }
+
     fun archive(chat:Chat) {
         val s=state.value;val device=s.device ?: return;val service=api ?: return
         if(chat.group || chat.kind.isNotBlank() || !s.catalog.can(chat.app) { it.archive }) return
