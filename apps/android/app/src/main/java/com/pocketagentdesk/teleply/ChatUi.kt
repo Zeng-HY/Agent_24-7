@@ -270,10 +270,12 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
     val planRow = remember(plan, s.messages) { plan?.let { found -> s.messages.firstOrNull { codexPlanIs(found, it) }?.id } }
     val rawState = rememberUpdatedState(raw)
     val live = remember(chatState, workspaceState, rawState) { TimelineLive(chatState, workspaceState, rawState) }
+    var dropping by remember { mutableStateOf(false) }
+    val drop = attachDropModifier(vm, enabled = workspace.ready && s.catalog.info(s.app).caps.attachments) { dropping = it }
     val running = chat.control.running
     val asking = cards.isNotEmpty()
     GlassScreen(
-        Modifier.fillMaxSize().background(p.page),
+        Modifier.fillMaxSize().background(p.page).then(drop),
         topEdge = barHeight + 12.dp,
         bottomEdge = inputHeight + 12.dp,
         content = {
@@ -351,6 +353,7 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                     scope.launch { list.animateScrollToItem(s.messages.size + lead) }
                 }
             }
+            if (dropping) AttachDropHint()
         },
     )
     ChatSheetsHost(s, vm, chat, raw, sheets)
