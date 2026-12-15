@@ -52,6 +52,45 @@ private class ClaudePressApi:ReadApi by FixtureApi() {
 }
 @OptIn(ExperimentalCoroutinesApi::class)
 class WorkspaceControllerTest {
+    @Test fun pickPlanKeepsTheFirstPicksWithinEachLimit() {
+        val picks = listOf("a" to true, "b" to false, "c" to true, "d" to true, "e" to false)
+        val plan = pickPlan(picks, images = 3, files = 9, maxImages = 5)
+        assertEquals(picks.take(3), plan.take)
+        assertEquals("这条消息最多 5 张图片，另外 1 张没加；这条消息最多从手机传 10 个文件，另外 1 个没加", plan.note)
+    }
+
+    @Test fun pickPlanTakesEverythingThatFits() {
+        val picks = listOf("a" to true, "b" to false, "c" to true)
+        val plan = pickPlan(picks, images = 0, files = 0, maxImages = 5)
+        assertEquals(picks, plan.take)
+        assertNull(plan.note)
+    }
+
+    @Test fun pickPlanAcceptsFilesWhenPicturesAreFull() {
+        val picks = listOf("a" to false, "b" to false)
+        val plan = pickPlan(picks, images = 5, files = 0, maxImages = 5)
+        assertEquals(picks, plan.take)
+        assertNull(plan.note)
+    }
+
+    /** 12-15: a drop is read only when another app hands over its content; never a path, never 遥应's own provider. */
+    @Test fun aDropReadsOnlyAnotherAppsContent() {
+        val own = "com.pocketagentdesk.teleply"
+        val other = "content://com.android.providers.media.documents/document/image%3A12"
+        val dropped = listOf(
+            other,
+            "content://com.example.files/root/报告.pdf",
+            "file:///data/data/com.pocketagentdesk.teleply/shared_prefs/reader.xml",
+            "content://com.pocketagentdesk.teleply.fileprovider/cache/a.jpg",
+            "content://$own/x",
+            "CONTENT://com.example.files/b.txt",
+            "https://example.com/a.pdf",
+            "content:///no-authority",
+        )
+        assertEquals(listOf(other, "content://com.example.files/root/报告.pdf", "CONTENT://com.example.files/b.txt"), droppedUris(dropped, own))
+        assertEquals(emptyList<String>(), droppedUris(emptyList(), own))
+    }
+
     /** 10-27: a Claude press whose reply was lost. 核对上次操作 reads Claude again and settles it with what it found; nothing is pressed again. */
     @Test fun aLostClaudePressIsCheckedAndSettledWithoutPressingAgain()=runTest {
         val claude=key.copy(app="claude");val api=ClaudePressApi();val shown=mutableListOf<JSONObject>()

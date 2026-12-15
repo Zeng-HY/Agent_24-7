@@ -17,6 +17,12 @@ struct ChatListView: View {
     @State private var query = ""
     @State private var folds = ListFolds()
 
+    @State private var layoutFolds = LayoutFolds()
+    @State private var moving: Chat?
+    @State private var naming: NameRequest?
+    @State private var name = ""
+    @State private var deleting: LayoutGroup?
+
     var body: some View {
         List {
             SourceChips(model: model)
@@ -43,21 +49,48 @@ struct ChatListView: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 UndoBar(model: model)
-                NoticeToast(text: model.notice) { model.notice = nil }
+                NoticeToast(text: localizedNotice) { model.notice = nil }
             }
             .padding(.bottom, 16)
             .animation(.easeOut(duration: 0.25), value: model.undo)
         }
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(item: $moving) { chat in
+            MoveToGroupSheet(model: model, chat: chat)
+        }
+        .groupNameAlert($naming, text: $name, busy: model.layoutBusy) { value, request in
+            if let group = request.group { model.renameGroup(group, to: value) }
+            else { model.createGroup(value) }
+        }
+        .alert("删除分组「\(deleting?.name ?? "")」？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { group in
+            Button("删除", role: .destructive) { model.deleteGroup(group) }.disabled(model.layoutBusy)
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("里面的对话不会被删除，会回到「其他对话」。")
+        }
         .task(id: query) {
             guard query != model.query else { return }
             try? await Task.sleep(for: .milliseconds(450))
             if !Task.isCancelled, query != model.query { model.searchChats(query) }
         }
         .onChange(of: model.query) { if model.query.isEmpty { query = "" } }
-        .onChange(of: model.device?.id) { query = model.query }
+        .onChange(of: model.device?.id) {
+            query = model.query
+            moving = nil
+            deleting = nil
+            naming = nil
+            layoutFolds.load(model.device?.id ?? "")
+        }
         // A list made again (the window became one column, or two) starts from the words it is filtered by.
-        .onAppear { if query != model.query { query = model.query } }
+        .onAppear {
+            if query != model.query { query = model.query }
+            layoutFolds.load(model.device?.id ?? "")
+        }
+    }
+
+    private var localizedNotice: String? {
+        guard let notice = model.notice, notice.hasPrefix("没改成：") else { return model.notice }
+        return L("没改成：") + L(String(notice.dropFirst("没改成：".count)))
     }
 
     // MARK: Title bar
@@ -109,7 +142,10 @@ struct ChatListView: View {
 
     @ViewBuilder
     private var rows: some View {
-        if model.chats.isEmpty {
+        if model.listGroup == "mine", model.shownLayout == nil, let error = model.layoutError {
+            Text(LF("读不到电脑上的分组：%@", L(error))).noteFont().foregroundStyle(Palette.muted).plainRow()
+        }
+        if model.chats.isEmpty && !sections.contains(where: { $0.group != nil || !$0.rows.isEmpty }) {
             if !model.listPageBusy && failure == nil {
                 EmptyList(model: model, searching: !query.trimmingCharacters(in: .whitespaces).isEmpty) {
                     query = ""
@@ -130,6 +166,14 @@ struct ChatListView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 24)
                     .plainRow()
+            } else if mineActive && (model.listSource != "all" || model.listStatus != "all")
+                        && sections.allSatisfy({ $0.rows.isEmpty }) && !model.listPageBusy && failure == nil {
+                // The groups stay on screen; under them, what Android says too: nothing matches, and 清除筛选.
+                EmptyList(model: model, searching: false) {
+                    query = ""
+                    model.clearListFilters()
+                }
+                .plainRow()
             }
         }
     }
@@ -137,6 +181,39 @@ struct ChatListView: View {
     @ViewBuilder
     private func row(_ item: ListItem) -> some View {
         switch item.kind {
+        case let .section(id, title, count, folded, group):
+            let label = HStack {
+                if let folded { Text(verbatim: folded ? "▸" : "▾") }
+                // Its own key: the heading is "Pinned" in English, while the menu's 置顶 is "Pin".
+                if id == "__pinned__" { Text("置顶（段标题）") }
+                else if id == "__other__" { Text("其他对话") }
+                else { Text(verbatim: title) }
+                Spacer()
+                if let count { Text(verbatim: String(count)) }
+            }
+            .noteFont().foregroundStyle(Palette.muted)
+            .padding(.leading, 8).padding(.top, 16).padding(.bottom, 4)
+            .contentShape(Rectangle())
+            if folded != nil {
+                Button { layoutFolds.toggle(id) } label: { label }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        if let group {
+                            Button("改名…") {
+                                name = group.name
+                                naming = NameRequest(group: group, moving: nil)
+                            }.disabled(model.layoutBusy)
+                            Button("删除分组", role: .destructive) { deleting = group }.disabled(model.layoutBusy)
+                        }
+                    }
+            } else { label }
+        case .emptyGroup:
+            Text("长按对话，选「移到分组」放进来").noteFont().foregroundStyle(Palette.muted).padding(.leading, 8)
+        case .newGroup:
+            Button("＋ 新建分组") {
+                name = ""
+                naming = NameRequest(group: nil, moving: nil)
+            }.foregroundStyle(Palette.accent).disabled(model.layoutBusy)
         case .heading(let name):
             Text(name)
                 .noteFont()
@@ -162,6 +239,22 @@ struct ChatListView: View {
             }
             .buttonStyle(RowPressStyle())
             .disabled(model.listPageBusy)
+            .contextMenu {
+                if !chat.group && chat.kind.isEmpty {
+                    Group {
+                        if model.shownLayout?.isPinned(key) == true {
+                            Button("取消置顶") { model.unpin(chat) }
+                        } else { Button("置顶") { model.pin(chat) } }
+                        Button("移到分组…") {
+                            if model.shownLayout == nil { model.refreshLayout(force: true) }
+                            moving = chat
+                        }
+                        if model.shownLayout?.groupOf(key) != nil {
+                            Button("移出分组") { model.removeFromGroup(chat) }
+                        }
+                    }.disabled(model.layoutBusy)
+                }
+            }
             // 左滑归档 (spec 4.1, web archive-ui.js): a slide uncovers 归档 and stops there; a tap on it archives. No full
             // swipe: the system's takes a flick as one too, and a conversation went at a brush (user 10-26). 撤销 stays
             // under the list for six seconds. VoiceOver finds it among the row's actions.
@@ -209,14 +302,23 @@ struct ChatListView: View {
 
     /// The rows in order (Android chatRows): group headings when grouping, a fold row under a conversation with
     /// children, and its open children with 再显示.
+    private var mineActive: Bool { model.listGroup == "mine" && model.query.isEmpty && model.shownLayout != nil }
+
+    private var sections: [MineSection] {
+        guard mineActive, let layout = model.shownLayout else { return [] }
+        return mineSections(chats: model.chats, layout: layout, rows: model.layoutRows, hidden: model.hidden,
+                            source: model.listSource, status: model.listStatus, more: model.listMore)
+    }
+
     private var items: [ListItem] {
+        if mineActive { return mineListItems(sections, folded: layoutFolds.ids, expanded: folds.keys, more: model.moreKids) }
         let name: (Chat) -> String
         switch model.listGroup {
         case "project": name = { $0.folder.isEmpty ? L("未分组") : $0.folder }
         case "app": name = { Labels.sourceName($0.app, catalog: model.catalog) }
         default: name = { _ in "" }
         }
-        let ordered = model.listGroup == "none" ? model.chats
+        let ordered = ["none", "mine"].contains(model.listGroup) ? model.chats
             : model.chats.enumerated().sorted { (name($0.element), $0.offset) < (name($1.element), $1.offset) }.map(\.element)
         var result: [ListItem] = []
         var previous: String?
@@ -229,6 +331,92 @@ struct ChatListView: View {
             result += childListItems(chat, expanded: folds.keys, more: model.moreKids)
         }
         return result
+    }
+}
+
+@Observable
+private final class LayoutFolds {
+    private(set) var device = ""
+    private(set) var ids: Set<String> = []
+
+    func load(_ device: String) {
+        guard self.device != device else { return }
+        self.device = device
+        ids = Set(UserDefaults.standard.stringArray(forKey: "teleply.layoutFolds." + device) ?? [])
+    }
+
+    func toggle(_ id: String) {
+        if !ids.insert(id).inserted { ids.remove(id) }
+        UserDefaults.standard.set(Array(ids), forKey: "teleply.layoutFolds." + device)
+    }
+}
+
+private struct NameRequest: Identifiable {
+    let id = UUID()
+    let group: LayoutGroup?
+    let moving: Chat?
+}
+
+private extension View {
+    func groupNameAlert(_ request: Binding<NameRequest?>, text: Binding<String>, busy: Bool,
+                        done: @escaping (String, NameRequest) -> Void) -> some View {
+        alert(Text(request.wrappedValue?.group == nil ? LK("新建分组") : LK("分组改名")),
+              isPresented: Binding(get: { request.wrappedValue != nil }, set: { if !$0 { request.wrappedValue = nil } }),
+              presenting: request.wrappedValue) { item in
+            TextField("分组名称", text: text)
+            Button("好") { done(text.wrappedValue, item) }
+                .disabled(busy || text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("取消", role: .cancel) {}
+        }
+        .onChange(of: text.wrappedValue) {
+            if text.wrappedValue.count > 60 { text.wrappedValue = String(text.wrappedValue.prefix(60)) }
+        }
+    }
+}
+
+private struct MoveToGroupSheet: View {
+    let model: AppModel
+    let chat: Chat
+    @Environment(\.dismiss) private var dismiss
+    @State private var naming: NameRequest?
+    @State private var name = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(model.shownLayout?.groups ?? []) { group in
+                    let current = group.items.contains(rowKey(chat))
+                    Button {
+                        model.moveToGroup(chat, group)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(verbatim: group.name)
+                            Spacer()
+                            if current { Text("当前") } else { Text("\(group.items.count) 个对话") }
+                        }
+                    }.disabled(current || model.layoutBusy)
+                }
+                Button("＋ 新建分组…") {
+                    name = ""
+                    naming = NameRequest(group: nil, moving: chat)
+                }.disabled(model.layoutBusy || model.shownLayout == nil)
+            }
+            .navigationTitle("移到分组")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("取消") { dismiss() } }
+            .groupNameAlert($naming, text: $name, busy: model.layoutBusy) { value, request in
+                model.createGroup(value, moving: request.moving)
+                dismiss()
+            }
+            .task {
+                if let error = await model.pendingLayoutError() {
+                    model.notice = "没改成：" + error
+                    dismiss()
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -434,6 +622,7 @@ private struct ListDisplayMenu: View {
         let apps = known ?? listSourceIDs(model.listSource)
         Menu {
             Picker("分组", selection: Binding(get: { model.listGroup }, set: { model.listDisplay(group: $0) })) {
+                Text("我的分组").tag("mine")
                 Text("不分组").tag("none")
                 Text("按项目").tag("project")
                 Text("按来源应用").tag("app")

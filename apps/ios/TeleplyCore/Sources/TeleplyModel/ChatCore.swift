@@ -399,6 +399,9 @@ public func childDestination(_ child: Chat, parent: Chat?) -> Chat {
 
 public struct ListItem: Identifiable, Sendable {
     public enum Kind: Sendable {
+        case section(id: String, title: String, count: Int?, folded: Bool?, group: LayoutGroup?)
+        case emptyGroup(String)
+        case newGroup
         case heading(String)
         case chat(Chat, first: Bool)
         case fold(Chat, depth: Int)

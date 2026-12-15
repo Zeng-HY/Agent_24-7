@@ -117,6 +117,7 @@ extension AppModel {
             return
         }
         guard listPoll == nil else { return }
+        refreshLayout(force: layoutDevice != device?.id)
         let first: Duration = listJustRead ? .seconds(10) : .zero
         listJustRead = false
         listPoll = Task { [weak self] in
@@ -137,6 +138,7 @@ extension AppModel {
                 }
                 try? await self.mergeFirstPage()
                 self.askAgentsAgainIfMissing()
+                self.refreshLayout()
                 wait = .seconds(10)
             }
         }
@@ -167,7 +169,11 @@ extension AppModel {
         listSource = source
         listSort = sort
         listStatus = status
-        if let group { listGroup = group }
+        if let group, group != listGroup {
+            listGroup = validListGroup(group)
+            if !fixture { groupingDefaults.set(listGroup, forKey: "teleply.listGroup") }
+            if listGroup == "mine" { refreshLayout(force: true) }
+        }
         guard reload else { return }
         let save: (String, String)? = sourceChanged && remember && !fixture && !scope.isEmpty ? device.map { (scope, $0.id) } : nil
         operation(.list) { [weak self] g in

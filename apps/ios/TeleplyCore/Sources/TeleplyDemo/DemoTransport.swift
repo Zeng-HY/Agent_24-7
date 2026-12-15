@@ -233,6 +233,7 @@ public struct DemoTransport: RelayFileTransport {
             return Self.json(world.control(app: "antigravity", chat: chat))
         case "/api/settings/delegation":
             return Self.json(["delegation_infer": .bool(world.state.withLock { $0.inferByDevice[device] ?? false })])
+        case "/api/console/layout": return Self.json(world.consoleLayout(rows: query["rows"] == "1"))
         case "/api/chats":
             return chats(device: device, app: app, query: query)
         case "/api/chat":
@@ -373,6 +374,7 @@ public struct DemoTransport: RelayFileTransport {
             guard case .bool(let flag) = body["delegation_infer"] else { return Self.json([:], status: 400) }
             world.state.withLock { $0.inferByDevice[device] = flag }
             reply = (200, ["delegation_infer": .bool(flag)])
+        case "/api/console/layout": reply = world.consoleLayoutAction(body)
         case "/api/chats/unlink":
             guard body["app"].string() == "deepseek", body["id"].string() == "deepseek-demo" else {
                 return Self.notFound

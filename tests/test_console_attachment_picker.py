@@ -64,3 +64,65 @@ def test_picker_rejects_invalid_source_and_token(picker):
     choose(shell, core, "files")
     dialog.Choose.assert_not_called()
     core.ExecuteScriptAsync.assert_not_called()
+
+
+class Objects(list):
+    Count = property(len)
+
+
+def drop_event(core, objects=()):
+    return SimpleNamespace(Source=core.Source, WebMessageAsJson=json.dumps(dict(type="attach-paths", request="b"*32)),
+                           AdditionalObjects=Objects(objects))
+
+
+def test_drop_paths(picker):
+    shell, core, _ = picker
+    paths = ["D:/项目 A/清单.xlsx", "", "D:/项目 A"]
+    shell._console_message(core, drop_event(core, [SimpleNamespace(Path=p) if p else object() for p in paths]))
+    script = core.ExecuteScriptAsync.call_args.args[0]
+    assert script.startswith("window.filesUI?.dropResult(")
+    assert json.loads(script.split("(", 1)[1][:-1]) == dict(request="b"*32, paths=paths)
+
+
+@pytest.mark.parametrize("change", ["source", "type", "request", "json"])
+def test_drop_rejects_invalid_event(picker, change):
+    shell, core, _ = picker
+    event = drop_event(core)
+    if change == "source":
+        event.Source = "http://127.0.0.1:9/?console=1&embedded=1"
+    elif change == "json":
+        event.WebMessageAsJson = "{"
+    else:
+        data = json.loads(event.WebMessageAsJson)
+        data[change] = "other" if change == "type" else "b"*31
+        event.WebMessageAsJson = json.dumps(data)
+    shell._console_message(core, event)
+    core.ExecuteScriptAsync.assert_not_called()
+
+
+def test_drop_limit(picker):
+    shell, core, _ = picker
+    shell._console_message(core, drop_event(core, [object()]*30))
+    script = core.ExecuteScriptAsync.call_args.args[0]
+    assert len(json.loads(script.split("(", 1)[1][:-1])["paths"]) == 25
+
+
+def test_console_registers_message_handler(picker, monkeypatch):
+    shell, core, _ = picker
+
+    class Event(list):
+        def __iadd__(self, handler):
+            self.append(handler)
+            return self
+
+    for name in ("Microsoft", "Microsoft.Web", "Microsoft.Web.WebView2", "Microsoft.Web.WebView2.Core"):
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace(CoreWebView2WebResourceContext=SimpleNamespace(All=0)))
+    for name in ("WebResourceRequested", "NavigationCompleted", "NavigationStarting", "NewWindowRequested", "WebMessageReceived"):
+        setattr(core, name, Event())
+    core.Settings = SimpleNamespace()
+    shell.console = SimpleNamespace(CoreWebView2=core)
+    shell.console_ready = Mock()
+    shell.console_url = ""
+    shell._init_console(None, SimpleNamespace(IsSuccess=True))
+    assert core.Settings.IsWebMessageEnabled is True
+    assert core.WebMessageReceived == [shell._console_message]

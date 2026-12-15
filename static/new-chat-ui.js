@@ -451,13 +451,17 @@
     if(starting||!(Agents.isLegacy(d.app)||Agents.can(d.app,'new_attachments'))){
       toast('当前新对话无法添加附件',true);return false;
     }
+    const {alive,attach}=newAttacher();
+    filesUI.hostDrop(Array.from(files),{alive,accept:attach,fallback:uploadDesktopFiles});
+    return true;
+  }
+  function uploadDesktopFiles(files){
     const {photos,others}=filesUI.splitPhone(Array.from(files));
     if(photos.length)addFiles(photos);
     if(others.length)filesUI.upload(others,fileTarget());
     return true;
   }
-  function chooseNewAttachment(kind){
-    closeSheet('newAddMenu');
+  function newAttacher(){
     const owner=d, app=d.app, folder=d.projectless?'':d.folder||'';
     const alive=()=>d===owner && d.app===app && !starting && folder===(d.projectless?'':d.folder||'') &&
       (root.dataset.console!=='1' || root.dataset.consoleStage==='new' && (Agents.isLegacy(app)||Agents.can(app,'new_attachments')));
@@ -477,6 +481,11 @@
       }
     }
     function room(){return filesUI.MAX_FILES-owner.references.filter(isFile).length;}
+    return {owner,folder,alive,attach,room};
+  }
+  function chooseNewAttachment(kind){
+    closeSheet('newAddMenu');
+    const {owner,folder,alive,attach,room}=newAttacher();
     if(filesUI.hasPicker?.())return filesUI.pickNative(kind,folder,alive,attach,owner,paint,true);
     if(kind==='files')filesUI.choosePhone(files=>{if(alive())addDesktopFiles(files);});
     else filesUI.open({folder,room,onPick:attach});

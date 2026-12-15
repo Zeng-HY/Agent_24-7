@@ -340,11 +340,16 @@
     if (!zone) return toast('请把文件拖到主对话或新建对话中');
     const items = [...e.dataTransfer.items].filter(item => item.kind === 'file');
     const folders = items.filter(item => item.webkitGetAsEntry?.()?.isDirectory);
+    const host=window.filesUI?.canHostDrop?.();
+    const folderFiles=host?folders.map(item=>item.getAsFile()).filter(Boolean):[];
     const files = items.length ? items.filter(item => !folders.includes(item)).map(item => item.getAsFile()).filter(Boolean)
       : [...e.dataTransfer.files];
-    if (folders.length) toast('文件夹请通过「添加文件夹」选择');
-    if (!files.length && !folders.length) return toast('未能读取拖入的文件', true);
-    receiveFiles(zone, files);
+    if (!files.length && !folderFiles.length) {
+      if (folders.length) return toast('文件夹请通过「添加文件夹」选择');
+      return toast('未能读取拖入的文件', true);
+    }
+    if (folders.length > folderFiles.length) toast('文件夹请通过「添加文件夹」选择');
+    receiveFiles(zone, [...files, ...folderFiles]);
   });
 
   // ---- Native Slash Command & Local Skill Autocomplete Palette (/ in #cvText & #newText)

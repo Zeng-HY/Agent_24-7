@@ -89,13 +89,15 @@ class OpenAllowListTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
-    def open_file(self, name):
+    def open_file(self, name, content=b""):
         path = self.root / name
-        path.touch()
-        opened, revealed = [], []
+        path.write_bytes(content)
+        opened, revealed, noted = [], [], []
+        # Notepad is faked too: the real one would open a window on the desktop for every case (12-15).
         result = console_layout.open_local_target(
             {"path": str(path)}, client_ip="127.0.0.1", headers={},
-            opener=opened.append, revealer=revealed.append)
+            opener=opened.append, revealer=revealed.append, notepad=noted.append)
+        self.assertEqual(noted, [str(path)] if result["opened"] == "notepad" else [])
         return result["opened"], opened, revealed
 
     def test_only_listed_document_types_open(self):
@@ -104,9 +106,17 @@ class OpenAllowListTests(unittest.TestCase):
                 self.assertEqual(self.open_file(name), ("file", [str(self.root / name)], []))
 
     def test_everything_else_is_only_revealed(self):
+        # Not a listed type and not plain text: shown in Explorer, never handed to the program it belongs to.
         for name in ("a.py", "a.html", "a.lnk", "a.svg", "a.xlsm", "a.zip", "a.bat", "README"):
             with self.subTest(name=name):
-                self.assertEqual(self.open_file(name), ("reveal", [], [self.root / name]))
+                self.assertEqual(self.open_file(name, b"PK\x03\x04\x00\x00"), ("reveal", [], [self.root / name]))
+
+    def test_plain_text_of_other_types_opens_in_notepad(self):
+        # 12-15 (console only): a script or a file of no known type that is plain text opens as text in Notepad;
+        # it is never run and never handed to its own program.
+        for name in ("a.py", "a.html", "a.svg", "a.bat", "README"):
+            with self.subTest(name=name):
+                self.assertEqual(self.open_file(name, b"echo hi\n"), ("notepad", [], []))
         self.assertEqual(len(console_layout.OPENABLE_EXTS), 42)
         self.assertEqual(console_layout.LOOPBACK_IPS, ("127.0.0.1", "::1"))
         self.assertFalse(hasattr(console_layout, "RUNNABLE_EXTS"))
@@ -198,8 +208,14 @@ class LocalRouteTests(unittest.TestCase):
         self.assertEqual(json.loads(data)["opened"], "file")
         self.opened.assert_called_once_with(str(self.root / "a.pdf"))
         script = self.root / "a.py"
-        script.touch()
+        script.write_text("print(1)\n", encoding="utf-8")
         status, _, data = self.post("open-local", headers, {"path": str(script)})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["opened"], "notepad")
+        self.explorer.assert_called_once_with([console_layout.NOTEPAD, str(script)])
+        archive = self.root / "a.zip"
+        archive.write_bytes(b"PK\x03\x04\x00\x00")
+        status, _, data = self.post("open-local", headers, {"path": str(archive)})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(data)["opened"], "reveal")
         self.opened.assert_called_once_with(str(self.root / "a.pdf"))

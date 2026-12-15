@@ -74,6 +74,39 @@
     const menuBox = el('div','box');
     menu.append(menuBox);
     document.body.append(menu);
+    const agentMenu = el('div','sheet popover');
+    agentMenu.id = 'monoAgentMenu';
+    agentMenu.setAttribute('aria-label','助手筛选');
+    const agentBox = el('div','box');
+    agentMenu.append(agentBox);
+    document.body.append(agentMenu);
+    function selectedAgents() {
+      return !convApp || convApp === 'all' ? [] : convApp.split(',');
+    }
+    function applyAgents(ids) {
+      const order = Agents.list().map(a => a.id);
+      const next = order.filter(x => ids.includes(x));
+      window.setConvApp(!next.length || next.length >= order.length ? 'all' : next.join(','));
+    }
+    function openAgentMenu(id, anchor) {
+      agentBox.replaceChildren();
+      const name = Agents.name(id);
+      const selected = selectedAgents();
+      function option(label, icon, disabled, action) {
+        const button = el('button');
+        button.append(Icons.el(icon,{size:16}), el('span','menu-label',label));
+        button.disabled = disabled;
+        button.onclick = () => { closeSheet(agentMenu.id); action(); };
+        agentBox.append(button);
+      }
+      option('只看 '+name,'check',convApp === id,() => applyAgents([id]));
+      // Take it out of what is on screen now: from [Codex, Claude], 不看 Claude leaves Codex alone
+      // instead of bringing back every other agent. With only this one shown there is nothing to take out.
+      option('不看 '+name,'x',convApp === id || (selected.length > 0 && !selected.includes(id)),
+        () => applyAgents((selected.length ? selected : Agents.list().map(a => a.id)).filter(x => x !== id)));
+      option('显示全部','list-checks',convApp === 'all',() => window.setConvApp('all'));
+      openSheet(agentMenu.id, anchor);
+    }
     function item(label, icon, action, pressed) {
       const button = el('button');
       button.append(Icons.el(icon,{size:16}), el('span','menu-label',label));
@@ -195,10 +228,20 @@
           const count = el('span','mono-agent-count',String(running));
           count.hidden = !running;
           button.append(count);
-          button.title = [name,running && running+' 个运行中',waiting && waiting+' 个等你处理','已载入 '+total+' 个对话'].filter(Boolean).join(' · ');
-          button.setAttribute('aria-label','只看 '+name+' 的对话');
-          button.setAttribute('aria-pressed',String(convApp === id));
-          button.onclick = () => window.setConvApp(convApp === id ? 'all' : id);
+          button.title = [name,running && running+' 个运行中',waiting && waiting+' 个等你处理','已载入 '+total+' 个对话','点一下加入或移出筛选，右键可只看或不看它'].filter(Boolean).join(' · ');
+          button.setAttribute('aria-label',name);
+          button.setAttribute('aria-pressed',String(selectedAgents().includes(id)));
+          button.onclick = () => {
+            const now = selectedAgents();
+            applyAgents(!now.length ? [id] : now.includes(id) ? now.filter(x => x !== id) : [...now, id]);
+          };
+          button.oncontextmenu = e => { e.preventDefault(); openAgentMenu(id, button); };
+          button.onkeydown = e => {
+            if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+              e.preventDefault();
+              openAgentMenu(id, button);
+            }
+          };
           return button;
         }));
       }
@@ -286,10 +329,11 @@
       window.removeEventListener("teleply-outbox-changed",schedule);
       observer.disconnect();
       cancelAnimationFrame(frame);
+      if (agentMenu.classList.contains('is-open')) closeSheet(agentMenu.id);
       if (menu.classList.contains('is-open')) closeSheet(menu.id);
       window.removeEventListener('teleply-theme-change',syncTheme);
       if(picker.classList.contains('is-open'))closeSheet(picker.id);
-      [brand, agents, collapse, split, picker, more, menu, waiting, theme].forEach(n => n.remove());
+      [brand, agents, collapse, split, picker, more, menu, agentMenu, waiting, theme].forEach(n => n.remove());
     }};
     sync();
   }

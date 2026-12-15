@@ -804,9 +804,16 @@ abstract class ReaderUiScenarios {
             }
         }
     }
-    /** A row of the list, scrolled into view first: the list composes only the rows on screen. */
+    /**
+     * A row of the list, scrolled into view first: the list composes only the rows on screen. The bar floats over the
+     * top of the list, and a row scrolled up to the list's edge sits under it, where a tap lands on the bar: such a
+     * row is brought down below the bar.
+     */
     protected fun listRow(text:String):SemanticsNodeInteraction {
-        compose.onNodeWithTag("chat-list").performScrollToNode(hasText(text))
+        val list=compose.onNodeWithTag("chat-list")
+        list.performScrollToNode(hasText(text))
+        val under=compose.onNodeWithTag("list-bar").fetchSemanticsNode().boundsInRoot.bottom-compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
+        if(under>0f) list.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f,-under-1f) }
         return compose.onNodeWithText(text)
     }
     protected fun openChat(title:String,id:String) {

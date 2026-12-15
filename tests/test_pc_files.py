@@ -231,3 +231,29 @@ class SendTests(FilesTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ConsoleUploadTests(FilesTestCase):
+    def test_console_copy_source(self):
+        ref = self.files.upload("附件.pdf", io.BytesIO(b"sample").read, 6, source="console")
+        line = self.files.resolve(ref)
+        self.assertFalse(ref["from_phone"])
+        self.assertFalse(line["from_phone"])
+        description = pc_files.describe([line])
+        self.assertIn("（PDF，6 字节）", description)
+        self.assertNotIn("从手机传来", description)
+
+    def test_request_upload_source(self):
+        from remote import Handler
+        origin = {"Origin": "http://127.0.0.1:8765"}
+        for headers, source in [(origin, "console"), ({}, "phone"), ({**origin, "X-AgentRemote-Relay": "1"}, "phone")]:
+            with self.subTest(headers=headers):
+                handler = Handler.__new__(Handler)
+                handler.client_address = ("127.0.0.1", 5)
+                handler.server = SimpleNamespace(server_address=("127.0.0.1", 8765), files=Mock())
+                handler.rfile = io.BytesIO(b"x")
+                handler._query = lambda: {}
+                handler._json = Mock()
+                handler.headers = {"Content-Length": "1", **headers}
+                handler._files_upload()
+                assert handler.server.files.upload.call_args.kwargs["source"] == source
