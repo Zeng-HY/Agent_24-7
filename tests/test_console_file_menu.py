@@ -46,11 +46,35 @@ class ResolveTests(TestCase):
                      dict(client_ip="127.0.0.1", headers={"X-AgentRemote-Relay": "1"})):
             with self.assertRaises(PermissionError):
                 layout.resolve_local_target({"href": str(self.root)}, **args)
+        env = self.root / ".env"
+        env.write_text("A=1\n", encoding="utf-8")
+        meta = layout.resolve_local_target({"href": str(env)}, **self.local)
+        self.assertIs(meta["can_open"], True)
+        self.assertEqual(meta["open_with"], "notepad")
         with self.assertRaises(PermissionError):
-            layout.resolve_local_target({"href": str(self.root / ".env")}, **self.local)
+            layout.resolve_local_target({"href": str(self.path) + ":secret", "literal": True}, **self.local)
         with self.assertRaises(ValueError):
             layout.resolve_local_target({"href": "file://server/share/a.txt"}, **self.local)
         self.assertTrue(layout.resolve_local_target({"href": str(self.root)}, **self.local)["folder"])
+
+    def test_local_open_dispatch(self):
+        for name, content, mode, expected in (
+            (".env", b"A=1\n", "open", "notepad"),
+            ("blob.bin", b"a\x00b", "open", "reveal"),
+            ("notes.md", b"# Notes", "open", "file"),
+            (".env", b"A=1\n", "reveal", "reveal"),
+            ("big.log2", b"a" * (3 * 1024 * 1024), "open", "reveal"),
+        ):
+            path = self.root / name
+            path.write_bytes(content)
+            calls = Mock()
+            result = layout.open_local_target({"href": str(path), "mode": mode}, **self.local,
+                                              notepad=calls.notepad, opener=calls.file, revealer=calls.reveal)
+            self.assertEqual(result["opened"], expected)
+            getattr(calls, expected).assert_called_once_with(path if expected == "reveal" else str(path))
+            self.assertEqual(len(calls.mock_calls), 1)
+            if expected == "notepad":
+                self.assertEqual(result["text"], "已用记事本打开「.env」")
 
     def test_same_name_and_project_boundary(self):
         sibling = self.root / "sibling"

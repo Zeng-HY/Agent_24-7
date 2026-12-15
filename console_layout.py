@@ -17,6 +17,7 @@ import os
 import re
 from types import SimpleNamespace
 import secrets
+import stat
 import subprocess
 import threading
 import time
@@ -676,6 +677,8 @@ def layout_revision(layout: dict) -> int:
 # Assistant links can point anywhere. Only hand listed document and media types to the default app.
 # Reveal scripts, active browser formats, macro-enabled Office extensions, archives and shortcuts instead.
 LOOPBACK_IPS = ("127.0.0.1", "::1")
+TEXT_OPEN_LIMIT = 2 * 1024 * 1024
+NOTEPAD = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "notepad.exe")
 OPENABLE_EXTS = frozenset({
     ".txt", ".md", ".markdown", ".log", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".toml", ".ini",
     ".pdf", ".rtf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp",
@@ -742,7 +745,7 @@ def _menu_path(body, history):
 
 def _inspect_menu_path(path):
     import file_policy
-    reason, st = file_policy.inspect(str(path), fresh=True)
+    reason, st = file_policy.inspect(str(path), fresh=True, console=True)
     if reason not in (None, "folder", "missing"):
         raise PermissionError("此位置不允许本机文件操作")
     return reason, st
@@ -762,10 +765,13 @@ def resolve_local_target(body, *, client_ip, headers, history=None, files=None):
     folder = reason == "folder"
     project = Path(body.get("project", body.get("cwd")) or ".")
     suffix = target.suffix.lower()
+    notepad_ok = (not folder and reason != "missing" and st is not None
+                  and suffix not in OPENABLE_EXTS and _plain_text_file(target, st))
     view = (reg or {}).get("view") or chat_history._file_view(suffix)
     return {"path": str(target), "name": target.name or str(target), "parent": str(target.parent),
             "relative": str(target.relative_to(project)) if project.is_absolute() and target.is_relative_to(project) else None,
-            "missing": reason == "missing", "folder": folder, "can_open": folder or suffix in OPENABLE_EXTS,
+            "missing": reason == "missing", "folder": folder, "can_open": folder or suffix in OPENABLE_EXTS or notepad_ok,
+            "open_with": "notepad" if notepad_ok else "",
             "can_preview": folder or suffix == ".zip" or bool(office_preview.offers(target))
                            or view in ("code", "text", "table", "pdf", "markdown", "svg", "image", "html"),
             "reference": files.entry(target, st) if files and st else None}
@@ -802,6 +808,7 @@ def open_local_target(
     opener: Any = None,
     explorer_runner: Any = None,
     revealer: Any = None,
+    notepad: Any = None,
 ) -> dict[str, Any]:
     """Open a local file or folder directly on this Windows PC (strictly loopback-only)."""
     if client_ip not in LOOPBACK_IPS:
@@ -831,6 +838,10 @@ def open_local_target(
     if folder and (mode == "open" or target.parent == target):
         run_explorer(["explorer.exe", str(target)])
         return {"ok": True, "opened": "folder", "path": str(target), "text": f"已打开文件夹「{target.name or str(target)}」"}
+
+    if mode == "open" and target.suffix.lower() not in OPENABLE_EXTS and _plain_text_file(target, target.stat()):
+        (notepad or (lambda p: subprocess.Popen([NOTEPAD, p])))(str(target))
+        return {"ok": True, "opened": "notepad", "path": str(target), "text": f"已用记事本打开「{target.name}」"}
 
     if mode == "reveal" or target.suffix.lower() not in OPENABLE_EXTS or run_open is None:
         try:
@@ -887,6 +898,16 @@ def _decode_text_preview(raw: bytes) -> str | None:
     return None
 
 
+def _plain_text_file(target: Path, st) -> bool:
+    if not stat.S_ISREG(st.st_mode) or st.st_size > TEXT_OPEN_LIMIT:
+        return False
+    try:
+        with target.open("rb") as stream:
+            return _decode_text_preview(stream.read(65536)) is not None
+    except OSError:
+        return False
+
+
 def preview_local_target(
     body: dict[str, Any],
     *,
@@ -920,9 +941,9 @@ def preview_local_target(
     else:
         line_num = _extract_line_anchor(raw_href) or (int(reg["line"]) if reg and reg.get("line") else None)
 
-    reason, st = file_policy.inspect(str(target), fresh=True)
+    reason, st = file_policy.inspect(str(target), fresh=True, console=True)
     if reason == "denied":
-        raise PermissionError("出于安全保护，中控台不直接读取可能包含密钥或凭证的敏感文件")
+        raise PermissionError("这个路径指向别处，或是设备名、特殊文件，中控台不打开")
     if reason == "not_local":
         raise PermissionError("仅支持预览本机磁盘上的文件")
     if reason in ("missing", "not_found") or not target.exists():
@@ -952,7 +973,7 @@ def preview_local_target(
                 is_dir = not not_dir
                 c_path = de.path
                 if not is_dir:
-                    c_reason, c_st = file_policy.inspect(c_path, fresh=False)
+                    c_reason, c_st = file_policy.inspect(c_path, fresh=False, console=True)
                     if c_reason == "denied":
                         continue
                 else:
@@ -1114,9 +1135,9 @@ def resolve_preview_binary(
 
     target, _ = _menu_path(body, history)
 
-    reason, st = file_policy.inspect(str(target), fresh=True)
+    reason, st = file_policy.inspect(str(target), fresh=True, console=True)
     if reason == "denied":
-        raise PermissionError("出于安全保护，中控台不直接读取可能包含密钥或凭证的敏感文件")
+        raise PermissionError("这个路径指向别处，或是设备名、特殊文件，中控台不打开")
     if reason == "not_local":
         raise PermissionError("仅支持预览本机磁盘上的文件")
     if reason in ("missing", "not_found") or not target.exists() or target.is_dir():

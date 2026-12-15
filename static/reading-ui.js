@@ -327,7 +327,7 @@
   function answerNoteFor(notes,href){const key=answerHref(href);return (notes||[]).find(n=>n&&n.href!=null&&answerHref(n.href)===key)||null;}
   function answerReasonInfo(reason,text){
     if(isDesktopConsole()){
-      if(reason==='denied')return {short:'不开放',full:'此文件可能包含密钥或登录信息，出于安全无法在遥应中直接预览'};
+      if(reason==='denied')return {short:'不能打开',full:'这个路径指向别处，或是设备名、特殊文件，中控台不打开'};
       if(reason==='local_web')return {short:'本机网址',full:'这是本机网址，可直接点击在浏览器中打开'};
     }
     const got=ANSWER_REASONS[reason];
@@ -369,7 +369,7 @@
   }
   function showAnswerDialog(title,nodes){const d=answerDialogNode();d._title.textContent=title;d._body.replaceChildren(...nodes);if(!d.open)d.showModal();}
   function openAnswerReason(note,rawHref=''){
-    if(isDesktopConsole()&&rawHref&&['folder','too_large','unsupported'].includes(note?.reason)){
+    if(isDesktopConsole()&&rawHref&&['folder','too_large','unsupported','denied'].includes(note?.reason)){
       openOnThisPC({href:rawHref,cwd:cur?.cwd||'',mode:'open'});
       return;
     }
@@ -593,7 +593,7 @@
         continue;
       }
       const note=answerNoteFor(notes,href);
-      if(isDesktopConsole()&&(note?.reason==='folder'||note?.reason==='too_large'||note?.reason==='unsupported'||(!note&&(/^file:/i.test(href)||/^[A-Za-z]:[\\/]/.test(answerHref(href)))))){
+      if(isDesktopConsole()&&(note?.reason==='folder'||note?.reason==='too_large'||note?.reason==='unsupported'||note?.reason==='denied'||(!note&&(/^file:/i.test(href)||/^[A-Za-z]:[\\/]/.test(answerHref(href)))))){
         const cleanTarget=answerHref(href).replace(/#.*$/,'').replace(/:\d+(?::\d+)?$/,'').replace(/[\\/]+$/,'');
         const baseSeg=cleanTarget.split(/[\\/]/).pop()||'';
         const looksFolder=note?note.reason==='folder':(/[\\/]$/.test(answerHref(href))||!/\.[A-Za-z0-9]{1,12}$/.test(baseSeg));
