@@ -33,6 +33,7 @@ from urllib.parse import unquote
 
 import antigravity_context  # 12-14: context use from the trajectory metadata
 import app_paths
+import composer_commands
 import pc_clock
 from . import base
 from .base import Agent, AgentError, NotFound, make_manifest, attach_children, child_row, paginate_children, readonly_child, root_parent
@@ -229,6 +230,7 @@ def reset() -> None:
         _LAST_REFRESH = None
         _WAITING_CACHE.clear()
         _SENT.clear()
+        _SLASH_CACHE.clear()
         _CREATED.clear()
         _LOGGED.clear()
 
@@ -1678,9 +1680,51 @@ def _build_model_cascade_config(conv_id: str, enum: str, full: str = "") -> dict
     return base
 
 
-def _send_user_message(conv_id: str, text: str, media: list[dict] | None = None, strategy: str = "direct") -> dict:
+_SLASH_CACHE: dict[str, tuple[float, list[dict]]] = {}
+
+
+def _slash_commands(conv_id: str) -> list[dict]:
+    with _LOCK:
+        cached = _SLASH_CACHE.get(conv_id)
+        if cached and time.monotonic() - cached[0] < 30:
+            return cached[1]
+    try:
+        rows = _rpc("GetSlashCommands", {"cascadeId": str(conv_id)}, timeout=20).get("commands")
+    except Exception:
+        return []
+    commands = []
+    for row in rows if isinstance(rows, list) else []:
+        info = row.get("info") if isinstance(row, dict) else None
+        name = info.get("name") if isinstance(info, dict) else None
+        if isinstance(name, str) and name.strip():
+            commands.append(row)
+    with _LOCK:
+        _SLASH_CACHE.pop(conv_id, None)
+        if len(_SLASH_CACHE) >= 64:
+            del _SLASH_CACHE[next(iter(_SLASH_CACHE))]
+        _SLASH_CACHE[conv_id] = (time.monotonic(), commands)
+    return commands
+
+
+def _slash_plan(conv_id: str, text: str) -> tuple[dict, str] | None:
+    parsed = composer_commands.parse(text)
+    if parsed:
+        command, words = parsed
+        for row in _slash_commands(conv_id):
+            if row["info"]["name"] == command[1:]:
+                return row["info"], words
+    return None
+
+
+def _send_user_message(conv_id: str, text: str, media: list[dict] | None = None, strategy: str = "direct",
+                       *, slash: tuple[dict, str] | None = None) -> dict:
     """The app's own send path: recorded as the user's real message, delivered on the next invocation of a running turn."""
     body: dict = {"cascadeId": str(conv_id), "items": [{"text": str(text)}]}
+    if slash:
+        info, words = slash
+        body["items"] = [{"item": {"slashCommand": {"info": info}}}]
+        if words:
+            body["items"].append({"text": words})
     if LIVE_MODEL_SWITCH:
         with closing(_delivery_db()) as db:
             row = db.execute("SELECT model, effort, enum FROM model_choices WHERE tid=?", (conv_id,)).fetchone()
@@ -2082,6 +2126,7 @@ class AntigravityAgent(Agent):
                 "stop": True,
                 "new": True,
                 "attachments": True,
+                "slash_commands": True,
                 "settings": ["model", "permission"],
                 "new_permission_options": True,
                 "new_attachments": True,
@@ -2394,6 +2439,21 @@ class AntigravityAgent(Agent):
 
     # -- acting
 
+    def commands(self, conv_id: str, *, references=None, deepseek=None) -> list:
+        labels = {
+            "plan": ("计划模式", "先出计划再动手；后面写要计划的事"),
+            "goal": ("长任务目标", "一直做到目标达成；后面写目标"),
+            "compact": ("压缩上下文", "把较早的对话压成摘要，腾出上下文"),
+        }
+        items = []
+        for row in _slash_commands(conv_id):
+            info = row["info"]
+            name = info["name"]
+            title, detail = labels.get(name, (row.get("title", ""), composer_commands.one_line(row.get("description"))))
+            scope = "内置命令" if info.get("type") == "SLASH_COMMAND_TYPE_SYSTEM" else "技能"
+            items.append(composer_commands.item(name, title, detail, "" if name == "compact" else "要做的事", scope))
+        return items
+
     def send(self, payload: dict, *, media: list[dict] | None = None, request_digest: str = "") -> dict:
         """Send the user's words through the app's own SendUserCascadeMessage (not agentapi send-message).
 
@@ -2410,12 +2470,14 @@ class AntigravityAgent(Agent):
         if not text.strip():
             text = "请查看这些图片。"
         rid = str(payload.get("request_id") or "")
+        slash = _slash_plan(conv_id, text)
+        match_text = "/" + slash[0]["name"] + slash[1] if slash else text
         digest = request_digest or _digest(payload)
         desktop = {"desktop": payload} if "desktop_intent" in payload else {}
         if any(key in payload for key in ("intent", "draft_id", "expected_turn")) and not desktop:
             desktop["request"] = payload
         if not rid:
-            return self._dispatch(conv_id, text, media, rid, **desktop)
+            return self._dispatch(conv_id, text, media, rid, slash=slash, **desktop)
         # Review 11-30: the row says "dispatching" until Antigravity has taken the message, so a desktop that stops
         # between writing it and sending never reports a send that did not happen as accepted. The lock covers only
         # the check and the write: one slow send (up to SEND_TIMEOUT) does not hold up the others.
@@ -2428,11 +2490,11 @@ class AntigravityAgent(Agent):
             with closing(_delivery_db()) as db, db:
                 inserted = db.execute("""INSERT OR IGNORE INTO requests(rid,tid,digest,text,sent,state,result)
                               VALUES(?,?,?,?,?,?,?)""",
-                           (rid, conv_id, digest, text, time.time(), "dispatching", json.dumps(provisional))).rowcount
+                           (rid, conv_id, digest, match_text, time.time(), "dispatching", json.dumps(provisional))).rowcount
             if not inserted:
                 return _previous(rid, digest)
         try:
-            result = self._dispatch(conv_id, text, media, rid, **desktop)
+            result = self._dispatch(conv_id, text, media, rid, slash=slash, **desktop)
         except Exception as exc:
             with closing(_delivery_db()) as db, db:
                 db.execute("UPDATE requests SET state='rejected', result=?, status=? WHERE rid=?",
@@ -2445,7 +2507,7 @@ class AntigravityAgent(Agent):
         _log_delivery(result["delivery_state"])
         return result
 
-    def _dispatch(self, conv_id, text, media, rid, *, desktop=None, request=None):
+    def _dispatch(self, conv_id, text, media, rid, *, slash=None, desktop=None, request=None):
         if _hub(0) is None:
             raise ControlError(f"{NOT_OPEN}，开了再发", 409)
         item = self._find(conv_id, fresh=True)
@@ -2470,13 +2532,15 @@ class AntigravityAgent(Agent):
             # below returns; send() writes the accepted or queued result then.
             with closing(_delivery_db()) as db, db:
                 db.execute("UPDATE requests SET offset=?,strategy=? WHERE rid=?", (len(before), strategy, rid))
-        _send_user_message(str(item["id"]), text, media=media, strategy=strategy)
+        _send_user_message(str(item["id"]), text, media=media, strategy=strategy, slash=slash)
         with _LOCK:
             cid_key = str(item["id"])
             if cid_key in _SENT:
                 _SENT.pop(cid_key, None)
             elif len(_SENT) >= 64:
                 _SENT.pop(next(iter(_SENT)), None)
+            if slash:
+                text = "/" + slash[0]["name"] + slash[1]
             _SENT[cid_key] = {"at": time.time(), "count": len(before), "text": text}
         extra = {}
         if request is not None and strategy in ("direct", "next_invocation"):
