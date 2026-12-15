@@ -72,7 +72,11 @@ def _under(path: str, root: str) -> bool:
     return path == root or path.startswith(root + "\\") or path.startswith(root + "/")
 
 
-def _deny_name(name: str) -> bool:
+def _reserved_name(name: str) -> bool:
+    return name.casefold().split(".", 1)[0].upper() in _RESERVED
+
+
+def _secret_name(name: str) -> bool:
     low = name.casefold()
     if low in (".env",) or (low.startswith(".env.") and low not in (".env.example", ".env.sample")):
         return True
@@ -80,7 +84,11 @@ def _deny_name(name: str) -> bool:
         return True
     if low.endswith(_SECRET_SUFFIXES):
         return True
-    return low.split(".", 1)[0].upper() in _RESERVED
+    return False
+
+
+def _deny_name(name: str) -> bool:
+    return _secret_name(name) or _reserved_name(name)
 
 
 def _denied_places(path: str, home: str, data: str) -> bool:
@@ -118,14 +126,14 @@ def _denied_places(path: str, home: str, data: str) -> bool:
     return False
 
 
-def _decide(target: Path, allowed: set[str], home: str, data: str, stat) -> tuple[str | None, object]:
+def _decide(target: Path, allowed: set[str], home: str, data: str, stat, console=False) -> tuple[str | None, object]:
     if (target.drive + "\\").upper() not in {value + "\\" for value in allowed}:
         return "not_local", None  # another computer's drive, or a network drive that is not listed
     if ":" in str(target)[2:]:
         return "denied", None  # an alternate data stream
-    if _deny_name(target.name):
+    if _reserved_name(target.name):
         return "denied", None
-    if _denied_places(str(target), home, data):
+    if not console and (_secret_name(target.name) or _denied_places(str(target), home, data)):
         return "denied", None
     try:
         st = stat(str(target))
@@ -144,8 +152,11 @@ def _decide(target: Path, allowed: set[str], home: str, data: str, stat) -> tupl
 
 
 def inspect(path, *, drives=None, home=None, data=None, stat=os.stat, clock=time.monotonic,
-            fresh=False):
-    """(reason, stat_result): reason is one of missing/folder/not_local/denied, or None when allowed."""
+            fresh=False, console=False):
+    """(reason, stat_result): reason is one of missing/folder/not_local/denied, or None when allowed.
+
+    console=True 只给已经过 remote._console_local_only() 的中控台本机接口用，手机和中转的路径一律不传。
+    """
     raw = _path(path).strip()
     if not raw or "\x00" in raw or len(raw) > 4096:
         return "denied", None
@@ -170,14 +181,14 @@ def inspect(path, *, drives=None, home=None, data=None, stat=os.stat, clock=time
     data = _path(data)
     cacheable = stat is os.stat  # an injected guard must see every call
     key = (ntpath.normcase(str(target)), tuple(sorted(allowed)),
-           ntpath.normcase(home), ntpath.normcase(data))
+           ntpath.normcase(home), ntpath.normcase(data), bool(console))
     now = clock()
     if cacheable and not fresh:
         with _inspect_lock:
             cached = _inspect_cache.get(key)
             if cached is not None and cached[0] > now:
                 return cached[1], cached[2]
-    reason, st = _decide(target, allowed, home, data, stat)
+    reason, st = _decide(target, allowed, home, data, stat, console)
     if cacheable:
         with _inspect_lock:
             if len(_inspect_cache) >= _CACHE_LIMIT:

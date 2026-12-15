@@ -320,15 +320,16 @@ class DesktopConsoleBackendTests(unittest.TestCase):
         self.assertEqual(r_doc["opened"], "file")
         self.assertEqual(opened_files[-1], str(doc_file.resolve()))
 
-        # 4) Executable/script (.bat) NEVER executes; safely reveals via the Windows shell
+        # 4) Executable/script (.bat) NEVER executes; opens as plain text in Notepad
         before_open_count = len(opened_files)
+        notepad_calls = []
         r_bat = console_layout.open_local_target(
             {"href": str(script_file)}, client_ip="127.0.0.1", headers={},
-            opener=opened_files.append, revealer=explorer_calls.append,
+            notepad=notepad_calls.append, opener=opened_files.append, revealer=explorer_calls.append,
         )
-        self.assertEqual(r_bat["opened"], "reveal")
+        self.assertEqual(r_bat["opened"], "notepad")
         self.assertEqual(len(opened_files), before_open_count)
-        self.assertEqual(explorer_calls[-1],script_file.resolve())
+        self.assertEqual(notepad_calls, [str(script_file.resolve())])
 
     def test_html_reads_past_two_mib_without_relaxing_text_limits(self):
         def read(path):
@@ -361,18 +362,18 @@ class DesktopConsoleBackendTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             console_layout.preview_local_target({"href": str(md_file)}, client_ip="127.0.0.1", headers={"X-Forwarded-For": "1.2.3.4"})
 
-        # 2) Reject sensitive credential files (.env) via file_policy.inspect
-        with self.assertRaises(PermissionError):
-            console_layout.preview_local_target({"href": str(env_file)}, client_ip="127.0.0.1", headers={})
+        # 2) Local console can preview .env
+        preview = console_layout.preview_local_target({"href": str(env_file)}, client_ip="127.0.0.1", headers={})
+        self.assertIn("SECRET_KEY=top-secret", preview["text"])
 
-        # 3) Folder directory listing excludes .env and lists spec.md & worker.py
+        # 3) Folder directory listing includes .env and lists spec.md & worker.py
         folder_res = console_layout.preview_local_target({"href": str(self.work)}, client_ip="127.0.0.1", headers={})
         self.assertTrue(folder_res["ok"])
         self.assertEqual(folder_res["view"], "folder")
         entry_names = [e["name"] for e in folder_res["entries"]]
         self.assertIn("spec.md", entry_names)
         self.assertIn("worker.py", entry_names)
-        self.assertNotIn(".env", entry_names)
+        self.assertIn(".env", entry_names)
 
         # 4) Markdown preview & Python code preview with #L12 line anchor
         md_res = console_layout.preview_local_target({"href": f"file:///{str(md_file).replace(chr(92), '/')}"}, client_ip="127.0.0.1", headers={})
@@ -559,7 +560,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                     rich_md = (
                         "> [!IMPORTANT]\n"
                         "> English prose renders in Source Serif 4 while keeping `inline_code($HOME)` and \\$100 intact.\n\n"
-                        "本机服务地址：http://127.0.0.1:8776/ ，项目目录：[agent_remote](file:///D:/Work/agent_remote)，规范文档：[spec.md](file:///D:/Work/agent_remote/spec.md)。\n"
+                        "本机服务地址：http://127.0.0.1:8776/ ，项目目录：[agent_remote](file:///D:/Work/agent_remote)，规范文档：[spec.md](file:///D:/Work/agent_remote/spec.md)，密钥文件：[.env](file:///D:/Work/agent_remote/.env)。\n"
                         "行内公式 $E = mc^2$ 与独立公式：\n\n"
                         "$$\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}$$"
                     )
@@ -579,6 +580,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                                 "time": "2026-12-10T09:00:02Z",
                                 "files": [],
                                 "file_notes": [
+                                    {"href": "file:///D:/Work/agent_remote/.env", "reason": "denied", "text": "出于安全，遥应不让手机读这个文件（可能含密钥或登录信息）"},
                                     {"href": "file:///D:/Work/agent_remote", "reason": "folder", "text": "这是文件夹，可以在「电脑上的文件」里看"}
                                 ],
                             },
@@ -906,6 +908,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                         hasCallout: !!reply?.querySelector('blockquote.tp-callout.tp-callout-important .tp-callout-title'),
                         hasPhoneWebWarning: !!document.querySelector('#cvMsgs .web-local-note'),
                         hasPhoneFolderWarning: !!document.querySelector('#cvMsgs .file-note-short'),
+                        hasEnvLocalOpen: !!reply?.querySelector('a.inline-file.is-local-open[data-console-href$=".env"]'),
                         hasFolderPill: !!reply?.querySelector('a.inline-file.is-folder'),
                         rawText: reply?.textContent || '',
                     };
@@ -917,6 +920,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertTrue(prose_check["hasCallout"], "> [!IMPORTANT] callout must render")
                 self.assertFalse(prose_check["hasPhoneWebWarning"], "Must NOT show 电脑本机网址，手机打不开 on PC console")
                 self.assertFalse(prose_check["hasPhoneFolderWarning"], "Must NOT show 手机文件夹限制 chip on PC console")
+                self.assertTrue(prose_check["hasEnvLocalOpen"])
                 self.assertTrue(prose_check["hasFolderPill"], "Folder link must render as clickable folder pill")
                 self.assertIn("$HOME", prose_check["rawText"])
                 self.assertIn("$100", prose_check["rawText"])

@@ -107,7 +107,7 @@
         const result=await api('/api/console/open-local',{...args,mode});
         if(valid()){close(true);toast(result.text);}
       }
-      if(m.can_open)item(m.folder?'打开文件夹':'用默认应用打开',()=>native('open'),!m.missing, m.folder ? 'folder-open' : 'app-window');
+      if(m.can_open)item(m.folder?'打开文件夹':m.open_with==='notepad'?'用记事本打开':'用默认应用打开',()=>native('open'),!m.missing, m.folder ? 'folder-open' : m.open_with==='notepad' ? 'file-text' : 'app-window');
       item('在文件资源管理器中显示',()=>native('reveal'),!m.missing, 'folder-open');
       item(m.missing?'复制原路径':'复制路径',()=>copy(m.path), true, 'clipboard-copy');
       if(m.relative)item('复制相对路径',()=>copy(m.relative), true, 'clipboard-copy');

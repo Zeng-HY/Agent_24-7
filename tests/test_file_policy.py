@@ -58,13 +58,16 @@ def test_network_and_foreign_paths_never_get_stat(places):
     assert calls == []
 
 
-@pytest.mark.parametrize("relative", [
+DENIED_NAMES = [
     "remote_config.json", "nested/remote_config.json",
     ".env", ".env.local", ".env.production",
     "id_rsa", "id_rsa.pub", "id_ed25519", "id_ed25519_sk",
     "server.pem", "server.key", "bundle.p12", "bundle.pfx", "store.jks", "store.keystore", "vault.kdbx",
     "CON.txt", "aux", "COM1.log",
-])
+]
+
+
+@pytest.mark.parametrize("relative", DENIED_NAMES)
 def test_denied_names(places, relative):
     root, _, _, options = places
     assert file_policy.check(root / relative, **options) == "denied"
@@ -77,7 +80,7 @@ def test_env_examples_are_not_denied(places):
         assert file_policy.check(path, **options) is None
 
 
-@pytest.mark.parametrize("relative", [
+DENIED_PLACES = [
     "data/private.txt", "data/cache/thumb.png",
     "home/.ssh/id_rsa", "home/.gnupg/secring.gpg", "home/.aws/credentials",
     "home/.gemini/oauth_creds.json", "home/.config/gh/hosts.yml",
@@ -91,7 +94,10 @@ def test_env_examples_are_not_denied(places):
     "AppData/Local/Google/Chrome/User Data/Default/Login Data",
     "AppData/Local/Google/Chrome/User Data/Default/Cookies",
     "AppData/Local/Google/Chrome/User Data/Local State",
-])
+]
+
+
+@pytest.mark.parametrize("relative", DENIED_PLACES)
 def test_denied_places(places, relative):
     root, _, _, options = places
     assert file_policy.check(root / relative, **options) == "denied"
@@ -173,3 +179,33 @@ def test_drive_list_is_injected(places):
         assert file_policy.check(path, **options) is None
     else:
         assert file_policy.check(path, **options) == "not_local"
+
+def test_console_allows_secret_names_and_places(places):
+    root, _, _, options = places
+    for relative in DENIED_NAMES + DENIED_PLACES:
+        if relative in ("CON.txt", "aux", "COM1.log"):
+            continue
+        path = make(root, relative)
+        assert file_policy.check(path, console=True, **options) is None, relative
+        assert file_policy.check(path, **options) == "denied", relative
+
+
+def test_console_rejects_special_paths_and_links(places):
+    root, _, _, options = places
+    real = make(root, "ok.txt")
+    for path in (root / "CON.txt", root / "aux", root / "COM1.log", str(real) + ":secret", str(real) + "\x00"):
+        assert file_policy.check(path, console=True, **options) == "denied"
+    link = root / "link.txt"
+    try:
+        link.symlink_to(real)
+    except OSError:
+        pytest.skip("Windows did not allow a symlink")
+    assert file_policy.check(link, console=True, **options) == "denied"
+
+
+def test_console_cache_is_separate(places):
+    root, _, _, options = places
+    path = make(root, ".env")
+    assert file_policy.check(path, **options) == "denied"
+    assert file_policy.check(path, console=True, **options) is None
+    assert file_policy.check(path, **options) == "denied"
