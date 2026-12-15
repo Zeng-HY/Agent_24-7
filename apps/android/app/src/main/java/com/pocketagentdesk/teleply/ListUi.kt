@@ -205,8 +205,6 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
             confirmButton={ TextButton(enabled=!s.layoutBusy,onClick={ vm.deleteGroup(group); deleting=null }) { Text("删除",color=p.error) } },
             dismissButton={ TextButton(onClick={ deleting=null }) { Text("取消") } })
     }
-    // Keep rows brought into view clear of the fixed header when sections expand.
-    val sectionInset = if (s.listGroup == "mine" && s.layoutDevice == device && s.layout != null && query.isBlank()) barHeight else 0.dp
     val swipe = remember { SwipeState() }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) swipe.open = null }
     GlassScreen(
@@ -214,9 +212,9 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
         topEdge = barHeight + 12.dp,
         content = {
             LazyColumn(
-                Modifier.fillMaxSize().padding(top=sectionInset).testTag("chat-list"),
+                Modifier.fillMaxSize().testTag("chat-list"),
                 state = list,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = barHeight - sectionInset + 4.dp, bottom = bottom + 88.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = barHeight + 4.dp, bottom = bottom + 88.dp),
             ) {
                 item(key = "jobs") { NewJobDock(s, vm) }
                 item(key = "chips") { SourceChips(s, vm) }
@@ -225,7 +223,7 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
             }
         },
         overlay = {
-            Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
+            Column(Modifier.fillMaxWidth().testTag("list-bar").onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
                 ListTopBar(s, vm, onMenu)
                 ProgressLine(s.busy)
                 if (s.fixture) NoteBar("示例模式，未连接电脑", NoteTone.Info)
