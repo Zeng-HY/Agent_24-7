@@ -187,6 +187,7 @@ struct ConversationView: View {
             }
             .frame(maxWidth: .infinity)
         }
+        .attachmentDrop(model: model, app: model.conversation.key?.app ?? model.app)
         .toolbar { toolbar(control: control) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
