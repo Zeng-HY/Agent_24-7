@@ -16,6 +16,23 @@ nonisolated func stageUpload(_ source: URL, name: String? = nil) throws -> URL {
     return target
 }
 
+/// A staged copy that goes the photo way (the list 手机文件 used before 12-15).
+nonisolated func stagedIsPhoto(_ copy: URL) -> Bool {
+    UTType(filenameExtension: copy.pathExtension)?.conforms(to: .image) == true
+        && ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains(copy.pathExtension.lowercased())
+}
+
+/// A dragged item copied into a folder of our own (like stageUpload): the system's copy is gone once its callback returns.
+nonisolated func stageDropped(_ provider: NSItemProvider) async -> URL? {
+    let type = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .data) == true } ?? UTType.data.identifier
+    let suggested = provider.suggestedName
+    return await withCheckedContinuation { done in
+        _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+            done.resume(returning: url.flatMap { try? stageUpload($0, name: droppedName(suggested, fileName: $0.lastPathComponent)) })
+        }
+    }
+}
+
 /// Shrinks a large JPEG or HEIF photo to at most 2560 px on its long edge before upload; PNG, GIF and WebP stay as-is.
 nonisolated func shrunkForUpload(_ file: URL) -> URL {
     let ext = file.pathExtension.lowercased()
@@ -54,6 +71,30 @@ nonisolated struct StagedPhoto: Transferable, Sendable {
             StagedPhoto(url: try stageUpload(received.file))
         }
     }
+}
+
+/// The staged copy goes to the draft that was open when it was picked or dropped, or away. A picture first gets its
+/// preview for the tile (made away from the screen: a large photo takes a moment).
+@MainActor
+func handStaged(_ file: URL, image: Bool, model: AppModel, openedFor: ChatKey?) async {
+    let upload: URL
+    if image {
+        upload = await Task.detached { shrunkForUpload(file) }.value
+    } else {
+        upload = file
+    }
+    guard model.workspace.key == openedFor else {
+        try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
+        return
+    }
+    var preview: String?
+    if image { preview = await Task.detached { photoPreview(of: upload) }.value }
+    guard model.workspace.key == openedFor else {
+        try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
+        if let preview { try? FileManager.default.removeItem(at: WorkspaceModel.photoFolder.appendingPathComponent(preview)) }
+        return
+    }
+    model.workspace.importFile(upload, name: upload.lastPathComponent, image: image, preview: preview)
 }
 
 /// ＋ of both composers (spec 4.3, 4.4; Android AttachMenu): the camera, the phone's photos and files, the
@@ -165,8 +206,7 @@ struct AttachButton: View {
                 model.workspace.error = "无法读取所选文件，请重新选择"
                 continue
             }
-            let image = UTType(filenameExtension: copy.pathExtension)?.conforms(to: .image) == true
-                && ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"].contains(copy.pathExtension.lowercased())
+            let image = stagedIsPhoto(copy)
             await hand(copy, image: image)
         }
     }
@@ -185,27 +225,8 @@ struct AttachButton: View {
         }
     }
 
-    /// The staged copy goes to the draft the picker was opened for, or away. A picture first gets its preview for the
-    /// tile (made away from the screen: a large photo takes a moment).
     private func hand(_ file: URL, image: Bool) async {
-        let upload: URL
-        if image {
-            upload = await Task.detached { shrunkForUpload(file) }.value
-        } else {
-            upload = file
-        }
-        guard model.workspace.key == openedFor else {
-            try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
-            return
-        }
-        var preview: String?
-        if image { preview = await Task.detached { photoPreview(of: upload) }.value }
-        guard model.workspace.key == openedFor else {
-            try? FileManager.default.removeItem(at: upload.deletingLastPathComponent())
-            if let preview { try? FileManager.default.removeItem(at: WorkspaceModel.photoFolder.appendingPathComponent(preview)) }
-            return
-        }
-        model.workspace.importFile(upload, name: upload.lastPathComponent, image: image, preview: preview)
+        await handStaged(file, image: image, model: model, openedFor: openedFor)
     }
 }
 
@@ -643,5 +664,59 @@ struct PickerSheet: View {
         }
         .background(Palette.controlFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// Files dragged in from another app (12-15): on iPhone (iOS 15 on: hold a file, switch apps with another finger)
+/// and on iPad beside another app. Each is copied in the way 手机文件 copies, then goes to the draft open at the drop.
+struct AttachmentDrop: ViewModifier {
+    let model: AppModel
+    let app: String
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        content
+            .onDrop(of: [.item], isTargeted: $targeted) { providers in
+                let files = providers.filter { provider in
+                    let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+                    return isDroppedFile(suggestedName: provider.suggestedName,
+                                         isFolder: types.contains { $0.conforms(to: .directory) },
+                                         hasNonTextData: types.contains { $0.conforms(to: .data) && !$0.conforms(to: .text) && !$0.conforms(to: .url) })
+                }
+                guard !files.isEmpty, model.workspace.ready, model.offersAttachments(app) else { return false }
+                let openedFor = model.workspace.key
+                Task { await importDropped(files, openedFor: openedFor) }
+                return true
+            }
+            .overlay {
+                if targeted {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(Palette.page.opacity(0.85))
+                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.accent, lineWidth: 2))
+                        .overlay { Text("松手把文件加到这条消息").font(.headline).foregroundStyle(Palette.accent) }
+                        .padding(8)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
+    private func importDropped(_ providers: [NSItemProvider], openedFor: ChatKey?) async {
+        if providers.count > dropMost {
+            model.workspace.error = LF("一次最多拖入 %lld 个文件，另外 %lld 个没加", dropMost, providers.count - dropMost)
+        }
+        for provider in providers.prefix(dropMost) {
+            guard let copy = await stageDropped(provider) else {
+                model.workspace.error = L("无法读取拖入的文件，请从「手机文件」里选")
+                continue
+            }
+            await handStaged(copy, image: stagedIsPhoto(copy), model: model, openedFor: openedFor)
+        }
+    }
+}
+
+extension View {
+    /// See AttachmentDrop.
+    func attachmentDrop(model: AppModel, app: String) -> some View {
+        modifier(AttachmentDrop(model: model, app: app))
     }
 }

@@ -12666,6 +12666,36 @@
           }
         }
       }
+    },
+    "松手把文件加到这条消息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop to add to this message"
+          }
+        }
+      }
+    },
+    "一次最多拖入 %lld 个文件，另外 %lld 个没加": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to %lld files per drop; %lld were left out"
+          }
+        }
+      }
+    },
+    "无法读取拖入的文件，请从「手机文件」里选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't read the dropped file. Choose it from Files instead."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
