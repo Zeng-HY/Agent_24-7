@@ -15,6 +15,8 @@
         {name: 'compact', text: '/compact', title: '压缩上下文', detail: '把较早的对话压成摘要，腾出上下文', scope: '内置命令'},
         {name: 'init', text: '/init', title: '生成 CLAUDE.md', detail: '读一遍这个项目，写一份给 Claude 看的说明', scope: '内置命令'},
         {name: 'review', text: '/review', title: '审查改动', detail: '审查当前的代码改动', scope: '内置命令'},
+        {name: 'plan', text: '/plan', title: '计划模式', detail: '先出计划、不改文件；后面写要计划的事', input: '要计划的事', scope: '内置命令'},
+        {name: 'goal', text: '/goal', title: '长任务目标', detail: '设一个目标，Claude 停下前先检查做到没有；/goal clear 清除', input: '目标', scope: '内置命令'},
       ] : [];
       try {
         const folder = ($('newFolderChoice')?.querySelector('small')?.textContent || '').trim();

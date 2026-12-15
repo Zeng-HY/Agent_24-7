@@ -10,6 +10,7 @@ import secrets
 import traceback
 
 import chats
+import composer_commands
 import claude_headless  # registers Teleply's own session index with chats.claude_sessions()
 import claude_hooks
 import codex_control
@@ -643,7 +644,6 @@ class ClaudeAgent(Agent):
 
     def commands(self, conv_id: str, *, references=None, deepseek=None) -> list:
         import re
-        import composer_commands
         rows = [composer_commands.item(**v) for v in composer_commands.CLAUDE]
         if self._sdk is not None:
             try:
@@ -658,7 +658,8 @@ class ClaudeAgent(Agent):
                         name = command["name"].lstrip("/")
                         hint = command.get("argument_hint") or ""
                         description = command.get("description") or ""
-                        by_name[name] = {**composer_commands.item(name, detail=description, input=hint),
+                        seed = next((row for row in rows if row["name"] == name), None)
+                        by_name[name] = {**(seed or composer_commands.item(name, detail=description, input=hint)),
                                          "argument_hint": hint, "description": description}
                     rows = list(by_name.values())
             except Exception:
@@ -975,10 +976,17 @@ class ClaudeAgent(Agent):
         import claude_sdk
         chosen = data.get("settings") or {}
         trace.phase("claude_backend", "通过 Claude 后端新建对话")
+        words = composer_commands.plan_words(data["compiled"])
+        permission = data.get("permission")
+        if words is not None:
+            if not words:
+                raise chats.InputNotSubmitted(composer_commands.CLAUDE_PLAN_NEEDS_WORDS)
+            data["compiled"] = words
+            permission = "plan"
         try:
             item = sdk.create_session(data["folder"], data["compiled"], model=chosen.get("model"),
                                       effort=chosen.get("effort"), fast=data.get("fast"),
-                                      permission=data.get("permission"), images=images,
+                                      permission=permission, images=images,
                                       attachments=data["attachments"], on_dispatched=dispatched)
         except claude_sdk.SdkError as exc:
             if exc.not_submitted:
@@ -1530,6 +1538,15 @@ class ClaudeAgent(Agent):
                 pass
         handler._json({"state": "unknown", "id": tid, "request_id": rid})
 
+    def _plan_command(self, sdk, tid: str, body: dict) -> dict:
+        words = composer_commands.plan_words(str(body.get("text", "")))
+        if words is None:
+            return body
+        sdk.set_setting(tid, "mode", value="plan")
+        if not words and not body.get("attachments") and not body.get("references"):
+            raise chats.InputNotSubmitted(composer_commands.CLAUDE_PLAN_ON)
+        return {**body, "text": words}
+
     def http_send(self, handler, body: dict) -> None:
         tid = str(body.get("id") or "")
         if _CHILD_MARK in tid:
@@ -1552,14 +1569,16 @@ class ClaudeAgent(Agent):
                 if not isinstance(managed, dict):
                     return self.chat_send_with_references(handler, body)
                 item = self._sdk_row(managed)
+                send_body = self._plan_command(sdk, tid, body)
             else:
                 item = chats.find(self.id, tid)
-            intent = "after_turn" if body.get("intent") in ("after_turn", "queue") else "auto"
-            plan = handler.server.claude.delivery_plan(tid, item, intent, bool(body.get("attachments")))
+                send_body = body
+            intent = "after_turn" if send_body.get("intent") in ("after_turn", "queue") else "auto"
+            plan = handler.server.claude.delivery_plan(tid, item, intent, bool(send_body.get("attachments")))
             if not isinstance(plan, dict):
-                steer = body.get("intent") == "steer" and body.get("expected_turn")
+                steer = send_body.get("intent") == "steer" and send_body.get("expected_turn")
                 plan = {"route": "hook" if steer else "idle", "running": bool(steer), "turn": steer or None}
-            payload = {**body, "request_id": secrets.token_hex(16)} if not rid and plan["running"] else body
+            payload = {**send_body, "request_id": secrets.token_hex(16)} if not rid and plan["running"] else send_body
             return self.chat_send_with_references(handler, payload, {**plan, "item": item})
         self._run_claude_post(handler, "send", run, body=body)
 
