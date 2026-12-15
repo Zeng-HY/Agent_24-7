@@ -198,3 +198,39 @@ def test_group_plus_uses_defaults(scene):
         payload = page.evaluate('window.newPayload')
         assert payload['app'] == 'codex'
         assert (payload.get('folder') == FOLDER) == enabled
+
+
+def test_conv_rename(scene):
+    from agents import registry
+
+    from test_web_antigravity import render_page
+
+    apps = ['codex', 'claude']
+    machine = dict(name='测试电脑', apps=apps, agents=[registry.get(app).manifest() for app in apps])
+    scene.page.route('**/?console=1', lambda route: route.fulfill(
+        content_type='text/html; charset=utf-8', body=render_page(machine)))
+    page = start(scene)
+    posts = []
+
+    def rename(route):
+        posts.append((route.request.method, route.request.post_data_json))
+        route.fulfill(json={'ok': True})
+
+    page.route('**/api/chat/rename*', rename)
+    menu = page.locator('#consoleRowMenu')
+    row(page, 'claude:c3').dispatch_event('contextmenu')
+    expect(menu).to_be_visible()
+    expect(menu.get_by_role('button', name='重命名')).to_have_count(0)
+    row(page).dispatch_event('contextmenu')
+    menu.get_by_role('button', name='重命名').click()
+    field = row(page).locator('.console-conv-rename')
+    field.fill('新标题')
+    field.press('Enter')
+    expect(page.locator('#toast')).to_have_text('已改名')
+    expected = [('POST', {'app': 'codex', 'id': 'c4', 'title': '新标题'})]
+    assert posts == expected
+    row(page).press('F2')
+    field.fill('取消这个名字')
+    field.press('Escape')
+    expect(field).to_have_count(0)
+    assert posts == expected

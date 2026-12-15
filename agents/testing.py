@@ -184,6 +184,7 @@ class TestingAgent(Agent):
                 "new_projectless": True,
                 "new_permission": True,
                 "archive": True,
+                "rename": True,
                 "restore": True,
                 "delete": True,
                 "usage": True,
@@ -374,6 +375,12 @@ class TestingAgent(Agent):
         if found is not None:
             return dict(found)
         return {"request_id": request_id, "state": "accepted", "id": "test-new-1", "title": "测试新对话"}
+
+    def rename_conv(self, svc, conv_id: str, title: str) -> dict:
+        if not hasattr(self, "renamed"):
+            self.renamed = []
+        self.renamed.append((conv_id, title))
+        return {"ok": True, "app": self.id, "id": conv_id, "title": title, "via": "testing"}
 
     def archive(self, conv_id: str) -> dict:
         item = self.find(conv_id)
