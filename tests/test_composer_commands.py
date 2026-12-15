@@ -17,6 +17,12 @@ class CommandListTests(unittest.TestCase):
         for text in ('请 /compact', '/', '/ compact', '//compact', 'compact', '/123'):
             self.assertIsNone(composer_commands.parse(text), text)
 
+    def test_plan_words(self):
+        self.assertEqual(composer_commands.plan_words('/plan 整理桌面'), '整理桌面')
+        self.assertEqual(composer_commands.plan_words('/plan'), '')
+        for text in ('/goal 做完', '请 /plan', '/Plan x'):
+            self.assertIsNone(composer_commands.plan_words(text), text)
+
     def test_codex_offers_what_runs_from_the_phone(self):
         items = composer_commands.catalog('codex', 'thread')['items']
         self.assertEqual([(v['text'], v['title'], v['input']) for v in items], [('/compact', '压缩上下文', '')])
@@ -29,7 +35,9 @@ class CommandListTests(unittest.TestCase):
             {'name': '带空格 的名字', 'description': 'x', 'scope': '个人技能'},
         ]
         items = composer_commands.catalog('claude', 'session', references=references)['items']
-        self.assertEqual([v['text'] for v in items], ['/compact', '/init', '/review', '/security-review', '/deploy'])
+        self.assertEqual([v['text'] for v in items], ['/compact', '/init', '/review', '/security-review', '/plan', '/goal', '/deploy'])
+        self.assertEqual([(v['title'], v['input']) for v in items[4:6]],
+                         [('计划模式', '要计划的事'), ('长任务目标', '目标')])
         self.assertEqual((items[0]['input'], items[-1]['detail'], items[-1]['scope']), ('要保留的重点', '上线 到测试环境', '个人命令'))
         references.skills.assert_called_once_with('claude', 'session')
 
