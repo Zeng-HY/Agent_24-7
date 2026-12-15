@@ -150,13 +150,13 @@
   // and repaints it. An entry going up carries status 'uploading' (progress 0..1) or 'failed' (error), and becomes the
   // service's reference once there; it is taken out of the browser's store then.
   function upload(files,{list,changed,params}){
-    const room=MAX_FILES-list().filter(isFile).length,phone=list().filter(v=>v.from_phone).length;
+    const room=MAX_FILES-list().filter(isFile).length,phone=list().filter(v=>v.upload||v.localId).length;
     if(files.length>room){toast(room>0?'这条消息最多再附 '+room+' 个文件':'这条消息已经附满 '+MAX_FILES+' 个文件或文件夹',true);files=files.slice(0,Math.max(0,room));}
     if(phone+files.length>MAX_PHONE){toast(isDesktopConsole()?'一条消息最多添加 '+MAX_PHONE+' 个文件':'一条消息最多从手机传 '+MAX_PHONE+' 个文件',true);files=files.slice(0,Math.max(0,MAX_PHONE-phone));}
     for(const f of files){
       if(f.size>MAX_UPLOAD){toast('「'+f.name+'」超过 '+uploadLimitMB+' MB，传不了',true);continue;}
       if(!f.size){toast('「'+f.name+'」是空文件',true);continue;}
-      const v={kind:'file',app:'pc',id:'up-'+uid(),name:f.name||'文件',size:f.size,from_phone:true,status:'uploading',progress:0};v.localId=v.id;
+      const v={kind:'file',app:'pc',id:'up-'+uid(),name:f.name||'文件',size:f.size,from_phone:!isDesktopConsole(),status:'uploading',progress:0};v.localId=v.id;
       list().push(v);changed();blob('put',v.localId,f).catch(()=>{});start(v,f,{list,changed,params});
     }
   }
@@ -252,6 +252,50 @@
     } catch(err){toast(err.message||'附件未添加',true);}
     finally {finishPicker(job);}
   }
+  const canHostDrop=()=>hasPicker() && typeof window.chrome?.webview?.postMessageWithAdditionalObjects==='function';
+  let pendingDrop=null;
+  function hostDrop(files,{alive,accept,fallback}){
+    if(!files.length)return;
+    if(!canHostDrop())return fallback(files);
+    if(files.length>MAX_FILES+5){
+      toast('一次最多添加 '+(MAX_FILES+5)+' 个项目',true);
+      files=files.slice(0,MAX_FILES+5);
+    }
+    if(pendingDrop)return toast('正在处理上次添加的附件',true);
+    const job=pendingDrop={request:uid(),files,alive,accept,fallback};
+    job.timer=setTimeout(()=>{
+      if(pendingDrop!==job)return;
+      pendingDrop=null;
+      if(alive())fallback(files);
+    },5000);
+    try{window.chrome.webview.postMessageWithAdditionalObjects({type:'attach-paths',request:job.request},files);}
+    catch{clearTimeout(job.timer);pendingDrop=null;fallback(files);}
+  }
+  async function dropResult(result){
+    const job=pendingDrop;
+    if(!job || result?.request!==job.request)return;
+    pendingDrop=null;
+    clearTimeout(job.timer);
+    const switched=()=>toast('草稿已切换，本次拖入未添加',true);
+    if(!job.alive())return switched();
+    const entries=[], copies=[], failures=[];
+    for(const [i,file] of job.files.entries()){
+      const path=result.paths?.[i];
+      if(typeof path==='string' && path){
+        try{
+          const resolved=await api('/api/console/resolve-local',{href:path,literal:true});
+          if(!resolved.reference || resolved.missing)throw Error('文件已移动或删除');
+          entries.push(resolved.reference);
+        }catch(err){failures.push('「'+file.name+'」'+err.message);}
+        if(!job.alive())return switched();
+      }else if(file.size===0)failures.push('「'+file.name+'」没有读到内容；文件夹请用「添加文件夹」');
+      else copies.push(file);
+    }
+    if(entries.length)await job.accept(entries,job.alive);
+    if(!job.alive())return switched();
+    if(copies.length)job.fallback(copies);
+    if(failures.length)toast('部分附件未添加 · '+failures[0],true);
+  }
   function photoEligible(ref,images){
     if(ref.kind!=='file'||!PICTURE.test(ref.name))return false;
     if(images.some(i=>i.pc?.path?.toLowerCase()===ref.path?.toLowerCase()))return null;
@@ -266,14 +310,15 @@
     if(!id||!meta?.id)return;
     try{await api('/api/codex/remove-attachment',{id,attachment:meta.id});}catch{}
   }
+  function conversationAlive(me){return cur===me && document.documentElement.dataset.consoleStage==='chat' && !sending &&
+      !window.newChatUI?.isPreview(me) && Agents.canNow(me.app,'attachments',controlStateFor(me)) &&
+      !['sending','unconfirmed'].includes(pendingSends.get(chatKey(me))?.state) &&
+      !(me.app==='deepseek' && localStorage.getItem('lbr_deepseek_pending_'+me.id));}
   function chooseForConversation(kind){
     const me=cur;
     closeSheet('attachmentMenu');
     if(!me || sending || window.newChatUI?.isPreview(me))return;
-    const alive=()=>cur===me && document.documentElement.dataset.consoleStage==='chat' && !sending &&
-      !window.newChatUI?.isPreview(me) && Agents.canNow(me.app,'attachments',controlStateFor(me)) &&
-      !['sending','unconfirmed'].includes(pendingSends.get(chatKey(me))?.state) &&
-      !(me.app==='deepseek' && localStorage.getItem('lbr_deepseek_pending_'+me.id));
+    const alive=()=>conversationAlive(me);
     if(!alive())return toast('当前对话无法添加附件，请先核对发送状态',true);
     if(hasPicker())return pickNative(kind,me.cwd,alive,(entries,valid)=>attachEntries(me,entries,valid),me,updateSendButton);
     if(kind==='files')choosePhone(files=>{if(alive())addDesktopFiles(me,files);});
@@ -313,6 +358,11 @@
        !(window.genericAgentUI?.lastControl(me)?.capabilities_now?.attachments ?? Agents.can(me.app,'attachments'))){
       toast('当前对话无法添加附件',true);return false;
     }
+    hostDrop(Array.from(files),{alive:()=>conversationAlive(me),accept:(entries,valid)=>attachEntries(me,entries,valid),
+      fallback:list=>uploadDesktopFiles(me,list)});
+    return true;
+  }
+  function uploadDesktopFiles(me,files){
     const {photos,others}=splitPhone(Array.from(files));
     // Reserve each image slot immediately so concurrent drops see the same five-image limit.
     for(const photo of photos)window.codexUI?.addPhotos(me,[photo]);
@@ -326,5 +376,5 @@
     if(!isFile(ref))throw Error('文件上传未确认');
     return ref;
   }
-  window.filesUI={uploadForConversation,hasPicker,pickNative,pickerResult,picking,photoEligible,discardImage,addDesktopFiles,open,choosePhone,splitPhone,upload,retry,discard,settle,chip,label,importPicture,isFile,isPending,MAX_FILES};
+  window.filesUI={hostDrop,dropResult,canHostDrop,uploadForConversation,hasPicker,pickNative,pickerResult,picking,photoEligible,discardImage,addDesktopFiles,open,choosePhone,splitPhone,upload,retry,discard,settle,chip,label,importPicture,isFile,isPending,MAX_FILES};
 })();

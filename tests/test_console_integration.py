@@ -271,3 +271,65 @@ def test_cross_agent_sidechat_isolated_images_and_replies():
             assert xs[0]<xs[1]<xs[2],xs
         finally:
             br.close()
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_console_drop_path_and_copy(native):
+    machine = dict(name="测试工作站", apps=["codex"], agents=registry.manifests_for(["codex"]), voice=False)
+    chat = dict(app="codex", id="drop", status="idle", title="附件", folder="Work", cwd="D:/Work", updated=1796890000000)
+    path = r"D:\Work\项目清单.xlsx"
+    errors, uploads, resolves = [], [], []
+
+    def handler(route):
+        url = urlsplit(route.request.url)
+        if url.path == "/":
+            return route.fulfill(content_type="text/html; charset=utf-8", body=render_page(machine))
+        if serve_static(route, url.path):
+            return
+        if url.path == "/api/chats":
+            data = {"items": [chat], "total": 1}
+        elif url.path == "/api/chat":
+            data = {**chat, "messages": []}
+        elif url.path.endswith("/state"):
+            data = {"available": True, "running": False}
+        elif url.path == "/api/console/resolve-local":
+            resolves.append(route.request.post_data_json)
+            data = {"reference": dict(kind="file", path=path, name="项目清单.xlsx", type="excel", size=4)}
+        elif url.path == "/api/files/upload":
+            name = parse_qs(url.query)["name"][0]
+            uploads.append(name)
+            data = dict(kind="file", name=name, upload="copy")
+        else:
+            data = {"items": [], "ok": True}
+        route.fulfill(json=data)
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="msedge", headless=True)
+        page = browser.new_page(viewport={"width": 1440, "height": 880})
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.route("**/*", handler)
+        page.goto(ORIGIN + "/?console=1&embedded=1")
+        page.locator('#convList [data-key="codex:drop"]').click()
+        page.evaluate("""([native,path])=>{
+          if(native)document.documentElement.dataset.nativePicker='1';
+          window.dropMessages=[];
+          window.chrome.webview={postMessageWithAdditionalObjects(msg,files){
+            dropMessages.push([msg.type,files.map(f=>f.name)]);
+            setTimeout(()=>filesUI.dropResult({request:msg.request,paths:[path,'']}),0);
+          }};
+        }""", [native, path])
+        names = ["项目清单.xlsx", "说明.txt"] if native else ["说明.txt"]
+        page.locator("#cvMsgs").evaluate("""(target,names)=>{
+          const transfer=new DataTransfer();
+          for(const name of names)transfer.items.add(new File(['data'],name));
+          target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+        }""", names)
+        chips = page.locator("#referenceChips .is-file")
+        expect(chips.filter(has_text="上传副本 · ").filter(has_text="说明.txt")).to_have_count(1)
+        if native:
+            expect(chips.filter(has_text="路径引用 · ").filter(has_text="项目清单.xlsx")).to_have_count(1)
+        assert resolves == ([{"href": path, "literal": True}] if native else [])
+        assert uploads == ["说明.txt"]
+        assert page.evaluate("dropMessages") == ([["attach-paths", names]] if native else [])
+        assert errors == []
+        browser.close()

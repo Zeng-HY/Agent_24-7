@@ -18,6 +18,19 @@ TOPBAR_WIN_ACTIONS = {
 
 
 SW_RESTORE = 9
+DROP_LIMIT = 25  # files-ui.js MAX_FILES + 5, the picker's own cap
+
+
+def _dropped_path(item) -> str:
+    """Return the local CoreWebView2File.Path, or '' for an object without a disk path."""
+    for candidate in (item, getattr(item, '__implementation__', None)):
+        try:
+            path = getattr(candidate, 'Path', None)
+        except Exception:
+            path = None
+        if path:
+            return str(path)
+    return ''
 
 
 def _show_window(hwnd, command):
@@ -402,6 +415,8 @@ class Shell:
             return
         core = self.console.CoreWebView2
         self._harden_core(core, allow_zoom=True)
+        # Only the console WebView receives messages, to return dropped file paths.
+        core.Settings.IsWebMessageEnabled = True
         from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
         origin = self._allowed_console_origin()
         if origin:
@@ -409,6 +424,7 @@ class Shell:
             core.WebResourceRequested += self._console_appearance
             core.NavigationCompleted += self._console_loaded
         core.NavigationStarting += self._console_nav
+        core.WebMessageReceived += self._console_message
         core.NewWindowRequested += self._console_new_window
         self.console_ready.set()
         if self.console_url:
@@ -482,6 +498,24 @@ class Shell:
             return
         payload = json.dumps(dict(request=token, paths=paths, error=error))
         core.ExecuteScriptAsync('window.filesUI?.pickerResult(' + payload + ')')
+
+    def _console_message(self, sender, args):
+        # The page resolves the paths through /api/console/resolve-local.
+        if self.disposed or not self._is_embedded_console(sender.Source) or not self._is_embedded_console(args.Source):
+            return
+        try:
+            message = json.loads(str(args.WebMessageAsJson))
+        except ValueError:
+            return
+        if not isinstance(message, dict) or message.get('type') != 'attach-paths':
+            return
+        token = message.get('request')
+        if not isinstance(token, str) or len(token) != 32 or not all(ch in '0123456789abcdef' for ch in token):
+            return
+        objects = args.AdditionalObjects
+        count = int(objects.Count) if objects is not None else 0
+        paths = [_dropped_path(objects[i]) for i in range(min(count, DROP_LIMIT))]
+        sender.ExecuteScriptAsync('window.filesUI?.dropResult(' + json.dumps(dict(request=token, paths=paths)) + ')')
 
     def _console_new_window(self, sender, args):
         args.Handled = True

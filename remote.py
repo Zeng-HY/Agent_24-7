@@ -1548,7 +1548,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= pc_files.MAX_UPLOAD:
                 raise pc_files.FileError(f"单个文件最多 {pc_files.MAX_UPLOAD >> 20} MB", 413)
             self._json(self.server.files.upload(q.get("name", "文件"), self.rfile.read, size, q.get("app", ""),
-                                                q.get("id", "") or q.get("draft", "")))
+                                                q.get("id", "") or q.get("draft", ""),
+                                                source="console" if self._console_local_quiet() else "phone"))
         except pc_files.FileError as exc:
             self.close_connection = True  # what is left of the body is not read
             self._json({"error": str(exc)}, exc.status)

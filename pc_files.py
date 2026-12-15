@@ -379,7 +379,7 @@ class Files:
             return {"kind": "folder", "path": str(p), "name": p.name, "files": files, "folders": folders, "more": more}
         upload = ref.get("upload")
         return {"kind": "file", "path": str(p), "name": p.name, "type": type_of(p.name), "size": st.st_size,
-                "from_phone": bool(upload) and self._known_upload(upload, p)}
+                "from_phone": bool(upload) and self._upload_source(upload, p) == "phone"}
 
     def picture(self, ref: dict) -> tuple[str, bytes]:
         """A picture picked on this computer, read for the photo path (codex_control.Bridge.upload)."""
@@ -413,8 +413,17 @@ class Files:
             item = self._registry().get(ident) if isinstance(ident, str) else None
         return bool(item) and os.path.normcase(item.get("path", "")) == os.path.normcase(str(path))
 
-    def upload(self, name: str, read, size: int, app: str = "", thread: str = "") -> dict:
-        """Write a file the phone sends (read(n) gives its bytes, size of them) into today's folder of the inbox."""
+    def _upload_source(self, ident, path: Path) -> str:
+        """Return the registered source. Legacy uploads came from the phone."""
+        with self.lock:
+            item = self._registry().get(ident) if isinstance(ident, str) else None
+        if not item or os.path.normcase(item.get("path", "")) != os.path.normcase(str(path)):
+            return ""
+        return item.get("source") or "phone"
+
+    def upload(self, name: str, read, size: int, app: str = "", thread: str = "", source="phone") -> dict:
+        """Write a file the phone sends (read(n) gives its bytes, size of them) into today's inbox. Console copies use source="console"."""
+        source = "console" if source == "console" else "phone"
         if not 0 < size <= MAX_UPLOAD:
             raise FileError(f"单个文件最多 {MAX_UPLOAD >> 20} MB", 413)
         name = safe_name(name)
@@ -444,9 +453,9 @@ class Files:
         with self.lock:
             data = self._registry()
             data[ident] = {"path": str(final), "size": st.st_size, "mtime": st.st_mtime_ns, "created": time.time(),
-                           "used": False, "app": app, "thread": thread}
+                           "source": source, "used": False, "app": app, "thread": thread}
             self._save_registry(data)
-        return {**self.entry(final, st), "upload": ident, "from_phone": True}
+        return {**self.entry(final, st), "upload": ident, "from_phone": source == "phone"}
 
     @staticmethod
     def _settle(temp: Path, day: Path, name: str) -> Path:
