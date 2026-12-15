@@ -39,6 +39,7 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
     private fun lost() { if (world.network == FixtureNetwork.LostReply) throw java.io.IOException("本地示例：电脑做了，回复在路上丢了") }
 
     private fun reply(device: String, route: String, query: Map<String, String?>, body: JSONObject?): JSONObject = when (route) {
+        "console/layout" -> world.layoutReply(query,body)
         "agent/choices" -> world.agentChoices(query["id"].orEmpty())
         "agent/choose" -> world.choose(requireNotNull(body))
         "chat/new/options" -> if (query["app"] == "testing") world.newOptions() else JSONObject("""{"models":[{"id":"fixture-model","label":"测试模型","efforts":[{"id":"medium","label":"中"}]}]}""")
@@ -263,6 +264,9 @@ enum class FixtureNetwork(val label: String, val delay: Long) { Instant("立即"
 
 /** Shared state of the demo across sources: answered cards, queue, receipts, archive, notifications and voice. */
 class FixtureWorld {
+    private val layout by lazy { FixtureLayout(firstPage()) }
+    fun layoutReply(query: Map<String,String?>, body: JSONObject?) = layout.reply(query,body)
+
     var choices404 = false
     private val choicesByChat = mutableMapOf<String, JSONObject>()
 
@@ -1323,4 +1327,48 @@ private fun makeBigWord(): ByteArray {
         put("word/document.xml", xml.toString())
     }
     return out.toByteArray()
+}
+
+private class FixtureLayout(page: List<Chat>) {
+    private val initial = page.take(2)
+    private val pinned = mutableListOf(chatKey(initial[0]))
+    private val groups = mutableListOf(LayoutGroup("grp_demo","示例分组",listOf(chatKey(initial[1])),"manual"))
+    private var serial = 0
+    private fun groupIndex(id: String): Int = groups.indexOfFirst { it.id == id }.also {
+        if (it < 0) throw ServiceFailure(400, detail="找不到这个分组")
+    }
+    fun reply(query: Map<String,String?>, body: JSONObject?): JSONObject {
+        var created: String? = null
+        if (body != null) {
+            val key = body.optString("key")
+            when (body.optString("action")) {
+                "unpin_item" -> pinned.remove(key)
+                "move_item" -> {
+                    val target = body.getString("target_kind")
+                    val index = if (target == "group") groupIndex(body.optString("target_id")) else -1
+                    pinned.remove(key)
+                    for (i in groups.indices) groups[i] = groups[i].copy(items=groups[i].items - key)
+                    if (target == "pinned") pinned.add(key)
+                    if (index >= 0) groups[index] = groups[index].copy(items=groups[index].items + key)
+                }
+                "create_group" -> {
+                    created = "grp_fx${++serial}"
+                    groups.add(0, LayoutGroup(created,body.getString("name"),emptyList(),"manual"))
+                }
+                "rename_group" -> {
+                    val index = groupIndex(body.optString("group_id"))
+                    groups[index] = groups[index].copy(name=body.getString("name"))
+                }
+                "delete_group" -> groups.removeAt(groupIndex(body.optString("group_id")))
+                else -> throw ServiceFailure(400, detail="不支持的布局操作")
+            }
+        }
+        return JSONObject().put("pinned",JSONArray(pinned)).put("pinned_sort","manual").put("chains",JSONArray())
+            .put("groups",JSONArray(groups.map { JSONObject().put("id",it.id).put("name",it.name).put("items",JSONArray(it.items)).put("sort",it.sort) })).apply {
+                if (created != null) put("created_group_id",created)
+                if (body == null && query["rows"] == "1") put("rows",JSONObject().apply {
+                    for (c in initial) put(chatKey(c),layoutMeta(c).put("folder",c.folder).put("preview",c.preview).put("status",c.status).put("updated",c.updated))
+                })
+            }
+    }
 }

@@ -6,6 +6,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -162,6 +165,48 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
         folds = if (key in folds) folds - key else folds + key
         context.getSharedPreferences(FoldPrefs, Context.MODE_PRIVATE).edit().putStringSet("conv_folds", folds).apply()
     }
+    val device = s.device?.id
+    val prefs = context.getSharedPreferences(FoldPrefs, Context.MODE_PRIVATE)
+    val foldKey = "layout_folds_" + device
+    var sections by remember(foldKey) { mutableStateOf(prefs.getStringSet(foldKey,emptySet()).orEmpty()) }
+    val toggleSection: (String) -> Unit = {
+        sections = if (it in sections) sections - it else sections + it
+        prefs.edit().putStringSet(foldKey,sections).apply()
+    }
+    var moving by remember(device) { mutableStateOf<Chat?>(null) }
+    var naming by remember(device) { mutableStateOf<NameRequest?>(null) }
+    var deleting by remember(device) { mutableStateOf<LayoutGroup?>(null) }
+    moving?.let { chat ->
+        TeleplySheet("移到分组", onDismiss={ moving=null }) {
+            for (group in s.layout?.groups.orEmpty()) {
+                val current = chatKey(chat) in group.items
+                Row(Modifier.fillMaxWidth().clickable(enabled=!current && !s.layoutBusy) {
+                    vm.moveToGroup(chat,group); moving=null
+                }.padding(16.dp)) {
+                    Text(group.name,Modifier.weight(1f))
+                    Text(if (current) "当前" else "${group.items.size} 个对话")
+                }
+            }
+            TextButton(enabled=!s.layoutBusy,onClick={ moving=null; naming=NameRequest(null,chat) }) { Text("＋ 新建分组…") }
+        }
+    }
+    naming?.let { request ->
+        var name by remember(request) { mutableStateOf(request.group?.name.orEmpty()) }
+        AlertDialog(onDismissRequest={ naming=null }, title={ Text(if (request.group == null) "新建分组" else "分组改名") },
+            text={ TeleplyTextField(name,{ name=it.take(60) },label="分组名称") },
+            confirmButton={ TextButton(enabled=name.isNotBlank() && !s.layoutBusy,onClick={
+                if (request.group == null) vm.createGroup(name,request.moving) else vm.renameGroup(request.group,name)
+                naming=null
+            }) { Text("好") } }, dismissButton={ TextButton(onClick={ naming=null }) { Text("取消") } })
+    }
+    deleting?.let { group ->
+        AlertDialog(onDismissRequest={ deleting=null }, title={ Text("删除分组「${group.name}」？") },
+            text={ Text("里面的对话不会被删除，会回到「其他对话」。") },
+            confirmButton={ TextButton(enabled=!s.layoutBusy,onClick={ vm.deleteGroup(group); deleting=null }) { Text("删除",color=p.error) } },
+            dismissButton={ TextButton(onClick={ deleting=null }) { Text("取消") } })
+    }
+    // Keep rows brought into view clear of the fixed header when sections expand.
+    val sectionInset = if (s.listGroup == "mine" && s.layoutDevice == device && s.layout != null && query.isBlank()) barHeight else 0.dp
     val swipe = remember { SwipeState() }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) swipe.open = null }
     GlassScreen(
@@ -169,14 +214,14 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
         topEdge = barHeight + 12.dp,
         content = {
             LazyColumn(
-                Modifier.fillMaxSize().testTag("chat-list"),
+                Modifier.fillMaxSize().padding(top=sectionInset).testTag("chat-list"),
                 state = list,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = barHeight + 4.dp, bottom = bottom + 88.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = barHeight - sectionInset + 4.dp, bottom = bottom + 88.dp),
             ) {
                 item(key = "jobs") { NewJobDock(s, vm) }
                 item(key = "chips") { SourceChips(s, vm) }
                 item(key = "search") { SearchLine(query, { query = it }, { vm.searchChats(query) }) }
-                chatRows(s, vm, query, { query = "" }, folds, toggleFold, swipe)
+                chatRows(s, vm, query, { query = "" }, folds, toggleFold, swipe, sections, toggleSection, { moving=it }, { naming=NameRequest(it,null) }, { deleting=it })
             }
         },
         overlay = {
@@ -371,7 +416,7 @@ internal val ListStates = listOf("all" to "全部", "running" to "运行中", "w
 private fun MenuScope.ListDisplayMenu(vm: ReaderViewModel) {
     val s by vm.state.collectAsState()
     var page by remember { mutableStateOf<String?>(null) }
-    val groups = listOf("none" to "不分组", "project" to "按项目", "app" to "按来源应用")
+    val groups = ListGroups
     val sorts = listOf("updated" to "最近活动", "created" to "创建时间")
     val selectedIds = listSourceIDs(s.listSource)
     val allowedStatuses = if (selectedIds.isEmpty()) null else selectedIds.flatMap { s.catalog.info(it).caps.statuses }.toSet()
@@ -465,7 +510,14 @@ internal fun childRows(root: Chat, folds: Set<String>, extra: Map<String,List<Ch
     visit(root, 1)
 }
 
-private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: String, clearQuery: () -> Unit, folds: Set<String>, toggleFold: (String) -> Unit, swipe: SwipeState) {
+private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: String, clearQuery: () -> Unit, folds: Set<String>, toggleFold: (String) -> Unit, swipe: SwipeState,
+    sections: Set<String>, toggleSection: (String)->Unit, onMenu: (Chat)->Unit, name: (LayoutGroup?)->Unit, delete: (LayoutGroup)->Unit) {
+    if (s.listGroup == "mine" && query.isBlank() && s.query.isBlank() && s.layout != null && s.layoutDevice == s.device?.id) {
+        mineRows(s,vm,folds,toggleFold,swipe,sections,toggleSection,onMenu,name,delete,clearQuery)
+        return
+    }
+    if (s.listGroup == "mine" && s.layoutDevice != s.device?.id && s.layoutError != null)
+        item(key="layout-note") { Text("读不到电脑上的分组：" + s.layoutError,color=LocalTeleply.current.muted) }
     if (s.chats.isEmpty()) {
         if (!s.busy) item(key = "empty") { EmptyList(s, vm, query.isNotBlank(), clearQuery) }
         return
@@ -475,7 +527,7 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
         "app" -> { c -> sourceName(c.app, s.catalog) }
         else -> { _ -> "" }
     }
-    val rows = if (s.listGroup == "none") s.chats else s.chats.sortedBy(groupName)
+    val rows = if (s.listGroup == "project" || s.listGroup == "app") s.chats.sortedBy(groupName) else s.chats
     var previous: String? = null
     rows.forEachIndexed { index, chat ->
         val heading = groupName(chat)
@@ -484,40 +536,106 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
             item(key = key) { Text(heading, style = MaterialTheme.typography.note, color = LocalTeleply.current.muted, modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp).semantics { heading() }) }
         }
         previous = heading
-        val key = chatKey(chat)
-        val open = key in folds
-        item(key = "chat:$key") {
-            when {
-                // 未分组的会话: a row that only folds its sessions.
-                chat.group -> ChatRow(chat, first = index == 0, enabled = !s.listLocked, open = open, modifier = Modifier.animateItem()) { toggleFold(key) }
-                // A search hit can be a child displayed at the top level.
-                chat.kind.isNotBlank() -> ChatRow(chat, first = index == 0, enabled = !s.listLocked, modifier = Modifier.animateItem()) { vm.openChild(chat, null) }
-                else -> Box(Modifier.animateItem()) {
-                    SwipeArchive(key, swipe, chat.status == "running", !s.listLocked && s.catalog.can(chat.app) { it.archive }, { vm.archive(chat) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
-                        ChatRow(chat, first = index == 0, enabled = !s.listLocked) { vm.open(chat) }
-                    }
-                }
+        chatItem(chat,index == 0,s,vm,folds,toggleFold,swipe,onMenu)
+    }
+    moreItem(s,vm)
+}
+
+private data class NameRequest(val group: LayoutGroup?, val moving: Chat?)
+
+private fun LazyListScope.mineRows(s: ReaderState, vm: ReaderViewModel, folds: Set<String>, toggleFold: (String)->Unit,
+    swipe: SwipeState, sections: Set<String>, toggleSection: (String)->Unit, onMenu: (Chat)->Unit,
+    name: (LayoutGroup?)->Unit, delete: (LayoutGroup)->Unit, clearQuery: ()->Unit) {
+    val parts = mineSections(s.chats,requireNotNull(s.layout),s.layoutRows,s.hidden,s.listSource,s.listStatus,s.listMore)
+    fun newGroup() = item(key="new-group") { TextButton(enabled=!s.layoutBusy,onClick={ name(null) }) { Text("＋ 新建分组") } }
+    for (part in parts) {
+        val other = part.id == "__other__"
+        if (other) newGroup()
+        val group = part.group
+        val folded = !other && part.id in sections
+        item(key="section:${part.id}") {
+            val anchor = remember { MenuAnchor() }
+            val host = LocalMenuHost.current
+            Box(Modifier.menuAnchor(anchor)) {
+                SectionHeader(part.title,if (other) null else part.rows.size,if (other) null else folded,
+                    if (other) null else ({ toggleSection(part.id) }), if (group == null) null else ({
+                        host?.show(MenuRequest(anchor.bounds,MenuPlacement.BelowStart,"分组操作") {
+                            MenuRow("改名…",{ name(group) },enabled=!vm.state.collectAsState().value.layoutBusy)
+                            MenuRow("删除分组",{ delete(group) },enabled=!vm.state.collectAsState().value.layoutBusy)
+                        })
+                    }))
             }
         }
-        for (row in childRows(chat, folds, s.moreKids)) {
-            val parentKey = chatKey(row.parent)
-            val child = row.child
-            val indent = (12 * (row.depth - 1)).dp
-            when {
-                child != null -> item(key = "child:$parentKey:${chatKey(child)}") {
-                    ChildRow(child, row.parent, row.depth, !s.listLocked, Modifier.animateItem(), { vm.unlinkDelegated(child) }) { vm.openChild(child, row.parent) }
-                }
-                row.remaining > 0 -> item(key = "more:$parentKey") {
-                    Text("再显示 ${minOf(50,row.remaining)} 个（共 ${row.parent.childCount} 个）", style = MaterialTheme.typography.note,
-                        color = LocalTeleply.current.accent, modifier = Modifier.animateItem().clickable(role = Role.Button) { vm.moreChildren(row.parent) }
-                            .padding(start = 24.dp + indent, top = 6.dp, bottom = 14.dp))
-                }
-                else -> item(key = "fold:$parentKey") {
-                    FoldRow(parentKey in folds, row.parent.childCount, row.parent.childRunning, Modifier.animateItem().padding(start = indent)) { toggleFold(parentKey) }
+        if (!folded) {
+            if (group?.items?.isEmpty() == true) item(key="empty:${group.id}") {
+                Text("长按对话，选「移到分组」放进来",color=LocalTeleply.current.muted)
+            }
+            part.rows.forEachIndexed { i,c -> chatItem(c,i==0,s,vm,folds,toggleFold,swipe,onMenu) }
+        }
+    }
+    if (parts.none { it.id == "__other__" }) newGroup()
+    val filteredEmpty = (s.listSource != "all" || s.listStatus != "all") && parts.all { it.rows.isEmpty() } && !s.listMore
+    if ((parts.isEmpty() || filteredEmpty) && !s.busy) item(key="empty") { EmptyList(s,vm,false,clearQuery) }
+    moreItem(s,vm)
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun SectionHeader(title: String,count: Int?,folded: Boolean?,onClick: (()->Unit)?,onLongClick: (()->Unit)?) {
+    val click = if (onClick == null) Modifier else Modifier.combinedClickable(onLongClick=onLongClick,onClick=onClick)
+    Row(Modifier.fillMaxWidth().then(click).padding(start=8.dp,top=16.dp,end=8.dp,bottom=4.dp).semantics { heading() }) {
+        Text((when(folded) { true -> "▸ "; false -> "▾ "; null -> "" }) + title,Modifier.weight(1f),style=MaterialTheme.typography.note,color=LocalTeleply.current.muted)
+        if (count != null) Text(count.toString(),style=MaterialTheme.typography.note,color=LocalTeleply.current.muted)
+    }
+}
+
+private fun LazyListScope.chatItem(chat: Chat,first: Boolean,s: ReaderState,vm: ReaderViewModel,folds: Set<String>,toggleFold: (String)->Unit,swipe: SwipeState,onMenu: ((Chat)->Unit)?) {
+    val key = chatKey(chat)
+    val open = key in folds
+    item(key = "chat:$key") {
+        when {
+            // 未分组的会话: a row that only folds its sessions.
+            chat.group -> ChatRow(chat, first = first, enabled = !s.listLocked, open = open, modifier = Modifier.animateItem()) { toggleFold(key) }
+            // A search hit can be a child displayed at the top level.
+            chat.kind.isNotBlank() -> ChatRow(chat, first = first, enabled = !s.listLocked, modifier = Modifier.animateItem()) { vm.openChild(chat, null) }
+            else -> Box(Modifier.animateItem()) {
+                SwipeArchive(key, swipe, chat.status == "running", !s.listLocked && s.catalog.can(chat.app) { it.archive }, { vm.archive(chat) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
+                    val anchor = remember { MenuAnchor() }
+                    val host = LocalMenuHost.current
+                    ChatRow(chat, first=first, enabled=!s.listLocked, modifier=Modifier.menuAnchor(anchor), onLongClick=if (onMenu == null) null else ({
+                        host?.show(MenuRequest(anchor.bounds,MenuPlacement.BelowStart,"对话操作") {
+                            val now by vm.state.collectAsState()
+                            val layout = now.layout.takeIf { now.layoutDevice == now.device?.id }
+                            val pinned = layout?.isPinned(key) == true
+                            MenuRow(if (pinned) "取消置顶" else "置顶",{ if (pinned) vm.unpin(chat) else vm.pin(chat) },enabled=!now.layoutBusy)
+                            MenuRow("移到分组…",{ vm.chooseLayoutGroup { onMenu(chat) } },enabled=!now.layoutBusy)
+                            if (layout?.groupOf(key) != null) MenuRow("移出分组",{ vm.removeFromGroup(chat) },enabled=!now.layoutBusy)
+                        })
+                    })) { vm.open(chat) }
                 }
             }
         }
     }
+    for (row in childRows(chat, folds, s.moreKids)) {
+        val parentKey = chatKey(row.parent)
+        val child = row.child
+        val indent = (12 * (row.depth - 1)).dp
+        when {
+            child != null -> item(key = "child:$parentKey:${chatKey(child)}") {
+                ChildRow(child, row.parent, row.depth, !s.listLocked, Modifier.animateItem(), { vm.unlinkDelegated(child) }) { vm.openChild(child, row.parent) }
+            }
+            row.remaining > 0 -> item(key = "more:$parentKey") {
+                Text("再显示 ${minOf(50,row.remaining)} 个（共 ${row.parent.childCount} 个）", style = MaterialTheme.typography.note,
+                    color = LocalTeleply.current.accent, modifier = Modifier.animateItem().clickable(role = Role.Button) { vm.moreChildren(row.parent) }
+                        .padding(start = 24.dp + indent, top = 6.dp, bottom = 14.dp))
+            }
+            else -> item(key = "fold:$parentKey") {
+                FoldRow(parentKey in folds, row.parent.childCount, row.parent.childRunning, Modifier.animateItem().padding(start = indent)) { toggleFold(parentKey) }
+            }
+        }
+    }
+}
+private fun LazyListScope.moreItem(s: ReaderState,vm: ReaderViewModel) {
     if (s.listMore) item(key = "more") {
         Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
             PillButton("加载更多对话", vm::moreChats, enabled = !s.listLocked)
@@ -529,8 +647,9 @@ private fun LazyListScope.chatRows(s: ReaderState, vm: ReaderViewModel, query: S
  * Web .conv row: source badge, title, time; status and folder; one line of preview. A group row (未分组的会话) says
  * how many sessions it holds and folds them ([open]); a child found by search says whose it is.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selected: Boolean = false, open: Boolean? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selected: Boolean = false, open: Boolean? = null, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val p = LocalTeleply.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -540,7 +659,8 @@ fun ChatRow(chat: Chat, first: Boolean = false, enabled: Boolean = true, selecte
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (pressed) p.pressed else if (selected) p.selected else Color.Transparent)
-                .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+                .then(if (onLongClick == null) Modifier.clickable(interaction, indication=null, enabled=enabled,role=Role.Button,onClick=onClick)
+                    else Modifier.combinedClickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onLongClickLabel="更多操作",onLongClick=onLongClick,onClick=onClick))
                 .padding(horizontal = 4.dp, vertical = 14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
