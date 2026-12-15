@@ -43,6 +43,33 @@ def validate_permission(permission, confirmed):
         raise chats.InputNotSubmitted("完全权限需要先确认")
 
 
+# 12-15: plugin (MCP) calls are shown one row each, like the native app's 「已使用 Chrome 集成」 steps. Names by MCP
+# server; any other server shows under its own name.
+PLUGIN_NAMES = {"cua_repl": "Chrome 集成", "gmail_mail": "Gmail"}
+
+
+def _plugin_server(payload) -> str:
+    namespace = str(payload.get("namespace") or "")
+    return namespace[5:].strip("_") if namespace.startswith("mcp__") else ""
+
+
+def _plugin_title(arguments) -> str:
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return ""
+    if isinstance(arguments, dict) and isinstance(arguments.get("title"), str):
+        return arguments["title"]
+    return ""
+
+
+def _plugin_label(server: str, title: str) -> str:
+    name = PLUGIN_NAMES.get(server) or server or "插件"
+    title = " ".join(title.split())[:200]
+    return f"{name} · {title}" if title else f"使用 {name}"
+
+
 def _command_summary(payload):
     """Describe a command without forwarding the program, tool output or credentials."""
     name = str(payload.get("name") or "").rsplit(".", 1)[-1]
@@ -98,6 +125,16 @@ def _command_activity(payload, messages, context, ts):
     if not isinstance(call, str) or not call:
         return
     if kind in ("function_call", "custom_tool_call"):
+        server = _plugin_server(payload) if kind == "function_call" else ""
+        if server:
+            if call in calls:
+                return
+            label = _plugin_label(server, _plugin_title(payload.get("arguments")))
+            row = dict(role="tool", source_id="mcp:" + call, time=ts, text=label,
+                       activity_title=label, tool_status="running")
+            calls[call] = row
+            messages.append(row)
+            return
         label = _command_summary(payload)
         if not label or call in calls:
             return
@@ -118,6 +155,25 @@ def _command_activity(payload, messages, context, ts):
         row["tool_status"] = "failed" if code not in (None, 0, "0") or payload.get("status") == "failed" else "completed"
         if code is not None:
             row["result"] = "退出码 " + str(code)[:12]
+
+
+def _plugin_completed(item, messages, context, ts):
+    call = item.get("id")
+    status = str(item.get("status") or "").lower()
+    result = item.get("result")
+    if status == "failed" or (isinstance(result, dict) and result.get("isError") is True):
+        status = "failed"
+    elif status != "completed":
+        status = "unknown"
+
+    calls = context.get("public_command_calls", {})
+    if isinstance(call, str) and call and call in calls:
+        calls.pop(call)["tool_status"] = status
+        return
+    label = _plugin_label(str(item.get("server") or ""), _plugin_title(item.get("arguments")))
+    source = call if isinstance(call, str) and call else ts
+    messages.append(dict(role="tool", source_id="mcp:" + source, time=ts, text=label,
+                         activity_title=label, tool_status=status))
 
 
 CODEX_STEPS = {
@@ -621,6 +677,8 @@ class CodexAgent(Agent):
                 "tool_status": "completed" if succeeded else "failed" if item.get("status") == "failed" else "unknown",
                 "_changes": changes,
             })
+        if kind == "item_completed" and item.get("type") == "McpToolCall":
+            _plugin_completed(item, messages, context, ts)
         if kind == "item_completed" and item.get("type") == "CommandExecution":
             for m in messages:
                 if m["role"] == "tool":
