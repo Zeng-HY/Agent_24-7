@@ -12,6 +12,15 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class ComposerLists(
+    val key: ChatKey? = null,
+    val commands: List<JSONObject>? = null,
+    val skills: List<JSONObject>? = null,
+    val skillQuery: String = "",
+    val busy: Set<TriggerKind> = emptySet(),
+    val failed: String? = null,
+)
+
 data class TextChunk(val index: Int, val text: String, val startLine: Int)
 
 data class TextPagingState(
@@ -108,6 +117,60 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private var api:ReadApi?=null;private var key:ChatKey?=null;private var fixture=false
     /** Where this phone keeps answer thumbs and originals (§7); set by the app, absent in tests. */
     var mediaDir:java.io.File?=null
+    private val suggestionState = MutableStateFlow(ComposerLists())
+    val suggestions = suggestionState.asStateFlow()
+    private val suggestionReads = mutableMapOf<TriggerKind, Job>()
+
+    fun suggest(trigger: ComposerTrigger?) {
+        val k = key ?: return
+        val service = api ?: return
+        if (trigger == null || !state.value.ready || k.chat == "@new") return
+        if (suggestions.value.key != k) {
+            suggestionReads.values.forEach { it.cancel() }
+            suggestionReads.clear()
+            suggestionState.value = ComposerLists(key = k)
+        }
+        val kind = trigger.kind
+        val lists = suggestions.value
+        val command = kind == TriggerKind.Command
+        val params = mutableMapOf("app" to k.app, "id" to k.chat)
+        val route = if (command) {
+            if (lists.commands != null || kind in lists.busy) return
+            "composer/commands"
+        } else {
+            if (k.app == "deepseek") return
+            suggestionReads[kind]?.cancel()
+            if (lists.skills != null && lists.skillQuery == trigger.query) {
+                suggestionState.update { it.copy(busy = it.busy - kind) }
+                return
+            }
+            val folder = saved(k).string("folder")
+            params += mapOf("kind" to "skill", "query" to trigger.query, "offset" to "0",
+                "fresh" to "0", "scan_id" to "", "projectless" to if (folder.isEmpty()) "1" else "0", "folder" to folder)
+            "composer/references"
+        }
+        suggestionState.update { it.copy(busy = it.busy + kind, failed = null) }
+        suggestionReads[kind] = launchSafe {
+            val rows = try {
+                service.detail(k.device, route, params).rows("items") { it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            currentCoroutineContext().ensureActive()
+            if (suggestions.value.key != k) return@launchSafe
+            suggestionState.update {
+                val done = it.copy(busy = it.busy - kind)
+                when {
+                    rows == null -> done.copy(failed = if (command) "读不到命令列表，请稍后再输入 / 试一次。" else "读不到技能列表，请稍后再输入 $ 试一次。")
+                    command -> done.copy(commands = rows)
+                    else -> done.copy(skills = rows, skillQuery = trigger.query)
+                }
+            }
+        }
+    }
+
     private var chunkJob: Job? = null
     private var textPagingSession = 0
 

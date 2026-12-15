@@ -87,6 +87,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -433,6 +434,41 @@ private fun SteerWaitBar(s:ReaderState,chat:ComposerState,raw:JSONObject,vm:Read
     )
 }
 
+@Composable
+private fun SuggestionPanel(lists: ComposerLists, trigger: ComposerTrigger, onPick: (JSONObject) -> Unit) {
+    val p = LocalTeleply.current
+    val command = trigger.kind == TriggerKind.Command
+    val all = composerMatches((if (command) lists.commands else lists.skills).orEmpty(), trigger.query, 100)
+    val rows = all.take(5)
+    Column(Modifier.fillMaxWidth().background(p.panel, RoundedCornerShape(18.dp))
+        .semantics { contentDescription = if (command) "可用的命令" else "可用的技能" }.padding(vertical = 4.dp)) {
+        rows.forEach { row ->
+            Column(Modifier.fillMaxWidth().clickable { onPick(row) }.heightIn(min = 44.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val typed = if (command) row.string("text").ifEmpty { "/" + row.string("name") } else "$" + row.string("name")
+                    Text(typed, color = p.text, fontFamily = FontFamily.Monospace, maxLines = 1)
+                    if (row.string("title").isNotEmpty()) Text(row.string("title"), color = p.text, maxLines = 1)
+                    if (row.string("input").isNotEmpty()) Text(row.string("input"), color = p.muted, maxLines = 1)
+                }
+                val detail = row.string("detail").ifEmpty { row.string("description") }
+                if (detail.isNotEmpty()) Text(detail, color = p.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+            }
+        }
+        if (rows.isEmpty() || all.size > rows.size) {
+            val note = when {
+                all.size > rows.size -> "还有 ${all.size - rows.size} 个，接着输入可以筛选"
+                trigger.kind in lists.busy -> "正在读取…"
+                lists.failed != null -> lists.failed
+                !command -> "没有找到匹配的技能"
+                lists.commands?.isEmpty() == true -> "这个对话没有能从手机用的命令"
+                else -> "没有找到匹配的命令"
+            }
+            Text(note, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = p.muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 /**
  * The input card (spec 0.4 §4.3): glass, 26dp corners, no coloured edge. Status line on top, attachments, the text,
  * then ＋, the model and mode chips, voice and send. Solid mode is the web card: white (dark #1E1E1E with a #767676
@@ -472,6 +508,15 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     // 此刻能力（第二批设计 A1）：发送方式、排队、插话、模型与模式按钮、「引用技能」都按最近一次控制态判断。
     val live = s.catalog.capsAt(s.app, raw)
     val layout = info.ui.cardLayout
+    var picked by remember(chat.key) { mutableStateOf<String?>(null) }
+    val offsets = remember(input.text) { characterOffsets(input.text) }
+    val trigger = if (focused && chat.ready && ws.ready && chat.key == ws.key && !newPage && !voice.active &&
+        input.text != picked && input.selection.collapsed) {
+        composerTrigger(input.text, offsets.binarySearch(input.selection.start))?.takeIf {
+            if (it.kind == TriggerKind.Command) caps.slashCommands else skillsAvailable(caps, layout)
+        }
+    } else null
+    LaunchedEffect(chat.key, trigger) { vm.workspace.suggest(trigger) }
     // 11-27 S1: while the assistant works, a tap steers and a long press offers 排队 (when it offers both).
     val plan = composerSendPlan(chat.control.running, live.sendModes, live.queue && chat.control.queueAvailable)
     val sendAllowed = when (plan.run) {
@@ -507,6 +552,16 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
         GuideTip("voice", "按住麦克风说话，松手后文字会放进输入框。")
         StatusLine(chat, ws, saved, note, vm, awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote, catalog = s.catalog)
         if (!voice.active) Attachments(saved, vm, app = s.app, raw = raw, ws = ws)
+        if (trigger != null) {
+            val lists by vm.workspace.suggestions.collectAsStateWithLifecycle()
+            SuggestionPanel(if (lists.key == chat.key) lists else ComposerLists(), trigger) { row ->
+                val (text, cursor) = if (trigger.kind == TriggerKind.Command) pickCommand(input.text, trigger, row)
+                    else dropTrigger(input.text, trigger).also { vm.workspace.addReference(row) }
+                input = TextFieldValue(text, TextRange(characterOffsets(text).getOrNull(cursor) ?: text.length))
+                controller.edit(text)
+                picked = text
+            }
+        }
         // While recording, the card shows what is heard in place of the text box (web: the box becomes the recorder).
         if (voice.active) VoiceLive(voice, Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
         else Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {

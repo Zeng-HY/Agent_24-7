@@ -49,6 +49,10 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "chat/new" -> world.createNew(body ?: JSONObject())
         "chat/new/state" -> world.newState(query["request_id"].orEmpty())
         "chat/new/retry" -> world.retryNew(body?.string("request_id").orEmpty())
+        "composer/commands" -> JSONObject().put("items", JSONArray("""
+            [{"name":"compact","text":"/compact","title":"压缩上下文","detail":"把较早的对话压成摘要，腾出上下文","input":"要保留的重点","scope":"内置命令"},
+             {"name":"plan","text":"/plan","title":"计划模式","detail":"先出计划、不改文件；后面写要计划的事","input":"要计划的事","scope":"内置命令"}]
+        """))
         "composer/references", "chat/new/references" -> JSONObject().put("items", JSONArray().put(JSONObject().put("kind", query["kind"]).put("id", "fixture-reference").put("app", source).put("name", "固定引用").put("title", "固定引用")))
         "files/places" -> JSONObject("""{"items":[{"name":"固定目录","path":"D:/fixture","kind":"conversation"}]}""")
         "files/list" -> JSONObject("""{"path":"D:/fixture","items":[{"kind":"file","app":"pc","id":"fixture-file-ref","download_id":"fixture-download","name":"遥应下载测试-${System.currentTimeMillis()}.txt","path":"D:/fixture/测试.txt"}]}""")
