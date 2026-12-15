@@ -22,6 +22,7 @@ extension AppModel {
                 guard let self, self.device?.id == device.id else { return }
                 self.notice = "已改名"
                 self.loadTree(force: true)
+                self.refreshListAfterActivity()
             } catch {
                 guard let self, self.device?.id == device.id else { return }
                 self.notice = "没改名：" + describe(error)
