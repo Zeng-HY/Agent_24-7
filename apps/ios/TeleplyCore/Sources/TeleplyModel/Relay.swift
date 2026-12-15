@@ -107,7 +107,7 @@ public struct RelayClient: Sendable {
     /// Seconds the computer may take: Claude's buttons wait for its window (web 65 s), archiving for its records.
     public static let slowRoutes: [String: TimeInterval] = [
         "console/sidechat/create": 100,
-        "claude/next": 65, "claude/task": 65, "chat/archive": 65, "chat/unarchive": 95, "chat/delete": 125,
+        "claude/next": 65, "claude/task": 65, "chat/archive": 65, "chat/rename": 65, "chat/unarchive": 95, "chat/delete": 125,
         "chat/archived": 25, "notify": 35, "notify/ntfy": 35, "notify/test": 35, "voice/tidy": 65, "status": 10,
         // 用量 (11-17): Codex's live read starts its own app-server, and one reset asks it twice.
         "usage": 45, "usage/codex-reset": 75,
@@ -472,7 +472,7 @@ public struct RelayClient: Sendable {
         "composer/references", "composer/commands", "files/places", "files/list", "files/image", "files/remove", "codex/remove-attachment", "codex/attachments",
         "chat/files", "chat/diff", "file/text", "file/meta", "file/zip", "deepseek/models", "deepseek/permissions", "deepseek/model", "deepseek/permission",
         "deepseek/answer", "deepseek/approval", "claude/catalog", "claude/setting", "claude/choose", "claude/menu", "claude/close-menu",
-        "chat/projects", "chat/open", "chat/resolve", "claude/next", "claude/task", "chat/check", "chat/archive", "chat/unarchive",
+        "chat/projects", "chat/open", "chat/resolve", "claude/next", "claude/task", "chat/check", "chat/archive", "chat/rename", "chat/unarchive",
         "chat/delete", "chat/archived", "chats/children", "notify", "notify/ntfy", "notify/test", "voice/status", "voice/terms",
         "voice/terms/entry", "voice/terms/remove", "voice/terms/learn", "voice/tidy", "status", "usage", "usage/codex-reset",
     ]

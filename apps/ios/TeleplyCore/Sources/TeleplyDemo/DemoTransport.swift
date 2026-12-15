@@ -1,5 +1,10 @@
 import Foundation
+import Synchronization
 import TeleplyModel
+
+private final class DemoTitles: Sendable {
+    let values = Mutex<[ChatKey: String]>([:])
+}
 
 /// The local demo's service (spec 4.6 本地示例; Android FixtureApi), answering the same routes as the relay so the
 /// app's own request and parsing code runs on it. Never contacts a service and never sees real credentials.
@@ -12,6 +17,7 @@ public struct DemoTransport: RelayFileTransport {
         public var message: String { "连不上电脑（本地示例：网络已断开）" }
     }
 
+    private let titles = DemoTitles()
     public let world: DemoWorld
     public var delay: Duration
     public var unreachable: Bool
@@ -257,10 +263,19 @@ public struct DemoTransport: RelayFileTransport {
             return Self.json(DemoData.deepseekPermissions)
         case "/api/agents":
             // The manifest list (handoff 3.2): only the assistants this demo computer has.
-            return Self.json(DemoData.agents(world.apps(of: device)))
+            var manifest = DemoData.agents(world.apps(of: device)).object
+            manifest["agents"] = .array(manifest["agents"]?.array.map { entry in
+                guard ["codex", "deepseek"].contains(entry["id"].string()) else { return entry }
+                var agent = entry.object
+                var capabilities = entry["capabilities"].object
+                capabilities["rename"] = true
+                agent["capabilities"] = .object(capabilities)
+                return .object(agent)
+            } ?? [])
+            return Self.json(.object(manifest))
         case "/api/chat/projects":
             if let store = world.store { return Self.json(store.tree) }
-            return Self.json(DemoData.tree(device: device, apps: world.apps(of: device), more: query["more"], rows: world.firstPage(),
+            return Self.json(DemoData.tree(device: device, apps: world.apps(of: device), more: query["more"], rows: namedRows(world.firstPage(), device: device),
                                            deepseekProject: world.site?.project ?? "固定测试项目"))
         case "/api/chats/children":
             let offset = max(0, Int(query["offset"] ?? "") ?? 0)
@@ -457,6 +472,16 @@ public struct DemoTransport: RelayFileTransport {
             reply = (200, ["text": .string(DemoData.tidied), "fixes": []])
         case "/api/voice", "/api/voice/stream/start", "/api/voice/stream/chunk", "/api/voice/stream/end", "/api/voice/stream/cancel", "/api/voice/stream/cloud":
             reply = (200, world.voice(String(route.dropFirst("/api/".count))))
+        case "/api/chat/rename":
+            let app = body["app"].string()
+            let id = body["id"].string()
+            let title = body["title"].string()
+            guard ["codex", "deepseek"].contains(app), world.apps(of: device).contains(app),
+                  (world.firstPage() + [DemoData.older]).contains(where: { $0["app"] == body["app"] && $0["id"] == body["id"] })
+            else { return Self.notFound }
+            let key = ChatKey(scope: "", device: device, app: app, chat: id)
+            titles.values.withLock { $0[key] = title }
+            reply = (200, ["ok": true, "app": body["app"], "id": body["id"], "title": body["title"], "via": "demo"])
         case "/api/chat/archive":
             reply = world.archive(app: body["app"].string(), id: body["id"].string())
         case "/api/chat/unarchive":
@@ -474,8 +499,20 @@ public struct DemoTransport: RelayFileTransport {
                      ["kind": "subagent", "parent": "demo", "readable": true])
     }
 
+    private func namedRows(_ rows: [JSONValue], device: String) -> [JSONValue] {
+        titles.values.withLock { titles in
+            rows.map { row in
+                let key = ChatKey(scope: "", device: device, app: row["app"].string(), chat: row["id"].string())
+                guard let title = titles[key] else { return row }
+                var fields = row.object
+                fields["title"] = .string(title)
+                return .object(fields)
+            }
+        }
+    }
+
     private func groupedDemoRows(device: String, app: String) -> [JSONValue] {
-        let rows = world.firstPage()
+        let rows = namedRows(world.firstPage(), device: device)
         let linked = !world.state.withLock { $0.unlinkedDevices.contains(device) }
         guard world.apps(of: device).contains("deepseek"),
               let parent = rows.first(where: { $0["id"].string() == "demo" }),
@@ -523,8 +560,8 @@ public struct DemoTransport: RelayFileTransport {
         let cursor = query["cursor"]
         let has = world.apps(of: device)
         let status = query["status"] ?? "all"
-        let first = query["group_delegated"] == "1" ? groupedDemoRows(device: device, app: app) : world.firstPage()
-        let rows = (cursor == nil ? first : [DemoData.older]).filter { row in
+        let first = query["group_delegated"] == "1" ? groupedDemoRows(device: device, app: app) : namedRows(world.firstPage(), device: device)
+        let rows = (cursor == nil ? first : namedRows([DemoData.older], device: device)).filter { row in
             has.contains(row["app"].string()) && (app == "all" || listSourceIDs(app).contains(row["app"].string()))
                 && (words.isEmpty || row["title"].string().contains(words) || row["folder"].string().contains(words))
                 && Self.statusMatches(row["status"].string(), status)

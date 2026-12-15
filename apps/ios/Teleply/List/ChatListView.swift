@@ -15,6 +15,8 @@ struct ChatListView: View {
     var windowControlsInset: CGFloat = 0
     @Environment(Chrome.self) private var chrome
     @State private var query = ""
+    @State private var renaming: Chat?
+    @State private var renameText = ""
     @State private var folds = ListFolds()
 
     var body: some View {
@@ -28,6 +30,18 @@ struct ChatListView: View {
                     .plainRow()
             }
             rows
+        }
+        .alert("重命名对话", isPresented: Binding(
+            get: { renaming != nil },
+            set: { if !$0 { renaming = nil } }
+        ), presenting: renaming) { chat in
+            TextField("名字", text: $renameText)
+            Button("保存") {
+                model.renameChat(chat, title: renameText)
+                renaming = nil
+            }
+            .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("取消", role: .cancel) { renaming = nil }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -256,6 +270,16 @@ struct ChatListView: View {
             }
             .buttonStyle(RowPressStyle())
             .disabled(model.listPageBusy)
+            .contextMenu {
+                if !chat.group && chat.kind.isEmpty && model.catalog.can(chat.app, { $0.rename }) {
+                    Button {
+                        renameText = chat.title
+                        renaming = chat
+                    } label: {
+                        Label("重命名", systemImage: "pencil")
+                    }
+                }
+            }
             // 左滑归档 (spec 4.1, web archive-ui.js): a slide uncovers 归档 and stops there; a tap on it archives. No full
             // swipe: the system's takes a flick as one too, and a conversation went at a brush (user 10-26). 撤销 stays
             // under the list for six seconds. VoiceOver finds it among the row's actions.

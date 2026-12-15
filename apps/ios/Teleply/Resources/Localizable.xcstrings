@@ -181,6 +181,16 @@
         }
       }
     },
+    "没改名：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not renamed: "
+          }
+        }
+      }
+    },
     "没建成，请改一下再试": {
       "localizations": {
         "en": {
@@ -3099,6 +3109,26 @@
         }
       }
     },
+    "名字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        }
+      }
+    },
+    "名字要 1 到 80 个字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Names need 1 to 80 characters"
+          }
+        }
+      }
+    },
     "名称": {
       "localizations": {
         "en": {
@@ -4523,6 +4553,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Collapsed"
+          }
+        }
+      }
+    },
+    "已改名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renamed"
           }
         }
       }
@@ -11925,6 +11965,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rename"
+          }
+        }
+      }
+    },
+    "重命名对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename conversation"
           }
         }
       }

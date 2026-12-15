@@ -81,6 +81,7 @@ public struct AgentCapabilities: Sendable, Equatable {
         app == "deepseek" ? newPermission : newPermissionOptions
     }
     public var archive: Bool
+    public var rename: Bool
     public var restore: Bool
     public var delete: Bool
     public var usage: Bool
@@ -97,7 +98,7 @@ public struct AgentCapabilities: Sendable, Equatable {
     public init(list: Bool = false, read: Bool = false, search: Bool = false, open: Bool = false, stop: Bool = false,
                 queue: Bool = false, steer: Bool = false, approve: Bool = false, answer: Bool = false, new: Bool = false,
                 newProjectless: Bool = false, newPermission: Bool = false, newPermissionOptions: Bool = false,
-                newAttachments: Bool = false, archive: Bool = false, restore: Bool = false,
+                newAttachments: Bool = false, archive: Bool = false, rename: Bool = false, restore: Bool = false,
                 delete: Bool = false, usage: Bool = false, waiting: Bool = false, attachments: Bool = false,
                 slashCommands: Bool = false, skills: Bool? = nil, settings: [String] = [], sendModes: [String] = [],
                 statuses: [String] = ["running", "waiting", "idle", "unknown"], fork: Bool = false) {
@@ -116,6 +117,7 @@ public struct AgentCapabilities: Sendable, Equatable {
         self.newPermissionOptions = newPermissionOptions
         self.newAttachments = newAttachments
         self.archive = archive
+        self.rename = rename
         self.restore = restore
         self.delete = delete
         self.usage = usage
@@ -156,6 +158,7 @@ public struct AgentCapabilities: Sendable, Equatable {
         next.newAttachments = flag("new_attachments", newAttachments)
         next.newPermission = flag("new_permission", newPermission)
         next.archive = flag("archive", archive)
+        next.rename = flag("rename", rename)
         next.restore = flag("restore", restore)
         next.delete = flag("delete", delete)
         next.usage = flag("usage", usage)
@@ -192,6 +195,7 @@ public struct AgentCapabilities: Sendable, Equatable {
         case "new_attachments": return newAttachments
         case "new_permission": return newPermission
         case "archive": return archive
+        case "rename": return rename
         case "restore": return restore
         case "delete": return delete
         case "usage": return usage
@@ -363,6 +367,7 @@ public func parseAgentInfo(_ json: JSONValue) -> AgentInfo? {
             newPermissionOptions: flag("new_permission_options", false),
             newAttachments: flag("new_attachments", false),
             archive: flag("archive", false),
+            rename: flag("rename", false),
             restore: flag("restore", false),
             delete: flag("delete", false),
             usage: flag("usage", false),
