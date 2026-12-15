@@ -29,6 +29,7 @@ public enum DemoNetwork: String, Sendable, CaseIterable {
 /// credentials. Phase 1 holds what reading needs; answers, queues and archiving arrive with phases 2 and 3.
 public final class DemoWorld: Sendable {
     struct State {
+        var consoleLayout: DemoConsoleLayout?
         var forks: [String: JSONValue] = [:]
         var forkPromptFailure = false
         var inferByDevice: [String: Bool] = [:]

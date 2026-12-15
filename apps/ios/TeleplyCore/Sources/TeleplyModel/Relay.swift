@@ -448,7 +448,7 @@ public struct RelayClient: Sendable {
 
     /// The computer routes the phone calls besides reading (Android RelayApi DetailRoutes).
     public static let detailRoutes: Set<String> = [
-        "chat/new/options", "chat/folders", "chat/new/draft", "chat/new", "chat/new/state", "chat/new/retry", "chat/new/references",
+        "console/layout", "chat/new/options", "chat/folders", "chat/new/draft", "chat/new", "chat/new/state", "chat/new/retry", "chat/new/references",
         "composer/references", "composer/commands", "files/places", "files/list", "files/image", "files/remove", "codex/remove-attachment", "codex/attachments",
         "chat/files", "chat/diff", "file/text", "file/meta", "file/zip", "deepseek/models", "deepseek/permissions", "deepseek/model", "deepseek/permission",
         "deepseek/answer", "deepseek/approval", "claude/catalog", "claude/setting", "claude/choose", "claude/menu", "claude/close-menu",

@@ -121,7 +121,9 @@ public final class AppModel {
     @ObservationIgnored var voicePassRequest: Task<VoicePass, Error>?
     @ObservationIgnored var voiceRenewal: Task<Void, Never>?
     @ObservationIgnored var passEpoch = 0
-    public internal(set) var device: Computer?
+    public internal(set) var device: Computer? {
+        didSet { if oldValue?.id != device?.id { layoutError = nil } }
+    }
     public internal(set) var serverVersion = ""
     /// 注册开没开 (GET /account/config; design 11-29): unknown until the relay answers once. A failed read changes
     /// nothing, so 登录 shows 重新检查是否开放注册 rather than 暂未开放注册 (AppModel+Signup).
@@ -149,7 +151,12 @@ public final class AppModel {
     public internal(set) var listSource = "all"
     public internal(set) var listSort = "updated"
     public internal(set) var listStatus = "all"
-    public internal(set) var listGroup = "none"
+    public internal(set) var listGroup = "mine"
+    public internal(set) var layout: ConsoleLayout?
+    public internal(set) var layoutDevice = ""
+    public internal(set) var layoutRows: [String: Chat] = [:]
+    public internal(set) var layoutError: String?
+    public internal(set) var layoutBusy = false
     public internal(set) var listCursor: String?
     public internal(set) var listMore = false
     public internal(set) var hidden: Set<String> = []
@@ -276,6 +283,10 @@ public final class AppModel {
     @ObservationIgnored var termRevision = 0
 
     /// Archives under way by row; 撤销 waits for its own to finish first.
+    @ObservationIgnored var layoutReadingDevice: String?
+    @ObservationIgnored var layoutReadAt: Int64 = 0
+    @ObservationIgnored var layoutRead: Task<Void, Never>?
+    @ObservationIgnored var layoutWrite: Task<Void, Never>?
     @ObservationIgnored var archiving: [String: Task<Bool, Never>] = [:]
     /// The new conversation's sheet being filled and opened (tests wait for it).
     @ObservationIgnored var applying: Task<Void, Never>?
@@ -295,6 +306,7 @@ public final class AppModel {
     public init(services: AppServices, groupingDefaults: UserDefaults = .standard) {
         self.groupingDefaults = groupingDefaults
         groupDelegated = groupingDefaults.bool(forKey: "teleply.groupDelegated")
+        listGroup = validListGroup(groupingDefaults.string(forKey: "teleply.listGroup") ?? "mine")
         self.services = services
         origin = services.defaultOrigin
         client = RelayClient(origin: services.defaultOrigin, transport: services.transport, vault: services.vault)
