@@ -368,6 +368,7 @@ class CodexAgent(Agent):
             "new_permission": False,
             "fork": True,
             "archive": True,
+            "rename": True,
             "restore": True,
             "delete": True,
             "usage": True,
@@ -453,6 +454,7 @@ class CodexAgent(Agent):
                 **({"new_permission_options": True} if CODEX_NEW_PERMISSION else {}),
                 "fork": can_fork,
                 "archive": True,
+                "rename": True,
                 "restore": True,
                 "delete": True,
                 "usage": True,
@@ -497,6 +499,7 @@ class CodexAgent(Agent):
             "new_permission": False,
             "fork": False,
             "archive": True,
+            "rename": True,
             "restore": True,
             "delete": True,
             "usage": True,
@@ -1051,6 +1054,25 @@ class CodexAgent(Agent):
             with usage_limits._LOCK:
                 svc._cache = (time.monotonic(), result["usage"])
         return result
+
+    def rename_conv(self, svc, conv_id: str, title: str) -> dict:
+        import uuid
+        import archives
+        import codex_apptools
+
+        if codex_apptools.current_route(force=True) == "apptools":
+            codex_apptools.AppToolsClient().call_tool(
+                "set_thread_title", {"threadId": conv_id, "title": title}, thread_id=conv_id,
+                turn_id=f"teleply-title-{uuid.uuid4()}", timeout=20, allow_wake=False)
+            via = "desktop"
+        else:
+            server = archives.CodexServer()
+            try:
+                server.call("thread/name/set", {"threadId": conv_id, "name": title})
+            finally:
+                server.close()
+            via = "app_server"
+        return {"ok": True, "app": self.id, "id": conv_id, "title": title, "via": via}
 
     def archive_conv(self, svc, conv_id: str) -> None:
         import archives

@@ -49,6 +49,7 @@ CAPABILITIES: dict[str, Any] = {
     "archive": False,
     "restore": False,
     "delete": False,
+    "rename": False,  # 12-15: 在遥应里改对话名，只用助手原生的改名
     "usage": False,
     "balance": False,  # 12-14: a pay-as-you-go wallet the console meter reads (GET /api/agents/<id>/balance)
     "waiting": False,
@@ -604,6 +605,9 @@ class Agent:
             except Exception as exc:
                 out.append({"app": self.id, "id": tid, "ok": False, "error": str(exc)[:160]})
         return out
+
+    def rename_conv(self, svc, conv_id: str, title: str) -> dict:
+        raise Unsupported("这个助手的对话还不能在遥应里改名")
 
     # -- references and skills
     def skill_roots(self, home, cwd: str, read_config, warnings: list, warn_fn) -> tuple[list, set]:
