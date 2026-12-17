@@ -434,6 +434,9 @@ class AwayApprovalTests(unittest.TestCase):
         kwargs.setdefault("input_ticks", _away_input)
         kwargs.setdefault("approval_timeout", 5.0)
         kwargs.setdefault("hold_poll", 0.02)
+        # Which window is in front is never the real screen's: by default another program's (pid 999).
+        kwargs.setdefault("foreground_pid", lambda: 999)
+        kwargs.setdefault("own_pids", {111, 222})
         return ch.CodexHookServer(**kwargs)
 
     def test_idle_seconds_is_wrap_safe(self) -> None:
@@ -533,6 +536,82 @@ class AwayApprovalTests(unittest.TestCase):
         ticks[0] = (201_000, 201_000)
         thread.join(timeout=3.0)
         self.assertEqual(out, [""])
+
+    # ---- 12-17: in 遥应's own console, moving the mouse to 「允许一次」 took the card away before the click landed
+
+    def _answer(self, server, card, choice: str) -> None:
+        server.submit_answer(TID, {
+            "id": TID, "request_id": "req-console-" + choice, "question_id": card["id"],
+            "answer_revision": card["answer_revision"], "answers": {"decision": [choice]},
+        })
+
+    def test_input_in_teleplys_own_window_keeps_the_card_for_its_buttons(self) -> None:
+        ticks = [(200_000, 200_000)]
+        front = [111]  # the console (the desktop app that started this server) is in front
+        server = self._server(input_ticks=lambda: ticks[0], foreground_pid=lambda: front[0], approval_timeout=10.0)
+        server.note_phone_viewing(TID)
+        out: list[str] = []
+        thread = threading.Thread(
+            target=lambda: out.append(server.handle_event("PermissionRequest", dict(self.payload))), daemon=True)
+        thread.start()
+        card = _wait_for_card(server)
+        self.assertIsNotNone(card)
+        ticks[0] = (201_000, 201_000)  # the mouse moves over the console
+        time.sleep(0.2)  # ten polls
+        self.assertEqual([c["id"] for c in server.pending_cards(TID)], [card["id"]])
+        self.assertTrue(thread.is_alive())
+        self._answer(server, card, "允许一次")
+        thread.join(timeout=3.0)
+        self.assertEqual(json.loads(out[0])["hookSpecificOutput"]["decision"], {"behavior": "allow"})
+
+    def test_input_after_switching_to_another_window_hands_the_approval_back(self) -> None:
+        ticks = [(200_000, 200_000)]
+        front = [222]  # this process's own window counts too
+        server = self._server(input_ticks=lambda: ticks[0], foreground_pid=lambda: front[0], approval_timeout=10.0)
+        server.note_phone_viewing(TID)
+        out: list[str] = []
+        thread = threading.Thread(
+            target=lambda: out.append(server.handle_event("PermissionRequest", dict(self.payload))), daemon=True)
+        thread.start()
+        self.assertIsNotNone(_wait_for_card(server))
+        ticks[0] = (201_000, 201_000)
+        time.sleep(0.1)
+        self.assertTrue(thread.is_alive(), "input into 遥应 keeps the card")
+        front[0] = 999  # the person clicks into Codex (or anything else) ...
+        time.sleep(0.1)
+        self.assertTrue(thread.is_alive(), "switching alone, with no new input, changes nothing")
+        ticks[0] = (202_000, 202_000)  # ... and types there
+        thread.join(timeout=3.0)
+        self.assertEqual(out, [""])
+        self.assertEqual(server.pending_cards(TID), [])
+
+    def test_teleply_in_front_holds_the_card_even_for_a_conversation_not_open(self) -> None:
+        server = self._server(input_ticks=_recent_input, foreground_pid=lambda: 111, approval_timeout=10.0)
+        out: list[str] = []
+        thread = threading.Thread(
+            target=lambda: out.append(server.handle_event("PermissionRequest", dict(self.payload))), daemon=True)
+        thread.start()
+        card = _wait_for_card(server)
+        self.assertIsNotNone(card, "the person is in 遥应: the approval waits there")
+        self.assertTrue(card["answerable"])
+        self._answer(server, card, "拒绝")
+        thread.join(timeout=3.0)
+        self.assertEqual(json.loads(out[0])["hookSpecificOutput"]["decision"]["behavior"], "deny")
+
+    def test_someone_in_another_program_still_gets_the_desktop_dialog_at_once(self) -> None:
+        for front in (lambda: 999, lambda: None):  # another program's window; Windows cannot say
+            server = self._server(input_ticks=_recent_input, foreground_pid=front)
+            started = time.perf_counter()
+            self.assertEqual(server.handle_event("PermissionRequest", dict(self.payload)), "")
+            self.assertLess((time.perf_counter() - started) * 1000.0, 200.0)
+            self.assertEqual(server.pending_cards(TID), [])
+
+    def test_the_real_front_window_reader_answers_a_pid_or_nothing(self) -> None:
+        pid = ch.windows_foreground_pid()
+        self.assertTrue(pid is None or (isinstance(pid, int) and pid > 0))
+        server = ch.CodexHookServer(pipe_name=r"\\.\pipe\teleply-unused")
+        self.assertEqual(server._own_pids, {os.getpid(), os.getppid()})
+        self.assertIsInstance(server.is_teleply_in_front(), bool)
 
     def test_stop_during_the_hold_releases_without_approving(self) -> None:
         server = self._server(approval_timeout=10.0)
