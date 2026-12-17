@@ -601,6 +601,11 @@ _index_cache: dict[str, tuple[int, dict]] = {}
 _transcript_cache: dict[str, Path] = {}
 RECORD_MISS_SECONDS = 60.0  # how long a conversation whose record file was not found is not looked for again
 _record_miss: dict[str, float] = {}
+# 12-16: a row's time is its record's last user or assistant line, not the file's last write. Claude Code appends
+# lines without a time (cost-state, api-request-route, last-prompt) when a session closes: Claude Desktop updating
+# itself at 04:27 closed every session it held, and fifteen rows jumped to 04:27 with nothing said in them.
+RECORD_TAIL_WINDOWS = (256 << 10, 4 << 20)  # bytes read back from the end; the larger only when the first has no message
+_record_time_cache: dict[str, tuple[tuple[int, int], int]] = {}
 # Callables that return more Claude session index files (Path) for claude_sessions(). The Claude adapter registers
 # Teleply's own index of windowless conversations here, so this shared file imports no agent-private module.
 claude_extra_index_sources: list = []
@@ -690,12 +695,55 @@ def claude_record_ms(item: dict) -> int:
         _record_miss[cli] = time.monotonic()
         return 0
     try:
-        updated = path.stat().st_mtime_ns // 1_000_000
+        st = path.stat()
     except OSError:
         _record_miss[cli] = time.monotonic()
         return 0
     _record_miss.pop(cli, None)
-    return updated
+    # a record with no message in it yet (a conversation just started) keeps the file's time
+    return claude_last_message_ms(path, st) or st.st_mtime_ns // 1_000_000
+
+
+def claude_last_message_ms(path: Path, st: os.stat_result) -> int:
+    """Unix ms of the last user or assistant line in a Claude record, read from its end; 0 when none is found."""
+    key = str(path)
+    signature = (st.st_size, st.st_mtime_ns)
+    hit = _record_time_cache.get(key)
+    if hit and hit[0] == signature:
+        return hit[1]
+    found = 0
+    try:
+        with path.open("rb") as f:
+            for window in RECORD_TAIL_WINDOWS:
+                start = max(0, st.st_size - window)
+                f.seek(start)
+                lines = f.read(st.st_size - start).split(b"\n")
+                if start:
+                    lines = lines[1:]  # the first piece may start inside a line
+                found = _last_message_time(lines)
+                if found or not start:
+                    break
+    except OSError:
+        return 0
+    _record_time_cache[key] = (signature, found)
+    return found
+
+
+def _last_message_time(lines: list[bytes]) -> int:
+    for raw in reversed(lines):
+        if b'"timestamp"' not in raw:
+            continue
+        try:
+            record = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("type") not in ("user", "assistant"):
+            continue
+        try:
+            return int(datetime.fromisoformat(str(record["timestamp"]).replace("Z", "+00:00")).timestamp() * 1000)
+        except (KeyError, ValueError, TypeError, OverflowError):
+            continue
+    return 0
 
 
 # ---------------------------------------------------------------- one conversation

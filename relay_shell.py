@@ -66,6 +66,8 @@ class Shell:
         self.Action = Action
         self.Color = Color
         self.Size = Size
+        self.Padding = Padding
+        self.Timer = Timer
         self.FormWindowState = FormWindowState
         self.MemoryLevel = CoreWebView2MemoryUsageTargetLevel
         self.Screen = Screen
@@ -255,6 +257,7 @@ class Shell:
                 if self.console_showing:
                     self.console.BringToFront()
                     self.console.Focus()
+                self._nudge_layout()
                 # The controller's logger is `_log` (relay_controller.py); reading `log` wrote nothing on the real
                 # machine (12-14 dev.91 check: no 「窗口恢复」 line after a minimise and restore).
                 log = getattr(self.c, '_log', None) or getattr(self.c, 'log', None)
@@ -264,6 +267,36 @@ class Shell:
             except Exception:
                 pass
         self.begin_invoke(wake)
+
+    def _nudge_layout(self):
+        """12-17: a restored window could show nothing but its background colour, the content coming back only when
+        the window's size changed (the user's fix by hand: 向下还原). The log of those restores says the console was
+        visible at full size, so it was there but not drawn. WebView2 draws again when its size changes, so make one:
+        one pixel narrower 100 ms after the wake, back 150 ms later. One nudge at a time."""
+        Padding, Timer = getattr(self, 'Padding', None), getattr(self, 'Timer', None)
+        if Padding is None or Timer is None or getattr(self, '_nudge_timer', None) is not None:
+            return
+        steps = [Padding(0, 0, 1, 0), Padding(0)]
+        timer = Timer()
+        timer.Interval = 100
+
+        def tick(sender, args):
+            done = True
+            try:
+                if not getattr(self, 'disposed', False):
+                    self.root.Padding = steps.pop(0)
+                    done = not steps
+                    timer.Interval = 150
+            except Exception:
+                pass
+            if done:
+                timer.Stop()
+                timer.Dispose()
+                self._nudge_timer = None
+
+        timer.Tick += tick
+        self._nudge_timer = timer
+        timer.Start()
 
     def _dispose_remote(self):
         if self.remote is not None:
