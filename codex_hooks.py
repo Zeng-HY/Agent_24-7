@@ -164,6 +164,36 @@ def idle_seconds(ticks: tuple[int, int] | None) -> float | None:
     return ((now_tick - last_tick) & 0xFFFFFFFF) / 1000.0
 
 
+# 12-17: input does not always mean "the person is at Codex". In 遥应's own console the hand on the mouse is on its way
+# to the card's 「允许一次」, and handing the approval back on that input took the card away before the click landed.
+# So the hold also asks which program owns the window in front.
+_USER32 = None
+
+
+def windows_foreground_pid() -> int | None:
+    """Process id of the window in front (GetForegroundWindow), or None when Windows will not say."""
+    global _USER32
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        if _USER32 is None:
+            user32 = ctypes.WinDLL("user32")
+            user32.GetForegroundWindow.restype = wintypes.HWND
+            user32.GetForegroundWindow.argtypes = ()
+            user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+            user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+            _USER32 = user32
+        hwnd = _USER32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = wintypes.DWORD(0)
+        _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return int(pid.value) or None
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------- hooks.json & config.toml (read-only)
 
 
@@ -875,6 +905,8 @@ class CodexHookServer:
         approval_margin: float = APPROVAL_SAFETY_MARGIN_SECONDS,
         away_seconds: float = AWAY_SECONDS,
         input_ticks: Callable[[], tuple[int, int] | None] | None = None,
+        foreground_pid: Callable[[], int | None] | None = None,
+        own_pids: set[int] | frozenset[int] | None = None,
         hold_poll: float = HOLD_POLL_SECONDS,
         question_timeout: float = QUESTION_TIMEOUT_SECONDS,
         watch_window: float = WATCH_WINDOW_SECONDS,
@@ -894,6 +926,10 @@ class CodexHookServer:
         self._current_user = current_user
         self._clock = clock
         self._input_ticks = input_ticks or windows_input_ticks
+        self._foreground_pid = foreground_pid or windows_foreground_pid
+        # 遥应's windows: this process, or the desktop app that started it (the installed app runs this server in its
+        # `--serve` child, and the console window in the parent).
+        self._own_pids = frozenset(own_pids) if own_pids is not None else frozenset({os.getpid(), os.getppid()})
         self.approval_timeout = approval_timeout
         self.hook_timeout = hook_timeout
         self.approval_margin = approval_margin
@@ -1041,6 +1077,14 @@ class CodexHookServer:
         """True when nobody touched the keyboard/mouse for away_seconds; False when Windows cannot say."""
         idle = idle_seconds(self.desktop_input_ticks())
         return idle is not None and idle >= self.away_seconds
+
+    def is_teleply_in_front(self) -> bool:
+        """True when the window in front is 遥应's own (its console); False for any other program or when unknown."""
+        try:
+            pid = self._foreground_pid()
+        except Exception:
+            return False
+        return bool(pid) and pid in self._own_pids
 
     def desktop_input_since(self, start: tuple[int, int] | None) -> bool:
         """True when keyboard/mouse input came after [start] (the ticks taken when a hold began)."""
@@ -1291,6 +1335,11 @@ class CodexHookServer:
             self._log("Codex 批准：电脑前没人，先把这次批准交给手机，一直等")
             return self._handle_permission_request(tid, str(data.get("turn_id") or ""), data,
                                                    watching=False, away=True)
+        # 12-17: the person is in 遥应's console (even on another conversation): the card waits there, with buttons.
+        if event == "PermissionRequest" and not watching and not has_stop and self.is_teleply_in_front():
+            self._log("Codex 批准：遥应窗口在最前面，批准框留在遥应里")
+            return self._handle_permission_request(tid, str(data.get("turn_id") or ""), data,
+                                                   watching=False, console=True)
         # Fast path: thread is not watched, not stopped, and has no queued messages -> instant empty.
         if not watching and not has_stop and not has_queue:
             return "{}" if is_stop else ""
@@ -1384,14 +1433,16 @@ class CodexHookServer:
         return ""
 
     def _handle_permission_request(self, tid: str, turn_id: str, data: dict[str, Any], *,
-                                   watching: bool, away: bool = False) -> str:
-        """Hold one approval for the phone: while it watches, or while the PC's desk is empty.
+                                   watching: bool, away: bool = False, console: bool = False) -> str:
+        """Hold one approval for the phone or 遥应's console: while one watches, while the PC's desk is empty, or
+        while 遥应's own window is in front.
 
-        Waiting ends on the phone's own answer, on new keyboard/mouse input at the PC (the desktop
-        dialog comes out at once), when the turn is stopped, or APPROVAL_SAFETY_MARGIN_SECONDS before
-        Codex's hook timeout. Nothing here ever answers on its own.
+        Waiting ends on an answer from 遥应, on new keyboard/mouse input at the PC while another program's window is
+        in front (the desktop dialog comes out at once; input into 遥应's own window keeps the card here, 12-17),
+        when the turn is stopped, or APPROVAL_SAFETY_MARGIN_SECONDS before Codex's hook timeout. Nothing here ever
+        answers on its own.
         """
-        if not watching and not away:
+        if not watching and not away and not console:
             return ""
         with self._lock:
             if tid in self._stop_flags:
@@ -1452,7 +1503,12 @@ class CodexHookServer:
                     answered = True
                     break
                 if self.desktop_input_since(hold_start):
-                    self._log("Codex 批准：电脑前有人动了键盘鼠标，马上把批准框交回电脑")
+                    if self.is_teleply_in_front():
+                        # 12-17: the input went to 遥应's own window, on its way to the card's buttons: keep it here,
+                        # and from now on count only input that comes after this.
+                        hold_start = self.desktop_input_ticks() or hold_start
+                        continue
+                    self._log("Codex 批准：电脑前有人在别的窗口动了键盘鼠标，马上把批准框交回 Codex")
                     break
         finally:
             with self._lock:

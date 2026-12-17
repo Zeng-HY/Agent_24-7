@@ -1416,6 +1416,40 @@ class DisplayTextTests(Base):
         self.assertEqual(agent.catalog()["items"][0]["preview"], "找登录页")
 
 
+class LongReplyTests(Base):
+    """12-17: a long reply with file:/// links showed 「…（太长，后面略）」 and offered no way to the rest."""
+
+    LINK = "[报告](file:///C:/测试/报告.md)"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.body = ("第一段" + self.LINK) * 3 + "长" * 7000 + "结尾"
+        self.build(rows=[fake.row("a")], transcripts={"a": [
+            fake.record(1, "USER_INPUT", "USER_EXPLICIT", "写个长报告"),
+            fake.record(2, "PLANNER_RESPONSE", "MODEL", self.body),
+        ]})
+
+    def test_the_agent_reader_keeps_the_whole_reply(self):
+        texts = [message["text"] for message in antigravity.AGENT().read("a", limit=100)["messages"]]
+        self.assertIn(self.body, texts)
+        self.assertNotIn("后面略", " ".join(texts))
+
+    def test_the_page_shows_the_start_and_the_full_text_is_one_request_away(self):
+        history = chat_history.History()
+        shown = [m for m in history.conversation("antigravity", "a")["messages"] if "结尾" in m["text"] or
+                 m["text"].startswith("第一段")]
+        self.assertEqual(len(shown), 1)
+        reply = shown[0]
+        self.assertTrue(reply["truncated"])
+        self.assertEqual(len(reply["text"]), 6000)
+        self.assertNotIn("后面略", reply["text"])
+        whole = history.message("antigravity", "a", reply["id"])
+        self.assertFalse(whole["truncated"])
+        self.assertTrue(whole["text"].endswith("结尾"))
+        self.assertEqual(whole["length"], reply["length"])
+        self.assertGreater(whole["length"], 7000)
+
+
 class WarmUpDisplayTests(Base):
     def test_the_first_warm_up_pair_is_hidden(self):
         self.build(rows=[fake.row("a")], transcripts={"a": [

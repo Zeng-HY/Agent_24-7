@@ -29,19 +29,57 @@ class ClaudeListTimes(unittest.TestCase):
         self.enterContext(patch.object(chats, "claude_index_dirs", return_value=[index]))
         self.enterContext(patch.object(chats, "CLAUDE_PROJECTS", projects))
         self.enterContext(patch.object(chats, "claude_extra_index_sources", []))
-        for cache in (chats._index_cache, chats._transcript_cache, chats._record_miss):
+        for cache in (chats._index_cache, chats._transcript_cache, chats._record_miss, chats._record_time_cache):
             cache.clear()
             self.addCleanup(cache.clear)
 
-    def session(self, name, updated, record=None, pending=False):
+    def session(self, name, updated, record=None, pending=False, lines=()):
         data = {"sessionId": name, "cwd": "workspace", "lastActivityAt": updated}
         if not pending:
             data["cliSessionId"] = name
         (self.scope / f"local_{name}.json").write_text(json.dumps(data), encoding="utf-8")
         if record is not None:
             path = self.project / f"{name}.jsonl"
-            path.touch()
+            path.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines), encoding="utf-8")
             os.utime(path, (record, record))
+            return path
+
+    # 12-16 04:27: Claude Desktop updated itself and closed its sessions; each record got lines with no time.
+    CLOSED = [{"type": "user", "timestamp": "2026-12-15T10:00:00.000Z", "message": {"content": "hi"}},
+              {"type": "assistant", "timestamp": "2026-12-15T10:05:00.500Z", "message": {"content": []}},
+              {"type": "api-request", "timestamp": "2026-12-15T10:06:00.000Z"},
+              {"type": "last-prompt", "leafUuid": "x", "sessionId": "closed"},
+              {"type": "api-request-route", "provider": "p", "sessionId": "closed"},
+              {"type": "cost-state", "totalCostUSD": 0, "sessionId": "closed"}]
+    LAST_MESSAGE_MS = int(datetime(2026, 12, 15, 10, 5, 0, 500000, timezone.utc).timestamp() * 1000)
+    CLOSED_AT = int(datetime(2026, 12, 16, 4, 27, 56, tzinfo=timezone.utc).timestamp())
+
+    def test_lines_without_a_time_after_the_last_message_do_not_move_the_row(self):
+        self.session("closed", 1000, self.CLOSED_AT, lines=self.CLOSED)
+        self.assertEqual(chats.claude_sessions()[0]["updated"], self.LAST_MESSAGE_MS)
+
+    def test_the_index_time_still_wins_when_it_is_newer_than_the_last_message(self):
+        self.session("closed", self.LAST_MESSAGE_MS + 60_000, self.CLOSED_AT, lines=self.CLOSED)
+        self.assertEqual(chats.claude_sessions()[0]["updated"], self.LAST_MESSAGE_MS + 60_000)
+
+    def test_a_new_message_moves_the_row_again(self):
+        path = self.session("closed", 1000, self.CLOSED_AT, lines=self.CLOSED)
+        self.assertEqual(chats.claude_sessions()[0]["updated"], self.LAST_MESSAGE_MS)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "timestamp": "2026-12-16T06:30:00Z", "message": {"content": "again"}}) + "\n")
+        os.utime(path, (self.CLOSED_AT + 7000, self.CLOSED_AT + 7000))
+        expected = int(datetime(2026, 12, 16, 6, 30, tzinfo=timezone.utc).timestamp() * 1000)
+        self.assertEqual(chats.claude_sessions()[0]["updated"], expected)
+
+    def test_a_last_message_longer_than_the_first_window_is_found_in_the_second(self):
+        lines = self.CLOSED[:1] + [{"type": "assistant", "timestamp": "2026-12-15T10:05:00.500Z", "message": {"content": "长" * 400}}] + self.CLOSED[3:]
+        self.session("long", 1000, self.CLOSED_AT, lines=lines)
+        with patch.object(chats, "RECORD_TAIL_WINDOWS", (300, 1 << 20)):
+            self.assertEqual(chats.claude_sessions()[0]["updated"], self.LAST_MESSAGE_MS)
+
+    def test_a_record_with_no_message_yet_keeps_the_files_time(self):
+        self.session("fresh", 1000, 5000, lines=self.CLOSED[3:])
+        self.assertEqual(chats.claude_sessions()[0]["updated"], 5_000_000)
 
     def test_claude_row_takes_the_record_files_time_when_newer(self):
         self.session("first", 1_000_000, 5000)

@@ -56,7 +56,6 @@ ARG_KEYS = ("CommandLine", "Path", "Target", "query", "Description", "Prompt", "
 TITLE_FALLBACK = "Antigravity 对话"
 PREVIEW_LIMIT = 150
 TOOL_VALUE_LIMIT = 120
-MESSAGE_TEXT_LIMIT = 6000
 TAIL_BYTES = 256 << 10
 LIST_SECONDS = 2.0        # at most one database read this often, even when it changed
 CACHE_LIMIT = 8           # conversations kept parsed
@@ -2402,8 +2401,9 @@ class AntigravityAgent(Agent):
             message.pop("_step", None)
             message.pop("_picture", None)
             message.pop("_system_user", None)
-            if len(message.get("text") or "") > MESSAGE_TEXT_LIMIT:
-                message["text"] = message["text"][:MESSAGE_TEXT_LIMIT] + "\n…（太长，后面略）"
+            # 12-17: no cut here. The shared reader (chat_history._public_read) shows the first 6000 characters and
+            # marks the message so the console loads the rest. A cut here as well left 「…（太长，后面略）」 on screen
+            # with no way to the rest whenever rewriting file:/// links made the text short enough to look whole.
         out["messages"] = page
         out["has_more"] = start > 0
         out["next_cursor"] = page[0]["id"] if start > 0 and page else ""

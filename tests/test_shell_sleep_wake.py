@@ -105,3 +105,67 @@ def test_restore_writes_a_log_line(shell):
     shell.c._log.assert_called_once()
     line = shell.c._log.call_args.args[0]
     assert line.startswith('窗口恢复：状态 Maximized，睡过 4 个网页组件') and '1200×800' in line
+
+
+class Event:
+    def __init__(self):
+        self.handlers = []
+
+    def __iadd__(self, handler):
+        self.handlers.append(handler)
+        return self
+
+    def fire(self):
+        for handler in list(self.handlers):
+            handler(None, None)
+
+
+class FakeTimer:
+    def __init__(self):
+        self.Interval, self.Tick, self.running, self.disposed = 0, Event(), False, False
+
+    def Start(self):
+        self.running = True
+
+    def Stop(self):
+        self.running = False
+
+    def Dispose(self):
+        self.disposed = True
+
+
+@pytest.mark.parametrize("long", [True, False])
+def test_restore_nudges_the_layout_one_pixel_and_back(shell, long):
+    # 12-17: restored windows showed only the background colour until the user changed the window's size.
+    timers = []
+    shell.Timer = lambda: timers.append(FakeTimer()) or timers[-1]
+    shell.Padding = lambda *values: ("pad",) + values
+    shell.root.Padding = ("pad", 0)
+    shell.form.WindowState = "Minimized"
+    shell._on_form_resize(None, None)
+    if long:
+        shell._sleep_webviews()
+    shell.form.WindowState = "Maximized"
+    shell._on_form_resize(None, None)
+    assert len(timers) == 1 and timers[0].running and timers[0].Interval == 100
+    assert shell.root.Padding == ("pad", 0)  # nothing moves until the window has settled
+    shell._wake_webviews()  # a second restore while this nudge runs starts no other
+    assert len(timers) == 1
+    timers[0].Tick.fire()
+    assert shell.root.Padding == ("pad", 0, 0, 1, 0) and timers[0].Interval == 150 and timers[0].running
+    timers[0].Tick.fire()
+    assert shell.root.Padding == ("pad", 0)
+    assert not timers[0].running and timers[0].disposed and shell._nudge_timer is None
+    shell._wake_webviews()  # the next restore nudges again
+    assert len(timers) == 2
+
+
+def test_a_closed_window_is_not_nudged(shell):
+    timers = []
+    shell.Timer = lambda: timers.append(FakeTimer()) or timers[-1]
+    shell.Padding = lambda *values: ("pad",) + values
+    shell.root.Padding = ("pad", 0)
+    shell._nudge_layout()
+    shell.disposed = True
+    timers[0].Tick.fire()
+    assert shell.root.Padding == ("pad", 0) and timers[0].disposed and shell._nudge_timer is None
