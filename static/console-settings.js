@@ -304,6 +304,18 @@
     hint.id='deskHint';hint.hidden=true;hint.setAttribute('role','tooltip');
     document.body.append(hint);
     let timer,owner,oldTitle,described;
+    let lastStrip=null, warmUntil=0;
+    const strip=b=>b?.closest('.cv-top,.console-foot-actions,.console-side-foot,.mono-nav,.mono-agents,.console-head-actions,.cv-row,.new-composer,.code-head,.message-actions');
+    function leave(){
+      if(owner&&!hint.hidden){
+        lastStrip=strip(owner);
+        warmUntil=performance.now()+450;
+      }
+      hide();
+    }
+    function cancel(){
+      lastStrip=null;warmUntil=0;hide();
+    }
     function hide(){
       clearTimeout(timer);
       if(owner){
@@ -328,7 +340,8 @@
       if(!text||text.length>60)return;
       owner=b;oldTitle=b.getAttribute('title');described=b.getAttribute('aria-describedby');
       if(oldTitle)b.removeAttribute('title');
-      timer=setTimeout(()=>{
+      const follow=e.type==='pointerover' && lastStrip && lastStrip===strip(b) && performance.now()<warmUntil;
+      function reveal(){
         if(!b.isConnected||b.closest('[inert]')||!b.offsetWidth||
           !(b.matches(':hover')||b.matches(':focus-visible'))){hide();return;}
         hint.replaceChildren(el('span','',text));
@@ -339,15 +352,19 @@
         const y=r.bottom+h+15>innerHeight?r.top-h-7:r.bottom+7;
         hint.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left+(r.width-w)/2))+'px';
         hint.style.top=Math.max(6,y)+'px';
-      },e.type==='focusin'?260:360);
+      }
+      // Wait for intent once. Scanning neighbors in the same toolbar should
+      // not cost a whole tooltip delay for every icon.
+      if(follow)reveal();
+      else timer=setTimeout(reveal,e.type==='focusin'?260:360);
     }
     document.addEventListener('pointerover',show);
-    document.addEventListener('pointerout',e=>{if(owner&&!owner.contains(e.relatedTarget))hide();});
+    document.addEventListener('pointerout',e=>{if(owner&&!owner.contains(e.relatedTarget))leave();});
     document.addEventListener('focusin',show);
     document.addEventListener('focusout',e=>{if(owner?.contains(e.target))hide();},true);
-    document.addEventListener('scroll',e=>{if(owner && (e.target===document || e.target.contains?.(owner)))hide();},true);
-    for(const type of ['pointerdown','keydown','visibilitychange'])document.addEventListener(type,hide,true);
-    window.addEventListener('blur',hide);window.addEventListener('resize',hide);
+    document.addEventListener('scroll',e=>{if(owner && (e.target===document || e.target.contains?.(owner)))cancel();},true);
+    for(const type of ['pointerdown','keydown','visibilitychange'])document.addEventListener(type,cancel,true);
+    window.addEventListener('blur',cancel);window.addEventListener('resize',cancel);
   }
   function prepareAddMenu(id){
     const menu=$(id);

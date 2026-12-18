@@ -695,10 +695,17 @@
   // empty before the conversation is read, and the first paint then ran out like a new reply.
   let painted=false;
   const MIN_CPS=40;
-  const calm=()=>document.hidden||performance.now()<quietUntil||matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const monoReading=()=>desktopHistory && document.documentElement.dataset.consoleDesign==='mono';
+  const calm=()=>document.hidden||performance.now()<quietUntil||matchMedia('(prefers-reduced-motion: reduce)').matches||
+    (desktopHistory && document.documentElement.dataset.glassQuality==='lite');
   // What is not out yet goes at one steady pace: while it streams, spread over a little more than the time till the next
   // update is due (so the words keep moving), and once it has all come, within a second.
-  function pace(f){const left=f.text.length-f.shown;f.pace=Math.max(MIN_CPS,left/(f.streaming?Math.min(1.2,Math.max(.2,(f.gap||1)*1.15)):Math.min(1,Math.max(.3,left/400))));}
+  function pace(f){
+    const left=f.text.length-f.shown;
+    // Smooth a live burst for at most a small fraction of a second. An
+    // already finished desktop answer never needs to simulate typing.
+    if(monoReading()){f.pace=Math.max(MIN_CPS,left/.12);return;}
+    f.pace=Math.max(MIN_CPS,left/(f.streaming?Math.min(1.2,Math.max(.2,(f.gap||1)*1.15)):Math.min(1,Math.max(.3,left/400))));}
   function upTo(f){  // the part out by now, never half of a character pair
     let n=Math.floor(f.shown);if(n>=f.text.length)return f.text;
     const c=f.text.charCodeAt(n-1);if(c>=0xD800&&c<0xDC00)n++;
@@ -723,6 +730,10 @@
     if(m.role!=='assistant'||typeof m.text!=='string')return m.text;
     const now=performance.now(),text=m.text,still=calm();
     if(keys!==keysSeen){keysSeen=keys;for(const [k,o] of flows)if(!keys.has(k)){if(!o.gone){o.gone=now;o.goneIn=keys;}else if(now-o.gone>3000)flows.delete(k);}}
+    if(monoReading() && (!m.streaming || still)){
+      flows.delete(key);
+      return text;
+    }
     let f=flows.get(key);
     if(!f){
       // DeepSeek hands a streamed reply over to its saved copy, which has another name: carry on where the stream had got
@@ -749,6 +760,7 @@
   function wake(){if(!frame)frame=requestAnimationFrame(step);}
   function step(now){
     frame=0;if(window.workspaceUI?.composing){setTimeout(wake,250);return;}  // nothing moves under the IME (workspace-ui.js)
+    if(desktopHistory && calm()){settleFlows();return;}
     // follow the words down only from the very end, and not under a finger (one left still for 3 s counts as gone)
     if(touching&&now-touching>=3000)touching=0;
     const box=$('cvMsgs'),atEnd=!touching&&atMessageEnd(box,25),ended=[];let moved=false,going=false;
@@ -816,7 +828,7 @@
   const msgMenu=el('div','msg-menu');msgMenu.setAttribute('role','menu');msgMenu.setAttribute('aria-label','消息');msgMenu.hidden=true;$('convView').append(msgMenu);
   // pick: the message the menu is for, where on it the finger was, and (a long one shown in part) its whole words
   let pick=null,down=null,dismissed=-1e9,opening=0;
-  const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches || (desktopHistory && document.documentElement.dataset.glassQuality==='lite');
   const picking=()=>{const s=getSelection?.();return !!s&&!s.isCollapsed&&String(s).trim()!=='';};
   const tappable=t=>{const b=t?.closest?.('#cvMsgs .bub');return b&&!b.classList.contains('note')&&!b.onclick&&!t.closest('button,a,input,textarea,select,summary,label,img,video,.message-actions,.outbox-refs,.sent-images')?b:null;};
   function openMenu(b,x,y){

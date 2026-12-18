@@ -49,6 +49,7 @@
     const x = Math.max(margin, Math.min(r.left - 4, node.clientWidth - box.offsetWidth - margin));
     const wantedY = up ? r.top - view.top - box.offsetHeight - margin : r.bottom - view.top + margin;
     const y = Math.max(margin, Math.min(wantedY, view.height - box.offsetHeight - margin));
+    box.style.setProperty('--desk-from',up?'4px':'-4px');
     box.style.setProperty('--mono-menu-x', x + 'px');
     box.style.setProperty('--mono-menu-y', y + 'px');
   }

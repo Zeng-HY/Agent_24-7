@@ -1680,7 +1680,10 @@ function fitOverlays() {
       const below = r.bottom-top+8, above = r.top-top-box.offsetHeight-8;
       box.style.top = Math.max(12,below+box.offsetHeight <= h-12 ? below : above)+'px';
       const x=Math.max(10,Math.min(box.offsetWidth-10,r.left+r.width/2-parseFloat(box.style.left)));
-      box.style.transformOrigin = x+'px '+(below+box.offsetHeight <= h-12 ? 'top' : 'bottom');
+      const fitsBelow=below+box.offsetHeight <= h-12;
+      box.style.transformOrigin = x+'px '+(fitsBelow ? 'top' : 'bottom');
+      if (document.documentElement.dataset.consoleDesign==='mono')
+        box.style.setProperty('--desk-from',fitsBelow?'-4px':'4px');
       if (document.documentElement.dataset.consoleDesign === 'mono') window.consoleMonoMenus?.position?.(node,box,o.anchor,view);
     }
   }
@@ -1702,7 +1705,12 @@ function openSheet(id, anchor = null, fromHistory = false) {
   }
   overlays.push({id,trigger,anchor});
   window.interactionUI?.opened(node);
-  syncInert(); fitOverlays(); node.getBoundingClientRect(); requestAnimationFrame(()=> { node.classList.add('is-open'); node.focus({preventScroll:true}); });
+  syncInert(); fitOverlays(); node.getBoundingClientRect();
+  requestAnimationFrame(()=> {
+    if (!overlays.some(o=>o.id===id)) return;
+    node.classList.add('is-open');
+    if(overlays.at(-1)?.id===id)node.focus({preventScroll:true});
+  });
   if (!fromHistory) replaceUIState();
 }
 function hideOverlay(id) {

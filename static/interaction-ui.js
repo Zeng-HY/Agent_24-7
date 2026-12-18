@@ -109,7 +109,15 @@
       panels=codePanels.capture(node);
       // Store the desired open state, independently of automatic running defaults.
       expanded[storageKey]=body.hidden;persist('teleply-activity-expanded',Object.fromEntries(Object.entries(expanded).slice(-300)));
-      body.hidden=!expanded[storageKey];head.setAttribute('aria-expanded',String(!body.hidden));if(!body.hidden){codePanels.restore(node,panels);paint(true);}});
+      body.hidden=!expanded[storageKey];head.setAttribute('aria-expanded',String(!body.hidden));
+      if(!body.hidden){
+        codePanels.restore(node,panels);paint(true);
+        if(isMono()&&!keyboard && document.documentElement.dataset.glassQuality!=='lite' &&
+           !matchMedia('(prefers-reduced-motion: reduce)').matches){
+          body.animate([{opacity:.5},{opacity:1}],{duration:150,easing:'cubic-bezier(0,0,.38,.9)'});
+        }
+      }
+    });
     head.className='activity-heading';head.append(el('span','activity-status'),el('span','activity-clock'),el('span','activity-chevron','›'));
     const body=el('div','activity-body');body.hidden=expanded[storageKey]===undefined?(isMono()||!model.running):!expanded[storageKey];head.setAttribute('aria-expanded',String(!body.hidden));
     function paint(){if(body.children.length)panels=codePanels.capture(node);body.replaceChildren();const items=displaySteps(group.items);
@@ -283,7 +291,17 @@
   function list(items){let result=items.filter(c=>!preferences.status||preferences.status==='all'||c.status===preferences.status);result=[...result].sort((a,b)=>{const field=preferences.sort==='created'?'created':'updated';return (Number(b[field])||-Infinity)-(Number(a[field])||-Infinity);});
     if(preferences.group==='project'||preferences.group==='app')result.sort((a,b)=>groupName(a).localeCompare(groupName(b)));return result;}
   function groupName(c){return preferences.group==='project'?(c.folder||'未分组'):preferences.group==='app'?Agents.name(c.app):'';}
-  function opened(node){if(!node.classList.contains('popover'))return;clearTimeout(node._tpEntering);node.classList.add('tp-entering');node._tpEntering=setTimeout(()=>node.classList.remove('tp-entering'),300);node.querySelectorAll('.box button').forEach((b,i)=>b.style.setProperty('--enter-delay',Math.min(i*15,60)+'ms'));}
+  let keyboard=false;
+  document.addEventListener('keydown',()=>{keyboard=true;},true);
+  document.addEventListener('pointerdown',()=>{keyboard=false;},true);
+  function opened(node){
+    if(!node.classList.contains('popover'))return;
+    if(isMono()){
+      node.classList.toggle('desk-key-open',keyboard);
+      node.classList.remove('tp-entering');
+      return;
+    }
+    clearTimeout(node._tpEntering);node.classList.add('tp-entering');node._tpEntering=setTimeout(()=>node.classList.remove('tp-entering'),300);node.querySelectorAll('.box button').forEach((b,i)=>b.style.setProperty('--enter-delay',Math.min(i*15,60)+'ms'));}
   const query=()=> (preferences.sort==='created'?'&sort=created':'')+(preferences.status&&preferences.status!=='all'?'&status='+encodeURIComponent(preferences.status):'');
   window.interactionUI={syncWorking,formatDuration,meta,control,decorate,render,list,groupName,opened,query,sortLabel:()=>preferences.sort==='created'?'按创建时间排序':'按最近活动排序'};
   if(query())readingUI.loadList(false,true);

@@ -193,3 +193,22 @@ html[data-console="1"][data-console-design="mono"] :is(.sheet, #newPicker).popov
   }
   & [hidden] { display: none !important }
 }
+
+/* Only the surface moves. The pointer can select any row immediately.
+   Use the anchor chosen by the positioning code, including upward menus. */
+html[data-console="1"][data-console-design="mono"] .sheet.popover {
+  transition:none;
+  &:not(.is-open) {pointer-events:none}
+  & > .box {transition:none;transform:none}
+}
+@media (prefers-reduced-motion:no-preference) {
+  html[data-console="1"][data-console-design="mono"][data-glass-quality="full"] {
+    & :is(.sheet,#newPicker).popover.is-open:not(.desk-key-open) > .box {
+      animation:tp-desk-menu 110ms cubic-bezier(0,0,.38,.9) backwards;
+    }
+  }
+}
+@keyframes tp-desk-menu {
+  from {opacity:.32;translate:0 var(--desk-from,-4px)}
+  to {opacity:1;translate:0 0}
+}
