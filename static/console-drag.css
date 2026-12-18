@@ -18,3 +18,21 @@ html[data-console-drop="refused"], html[data-console-drop="refused"] * {
 .console-drag-ghost.is-refused .console-drag-ghost-hint {
   color: var(--red, #dc2626);
 }
+
+/* Desktop mono conversation list */
+html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] #consoleSidebar #convList {
+  --desk-list-row-height: 40px;
+  & .c1 > .console-avatar-dot { position: static; flex: none; }
+  & .console-conv-row:is(:hover, :focus-within) .c1:has(.console-row-more) { padding-right: 24px; }
+  & .console-conv-row:is(:hover, :focus-within) .c1 > .console-branch-pill { margin-right: 0; }
+  & .conv.console-conv-row .ct { font-size: 14px; }
+  & .conv.console-conv-row :is(.cm, .console-meta-status, .console-branch-state) { display: none; }
+  & .display-group { color: var(--mono-tx3); font: 500 12px/20px var(--mono-font); margin: 8px 0 2px; padding: 0 8px; }
+}
+html[data-console="1"][data-console-design="mono"][data-console-skin="glass"][data-console-rows="compact"] #consoleSidebar #convList {
+  --desk-list-row-height: 32px;
+}
+html[data-console="1"][data-console-design="mono"][data-console-skin="glass"]:not([data-console-summary="1"]) #consoleSidebar #convList .conv.console-conv-row {
+  height: var(--desk-list-row-height);
+  min-height: var(--desk-list-row-height);
+}
