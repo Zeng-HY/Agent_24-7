@@ -25,9 +25,19 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] #c
   & .c1 > .console-avatar-dot { position: static; flex: none; }
   & .console-conv-row:is(:hover, :focus-within) .c1:has(.console-row-more) { padding-right: 24px; }
   & .console-conv-row:is(:hover, :focus-within) .c1 > .console-branch-pill { margin-right: 0; }
-  & .conv.console-conv-row .ct { font-size: 14px; }
+  & .conv.console-conv-row {column-gap:11px;padding-inline:11px;border-radius:var(--tp-r-sm)}
+  & .conv.console-conv-row .ct {font-size:14px}
+  & .conv.console-conv-row:not(.is-live,.is-current,:hover) .console-row-avatar {filter:grayscale(1);opacity:.68}
+  & .conv.console-conv-row .c1 > .console-avatar-dot {width:8px;height:8px;margin-inline:6px;border:0;box-shadow:none;background:var(--mono-acc)}
+  & .conv.console-conv-row .c1 > .console-avatar-dot:not(.waiting) {width:11px;height:11px;background:none;border:2px solid #659481;border-top-color:transparent}
+  & .conv.console-conv-row .console-branch-pill {color:var(--mono-tx3);padding:0 4px;gap:1px;box-shadow:none;border:0;background:transparent}
+  & .conv.console-conv-row .console-branch-pill:hover {background:var(--mono-bg)}
+  & .console-custom-group .console-group-empty {display:none}
+  & .display-group[data-sec=pinned] {min-height:24px}
+  & .desk-all-rows {width:100%;color:var(--mono-tx2);font:400 13px/22px var(--mono-font);border:0;background:none;display:flex;align-items:center;gap:8px;padding:8px 13px}
+  & .desk-all-rows:hover {background:var(--mono-hov)}
   & .conv.console-conv-row :is(.cm, .console-meta-status, .console-branch-state) { display: none; }
-  & .display-group { color: var(--mono-tx3); font: 500 12px/20px var(--mono-font); margin: 8px 0 2px; padding: 0 8px; }
+  & .display-group { color: var(--mono-tx3); font: 400 12px/20px var(--mono-font); margin: 14px 0 4px; padding: 0 12px; }
 }
 html[data-console="1"][data-console-design="mono"][data-console-skin="glass"][data-console-rows="compact"] #consoleSidebar #convList {
   --desk-list-row-height: 32px;
@@ -35,4 +45,15 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"][da
 html[data-console="1"][data-console-design="mono"][data-console-skin="glass"]:not([data-console-summary="1"]) #consoleSidebar #convList .conv.console-conv-row {
   height: var(--desk-list-row-height);
   min-height: var(--desk-list-row-height);
+}
+
+html[data-console-design="mono"] #convList.desk-folded + .list-more {display:none}
+
+/* Recent items are entry points, with the full relationship tree in Groups.
+   Keep branch controls in the tab order and expose them on hover or focus. */
+html[data-console="1"][data-console-design="mono"] #consoleSidebar #convList.desk-opened {
+  & .conv.console-conv-row:not(:focus-within,:hover) .console-branch-pill:not(.has-running,[aria-expanded="true"]) {
+    position:absolute;right:28px;opacity:0;pointer-events:none
+  }
+  & .conv.console-conv-row > .console-row-main:has(.c1:focus-within) .console-branch-pill {opacity:1}
 }

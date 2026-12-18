@@ -158,7 +158,10 @@
         }, initKey ? '已创建分组并挂靠对话' : '已创建分组「' + name + '」');
       }
       saveBtn.disabled = false;
-      if (res.ok) d.close();
+      if (res.ok) {
+        d.close();
+        if (!existingGroup && monoList()) selectDeskView('groups');
+      }
     };
 
     saveBtn.onclick = submit;
@@ -668,7 +671,7 @@
   const recentViewKey = 'teleply.desk.recentView';
   let recentView = 'opened';
   try { if (localStorage.getItem(recentViewKey) === 'groups') recentView = 'groups'; } catch (_) {}
-  let visitSnapshot = null;
+  let visitSnapshot = null, allActivity = false;
   const activityOrder = new Map();
   const monoList = () => root.dataset.consoleDesign === 'mono';
   const rowTitle = c => (monoList() && window.deskMemory?.title?.(c)) || c.title || '无标题对话';
@@ -683,10 +686,19 @@
       try { localStorage.setItem(recentViewKey, view); } catch (_) {}
     }
     visitSnapshot = null;
+    allActivity = false;
     activityOrder.clear();
     applySidebarView(view === 'projects' ? 'projects' : 'recent', true);
   }
-  window.deskViews = {get: deskView, select: selectDeskView};
+  function showVisit(c) {
+    if (!monoList() || deskView() !== 'opened' || !c?.id || !matchesAppFilter(c)) return;
+    const key = convKey(c);
+    // Keep a clicked row in place, but make a result from outside the visible snapshot reachable.
+    if ($('convList')?.querySelector('.conv[data-key="' + CSS.escape(key) + '"]')) return;
+    visitSnapshot = null;
+    renderConvs();
+  }
+  window.deskViews = {get: deskView, select: selectDeskView, showVisit};
 
   function hiddenOpenedChild(c, visibleKeys) {
     return visibleKeys && (visibleKeys.has(convKey(c)) || !matchesAppFilter(c) ||
@@ -737,7 +749,7 @@
       l1.append(el('span', 'console-child-tag ' + kindMeta.cls, kindMeta.tag));
     }
     const title = el('span', 'ct', rowTitle(c));
-    if (monoList()) title.title = c.title || '';
+    if (monoList() && root.dataset.consoleSummary === '1') title.title = c.title || '';
     l1.append(title);
     if (statusDot) l1.append(statusDot);
     const singleLine = root.dataset.consoleSkin === 'glass' && root.dataset.consoleSummary !== '1';
@@ -1159,6 +1171,7 @@
     const isSearching = !!(searchInput && searchInput.value.trim());
     chainByKey = !isSearching && (!convApp || convApp === 'all') ? buildChainIndex(liveMap) : new Map();
     const opened = !isSearching && deskView() === 'opened';
+    box.classList.toggle('desk-opened', opened);
     const chainSeen = new Set();
 
     // Build reverse map: parentKey -> [childKey, ...]
@@ -1311,10 +1324,17 @@
     // 3) Default / Ungrouped Conversation Stream
     const baseList = opened ? (convItems || []) : (window.interactionUI?.list(convItems) || convItems || []);
     const headings = new Map();
-    const remaining = opened ? openedRows(liveMap, baseList, headings) : isSearching
+    let remaining = opened ? openedRows(liveMap, baseList, headings) : isSearching
       ? baseList
       : foldChains(baseList.filter(c => !claimedTopLevel.has(c.app + ':' + c.id)), chainSeen);
 
+    // Once there's a personal history, keep the default list short. A first-time
+    // visitor can still browse the complete activity feed without any setup.
+    const visitedCount = opened ? remaining.filter(c => ['今天','昨天','更早'].includes(headings.get(convKey(c)))).length : 0;
+    const recentLimit = Math.min(10, visitedCount) + (opened ? remaining.filter(c => headings.get(convKey(c)) === '置顶').length : 0);
+    const folded = opened && !allActivity && visitedCount >= 6 && remaining.length > recentLimit && convApp === 'all';
+    if (folded) remaining = remaining.slice(0, recentLimit);
+    box.classList.toggle('desk-folded', folded);
     const hasOrganizedSections = !opened && !isSearching && ((layout.pinned || []).length > 0 || (layout.groups || []).length > 0);
     if (hasOrganizedSections) {
       const streamHead = el('div', 'console-sec-head');
@@ -1366,6 +1386,12 @@
       }
     }
 
+    if (folded) {
+      const more = el('button','desk-all-rows','全部对话');
+      more.append(Icons.el('chevron-right',{size:14}));
+      more.onclick = () => { allActivity = true; renderConvs(); };
+      nextRows.push(more);
+    }
     const focusedKey = box.contains(document.activeElement) && document.activeElement.closest('.console-conv-row')?.dataset.key;
     hideRowPreview();
     reconcileList(box, nextRows);

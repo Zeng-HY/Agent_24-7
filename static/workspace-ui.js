@@ -365,7 +365,7 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
       if(!saved.conv){replaceUIState();requestAnimationFrame(()=>window.scrollTo(0,saved.pageScroll||0));return;}
       if(window.newChatUI?.isPreview(saved.conv)){openConv(saved.conv,true);replaceUIState();return;}
       const c=await api('/api/chat?app='+saved.conv.app+'&id='+encodeURIComponent(saved.conv.id)+'&n=60'+(saved.anchor?'&around='+encodeURIComponent(saved.anchor):''));if(cur)return;
-      scrollPositions.set(chatKey(c),saved.scroll||0);replaceUIState();openConv(c,false);await loadConv(true);
+      scrollPositions.set(chatKey(c),saved.scroll||0);replaceUIState();openConv(c,false,{restore:true});await loadConv(true);
       if(cur?.id!==c.id)return;const node=[...$('cvMsgs').children].find(n=>n.dataset.key===saved.anchor);if(node)$('cvMsgs').scrollTop+=node.getBoundingClientRect().top-$('cvMsgs').getBoundingClientRect().top-(saved.anchorOffset||0);
       if(saved.selection)input.setSelectionRange(Math.min(saved.selection[0],input.value.length),Math.min(saved.selection[1],input.value.length));
     }catch(e){}finally{restoring=false;}}

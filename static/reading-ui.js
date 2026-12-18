@@ -201,7 +201,10 @@
   window.stepBarUI={update:updateSteps,clear:clearSteps};
 
 
-  function onOpen(original,current){window.stepBarUI?.clear();pager.reset();latest.hidden=true;closeMenu(true);pauseStream();loadGeneration++;fetching=null;me=current;loaded=[];expanded.clear();fullPending.clear();fullObserver?.disconnect?.();cursor=null;hasMore=false;historyWindow=!!original.has_newer;initialPage=Array.isArray(original.messages)?original:null;streamSeq=0;flows.clear();cancelAnimationFrame(frame);frame=0;keysSeen=null;painted=false;}
+  let readingPlace;
+  function onOpen(original,current){
+    readingPlace=desktopHistory ? original.readingPlace : null;
+    window.stepBarUI?.clear();pager.reset();latest.hidden=true;closeMenu(true);pauseStream();loadGeneration++;fetching=null;me=current;loaded=[];expanded.clear();fullPending.clear();fullObserver?.disconnect?.();cursor=null;hasMore=false;historyWindow=!!original.has_newer;initialPage=Array.isArray(original.messages)?original:null;streamSeq=0;flows.clear();cancelAnimationFrame(frame);frame=0;keysSeen=null;painted=false;}
   async function loadConversation(force=false){
     if(window.newChatUI?.isPreview(cur))return;
     if(!cur)return;if(!me||chatKey(me)!==chatKey(cur))onOpen({},cur);
@@ -212,7 +215,19 @@
       const firstLoad=!loaded.length;
       const initial=initialPage;initialPage=null;
       const shortPreview=desktopHistory && initial?.has_more && !initial.has_newer && initial.messages.length<pageSize;
-      const j=initial&&!shortPreview?initial:await api('/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n='+pageSize);if(generation!==loadGeneration||!cur||chatKey(cur)!==chatKey(target))return;
+      const place=firstLoad && readingPlace;
+      const url='/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n='+pageSize;
+      let j=initial&&!shortPreview?initial:await api(url);
+      if(generation!==loadGeneration||!cur||chatKey(cur)!==chatKey(target))return;
+      if(place?.id && j.has_more && !j.messages?.some(m=>m.id===place.id)){
+        // A paged-out passage may need a different window. Keep the usable tail
+        // if the agent no longer has this ID or cannot read around it.
+        try {
+          const page=await api(url+'&around='+encodeURIComponent(place.id));
+          if(page.messages?.some(m=>m.id===place.id))j=page;
+        } catch {}
+        if(generation!==loadGeneration||!cur||chatKey(cur)!==chatKey(target))return;
+      }
       window.stepBarUI?.update(target,j.checklist || null,j.status || '');
       // A reply still being written is not in the record yet: kept through a fresh read (one follows every send), it does not
       // blink out until the stream brings it back (10-22). Over when the record says the turn is.
@@ -224,7 +239,15 @@
       if((initial||force)&&!keep){pager.reset();loaded=[];historyWindow=!!j.has_newer;cursor=j.next_cursor;hasMore=!!j.has_more;}
       else if(!loaded.length){cursor=j.next_cursor;hasMore=!!j.has_more;}
       merge(j.messages||[]);if(writing.length)merge(writing);if(!streamActive||(startedStream===streamGeneration&&startedSeq===streamSeq)){applyMeta(j);if(j.status==='idle')reconcileLive([]);}render();codexUI?.refresh(cur);workspaceUI?.pollReceipts();
-      if(force&&!initial){historyWindow=false;latest.hidden=true;jumpToLatest();}
+      if(place){
+        readingPlace=null;
+        const box=$('cvMsgs');
+        const row=[...box.children].find(n=>n.dataset.key===place.key || (place.id && n.dataset.messageId===place.id));
+        if(row){
+          box.scrollTop+=row.getBoundingClientRect().top-box.getBoundingClientRect().top-place.offset;
+          window.messageScroll?.capture();
+        }
+      }else if(force&&!initial){historyWindow=false;latest.hidden=true;jumpToLatest();}
       resumeStream();
       if(firstLoad && !historyWindow)pager.fillSparse(()=>loaded);
     }catch(e){if(generation===loadGeneration&&cur&&chatKey(cur)===chatKey(target)){chatReadError='读取对话失败：'+e.message;updateConnection();}}finally{if(generation===loadGeneration)fetching=null;}})();return fetching;

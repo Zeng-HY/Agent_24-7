@@ -70,7 +70,7 @@
     const dialog = el('dialog', 'desk-find');
     dialog.setAttribute('aria-label', '跨助手查找对话');
     const head = el('div', 'desk-find-head');
-    head.innerHTML = SEARCH_SVG;
+    head.append(Icons.el('search', {size: 20}));
     const input = el('input');
     input.placeholder = '搜索对话、分组、助手或最近进展';
     input.setAttribute('aria-label', input.placeholder);
@@ -96,7 +96,7 @@
     const local = new Map();
     const keyOf = c => c.app + ':' + c.id;
     function add(map, c) {
-      if (!c?.app || !c.id || c.group) return;
+      if (!c?.app || !c.id || c.group || c.readable === false || window.newChatUI?.isPreview?.(c)) return;
       const key = keyOf(c), prev = map.get(key);
       const merged = {...prev, ...c};
       for (const field of ['title', 'folder', 'cwd', 'preview']) {
@@ -113,8 +113,8 @@
       }
     }
     for (const c of Object.values(layout.meta_cache || {})) add(local, c);
-    for (const c of memory?.recent?.() || []) add(local, c);
     for (const c of memory?.aliases?.() || []) add(local, c);
+    for (const c of memory?.recent?.() || []) add(local, c);
     for (const row of document.querySelectorAll('.tree-item,.tree-branch')) add(local, row._consoleConversation);
     for (const c of buildLiveConvMap().values()) add(local, c);
     add(local, cur);
@@ -144,7 +144,7 @@
       const needle = q.toLowerCase();
       const merged = new Map(local);
       for (const c of remoteRows) add(merged, c);
-      const prior = results[selected]?.key;
+      const prior = selected > 0 ? results[selected]?.key : '';
       results = [];
       const matches = s => s && s.toLowerCase().includes(needle);
       function marked(tag, value) {
@@ -158,7 +158,7 @@
         const alias = memory?.alias?.(c) || c.alias || '';
         const title = memory?.title?.(c) || alias || c.title || '未命名对话';
         const source = Agents.name(c.app) || c.app;
-        const place = [groups.get(key), c.folder, c.cwd !== c.folder && c.cwd].filter(Boolean).join(' · ') || '未分组';
+        const place = [...new Set([groups.get(key), c.folder, c.cwd !== c.folder && c.cwd].filter(Boolean))].join(' · ') || '未分组';
         const fields = [title, alias, c.title, source, c.app, place, c.preview, c.id];
         const rank = fields.findIndex(matches);
         if (q && rank < 0) continue;
@@ -193,7 +193,7 @@
         return row;
       });
       list.replaceChildren(...rows);
-      select(results.length ? Math.max(0, results.findIndex(r => r.key === prior)) : -1, false);
+      select(results.length ? Math.max(0, results.findIndex(r => r.key === prior)) : -1, !!prior);
     }
 
     function refresh() {

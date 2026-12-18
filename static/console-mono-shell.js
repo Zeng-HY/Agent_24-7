@@ -398,6 +398,7 @@
       const pending = [...known.values()].sort((a,b)=>b.updated-a.updated);
       const failed = [...new Map((window.workspaceUI?.failures?.() || []).map(f=>[f.rid,f])).values()];
       badge.textContent = String(pending.length + failed.length);
+      badge.hidden = !pending.length && !failed.length;
       failedLabel.hidden = !failed.length;
       inbox.classList.toggle('has-failure', !!failed.length);
       inbox.title = failed.length ? failed.length+' 条消息没发出去' : '等我处理';

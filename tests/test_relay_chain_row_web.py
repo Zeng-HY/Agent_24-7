@@ -38,6 +38,7 @@ def scene(edge):
 
 def start(scene):
     scene.open(console=True)
+    scene.page.locator('.mono-view-tabs button', has_text='分组').click()
     return scene.page
 
 
@@ -144,6 +145,7 @@ def test_chain_menu(scene):
 def test_chain_not_folded_when_searching(scene):
     page = start(scene)
     expect(chain(page)).to_be_visible()
+    page.locator('.conversation-search input').focus()
     page.locator('.conversation-search input').fill('示例')
     expect(row(page, 'codex:b1')).to_be_visible()
     expect(row(page, 'claude:a1')).to_be_visible()

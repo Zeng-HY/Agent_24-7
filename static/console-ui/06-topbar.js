@@ -90,7 +90,7 @@
       const pMeta = layout.meta_cache?.[parentKey];
       if (pMeta?.title) bits.push('挂靠于「' + pMeta.title.slice(0, 16) + '」');
     }
-    if (cur.folder) bits.push(cur.folder);
+    if (cur.folder && cur.folder !== grp?.name) bits.push(cur.folder);
     // The transcript can still say running after the control stream has published a question.
     const pending = $('cvOpts')?.querySelector('.gc-wrap') &&
       window.genericAgentUI?.lastControl?.(cur)?.questions?.find?.(card => card?.status === 'pending');
@@ -345,6 +345,13 @@
     if (!cur) {
       branchesTopBtn.hidden = true;
       return;
+    }
+    if (!window.newChatUI?.isPreview?.(cur)) {
+      const heading = $('cvTitle');
+      const original = cur.title || '';
+      const text = root.dataset.consoleDesign === 'mono' ? window.deskMemory?.title?.(cur) || original : original;
+      if (heading.textContent !== text) heading.textContent = text;
+      heading.title = text === original ? '' : original;
     }
     agentPill.innerHTML = Agents.icon(cur.app) + '<span>' + esc(Agents.name(cur.app)) + '</span><span class="cv-agent-caret">' + icon('chevronDown') + '</span>';
     syncBranchesTopPill();

@@ -50,6 +50,7 @@ def test_console_icons(tmp_path):
         assert set(page.evaluate("Icons.names()")) == NAMES
         assert 'class="tp-ico icon"' in page.evaluate("icon('close')")
         assert 'class="mark antigravity"' in page.evaluate("Agents.icon('antigravity')")
+        page.locator('.mono-view-tabs button', has_text='分组').click()
         for theme in ("light", "dark"):
             page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
             for target, menu in ((".console-conv-row", "consoleRowMenu"),

@@ -1,5 +1,5 @@
   function applySavedWidth() {
-    let w = root.dataset.consoleDesign === 'mono' ? 272 : root.dataset.consoleSkin === 'classic' ? 364 : DEFAULT_W;
+    let w = root.dataset.consoleDesign === 'mono' ? Math.round(Math.min(322, Math.max(282, innerWidth * .21))) : root.dataset.consoleSkin === 'classic' ? 364 : DEFAULT_W;
     try {
       const saved = Number(localStorage.getItem(SIDEBAR_W_KEY));
       if (Number.isFinite(saved) && saved >= MIN_W && saved <= MAX_W) w = Math.round(saved);
@@ -88,6 +88,7 @@
       const cvTitle = cvTop?.querySelector('.cv-title');
       const moreBtn = cvTop?.querySelector('button[aria-label="对话菜单"]');
       if (cvTop && cvTitle && !agentPill.isConnected) cvTop.insertBefore(agentPill, cvTitle);
+      if (cvTop && !deskArrows.isConnected) cvTop.prepend(deskArrows);
       if (cvTop && !cvTools.isConnected) {
         cvTools.replaceChildren(branchesTopBtn, sideChatTopBtn, previewDirTopBtn);
         if (moreBtn) cvTop.insertBefore(cvTools, moreBtn);
@@ -149,6 +150,7 @@
   function unmountDesktop() {
     window.consoleWall?.exit();
     stopMono();
+    deskArrows.remove();
     window.consoleGlass?.destroy();
     hideRowPreview();
     delete root.dataset.console;
@@ -246,17 +248,91 @@
     resizer.addEventListener('pointercancel', onUp);
   });
 
+  // The main pane owns a small back/forward stack. Keep only routing fields,
+  // never messages or draft text. openConv handles draft and scroll restoration.
+  const deskTrail = [];
+  const readingPlaces = new Map();
+  function saveReadingPlace() {
+    const box = $('cvMsgs');
+    if (!cur || root.dataset.consoleStage !== 'chat' || !box?.dataset.ready || !box.clientHeight) return;
+    const key = chatKey(cur);
+    readingPlaces.delete(key);
+    if (atMessageEnd(box, 12) && !window.readingUI?.historyWindow) return;
+    const top = box.getBoundingClientRect().top;
+    const row = [...box.children].find(n => n.getBoundingClientRect().bottom > top);
+    if (!row) return;
+    // A DOM key may contain projected text. Only a real message ID can go to the API.
+    const id = row.dataset.messageId || row.querySelector('[data-message-id]')?.dataset.messageId;
+    readingPlaces.set(key, {id, key: row.dataset.key, offset: row.getBoundingClientRect().top - top});
+    if (readingPlaces.size > 80) readingPlaces.delete(readingPlaces.keys().next().value);
+  }
+  let deskPosition = -1;
+  const deskArrows = el('div', 'desk-arrows');
+  function trailButton(direction, label, iconName) {
+    const b = el('button', 'icon-btn');
+    b.type = 'button';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = Icons.svg(iconName, {size: 16});
+    b.disabled = true;
+    b.onclick = () => moveInTrail(direction);
+    deskArrows.append(b);
+    return b;
+  }
+  const deskPrev = trailButton(-1, '上一条对话 (Alt+←)', 'chevron-left');
+  const deskNext = trailButton(1, '下一条对话 (Alt+→)', 'chevron-right');
+  function trackMainChat(c, restore, position) {
+    if (!c?.app || !c.id || c.group || window.newChatUI?.isPreview?.(c)) return;
+    const same = chatKey(deskTrail[deskPosition]) === chatKey(c);
+    if (position != null) deskPosition = position;
+    else if (!same) {
+      deskTrail.splice(deskPosition + 1);
+      if (deskTrail.length >= 80) deskTrail.shift();
+      deskPosition = deskTrail.length;
+    }
+    const {app, id, title, folder, cwd, kind, parent, parent_title, status, updated} = c;
+    deskTrail[deskPosition] = {app, id, title, folder, cwd, kind, parent, parent_title, status, updated};
+    deskPrev.disabled = deskPosition <= 0;
+    deskNext.disabled = deskPosition >= deskTrail.length - 1;
+    if (!restore && !same && root.dataset.consoleDesign === 'mono') {
+      window.deskMemory?.visit?.(c);
+      window.deskViews?.showVisit?.(c);
+    }
+  }
+  function moveInTrail(step) {
+    const position = deskPosition + step;
+    const target = deskTrail[position];
+    if (!target || root.dataset.consoleStage !== 'chat' || root.dataset.consoleWall === '1') return;
+    const live = buildLiveConvMap().get(chatKey(target));
+    window.openConv(live || target, true, {position});
+    if (chatKey(cur) === chatKey(target)) replaceUIState();
+  }
+  document.addEventListener('keydown', e => {
+    if (!isDesktop() || root.dataset.consoleDesign !== 'mono' || !e.altKey ||
+        e.ctrlKey || e.shiftKey || e.metaKey || e.isComposing || e.defaultPrevented ||
+        !['ArrowLeft', 'ArrowRight'].includes(e.key) || overlays.length ||
+        document.querySelector('dialog[open]') || e.target.closest?.('#consoleAuxPane')) return;
+    e.preventDefault();
+    moveInTrail(e.key === 'ArrowLeft' ? -1 : 1);
+  });
+
   // ---- Hook openConv & closeConv so switching chats updates stage & active row highlight cleanly
   const baseOpenConv = window.openConv;
-  window.openConv = function (c, fromHistory = false) {
+  window.openConv = function (c, fromHistory = false, navigation = {}) {
     hideSelection();
     if (isDesktop() && window.consoleWall?.focusExisting(c)) return;
+    if (isDesktop() && root.dataset.consoleDesign === 'mono') {
+      saveReadingPlace();
+      const place = readingPlaces.get(chatKey(c));
+      if (place && !c.messages) c = {...c, readingPlace: place};
+    }
     const res = baseOpenConv.call(this, c, fromHistory);
     if (cur && projectKey(cur) && !cur.kind && !window.newChatUI?.isPreview(cur)) {
       visited.set(cur.app + ':' + projectKey(cur), {...cur});
       if (visited.size > 80) visited.delete(visited.keys().next().value);
     }
     if (isDesktop() && cur) {
+      if (chatKey(c) === chatKey(cur)) trackMainChat(cur, navigation.restore, navigation.position);
       showChatStage();
     }
     return res;

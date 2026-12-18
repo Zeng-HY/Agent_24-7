@@ -118,8 +118,9 @@ def test_enter_on_bubble_resends(scene):
 
 def test_waiting_row_for_failures(scene):
     start(scene, chat="c4")
+    scene.page.locator('[aria-controls=monoWaitingPanel]').click()
     waiting = scene.page.locator(".mono-waiting")
-    expect(waiting.locator(".mono-waiting-head")).to_have_text("等你处理 · 1")
+    expect(waiting.locator(".mono-waiting-head")).to_have_text("等我处理 · 1")
     waiting.locator(".mono-waiting-failed .mono-waiting-row").click()
     bubble = scene.page.locator('[data-outbox-rid="r-fail"]')
     expect(bubble).to_be_focused()

@@ -115,7 +115,7 @@ def test_sidebar_hints(scene):
     move(page, row(8))
     assert hint(page).startswith('松手后：↳ 挂靠到「测试对话 8」下')
     assert page.locator(row(8) + '.is-drop-parent').count() == 1
-    search = '#consoleSidebar .console-search-row'
+    search = '#consoleSidebar .mono-nav-button:nth-child(2)'
     move(page, search)
     assert hint(page) == '这里不能放'
     assert refused(page)

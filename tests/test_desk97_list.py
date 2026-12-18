@@ -25,8 +25,8 @@ def test_opened_snapshot_and_local_title(scene):
     page.add_init_script("""const day = new Date(); day.setHours(0,0,0,0);
       window.visits = [['c2', Date.now()], ['c4', day-1], ['c6', day-172800000]].map(
         ([id,openedAt]) => ({app:'codex',id,title:id,openedAt}));
-      window.deskMemory = {recent:()=>visits, title:c=>c.id==='c4'?'短标题':c.title,
-        edit:c=>{window.edited=c.id}};""")
+      localStorage.lbr_desk_memory_v1_recent = JSON.stringify(visits);
+      localStorage.lbr_desk_memory_v1_aliases = JSON.stringify([{...visits[1],alias:'短标题'}]);""")
     layout = {'pinned': ['codex:c2']}
     page.route('**/api/console/layout', lambda r: r.fulfill(json=layout))
     scene.open(console=True)
@@ -35,16 +35,18 @@ def test_opened_snapshot_and_local_title(scene):
     expect(page.locator('#convList [data-key="codex:c2"]')).to_have_count(1)
     row = page.locator('#convList [data-key="codex:c4"]')
     expect(row.locator('.ct')).to_have_text('短标题')
-    expect(row.locator('.ct')).to_have_attribute('title', '测试对话 4')
+    row.locator('.ct').hover()
+    expect(page.locator('#consoleRowPreview b')).to_have_text('测试对话 4')
     row.focus()
     row.press('Shift+F10')
     page.get_by_text('修改本地短标题', exact=True).click()
-    assert page.evaluate('window.edited') == 'c4'
+    expect(page.get_by_role('textbox',name='本地短标题')).to_have_value('短标题')
+    page.keyboard.press('Escape')
 
     keys = page.locator('#convList .conv')
     order = keys.evaluate_all('nodes=>nodes.map(n=>n.dataset.key)')
     page.locator('#convList [data-key="codex:c6"]').click()
-    page.evaluate("""visits.unshift({...visits.pop(), openedAt:Date.now()});
+    page.evaluate("""
       convItems.find(c=>c.id==='c4').status='running';
       convItems.reverse(); renderConvs()""")
     expect(row.locator('.console-avatar-dot')).to_have_count(1)
@@ -121,3 +123,17 @@ def test_group_reveals_current_child_and_classic_keeps_manual_expansion(scene):
     expect(page.locator('#convList [data-key="codex:c4"]')).to_be_visible()
     expect(page.locator('#convList .console-children-more')).to_be_visible()
     assert page.locator('#convList .cm').count() > 0
+
+def test_established_history_has_a_short_default_list(scene):
+    scene.open(console=True)
+    p = scene.page
+    p.evaluate("""() => {
+        convItems.slice(0, 15).forEach(c=>deskMemory.visit(c));
+        deskViews.select('opened');
+    }""")
+    rows = p.locator('#convList .conv')
+    expect(rows).to_have_count(10)
+    p.locator('.desk-all-rows').click()
+    expect(rows).to_have_count(30)
+    p.evaluate("deskViews.select('opened');openConv(convItems[25])")
+    expect(p.locator('#convList .conv.is-current')).to_have_attribute('data-key', 'codex:c26')

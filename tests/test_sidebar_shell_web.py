@@ -54,10 +54,10 @@ def test_top_row_more_button(page):
 def test_view_menu_items_and_switch(page):
     box = menu(page)
     assert box.locator('.console-menu-head, .menu-label').all_text_contents() == [
-        '视图', '按分组看', '按文件夹看', '显示摘要行', '紧凑行高', '新建分组…', '全部折叠', '列表排序和筛选…']
+        '视图', '按分组看', '按文件夹看', '显示摘要行', '本地短标题', '紧凑行高', '新建分组…', '全部折叠', '列表排序和筛选…']
     for button in box.locator('button').all():
         expect(button.locator('.tp-ico')).to_have_count(1)
-    expect(box.get_by_text('按分组看').locator('..')).to_have_attribute('aria-pressed', 'true')
+    expect(box.get_by_text('按分组看').locator('..')).to_have_attribute('aria-pressed', 'false')
     box.get_by_text('按文件夹看').click()
     expect(page.locator('.console-project-host')).to_be_visible()
     assert page.evaluate('localStorage.lbr_console_sidebar_view') == 'projects'
@@ -85,7 +85,7 @@ def test_compact_rows_saved_per_device(page, scene):
                               r.request.method == 'POST', timeout=1200):
         choose(page, '紧凑行高')
     expect(page.locator('html')).to_have_attribute('data-console-rows', 'compact')
-    assert abs(page.locator('.console-conv-row').first.bounding_box()['height'] - 28) <= 1
+    assert abs(page.locator('.console-conv-row').first.bounding_box()['height'] - 32) <= 1
     assert scene.posts[-1]['layout']['row_height'] == 28
 
 
@@ -138,7 +138,8 @@ def four(edge):
                 return
             if url.path == '/api/chats':
                 app = query.get('app', ['all'])[0]
-                requests.append(app)
+                if 'flat' not in query:
+                    requests.append(app)
                 result = [c for c in items if app in ('all', c['app'])]
                 return route.fulfill(json=dict(items=result, total=len(result)))
             if url.path == '/api/chat':
@@ -149,6 +150,7 @@ def four(edge):
         page.route('**/*', handler)
         page.goto(ORIGIN + '/?console=1&embedded=1')
         page.locator('.console-conv-row').first.wait_for()
+        page.locator('.mono-filter-toggle').click()
         return page, requests
 
     try:
@@ -187,8 +189,9 @@ def test_waiting_section(four, pending):
     if not pending:
         expect(section).to_be_hidden()
         return
+    page.locator('[aria-controls=monoWaitingPanel]').click()
     expect(section).to_be_visible()
-    expect(section.locator('.mono-waiting-head')).to_have_text('等你处理 · 5')
+    expect(section.locator('.mono-waiting-head')).to_have_text('等我处理 · 5')
     rows = section.locator('.mono-waiting-row')
     expect(rows).to_have_count(4)
     section.get_by_role('button', name='还有 1 条').click()

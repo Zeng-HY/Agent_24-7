@@ -32,6 +32,7 @@ def scene(edge):
 
 def start(scene):
     scene.open(console=True)
+    scene.page.locator('.mono-view-tabs button', has_text='分组').click()
     return scene.page
 
 
@@ -95,9 +96,9 @@ def test_row_menu_order(scene):
     menu = page.locator('#consoleRowMenu')
     row(page).click(button='right')
     items = labels(menu)
-    assert items[:10] == ['打开', '在右栏打开', '加入分屏', '引用到当前草稿', '挂到当前对话下', '挂到另一条对话下…',
-                          '置顶', '移到分组', '示例一', '新建分组…']
-    assert '复制对话 ID' in items[10:]
+    assert items[:11] == ['打开', '在右栏打开', '加入分屏', '引用到当前草稿', '挂到当前对话下', '挂到另一条对话下…',
+                          '修改本地短标题', '置顶', '移到分组', '示例一', '新建分组…']
+    assert '复制对话 ID' in items[11:]
     assert not any(s.startswith('移出') for s in items)
     scene.layout['groups'][0]['items'] = ['codex:c4']
     menu.get_by_role('button', name='示例一').click()
@@ -152,7 +153,7 @@ def test_blank_menu_collapse_all(scene):
     page = start(scene)
     page.locator('#convList').dispatch_event('contextmenu')
     menu = page.locator('#consoleRowMenu')
-    assert labels(menu) == ['新建对话', '新建分组…', '视图', '按分组看', '按文件夹看', '全部折叠']
+    assert labels(menu) == ['新建对话', '新建分组…', '视图', '最近打开', '按分组看', '按文件夹看', '全部折叠']
     with page.expect_response(lambda r: r.url.endswith('/layout') and r.request.post_data_json.get('group_id') == 'g2'):
         menu.get_by_role('button', name='全部折叠').click()
     assert scene.posts == [dict(action='toggle_group', group_id=g, collapsed=True) for g in ['g1', 'g2']]
@@ -178,6 +179,8 @@ def test_dock_tree_collapse(scene):
         dict(app='codex', id='c6', title='示例一'), *children], has_more=False)))
     start(scene)
     tags = page.locator('.console-child-tag')
+    expect(tags).to_have_count(0)
+    row(page, 'codex:c6').locator('.console-branch-pill').click()
     expect(tags).to_have_text(['拖入'] * 3)
     page.get_by_role('button', name='还有 2 条挂靠 ›').click()
     expect(tags).to_have_count(5)

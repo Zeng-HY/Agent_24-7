@@ -36,6 +36,8 @@ def seed(scene, items):
     scene.page.add_init_script("localStorage.lbr_outbox_v1=" + json.dumps(json.dumps(records)))
     scene.open(console=True)
     scene.enter_chat()
+    if items:
+        scene.page.locator('[aria-controls=monoWaitingPanel]').click()
     return scene.page.locator(".mono-waiting-failed")
 
 
@@ -45,7 +47,7 @@ def test_row_names_chat_and_text(scene):
     expect(rows.locator(".mono-waiting-title")).to_have_text("示例一")
     expect(rows.locator(".mono-waiting-conv")).to_have_text("没发出去 · 测试对话 4")
     expect(rows.locator(".mono-waiting-row")).to_have_attribute("title", "测试对话 4：示例一")
-    expect(scene.page.locator(".mono-waiting-head")).to_have_text("等你处理 · 1")
+    expect(scene.page.locator(".mono-waiting-head")).to_have_text("等我处理 · 1")
 
 
 def test_title_from_record(scene):

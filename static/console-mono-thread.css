@@ -1,3 +1,12 @@
+/* Keep a usable chat title when the side reader is open. The shortcuts also work in narrow panes. */
+.desk-arrows {display:none}
+html[data-console="1"][data-console-design="mono"]:not([data-console-wall="1"]) #convView .cv-top .desk-arrows {
+  display:flex;flex:none;align-items:center;gap:1px;
+  & button {width:27px;min-width:27px;height:28px;min-height:28px;padding:0;border:0;background:transparent;color:var(--mono-tx2)}
+  & button:enabled:hover {background:var(--mono-hov)}
+  & button:disabled {opacity:.33}
+  @container (max-width:680px) {display:none}
+}
 /* The scrollport spans the pane, while its padding centers the reading column. */
 html[data-console="1"][data-console-design="mono"] {
   & #convView #cvMsgs {

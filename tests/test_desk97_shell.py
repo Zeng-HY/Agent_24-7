@@ -106,6 +106,10 @@ def test_navigation_contract_and_fallback(scene):
     scene.open(console=True)
     search = page.locator(".mono-nav-button").filter(has_text="搜索对话")
     search.click()
+    expect(page.locator(".desk-find input")).to_be_focused()
+    page.keyboard.press("Escape")
+    page.evaluate("window.deskFind = undefined")
+    search.click()
     expect(page.locator(".conversation-search input")).to_be_focused()
     page.evaluate("""() => {
       window.deskFind = {open(){window.didFind = true}};

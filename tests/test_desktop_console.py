@@ -744,7 +744,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 self.assertEqual(layout_metrics["consoleAttr"], "1")
                 self.assertEqual(layout_metrics["stage"], "new")
                 if glass or mono:
-                    self.assertAlmostEqual(layout_metrics["sidebarWidth"], 272 if mono else 252, delta=1)
+                    self.assertAlmostEqual(layout_metrics["sidebarWidth"], 286 if mono else 252, delta=1)
                     self.assertEqual(page.locator("#consoleAgentStrip button").count(), 4)
                 else:
                     self.assertGreaterEqual(layout_metrics["sidebarWidth"], 280)
@@ -777,6 +777,7 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 if mono:
                     # 2c) Mono: one row of agents; a click shows only that agent, a second click shows all again (12-14 U3-2 glue)
                     codex = '#consoleSidebar .mono-agent[data-app="codex"]'
+                    page.click('.mono-filter-toggle')
                     page.click(codex)
                     page.wait_for_function("""() => {
                         const keys = [...document.querySelectorAll('#convList .console-conv-row')].map(n => n.dataset.key);
@@ -869,6 +870,8 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
                 # 6) Phase 3: Mouse Drag-and-Drop Hierarchical Docking (dock DeepSeek chat onto middle of Claude chat!)
                 claude_sel = '#convList .conv[data-key="claude:local_22222222-3333-4444-5555-666666666666"]'
                 drag_to('#convList .conv[data-key="deepseek:ds-1"]', claude_sel, dst_y_ratio=0.5)
+                if mono:
+                    page.locator(claude_sel + ' .console-branch-pill').click()
                 page.wait_for_function("() => document.querySelectorAll('.console-children-rail .conv[data-key=\"deepseek:ds-1\"]').length === 1")
 
                 # 7) Reload page and verify custom group, manual drag order, and hierarchical docking all persisted on backend!

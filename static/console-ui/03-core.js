@@ -33,7 +33,8 @@
     }
 
     const same = (a, b) => a.app === b?.app && a.id === b?.id;
-    const enabled = () => read('enabled', true) !== false;
+    let shortTitles = read('enabled', true) !== false;
+    const enabled = () => shortTitles;
     function rows(name) {
       const value = read(name, []);
       return Array.isArray(value) ? value.filter(c => metadata(c)) : [];
@@ -62,15 +63,18 @@
     }
 
     function shorten(raw) {
-      if (raw.length < 42) return raw;
+      if (raw.length < 22) return raw;
       const lines = raw.trim().replace(/[^\S\r\n]+/gu, ' ');
-      const stripped = lines.replace(/^(?:请帮我|麻烦帮我|我们继续做)[\s，,：:]*/u, '');
+      const brief = lines.split(/\s+位置\s+(?=只在|工作树|[a-z]:[\\/])/iu)[0];
+      if (brief !== lines && brief.length > 4) return brief;
+      const lead = /^(?:请(?:帮我|接着|继续)?|麻烦(?:帮我)?|能否帮我|能不能帮我|我们继续做|帮我(?:看看|看一下)?|继续做|接着)[\s，,：:]*/u;
+      const stripped = lines.replace(lead, '').replace(/^(?:昨天|上次|之前|刚才)(?:的)?(?:这|那)[份个条张]/u, '');
+      if (stripped === lines && !/^(?:把|看看|检查|修复|更新|整理|核对|分析|实现|继续|对比|编写|完成|比较|处理|测试|Review\b|Fix\b|Update\b)/iu.test(lines)) return raw;
       const clean = stripped.replace(/\s+/gu, ' ').trim();
-      if (stripped === lines && !/^(?:请|检查|修复|更新|整理|核对|分析|实现|继续|对比|编写|完成|比较|处理|测试|Review\b|Fix\b|Update\b)/iu.test(lines)) return raw;
       const parts = stripped.split(/[，,；;。！？\n]|\.\s+/u).map(s => s.trim()).filter(Boolean);
       const topic = parts[0];
-      if (!topic || topic.length < 4 || topic.length > 42) return clean || raw;
-      // Keep entire clauses carrying identifiers, including paths, filenames and task numbers.
+      if (!topic || topic.length < 3 || topic.length > 42) return clean || raw;
+      // Keep complete clauses containing filenames, identifiers or numbers.
       const details = parts.slice(1).filter(s => /\d|[\/\\]|[\p{L}\d_-]+\.[a-z0-9]+\b/iu.test(s));
       const candidate = [topic, ...details].join(' · ');
       return candidate.length <= 52 && candidate.length < clean.length ? candidate : clean;
@@ -102,16 +106,22 @@
       if (label === raw) return raw;
       const peers = groups().get(label) || [];
       if (!peers.some(p => !same(p, c))) return label;
-      const detail = raw.split(/[，,；;。！？\n]/u).map(s => s.trim()).find(s =>
+      const detail = raw.split(/[，,；;。！？\n]/u).slice(1).map(s => s.trim()).find(s =>
         s.length >= 2 && s.length <= 24 && !label.includes(s) &&
         peers.every(p => same(p, c) || !p.title?.includes(s)));
-      if (detail) return label + ' · ' + detail;
+      if (detail) {
+        // For near-identical requests the distinctive clause should fit before the ellipsis.
+        const part = detail.replace(/^(?:把|请|帮我|想让|麻烦|昨天那份)/u, '')
+          .replace(/^(.{4,13}?)(?:想再|能不能|可不可以|需要再|请帮我).+$/u, '$1');
+        return label.length + part.length > 19 && !/[a-z0-9]/i.test(label)
+          ? part + ' · ' + label : label + ' · ' + part;
+      }
       if (peers.some(p => !same(p, c) && p.title === raw)) {
         const others = peers.filter(p => !same(p, c));
         for (const field of ['folder', 'app']) {
           if (c[field] && others.every(p => p[field] !== c[field])) return label + ' · ' + c[field];
         }
-        return label + ' · ' + keyFor(c);
+        return label + ' · ' + c.id.slice(-6);
       }
       return raw;
     }
@@ -148,6 +158,7 @@
         write('aliases', entries);
         dialog.close();
         window.renderConvs?.();
+        window.consoleUI?.syncActiveHeader?.();
       };
       field.onkeydown = e => {
         if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save.click(); }
@@ -165,7 +176,7 @@
     }
 
     return {title, alias, aliases, edit, enabled, visit, recent,
-      setEnabled(value) { write('enabled', Boolean(value)); window.renderConvs?.(); }};
+      setEnabled(value) { shortTitles = Boolean(value); write('enabled', shortTitles); window.renderConvs?.(); window.consoleUI?.syncActiveHeader?.(); }};
   })();
 
   const footActions = el('div', 'console-foot-actions');
