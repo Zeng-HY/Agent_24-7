@@ -27,6 +27,14 @@
     panelStates.set(root, saved);
     return saved;
   }
+  function setLinesLabel(button,original){
+    const label=original?'自动换行':'保持原始行';
+    button.setAttribute('aria-pressed',String(original));
+    if(document.documentElement.dataset.consoleDesign==='mono' && button.closest('.activity-item')){
+      button.title=label;button.setAttribute('aria-label',label);
+      if(!button.querySelector('svg'))button.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h14a3 3 0 0 1 0 6h-5m2.5-2.5L12 18l2.5 2.5M3 18h4"/></svg>';
+    }else button.textContent=label;
+  }
   function restorePanels(root, saved = panelStates.get(root) || new Map()) {
     const current = new Map();
     for (const n of root.querySelectorAll('.code-wrap')) {
@@ -34,8 +42,7 @@
       current.set(key, value);
       n.classList.toggle('original-lines', value.original);
       const button = n.querySelector('.code-lines');
-      button.textContent = value.original ? '自动换行' : '保持原始行';
-      button.setAttribute('aria-pressed', String(value.original));
+      setLinesLabel(button,value.original);
       if (pre.getClientRects().length) { pre.scrollTop = value.top; pre.scrollLeft = value.left; }
       n._panelRoot = root;
       if (!pre._panelScrollBound) {
@@ -469,8 +476,7 @@
     wrap.classList.toggle('original-lines');
     wrap.querySelector('pre').scrollLeft = 0;
     const original = wrap.classList.contains('original-lines');
-    button.textContent = original ? '自动换行' : '保持原始行';
-    button.setAttribute('aria-pressed', String(original));
+    setLinesLabel(button,original);
     if (wrap._panelRoot) capturePanels(wrap._panelRoot);
   });
 })();

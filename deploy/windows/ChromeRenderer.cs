@@ -273,7 +273,7 @@ namespace AgentRemoteChrome {
                 int border = dark == 1 ? 0x00323434 : 0x00DDE3E5;
                 DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
             } catch { }
-            Color bg = dark == 1 ? Color.FromArgb(31, 31, 30) : Color.FromArgb(251, 250, 247);
+            Color bg = dark == 1 ? Color.FromArgb(31, 31, 30) : Color.FromArgb(255, 255, 255);
             if (form.BackColor != bg) form.BackColor = bg;
         }
 

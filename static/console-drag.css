@@ -28,8 +28,8 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] #c
   & .conv.console-conv-row {column-gap:11px;padding-inline:11px;border-radius:var(--tp-r-sm)}
   & .conv.console-conv-row .ct {font-size:14px}
   & .conv.console-conv-row:not(.is-live,.is-current,:hover) .console-row-avatar {filter:grayscale(1);opacity:.68}
-  & .conv.console-conv-row .c1 > .console-avatar-dot {width:8px;height:8px;margin-inline:6px;border:0;box-shadow:none;background:var(--mono-acc)}
-  & .conv.console-conv-row .c1 > .console-avatar-dot:not(.waiting) {width:11px;height:11px;background:none;border:2px solid #659481;border-top-color:transparent}
+  & .conv.console-conv-row .c1 > .console-avatar-dot {width:8px;height:8px;margin-inline:6px;border:0;box-shadow:none;background:var(--mono-wait)}
+  & .conv.console-conv-row .c1 > .console-avatar-dot:not(.waiting) {width:13px;height:13px;background:none;border:2px solid color-mix(in srgb,var(--mono-progress) 20%,transparent);border-right-color:var(--mono-progress);border-top-color:var(--mono-progress)}
   & .conv.console-conv-row .console-branch-pill {color:var(--mono-tx3);padding:0 4px;gap:1px;box-shadow:none;border:0;background:transparent}
   & .conv.console-conv-row .console-branch-pill:hover {background:var(--mono-bg)}
   & .console-custom-group .console-group-empty {display:none}

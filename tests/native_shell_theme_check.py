@@ -85,7 +85,7 @@ def run():
                     s.sync()
                     data=dict(step=0,page=page,name='Fixture',agents=[],online=online,state=c.state)
                     evaluate(s.local,'render('+json.dumps(data)+')')
-                    expected='rgb(31, 31, 30)' if s.dark else 'rgb(251, 250, 247)'
+                    expected='rgb(31, 31, 30)' if s.dark else 'rgb(255, 255, 255)'
                     colors=backgrounds()
                     assert colors==[expected]*3,(page,mode,colors)
                     assert evaluate(s.topbar,"getComputedStyle(document.getElementById('bar')).backgroundColor")==expected
@@ -96,7 +96,9 @@ def run():
             def check():
                 for view in (s.topbar,s.local,s.console):
                     settings=view.CoreWebView2.Settings
-                    assert not settings.IsWebMessageEnabled and not settings.AreHostObjectsAllowed
+                    # Only the console receives attachment path messages (Shell._init_console).
+                    assert bool(settings.IsWebMessageEnabled) == (view is s.console)
+                    assert not settings.AreHostObjectsAllowed
                     assert view.DefaultBackgroundColor==s.form.BackColor
             s.invoke(check)
             done.set()

@@ -364,9 +364,21 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
     try{if(saved.mode==='chat')setMode(saved.mode);
       if(!saved.conv){replaceUIState();requestAnimationFrame(()=>window.scrollTo(0,saved.pageScroll||0));return;}
       if(window.newChatUI?.isPreview(saved.conv)){openConv(saved.conv,true);replaceUIState();return;}
-      const c=await api('/api/chat?app='+saved.conv.app+'&id='+encodeURIComponent(saved.conv.id)+'&n=60'+(saved.anchor?'&around='+encodeURIComponent(saved.anchor):''));if(cur)return;
-      scrollPositions.set(chatKey(c),saved.scroll||0);replaceUIState();openConv(c,false,{restore:true});await loadConv(true);
-      if(cur?.id!==c.id)return;const node=[...$('cvMsgs').children].find(n=>n.dataset.key===saved.anchor);if(node)$('cvMsgs').scrollTop+=node.getBoundingClientRect().top-$('cvMsgs').getBoundingClientRect().top-(saved.anchorOffset||0);
+      // After a desktop restart the old anchor can be hundreds of tool calls
+      // behind the answer. Only explicit in-session returns restore that window.
+      const desktop=document.documentElement.dataset.console==='1';
+      const anchor=!desktop && saved.anchor;
+      const size=desktop ? (window.readingUI?.pageSize || 100) : 60;
+      const c=await api('/api/chat?app='+saved.conv.app+'&id='+encodeURIComponent(saved.conv.id)+'&n='+size+
+        (anchor?'&around='+encodeURIComponent(anchor):''));if(cur)return;
+      if(desktop)scrollPositions.delete(chatKey(c));
+      else scrollPositions.set(chatKey(c),saved.scroll||0);
+      replaceUIState();openConv(c,false,{restore:true});await loadConv(true);
+      if(chatKey(cur)!==chatKey(c))return;
+      if(anchor){
+        const box=$('cvMsgs'),node=[...box.children].find(n=>n.dataset.key===anchor);
+        if(node)box.scrollTop+=node.getBoundingClientRect().top-box.getBoundingClientRect().top-(saved.anchorOffset||0);
+      }
       if(saved.selection)input.setSelectionRange(Math.min(saved.selection[0],input.value.length),Math.min(saved.selection[1],input.value.length));
     }catch(e){}finally{restoring=false;}}
   async function cancel(rid){

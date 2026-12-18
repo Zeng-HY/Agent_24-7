@@ -1,19 +1,19 @@
-/* Same paper / graphite palette used by the embedded desktop workbench.
+/* Same neutral / graphite palette used by the embedded desktop workbench.
    The shell sets data-theme explicitly for each of its independent WebViews. */
 :root {
   color-scheme: light;
-  --page:#fbfaf7;
-  --surface:#f3f2ee;
-  --surface-subtle:#efede8;
-  --surface-hover:#eeece7;
-  --selected:#e4e1da;
-  --border:#e5e3dd;
-  --border-strong:#d4d1c9;
-  --text:#262522;
-  --text-secondary:#5c5a55;
-  --muted:#726e68;
-  --accent:#ac492b;
-  --accent-soft:#f5e7df;
+  --page:#ffffff;
+  --surface:#fafafa;
+  --surface-subtle:#f3f4f5;
+  --surface-hover:#f0f1f2;
+  --selected:#eaeaec;
+  --border:#ececee;
+  --border-strong:#dcdde0;
+  --text:#202124;
+  --text-secondary:#55585e;
+  --muted:#71747a;
+  --accent:#1e61b9;
+  --accent-soft:#edf4ff;
   --online:#187442;
   --online-soft:#e3f0e6;
   --online-ring:#d2e9da;
@@ -22,8 +22,8 @@
   --warn-border:#dec6a4;
   --danger:#bc342b;
   --danger-soft:#f7e5e1;
-  --primary-bg:#2b2a27;
-  --primary-hover:#403e3a;
+  --primary-bg:#18191b;
+  --primary-hover:#303238;
   --primary-text:#fff;
   --control:var(--surface-subtle);
   --control-hover:var(--selected);

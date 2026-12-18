@@ -8,7 +8,7 @@ html[data-console="1"][data-console-design="mono"] {
   }
 
   --composer-sheen:rgb(255 255 255 / .9);
-  --composer-lift:0 1px 3px rgb(45 37 23 / .035),0 9px 28px -10px rgb(45 37 23 / .15);
+  --composer-lift:0 1px 3px rgb(24 30 38 / .025),0 8px 26px -9px rgb(24 30 38 / .12);
   &[data-theme="dark"] {
     --composer-sheen:rgb(255 255 255 / .07);
     --composer-lift:0 1px 3px #0003,0 10px 26px -9px #0006;
@@ -24,7 +24,7 @@ html[data-console="1"][data-console-design="mono"] {
     backdrop-filter:none;
     transition:border-color .14s,box-shadow .16s;
     &:focus-within {
-      border-color:color-mix(in srgb,var(--mono-acc) 32%,var(--mono-bd2)) !important;
+      border-color:color-mix(in srgb,var(--mono-tx) 15%,var(--mono-bd2)) !important;
       outline:none;
       box-shadow:inset 0 1px var(--composer-sheen),0 0 0 2px color-mix(in srgb,var(--mono-acc) 5%,transparent),var(--composer-lift)!important;
     }

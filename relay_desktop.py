@@ -155,7 +155,7 @@ def update_preferences(**changes):
 
 
 # Match the web workbench even before the first WebView has painted.
-SHELL_PAPER = '#fbfaf7'
+SHELL_PAPER = '#ffffff'
 SHELL_GRAPHITE = '#1f1f1e'
 
 

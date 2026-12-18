@@ -127,7 +127,7 @@ html[data-console="1"][data-console-design="mono"] {
         min-height:26px; padding:3px 5px;gap:7px;font:400 13px/20px var(--mono-font);
         color:var(--process-ink);border-radius:var(--tp-r-xs);
       }
-      & > summary:hover, &[open] > summary {color:var(--mono-tx2);background:var(--mono-hov)}
+      & > summary:hover {color:var(--mono-tx2);background:var(--mono-hov)}
     }
     & .activity-title {color:inherit;font:inherit;flex:0 1 auto}
     & .activity-item > summary::after {margin-inline-start:0;line-height:1;opacity:.65}
@@ -311,4 +311,105 @@ html[data-console="1"] #convView {
   & :is(.pc-host,.step-bar) button {min-height:0;font-size:13px}
   & .pc-option {border-radius:var(--tp-r-xs);font-weight:normal;padding:0 6px}
   & .pc-body, & .pc-detail {margin-block:4px}
+}
+
+/* Mono desktop: a turn has one disclosure, a readable progress sentence and
+   an answer. Keep log controls inside their own step, away from the prose. */
+html[data-console="1"][data-console-design="mono"] #convView {
+  & #cvMsgs {
+    --process-ink:var(--mono-tx2);
+    & .bub.user {margin-block:24px 20px;border-radius:var(--tp-r-lg);padding:11px 16px;max-width:min(88%,565px)}
+    & .bub.user:first-child {margin-top:0}
+    & .bub.assistant {margin:10px 0 24px;padding:0;line-height:var(--tp-lh-body)}
+    & .bub.assistant .reply-text {
+      & :is(h1,h2,h3,h4) {margin:24px 0 8px;line-height:1.5;letter-spacing:normal}
+      & h3 {font-size:16px}
+      & strong {font-weight:600;color:var(--mono-tx)}
+      & :is(ul,ol) {padding-left:1.5em;margin-block:6px 14px}
+      & li {margin:4px 0;padding-left:2px}
+      & li::marker {color:var(--mono-tx2)}
+      & li > p:only-child {margin:0}
+      & a.inline-file {color:var(--mono-link)}
+    }
+    & .activity-group {margin:12px 0 9px;line-height:20px}
+    & .activity-heading {
+      width:fit-content;min-height:28px;color:var(--mono-tx3);border:0;
+      padding:2px 0;gap:4px;text-align:left;justify-content:flex-start;
+    }
+    & .activity-heading:hover {color:var(--mono-tx)}
+    & .activity-clock {font:inherit;color:inherit;font-variant-numeric:tabular-nums}
+    & .activity-chevron {font:400 18px/18px var(--mono-font);margin-left:3px}
+    & .desk-progress-note {display:none}
+    & .desk-current-turn .activity-body[hidden] + .desk-progress-note {
+      line-height:24px;color:var(--mono-tx2);font-size:14px;margin:6px 0 16px;
+      display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;
+    }
+    & .activity-body {position:relative;margin:6px 0 14px;padding:0 0 0 22px}
+    & .activity-body::before {content:"";position:absolute;left:6px;inset-block:15px;background:var(--mono-bd2);width:1px}
+    & .activity-progress {
+      padding:9px 0 10px;line-height:24px;letter-spacing:normal;
+      font-size:14px;color:var(--mono-tx2);margin:0;position:relative;
+    }
+    & .activity-progress :is(p,li) {margin:0 0 6px}
+    & .activity-progress > :last-child {margin-bottom:0}
+    & .activity-progress::before {content:"";position:absolute;left:-19px;top:17px;width:7px;height:7px;
+      border-radius:50%;background:var(--mono-tx2);box-shadow:0 0 0 3px var(--mono-bg)}
+    & .activity-item {margin:2px 0;border:0}
+    & .activity-item > summary {
+      gap:7px;position:relative;min-height:30px;line-height:20px;
+      padding:4px 6px 4px 0;color:var(--mono-tx2);background:none;
+    }
+    & .activity-title {flex:0 1 auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    & .activity-item[open] .activity-title {color:var(--mono-tx);white-space:normal}
+    & .activity-item > summary:hover .activity-title {color:var(--mono-link)}
+    & .activity-item .activity-mark {
+      position:absolute;top:12px;left:-18px;width:5px;height:5px;opacity:1;
+      background:var(--mono-bd2);box-shadow:0 0 0 3px var(--mono-bg);
+    }
+    & .activity-mark[data-status="completed"] {background:var(--mono-tx3)}
+    & .activity-mark[data-status="failed"] {background:var(--mono-del)}
+    & .activity-mark[data-status="running"] {background:var(--mono-progress);width:9px;height:9px;left:-20px;top:10px}
+    & .activity-item > .code-wrap {
+      border-radius:var(--tp-r-sm);border:1px solid var(--mono-bd);width:100%;margin:3px 0 12px;
+      padding:0;box-sizing:border-box;background:var(--mono-code);overflow:hidden;
+    }
+    & .activity-item > .code-wrap > .code-head {
+      background:transparent;border:0;gap:3px;min-height:28px;padding:4px 7px 0 13px;
+      display:flex;align-items:center;color:var(--mono-tx3);
+    }
+    & .activity-item .code-head > span {margin-right:auto}
+    & .activity-item .code-head button {
+      min-height:26px;min-width:26px;display:inline-grid;place-items:center;padding:3px;
+      background:none;color:var(--mono-tx2);box-shadow:none;
+    }
+    & .activity-item .code-head button:is(:hover,:focus-visible,[aria-pressed=true]) {color:var(--mono-tx);background:var(--mono-act)}
+    & .activity-item > .code-wrap > pre {
+      box-sizing:border-box;margin:0;padding:3px 13px 12px;max-height:min(38vh,340px);
+      background:transparent;color:var(--mono-tx);line-height:21px;
+    }
+    & .activity-item .code-wrap.original-lines > pre {white-space:pre;overflow-wrap:normal}
+  }
+  & .history-tools .desk-latest {
+    color:var(--mono-link);background:var(--mono-sf);padding:5px 14px;font-size:13px;
+    border-radius:var(--tp-r-full);min-height:30px;
+  }
+  &:has(.desk-latest:not([hidden])) #newMessages {display:none}
+  & .desk-working:not([hidden]) {
+    display:flex;align-items:center;gap:9px;height:36px;box-sizing:border-box;
+    padding:0 6px 6px 3px;color:var(--mono-tx2);font:400 14px/22px var(--mono-font);
+  }
+  & .desk-working:not([hidden])::before {
+    content:"";width:13px;height:13px;box-sizing:border-box;border-radius:50%;flex:none;
+    border:2px solid color-mix(in srgb,var(--mono-progress) 20%,transparent);
+    border-top-color:var(--mono-progress);border-right-color:var(--mono-progress);
+  }
+  & .desk-working-label {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  & .desk-working-time {font-size:12px;color:var(--mono-tx3);font-variant-numeric:tabular-nums;flex:none}
+}
+@keyframes tp-work-spin {to {transform:rotate(1turn)}}
+@media (prefers-reduced-motion:no-preference) {
+  html[data-console="1"][data-console-design="mono"][data-glass-quality="full"] {
+    & #consoleSidebar #convList .console-conv-row .c1 > .console-avatar-dot:not(.waiting),
+    & #convView .desk-working:not([hidden])::before {animation:tp-work-spin .9s linear infinite}
+  }
 }

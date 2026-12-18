@@ -139,6 +139,11 @@
   const toolbar=el('div','history-tools'),latest=el('button','','回到最新');
   const pager=historyPager($('cvMsgs'),loadOlder),older=pager.btn;
   latest.hidden=true;latest.onclick=()=>loadConversation(true);
+  if(desktopHistory){
+    latest.className='desk-latest';
+    latest.textContent='正在查看历史消息，回到最新 ↓';
+    latest.setAttribute('aria-label','回到最新');
+  }
   toolbar.append(older,latest);document.querySelector('.message-region').before(toolbar);
   function menu(label,fn,mark){
     const b=el('button','menu-row',label);
@@ -204,6 +209,7 @@
   let readingPlace;
   function onOpen(original,current){
     readingPlace=desktopHistory ? original.readingPlace : null;
+    if(desktopHistory)latest.textContent='正在查看历史消息，回到最新 ↓';
     window.stepBarUI?.clear();pager.reset();latest.hidden=true;closeMenu(true);pauseStream();loadGeneration++;fetching=null;me=current;loaded=[];expanded.clear();fullPending.clear();fullObserver?.disconnect?.();cursor=null;hasMore=false;historyWindow=!!original.has_newer;initialPage=Array.isArray(original.messages)?original:null;streamSeq=0;flows.clear();cancelAnimationFrame(frame);frame=0;keysSeen=null;painted=false;}
   async function loadConversation(force=false){
     if(window.newChatUI?.isPreview(cur))return;
@@ -215,10 +221,17 @@
       const firstLoad=!loaded.length;
       const initial=initialPage;initialPage=null;
       const shortPreview=desktopHistory && initial?.has_more && !initial.has_newer && initial.messages.length<pageSize;
-      const place=firstLoad && readingPlace;
+      let place=firstLoad && readingPlace;
       const url='/api/chat?app='+target.app+'&id='+encodeURIComponent(target.id)+'&n='+pageSize;
       let j=initial&&!shortPreview?initial:await api(url);
       if(generation!==loadGeneration||!cur||chatKey(cur)!==chatKey(target))return;
+      if(place?.tail && !place.explicit && j.messages?.length){
+        const index=j.messages.findIndex(m=>m.id===place.tail);
+        if(j.messages.slice(index+1).some(m=>m.role==='assistant' && m.phase==='final_answer')){
+          // Follow a finished answer on an ordinary reopen; Back retains the page one left.
+          place=null;readingPlace=null;
+        }
+      }
       if(place?.id && j.has_more && !j.messages?.some(m=>m.id===place.id)){
         // A paged-out passage may need a different window. Keep the usable tail
         // if the agent no longer has this ID or cannot read around it.
@@ -979,6 +992,9 @@
     function draw(){templateBody.innerHTML='';for(const p of entries){const row=el('div','template-row'),insert=el('button','insert',p.name),edit=el('button','','编辑'),remove=el('button','danger','删除');insert.onclick=()=>{if(!cur||chatKey(cur)!==chatKey(target)||workspaceUI.composing){toast('请先返回目标对话并结束当前输入',true);return;}const input=$('cvText');input.setRangeText(p.text,input.selectionStart,input.selectionEnd,'end');input.dispatchEvent(new Event('input',{bubbles:true}));dismissOverlays();input.focus();};edit.onclick=()=>editor(p);remove.onclick=()=>{entries=entries.filter(v=>v.id!==p.id);save();draw();};row.append(insert,edit,remove);templateBody.append(row);}const add=el('button','big','新建提示语');add.onclick=()=>editor();templateBody.append(add,el('div','hint','点击名称只插入输入框，不会自动发送。'));}draw();openSheet('promptLibrary');}
   function pauseStream(){streamGeneration++;if(source){source.close();source=null;}streamActive=false;clearTimeout(retryTimer);bufferedEvent=null;}
   function applyEvent(data){if(!cur||!me||data.id!==cur.id||data.app!==cur.app)return;
+    if(desktopHistory && historyWindow && (data.messages?.length || data.chat?.messages?.length)){
+      latest.textContent='后面还有消息，回到最新 ↓';
+    }
     if(data.type==='snapshot'){applyMeta(data.chat);if(!historyWindow){if(!loaded.length){cursor=data.chat.next_cursor;hasMore=!!data.chat.has_more;}merge(data.chat.messages||[]);reconcileLive(data.streaming_ids);render();}}
     else{applyMeta(data.meta||{});if(!historyWindow){merge(data.messages||[]);reconcileLive(data.streaming_ids);render();}else if(data.messages?.length)$('newMessages').hidden=false;}if(data.control)codexUI?.applyState(cur,data.control);}
   function resumeStream(){

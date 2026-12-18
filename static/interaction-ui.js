@@ -4,11 +4,15 @@
   const persist=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));}catch{}};
   const preferences=saved('teleply-list-display',{}),expanded=saved('teleply-activity-expanded',{});
   const toolExpanded=new Map();
-  const turns=new Map(),activeTurns=new Map(),unreliableTimes=saved('teleply-activity-clock-unknown',{});let pendingTurn=null;
+  const turns=new Map(),activeTurns=new Map(),unreliableTimes=saved('teleply-activity-clock-unknown',{});let pendingTurn=null, pendingKey='';
   const button=(text,action)=>{const b=el('button','tp-button',text);b.type='button';b.onclick=action;return b;};
   const iconButton=(name,label,action)=>{const b=button('',action);b.className='tp-icon-button';b.innerHTML=icon(name);b.setAttribute('aria-label',label);b.title=label;return b;};
-  function meta(data){if(!cur)return;const key=chatKey(cur);turns.set(key,{...(turns.get(key)||{}),...(data.activity_turns||{})});if(data.activity_current)activeTurns.set(key,data.activity_current);queueMicrotask(tick);}
-  function control(me,data){if(cur&&chatKey(cur)===chatKey(me)){const question=(data.questions||[]).find(q=>q.status==='pending');pendingTurn=question?(question.turn_id||data.active_turn_id):null;tick();}}
+  function meta(data){if(!cur)return;const key=chatKey(cur);turns.set(key,{...(turns.get(key)||{}),...(data.activity_turns||{})});if(data.activity_current)activeTurns.set(key,data.activity_current);
+    else if(Object.hasOwn(data,'activity_current'))activeTurns.delete(key);
+    queueMicrotask(tick);}
+  function control(me,data){if(cur&&chatKey(cur)===chatKey(me)){const question=(data.questions||[]).find(q=>q.status==='pending');pendingTurn=question?(question.turn_id||data.active_turn_id):null;
+    pendingKey=question || data.plan?.ready ? chatKey(me) : '';
+    queueMicrotask(tick);}}
   function decorate(rows){
     const result=[],groups=new Map();let fallback='history',segment='history';
     for(const row of rows){
@@ -29,17 +33,25 @@
     }
     const last=[...groups.values()].at(-1);if(last)last.activity.last=true;
     rows.splice(0,rows.length,...result);
+    if(isMono())queueMicrotask(syncWorking);
   }
   function state(group){
     const timing=turns.get(chatKey(cur))?.[group.id]||{};
-    const waiting=group.last&&(group.id===pendingTurn||!!timing.paused_at);
+    const waiting=group.last&&((chatKey(cur)===pendingKey&&group.id===pendingTurn)||!!timing.paused_at);
     const active=activeTurns.get(chatKey(cur));
-    const running=group.last&&(active?group.id===active:group.last&&!window.readingUI?.historyWindow)&&cur?.status==='running'&&timing.status!=='completed'&&timing.status!=='stopped';
+    const running=group.last&&!window.readingUI?.historyWindow&&(!active||group.id===active)&&
+      cur?.status==='running'&&!['completed','stopped','failed'].includes(timing.status);
     const failed=timing.status==='failed';
     const offline=group.last&&!!chatReadError;
     return {timing,waiting,running,failed,offline,label:offline?'连接中断':waiting?'需要你回答':failed?'执行遇到问题':running?'正在处理':timing.status==='stopped'?'已停止':timing.status==='completed'?'已完成':'处理过程'};
   }
   function toolTitle(item){
+    if(isMono()){
+      const label=String(item.activity_title||item.text||'').trim();
+      // Translate only the well-known command summary, never alter the command itself.
+      const simple=/^(?:(rg)\s*·\s*)?Get-Content\s*(?:·\s*rg\s*)?([\w.-]+\.[\w-]+)$/iu.exec(label);
+      if(simple)return (/(\brg\b)/i.test(label)?'检索并读取 ':'读取 ')+simple[2];
+    }
     if(item.activity_title)return item.activity_title;
     let command=String(item.detail||item.text||'').trim();
     if(command.startsWith('[')){try{const args=JSON.parse(command);if(Array.isArray(args)&&args.every(v=>typeof v==='string')){const at=args.findIndex(v=>/^(?:-command|-c)$/i.test(v));command=at>=0?args[at+1]||'':args.join(' ');}}catch{}}
@@ -98,7 +110,7 @@
       expanded[storageKey]=body.hidden;persist('teleply-activity-expanded',Object.fromEntries(Object.entries(expanded).slice(-300)));
       body.hidden=!expanded[storageKey];head.setAttribute('aria-expanded',String(!body.hidden));if(!body.hidden){codePanels.restore(node,panels);paint(true);}});
     head.className='activity-heading';head.append(el('span','activity-status'),el('span','activity-clock'),el('span','activity-chevron','›'));
-    const body=el('div','activity-body');body.hidden=expanded[storageKey]===undefined?!model.running:!expanded[storageKey];head.setAttribute('aria-expanded',String(!body.hidden));
+    const body=el('div','activity-body');body.hidden=expanded[storageKey]===undefined?(isMono()||!model.running):!expanded[storageKey];head.setAttribute('aria-expanded',String(!body.hidden));
     function paint(){if(body.children.length)panels=codePanels.capture(node);body.replaceChildren();const items=displaySteps(group.items);
       for(const item of items){
         if(item.role==='assistant'){const text=el('div','activity-progress');text.dataset.messageId=item.id||item.source_id||'';text.innerHTML=md(item.text,true);body.append(text);continue;}
@@ -113,7 +125,14 @@
         }
         title.append(status,el('span','activity-title',item.thinking?'思考摘要':item.role==='assistant'?'进度说明':toolTitle(item)));
         if(item.tool_status==='failed')title.append(el('span','activity-error','执行失败'));
-        detail.append(title,codePanels.create(item.detail||item.text,'命令','command'));if(item.result)detail.append(codePanels.create(item.result,'结果','result'));
+        detail.append(title,codePanels.create(item.detail||item.text,'命令','command'));
+        if(item.result)detail.append(codePanels.create(item.result,'结果','result'));
+        if(isMono()){
+          for(const btn of detail.querySelectorAll('.code-copy')){
+            btn.title='复制原文';btn.setAttribute('aria-label',btn.title);
+            btn.replaceChildren(Icons.el('copy',{size:15}));
+          }
+        }
         if(Array.isArray(item.images)&&item.images.length)detail.append(toolImages(item.images));
         if(Array.isArray(item.files))window.readingUI?.decorateFilesOnly?.(detail,item);
         body.append(detail);
@@ -124,24 +143,90 @@
       if(body.isConnected)codePanels.restore(node,panels);
     }
     if (!body.hidden || document.documentElement.dataset.console!=='1')paint();
-    node.append(head,body);tickNode(node);codePanels.restore(node,panels);
+    node.append(head,body);
+    // Show one readable progress update, never a message marked as private thinking.
+    if(isMono() && group.last){
+      const last=group.items.findLast(item=>item.role==='assistant' && item.phase==='commentary' &&
+        !item.thinking && item.text);
+      if(last){
+        const summary=el('div','desk-progress-note');
+        summary.textContent=last.text.replace(/\*\*([^*]+)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1');
+        node.append(summary);
+      }
+    }
+    tickNode(node);codePanels.restore(node,panels);
   }
-  function tickNode(node){if(!cur)return;const g=node._activity,s=state(g);node.querySelector('.activity-status').textContent=(s.running&&!s.waiting&&!s.offline?'◌ ':'')+s.label;
+  function tickNode(node){
+    if(!cur || !node._activity)return;
+    const g=node._activity,s=state(g);
+    const running=s.running&&!s.waiting&&!s.offline;
+    const status=node.querySelector('.activity-status');
+    const label=running ? (isMono()?'执行过程':'◌ '+s.label) : s.label;
+    if(status.textContent!==label)status.textContent=label;
+    node.classList.toggle('desk-current-turn',isMono() && running);
     const storageKey=chatKey(cur)+':'+(g.segmentId||g.id);if(expanded[storageKey]===undefined&&!s.running){node.querySelector('.activity-body').hidden=true;node.querySelector('.activity-heading').setAttribute('aria-expanded','false');}
     const clock=node.querySelector('.activity-clock'),t=s.timing;
     // Once waiting is observed, this source lacks a persisted pause ledger: omit duration rather than invent one.
     if(s.waiting&&!t.paused_at){unreliableTimes[storageKey]=true;persist('teleply-activity-clock-unknown',Object.fromEntries(Object.entries(unreliableTimes).slice(-300)));}
     const end=g.endedAt||t.paused_at||t.ended_at||(s.running&&!s.offline?Date.now():null);
     const paused=Array.isArray(t.pauses)?t.pauses.reduce((n,[start,stop])=>n+Math.max(0,Math.min(end,stop)-start),0):(g.endedAt?null:t.paused_ms||0);
-    clock.textContent=paused!==null&&!unreliableTimes[storageKey]&&t.started_at&&end?' · '+formatDuration(Math.max(0,Math.floor((end-t.started_at-paused)/1000))):'';
+    let clockText=paused!==null&&!unreliableTimes[storageKey]&&t.started_at&&end?' · '+formatDuration(Math.max(0,Math.floor((end-t.started_at-paused)/1000))):'';
+    // The live duration sits next to the composer. Avoid two ticking clocks.
+    if(isMono() && running)clockText='';
     if(document.documentElement.dataset.console==='1'){
       const tools=g.items.filter(m=>m.role==='tool');
-      if(tools.length)clock.textContent+=' · '+tools.length+' 步';
+      if(tools.length)clockText+=' · '+tools.length+' 步';
     }
-    const count=new Set(g.items.flatMap(m=>(m.changes||[]).map(c=>c.path))).size;if(count)clock.textContent+=' · 修改 '+count+' 个文件';
+    const count=new Set(g.items.flatMap(m=>(m.changes||[]).map(c=>c.path))).size;if(count)clockText+=' · 修改 '+count+' 个文件';
+    if(clock.textContent!==clockText)clock.textContent=clockText;
   }
   function formatDuration(seconds){const h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60),s=seconds%60;return h?h+'小时'+String(m).padStart(2,'0')+'分'+String(s).padStart(2,'0')+'秒':m?m+'分'+String(s).padStart(2,'0')+'秒':s+'秒';}
-  function tick(){if(document.hidden)return;document.querySelectorAll('.activity-group').forEach(tickNode);}
+  const isMono=()=>document.documentElement.dataset.consoleDesign==='mono' &&
+    document.documentElement.dataset.console==='1';
+  let working,workingText,workingTime;
+  function syncWorking(){
+    const key=cur && chatKey(cur);
+    const blocked=!key || !isMono() || document.hidden || cur.status!=='running' ||
+      chatReadError || key===pendingKey || window.newChatUI?.isPreview?.(cur) ||
+      document.querySelector('#cvOpts .pc-card:not([hidden]), #cvOpts .gc-wrap:not([hidden])');
+    if(blocked){if(working)working.hidden=true;return;}
+    const id=activeTurns.get(key);
+    const timing=turns.get(key)?.[id];
+    if(timing?.paused_at || (timing && ['completed','failed','stopped'].includes(timing.status))){
+      if(working)working.hidden=true;
+      return;
+    }
+    const inHistory=window.readingUI?.historyWindow;
+    const last=!inHistory && currentMessages.at(-1);
+    const relevant=last && (!id || !last.activity_turn || id===last.activity_turn);
+    if(relevant && last.role==='assistant' && last.phase==='final_answer' && !last.streaming){
+      if(working)working.hidden=true;
+      return;
+    }
+    let label='正在思考';
+    if(inHistory)label='最新一轮正在运行';
+    else if(relevant && last.role==='assistant' && last.streaming && !last.thinking && last.phase!=='commentary')
+      label='正在回复';
+    else if(relevant && last.role==='tool' && last.tool_status==='running')
+      label=last.activity_title ? '正在执行 · '+last.activity_title : '正在执行工具';
+    if(!working){
+      working=el('div','desk-working');
+      working.id='deskWorking';
+      workingText=el('span','desk-working-label');
+      workingText.setAttribute('role','status');
+      workingTime=el('span','desk-working-time');
+      workingTime.setAttribute('aria-hidden','true');
+      working.append(workingText,workingTime);
+      $('cvNote').before(working);
+    }
+    working.hidden=false;
+    if(workingText.textContent!==label)workingText.textContent=label;
+    const elapsed=Date.now()-(timing?.started_at || 0)-(timing?.paused_ms || 0);
+    const duration=timing?.started_at && elapsed>=0 ? formatDuration(Math.floor(elapsed/1000)) : '';
+    if(workingTime.textContent!==duration)workingTime.textContent=duration;
+  }
+  function tick(){if(document.hidden)return;document.querySelectorAll('.activity-group').forEach(tickNode);syncWorking();}
+  document.addEventListener('visibilitychange',syncWorking);
   setInterval(tick,1000);
 
   const diff=el('div','sheet dialog-sheet');diff.id='diffSheet';diff.setAttribute('aria-label','本轮文件差异');diff.innerHTML='<div class="box diff-box"><div class="diff-heading"></div><div class="diff-controls"></div><div class="diff-content"></div></div>';document.body.append(diff);
@@ -199,6 +284,6 @@
   function groupName(c){return preferences.group==='project'?(c.folder||'未分组'):preferences.group==='app'?Agents.name(c.app):'';}
   function opened(node){if(!node.classList.contains('popover'))return;clearTimeout(node._tpEntering);node.classList.add('tp-entering');node._tpEntering=setTimeout(()=>node.classList.remove('tp-entering'),300);node.querySelectorAll('.box button').forEach((b,i)=>b.style.setProperty('--enter-delay',Math.min(i*15,60)+'ms'));}
   const query=()=> (preferences.sort==='created'?'&sort=created':'')+(preferences.status&&preferences.status!=='all'?'&status='+encodeURIComponent(preferences.status):'');
-  window.interactionUI={formatDuration,meta,control,decorate,render,list,groupName,opened,query,sortLabel:()=>preferences.sort==='created'?'按创建时间排序':'按最近活动排序'};
+  window.interactionUI={syncWorking,formatDuration,meta,control,decorate,render,list,groupName,opened,query,sortLabel:()=>preferences.sort==='created'?'按创建时间排序':'按最近活动排序'};
   if(query())readingUI.loadList(false,true);
 })();

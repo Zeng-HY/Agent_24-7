@@ -96,7 +96,7 @@
       window.genericAgentUI?.lastControl?.(cur)?.questions?.find?.(card => card?.status === 'pending');
     if (pending) bits.push(pending.kind === 'approval' ? '等待批准' : '等待回答');
     else if (cur.status === 'waiting') bits.push('等待你处理');
-    else if (cur.status === 'running') bits.push('● 运行中');
+    else if (cur.status === 'running' && root.dataset.consoleDesign !== 'mono') bits.push('● 运行中');
     else if (cur.status === 'unknown') bits.push('状态不明');
     const nextText = bits.join(' · ') || Agents.name(cur.app);
     if (metaNode.textContent !== nextText) metaNode.textContent = nextText;
@@ -341,6 +341,7 @@
 
   function syncActiveHeader() {
     root.dataset.hasCur = cur ? '1' : '0';
+    window.interactionUI?.syncWorking?.();
     if ($('convOpenBtn') && isDesktop()) $('convOpenBtn').hidden = true;
     if (!cur) {
       branchesTopBtn.hidden = true;

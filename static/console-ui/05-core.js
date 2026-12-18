@@ -161,6 +161,8 @@
     previewRow = row;
     previewTimer = setTimeout(() => {
       if (!row.isConnected || !row.offsetWidth || dragState || overlays.length || document.hidden) return;
+      // Refocusing a recycled row after a list refresh must not open a stray tooltip.
+      if (!row.matches(':hover, :focus-visible')) { hideRowPreview(); return; }
       previewTip.replaceChildren(el('b', '', c.title || '未命名对话'),
         el('small', '', [Agents.name(c.app), c.folder, c.updated && ago(c.updated)].filter(Boolean).join(' · ')));
       if (c.preview) previewTip.append(el('div', '', c.preview.slice(0, 320)));

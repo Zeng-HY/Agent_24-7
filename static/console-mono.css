@@ -9,28 +9,30 @@ html[data-console="1"] .console-preference select {
 
 html[data-console="1"][data-console-design="mono"] {
   color-scheme:light;
-  --mono-side:#f3f2ee;
-  --mono-bg:#fbfaf7;
-  --mono-sf:#efede8;
+  --mono-side:#fafafa;
+  --mono-bg:#ffffff;
+  --mono-sf:#f3f4f5;
   --mono-in:#fff;
-  --mono-hov:#eeece7;
-  --mono-act:#e4e1da;
-  --mono-mh:#f0eee9;
-  --mono-bd:#e5e3dd;
-  --mono-bd2:#d4d1c9;
-  --mono-tx:#262522;
-  --mono-tx2:#5c5a55;
-  --mono-tx3:#726e68;
-  --mono-acc:#c6613f;
-  --mono-pri:#2b2a27;
-  --mono-sel:#2b2a27;
-  --mono-link:#1664c4;
+  --mono-hov:#f0f1f2;
+  --mono-act:#eaeaec;
+  --mono-mh:#f3f4f6;
+  --mono-bd:#ececee;
+  --mono-bd2:#dcdde0;
+  --mono-tx:#202124;
+  --mono-tx2:#55585e;
+  --mono-tx3:#71747a;
+  --mono-acc:#2166c7;
+  --mono-wait:#b65a17;
+  --mono-progress:#226ac6;
+  --mono-pri:#18191b;
+  --mono-sel:#18191b;
+  --mono-link:#1265bb;
   --mono-add:#187442;
   --mono-del:#bc342b;
-  --mono-code:#f4f3ef;
+  --mono-code:#f6f7f8;
   --mono-menu:#fff;
-  --mono-mbd:#dcd9d1;
-  --mono-sh:0 12px 32px rgba(40,34,24,.13);
+  --mono-mbd:#e2e3e6;
+  --mono-sh:0 12px 32px rgba(25,30,40,.11);
   --mono-font:var(--tp-font-ui);
   --mono-monospace:var(--tp-font-code);
   &[data-theme="dark"] {
@@ -48,6 +50,8 @@ html[data-console="1"][data-console-design="mono"] {
     --mono-tx2:#b2afa7;
     --mono-tx3:#99968e;
     --mono-acc:#d97757;
+    --mono-wait:#f2ab6c;
+    --mono-progress:#83b8ff;
     --mono-pri:#d97757;
     --mono-sel:#d97757;
     --mono-link:#62aaf5;

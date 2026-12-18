@@ -85,7 +85,7 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   & #consoleSidebar .mono-view-tabs button {font-size:14px}
   & #consoleSidebar .mono-view-tabs [aria-pressed="true"] {position:relative;font-weight:600;color:var(--mono-tx)}
   & #consoleSidebar .mono-view-tabs [aria-pressed="true"]::after {content:"";position:absolute;bottom:-4px;left:calc(50% - 9px);width:18px;height:2px;border-radius:var(--tp-r-full);background:var(--mono-acc)}
-  & .mono-nav-button:not(.has-failure) .mono-pending-count {padding:2px 6px;font-weight:600;color:var(--mono-acc);background:color-mix(in srgb,var(--mono-acc) 11%,transparent);border-radius:var(--tp-r-sm)}
+  & .mono-nav-button:not(.has-failure) .mono-pending-count {padding:2px 6px;font-weight:600;color:var(--mono-wait);background:color-mix(in srgb,var(--mono-wait) 11%,transparent);border-radius:var(--tp-r-sm)}
   & .mono-nav-button .mono-pending-count[hidden] {display:none}
   @media (max-height:740px) {
     & #consoleSidebar .mono-nav {padding-block:1px 6px}
@@ -160,7 +160,7 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   & #convView .cv-top {
     flex-wrap: nowrap; justify-content: flex-start; min-height: 52px; height: 52px;
     box-sizing: border-box; padding: 0 12px 0 18px; gap: 6px;
-    border-bottom: 1px solid var(--mono-bd); color: var(--mono-tx);
+    border-bottom: 0; color: var(--mono-tx);
   }
   &:is([data-sidebar-collapsed="1"],[data-cg-drawer="1"]) #convView .cv-top { padding-left: 44px }
   & #convView .cv-top .cv-title {

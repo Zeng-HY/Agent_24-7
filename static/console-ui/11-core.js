@@ -263,7 +263,7 @@
     if (!row) return;
     // A DOM key may contain projected text. Only a real message ID can go to the API.
     const id = row.dataset.messageId || row.querySelector('[data-message-id]')?.dataset.messageId;
-    readingPlaces.set(key, {id, key: row.dataset.key, offset: row.getBoundingClientRect().top - top});
+    readingPlaces.set(key, {id, tail: currentMessages.at(-1)?.id, key: row.dataset.key, offset: row.getBoundingClientRect().top - top});
     if (readingPlaces.size > 80) readingPlaces.delete(readingPlaces.keys().next().value);
   }
   let deskPosition = -1;
@@ -324,7 +324,7 @@
     if (isDesktop() && root.dataset.consoleDesign === 'mono') {
       saveReadingPlace();
       const place = readingPlaces.get(chatKey(c));
-      if (place && !c.messages) c = {...c, readingPlace: place};
+      if (place && !c.messages) c = {...c, readingPlace: {...place, explicit: navigation.position != null}};
     }
     const res = baseOpenConv.call(this, c, fromHistory);
     if (cur && projectKey(cur) && !cur.kind && !window.newChatUI?.isPreview(cur)) {
