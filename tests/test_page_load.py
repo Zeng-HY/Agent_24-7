@@ -210,7 +210,12 @@ def test_accepted_send(scene, console):
         scene.page.locator("#cvBtn").click()
     scene.page.wait_for_timeout(1000 if console else 2000)
     sent_at = scene.times(send_path)[-1]
-    delays = [when - sent_at for when in scene.times("/api/chats") if when >= sent_at]
+    # The inbox reads only waiting metadata on a separate timer. Count the
+    # conversation refresh caused by sending, including a check for duplicate inbox reads.
+    reads = [(when, parse_qs(url.query).get("flat") == ["1"])
+             for url, when in scene.requests if url.path == "/api/chats" and when >= sent_at]
+    assert sum(inbox for _, inbox in reads) <= int(console)
+    delays = [when - sent_at for when, inbox in reads if not inbox]
     if console:
         assert len(delays) == 1 and delays[0] <= 1
     else:

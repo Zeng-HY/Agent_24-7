@@ -63,3 +63,14 @@ def test_only_observed_prompts(inbox, monkeypatch):
     assert [r['id'] for r in pending['items']] == ['2','1']
     with pytest.raises(chat_history.HistoryError):
         inbox.conversations(flat_waiting=True, status='waiting')
+
+def test_inbox_endpoint_includes_pending_child_with_idle_parent(inbox, monkeypatch):
+    from test_chats_visible_apps import RouteTests
+
+    parent = row(2, status='idle', children=[row(3, kind="side_chat", parent="2")])
+    monkeypatch.setattr(inbox, '_load', lambda: ([parent], [row(1)]))
+    status, body = RouteTests().call(
+        "/api/chats?app=all&status=waiting&flat=1&limit=100&t=secret", protocol=2, history=inbox)
+    assert status == 200
+    assert body['total'] == 2 and [r['id'] for r in body['items']] == ['3', '1']
+    assert all(r['status'] == 'waiting' for r in body['items'])
