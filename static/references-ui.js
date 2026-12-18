@@ -271,6 +271,17 @@ function initializereferencesUI(){
     .reference-list,.reference-preview{max-height:352px;overflow:auto}
     .reference-preview{width:240px;box-sizing:border-box;padding:10px;font-size:12px}
     .reference-preview strong{font-size:13px}
+    .reference-list.is-slash{padding:5px;box-sizing:border-box;scrollbar-width:thin}
+    .reference-list.is-split{display:grid;grid-template-columns:minmax(182px,33%) minmax(0,1fr);padding:0;overflow:hidden}
+    .reference-list.is-split .slash-group{overflow:auto;min-width:0;max-height:inherit;scrollbar-width:thin;box-sizing:border-box;padding:5px}
+    .reference-list.is-split .slash-group+.slash-group{border-left:1px solid var(--mono-mbd,#e1e3e5)}
+    .reference-list.is-slash .reference-tier{height:27px;font-weight:500}
+    .reference-list.is-slash .reference-row{height:34px;border-radius:6px;gap:10px;cursor:pointer}
+    .reference-list.is-slash .slash-name{flex:none;max-width:52%;font-weight:550;color:var(--mono-tx,var(--text))}
+    .reference-list.is-slash .slash-hint{color:var(--mono-tx2,var(--text));min-width:0}
+    .reference-list.is-slash .slash-badge{margin-left:auto;flex:none;max-width:24%;font-size:11px;color:var(--mono-tx3,var(--muted))}
+    .reference-list.is-slash .slash-skill{border-top:1px solid var(--mono-mbd,#e1e3e5);padding-top:4px;margin-top:4px}
+    .reference-popup:has(.is-slash) .reference-foot{border-top:1px solid var(--mono-mbd,#e1e3e5);height:32px;padding:0 13px}
     .reference-preview p{white-space:pre-line;overflow:hidden}
     .reference-row,.reference-more,.reference-tier,.reference-foot{box-sizing:border-box;padding:0 8px;display:flex;align-items:center;gap:6px;height:32px;white-space:nowrap}
     .reference-row span{overflow:hidden;text-overflow:ellipsis}
@@ -353,7 +364,12 @@ function initializereferencesUI(){
   function position(s){
     // The preview column needs a wide input: in the right-pane side chat or a narrow split tile the list keeps to the input's width instead of covering the next pane.
     const r=s.anchor.getBoundingClientRect(),wide=desktop()&&innerWidth>=1200&&r.width>=480;
-    preview.hidden=!wide;popup.style.width=(wide?680:Math.min(440,Math.max(280,r.width)))+'px';
+    const slash=s.kind==='slash';
+    const split=slash && r.width>=560 && innerWidth>=620 && s.sections?.filter(v=>v[1].length).length===2;
+    preview.hidden=!wide||s.kind!=='chat';
+    list.classList.toggle('is-slash',slash);list.classList.toggle('is-split',!!split);
+    list.style.maxHeight=slash?Math.max(90,Math.min(370,r.top-54))+'px':'';
+    popup.style.width=(split?Math.min(680,r.width):!preview.hidden?680:Math.min(440,Math.max(280,r.width),innerWidth))+'px';
     popup.style.left=Math.max(0,Math.min(r.left,innerWidth-parseFloat(popup.style.width)))+'px';
     popup.style.bottom=innerHeight-r.top+8+'px';
   }
@@ -378,7 +394,8 @@ function initializereferencesUI(){
   function render(s,previous){
     list.replaceChildren();s.rows=[];s.more=new Set();position(s);
     const origin=lastPointer?{...lastPointer}:null;
-    const heading=name=>list.append(el('div','reference-tier',name));
+    let group=list;
+    const heading=name=>group.append(el('div','reference-tier',name));
     function add(item,tier,more){
       const node=el('div',more?'reference-more':'reference-row'),i=s.rows.length;
       node.id='reference-option-'+i;node.setAttribute('role','option');
@@ -399,7 +416,13 @@ function initializereferencesUI(){
         node.append(el('span','reference-row-time',disabled&&!checked?'最多 3 条':ago(item.last_activity||item.updated)));
         if(checked)node.append('✓');
       }else if(s.kind==='skill')node.append(el('span','','$'+item.name),el('span','',item.scope),el('span','',item.description));
-      else node.append(el('span','',item.text||'/'+item.name),el('span','',[item.title,item.detail].filter(Boolean).join(' · ')),el('span','',item.scope||''));
+      else{
+        const name=item.text||'/'+item.name;
+        const hint=item.title||item.detail||'';
+        node.append(el('span','slash-name',name),el('span','slash-hint',hint));
+        if(item.scope&&item.scope!=='内置命令')node.append(el('span','slash-badge',item.scope));
+        node.title=[name,item.title,item.detail,item.scope].filter(Boolean).join(' · ');
+      }
       if(disabled)node.setAttribute('aria-disabled','true');
       s.rows.push({node,item,tier,more,disabled});
       node.onpointermove=e=>{
@@ -407,10 +430,22 @@ function initializereferencesUI(){
         s.userMoved=true;if(s.index!==i)highlight(s,i);
       };
       node.onpointerdown=e=>e.preventDefault();node.onclick=()=>choose(s,s.rows[i]);
-      list.append(node);
+      group.append(node);
     }
     if(s.kind==='slash'){
-      for(const [name,items] of s.sections||[])if(items.length){heading(name);items.forEach(v=>add(v));}
+      const sections=(s.sections||[]).filter(v=>v[1].length);
+      if(!list.classList.contains('is-split')&&sections.length>1)sections.reverse();
+      for(const [name,items] of sections){
+        group=el('div','slash-group');list.append(group);heading(name);
+        let skill=false;
+        for(const item of items){
+          if(!skill && (item.skillRef||item.scope==='技能')){
+            skill=true;
+            if(group.childElementCount>1)group.append(el('div','reference-tier slash-skill','技能'));
+          }
+          add(item);
+        }
+      }
     }else if(desktop()&&s.kind==='chat'&&s.data?.tiers?.length){
       for(const {tier,count} of s.data.tiers)if(count){
         heading(headings[tier]);const rows=s.items.filter(v=>v.tier===tier).slice(0,s.expanded.has(tier)?Infinity:5);
@@ -418,7 +453,7 @@ function initializereferencesUI(){
       }
     }else (s.items||[]).forEach(v=>add(v));
     popup.hidden=!s.rows.length;
-    foot.textContent='↑↓ 选择　Enter 确定　Tab '+(s.kind==='chat'?'切换带入方式　→ 展开':'确定')+'　Esc 关闭';
+    foot.textContent=s.kind==='slash'?'↑↓ 选择　Enter 或 Tab 确定　Esc 关闭':'↑↓ 选择　Enter 确定　Tab '+(s.kind==='chat'?'切换带入方式　→ 展开':'确定')+'　Esc 关闭';
     const prevKey=previous?rowKey(s,previous):'';
     const prev=prevKey?s.rows.findIndex(r=>r.item&&rowKey(s,r.item)===prevKey):-1;
     highlight(s,prev>=0?prev:Math.max(0,s.rows.findIndex(r=>!r.disabled)));
