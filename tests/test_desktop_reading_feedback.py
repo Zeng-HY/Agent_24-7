@@ -101,6 +101,7 @@ def test_progress_feedback_and_motion(session, reduce):
     feedback=p.locator('#deskWorking')
     expect(feedback).to_be_visible()
     expect(feedback).to_contain_text('正在思考')
+    expect(p.locator('.activity-heading')).to_have_count(0)
     expect(p.locator('[data-key="codex:c4"] .console-avatar-dot.waiting')).to_have_css('animation-name','none')
     ring=p.locator('#convList [data-key="codex:c6"] .console-avatar-dot')
     expect(ring).to_have_css('animation-name','none' if reduce else 'tp-work-spin')

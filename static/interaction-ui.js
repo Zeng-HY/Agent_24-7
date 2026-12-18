@@ -28,7 +28,8 @@
       }
     }
     const current=activeTurns.get(chatKey(cur));
-    if(current&&cur?.status==='running'&&!window.readingUI?.historyWindow&&![...groups.values()].some(g=>g.activity.id===current)){
+    // Mono shows pending work at the composer. Do not offer an empty disclosure.
+    if(!isMono()&&current&&cur?.status==='running'&&!window.readingUI?.historyWindow&&![...groups.values()].some(g=>g.activity.id===current)){
       const group={key:'activity:'+current,activity:{id:current,segmentId:current+':'+segment,items:[],last:true}};groups.set(current,group);result.push(group);
     }
     const last=[...groups.values()].at(-1);if(last)last.activity.last=true;
