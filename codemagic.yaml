@@ -69,3 +69,13 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: false
+
+  ios-testflight-status:
+    name: Teleply iOS TestFlight status (read only)
+    instance_type: mac_mini_m2
+    max_build_duration: 5
+    integrations:
+      app_store_connect: "Teleply Codemagic"
+    scripts:
+      - name: Read TestFlight status
+        script: python3 apps/ios/scripts/ci-testflight-status.py
