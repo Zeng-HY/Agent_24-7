@@ -327,18 +327,22 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
     /** 第二批 A2：控制态里有 capabilities_now 时，Codex 输入区的模式按钮只看此刻 settings。 */
     @Test fun codexModeChipFollowsCapabilitiesNow() {
         launch();fixtureList()
-        vm.fixtureWorld!!.codexCapsNow=org.json.JSONObject("""{"settings":["model","effort"],"send_modes":["send","steer","queue"]}""")
-        openChat("原生阅读示例","demo")
-        compose.waitUntil(10000) { vm.composer.state.value.control.available }
-        compose.onNodeWithContentDescription("模式：普通执行").assertDoesNotExist()
-        compose.onNodeWithContentDescription("模型：测试模型 · 中").assertExists()
-        // 没有 capabilities_now 的老电脑：模式按钮照旧（Codex 布局）。
-        compose.onNodeWithContentDescription("返回").performClick()
-        compose.waitUntil(10000) { vm.state.value.screen==Screen.Chats && !vm.state.value.busy }
         vm.fixtureWorld!!.codexCapsNow=null
         openChat("原生阅读示例","demo")
         compose.waitUntil(10000) { vm.composer.state.value.control.available }
-        compose.onNodeWithContentDescription("模式：普通执行").assertExists()
+        compose.onNodeWithContentDescription("模式与操作").assertExists()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.waitUntil(10000) { vm.state.value.screen==Screen.Chats && !vm.state.value.busy }
+        vm.fixtureWorld!!.codexCapsNow=org.json.JSONObject("""{"settings":["model","effort"],"send_modes":["send","steer","queue"]}""")
+        openChat("原生阅读示例","demo")
+        compose.waitUntil(10000) { vm.composer.state.value.control.available }
+        compose.onNodeWithContentDescription("模型：测试模型 · 中").assertExists()
+        // Other commands may still need the gear, but the plan toggle must be absent.
+        if (compose.onAllNodesWithContentDescription("模式与操作").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithContentDescription("模式与操作").performClick()
+            compose.onNodeWithText("计划模式").assertDoesNotExist()
+            compose.onNodeWithText("先出计划，你确认后再执行").assertDoesNotExist()
+        }
     }
 
     /**

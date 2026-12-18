@@ -97,6 +97,9 @@ class ParityLogicTest {
         assertEquals(null, codexPlanFor(raw, Message("other", "assistant", "别的")))
         assertEquals("plan-1", codexPlanFor(raw, Message("m", "assistant", "x", details = """{"source_id":"plan-1"}"""))?.string("id"))
         assertEquals(null, codexPlanFor(JSONObject(), Message("plan-1", "assistant", "x")))
+        val modern = JSONObject("""{"plan":{"id":"plan-hash","source_id":"p1","turn_id":"t1","ready":true,"text":"plan body"}}""")
+        assertEquals("plan-hash",codexPlanFor(modern,Message("row","assistant","plan body",details="""{"source_id":"p1","turn_id":"t1"}"""))?.string("id"))
+        assertEquals(null,codexPlanFor(modern,Message("row","assistant","plan body",details="""{"source_id":"p1","turn_id":"older"}""")))
     }
 
     @Test fun claudeButtonsHaveTheirOwnIdentity() {

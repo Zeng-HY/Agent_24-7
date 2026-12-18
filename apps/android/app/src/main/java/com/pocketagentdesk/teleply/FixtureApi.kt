@@ -49,11 +49,8 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "chat/new" -> world.createNew(body ?: JSONObject())
         "chat/new/state" -> world.newState(query["request_id"].orEmpty())
         "chat/new/retry" -> world.retryNew(body?.string("request_id").orEmpty())
-        "composer/commands" -> JSONObject().put("items", JSONArray("""
-            [{"name":"compact","text":"/compact","title":"压缩上下文","detail":"把较早的对话压成摘要，腾出上下文","input":"要保留的重点","scope":"内置命令"},
-             {"name":"plan","text":"/plan","title":"计划模式","detail":"先出计划、不改文件；后面写要计划的事","input":"要计划的事","scope":"内置命令"}]
-        """))
         "composer/references", "chat/new/references" -> JSONObject().put("items", JSONArray().put(JSONObject().put("kind", query["kind"]).put("id", "fixture-reference").put("app", source).put("name", "固定引用").put("title", "固定引用")))
+        "composer/commands" -> world.composerCommands(query["app"].orEmpty().ifBlank { source })
         "files/places" -> JSONObject("""{"items":[{"name":"固定目录","path":"D:/fixture","kind":"conversation"}]}""")
         "files/list" -> JSONObject("""{"path":"D:/fixture","items":[{"kind":"file","app":"pc","id":"fixture-file-ref","download_id":"fixture-download","name":"遥应下载测试-${System.currentTimeMillis()}.txt","path":"D:/fixture/测试.txt"}]}""")
         "chat/files" -> JSONObject().put("items", JSONArray(FixtureWorld.FILES))
@@ -583,6 +580,27 @@ class FixtureWorld {
         return result
     }
 
+    fun composerCommands(app: String): JSONObject {
+        val items = when (app) {
+            "codex" -> listOf(
+                JSONObject().put("name", "compact").put("text", "/compact").put("title", "压缩上下文").put("detail", "把较早的对话压成摘要，腾出上下文").put("input", "").put("scope", "内置命令"),
+                JSONObject().put("name", "plan").put("text", "/plan").put("title", "计划模式").put("detail", "先制定计划，确认后执行").put("input", "任务").put("scope", "内置命令"),
+                JSONObject().put("name", "goal").put("text", "/goal").put("title", "长任务目标").put("detail", "支持持续模式的模型会开启 Persistent，其他模型使用原生目标").put("input", "目标").put("scope", "内置命令"),
+                JSONObject().put("name", "persistent").put("text", "/persistent").put("title", "持续模式").put("detail", "需要支持 Persistent 的模型，适合长任务").put("input", "任务").put("scope", "内置命令"),
+            )
+            "claude" -> listOf(
+                JSONObject().put("name", "compact").put("text", "/compact").put("title", "压缩上下文").put("detail", "把较早的对话压成摘要；后面可写要保留的重点").put("input", "要保留的重点").put("scope", "内置命令"),
+                JSONObject().put("name", "plan").put("text", "/plan").put("title", "计划模式").put("detail", "先出计划、不改文件").put("input", "要计划的事").put("scope", "内置命令"),
+            )
+            "deepseek" -> listOf(
+                JSONObject().put("name", "compact").put("text", "/compact").put("title", "压缩上下文").put("detail", "把较早的对话压成摘要，腾出上下文").put("input", "").put("scope", "内置命令"),
+                JSONObject().put("name", "goal").put("text", "/goal").put("title", "长任务目标").put("detail", "设定、查看或暂停一个长任务的目标").put("input", "").put("scope", "内置命令"),
+            )
+            else -> emptyList()
+        }
+        return JSONObject().put("items", JSONArray(items))
+    }
+
     fun folders(app: String) = if (app == "deepseek") JSONObject("""{"items":[{"path":"D:/fixture","name":"固定测试项目","sources":["DeepSeek 工作区"]}]}""")
         else JSONObject("""{"items":[{"path":"D:/fixture","name":"固定测试项目","sources":["Codex 项目"]},{"path":"D:/fixture-docs","name":"文档项目","sources":["Claude 项目"]},{"path":"D:/fixture-site","name":"网站项目","sources":["Codex 对话"]}]}""")
     fun newDraft(): JSONObject = JSONObject().put("request_id", (++drafts).toString(16).padStart(32, '0'))
@@ -743,6 +761,22 @@ class FixtureWorld {
         val rid = body.string(if (route == "stop") "operation_id" else "request_id")
         val queue = queues.getOrPut(app) { linkedMapOf() }
         if (app == "claude" && route == "send") return claudeSend(body).also { sendTimes[app + ":" + body.string("id")] = System.currentTimeMillis() }
+        if (app == "codex" && route == "send") {
+            val text = body.string("text").trim()
+            if (text == "/compact" || text in setOf("/goal status", "/goal pause", "/goal resume", "/goal clear")) {
+                val replyText = when (text) {
+                    "/compact" -> "本地示例：已请求原生压缩，等待完成。"
+                    "/goal status" -> "本地示例：当前没有目标"
+                    "/goal pause" -> "本地示例：已暂停目标"
+                    "/goal resume" -> "本地示例：已恢复目标"
+                    else -> "本地示例：已清除目标"
+                }
+                val result = JSONObject().put("ok", true).put("accepted", true).put("delivery_state", "accepted")
+                    .put("request_id", rid).put("intent", "command").put("text", replyText).put("server_ms", 20)
+                receipts[rid] = JSONObject().put("request_id", rid).put("state", "accepted").put("result", result)
+                return result
+            }
+        }
         if (body.string("plan_id").isNotBlank()) planDone = true
         val state = when {
             route == "answer" -> { codexAnswered = true; "accepted" }

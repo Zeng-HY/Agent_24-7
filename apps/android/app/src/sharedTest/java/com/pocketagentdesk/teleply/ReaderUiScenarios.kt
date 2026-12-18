@@ -226,12 +226,12 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithText("电脑端尚未打开这个对话，请从右上角菜单选择「电脑上打开」后重试").assertExists()
         compose.onNodeWithTag("composer").performTextInput("先别发")
         compose.onNodeWithContentDescription("发送").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("模式：普通执行").assertDoesNotExist()
+        compose.onNodeWithContentDescription("模式与操作").assertDoesNotExist()
         compose.onNodeWithContentDescription("电脑上打开这个对话").performClick()
         // Read again at once: the chips and the send button follow.
         compose.waitUntil(10000) { vm.composer.state.value.control.available }
         compose.onNodeWithContentDescription("模型：测试模型 · 中").assertExists()
-        compose.onNodeWithContentDescription("模式：普通执行").assertExists()
+        compose.onNodeWithContentDescription("模式与操作").assertExists()
         compose.onNodeWithText("电脑端尚未打开这个对话",substring=true).assertDoesNotExist()
         compose.onNodeWithContentDescription("发送").assertIsEnabled()
     }
@@ -345,10 +345,10 @@ abstract class ReaderUiScenarios {
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).optJSONObject("settings")?.string("effort")=="low" }
         compose.onNodeWithContentDescription("模型：测试模型 · 低").assertExists()
         compose.onNodeWithText("设置已绑定下一条消息，尚未发送").assertExists()
-        compose.onNodeWithContentDescription("模式：普通执行").performClick()
-        compose.onNodeWithText("计划").performClick()
+        compose.onNodeWithContentDescription("模式与操作").performClick()
+        compose.onNodeWithText("计划模式").performClick()
         compose.waitUntil(10000) { org.json.JSONObject(vm.workspace.state.value.saved).optJSONObject("settings")?.string("mode")=="plan" }
-        compose.onNodeWithContentDescription("模式：计划").assertExists()
+        compose.onNodeWithContentDescription("模式与操作：计划模式").assertExists()
     }
     @Test fun runtimePanelOpensFromTheRingAndTheMenu() {
         launch();fixtureList();compose.onNodeWithText("原生阅读示例").performClick()

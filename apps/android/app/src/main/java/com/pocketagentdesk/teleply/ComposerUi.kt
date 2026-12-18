@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -102,7 +103,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private val EffortNames = mapOf("none" to "无", "minimal" to "最低", "low" to "低", "medium" to "中", "high" to "高", "xhigh" to "极高", "max" to "最高", "ultra" to "Ultra")
+private val EffortNames = mapOf("none" to "无", "minimal" to "最低", "low" to "低", "medium" to "中", "high" to "高", "xhigh" to "极高", "max" to "最高", "ultra" to "Ultra", "persistent" to "∞")
 
 fun effortName(value: String) = EffortNames[value] ?: value
 
@@ -183,16 +184,21 @@ private fun RejectedBar(record: Submission, chat: ComposerState, vm: ReaderViewM
 private fun SendStateBar(record: Submission?, chat: ComposerState, vm: ReaderViewModel) {
     val p = LocalTeleply.current
     if (record == null || record.label !in listOf("送达状态待确认", MissingLabel)) return
-    val missing = record.label == MissingLabel
+    val isCommand = record.action == "command"
+    val missing = record.label == MissingLabel && !isCommand
     val checking = chat.checking == record.request
     val body = remember(record.body) { json(record.body) }
     // The computer answered unknown without missing: an older computer, or one that cannot read its record.
-    val unknown = !missing && body.optBoolean(ReceiptUnknownKey)
-    val canRestore = chat.draft.isBlank()
+    val unknown = !isCommand && !missing && body.optBoolean(ReceiptUnknownKey)
+    val canRestore = !isCommand && chat.draft.isBlank()
     var confirming by remember(record.request) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(TeleplyShape.Tray).background(if (missing) p.stopBg else p.noteBg).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)) {
         Text(
-            if (missing) "电脑没收到这条消息，可以重发。" else "上一条送达状态待确认",
+            when {
+                isCommand -> "上一条命令结果待确认：${record.text}"
+                missing -> "电脑没收到这条消息，可以重发。"
+                else -> "上一条送达状态待确认"
+            },
             style = MaterialTheme.typography.note, color = if (missing) p.stopText else p.noteText, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
@@ -203,13 +209,13 @@ private fun SendStateBar(record: Submission?, chat: ComposerState, vm: ReaderVie
                 PillButton("恢复草稿", { vm.composer.restoreAndRemove(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = canRestore && !chat.submitting)
                 PillButton("移除", { vm.composer.dismiss(record) }, style = PillStyle.Text, minHeight = 36.dp, description = "移除这条电脑没收到的记录")
             } else {
-                PillButton(if (checking) "核对中…" else "核对待发送消息", { vm.composer.check(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && !checking)
+                PillButton(if (checking) "核对中…" else if (isCommand) "核对命令状态" else "核对待发送消息", { vm.composer.check(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && !checking)
                 if (unknown) PillButton("恢复草稿", { vm.composer.restoreAndRemove(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = canRestore && !chat.submitting)
                 PillButton("移除", { confirming = true }, style = PillStyle.Text, minHeight = 36.dp, description = "移除这条待确认的记录")
             }
         }
         // The button stays visible when the box has words; this says why it cannot be used (11-26).
-        if (!canRestore && (missing || unknown)) {
+        if (!isCommand && !canRestore && (missing || unknown)) {
             Text("输入框里有字，先清空才能恢复", style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
         }
     }
@@ -317,12 +323,13 @@ internal fun sendingSeconds(createdMs: Long, nowMs: Long): Long = ((nowMs - crea
 
 internal fun statusLineText(chatError: String?, wsError: String?, paneOpen: Boolean, local: String, result: String,
                             unknown: Boolean, away: String?, receipt: String?, capsNote: String? = null,
-                            checkNote: String? = null): String? = when {
+                            checkNote: String? = null, commandNotice: String? = null): String? = when {
     chatError != null -> chatError
     wsError != null && !paneOpen -> wsError
     // 11-26: a 核对 just finished; the line stays a few seconds (design 3.1 item 5).
     checkNote != null -> checkNote
     local.isNotBlank() -> local
+    commandNotice != null -> commandNotice
     result.isNotBlank() && !paneOpen && away == null -> result
     unknown -> "上次操作的结果还没确认"
     // The computer's words on why the next message cannot go, in place of an old receipt (10-27).
@@ -348,7 +355,8 @@ private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObjec
     val latest = chat.submissions.firstOrNull { it.label != RemovedLabel }
     val receipt = latest?.label?.takeIf { it != "未接收" }
     val unknown = saved.optJSONObject("pending_action")?.string("status") == "unknown"
-    val rawText = statusLineText(chat.error, ws.error, ws.pane != null, local, ws.result, unknown, away, receipt, capsNote, chat.checkNote.ifBlank { null })
+    val commandNotice = chat.commandNotice.ifBlank { null }
+    val rawText = statusLineText(chat.error, ws.error, ws.pane != null, local, ws.result, unknown, away, receipt, capsNote, chat.checkNote.ifBlank { null }, commandNotice)
     val text = if (rawText == "提交中" && latest != null && latest.label == "提交中") {
         val now by produceState(initialValue = System.currentTimeMillis(), latest.created) {
             while (true) { value = System.currentTimeMillis(); delay(1000) }
@@ -357,7 +365,8 @@ private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObjec
         val agentName = catalog.info(latest.app).displayName()
         if (seconds < 2) "正在交给 ${agentName}…" else "正在交给 ${agentName}… ${seconds} 秒"
     } else rawText
-    val color = if (chat.error != null || ws.error != null && ws.pane == null) p.error else p.muted
+    val isCommandError = commandNotice != null && rawText == commandNotice && chat.commandNoticeFailed
+    val color = if (chat.error != null || ws.error != null && ws.pane == null || isCommandError) p.error else p.muted
     if (text == null) return
     val opens = !unknown && away != null && text == away
     Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -510,10 +519,30 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     val layout = info.ui.cardLayout
     var picked by remember(chat.key) { mutableStateOf<String?>(null) }
     val offsets = remember(input.text) { characterOffsets(input.text) }
-    val trigger = if (focused && chat.ready && ws.ready && chat.key == ws.key && !newPage && !voice.active &&
+    val codexCaps = remember(layout, raw, saved, ws.commands, live, s.app) {
+        if (layout == "codex.v1") resolveCodexMobileCaps(raw, saved, ws.commands, live, hasCapsNow(raw)) else null
+    }
+    LaunchedEffect(ws.key, ws.ready, newPage, chat.control.available) {
+        if (!newPage && ws.ready && ws.key == chat.key && ws.key?.chat != "@new") {
+            vm.workspace.loadCommands(force = false)
+        }
+    }
+    var confirmCompactClearDraft by remember(chat.key) { mutableStateOf<Boolean?>(null) }
+    var showGoalDialog by remember(chat.key) { mutableStateOf(false) }
+    var showSlashMenu by remember(chat.key) { mutableStateOf(false) }
+    val slashQuery = if (focused && chat.ready && ws.ready && ws.key == chat.key && !newPage && !voice.active && input.text != picked && input.selection.collapsed && input.selection.start == input.text.length) slashTriggerQuery(input.text) else null
+    val slashAvailable = !newPage && !voice.active && live.sendModes.isNotEmpty() && (live.slashCommands || codexCaps?.effectiveCommands?.isNotEmpty() == true)
+    val slashItems = remember(slashQuery, showSlashMenu, ws.commands, codexCaps, slashAvailable) {
+        if (!slashAvailable || (!showSlashMenu && (codexCaps == null || slashQuery == null))) emptyList()
+        else filterSlashCommands(ws.commands, slashQuery.orEmpty(), codexCaps)
+    }
+    val allSlashItems = remember(ws.commands, codexCaps, slashAvailable) {
+        if (!slashAvailable) emptyList() else filterSlashCommands(ws.commands, "", codexCaps)
+    }
+    val trigger = if (!showSlashMenu && focused && chat.ready && ws.ready && chat.key == ws.key && !newPage && !voice.active &&
         input.text != picked && input.selection.collapsed) {
         composerTrigger(input.text, offsets.binarySearch(input.selection.start))?.takeIf {
-            if (it.kind == TriggerKind.Command) caps.slashCommands else skillsAvailable(caps, layout)
+            if (it.kind == TriggerKind.Command) slashAvailable && (codexCaps == null || slashQuery == null) else skillsAvailable(live, layout)
         }
     } else null
     LaunchedEffect(chat.key, trigger) { vm.workspace.suggest(trigger) }
@@ -536,7 +565,102 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
     val reachable = chat.control.available || sendsWhileAway(s.app, s.catalog)
     val canSend = chat.ready && !checkingBranch && sendAllowed && reachable && !chat.submitting && input.composition == null && (chat.draft.isNotBlank() || hasExtras) && chat.draft.trim().length <= info.params.maxText
-    val send = { if (canSend) controller.send(plan.run == SendRun.Queue) }
+    val applyCodexPlan: (Boolean) -> Unit = { clearInput ->
+        val current = raw.optJSONObject("settings") ?: JSONObject()
+        val chosen = saved.optJSONObject("settings") ?: current
+        val models = raw.optJSONObject("catalog")?.rows("models") { it }.orEmpty()
+        vm.workspace.selectSettings(codexSelectPlan(chosen, current, models), current, note = "已选计划模式，输入要规划的任务")
+        if (clearInput) controller.replaceDraft("")
+        controller.focusInput("写下要规划的任务…")
+    }
+    val applyCodexPersistent: (Boolean) -> Unit = { clearInput ->
+        val current = raw.optJSONObject("settings") ?: JSONObject()
+        val chosen = saved.optJSONObject("settings") ?: current
+        vm.workspace.selectSettings(codexSelectPersistent(chosen, current), current, note = "已选持续模式（∞），输入要持续推进的任务")
+        if (clearInput) controller.replaceDraft("")
+        controller.focusInput("写下要持续推进的任务…")
+    }
+    val openCodexModePanel: () -> Unit = {
+        menus?.show(MenuRequest(modeAnchor.bounds, MenuPlacement.BelowStart, "模式与操作", width = 300.dp, maxHeight = 460.dp) {
+            CodexModePanel(vm, s, onConfirmCompact = { confirmCompactClearDraft = false }, onOpenGoal = { showGoalDialog = true })
+        })
+    }
+    val send = {
+        if (canSend) {
+            showSlashMenu = false
+            if (codexCaps != null) {
+                when (val action = classifyCodexSlash(chat.draft.trim(), codexCaps, chat.control.running)) {
+                    CodexSlashAction.NormalSend -> controller.send(plan.run == SendRun.Queue)
+                    CodexSlashAction.ConfirmCompact -> { confirmCompactClearDraft = true }
+                    is CodexSlashAction.StandaloneCommand -> {
+                        controller.runCodexCommand(action.text, expectedKey = chat.key, clearMatchingDraft = true)
+                    }
+                    CodexSlashAction.SelectPlanMode -> applyCodexPlan(true)
+                    CodexSlashAction.SelectPersistentMode -> applyCodexPersistent(true)
+                    is CodexSlashAction.Refused -> controller.showCommandNotice(action.reason, failed = true)
+                }
+            } else {
+                controller.send(plan.run == SendRun.Queue)
+            }
+        }
+    }
+    val pickSlash: (ComposerCommand) -> Unit = { cmd ->
+        val fromTyped = slashQuery != null
+        showSlashMenu = false
+        if (codexCaps != null) {
+            when (cmd.name.lowercase()) {
+                "compact" -> {
+                    if (chat.control.running || codexCaps.compacting) {
+                        controller.showCommandNotice("请等当前轮次结束后再压缩上下文。", failed = true)
+                    } else {
+                        confirmCompactClearDraft = fromTyped
+                    }
+                }
+                "plan" -> {
+                    if (chat.control.running || codexCaps.compacting) {
+                        controller.showCommandNotice("请等本轮结束后再切换模式。", failed = true)
+                    } else {
+                        applyCodexPlan(fromTyped)
+                    }
+                }
+                "persistent" -> {
+                    if (chat.control.running || codexCaps.compacting) {
+                        controller.showCommandNotice("请等本轮结束后再切换模式。", failed = true)
+                    } else if (codexCaps.persistentSupported) {
+                        applyCodexPersistent(fromTyped)
+                    } else {
+                        controller.showCommandNotice("当前模型不支持 Persistent，请先选择支持的模型。", failed = true)
+                    }
+                }
+                "goal" -> {
+                    if (codexCaps.persistentSupported) {
+                        if (chat.control.running || codexCaps.compacting) {
+                            controller.showCommandNotice("请等本轮结束后再切换模式。", failed = true)
+                        } else {
+                            applyCodexPersistent(fromTyped)
+                        }
+                    } else if (fromTyped) {
+                        val next = "/goal "
+                        input = TextFieldValue(next, TextRange(next.length))
+                        controller.edit(next)
+                    } else {
+                        showGoalDialog = true
+                    }
+                }
+                else -> {
+                    val inserted = if (cmd.input.isNotBlank()) "${cmd.text} " else cmd.text
+                    input = TextFieldValue(inserted, TextRange(inserted.length))
+                    controller.edit(inserted)
+                }
+            }
+        } else {
+            val inserted = if (cmd.input.isNotBlank()) "${cmd.text} " else cmd.text
+            val next = if (fromTyped || input.text.isBlank()) inserted else "$inserted\n${input.text}"
+            val cursor = inserted.length
+            input = TextFieldValue(next, TextRange(cursor))
+            controller.edit(next)
+        }
+    }
     val narrow = LocalConfiguration.current.screenWidthDp < 370
     val shape = TeleplyShape.Composer
     val surface = if (LocalGlassMode.current == GlassMode.Solid) {
@@ -548,99 +672,161 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
         Modifier.glass(shape, GlassSize.Card).clip(shape)
     }
     val maxField = (LocalConfiguration.current.screenHeightDp * 0.3f).dp
-    Column(Modifier.fillMaxWidth().then(surface).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp)) {
-        GuideTip("voice", "按住麦克风说话，松手后文字会放进输入框。")
-        StatusLine(chat, ws, saved, note, vm, awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote, catalog = s.catalog)
-        if (!voice.active) Attachments(saved, vm, app = s.app, raw = raw, ws = ws)
-        if (trigger != null) {
-            val lists by vm.workspace.suggestions.collectAsStateWithLifecycle()
-            SuggestionPanel(if (lists.key == chat.key) lists else ComposerLists(), trigger) { row ->
-                val (text, cursor) = if (trigger.kind == TriggerKind.Command) pickCommand(input.text, trigger, row)
-                    else dropTrigger(input.text, trigger).also { vm.workspace.addReference(row) }
-                input = TextFieldValue(text, TextRange(characterOffsets(text).getOrNull(cursor) ?: text.length))
-                controller.edit(text)
-                picked = text
-            }
+    val codexChosen = if (codexCaps != null) (saved.optJSONObject("settings") ?: raw.optJSONObject("settings") ?: JSONObject()) else null
+    val placeholder = when {
+        newPage -> "可以先写下一条，创建完成后发送"
+        chat.hint.isNotBlank() -> chat.hint
+        codexChosen?.string("mode") == "plan" -> "说明需要规划或调整的内容…"
+        codexChosen?.string("effort") == "persistent" -> "输入要持续推进的任务…"
+        else -> "输入消息…"
+    }
+    Column(Modifier.fillMaxWidth()) {
+        if (slashItems.isNotEmpty()) {
+            SlashCommandTray(slashItems, onPick = pickSlash, onDismiss = { picked = input.text; showSlashMenu = false })
         }
-        // While recording, the card shows what is heard in place of the text box (web: the box becomes the recorder).
-        if (voice.active) VoiceLive(voice, Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
-        else Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-            if (input.text.isEmpty()) Text(if (newPage) "可以先写下一条，创建完成后发送" else chat.hint.ifBlank { "输入消息…" }, style = MaterialTheme.typography.bodyLarge, color = p.muted)
-            BasicTextField(
-                input,
-                { input = it; controller.edit(it.text) },
-                Modifier.fillMaxWidth().heightIn(min = 24.dp, max = maxField).testTag("composer").focusRequester(requester)
-                    .semantics { contentDescription = "输入消息" }
-                    .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && event.isCtrlPressed) { send(); true } else false
-                    },
-                enabled = chat.ready && !(s.chat?.kind == "side_chat" && readOnly) && !checkingBranch,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
-                cursorBrush = SolidColor(p.accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                interactionSource = focus,
-            )
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (voice.active) VoiceBar(voice, Modifier.weight(1f))
-            // A new conversation's page (0.8, web): words only, sent once the conversation exists; no files or chips yet.
-            else if (newPage) Spacer(Modifier.weight(1f))
-            else {
-            if (caps.attachments || caps.slashCommands) {
-                TeleplyIconButton(TeleplyIcons.Plus, "添加附件或引用", {
-                    menus?.show(MenuRequest(plus.bounds, MenuPlacement.BelowStart, "添加附件或引用", width = 240.dp) { AttachMenu(s.app, ws.ready, pickers, vm, s.catalog) })
-                }, modifier = Modifier.menuAnchor(plus), style = IconButtonStyle.Plain, tint = p.muted, enabled = ws.ready)
+        Column(Modifier.fillMaxWidth().then(surface).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp)) {
+            GuideTip("voice", "按住麦克风说话，松手后文字会放进输入框。")
+            StatusLine(chat, ws, saved, note, vm, awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote, catalog = s.catalog)
+            if (!voice.active) Attachments(saved, vm, app = s.app, raw = raw, ws = ws)
+            if (!voice.active && !newPage && codexCaps != null) {
+                CodexActiveStrip(chat, raw, saved, codexCaps, vm, onOpenModePanel = openCodexModePanel)
             }
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!info.legacy) {
-                    val kinds = live.settings.filter { it == "model" || it == "permission" }
-                    LaunchedEffect(ws.key, ws.ready, kinds) {
-                        if (ws.ready && ws.key == chat.key && kinds.isNotEmpty()) vm.workspace.loadAgentChoices()
-                    }
-                    val choices = remember(ws.choices) { json(ws.choices) }
-                    kinds.forEach { kind ->
-                        val choice = choices.optJSONObject(kind) ?: return@forEach
-                        val title = if (kind == "model") "模型" else "权限"
-                        val label = choice.string("current_label").ifBlank { title }
-                        val anchor = if (kind == "model") modelAnchor else modeAnchor
-                        ComposerChip(label, {
-                            val modelList = kind == "model" && hasDetectedModelChoice(choice)
-                            menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, title, width = 300.dp,
-                                scrolls = !modelList, maxHeight = if (modelList) 480.dp else androidx.compose.ui.unit.Dp.Unspecified) {
-                                AgentChoiceMenu(kind, choice, vm.workspace) { confirm = it }
-                            })
-                        }, narrow, description = "$title：$label", modifier = Modifier.menuAnchor(anchor), enabled = !readOnly && !ws.busy)
-                    }
-                } else if (chipAway(s.app, raw, s.catalog)) {
-                    // Not open on the computer: the chip opens it there, as its menus would act on another conversation
-                    // (web codex-ui.js, claude-ui.js "away"); the mode chip waits until then.
-                    if (caps.open) ComposerChip("电脑上打开", vm.workspace::openOnComputer, narrow, description = "电脑上打开这个对话", away = true, enabled = !ws.busy)
-                } else {
-                    val (model, mode, plan) = chipLabels(s.app, raw, saved, s.catalog)
-                    val showModel = "model" in live.settings
-                    // A2：控制态里有 capabilities_now 时只看此刻 settings；没有时连同 Codex 布局的旧规则。
-                    val showMode = modeAvailable(live, layout, hasCapsNow(raw))
-                    val modeName = if ("permission" in live.settings && "mode" !in live.settings) "权限" else "模式"
-                    if (showModel) {
-                        ComposerChip(model, {
-                            menus?.show(MenuRequest(modelAnchor.bounds, MenuPlacement.BelowStart, "模型", width = 300.dp, scrolls = false, maxHeight = 480.dp) { ModelMenu(vm) })
-                        }, narrow, description = "模型：$model", modifier = Modifier.menuAnchor(modelAnchor))
-                    }
-                    if (showMode) {
-                        ComposerChip(mode, {
-                            menus?.show(MenuRequest(modeAnchor.bounds, MenuPlacement.BelowStart, modeName, width = 280.dp) { ModeMenu(vm) { confirm = it } })
-                        }, narrow, selected = plan, description = "$modeName：$mode", modifier = Modifier.menuAnchor(modeAnchor))
-                    }
+            if (trigger != null) {
+                val lists by vm.workspace.suggestions.collectAsStateWithLifecycle()
+                SuggestionPanel(if (lists.key == chat.key) lists else ComposerLists(), trigger) { row ->
+                    val (text, cursor) = if (trigger.kind == TriggerKind.Command) pickCommand(input.text, trigger, row)
+                        else dropTrigger(input.text, trigger).also { vm.workspace.addReference(row) }
+                    input = TextFieldValue(text, TextRange(characterOffsets(text).getOrNull(cursor) ?: text.length))
+                    controller.edit(text)
+                    picked = text
                 }
             }
+            // While recording, the card shows what is heard in place of the text box (web: the box becomes the recorder).
+            if (voice.active) VoiceLive(voice, Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+            else Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                if (input.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = p.muted)
+                BasicTextField(
+                    input,
+                    { if (it.text != picked) picked = null; input = it; controller.edit(it.text); if (showSlashMenu && !it.text.startsWith("/")) showSlashMenu = false },
+                    Modifier.fillMaxWidth().heightIn(min = 24.dp, max = maxField).testTag("composer").focusRequester(requester)
+                        .semantics { contentDescription = "输入消息" }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && event.isCtrlPressed) { send(); true } else false
+                        },
+                    enabled = chat.ready && !(s.chat?.kind == "side_chat" && readOnly) && !checkingBranch,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
+                    cursorBrush = SolidColor(p.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                    interactionSource = focus,
+                )
             }
-            MicButton(vm, voice, s, { input.selection.min to input.selection.max }) { note = it }
-            if (!voice.active) SendButton(
-                plan.label, canSend, chat.submitting, send,
-                onLongPress = if (plan.longPressQueues) ({ menus?.show(MenuRequest(sendAnchor.bounds, MenuPlacement.BelowEnd, "发送方式", width = 260.dp) { MenuRow("排队到这一轮结束后再发", { controller.send(true) }) }) }) else null,
-                modifier = Modifier.menuAnchor(sendAnchor),
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (voice.active) VoiceBar(voice, Modifier.weight(1f))
+                // A new conversation's page (0.8, web): words only, sent once the conversation exists; no files or chips yet.
+                else if (newPage) Spacer(Modifier.weight(1f))
+                else {
+                    if (caps.attachments || caps.slashCommands) {
+                        TeleplyIconButton(TeleplyIcons.Plus, "添加附件或引用", {
+                            menus?.show(MenuRequest(plus.bounds, MenuPlacement.BelowStart, "添加附件或引用", width = 240.dp) {
+                                AttachMenu(
+                                    s.app, ws.ready, pickers, vm, s.catalog,
+                                    onShowCommands = if (allSlashItems.isNotEmpty()) ({ showSlashMenu = true }) else null,
+                                )
+                            })
+                        }, modifier = Modifier.menuAnchor(plus), style = IconButtonStyle.Plain, tint = p.muted, enabled = ws.ready)
+                    }
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!info.legacy) {
+                            val kinds = live.settings.filter { it == "model" || it == "permission" }
+                            LaunchedEffect(ws.key, ws.ready, kinds) {
+                                if (ws.ready && ws.key == chat.key && kinds.isNotEmpty()) vm.workspace.loadAgentChoices()
+                            }
+                            val choices = remember(ws.choices) { json(ws.choices) }
+                            kinds.forEach { kind ->
+                                val choice = choices.optJSONObject(kind) ?: return@forEach
+                                val title = if (kind == "model") "模型" else "权限"
+                                val label = choice.string("current_label").ifBlank { title }
+                                val anchor = if (kind == "model") modelAnchor else modeAnchor
+                                ComposerChip(label, {
+                                    val modelList = kind == "model" && hasDetectedModelChoice(choice)
+                                    menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, title, width = 300.dp,
+                                        scrolls = !modelList, maxHeight = if (modelList) 480.dp else androidx.compose.ui.unit.Dp.Unspecified) {
+                                        AgentChoiceMenu(kind, choice, vm.workspace) { confirm = it }
+                                    })
+                                }, narrow, description = "$title：$label", modifier = Modifier.menuAnchor(anchor), enabled = !readOnly && !ws.busy)
+                            }
+                        } else if (chipAway(s.app, raw, s.catalog)) {
+                            // Not open on the computer: the chip opens it there, as its menus would act on another conversation
+                            // (web codex-ui.js, claude-ui.js "away"); the mode chip waits until then.
+                            if (caps.open) ComposerChip("电脑上打开", vm.workspace::openOnComputer, narrow, description = "电脑上打开这个对话", away = true, enabled = !ws.busy)
+                        } else if (codexCaps != null) {
+                            val (model, _, _) = chipLabels(s.app, raw, saved, s.catalog)
+                            val showModel = "model" in live.settings
+                            if (showModel) {
+                                ComposerChip(model, {
+                                    menus?.show(MenuRequest(modelAnchor.bounds, MenuPlacement.BelowStart, "模型", width = 300.dp, scrolls = false, maxHeight = 480.dp) { ModelMenu(vm) })
+                                }, narrow, description = "模型：$model", modifier = Modifier.menuAnchor(modelAnchor))
+                            }
+                            if (codexCaps.hasModePanel) {
+                                CodexGearButton(
+                                    chosen = codexChosen ?: JSONObject(),
+                                    caps = codexCaps,
+                                    narrow = narrow,
+                                    onClick = openCodexModePanel,
+                                    modifier = Modifier.menuAnchor(modeAnchor),
+                                    enabled = !ws.busy,
+                                )
+                            }
+                        } else {
+                            val (model, mode, planMode) = chipLabels(s.app, raw, saved, s.catalog)
+                            val showModel = "model" in live.settings
+                            // A2：控制态里有 capabilities_now 时只看此刻 settings；没有时连同 Codex 布局的旧规则。
+                            val showMode = modeAvailable(live, layout, hasCapsNow(raw))
+                            val modeName = if ("permission" in live.settings && "mode" !in live.settings) "权限" else "模式"
+                            if (showModel) {
+                                ComposerChip(model, {
+                                    menus?.show(MenuRequest(modelAnchor.bounds, MenuPlacement.BelowStart, "模型", width = 300.dp, scrolls = false, maxHeight = 480.dp) { ModelMenu(vm) })
+                                }, narrow, description = "模型：$model", modifier = Modifier.menuAnchor(modelAnchor))
+                            }
+                            if (showMode) {
+                                ComposerChip(mode, {
+                                    menus?.show(MenuRequest(modeAnchor.bounds, MenuPlacement.BelowStart, modeName, width = 280.dp) { ModeMenu(vm) { confirm = it } })
+                                }, narrow, selected = planMode, description = "$modeName：$mode", modifier = Modifier.menuAnchor(modeAnchor))
+                            }
+                        }
+                    }
+                }
+                MicButton(vm, voice, s, { input.selection.min to input.selection.max }) { note = it }
+                if (!voice.active) SendButton(
+                    plan.label, canSend, chat.submitting, send,
+                    onLongPress = if (plan.longPressQueues) ({ menus?.show(MenuRequest(sendAnchor.bounds, MenuPlacement.BelowEnd, "发送方式", width = 260.dp) { MenuRow("排队到这一轮结束后再发", { controller.send(true) }) }) }) else null,
+                    modifier = Modifier.menuAnchor(sendAnchor),
+                )
+            }
         }
+    }
+    confirmCompactClearDraft?.let { clearDraft ->
+        val expectedKey = chat.key
+        val percent = runtimeContextPercent(runtimeOf(s, raw))
+        CompactConfirmDialog(
+            percent = percent,
+            onConfirm = {
+                confirmCompactClearDraft = null
+                controller.runCodexCommand("/compact", expectedKey = expectedKey, clearMatchingDraft = clearDraft)
+            },
+            onDismiss = { confirmCompactClearDraft = null },
+        )
+    }
+    if (showGoalDialog) {
+        val expectedKey = chat.key
+        CodexGoalDialog(
+            initial = codexCaps?.mobileActions?.goal?.objective.orEmpty(),
+            onConfirm = { objective ->
+                showGoalDialog = false
+                controller.startCodexGoal(objective, expectedKey = expectedKey)
+            },
+            onDismiss = { showGoalDialog = false },
+        )
     }
     confirm?.let { option ->
         AlertDialog(
@@ -776,7 +962,12 @@ fun chipLabels(app: String, raw: JSONObject, saved: JSONObject, catalog: AgentCa
             val name = raw.optJSONObject("catalog")?.rows("models") { it }?.firstOrNull { it.string("id") == id }?.string("name")?.ifBlank { null } ?: id.ifBlank { "模型" }
             val effort = effortName(chosen.string("effort"))
             val plan = chosen.string("mode") == "plan"
-            Triple(if (effort.isNotBlank()) "$name · $effort" else name, if (plan) "计划" else "普通执行", plan)
+            val modeLabel = when {
+                plan -> "计划"
+                chosen.optBoolean("managed", false) -> "后台执行"
+                else -> "普通执行"
+            }
+            Triple(if (effort.isNotBlank()) "$name · $effort" else name, modeLabel, plan)
         }
         else -> {
             val model = listOf(raw.string("model_label"), settings.string("model")).firstOrNull { it.isNotBlank() } ?: "模型"
@@ -908,16 +1099,24 @@ private fun MenuScope.ModelMenu(vm: ReaderViewModel) {
         "codex.v1" -> {
             val chosen = saved.optJSONObject("settings") ?: current
             val models = raw.optJSONObject("catalog")?.rows("models") { it }.orEmpty()
-            val model = models.find { it.string("id") == chosen.string("model") }
-            ChoiceList(model?.strings("efforts").orEmpty().map { it to effortName(it) }, chosen.string("effort"), idle, { e ->
-                c.selectSettings(JSONObject(chosen.toString()).put("effort", e), current)
-            }) {
+            val liveCaps = reader.catalog.capsAt(app, raw)
+            val codexCaps = resolveCodexMobileCaps(raw, saved, ws.commands, liveCaps, hasCapsNow(raw))
+            val efforts = codexCaps.visibleEfforts.map { it to effortName(it) }
+            val footer: @Composable () -> Unit = {
+                if (codexCaps.persistentSupported) {
+                    MenuHint("∞ 为持续模式（Persistent），适合长任务，与其他强度互斥。")
+                }
+            }
+            ChoiceList(efforts, chosen.string("effort"), idle, { e ->
+                val note = if (e == "persistent") "已选持续模式（∞），下条消息生效" else "设置已绑定下一条消息，尚未发送"
+                c.selectSettings(codexSelectEffort(chosen, current, e), current, note = note)
+            }, footer) {
                 if (models.isEmpty()) MenuHint("暂无可选模型")
                 models.forEach { m ->
                     val id = m.string("id")
                     val on = id == chosen.string("model")
                     MenuRow(m.string("name").ifBlank { id }, {
-                        if (!on) c.selectSettings(JSONObject(chosen.toString()).put("model", id).put("effort", m.string("default_effort")), current)
+                        if (!on) c.selectSettings(codexSelectModel(chosen, m), current)
                     }, trailing = check(on), enabled = idle)
                 }
             }
@@ -1008,9 +1207,15 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
     when (layout) {
         "codex.v1" -> {
             val chosen = saved.optJSONObject("settings") ?: current
+            val models = raw.optJSONObject("catalog")?.rows("models") { it }.orEmpty()
             val mode = chosen.string("mode").ifBlank { "default" }
             listOf(Triple("default", "普通执行", null), Triple("plan", "计划", "先出计划，你确认后再执行")).forEach { (value, label, detail) ->
-                MenuRow(label, { if (mode != value) c.selectSettings(JSONObject(chosen.toString()).put("mode", value), current) }, detail = detail, trailing = check(mode == value), enabled = idle)
+                MenuRow(label, {
+                    if (mode != value) {
+                        val next = if (value == "plan") codexSelectPlan(chosen, current, models) else codexSelectDefaultMode(chosen, current, models)
+                        c.selectSettings(next, current)
+                    }
+                }, detail = detail, trailing = check(mode == value), enabled = idle)
             }
         }
         "claude.v1" -> {
@@ -1146,7 +1351,7 @@ fun rememberAttachPickers(vm: ReaderViewModel, onNote: (String) -> Unit): Attach
 
 /** ＋ (web newAddMenu, spec 4.3 and 4.4): the camera, the phone's photos and files, the computer's files, references. */
 @Composable
-fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm: ReaderViewModel, catalog: AgentCatalogSnapshot = LocalAgentCatalog.current) {
+fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm: ReaderViewModel, catalog: AgentCatalogSnapshot = LocalAgentCatalog.current, onShowCommands: (() -> Unit)? = null) {
     val caps = catalog.info(app).caps
     val layout = catalog.cardLayout(app)
     // A2：「引用技能」不再按助手名字藏：说明书有 skills 就按此刻能力，老电脑沿用旧规则。
@@ -1161,6 +1366,10 @@ fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm
         MenuRow("引用对话", { vm.workspace.panel("chat") }, icon = TeleplyIcons.Chat, enabled = ready)
     }
     if (skillsAvailable(live, layout)) MenuRow("引用技能", { vm.workspace.panel("skill") }, icon = TeleplyIcons.Skill, enabled = ready)
+    if (onShowCommands != null) {
+        MenuDivider()
+        MenuRow("命令（/）", onShowCommands, icon = TeleplyIcons.Settings, detail = "查看当前对话可用命令", enabled = ready)
+    }
 }
 
 /**
@@ -1267,4 +1476,468 @@ fun SendButton(label: String, enabled: Boolean, submitting: Boolean, onClick: ()
     ) {
         Icon(TeleplyIcons.Send, contentDescription = null, tint = if (enabled) p.onAccent else p.muted, modifier = Modifier.size(20.dp).graphicsLayer { alpha = if (submitting) 0.5f else 1f })
     }
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Wave102: Codex mobile gear/mode button, active-state strip, slash command tray, mode panel & dialogs.
+
+/**
+ * Compact Codex Remote-style gear/mode entry on the composer bottom bar.
+ * Stays minimal (gear icon alone) in normal mode so Mic, Attach and Send never get crowded;
+ * highlights cleanly when Plan or Managed mode is bound to the next message.
+ */
+@Composable
+private fun CodexGearButton(
+    chosen: JSONObject,
+    caps: CodexMobileCaps,
+    narrow: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val p = LocalTeleply.current
+    val modeKey = codexModeKey(chosen)
+    val highlighted = modeKey == "plan" || modeKey == "managed"
+    val label = when {
+        modeKey == "plan" -> "计划"
+        modeKey == "managed" && caps.canManaged -> "后台"
+        else -> ""
+    }
+    val hasGoalDot = caps.canGoalManager && caps.mobileActions.goal?.status in setOf("active", "paused")
+    val tint = (if (highlighted) p.onSelected else p.muted).copy(alpha = if (enabled) 1f else 0.45f)
+    val desc = when {
+        caps.compacting -> "模式与操作：正在压缩上下文"
+        modeKey == "plan" -> "模式与操作：计划模式"
+        modeKey == "persistent" -> "模式与操作：持续模式"
+        modeKey == "managed" && caps.canManaged -> "模式与操作：下条后台执行"
+        else -> "模式与操作"
+    }
+    Row(
+        modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 32.dp)
+            .clip(CircleShape)
+            .background(if (highlighted) p.selected else Color.Transparent)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = desc
+                if (highlighted) stateDescription = label
+            }
+            .padding(horizontal = if (label.isNotEmpty()) 10.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (caps.compacting) {
+            CircularProgressIndicator(Modifier.size(15.dp), color = p.accent, trackColor = p.line, strokeWidth = 2.dp)
+        } else {
+            Icon(TeleplyIcons.Settings, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        }
+        if (label.isNotEmpty()) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = if (narrow) 11.sp else 12.sp),
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else if (hasGoalDot) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(p.accent))
+        }
+    }
+}
+
+/**
+ * Slim strip inside the composer card shown only when a non-default Codex state is active:
+ * compacting progress, cancelable next-message Plan / Managed tags, read-only managed turn badge,
+ * or non-persistent Goal summary pill. Takes zero height when idle in normal mode.
+ */
+@Composable
+private fun CodexActiveStrip(
+    chat: ComposerState,
+    raw: JSONObject,
+    saved: JSONObject,
+    caps: CodexMobileCaps,
+    vm: ReaderViewModel,
+    onOpenModePanel: () -> Unit,
+) {
+    val p = LocalTeleply.current
+    val current = raw.optJSONObject("settings") ?: JSONObject()
+    val chosen = saved.optJSONObject("settings") ?: current
+    val models = raw.optJSONObject("catalog")?.rows("models") { it }.orEmpty()
+    val planSelected = chosen.string("mode") == "plan"
+    val managedSelected = chosen.optBoolean("managed", false) && caps.canManaged && !planSelected
+    val turnManaged = chat.control.running && caps.turnManaged && !caps.compacting
+    val goal = if (caps.canGoalManager) caps.mobileActions.goal else null
+    if (!caps.compacting && !planSelected && !managedSelected && !turnManaged && goal == null) return
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 8.dp, end = 8.dp, top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (caps.compacting) {
+            val now by produceState(initialValue = System.currentTimeMillis(), caps.compactStarted) {
+                while (true) { value = System.currentTimeMillis(); delay(1_000) }
+            }
+            val elapsed = if (caps.compactStarted > 0L) sendingSeconds(caps.compactStarted * 1000L, now) else 0L
+            val text = if (elapsed >= 2L) "正在压缩上下文… ${elapsed} 秒" else "正在压缩上下文…"
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(p.selected)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(12.dp), color = p.onSelected, trackColor = Color.Transparent, strokeWidth = 1.8.dp)
+                Text(text, style = MaterialTheme.typography.labelMedium, color = p.onSelected, maxLines = 1)
+            }
+        }
+        if (planSelected) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(p.selected)
+                    .clickable(role = Role.Button) {
+                        vm.workspace.selectSettings(codexCancelPlan(chosen, current), current, note = "已取消计划模式")
+                    }
+                    .semantics(mergeDescendants = true) { contentDescription = "下条消息：计划模式，点此取消" }
+                    .padding(start = 10.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("计划模式", style = MaterialTheme.typography.labelMedium, color = p.onSelected, maxLines = 1)
+                Icon(TeleplyIcons.Close, contentDescription = null, tint = p.onSelected, modifier = Modifier.size(13.dp))
+            }
+        }
+        if (managedSelected) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(p.selected)
+                    .clickable(role = Role.Button) {
+                        vm.workspace.selectSettings(codexSelectManaged(chosen, current, models, false), current, note = "已取消下条后台执行")
+                    }
+                    .semantics(mergeDescendants = true) { contentDescription = "下条消息：后台执行，点此取消" }
+                    .padding(start = 10.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("下条后台执行", style = MaterialTheme.typography.labelMedium, color = p.onSelected, maxLines = 1)
+                Icon(TeleplyIcons.Close, contentDescription = null, tint = p.onSelected, modifier = Modifier.size(13.dp))
+            }
+        }
+        if (turnManaged) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(p.panel)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("本轮后台执行中", style = MaterialTheme.typography.labelMedium, color = p.muted, maxLines = 1)
+            }
+        }
+        if (goal != null) {
+            val statusText = goalStatusLabel(goal.status)
+            val summary = if (goal.objective.isNotBlank()) "目标·$statusText：${goal.objective}" else "目标·$statusText"
+            Row(
+                Modifier
+                    .widthIn(max = 240.dp)
+                    .clip(CircleShape)
+                    .background(p.panel)
+                    .clickable(role = Role.Button, onClick = onOpenModePanel)
+                    .semantics(mergeDescendants = true) { contentDescription = "$summary，打开管理面板" }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(summary, style = MaterialTheme.typography.labelMedium, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/**
+ * Compact command suggestion tray shown above the composer card when typing `/` or opened from `＋`.
+ */
+@Composable
+private fun SlashCommandTray(
+    items: List<ComposerCommand>,
+    onPick: (ComposerCommand) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalTeleply.current
+    val shape = TeleplyShape.Tray
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .clip(shape)
+            .background(p.card)
+            .border(1.dp, if (p.dark) p.edge else p.line, shape)
+            .heightIn(max = 220.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 4.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("命令", style = MaterialTheme.typography.labelMedium, color = p.muted, modifier = Modifier.weight(1f))
+            TeleplyIconButton(TeleplyIcons.Close, "关闭命令菜单", onDismiss, style = IconButtonStyle.Plain, tint = p.muted)
+        }
+        items.forEach { cmd ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clickable(role = Role.Button) { onPick(cmd) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    cmd.text,
+                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+                    color = p.accent,
+                    maxLines = 1,
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(cmd.title, style = MaterialTheme.typography.labelLarge, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (cmd.detail.isNotBlank()) {
+                        Text(cmd.detail, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Native popup panel opened from Codex's composer gear/mode button:
+ * - Execution modes for the next message (普通执行 / 计划模式 / 持续模式 ∞ / 可选后台执行)
+ * - Goal management (only on models without Persistent, gated strictly on computer-reported state)
+ * - Context compaction (reuses the context ring visual and requires confirmation)
+ */
+@Composable
+private fun MenuScope.CodexModePanel(
+    vm: ReaderViewModel,
+    reader: ReaderState,
+    onConfirmCompact: () -> Unit,
+    onOpenGoal: () -> Unit,
+) {
+    val p = LocalTeleply.current
+    val chat by vm.composer.state.collectAsStateWithLifecycle()
+    val ws by vm.workspace.state.collectAsStateWithLifecycle()
+    val raw = remember(chat.control.raw) { json(chat.control.raw) }
+    val saved = remember(ws.saved) { json(ws.saved) }
+    val live = reader.catalog.capsAt(reader.app, raw)
+    val caps = resolveCodexMobileCaps(raw, saved, ws.commands, live, hasCapsNow(raw))
+    val current = raw.optJSONObject("settings") ?: JSONObject()
+    val chosen = saved.optJSONObject("settings") ?: current
+    val models = raw.optJSONObject("catalog")?.rows("models") { it }.orEmpty()
+    val modeKey = codexModeKey(chosen)
+    val settingsEnabled = !ws.busy
+    val targetKey = chat.key
+    val idleForCommand = chat.control.available && !chat.control.running && !caps.compacting && !chat.submitting
+    val unconfirmedCompact = chat.submissions.any { it.action == "command" && it.text.trim() == "/compact" && it.label in listOf("提交中", "送达状态待确认") }
+
+    if (caps.canPlan || caps.persistentSupported || caps.canManaged) {
+        MenuCaption("下一条消息模式")
+        MenuRow(
+            "普通执行",
+            { vm.workspace.selectSettings(codexSelectDefaultMode(chosen, current, models), current, note = "下条消息将使用普通执行") },
+            detail = "按当前模型与推理强度执行",
+            trailing = check(modeKey == "default"),
+            enabled = settingsEnabled,
+        )
+        if (caps.canPlan) {
+            MenuRow(
+                "计划模式",
+                {
+                    if (modeKey == "plan") vm.workspace.selectSettings(codexCancelPlan(chosen, current), current, note = "已取消计划模式")
+                    else vm.workspace.selectSettings(codexSelectPlan(chosen, current, models), current, note = "已选计划模式，下条消息先出计划")
+                },
+                detail = if (modeKey == "plan") "已选中，再点一次取消" else "先出计划，你确认后再执行",
+                trailing = check(modeKey == "plan"),
+                enabled = settingsEnabled,
+            )
+        }
+        if (caps.persistentSupported) {
+            MenuRow(
+                "持续模式 ∞",
+                {
+                    if (modeKey == "persistent") vm.workspace.selectSettings(codexSelectDefaultMode(chosen, current, models), current, note = "已退出持续模式")
+                    else vm.workspace.selectSettings(codexSelectPersistent(chosen, current), current, note = "已选持续模式（∞），适合长任务")
+                },
+                detail = "Persistent · 与其他推理强度互斥，可能增加用量",
+                trailing = check(modeKey == "persistent"),
+                enabled = settingsEnabled,
+            )
+        }
+        if (caps.canManaged) {
+            MenuRow(
+                "后台执行",
+                {
+                    val enable = modeKey != "managed"
+                    vm.workspace.selectSettings(
+                        codexSelectManaged(chosen, current, models, enable),
+                        current,
+                        note = if (enable) "下条消息将由遥应在后台执行" else "已取消下条后台执行",
+                    )
+                },
+                detail = "可选：由遥应在后台运行下条消息，默认不强制",
+                trailing = check(modeKey == "managed"),
+                enabled = settingsEnabled,
+            )
+        }
+        if (chat.control.running && caps.turnManaged) {
+            MenuHint("当前这一轮正在后台托管运行。")
+        }
+    }
+
+    if (caps.canGoalManager) {
+        if (caps.canPlan || caps.persistentSupported || caps.canManaged) MenuDivider()
+        MenuCaption("长任务目标")
+        val goal = caps.mobileActions.goal
+        val goalSummary = when {
+            caps.mobileActions.goalKnown && goal != null ->
+                if (goal.objective.isNotBlank()) "${goalStatusLabel(goal.status)}：${goal.objective}" else "当前目标：${goalStatusLabel(goal.status)}"
+            caps.mobileActions.goalKnown -> "当前没有目标"
+            else -> "目标状态未知，可点下方查看"
+        }
+        MenuHint(goalSummary)
+        MenuRow(
+            "设定目标",
+            onOpenGoal,
+            detail = "发送 /goal 设定并启动长任务目标",
+            enabled = idleForCommand,
+        )
+        MenuRow(
+            "查看目标",
+            { vm.composer.runCodexCommand("/goal status", expectedKey = targetKey, clearMatchingDraft = false) },
+            detail = "向电脑查询当前目标状态",
+            enabled = idleForCommand && caps.canGoalStatus,
+        )
+        if (caps.mobileActions.goalKnown && goal != null) {
+            if (caps.canGoalPause) {
+                MenuRow(
+                    "暂停目标",
+                    { vm.composer.runCodexCommand("/goal pause", expectedKey = targetKey, clearMatchingDraft = false) },
+                    enabled = idleForCommand,
+                )
+            }
+            if (caps.canGoalResume) {
+                MenuRow(
+                    "恢复目标",
+                    { vm.composer.runCodexCommand("/goal resume", expectedKey = targetKey, clearMatchingDraft = false) },
+                    enabled = idleForCommand,
+                )
+            }
+            if (caps.canGoalClear) {
+                MenuRow(
+                    "清除目标",
+                    { vm.composer.runCodexCommand("/goal clear", expectedKey = targetKey, clearMatchingDraft = false) },
+                    danger = true,
+                    enabled = idleForCommand,
+                )
+            }
+        }
+        if (chat.control.running || caps.compacting) {
+            MenuHint("等当前轮次结束后可管理目标。")
+        }
+    }
+
+    if (caps.canCompact) {
+        if (caps.canPlan || caps.persistentSupported || caps.canManaged || caps.canGoalManager) MenuDivider()
+        MenuCaption("上下文")
+        val runtime = runtimeOf(reader, raw)
+        val feedback = compactFeedback(raw, runtime, unconfirmedCompact)
+        val compactEnabled = idleForCommand && !unconfirmedCompact
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clickable(enabled = compactEnabled, role = Role.Button) {
+                    dismiss()
+                    onConfirmCompact()
+                }
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CompactContextRing(feedback.percent, feedback.status == CompactStatus.Compacting)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (feedback.status == CompactStatus.Compacting) "正在压缩上下文…" else "压缩上下文",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = p.text.copy(alpha = if (compactEnabled) 1f else 0.45f),
+                )
+                val detailColor = when (feedback.status) {
+                    CompactStatus.Compacting, CompactStatus.Succeeded -> p.accent
+                    CompactStatus.Unconfirmed -> p.amber
+                    CompactStatus.Failed -> p.error
+                    CompactStatus.Idle -> p.muted
+                }
+                Text(
+                    when {
+                        chat.control.running && !caps.compacting -> "等当前轮次结束后可压缩"
+                        else -> feedback.detail
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = detailColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Confirmation dialog before triggering `/compact`; bound to the active conversation to avoid cross-chat triggers. */
+@Composable
+internal fun CompactConfirmDialog(percent: Int?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val usage = if (percent != null) "（当前上下文已用约 $percent%）" else ""
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("压缩当前对话上下文？") },
+        text = { Text("把较早的对话整理成摘要，腾出上下文空间$usage。输入框里的草稿、图片和引用都会保留。") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("开始压缩") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/** Compact native dialog to set and start a Codex `/goal <objective>` on models without Persistent. */
+@Composable
+private fun CodexGoalDialog(initial: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    val valid = text.isNotBlank() && text.trim().lowercase() !in setOf("clear","status","pause","resume")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("设定长任务目标") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("会通过 /goal 启动目标任务，不影响输入框里现有的草稿和附件。", style = MaterialTheme.typography.bodySmall, color = LocalTeleply.current.muted)
+                TeleplyTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = "目标内容",
+                    placeholder = "例如：补齐测试并确认全部通过",
+                    singleLine = false,
+                    minLines = 2,
+                    maxLines = 5,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (valid) onConfirm(text.trim()) }, enabled = valid) {
+                Text(if (initial.isEmpty()) "启动目标" else "更新目标")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }

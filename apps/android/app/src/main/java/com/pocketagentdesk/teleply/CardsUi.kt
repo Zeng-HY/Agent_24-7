@@ -277,7 +277,13 @@ fun codexPlan(raw: JSONObject): JSONObject? = raw.optJSONObject("plan")?.takeIf 
 
 /** Whether [message] is [plan]'s own record (its id, or the record it came from). */
 fun codexPlanIs(plan: JSONObject, message: Message): Boolean {
-    val id = plan.string("id")
+    val id = plan.string("source_id").ifBlank { plan.string("id") }
+    if (id.isBlank()) return false
+    val turn = plan.string("turn_id")
+    if (turn.isNotBlank() && "turn_id" in message.details) {
+        val seen = details(message).string("turn_id")
+        if (seen.isNotBlank() && seen != turn) return false
+    }
     return message.id == id || "source_id" in message.details && details(message).string("source_id") == id
 }
 
@@ -327,7 +333,8 @@ fun CodexPlanCard(plan: JSONObject, chat: ComposerState, vm: ReaderViewModel, ws
                 val raw = runCatching { JSONObject(chat.control.raw) }.getOrDefault(JSONObject())
                 val current = raw.optJSONObject("settings") ?: JSONObject()
                 val chosen = runCatching { JSONObject(ws.saved).optJSONObject("settings") }.getOrNull() ?: current
-                vm.workspace.selectSettings(JSONObject(chosen.toString()).put("mode", "plan"), current)
+                val models = raw.optJSONObject("catalog")?.rows("models") { it }.orEmpty()
+                vm.workspace.selectSettings(codexSelectPlan(chosen, current, models), current, note = "已选计划模式，写下需要调整的地方")
                 vm.composer.focusInput("写下需要调整的地方…")
             }, enabled = !busy, modifier = Modifier.weight(1f))
         }

@@ -225,6 +225,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                 status = "running", app = app, created = job.created)
             state.value.device?.let { onChatActivity(it.id, app, row.id, row) }
         }
+        composer.onCompactionEnded={ k -> refreshRuntimeMeta(k) }
         workspace.created={ job -> jobCreated(job) }
         workspace.adopted={ job -> jobs.adopt(job) }
         jobs.settle={ job -> if(isNewPage(state.value.chat) && state.value.chat?.id==job.preview) finishJob(job) }
@@ -1399,6 +1400,21 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         commit(g) { it.copy(messages=kept(it,mergeMessages(it.messages,page.items,true)),cursor=page.cursor,older=page.hasMore) }
     }
     fun latest() = operation { g -> state.value.chat?.let { readChat(g,it) } }
+    /** Quietly refreshes page runtime metadata (e.g. context ring %) after compaction ends, without moving the list. */
+    private fun refreshRuntimeMeta(k: ChatKey) {
+        val service = api ?: return
+        viewModelScope.launch {
+            try {
+                val page = service.forSource(k.app).history(k.device, k.chat, count = 5)
+                mutable.update { cur ->
+                    if (cur.screen == Screen.Reading && cur.scope == k.scope && cur.device?.id == k.device && cur.app == k.app && cur.chat?.id == k.chat) {
+                        cur.copy(runtime = page.meta, chat = cur.chat?.withPageMeta(JSONObject(page.meta)))
+                    } else cur
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { }
+        }
+    }
     /** 展开全文: the whole of a message the page cut short, kept whole when the page is read again. */
     fun expand(message: Message) = operation { g ->
         val s=state.value

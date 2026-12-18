@@ -71,7 +71,7 @@ class ComposerSuggestionsTest {
         runCurrent()
         workspace.suggest(composerTrigger("/",1))
         runCurrent()
-        assertEquals(listOf("/compact","/plan"), workspace.suggestions.value.commands?.map { it.string("text") })
+        assertEquals(listOf("/compact","/plan","/goal","/persistent"), workspace.suggestions.value.commands?.map { it.string("text") })
         workspace.suggest(composerTrigger("\$固定",3))
         runCurrent()
         assertEquals("固定引用", workspace.suggestions.value.skills?.first()?.string("name"))
