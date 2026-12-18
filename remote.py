@@ -1784,16 +1784,24 @@ def main(argv: list[str] | None = None) -> int:
         for ip in local_addresses():
             print(f"手机打开：http://{ip}:{cfg['port']}/?t={token}", flush=True)
     print("按 Ctrl+C 结束。", flush=True)
+    import backend_lifecycle
+    released = backend_lifecycle.watch(server, claude_headless.begin_shutdown)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        claude_headless.begin_shutdown()
+        server.server_close()
+        if released:
+            released()
         close_agents(server)
         server.notifier.close()
         server.tasks.close()
         server.codex.close()
-        server.server_close()
+        # Keep the existing pipes serviced only until the last real Claude task finishes.
+        # The new server can bind immediately; it will see these sessions as occupied.
+        claude_headless.finish_shutdown()
     return 0
 
 

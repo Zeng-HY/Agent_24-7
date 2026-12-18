@@ -10,7 +10,7 @@ DOM = r"""
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const noop=()=>{},ids=new Map(),storage=new Map(),calls=[];
 class Element {
-  constructor(tag,text=''){this.tag=tag;this.textContent=text;this.children=[];this.parts=new Map();
+  constructor(tag,text=''){this.tag=tag;this.textContent=text;this.parentElement={};this.rows=4;this.children=[];this.parts=new Map();
     this.attrs={};this.style={};this.dataset={};this.classList={toggle:noop,add:noop,remove:noop};}
   set id(key){this.key=key;ids.set(key,this);}
   get id(){return this.key;}
@@ -18,19 +18,26 @@ class Element {
   append(...nodes){this.children.push(...nodes);}
   replaceChildren(...nodes){this.children=nodes;}
   prepend(n){this.children.unshift(n);}
-  before(){} after(){} addEventListener(){}
+  before(){} after(){} addEventListener(){} remove(){}
+  matches(){return false;}
+  contains(){return false;}
+  removeAttribute(k){delete this.attrs[k];}
+  insertBefore(n){this.prepend(n);}
   querySelector(key){if(!this.parts.has(key))this.parts.set(key,new Element(key));return this.parts.get(key);}
   querySelectorAll(tag){return this.children.filter(n=>n.tag===tag);}
 }
 global.window=global;
+global.requestAnimationFrame=fn=>fn();
+global.MutationObserver=class {observe(){} disconnect(){}};
+global.addEventListener=noop;
 global.el=(tag,cls,text)=>new Element(tag,text);
 global.$=id=>{if(!ids.has(id))new Element('div').id=id;return ids.get(id);};
 global.document=new Element('document');document.documentElement=el('html');document.body=el('body');document.head=el('head');
 global.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
-Object.assign(global,{cur:null,icon:()=>'',esc:x=>String(x??''),overlays:[],openSheet:noop,closeSheet:noop,
+Object.assign(global,{cur:null,Icons:{svg:()=>''},icon:()=>'',esc:x=>String(x??''),overlays:[],openSheet:noop,closeSheet:noop,
   convTimer:0,setInterval:noop,workspaceUI:{canPoll:()=>true,saveScene:noop},EFFORT:{},modelLabel:s=>s,
   readDraft:()=>'',toast:noop,Agents:{ids:()=>['claude'],list:()=>[{id:'claude'}],name:x=>x,icon:()=>'',
-  can:()=>true,cardLayout:id=>id==='claude'?'claude.v1':'',isLegacy:()=>true,settings:()=>['model']}});
+  can:()=>true,canNow:()=>true,modelDefault:()=>({}),cardLayout:id=>id==='claude'?'claude.v1':'',isLegacy:()=>true,settings:()=>['model']}});
 for(const name of ['updateSendButton','saveDraft','dismissOverlays','hideNote','renderRuntime',
   'updateConnection','autoGrow','renderMsgs','fitView','syncInert','pushUIState','replaceUIState'])global[name]=noop;
 function load(name){vm.runInThisContext(fs.readFileSync('static/'+name+'-ui.js','utf8'));}

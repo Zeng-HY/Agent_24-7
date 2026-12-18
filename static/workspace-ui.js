@@ -254,9 +254,10 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
     }
     if(failed){
       node.tabIndex=0;node.dataset.outboxRid=item.rid;node.setAttribute('aria-label','没发出去的消息');
-      const note=Array.from(item.note||'');
+      const priorWindowWarning=item.app==='claude' && /正开在电脑的 Claude 窗口里/.test(item.note||'');
+      const note=Array.from(priorWindowWarning?'上次发送时，这段对话被其他 Claude 进程占用。重发前会重新检查。':item.note||'');
       const reason=el('div','outbox-reason','没发出去'+(note.length?'：'+note.slice(0,80).join('')+(note.length>80?'…':''):''));
-      reason.title=item.note||'';
+      reason.title=priorWindowWarning?note.join(''):item.note||'';
       const time=new Date(item.started).toTimeString().slice(0,5);
       node.append(reason,el('div','outbox-attempts',(item.attempts>1?'已试 '+item.attempts+' 次 · ':'')+time));
       actions.hidden=false;

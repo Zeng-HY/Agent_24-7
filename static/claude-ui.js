@@ -96,8 +96,49 @@ function initializeclaudeUI(){
     }catch(e){toast(e.code==='busy'?'会话正在运行，请稍后再加入电脑 Claude 列表。':e.message,true);}
     finally{adoptBtn.disabled=false;}
   };
+  // Surface a previous worker before taking a send out of the editor. Rechecking never sends anything.
+  const ownership=el('div','claude-ownership');
+  ownership.id='claudeOwnership';ownership.hidden=true;
+  const whyBusy=el('span'),checkBusy=el('button','','重新检查');
+  whyBusy.setAttribute('role','status');whyBusy.setAttribute('aria-live','polite');
+  checkBusy.type='button';ownership.append(whyBusy,checkBusy);
+  document.querySelector('.cv-row').before(ownership);
+  const ownerStyle=el('style');
+  ownerStyle.textContent='.claude-ownership:not([hidden]){display:flex;align-items:center;gap:12px;margin:0 0 7px;padding:8px 12px;border-radius:13px;background:var(--mono-hov,var(--bg));color:var(--mono-tx2,var(--text));font-size:13px;line-height:1.5}.claude-ownership span{flex:1;min-width:0;overflow-wrap:anywhere}.claude-ownership button{border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:inherit;background:var(--mono-bg,var(--card));white-space:nowrap;font-size:12px;min-height:32px}.claude-ownership button:disabled{opacity:.6}@media(pointer:coarse){.claude-ownership button{min-height:44px}}';
+  document.head.append(ownerStyle);
+  let blockedID='',checkingID='';
+  function showOwnership(me,data){
+    if(!active(me))return;
+    const msg=data?.session_conflict?.text;
+    const blocked=typeof msg==='string' && !!msg && !data.running;
+    const cleared=blockedID===me.id && !blocked && data.available===true;
+    if(!blocked && !cleared && blockedID===me.id && !data.available)return;
+    ownership.hidden=!blocked;
+    whyBusy.textContent=blocked?msg:'';
+    blockedID=blocked?me.id:'';
+    checkBusy.disabled=checkingID===me.id;
+    checkBusy.textContent=checkBusy.disabled?'检查中…':'重新检查';
+    if(cleared)toast('占用已解除，可以手动发送了');
+  }
+  async function recheckOwnership(me){
+    if(!me||!active(me)||checkingID===me.id)return;
+    checkingID=me.id;checkBusy.disabled=true;checkBusy.textContent='检查中…';
+    try{
+      const data=await api('/api/claude/state?id='+encodeURIComponent(me.id)+'&fresh=1&silent=1',null,20000);
+      if(!active(me))return;
+      if(!data.available){toast(data.reason||'暂时无法核对占用情况',true);return;}
+      paint(me,data);
+      if(data.session_conflict)toast('对话仍被占用，草稿已保留');
+    }catch(e){if(active(me))toast(e.message,true);}
+    finally{
+      if(checkingID===me.id)checkingID='';
+      if(active(me)){checkBusy.disabled=false;checkBusy.textContent='重新检查';}
+    }
+  }
+  checkBusy.onclick=()=>recheckOwnership(cur);
   function paint(me,data){
     if(!active(me)||switchIdentity(me,data.canonical_id))return;
+    showOwnership(me,data);
     const input=$('cvText');
     if(data.keeper===true && data.background_tasks>0){
       input.placeholder=`后台还有 ${data.background_tasks} 个子任务在跑，回车会作为新一轮发给它`;
@@ -225,7 +266,7 @@ function initializeclaudeUI(){
     catch(e){modeBusy=null;await refresh(me,true);renderModes(me,e.message);}}
   model.onclick=openModels;effort.onclick=openModels;modeButton.onclick=openModes;
   open.onclick=async()=>{const me=cur;try{if(!isDesktopConsole())await openOnPC();await refresh(me,true);}catch(e){toast(e.message,true);}};
-  function onOpen(me){adoptBtn.hidden=true;actionSig='';currentData=null;ask=null;controls.hidden=!isClaude(me);note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';if(isClaude(me)){paint(me,cache.get(me.id)||{settings:{},available:true});refresh(me,true);}}
+  function onOpen(me){ownership.hidden=true;blockedID='';whyBusy.textContent='';adoptBtn.hidden=true;actionSig='';currentData=null;ask=null;controls.hidden=!isClaude(me);note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';if(isClaude(me)){paint(me,cache.get(me.id)||{settings:{},available:true});refresh(me,true);}}
   function closeMenu(){const target=menuTarget;menuTarget=null;if(target&&!cache.get(target.id)?.backend_managed)api('/api/claude/close-menu',{id:target.id}).catch(()=>{});}
   // A button of Claude's next-step box (10-16), as if clicked on the PC: the same button pressed there, or, where the box
   // there takes no click, a reply's words sent as a message. Done, the buttons give way to what was done at once; the card
@@ -255,7 +296,7 @@ function initializeclaudeUI(){
     const settled=!!data?.on_screen&&Array.isArray(data.tasks)&&!data.tasks.includes(node.dataset.title);
     node.classList.toggle('settled',settled);node.querySelector('.task-note').textContent=settled?'电脑上已经处理过了：开始了、在这里做了，或者关掉了。':'';
   }
-  window.claudeUI={onOpen,refresh,lastControl(me){return me&&cache.get(me.id)||null;},pressNext,pressTask,markTask,turnAnchor(){return currentData?.on_screen&&currentData?.running?currentData.turn_anchor:null;},onSheetClose(id){if(id===sheet.id)closeMenu();},onClose(){adoptBtn.hidden=true;controls.hidden=true;note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';closeMenu();ask=null;if(askOpen())closeSheet(askSheet.id);},renderQueue(){renderQueue();},
+  window.claudeUI={onOpen,refresh,showOwnership,recheckOwnership,lastControl(me){return me&&cache.get(me.id)||null;},pressNext,pressTask,markTask,turnAnchor(){return currentData?.on_screen&&currentData?.running?currentData.turn_anchor:null;},onSheetClose(id){if(id===sheet.id)closeMenu();},onClose(){adoptBtn.hidden=true;controls.hidden=true;note.hidden=true;stop.hidden=true;queue.hidden=true;queue.dataset.sig='';closeMenu();ask=null;if(askOpen())closeSheet(askSheet.id);},renderQueue(){renderQueue();},
     runtimeFor(value){const data=cur?.app==='claude'?cache.get(cur.id):null;return data?.runtime?.source==='desktop'&&Date.now()-data.observed_at<15000?data.runtime:value;}};
   setInterval(()=>refresh(),5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
   if(cur)onOpen(cur);

@@ -15,6 +15,7 @@ import time
 import webbrowser
 from urllib.parse import urlsplit
 
+import backend_lifecycle
 import relay_desktop as desktop
 import relay_updates as updates
 from relay_vault import load,save
@@ -177,13 +178,7 @@ class DesktopController:
         with self._backend_lock():
             proc = getattr(self, 'local_backend', None)
             self.local_backend = None
-            if proc is not None and proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=3)
+            backend_lifecycle.stop(proc)
 
     def _acquire_local_backend(self, cancel=None):
         with self._backend_lock():
@@ -203,12 +198,7 @@ class DesktopController:
                     if attempt + 1 < BACKEND_PROBE_TRIES and (waiter.wait(BACKEND_PROBE_GAP) or self.stop.is_set()):
                         return None
                 self._log('本机服务：进程还在但连探 3 次都没回应，先结束再重新启动')
-                existing.terminate()
-                try:
-                    existing.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    existing.kill()
-                    existing.wait(timeout=3)
+                backend_lifecycle.stop(existing)
                 self.local_backend = None
             proc = desktop.backend(self.cfg, cancel if cancel is not None else self.stop)
             self.local_backend = proc
@@ -569,9 +559,7 @@ class DesktopController:
                 if getattr(self, 'local_backend', None) is not None:
                     self._stop_local_backend()
                 elif owned is not None and owned.poll() is None:
-                    owned.terminate()
-                    try:owned.wait(timeout=5)
-                    except subprocess.TimeoutExpired:owned.kill();owned.wait(timeout=3)
+                    backend_lifecycle.stop(owned)
             self.online=False
 
     def check_update(self):

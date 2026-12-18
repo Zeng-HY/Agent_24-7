@@ -394,18 +394,18 @@ def backend(cfg,cancel=None):
     with socket.socket() as sock:
         if sock.connect_ex(('127.0.0.1',int(cfg['port'])))==0:
             raise ValueError('端口已被其他程序占用，未启动重复服务')
+    import backend_lifecycle
     env=os.environ.copy();env['AR_DATA_DIR']=str(DATA)
+    shutdown = backend_lifecycle.prepare(env)
     process=subprocess.Popen(command('--serve'),cwd=DATA,env=env,stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+    process._teleply_shutdown = shutdown
     for _ in range(50):
         if cancel is not None and cancel.is_set():break
         if healthy(cfg):return process
         if process.poll() is not None:break
         time.sleep(.2)
-    if process.poll() is None:
-        process.terminate()
-        try:process.wait(timeout=5)
-        except subprocess.TimeoutExpired:process.kill();process.wait(timeout=3)
+    backend_lifecycle.stop(process)
     raise ValueError('本机服务启动失败')
 
 

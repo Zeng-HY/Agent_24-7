@@ -1575,7 +1575,9 @@ class ClaudeAgent(Agent):
                 # 12-07: claude/catalog without fresh never opens the desktop's menus, so phones may read it ahead.
                 "catalog_quiet": True,
             }
-            payload.update(claude_headless.keeper_fields(tid))
+            payload.update(claude_headless.keeper_fields(tid, fresh=q.get("fresh") == "1" and sdk is None))
+            if sdk is not None or payload.get("running"):
+                payload.pop("session_conflict", None)
             handler._json(self.attach_capabilities_now(handler, tid, payload))
         except Exception as exc:
             handler._json({"error": str(exc)}, getattr(exc, "status", 400))

@@ -103,6 +103,7 @@ class DesktopConsoleBackendTests(unittest.TestCase):
         with patch("chats.find", return_value=fake_item), \
              patch("chats.conv_path", return_value=self.tpath), \
              patch("claude_control.settings", return_value={"model": "claude-opus-5-5", "effort": "high", "mode": "auto"}), \
+             patch("claude_headless.turn_owner", return_value=(101, 42)), \
              patch("claude_headless.is_busy_headless", return_value=True):
             st = ctrl.state(self.tid, fresh=True, silent=True)
 
@@ -119,7 +120,7 @@ class DesktopConsoleBackendTests(unittest.TestCase):
              patch("claude_headless.stop_headless", return_value=True) as stop_mock, \
              patch("claude_headless.is_busy_headless", return_value=False):
             res = ctrl.choose(self.tid, st["stop_token"])
-        stop_mock.assert_called_once_with(self.cli_id)
+        stop_mock.assert_called_once_with(self.cli_id, expected=(101, 42))
         self.assertTrue(res["ok"])
         self.assertTrue(res["killed"])
         desktop.run.assert_not_called()

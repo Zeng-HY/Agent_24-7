@@ -14,6 +14,10 @@
     const prefix = Agents.isLegacy?.(me.app) ? '/api/' : '/api/agents/';
     const state = await api(prefix + encodeURIComponent(me.app) + '/state?id=' +
       encodeURIComponent(me.id) + '&fresh=1&silent=1', null, 20000);
+    if(me.app==='claude' && state?.session_conflict?.text && !state.running){
+      window.claudeUI?.showOwnership?.(me,state);
+      throw Error(state.session_conflict.text);
+    }
     let intent = initial.intent;
     if (state && !state.modes_now) {
       if (!state.running) intent = 'send';

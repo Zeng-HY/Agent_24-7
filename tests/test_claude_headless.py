@@ -783,8 +783,8 @@ class ClaudeHeadlessTests(unittest.TestCase):
         handler = self._handler(self._no_window_desktop(), "img-strict")
         tid = item["id"]
         for occupied, words in (
-            ({self.seed_id.lower()}, "这段对话正开在电脑的 Claude 窗口里，这条消息没发出去。先在 Claude 窗口里关掉这段对话再发，或者分叉出一段新对话。"),
-            ({tid.lower()}, "这段对话正开在电脑的 Claude 窗口里，这条消息没发出去。先在 Claude 窗口里关掉这段对话再发，或者分叉出一段新对话。"),
+            ({self.seed_id.lower()}, "另一个 Claude 进程正在使用这段对话。草稿已保留，请等它释放后再发送。"),
+            ({tid.lower()}, "另一个 Claude 进程正在使用这段对话。草稿已保留，请等它释放后再发送。"),
             ({claude_headless.OCCUPANCY_UNKNOWN}, "现在查不到这段对话有没有开在电脑的 Claude 窗口里，为了不让两边同时写同一段对话，这条消息没发出去。过一会儿再试。"),
         ):
             with patch("claude_headless.can_run_headless", return_value=True), \

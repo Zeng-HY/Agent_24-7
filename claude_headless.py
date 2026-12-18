@@ -27,6 +27,7 @@ import subprocess
 import threading
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -101,8 +102,11 @@ _REFUSALS = {
                "电脑锁屏了，电脑上又没找到 Claude 的命令行程序，这条消息没发出去。解锁电脑后再发。"),
     "not_logged_in": ("电脑上的 Claude 命令行还没登录，这条消息没发出去。在电脑上运行一次 claude auth login 就能用。",
                       "电脑锁屏了，电脑上的 Claude 命令行又还没登录，这条消息没发出去。解锁电脑后再发；在电脑上运行一次 claude auth login，以后锁屏时也能发。"),
-    "open_in_window": ("这段对话正开在电脑的 Claude 窗口里，这条消息没发出去。先在 Claude 窗口里关掉这段对话再发，或者分叉出一段新对话。",
-                       "电脑锁屏了，这段对话又正开在电脑的 Claude 窗口里，这条消息没发出去。解锁电脑后再发，或者现在新建一段对话。"),
+    "open_in_window": ("另一个 Claude 进程正在使用这段对话。草稿已保留，请等它释放后再发送。",
+                       "电脑锁屏了，另一个 Claude 进程仍在使用这段对话。草稿已保留，释放后再发送。"),
+    "previous_worker": ("之前启动的 Claude 后台进程还在使用这段对话。草稿已保留，释放后再发送。",) * 2,
+    "detached_worker": ("旧 Claude 后台进程已与启动它的服务断开，仍占用此对话。草稿已保留，请先检查占用。",) * 2,
+    "desktop_session": ("Claude 客户端仍在使用此对话。请先在客户端结束这段会话，再回来发送。",) * 2,
     "unknown_window": ("现在查不到这段对话有没有开在电脑的 Claude 窗口里，为了不让两边同时写同一段对话，这条消息没发出去。过一会儿再试。",
                        "电脑锁屏了，又查不到这段对话有没有开在电脑的 Claude 窗口里，这条消息没发出去。解锁电脑后再发，或者现在新建一段对话。"),
 }
@@ -115,6 +119,7 @@ def _refusal(reason: str, locked: bool = False, tid: str = "", **fields) -> chat
 _LOCK = threading.RLock()
 _AUTH_CACHE: tuple[float, str, tuple[bool, int], bool] | None = None
 _OCCUPANCY_CACHE: tuple[float, set[str], set[str], bool] | None = None
+_OCCUPANCY_KIND: dict[str, str] = {}
 _LOG = None
 _ACTIVE_PIDS: set[int] = set()
 _ACTIVE_CLIS: set[str] = set()
@@ -128,6 +133,28 @@ KEEP_CLOSE_WAIT = 10
 _KEEP = [True]
 _KEEPERS: dict[str, dict] = {}
 _sweeper = None
+_DRAINING = threading.Event()
+
+
+def begin_shutdown():
+    """Stop taking new turns. Leave queued drafts on disk for drop_stale_next_turns."""
+    with _LOCK:
+        _DRAINING.set()
+
+
+def finish_shutdown():
+    """Drain owned streams without detaching the controller's live turns or replaying queued text."""
+    while True:
+        with _LOCK:
+            live = {key: proc for key, proc in _ACTIVE_PROCS.items() if proc.poll() is None}
+            if not live:
+                return
+            idle = [(key, entry) for key, entry in _KEEPERS.items()
+                    if key in live and not entry["busy"]]
+        for key, entry in idle:
+            if not open_subagents(entry.get("tpath")):
+                _close_keeper(key, entry, idle_only=True)
+        time.sleep(1 if idle else .25)
 
 
 def keep_enabled() -> bool:
@@ -140,6 +167,26 @@ def set_keep_enabled(value: bool):
         _KEEP[0] = value
 
 
+@lru_cache(maxsize=2048)
+def _workflow_done(path, stamp, meta_stamp):
+    """A workflow may end with a tool result, without an assistant end_turn."""
+    try:
+        if meta_stamp:
+            meta = json.loads(path.with_suffix(".meta.json").read_bytes())
+            if isinstance(meta,dict) and meta.get("finished") is True:
+                return True
+        lines,_ = chats.read_tail(path,32 << 10)
+        last = json.loads(lines[-1]) if lines else None
+        if not isinstance(last,dict):
+            return False
+        if last.get("toolEndsTurn") is True:
+            return True
+        return (last.get("type")=="assistant" and isinstance(last.get("message"),dict)
+                and last["message"].get("stop_reason") in ("end_turn","stop_sequence"))
+    except (OSError,ValueError):
+        return False
+
+
 def open_subagents(tpath) -> int:
     if not tpath:
         return 0
@@ -148,6 +195,17 @@ def open_subagents(tpath) -> int:
         return 0
     cutoff = time.time() - KEEP_STALE_SECONDS
     count = 0
+    if (directory / "workflows").is_dir():
+        from agents.claude import _child_stamps
+        try:
+            stamps = {name:(size,mtime) for name,size,mtime in _child_stamps(directory)}
+        except OSError:
+            stamps = {}
+        for name,stamp in stamps.items():
+            if (name.startswith("workflows/") and name.endswith(".jsonl")
+                    and stamp[1] > cutoff * 1e9
+                    and not _workflow_done(directory / name, stamp, stamps.get(name[:-6]+".meta.json"))):
+                count += 1
     for log in directory.glob("agent-*.jsonl"):
         try:
             if log.stat().st_mtime < cutoff:
@@ -168,7 +226,7 @@ def _close_keeper(key, expected=None, idle_only=False):
         entry = _KEEPERS.get(key)
         if not entry or (expected is not None and entry is not expected):
             return
-        if idle_only and (entry["busy"] or key in _NEXT_TURN_CTX):
+        if idle_only and (entry["busy"] or (key in _NEXT_TURN_CTX and not _DRAINING.is_set())):
             return
         proc = _KEEPERS.pop(key)["proc"]
     try:
@@ -194,9 +252,11 @@ def _enforce_limit(keep):
             live = [(key, entry) for key, entry in _KEEPERS.items() if entry["proc"].poll() is None]
             if len(live) <= KEEP_MAX:
                 return
-            key, victim = min(((k, e) for k, e in live if k != keep),
-                              key=lambda pair: (pair[1]["busy"], pair[1]["used"]))
-        _close_keeper(key, victim)
+            candidates = [(k,e) for k,e in live if k != keep and not e["busy"] and k not in _NEXT_TURN_CTX]
+            if not candidates:
+                return
+            key, victim = min(candidates, key=lambda pair: pair[1]["used"])
+        _close_keeper(key, victim, idle_only=True)
 
 
 def _turn_ended(key, proc):
@@ -223,7 +283,7 @@ def _keeper_sweep():
                 _sweeper = None
                 return
             candidates = []
-            for key, entry in list(_KEEPERS.items())[:KEEP_MAX]:
+            for key, entry in list(_KEEPERS.items()):
                 if entry["proc"].poll() is not None:
                     del _KEEPERS[key]
                 elif not entry["busy"]:
@@ -251,6 +311,8 @@ def _register_keeper(key, entry):
 def send_to_keeper(cli_id, user_msg):
     key = cli_id.lower()
     with _LOCK:
+        if _DRAINING.is_set():
+            raise chats.InputNotSubmitted("遥应正在重启，草稿已保留。请在重连后发送。")
         entry = _KEEPERS.get(key)
         if not entry:
             return None
@@ -272,7 +334,7 @@ def send_to_keeper(cli_id, user_msg):
     return receipt
 
 
-def keeper_fields(tid):
+def keeper_fields(tid, *, fresh=False):
     try:
         item = chats.find("claude", tid)
     except chats.ChatError:
@@ -281,7 +343,12 @@ def keeper_fields(tid):
     with _LOCK:
         entry = _KEEPERS.get(key)
         alive = bool(entry and entry["proc"].poll() is None)
-    return {"background_tasks": open_subagents(chats.conv_path({"app": "claude", **item})), "keeper": alive}
+    fields = {"background_tasks": open_subagents(chats.conv_path({"app": "claude", **item})), "keeper": alive}
+    if item.get("headless") is True and key and not alive:
+        conflict = occupancy_problem(tid, key, fresh=fresh)
+        if conflict:
+            fields["session_conflict"] = conflict
+    return fields
 
 
 
@@ -290,6 +357,7 @@ def reset_caches() -> None:
     with _LOCK:
         _AUTH_CACHE = None
         _OCCUPANCY_CACHE = None
+        _OCCUPANCY_KIND.clear()
 
 
 def _version_key(exe: Path) -> tuple:
@@ -479,6 +547,58 @@ def _scan_claude_processes() -> tuple[list[tuple[int, int, str]], bool]:
         return [], False
 
 
+def _parent_gone(pid):
+    """Only a confirmed missing Windows parent is reported as detached; access denied is unknown."""
+    if os.name != "nt" or not pid:
+        return False
+    try:
+        import win32api
+        import win32event
+        handle = win32api.OpenProcess(0x00100000, False, pid)
+        try:
+            return win32event.WaitForSingleObject(handle, 0) == win32event.WAIT_OBJECT_0
+        finally:
+            handle.Close()
+    except Exception as exc:
+        return getattr(exc, "winerror", None) == 87
+
+
+def _cli_targets(command):
+    # A fork reads its parent's history but writes only the new session, including while kept alive.
+    matches = list(_CLI_ID_ARG_RE.finditer(command))
+    if "--fork-session" in command.split():
+        matches = [m for m in matches if m[0].startswith("--session-id")]
+    return {m[1].lower() for m in matches}
+
+
+def _owner_kind(command, parent, host):
+    if host:
+        return "desktop_session"
+    if all(flag in command for flag in ("--input-format stream-json", "--output-format stream-json",
+                                         "--permission-prompts host", "--verbose")):
+        return "detached_worker" if _parent_gone(parent) else "previous_worker"
+    return "open_in_window"
+
+
+def _fresh_occupancy():
+    global _OCCUPANCY_CACHE
+    with _LOCK:
+        _OCCUPANCY_CACHE = None
+        _OCCUPANCY_KIND.clear()
+
+
+def occupancy_problem(tid, cli_id, *, fresh=False):
+    if fresh:
+        _fresh_occupancy()
+    occupied = desktop_occupied_cli_ids()
+    keys = (str(cli_id).lower(), str(tid).lower())
+    if not any(key and key in occupied for key in keys):
+        return None
+    with _LOCK:
+        code = next((_OCCUPANCY_KIND[key] for key in keys if key in _OCCUPANCY_KIND), "open_in_window")
+    return {"code":code, "text":_REFUSALS[code][0]}
+
+
 def desktop_occupancy(*, force: bool = False) -> tuple[set[str], set[str], bool]:
     """Conversations held by a claude.exe that Teleply did not start.
 
@@ -499,20 +619,31 @@ def desktop_occupancy(*, force: bool = False) -> tuple[set[str], set[str], bool]
     cli_ids: set[str] = set()
     host_ids: set[str] = set()
     registered: set[int] = set()
+    parents = {pid:ppid for pid,ppid,_ in procs}
+    kinds = {}
     for pid, cli, host in registry:
         if pid in own_pids or (scan_ok and pid not in foreign):
             continue  # ours, or no longer running
         registered.add(pid)
+        reason = _owner_kind(foreign.get(pid,""), parents.get(pid), host)
+        for key in (cli, host):
+            if key:
+                kinds[key] = reason
         if cli:
             cli_ids.add(cli)
         if host:
             host_ids.add(host)
     for pid, cmd in foreign.items():
-        found = [m.group(1).lower() for m in _CLI_ID_ARG_RE.finditer(cmd)]
+        found = _cli_targets(cmd)
+        for key in found:
+            if key not in kinds:
+                kinds[key] = _owner_kind(cmd, parents.get(pid), "")
         cli_ids.update(found)
         if not found and pid not in registered and "--input-format" in cmd and "stream-json" in cmd:
             known = False  # a session process nobody can name: do not guess
     with _LOCK:
+        _OCCUPANCY_KIND.clear()
+        _OCCUPANCY_KIND.update(kinds)
         _OCCUPANCY_CACHE = (time.monotonic(), set(cli_ids), set(host_ids), known)
     return cli_ids, host_ids, known
 
@@ -552,6 +683,8 @@ def enqueue_next_turn(server, item, cli_id, tid, text, images, request_id, draft
     key = cli_id.strip().lower()
     path = _queue_path(key)
     with _LOCK:
+        if _DRAINING.is_set():
+            raise chats.InputNotSubmitted("遥应正在重启，消息没有排队。请在重连后发送。")
         data = json.loads(path.read_bytes()) if path.exists() else dict(cli_id=key, tid=tid, items=[])
         items = data["items"]
         if not any(row["request_id"] == request_id for row in items):
@@ -599,7 +732,7 @@ def cancel_next_turn(cli_id, request_id):
 def _flush_next_turn(key):
     from types import SimpleNamespace
     with _LOCK:
-        if key not in _NEXT_TURN_CTX:
+        if _DRAINING.is_set() or key not in _NEXT_TURN_CTX:
             return
         proc = _ACTIVE_PROCS.get(key)
         if proc is not None and proc.poll() is None and _KEEPERS.get(key, {}).get("busy", True):
@@ -1282,18 +1415,17 @@ def _spawn_turn(
         args.extend(["--permission-mode", perm_cli])
 
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    proc = subprocess.Popen(
-        args,
-        cwd=cwd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=flags,
-    )
     with _LOCK:
+        if _DRAINING.is_set():
+            raise chats.InputNotSubmitted("遥应正在重启，未启动新任务。请在重连后再发。")
+        existing = _ACTIVE_PROCS.get(cli_id.lower())
+        if existing and existing.poll() is None:
+            raise _refusal("busy")
+        proc = subprocess.Popen(
+            args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+            creationflags=flags,
+        )
         _ACTIVE_PIDS.add(proc.pid)
         _ACTIVE_CLIS.add(cli_id.lower())
         _ACTIVE_PROCS[cli_id.lower()] = proc
@@ -1301,6 +1433,21 @@ def _spawn_turn(
     errors: list[str] = []
     exited = threading.Event()
     got_result = threading.Event()
+
+    # stderr is a separate pipe. Leaving it full until stdout EOF can block a long-running child.
+    stderr_done = threading.Event()
+    def _stderr():
+        try:
+            if proc.stderr is not None:
+                tail = ""
+                while chunk := proc.stderr.read(8192):
+                    tail = (tail + chunk)[-8192:]
+                if tail.strip():
+                    errors.append(tail.strip())
+        except (OSError, ValueError):
+            pass
+        finally:
+            stderr_done.set()
 
     def _drain() -> None:
         try:
@@ -1320,11 +1467,9 @@ def _spawn_turn(
                             got_result.set()
                         if keep_open and evt.get("type") == "result":
                             _turn_ended(cli_id.lower(), proc)
-            if proc.stderr is not None:
-                err_txt = proc.stderr.read().strip()
-                if err_txt:
-                    errors.append(err_txt)
-            proc.wait(timeout=5)
+            # A closed stream is not evidence that the process has exited.
+            proc.wait()
+            stderr_done.wait(.3)
             if proc.returncode == 0 and not errors:
                 got_result.set()
         except Exception:
@@ -1370,6 +1515,7 @@ def _spawn_turn(
             pass
         raise chats.InputNotSubmitted("未能向后台 Claude 进程写入消息，尚未发送") from exc
 
+    threading.Thread(target=_stderr, name=f"claude-stderr-{cli_id[:8]}", daemon=True).start()
     threading.Thread(target=_drain, name=f"claude-headless-{cli_id[:8]}", daemon=True).start()
     return proc, errors, exited, got_result
 
@@ -1570,10 +1716,14 @@ def send_existing_headless(
             raise _refusal("not_logged_in", locked, tid=tid)
         return None
 
+    # A send must never trust an idle snapshot from before a desktop resume, or reject a just-released one.
+    _fresh_occupancy()
     occupied = desktop_occupied_cli_ids()
     if cli_id.lower() in occupied or tid.lower() in occupied:
         if strict:
-            raise _refusal("open_in_window", locked, tid=tid)
+            with _LOCK:
+                reason = _OCCUPANCY_KIND.get(cli_id.lower()) or _OCCUPANCY_KIND.get(tid.lower()) or "open_in_window"
+            raise _refusal(reason, locked, tid=tid)
         return None
     if OCCUPANCY_UNKNOWN in occupied and not headless_born:
         # Nobody can tell whether Claude Desktop holds it. One Teleply created is not in a window unless Desktop
