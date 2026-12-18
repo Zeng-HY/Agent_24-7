@@ -492,6 +492,11 @@ class Shell:
         args.Cancel = True
         if not self._is_embedded_console(sender.Source):
             return
+        if uri == 'agentremote-action://client-account':
+            # Display the existing account page only. Never initiate a binding from the workbench.
+            if self.console_showing and self.c.binding.get('device'):
+                self.begin_invoke(lambda: self._handle_app_action('account'))
+            return
         if uri == 'agentremote-action://client-settings':
             if self.console_showing:
                 self.begin_invoke(lambda: self._handle_app_action('toggle-settings'))
@@ -713,16 +718,29 @@ class Shell:
                     self.local.CoreWebView2.ExecuteScriptAsync('document.documentElement.dataset.theme=' + json.dumps(theme_val))
             else:
                 self._last_local_theme = None
+            if self.enable_console and self.console_ready.is_set() and self.console is not None:
+                core = self.console.CoreWebView2
+                if self._is_embedded_console(core.Source):
+                    info = self._console_identity()
+                    if getattr(self, '_last_console_identity', None) != info:
+                        self._last_console_identity = info
+                        core.ExecuteScriptAsync('window.consoleSettings?.setDevice(' + info + ')')
         self.invoke(render)
+
+    def _console_identity(self):
+        # Never pass through the binding object, origin, device ID or key.
+        binding = getattr(self.c, 'binding', None) or {}
+        site = desktop.site_of(binding.get('origin', ''))
+        return json.dumps(dict(bound=bool(binding.get('device')), site=site or 'custom'))
 
     def _console_loaded(self, sender, args):
         if not args.IsSuccess or not self._is_embedded_console(sender.Source):
             return
         # Only the top-level loopback workbench is wired. The local resource
         # filter below consumes this signal without exposing a host bridge.
+        sender.ExecuteScriptAsync('window.consoleSettings?.nativeReady(' + self._console_identity() + ')')
         sender.ExecuteScriptAsync("""
         (() => {
-          window.consoleSettings?.nativeReady();
           if (window.__tpThemeSync || !window.TeleplyTheme) return;
           window.__tpThemeSync = true;
           let last;

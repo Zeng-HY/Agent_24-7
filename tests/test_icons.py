@@ -11,7 +11,7 @@ from test_web_antigravity import render_page
 NAMES = set("""
 activity app-window arrow-down arrow-left arrow-up bookmark box check chevron-down chevron-left
 chevron-right clipboard-copy clock columns-2 copy download ellipsis external-link file file-code file-text folder folder-input folder-open folder-output folder-plus git-branch grip-vertical image link list-checks list-filter loader-circle menu message-square message-square-plus message-square-quote message-square-text messages-square mic monitor monitor-smartphone
-panel-left panel-right panel-right-open pencil pin pin-off plus refresh-cw search send settings
+panel-left panel-right panel-right-open pencil pin pin-off plus profile refresh-cw search send settings
 sheet signal-high sparkles square square-pen sun-moon ungroup unlink x
 """.split())
 

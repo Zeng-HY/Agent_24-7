@@ -80,6 +80,7 @@
     const dot = $('serviceDot'), status = $('serviceStatus');
     if (dot && status) {
       sideFoot.replaceChildren(dot, status, footActions);
+      window.consoleSettings?.mountAccount?.(sideFoot, dot, status);
       formatDesktopServiceStatus();
     }
 

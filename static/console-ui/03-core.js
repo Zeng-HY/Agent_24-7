@@ -196,7 +196,7 @@
   consoleSettingsBtn.setAttribute('aria-label', '设置');
   consoleSettingsBtn.title = '设置';
   consoleSettingsBtn.innerHTML = icon('settings');
-  consoleSettingsBtn.onclick = () => openSheet('settingsSheet');
+  consoleSettingsBtn.onclick = () => window.consoleSettings ? window.consoleSettings.toggle() : openSheet('settingsSheet');
   footActions.append(refreshBtn, consoleSettingsBtn);
 
   // Target group badge inside #newSheet .sh-head

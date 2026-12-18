@@ -293,6 +293,7 @@ window.renderTopbar = state => {
 
   document.getElementById('skip').hidden = !state.step;
   document.getElementById('settingsBtn').hidden = !!state.step;
+  document.getElementById('settingsBtn').title = state.consoleActive ? '设置  Ctrl+,' : '客户端与账号设置';
   const backVisible = !!state.backVisible;
   document.getElementById('backBtn').hidden = !backVisible;
   document.getElementById('brandMark').hidden = backVisible;

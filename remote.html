@@ -1697,6 +1697,7 @@ function openSheet(id, anchor = null, fromHistory = false) {
   if (id === 'convMenu') window.consoleInput?.syncMenuStop?.();
   if (['attachmentMenu','newAddMenu','referenceMenu'].includes(id)) window.consoleSettings?.prepareAddMenu(id);
   if (id === 'settingsSheet') {
+    window.consoleSettings?.beforeOpen?.();
     window.delegationUI?.loadSettings();
   }
   overlays.push({id,trigger,anchor});

@@ -129,3 +129,163 @@ html[data-console="1"] :is(#voiceTermsSheet,#voiceEntrySheet) {
   & #voiceTermList .setting-group {background:none;border:none}
   & #voiceTermList .setting-row {min-height:34px}
 }
+
+/* Fixed entry points shared by all desktop appearances. */
+html[data-console="1"] {
+  & .desk-avatar {
+    position:relative;display:grid;place-items:center;flex:none;width:29px;height:29px;
+    color:var(--mono-link,var(--blue));background:color-mix(in srgb,currentColor 11%,transparent);
+    border-radius:50%;
+  }
+  & #consoleSidebar .console-side-foot {min-height:61px;padding:5px 9px;gap:3px}
+  & #consoleSidebar .desk-profile {
+    flex:1;min-width:0;padding:6px;min-height:48px;display:flex;align-items:center;
+    gap:10px;justify-content:flex-start;background:transparent;border:0;border-radius:var(--tp-r-sm);
+    color:var(--mono-tx,var(--text));text-align:left;font:400 13px/18px var(--console-ui-font);box-shadow:none;
+  }
+  & .desk-avatar > span {font:600 14px var(--console-ui-font)}
+  & .desk-profile-text {flex:1;min-width:0;display:grid;gap:1px}
+  & .desk-profile-name {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+  & #consoleSidebar .desk-profile:hover {background:var(--console-side-hover)}
+  & .desk-profile #serviceStatus {color:var(--mono-tx3,var(--muted));font:400 12px/16px var(--console-ui-font)}
+  & .desk-profile #serviceDot {position:absolute;bottom:0;right:0;width:8px;height:8px;box-shadow:0 0 0 2px var(--console-side-canvas)}
+  & .desk-profile > svg {flex:none;color:var(--mono-tx3,var(--muted))}
+  & .desk-keys {display:inline-flex;gap:4px;align-items:center;margin-left:auto;flex:none}
+  & .desk-keys kbd {
+    display:inline-grid;place-items:center;min-width:20px;min-height:21px;
+    padding:1px 5px;box-sizing:border-box;font:400 12px/17px var(--console-ui-font);
+    background:var(--mono-sf,var(--panel-bg));color:var(--mono-tx2,var(--muted));border-radius:var(--tp-r-xs);
+  }
+  & #deskAccountMenu .box {
+    width:min(282px,calc(100vw - 24px));max-height:min(420px,calc(100dvh - 28px));overflow:auto;
+    background:var(--mono-menu,var(--card));color:var(--mono-tx,var(--text));
+    border:1px solid var(--mono-bd,var(--line));border-radius:var(--tp-r-md);
+    box-shadow:0 8px 36px #10141a14,0 2px 8px #10141a0c;padding:6px;
+  }
+  & .desk-profile-heading {display:flex;gap:12px;align-items:center;padding:9px 10px 13px;margin-bottom:5px;border-bottom:1px solid var(--line)}
+  & .desk-profile-heading > div {min-width:0}
+  & .desk-profile-heading strong {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:600 14px/21px var(--console-ui-font)}
+  & .desk-profile-heading small {display:block;color:var(--mono-tx3,var(--muted));font:400 12px/18px var(--console-ui-font)}
+  & #deskAccountMenu :is(.desk-native,.desk-account-item){
+    display:flex;align-items:center;justify-content:flex-start;gap:11px;
+    width:100%;box-sizing:border-box;padding:8px 11px;min-height:37px;
+    border:0;border-radius:var(--tp-r-sm);background:none;box-shadow:none;
+    color:inherit;text-decoration:none;font:400 14px/21px var(--console-ui-font);
+  }
+  & #deskAccountMenu .desk-native {justify-content:space-between;color:var(--mono-link,var(--blue))}
+  & #deskAccountMenu :is(.desk-account-item,.desk-native):hover {background:var(--console-side-hover)}
+  & #deskHint:not([hidden]){
+    position:fixed;pointer-events:none;z-index:2147483645;display:flex;align-items:center;gap:10px;
+    padding:6px 10px;max-width:min(360px,calc(100vw - 16px));box-sizing:border-box;
+    border-radius:var(--tp-r-sm);background:#202124;color:#fff;
+    box-shadow:0 3px 12px #0002,0 1px 3px #0001;font:400 13px/19px var(--console-ui-font);
+    overflow-wrap:anywhere;
+  }
+  &[data-theme="dark"] #deskHint:not([hidden]) {background:#efefed;color:#242424}
+  & #deskHint .desk-keys {gap:2px}
+  & #deskHint .desk-keys kbd {color:inherit;background:color-mix(in srgb,currentColor 15%,transparent);min-height:19px;min-width:17px;padding:0 5px}
+  & #settingsSheet.desk-settings {
+    & .desk-info-row,& .desk-settings-panel .desk-native {
+      display:flex;justify-content:space-between;gap:18px;min-height:48px;align-items:center;
+      font:inherit;border-bottom:1px solid var(--ds-line);overflow-wrap:anywhere;
+    }
+    & .desk-info-row > :last-child {color:var(--ds-dim);text-align:right}
+    & .desk-naming small {display:block;color:var(--ds-dim);font:400 13px/20px var(--console-ui-font)}
+    & .desk-naming #deskDisplayName {width:clamp(105px,34%,228px);min-width:0;text-align:left;flex:0 0 auto;padding:7px 10px;color:var(--ds-ink)}
+    & .desk-avatar {background:color-mix(in srgb,currentColor 12%,transparent)}
+    & .desk-native {color:var(--mono-link,var(--blue));text-decoration:none}
+    & .desk-native:hover {text-decoration:underline}
+    & .desk-settings-panel .desk-native svg {flex:none}
+    & .desk-no-result {color:var(--ds-dim);padding:12px}
+    & .desk-settings-back,& .desk-setting-search,& .desk-pane-note {display:none}
+    & .console-preference small {display:block;color:var(--ds-dim);font:400 13px/20px var(--console-ui-font);margin-top:4px}
+  }
+  &:not([data-console-design="mono"]) #settingsSheet .desk-advanced {display:none}
+}
+
+/* The conversation and preferences share one window. No dimmed canvas on a wide desktop. */
+html[data-console="1"][data-console-design="mono"] #settingsSheet.desk-settings {
+  & .desk-pane-note {display:block;font:400 14px/22px var(--console-ui-font);color:var(--ds-dim);margin:5px 0 30px}
+  & .desk-settings-panel > h2:first-child {color:var(--ds-ink);margin:0;font:600 23px/32px var(--console-ui-font)}
+  & .desk-settings-panel .console-preference {min-height:58px}
+  & .desk-settings-panel .theme-title {font:600 14px/22px var(--console-ui-font);color:var(--ds-ink);margin-bottom:14px}
+  & .desk-settings-panel .setting-note {font-size:13px;line-height:1.65}
+  & .desk-settings-panel .setting-row {min-height:50px}
+  & .desk-settings-content .console-preference select {height:34px;border-radius:var(--tp-r-sm);padding-inline:10px}
+  @media(min-width:761px) {
+    background:var(--ds-paper);font:400 14px/1.6 var(--console-ui-font);
+    & > .box {
+      width:100%;height:100%;inset:0;transform:none!important;
+      grid-template-columns:clamp(228px,21vw,308px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+      border:0;box-shadow:none;border-radius:0;
+    }
+    & .sh-head {display:none}
+    & .desk-settings-nav {padding:14px;gap:13px;overflow-y:auto;scrollbar-width:thin}
+    & .desk-settings-back {
+      display:flex;align-items:center;justify-content:flex-start;gap:10px;color:var(--ds-ink);
+      border:0;background:none;border-radius:var(--tp-r-sm);font:inherit;
+      min-height:38px;padding:8px 11px;box-shadow:none;
+    }
+    & .desk-settings-back:hover {background:var(--mono-hov)}
+    & .desk-setting-search {
+      display:flex;align-items:center;gap:8px;color:var(--mono-tx3);background:var(--ds-in);
+      border:1px solid var(--mono-bd2);border-radius:var(--tp-r-sm);padding:0 11px;min-height:36px;
+    }
+    & .desk-setting-search:focus-within {border-color:var(--mono-link)}
+    & .desk-setting-search > input {flex:1;min-width:0;min-height:32px;padding:0;font:inherit;border:0;outline:0;background:none;box-shadow:none}
+    & .desk-tab {min-height:39px;gap:12px;color:var(--ds-ink);font-size:14px;padding:8px 12px}
+    & .desk-tab svg {color:var(--ds-dim)}
+    & .desk-tab[aria-selected=true] svg {color:var(--mono-link)}
+    & #desk-tab-device {margin-bottom:9px}
+    & #desk-tab-keys {margin-top:10px}
+    & #settingsBody {padding:clamp(30px,6vh,72px) clamp(24px,5vw,92px) 48px}
+    & .desk-settings-panel {max-width:760px;margin:auto}
+    & .desk-settings-panel :is(.setting-row,.console-preference,.desk-info-row,.desk-native) {
+      min-height:62px;padding:12px 2px;box-sizing:border-box;border:0;
+      border-bottom:1px solid var(--ds-line);border-radius:0;font-size:14px;
+    }
+    & .desk-settings-panel button.setting-row {padding-inline:6px}
+    & .desk-settings-panel .console-preference select {width:190px;flex:none}
+    & #desk-page-appearance .theme-choices {
+      display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;width:100%;
+      padding:0;background:transparent;border:0;margin:0 0 24px;
+    }
+    & .theme-choices button {
+      min-width:0;height:auto;display:flex;flex-direction:column;align-items:stretch;gap:10px;
+      text-align:center;background:none;box-shadow:none;padding:3px;font-size:14px;
+    }
+    & .theme-choices button::before {
+      --card:#fff;--side:#f1f1f2;--ink:#c8cad0;--focus:#dcdee5;--box:#f0f1f5;
+      content:"";display:block;height:clamp(80px,10.5vw,132px);border:1px solid var(--mono-bd2);
+      border-radius:var(--tp-r-md);
+      background:
+        linear-gradient(var(--ink) 0 0) 6% 12%/12% 5%,
+        linear-gradient(var(--focus) 0 0) 5% 34%/20% 10%,
+        linear-gradient(var(--ink) 0 0) 6% 50%/13% 3%,
+        linear-gradient(var(--ink) 0 0) 6% 61%/16% 3%,
+        linear-gradient(var(--box) 0 0) 84% 17%/27% 11%,
+        linear-gradient(var(--ink) 0 0) 66% 40%/43% 4%,
+        linear-gradient(var(--ink) 0 0) 59% 51%/36% 4%,
+        linear-gradient(var(--box) 0 0) 77% 87%/54% 17%,
+        linear-gradient(90deg,var(--side) 29%,var(--card) 29%);
+      background-repeat:no-repeat;
+    }
+    & .theme-choices button[data-theme-choice="dark"]::before {
+      --card:#262728;--side:#1a1b1d;--ink:#666970;--focus:#393d42;--box:#424549;
+    }
+    & .theme-choices button[data-theme-choice="system"]::before {
+      --side:#232427;--focus:#53555a;--box:#e5e7eb;--ink:#a4a7ae;
+    }
+    & .theme-choices button[aria-checked=true]::before {outline:2px solid var(--mono-link);outline-offset:2px}
+    & .theme-choices button:hover::before {border-color:var(--mono-link)}
+    & .desk-client-link {margin-top:auto;font-size:13px;color:var(--ds-dim)}
+  }
+  @media(max-width:760px) {
+    & > .box {inset:0;width:100%;height:100%;max-height:100%;transform:none!important;border:0;border-radius:0;box-shadow:none}
+    & .desk-settings-nav {scrollbar-width:thin}
+    & .desk-settings-nav .desk-tabs {overflow:visible}
+  }
+  @media(min-width:621px) and (max-width:760px) {
+    & > .box {height:100%}
+  }
+}
