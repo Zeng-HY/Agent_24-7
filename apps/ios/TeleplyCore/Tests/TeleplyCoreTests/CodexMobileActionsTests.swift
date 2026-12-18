@@ -432,7 +432,9 @@ struct CodexMobileActionsTests {
 
         let record = chat.submissions.first
         #expect(record?.label == "已接收")
-        #expect(jsonValue(record?.body ?? "{}")[SendNote.command].isNull)
+        let payload = jsonValue(record?.body ?? "{}")
+        let command = payload[SendNote.command]
+        #expect(command.isNull)
         #expect(outboxSends(chat.submissions, messages: [], now: 1_800_000_010_000).map(\.request) == ["req-1"])
     }
 
