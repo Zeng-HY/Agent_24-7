@@ -326,6 +326,12 @@ struct ConversationView: View {
     /// it; a new assistant also needs `stop` now (handoff 3.4).
     private func canStop(_ control: Control) -> Bool {
         let app = model.conversation.key?.app ?? model.app
+        if app == "codex" {
+            if control.turn.isEmpty { return false }
+            if control.capabilitiesNow.isObject, control.capabilitiesNow.has("stop"), !control.capabilitiesNow["stop"].bool() {
+                return false
+            }
+        }
         return control.running && model.offersStop(app)
             && (app != "claude" || !control.raw["stop_token"].string().isEmpty)
     }
@@ -523,7 +529,7 @@ private struct ConversationMenu: View {
         let runtime = runtimeOf(app: model.app, control: control.raw, page: model.runtime)
         HStack(spacing: 0) {
             if let percent = contextPercent(runtime) {
-                ContextRing(percent: percent) { runtimeShown = true }
+                ContextRing(percent: percent, compacting: control.compacting) { runtimeShown = true }
             }
             Menu {
                 if model.canOpenSideChat {

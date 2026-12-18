@@ -53,6 +53,7 @@ public enum Labels {
         case "medium": return english ? "Medium" : "中"
         case "high": return english ? "High" : "高"
         case "xhigh", "max": return english ? "Extra high" : "极高"
+        case "persistent": return "∞"
         default: return value
         }
     }

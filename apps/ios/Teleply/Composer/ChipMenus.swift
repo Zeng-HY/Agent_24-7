@@ -139,6 +139,7 @@ struct ModelMenu: View {
     private func codex(raw: JSONValue, current: JSONValue) -> some View {
         let saved = model.workspace.saved
         let chosen = saved["settings"].isObject ? saved["settings"] : current
+        let actions = model.codexMobileActions
         let models = raw["catalog"]["models"].array
         if models.isEmpty {
             Text("暂无可选模型")
@@ -147,22 +148,24 @@ struct ModelMenu: View {
             let id = row["id"].string()
             CheckRow(title: row["name"].string().isEmpty ? id : row["name"].string(), on: id == chosen["model"].string()) {
                 guard id != chosen["model"].string() else { return }
-                var next = chosen.object
-                next["model"] = .string(id)
-                next["effort"] = .string(row["default_effort"].string())
-                model.workspace.selectSettings(.object(next), expected: current)
+                let next = codexSettingsSelectingModel(row, from: chosen, allowPersistent: actions.commands.contains("persistent"))
+                model.conversation.dismissCommandNotice()
+                model.workspace.selectSettings(next, expected: current)
             }
         }
-        let efforts = models.first { $0["id"].string() == chosen["model"].string() }?["efforts"].array.map { $0.string() } ?? []
+        let activeModelID = chosen["model"].string().isEmpty ? current["model"].string() : chosen["model"].string()
+        let activeModelRow = codexModelRow(id: activeModelID, catalog: raw["catalog"])
+        let efforts = actions.selectableEfforts(for: activeModelID, catalog: raw["catalog"])
         if !efforts.isEmpty {
             Section("推理强度") {
                 Picker("推理强度", selection: Binding(get: { chosen["effort"].string() }, set: { effort in
-                    var next = chosen.object
-                    next["effort"] = .string(effort)
-                    model.workspace.selectSettings(.object(next), expected: current)
+                    let next = codexSettingsSelectingEffort(effort, from: chosen, model: activeModelRow)
+                    let notice = effort.lowercased() == "persistent" ? CodexActionCopy.persistentSelectedNotice() : nil
+                    model.conversation.dismissCommandNotice()
+                    model.workspace.selectSettings(next, expected: current, notice: notice)
                 })) {
                     ForEach(efforts, id: \.self) { effort in
-                        Text(effortName(effort)).tag(effort)
+                        Text(verbatim: effortName(effort)).tag(effort)
                     }
                 }
                 .pickerStyle(.palette)

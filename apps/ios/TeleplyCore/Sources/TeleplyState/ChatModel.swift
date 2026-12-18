@@ -23,10 +23,12 @@ public enum SendNote {
     public static let acceptedAt = acceptedAtNote
     /// 0.6.6: the command the source ran itself (Outbox.swift).
     public static let command = commandNote
+    /// dev.102: reply intent saved beside a command note (Outbox.swift).
+    public static let commandIntent = commandIntentNote
     /// 11-26: 核对 found the computer's records know nothing and it did not say whether the request is missing (an
     /// older computer, or one that cannot read its delivery records). The copy keeps it so the bar can say so.
     public static let receiptUnknown = receiptUnknownNote
-    static let all = [claudeOffset, claudeCheckText, desktopDraft, sendError, sendCode, imageModels, command, acceptedAt, receiptUnknown]
+    static let all = [claudeOffset, claudeCheckText, desktopDraft, sendError, sendCode, imageModels, command, commandIntent, acceptedAt, receiptUnknown]
 }
 
 /// 11-26: the note in a send's body for a 核对 that found no evidence either way (see SendNote.receiptUnknown).
@@ -97,6 +99,12 @@ public final class ChatModel {
     /// 11-27 (design §4.3 point 3): what that tap came to — 已结束命令，正在插话… or the computer's own reason — kept a few
     /// seconds under the waiting line.
     public internal(set) var killNote: String?
+    /// dev.102: one-line notice from a standalone command reply (`intent == "command"`) or server `native_notice`.
+    public internal(set) var commandNotice: String?
+    /// dev.102: true when `commandNotice` came from `native_failed` or an unconfirmed command.
+    public internal(set) var commandNoticeFailed = false
+    /// dev.102: live context compaction status driven by computer state (`compacting`, `native_notice*`).
+    public internal(set) var compactStatus: CompactStatus = .idle
 
     /// True while a tap waits on the computer (web claude-ui.js `choosing`): no state poll then.
     @ObservationIgnored public var pollPaused: () -> Bool = { false }
@@ -162,6 +170,9 @@ public final class ChatModel {
     @ObservationIgnored var steerPollGeneration = 0
     /// A state read after an action (refreshControl), so tests can wait for it.
     @ObservationIgnored var refreshing: Task<Void, Never>?
+    /// dev.102: last `native_notice_id` seen per conversation so notices are shown once and never cross conversations.
+    @ObservationIgnored var seenNativeNoticeID: [ChatKey: String] = [:]
+    @ObservationIgnored var wasCompacting = false
 
     init(pacer: any Pacer, store: LocalStore? = nil, newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
          now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
@@ -223,6 +234,10 @@ public final class ChatModel {
             hint = ""
             steerSince = [:]
             killNote = nil
+            commandNotice = nil
+            commandNoticeFailed = false
+            compactStatus = .idle
+            wasCompacting = false
         }
         // 11-27 (S5): the receipt watch belongs to one conversation in front — leaving it, or going back, stops it.
         if changed || !active {
@@ -343,13 +358,19 @@ public final class ChatModel {
             onFrame(frame, key)
             if connection != "实时连接正常" { connection = "实时连接正常" }
             if var incoming = frame.control {
-                // Stream frames can omit the capability table supplied by the last state read.
+                // Stream frames can omit the capability table or mobile_actions supplied by the last state read.
+                var fields = incoming.raw.object
+                var patched = false
                 if !incoming.raw.has("capabilities_now"), control.raw.has("capabilities_now") {
-                    var fields = incoming.raw.object
                     fields["capabilities_now"] = control.capabilitiesNow
                     if !incoming.raw.has("capability_notes") { fields["capability_notes"] = control.capabilityNotes }
-                    incoming.raw = .object(fields)
+                    patched = true
                 }
+                if !incoming.raw.has("mobile_actions"), control.raw.has("mobile_actions") {
+                    fields["mobile_actions"] = control.raw["mobile_actions"]
+                    patched = true
+                }
+                if patched { incoming.raw = .object(fields) }
                 take(incoming, key)
                 // A stop waiting on its turn, or a queued send that left the queue: its receipt says what happened.
                 for record in submissions where record.action == "stop" && record.label.contains("等待")
@@ -422,6 +443,23 @@ public final class ChatModel {
     /// redraw. (@Observable as Swift 6.4 expands it already skips an equal value; this keeps it so whatever compiles it.)
     func take(_ incoming: Control, _ key: ChatKey) {
         let merged = mergeControl(previous: control, incoming: incoming)
+        let notice = merged.raw["native_notice"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+        let noticeID = merged.raw["native_notice_id"].string()
+        let failed = merged.raw["native_failed"].bool()
+        let newNotice = !notice.isEmpty && !noticeID.isEmpty && seenNativeNoticeID[key] != noticeID
+        if newNotice {
+            seenNativeNoticeID[key] = noticeID
+            commandNotice = notice
+            commandNoticeFailed = failed
+        }
+        if merged.compacting {
+            compactStatus = .compacting(started: merged.compactStarted)
+        } else if newNotice, wasCompacting || compactStatus.isActive || notice.contains("压缩") || notice.lowercased().contains("compact") { // english: matches computer notice
+            compactStatus = failed ? .unconfirmed(notice) : .succeeded(notice)
+        } else if wasCompacting {
+            compactStatus = .idle
+        }
+        wasCompacting = merged.compacting
         if merged != control { control = merged }
         controlRead(key)
     }
@@ -568,6 +606,106 @@ public final class ChatModel {
 
     /// 执行计划: Codex carries out the plan it made, in normal mode (web codex-ui.js send(planId)); the draft stays.
     public func executePlan(_ plan: String) { submit("send", plan: plan) }
+
+    /// dev.102: clears the one-line notice from a standalone command or native_notice.
+    public func dismissCommandNotice() {
+        commandNotice = nil
+        commandNoticeFailed = false
+    }
+
+    /// dev.102: sends a standalone Codex idle command (`/compact` or `/goal status|pause|resume|clear`) over the
+    /// normal send channel with a client-generated `request_id`, `id`, `text`, and `intent: "auto"` — carrying no
+    /// attachments, references, or draft settings, never clearing the draft, and never creating a chat bubble.
+    public func runCommand(_ commandText: String, for expectedKey: ChatKey? = nil) {
+        let target = expectedKey ?? key
+        guard let key, key == target, let client else { return }
+        let trimmed = commandText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard foreground, ready, control.available, !control.running, !control.compacting,
+              !control.sendDisabled, !inFlight.contains(key) else { return }
+        if submissions.contains(where: { $0.action == "command" && $0.text == trimmed && ["提交中", unknownReceiptLabel].contains($0.label) }) {
+            error = CodexActionCopy.commandUnconfirmed()
+            return
+        }
+        let rid = newID()
+        let body: JSONValue = [
+            "id": .string(key.chat),
+            "request_id": .string(rid),
+            "text": .string(trimmed),
+            "intent": "auto",
+        ]
+        let record = Submission(request: rid, key: key, text: trimmed, action: "command", turn: control.turn,
+                                body: jsonText(body), created: now())
+        inFlight.insert(key)
+        submitting = true
+        error = nil
+        commandNotice = nil
+        commandNoticeFailed = false
+        if trimmed == "/compact" { compactStatus = .requesting }
+        let binding = token
+        let version = draftVersions[key] ?? 0
+        let synthetic = synthetic
+        let give = backgroundTime { [weak self] in self?.sends[rid]?.cancel() }
+        sends[rid] = Task { [weak self] in
+            await self?.dispatch(key, client, "command", body, record, synthetic: synthetic, binding: binding,
+                                 version: version, clearDraft: false, extra: nil)
+            self?.sends[rid] = nil
+            give()
+        }
+    }
+
+    /// dev.102: starts a Codex long-task Goal (`/goal <objective>`) as a real turn (`intent == "start"`) without
+    /// clearing the user's unrelated composer draft, attachments, or references.
+    public func sendGoal(_ objective: String, for expectedKey: ChatKey? = nil) {
+        let target = expectedKey ?? key
+        guard let key, key == target, key.app == "codex", let client else { return }
+        let trimmed = objective.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 19_900,
+              !["status", "pause", "resume", "clear"].contains(trimmed.lowercased()) else { return }
+        guard foreground, ready, control.available, !control.running, !control.compacting,
+              !control.sendDisabled, !inFlight.contains(key) else { return }
+        let commandWords = "/goal " + trimmed
+        if submissions.contains(where: { $0.action == "send" && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == commandWords && ["提交中", unknownReceiptLabel].contains($0.label) }) {
+            error = "相同内容的原提交尚待确认，请先核对状态，不能重复发送。"
+            return
+        }
+        let rid = newID()
+        let bound = boundSettings()
+        let current = control.raw["settings"].isObject ? control.raw["settings"] : [:]
+        var settings = (bound["settings"].isObject ? bound["settings"] : current).object
+        settings["mode"] = .string("default")
+        settings.removeValue(forKey: "managed")
+        var body: [String: JSONValue] = [
+            "id": .string(key.chat),
+            "request_id": .string(rid),
+            "text": .string(commandWords),
+            "intent": "auto",
+            "attachments": [],
+            "settings": .object(settings),
+            "expected_settings": bound["expected_settings"].isObject ? bound["expected_settings"] : current,
+            "client_sent_ms": .number(Double(now())),
+        ]
+        if let previous = clientPrev(lastTiming) { body["client_prev"] = previous }
+        let record = Submission(request: rid, key: key, text: commandWords, action: "send", turn: control.turn,
+                                body: jsonText(.object(body)), created: now())
+        inFlight.insert(key)
+        self.sent += 1
+        submitting = true
+        error = nil
+        commandNotice = nil
+        commandNoticeFailed = false
+        if !control.compacting && !compactStatus.isActive { compactStatus = .idle }
+        let binding = token
+        let version = draftVersions[key] ?? 0
+        let synthetic = synthetic
+        let give = backgroundTime { [weak self] in self?.sends[rid]?.cancel() }
+        sends[rid] = Task { [weak self] in
+            await self?.dispatch(key, client, "send", .object(body), record, synthetic: synthetic, binding: binding,
+                                 version: version, clearDraft: false, extra: nil)
+            self?.sends[rid] = nil
+            give()
+        }
+    }
 
     public func stop() { submit("stop") }
 
@@ -716,6 +854,14 @@ public final class ChatModel {
             error = note.isEmpty ? "这个对话现在不能从手机发消息，请在电脑上处理" : note
             return
         }
+        if action == "stop", key.app == "codex" {
+            if control.capabilitiesNow.isObject, control.capabilitiesNow.has("stop"), !control.capabilitiesNow["stop"].bool() {
+                let note = control.note("stop")
+                if !note.isEmpty { error = note }
+                return
+            }
+            if control.turn.isEmpty { return }
+        }
         if action == "send" && !planned && (words.isEmpty && !hasExtras || words.count > 20_000 || queue && !(generic ? modes.contains("queue") : control.queueAvailable))
             || action == "stop" && !control.running || promote && !control.running || planned && (key.app != "codex" || control.running) {
             return
@@ -732,7 +878,8 @@ public final class ChatModel {
                 let bound = boundSettings()
                 let current = control.raw["settings"].isObject ? control.raw["settings"] : [:]
                 var settings = (bound["settings"].isObject ? bound["settings"] : current).object
-                settings["mode"] = "default"
+                settings["mode"] = .string("default")
+                settings.removeValue(forKey: "managed")
                 body["request_id"] = .string(rid)
                 body["text"] = "请执行这份计划。"
                 body["intent"] = "auto"
@@ -792,6 +939,11 @@ public final class ChatModel {
         }
         submitting = true
         error = nil
+        if action == "send" {
+            commandNotice = nil
+            commandNoticeFailed = false
+            if !control.compacting && !compactStatus.isActive { compactStatus = .idle }
+        }
         if planned { hint = "" }
         // Spelled out: in `c ? v : nil` the nil is JSONValue.null, a value.
         let sent: JSONValue?
@@ -835,7 +987,11 @@ public final class ChatModel {
             } else {
                 // A draft write already under way lands first, so the copy's cleared draft is the last word.
                 await flushing?.value
-                await store?.begin(record)
+                if clearDraft {
+                    await store?.begin(record)
+                } else {
+                    await store?.saveSubmission(record)
+                }
             }
             began = true
             if let extra { sentExtras(key, extra) }
@@ -852,8 +1008,9 @@ public final class ChatModel {
             try Task.checkCancellation()
             let started = ContinuousClock.now
             let result: JSONValue
+            let route = action == "command" ? "send" : action
             do {
-                result = try await client.command(device: key.device, app: key.app, route: action, body: body, catalog: catalog)
+                result = try await client.command(device: key.device, app: key.app, route: route, body: body, catalog: catalog)
             } catch {
                 if action == "send" { timed("消息提交", ContinuousClock.now - started, (error as? ServiceFailure).map { "HTTP \($0.status)" } ?? "网络失败") }
                 throw error
@@ -881,6 +1038,10 @@ public final class ChatModel {
             if let fresh = try? await client.control(device: key.device, app: key.app, chat: key.chat, catalog: catalog), binding == token, foreground, self.key == key {
                 take(fresh, key)
             }
+            if action == "command", body["text"].string() == "/compact", self.key == key,
+               self.compactStatus == .requesting, !self.control.compacting {
+                self.compactStatus = .idle
+            }
         } catch {
             if began {
                 let failure = error as? ServiceFailure
@@ -893,12 +1054,28 @@ public final class ChatModel {
                     if !failure.imageModels.array.isEmpty { notes[SendNote.imageModels] = failure.imageModels }
                     kept.body = jsonText(.object(notes))
                     kept.label = "未接收"
+                    if action == "command", self.key == key {
+                        self.error = failure.message
+                        if body["text"].string() == "/compact", self.compactStatus == .requesting {
+                            self.compactStatus = .idle
+                        }
+                    }
                 } else {
                     kept.label = unknownReceiptLabel
+                    if action == "command", self.key == key {
+                        let isCompact = body["text"].string() == "/compact"
+                        let note = isCompact ? CodexActionCopy.compactUnconfirmed() : CodexActionCopy.commandUnconfirmed()
+                        self.commandNotice = note
+                        self.commandNoticeFailed = true
+                        if isCompact { self.compactStatus = .unconfirmed(note) }
+                    }
                 }
                 await save(kept, synthetic)
             } else if self.key == key {
                 self.error = "无法保存提交快照，尚未发送。"
+                if action == "command", body["text"].string() == "/compact", self.compactStatus == .requesting {
+                    self.compactStatus = .idle
+                }
             }
         }
     }
@@ -937,9 +1114,22 @@ public final class ChatModel {
             let generic = !catalog.isLegacy(key.app)
             let took = result["accepted"].bool() || (generic && result["ok"].bool(or: true))
             done.label = receiptLabel(state: state.isEmpty ? (took ? "accepted" : "unknown") : state, result: result, action: action)
-            if action == "send", !result["command"].string().isEmpty {
-                notes[SendNote.command] = result["command"]
-                changed = true
+            if action == "send" || action == "command" {
+                let replyIntent = result["intent"].string()
+                if action == "command" || isCommandOnlyReply(result) {
+                    let cmd = result["command"].string()
+                    notes[SendNote.command] = .string(cmd.isEmpty ? "command" : cmd)
+                    if !replyIntent.isEmpty { notes[SendNote.commandIntent] = .string(replyIntent) }
+                    changed = true
+                    let replyText = result["text"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !replyText.isEmpty && self.key == key {
+                        commandNotice = replyText
+                        commandNoticeFailed = false
+                    }
+                } else if !replyIntent.isEmpty {
+                    notes[SendNote.commandIntent] = .string(replyIntent)
+                    changed = true
+                }
             }
         }
         let accepted = result["accepted_at"].int64()  // 11-01: the computer's own clock, for Outbox.swift
