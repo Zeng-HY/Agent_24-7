@@ -615,7 +615,28 @@ class History:
               for v in found]
         return status_resolver(rows) if status_resolver else rows
 
-    def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None,group_delegated=False,tree_sources=None):
+    @staticmethod
+    def _waiting_rows(roots, allowed, status_resolver):
+        """Flatten before filtering. An idle parent can own a waiting child beyond CHILDREN_SHOWN."""
+        import delegations
+        from agents import registry
+        agents = {agent.id: agent for agent in registry.for_ids(allowed)}
+        rows = {}
+        for item in delegations.walk(roots):
+            agent = agents.get(item.get('app'))
+            if not agent or not item.get('id') or item.get('group') or item.get('readable') is False:
+                continue
+            # Only project public metadata. The live status resolver mutates its input.
+            row = chats.public(item)
+            row.update({k: item[k] for k in ('kind','parent','parent_title','readable') if k in item})
+            row['status'] = 'waiting' if agent.catalog_waiting(item) else 'unknown'
+            rows[(row['app'],row['id'])] = row
+        values = list(rows.values())
+        if status_resolver:
+            values = status_resolver(values)
+        return [r for r in values if r['status'] == 'waiting']
+
+    def conversations(self,app='all',limit=40,cursor='',query='',sort='updated',status='all',status_resolver=None,apps=None,group_delegated=False,tree_sources=None,flat_waiting=False):
         """One page of conversations. `apps` (when given) is the assistants this client can read: they are left
         out before the page and its total are counted, so an old phone's page is not shortened by ones it cannot see."""
         self.watch()
@@ -629,7 +650,12 @@ class History:
         if wanted is not None:
             stray=[v for v in stray if v.get('app') in wanted]
         if status not in ('all','running','waiting','idle'):raise HistoryError('状态筛选无效')
-        grouped=group_delegated and self.delegations is not None
+        if flat_waiting:
+            if apps is None or wanted is not None or status != 'waiting' or query:
+                raise HistoryError('待处理列表参数无效')
+            found = self._waiting_rows(found + stray, allowed, status_resolver)
+            stray = []
+        grouped=group_delegated and self.delegations is not None and not flat_waiting
         filter_before_tree=grouped and wanted is None and not query and status!='all'
         if grouped:
             import delegations
@@ -660,7 +686,7 @@ class History:
         elif stray:
             items=sorted(items+[self.bucket(stray)],key=lambda v:(-v['updated'],v['app'],v['id']))
         if sort not in ('updated','created'):raise HistoryError('排序无效')
-        if status!='all' and not filter_before_tree:
+        if status!='all' and not filter_before_tree and not flat_waiting:
             items=[v|{'status':chats.summary(v)['status']} if not v.get('kind') else v for v in items]
             if status_resolver:items=status_resolver(items)
             items=[v for v in items if v.get('status')==status]
@@ -673,6 +699,9 @@ class History:
             items=[v for v in items if sort_key(v)>tuple(boundary)]
         page=items[:limit];out=[]
         for item in page:
+            if flat_waiting:
+                out.append(item)
+                continue
             if item.get('kind'):out.append(self._tree_row(item) if grouped else self.child_row(item));continue
             row=conversation_row(item, include_children=not grouped)
             if grouped:

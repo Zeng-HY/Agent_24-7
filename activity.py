@@ -70,8 +70,10 @@ class TaskCenter:
         """Use already-observed live state without blocking the conversation list on IPC."""
         now=time.time()*1000
         for row in rows:
-            live=self.live.get(row['id']) if _uses_desktop_tasks(row['app']) else None
-            if live and live.get('source')=='desktop' and now-live['observed_at']<45000:
+            # The flat inbox may contain thousands of IDs. Only consult the
+            # assistant registry for IDs with an actual recent observation.
+            live=self.live.get(row['id'])
+            if live and live.get('source')=='desktop' and now-live['observed_at']<45000 and _uses_desktop_tasks(row['app']):
                 row['status']='waiting' if live.get('pending') else 'running' if live['running'] else 'idle'
                 row['status_source']='desktop'
         return rows

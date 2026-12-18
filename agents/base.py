@@ -435,6 +435,10 @@ class Agent:
         """Persisted {source_id: client_request_id} links for user messages that lack native client_id."""
         return {}
 
+    def catalog_waiting(self, item: dict) -> bool:
+        """Inbox hint from the catalog or memory only. Never open a transcript or wake an app."""
+        return item.get("status") == "waiting"
+
     def summary(self, item: dict) -> dict:
         raise Unsupported("这个助手还不能算状态")
 

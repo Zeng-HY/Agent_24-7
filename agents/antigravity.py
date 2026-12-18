@@ -2295,6 +2295,9 @@ class AntigravityAgent(Agent):
                 return row
         raise NotFound("找不到这个对话（可能已删掉，或者 Antigravity 换了数据格式）")
 
+    def catalog_waiting(self, item: dict) -> bool:
+        return item.get("status") in ("running", "waiting") and bool(_cached_waiting(item["id"], LIST_WAITING_SECONDS))
+
     def summary(self, item: dict) -> dict:
         status = item.get("status") or "unknown"
         conv_id = str(item.get("id") or "")

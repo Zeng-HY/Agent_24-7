@@ -924,10 +924,13 @@ class Handler(BaseHTTPRequestHandler):
                 # page is not shortened by rows it can never see. Protocol 2 has always seen every row here and
                 # keeps asking for all of them; the filter below still trims what it may not read.
                 grouping=q.get('group_delegated')=='1'
+                inbox=q.get('flat')=='1' and q.get('status')=='waiting'
                 result=self.history.conversations(q.get("app", "all"),limit,q.get("cursor", ""),q.get("query", ""),q.get('sort','updated'),q.get('status','all'),self.server.tasks.apply_status,
-                                                  apps=apps if grouping or self._client_protocol() < 2 else None,**({'group_delegated':True} if grouping else {}),
+                                                  apps=apps if inbox or grouping or self._client_protocol() < 2 else None,
+                                                  **({'flat_waiting':True} if inbox else {'group_delegated':True} if grouping else {}),
                                                   **({'tree_sources':delegations.LEDGER_SOURCES} if q.get('tree')=='ledger' else {}))
-                result['items']=[v for v in self.server.tasks.apply_status(result['items']) if v.get('app') in apps]
+                if not inbox:
+                    result['items']=[v for v in self.server.tasks.apply_status(result['items']) if v.get('app') in apps]
                 self._json(result)
                 if self.cfg.get('delegation_infer') is True:
                     self.server.delegations.schedule(self.history.catalog)

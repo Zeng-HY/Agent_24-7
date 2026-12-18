@@ -570,6 +570,9 @@ class ClaudeAgent(Agent):
                     return {**info, "status": "running"}
         return info
 
+    def catalog_waiting(self, item: dict) -> bool:
+        return self._overlay_sdk_status(item["id"], item).get("status") == "waiting"
+
     def summary(self, item: dict) -> dict:
         return self._overlay_sdk_status(item.get("id", ""), chats.summary_for(self, item))
 
