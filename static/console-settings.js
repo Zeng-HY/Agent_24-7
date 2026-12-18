@@ -20,7 +20,7 @@
   const hotkeys=[
     ['查找对话','Ctrl K'],['新建对话','Alt N'],['打开或关闭设置','Ctrl ,'],
     ['返回上一条对话','Alt ←',true],['前进到下一条对话','Alt →',true],
-    ['打开侧边对话','Alt S'],['预览项目文件','Alt P'],['打开协作菜单','Alt L'],
+    ['打开侧边对话','Alt S'],['预览项目文件','Alt P'],['选择随消息附带的挂靠','Alt L'],
     ['新建时选择助手','Alt 1–9'],['关闭当前弹层','Esc']
   ];
   function keycaps(combo) {
@@ -286,6 +286,7 @@
       ['.desk-arrows button:last-child','前进到下一条对话','Alt →'],
       ['.mono-nav-button:first-child','新建对话','Alt N'],
       ['.mono-nav-button:nth-child(2)','跨助手查找对话','Ctrl K'],
+      ['#linkedChipWrap button','选择随消息附带的挂靠','Alt L'],
       ['#cvOpenSideChat','在右栏开启侧边对话','Alt S'],
       ['#cvPreviewProjectDir','预览项目文件','Alt P'],
       ['#consoleSidebar [aria-label="设置"]','打开设置','Ctrl ,'],

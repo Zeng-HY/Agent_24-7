@@ -107,4 +107,3 @@ def test_native_account_dispatch_is_scoped():
     core.Source='https://example.test/'
     shell._console_nav(core,event)
     shell._handle_app_action.assert_not_called()
-
