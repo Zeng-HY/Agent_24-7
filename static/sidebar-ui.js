@@ -114,6 +114,7 @@
     const r = row('tree-branch', 4, () => openItem({...b, parent_title: parent.title}));
     r.dataset.id = b.app + ':' + b.id;
     r._consoleConversation = b;
+    if(window.deskArrangement?.hidden(r.dataset.id))r.hidden=true;
     if (b.status === 'running' || b.status === 'waiting') {
       const dot = el('span', 'tree-dot');
       dot.setAttribute('aria-label', b.status === 'waiting' ? '等待你处理' : '运行中');
@@ -132,7 +133,8 @@
     if (c.place) name.append(el('small', '', c.place));
     if (c.status === 'running' || c.status === 'waiting') { const dot = el('span', 'tree-dot'); dot.setAttribute('aria-label', c.status==='waiting'?'等待你处理':'运行中');if(c.status==='waiting')dot.style.background='var(--amber)';r.append(dot); }
     r.append(name);
-    const branches = Array.isArray(c.branches) ? c.branches : [];
+    const allBranches = Array.isArray(c.branches) ? c.branches : [];
+    const branches=allBranches.filter(b=>!window.deskArrangement?.hidden(b.app+':'+b.id));
     if (branches.length) {
       const bKey = 'br:' + c.app + ':' + c.id;
       const activeCur = typeof cur !== 'undefined' ? cur : null;
@@ -142,7 +144,7 @@
       const list = el('div', 'tree-branches'); list.hidden = !open; list.setAttribute('role', 'group');
       const loadedIds = new Set(branches.map(b => b.id));
       let loadedCount = branches.length;
-      const totalCount = Math.max(c.branch_count || 0, loadedCount);
+      const totalCount = Math.max((c.branch_count || 0)-(allBranches.length-branches.length), loadedCount);
       branches.forEach(b => list.append(branchRow(b, c)));
       if (totalCount > loadedCount) {
         const moreBtn = el('button', 'tree-more', '加载其余 ' + (totalCount - loadedCount) + ' 条支线');
@@ -159,7 +161,7 @@
               if (!extra?.id || loadedIds.has(extra.id)) continue;
               loadedIds.add(extra.id);
               loadedCount++;
-              moreBtn.before(branchRow({...extra, app: extra.app || c.app}, c));
+              if(!window.deskArrangement?.hidden((extra.app||c.app)+':'+extra.id))moreBtn.before(branchRow({...extra, app: extra.app || c.app}, c));
             }
             if (loadedCount >= (res?.total || totalCount) || !res?.has_more) moreBtn.remove();
             else { moreBtn.disabled = false; moreBtn.textContent = '加载其余 ' + ((res?.total || totalCount) - loadedCount) + ' 条支线'; }
@@ -224,7 +226,10 @@
           ph.insertBefore(plus(app.app, p), ph.querySelector('.tree-chev'));
         }
         const seen = new Set(), list = [...p.items, ...(extra.get(pk) || [])].filter(c => !seen.has(c.id) && seen.add(c.id));
-        list.forEach((c, j) => { const r = item(c); r.style.setProperty('--i', Math.min(j, 10)); rows.append(r); });
+        const visible=desktop && window.deskArrangement ?
+          window.deskArrangement.applyOrder(list.flatMap(c=>window.deskArrangement.hidden(c.app+':'+c.id)
+            ? (c.branches||[]).filter(b=>!window.deskArrangement.hidden(b.app+':'+b.id)) : [c]), 'p:'+pk) : list;
+        visible.forEach((c, j) => { const r = item(c); r.style.setProperty('--i', Math.min(j, 10)); rows.append(r); });
         if (list.length < p.count) {
           const m = row('tree-more', 3, () => more(app.app, p, list.length, m));
           m.append(el('span', 'tree-name', '显示更多（还有 ' + (p.count - list.length) + ' 个）')); m.style.setProperty('--i', Math.min(list.length, 10));

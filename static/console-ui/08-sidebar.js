@@ -349,6 +349,10 @@
         api('/api/agents/' + encodeURIComponent(c.app) + '/open', {id: c.id})
           .catch(e => toast(e.message || '打不开原软件', true)), {icon: 'external-link'});
     }
+    const restore=hiddenInList(convKey(target));
+    const visibility=addMenuButton(rowMenuBox, restore?'恢复到列表':'从列表移除', () =>
+      restore?restoreToList(convKey(target)):removeFromList(target), {icon:restore?'refresh-cw':'x'});
+    visibility.title=restore?'重新在本机侧栏显示':'只隐藏本机侧栏入口，保留原对话和分组';
     const conversationId = String(c.id ?? '');
     if (conversationId && !c.group) {
       const copy = addMenuButton(rowMenuBox, '复制对话 ID', () =>
@@ -392,6 +396,9 @@
     }), {icon: 'square-pen'});
     openSheet(rowMenu.id, projectRow);
   }
+  projectHost.addEventListener('click', e=>{
+    if(Date.now()<suppressClickUntil){e.preventDefault();e.stopImmediatePropagation();}
+  },true);
   projectHost.addEventListener('contextmenu', projectConversationMenu);
   projectHost.addEventListener('keydown', e => {
     if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) projectConversationMenu(e);
@@ -700,6 +707,119 @@
   }
   window.deskViews = {get: deskView, select: selectDeskView, showVisit};
 
+  // Device-local presentation only. Never mutate a source transcript, group
+  // membership, pinned IDs or parent links when hiding or sorting ordinary rows.
+  const arrangementKey='teleply.sidebar.arrangement.v1';
+  const readArrangement=()=>{
+    try{
+      const value=JSON.parse(localStorage.getItem(arrangementKey)||'{}');
+      const orders=Object.entries(value.orders||{}).filter(([,v])=>Array.isArray(v));
+      const removed=(value.removed||[]).filter(c=>typeof c?.app==='string' && typeof c.id==='string');
+      return {orders:new Map(orders),removed:new Map(removed.map(c=>[convKey(c),c]))};
+    }catch{return {orders:new Map(),removed:new Map()};}
+  };
+  const arrangement=readArrangement();
+  const hiddenInList=k=>isDesktop() && arrangement.removed.has(k);
+  const orderScope=()=>deskView()==='opened'?'opened':'others';
+  const projectKeyForRow=r=>r?.closest('.tree-group[data-key^="p:"]')?.dataset.key;
+  function persistArrangement(){
+    try{
+      localStorage.setItem(arrangementKey,JSON.stringify({
+        orders:Object.fromEntries(arrangement.orders),removed:[...arrangement.removed.values()]
+      }));
+    }catch{return false;}
+    return true;
+  }
+  function refreshArrangement(){
+    const saved=persistArrangement();
+    renderConvs();
+    if(sidebarView==='projects'){window.sidebarUI?.render();applyProjectOrderToTree();}
+    if(!saved)toast('本机存储不可用，更改只在当前窗口有效',true);
+  }
+  function applyOrder(rows,scope){
+    const order=arrangement.orders.get(scope);
+    if(!order?.length)return rows;
+    const ranks=new Map(order.map((k,i)=>[k,i]));
+    return [...rows].sort((a,b)=>(ranks.get(convKey(a))??Infinity)-(ranks.get(convKey(b))??Infinity));
+  }
+  function setListOrder(scope,keys){
+    if(keys.length)arrangement.orders.set(scope,keys);
+    else arrangement.orders.delete(scope);
+    refreshArrangement();
+  }
+  function reorderRows(scope,source,target,before,visible){
+    const old=arrangement.orders.get(scope)||[];
+    const ids=[...new Set(visible)];
+    if(source===target||!ids.includes(source)||!ids.includes(target))return;
+    const sorted=ids.filter(k=>k!==source);
+    sorted.splice(sorted.indexOf(target)+(before?0:1),0,source);
+    if(ids.every((k,i)=>k===sorted[i]))return;
+    // Filtering must not disturb the slots occupied by other apps or hidden rows.
+    const all=[...new Set([...old,...ids])], included=new Set(ids);
+    let i=0;
+    setListOrder(scope,all.map(k=>included.has(k)?sorted[i++]:k));
+    showUndoBar('已调整列表顺序',()=>{setListOrder(scope,old);hideUndoBar();});
+  }
+  function resetOrdering(){
+    const old=new Map(arrangement.orders);
+    arrangement.orders.clear();
+    visitSnapshot=null;activityOrder.clear();
+    refreshArrangement();
+    showUndoBar('已恢复自动排序',()=>{arrangement.orders=old;refreshArrangement();hideUndoBar();});
+  }
+  function ordinaryKeys(){
+    return [...$('convList').querySelectorAll(':scope > .console-conv-row[data-zone="ungrouped"]:not(.conv-group)')].map(r=>r.dataset.key);
+  }
+  function removeFromList(c){
+    const name=rowTitle(c),key=convKey(c);
+    if(hiddenInList(key))return;
+    arrangement.removed.set(key,{app:c.app,id:c.id,title:c.title||name,folder:c.folder||''});
+    refreshArrangement();
+    showUndoBar('已从列表移除，对话仍保留',()=>{restoreToList(key);hideUndoBar();},7000);
+  }
+  function restoreToList(key){
+    arrangement.removed.delete(key);
+    refreshArrangement();
+  }
+  function showRemoved(){
+    const dialog=el('dialog','console-dialog desk-removed-dialog');
+    const heading=el('div','console-dialog-head');
+    dialog.setAttribute('aria-label','已移除的对话');
+    const close=el('button','icon-btn');
+    close.type='button';close.setAttribute('aria-label','关闭');close.append(Icons.el('x'));
+    close.onclick=()=>dialog.close();
+    heading.append(el('b','','已移除的对话'),close);
+    const body=el('div','console-dialog-body');
+    const note=el('p','setting-note','只对这台电脑的侧栏隐藏。原对话、分组和挂靠仍然保留。');
+    const input=el('input','console-dialog-input');
+    input.type='search';input.placeholder='查找已移除的对话';input.setAttribute('aria-label',input.placeholder);
+    const rows=el('div','desk-removed-list');
+    const draw=()=>{
+      const needle=input.value.trim().toLowerCase();
+      rows.replaceChildren();
+      for(const [key,c] of [...arrangement.removed].reverse()){
+        const label=rowTitle(c);
+        if(![label,c.title,c.folder,Agents.name(c.app)].join(' ').toLowerCase().includes(needle))continue;
+        const row=el('div','desk-removed-item'),name=el('span','',label);
+        name.title=c.title;
+        row.insertAdjacentHTML('afterbegin',Agents.icon(c.app));
+        const restore=el('button','tp-button','恢复');
+        restore.onclick=()=>{
+          restoreToList(key);hideUndoBar();draw();
+          if(!arrangement.removed.size)dialog.close();else input.focus();
+        };
+        row.append(name,restore);rows.append(row);
+      }
+      if(!rows.childElementCount)rows.append(el('p','hint',needle?'没有匹配的对话':'没有已移除的对话'));
+    };
+    input.oninput=draw;draw();body.append(note,input,rows);dialog.append(heading,body);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    document.body.append(dialog);dialog.showModal();input.focus();
+  }
+  window.deskArrangement={hidden:hiddenInList,applyOrder,showRemoved,resetOrdering,
+    removed:()=>[...arrangement.removed.values()],manual:()=>!!arrangement.orders.size};
+
+
   function hiddenOpenedChild(c, visibleKeys) {
     return visibleKeys && (visibleKeys.has(convKey(c)) || !matchesAppFilter(c) ||
       window.interactionUI?.list?.([c]).length === 0);
@@ -898,6 +1018,14 @@
         return;
       }
       if (ev.altKey && ['ArrowUp', 'ArrowDown'].includes(ev.key)) {
+        if(zone==='ungrouped' && !$('convList').querySelector('.console-conv-rename')){
+          ev.preventDefault();
+          const keys=ordinaryKeys(),at=keys.indexOf(key),up=ev.key==='ArrowUp';
+          const other=keys[at+(up?-1:1)];
+          if(other && at>=0)reorderRows(orderScope(),key,other,up,keys);
+          $('convList').querySelector('.conv[data-key="'+CSS.escape(key)+'"]')?.focus({preventScroll:true});
+          return;
+        }
         const group = zone === 'group' && layout.groups.find(g => g.id === groupId);
         const items = zone === 'pinned' && (layout.pinned_sort || 'manual') === 'manual' ? layout.pinned :
           group && (group.sort || 'manual') === 'manual' ? group.items : null;
@@ -941,7 +1069,7 @@
     const index = new Map();
     for (const ch of layout.chains || []) {
       // resolveConvByKey returns a placeholder for any well-formed key; count only segments the list or the meta cache knows.
-      const segs = (ch.keys || []).filter(k => !index.has(k) && (liveMap.has(k) || !!layout.meta_cache?.[k])).map(k => resolveConvByKey(k, liveMap)).filter(Boolean);
+      const segs = (ch.keys || []).filter(k => !hiddenInList(k) && !index.has(k) && (liveMap.has(k) || !!layout.meta_cache?.[k])).map(k => resolveConvByKey(k, liveMap)).filter(Boolean);
       if (segs.length < 2) continue;
       const latest = segs.find(s => s.app + ':' + s.id === ch.latest) || segs[segs.length - 1];
       const view = {chain_id: ch.chain_id, keys: segs.map(s => s.app + ':' + s.id), segs, latest};
@@ -980,11 +1108,13 @@
   function appendConversationWithChildren(container, c, {zone, groupId = '', dockedChildrenMap, liveMap, depth = 0, visibleKeys = null}) {
     const key = c.app + ':' + c.id;
     const kidPairs = [];
+    let removedKids=0;
     if (depth < 3) {
       const seenKids = new Set();
       for (const owner of c.chain ? c.chain.segs : [c]) {
         for (const ch of collectBranchesForConv(owner, liveMap, dockedChildrenMap)) {
           const k = ch.app + ':' + ch.id;
+          if (hiddenInList(k)) {removedKids++;continue;}
           if (seenKids.has(k) || (!visibleKeys && chainByKey.has(k))) continue;
           seenKids.add(k);
           kidPairs.push([ch, owner]);
@@ -992,7 +1122,7 @@
       }
     }
     const unifiedKids = kidPairs.map(p => p[0]);
-    const totalCount = Math.max(unifiedKids.length, depth < 3 ? (Number(c.child_count) || 0) : 0);
+    const totalCount = Math.max(unifiedKids.length, depth < 3 ? (Number(c.child_count) || 0)-removedKids : 0);
     const hasManualDocked = unifiedKids.some(ch => ch.manualDocked);
     const activeChildInside = !!(cur && unifiedKids.some(ch =>
       convKey(ch) === convKey(cur) || (monoList() && layout.docked?.[convKey(cur)] === convKey(ch))));
@@ -1065,7 +1195,7 @@
             const subRail = el('div', 'console-children-rail');
             for (const gk of grandKeys) {
               const gc = resolveConvByKey(gk, liveMap);
-              if (!gc || hiddenOpenedChild(gc, visibleKeys)) continue;
+              if (!gc || hiddenInList(gk) || hiddenOpenedChild(gc, visibleKeys)) continue;
               visibleKeys?.add(gk);
               subRail.append(buildDesktopConvRow(gc, {zone: 'child', groupId, parentConv: ch, manualChild: true}));
             }
@@ -1090,7 +1220,7 @@
   }
 
   function sortGroupItems(keys, sortMode, liveMap) {
-    const resolved = keys.map(k => ({key: k, conv: resolveConvByKey(k, liveMap)})).filter(x => x.conv);
+    const resolved = keys.filter(k=>!hiddenInList(k)).map(k => ({key: k, conv: resolveConvByKey(k, liveMap)})).filter(x => x.conv);
     if (sortMode === 'updated') {
       resolved.sort((a, b) => (Number(b.conv.updated) || 0) - (Number(a.conv.updated) || 0));
     }
@@ -1124,7 +1254,7 @@
     yesterday.setDate(yesterday.getDate() - 1);
     const rows = [];
     const add = (c, heading) => {
-      if (!c || !matchesAppFilter(c) || headings.has(convKey(c))) return;
+      if (!c || hiddenInList(convKey(c)) || !matchesAppFilter(c) || headings.has(convKey(c))) return;
       headings.set(convKey(c), heading);
       rows.push(c);
     };
@@ -1178,6 +1308,7 @@
     const dockedChildrenMap = new Map();
     const dockedChildSet = new Set();
     for (const [ck, pk] of Object.entries(layout.docked || {})) {
+      if(hiddenInList(pk))continue;
       dockedChildSet.add(ck);
       if (!dockedChildrenMap.has(pk)) dockedChildrenMap.set(pk, []);
       dockedChildrenMap.get(pk).push(ck);
@@ -1322,7 +1453,25 @@
     }
 
     // 3) Default / Ungrouped Conversation Stream
-    const baseList = opened ? (convItems || []) : (window.interactionUI?.list(convItems) || convItems || []);
+    // Hide only the selected entry. Disconnected visible children can still open as ordinary rows.
+    let sourceRows=convItems||[];
+    if(!isSearching && arrangement.removed.size){
+      const entries=new Map();
+      const keep=c=>{
+        if(hiddenInList(convKey(c))){
+          for(const child of c.children||[])keep(child);
+        }else entries.set(convKey(c),c);
+      };
+      sourceRows.forEach(keep);
+      for(const [child,parent] of Object.entries(layout.docked||{})){
+        if(hiddenInList(parent) && !hiddenInList(child) && !entries.has(child)){
+          const c=liveMap.get(child)||layout.meta_cache?.[child];
+          if(c && matchesAppFilter(c))keep(c);
+        }
+      }
+      sourceRows=[...entries.values()];
+    }
+    const baseList = opened ? sourceRows : (window.interactionUI?.list(sourceRows) || sourceRows);
     const headings = new Map();
     let remaining = opened ? openedRows(liveMap, baseList, headings) : isSearching
       ? baseList
@@ -1332,7 +1481,15 @@
     // visitor can still browse the complete activity feed without any setup.
     const visitedCount = opened ? remaining.filter(c => ['今天','昨天','更早'].includes(headings.get(convKey(c)))).length : 0;
     const recentLimit = Math.min(10, visitedCount) + (opened ? remaining.filter(c => headings.get(convKey(c)) === '置顶').length : 0);
-    const folded = opened && !allActivity && visitedCount >= 6 && remaining.length > recentLimit && convApp === 'all';
+    const manual = !isSearching && arrangement.orders.has(orderScope());
+    if(manual){
+      const isPin=c=>headings.get(convKey(c))==='置顶';
+      const pinned=remaining.filter(isPin);
+      const normal=applyOrder(remaining.filter(c=>!isPin(c)),orderScope());
+      if(opened)for(const c of normal)headings.set(convKey(c),'手动排序');
+      remaining=[...pinned,...normal];
+    }
+    const folded = opened && !manual && !allActivity && visitedCount >= 6 && remaining.length > recentLimit && convApp === 'all';
     if (folded) remaining = remaining.slice(0, recentLimit);
     box.classList.toggle('desk-folded', folded);
     const hasOrganizedSections = !opened && !isSearching && ((layout.pinned || []).length > 0 || (layout.groups || []).length > 0);
@@ -1357,7 +1514,7 @@
       const visibleKeys = opened ? new Set(remaining.map(convKey)) : null;
       let previousGroup = null;
       for (const c of remaining) {
-        const heading = opened ? headings.get(convKey(c)) : window.interactionUI?.groupName(c);
+        const heading = opened ? headings.get(convKey(c)) : manual ? '' : window.interactionUI?.groupName(c);
         if (heading && heading !== previousGroup) {
           const header = el('h3', 'display-group', heading);
           if (opened && heading === '置顶') {
@@ -1476,7 +1633,8 @@
 
     if (!convRow && !groupHead && !projHead) return;
     if (convRow?.classList.contains('conv-group')) return;
-    const splitOnly=!!projectRow || convRow?.dataset.zone === 'auto-child';
+    const splitOnly=convRow?.dataset.zone === 'auto-child';
+    let wantsDock=e.shiftKey;
 
     const startX = e.clientX, startY = e.clientY;
     let started = false;
@@ -1522,7 +1680,7 @@
       } else {
         top.append(el('span', 'console-drag-ghost-title', '项目：' + (projHead.querySelector('.tree-name')?.textContent || '')));
       }
-      const hint = el('div', 'console-drag-ghost-hint', '拖动以调整位置或挂靠');
+      const hint = el('div', 'console-drag-ghost-hint', '上下拖动排序，按住 Shift 挂靠');
       ghost.append(top, hint);
       ghost._hint = hint;
       document.body.append(ghost);
@@ -1541,6 +1699,16 @@
       autoScrollFrame = requestAnimationFrame(autoScrollTick);
     }
 
+    function placeLine(row,targetKey,scope,y,keys){
+      const r=row.getBoundingClientRect(),source=keys.indexOf(sourceKey),target=keys.indexOf(targetKey);
+      const ratio=(y-r.top)/Math.max(1,r.height);
+      const before=Math.abs(ratio-.5)<.08 ? source>target : ratio<.5;
+      dropLine.style.display='block';
+      dropLine.style.left=(r.left+8)+'px';dropLine.style.width=(r.width-12)+'px';
+      dropLine.style.top=(before?r.top-1:r.bottom+1)+'px';
+      dropTarget={type:'list-order',scope,targetKey,before,keys};
+      ghost._hint.textContent=before?'松手后：排在这条之前':'松手后：排在这条之后';
+    }
     function updateDropTarget(clientX, clientY) {
       clearDropVisuals();
       dropTarget = null;
@@ -1595,6 +1763,14 @@
         return;
       }
 
+      if(projectRow){
+        const target=hit.closest('.tree-item[data-id]'),scope=projectKeyForRow(projectRow);
+        if(!projectRow.matches('.tree-item')||!scope||!target||projectKeyForRow(target)!==scope||target===projectRow){
+          refuse('在同一个文件夹内拖动排序');return;
+        }
+        const keys=[...target.closest('.tree-group').querySelectorAll('.tree-item[data-id]')].map(r=>r.dataset.id);
+        placeLine(target,target.dataset.id,scope,clientY,keys);return;
+      }
       if (kind === 'group') {
         const overSec = hit.closest('.console-custom-group[data-group-id]');
         if (!overSec || overSec.dataset.groupId === sourceKey) {
@@ -1677,6 +1853,11 @@
       if (overSecHead) {
         const secType = overSecHead.dataset.sec;
         overSecHead.classList.add('is-drop-over');
+        if (secType === 'ungrouped' && convRow.dataset.zone === 'ungrouped') {
+          const first=$('convList').querySelector(':scope > .conv[data-zone="ungrouped"]:not(.conv-group)');
+          if(first && first.dataset.key!==sourceKey)placeLine(first,first.dataset.key,orderScope(),0,ordinaryKeys());
+          return;
+        }
         if (secType === 'pinned') {
           dropTarget = {type: 'into-pinned', index: 0};
           ghost._hint.textContent = '松手后：移入置顶区';
@@ -1696,15 +1877,20 @@
         const targetGroupId = overRow.dataset.groupId || '';
         const targetTitle = overRow.querySelector('.ct')?.textContent || '该对话';
 
-        // Middle 44% on non-child rows -> dock hierarchically under targetKey!
-        if (ratio >= 0.28 && ratio <= 0.72 && targetZone !== 'child' && !isDescendantOf(targetKey, sourceKey)) {
+        // Reordering is the default. A modifier or the existing menu is required to change parentage.
+        if (wantsDock && targetZone !== 'child' && !isDescendantOf(targetKey, sourceKey)) {
           overRow.classList.add('is-drop-parent');
           dropTarget = {type: 'dock-parent', parentKey: targetKey, parentTitle: targetTitle};
           ghost._hint.textContent = '松手后：↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下';
           return;
         }
 
-        const before = ratio < 0.5;
+        if(targetZone==='ungrouped' && convRow.dataset.zone==='ungrouped'){
+          placeLine(overRow,targetKey,orderScope(),clientY,ordinaryKeys());
+          return;
+        }
+        const before = Math.abs(ratio-.5)<.08 ?
+          !!(overRow.compareDocumentPosition(convRow)&Node.DOCUMENT_POSITION_FOLLOWING) : ratio<.5;
         if (targetZone === 'group' && targetGroupId) {
           dropLine.style.display = 'block';
           dropLine.style.left = (r.left + 8) + 'px';
@@ -1736,15 +1922,8 @@
           return;
         }
 
-        // Two ungrouped rows: middle or edge can dock under target if hovering row
-        if (targetZone === 'ungrouped' && convRow.dataset.zone === 'ungrouped' && !isDescendantOf(targetKey, sourceKey)) {
-          overRow.classList.add('is-drop-parent');
-          dropTarget = {type: 'dock-parent', parentKey: targetKey, parentTitle: targetTitle};
-          ghost._hint.textContent = '松手后：↳ 挂靠到「' + targetTitle.slice(0, 15) + '」下（或拖进上方分组手动排序）';
-          return;
-        }
       }
-      if (overRow?.dataset.key === sourceKey) ghost._hint.textContent = '拖动以调整位置或挂靠';
+      if (overRow?.dataset.key === sourceKey) ghost._hint.textContent = '上下拖动排序，按住 Shift 挂靠';
       else refuse('这里不能放');
     }
 
@@ -1777,6 +1956,10 @@
     }
 
     async function commitDrop(chosen) {
+      if(chosen.type==='list-order'){
+        reorderRows(chosen.scope,sourceKey,chosen.targetKey,chosen.before,chosen.keys);
+        return;
+      }
       const liveMap = buildLiveConvMap();
       if (chosen.type === 'wall') { window.consoleWall?.add(draggedConversation,chosen.slot); return; }
       if (chosen.type === 'compose') {
@@ -1880,6 +2063,7 @@
     }
 
     const onMove = ev => {
+      wantsDock=ev.shiftKey;
       lastClientY = ev.clientY;
       lastClientX = ev.clientX;
       if (!started) {
@@ -1889,7 +2073,13 @@
       ev.preventDefault();
       updateDropTarget(ev.clientX, ev.clientY);
     };
-    const onUp = () => finishDrag(false);
+    const onUp = ev => {
+      if(started && (wantsDock!==ev.shiftKey || ev.clientY!==lastClientY || ev.clientX!==lastClientX)){
+        wantsDock=ev.shiftKey;
+        updateDropTarget(ev.clientX,ev.clientY);
+      }
+      finishDrag(false);
+    };
     const onCancel = () => finishDrag(true);
     const onKey = ev => {
       if (ev.key === 'Escape' && started) {

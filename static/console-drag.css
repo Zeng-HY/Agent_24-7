@@ -57,3 +57,14 @@ html[data-console="1"][data-console-design="mono"] #consoleSidebar #convList.des
   }
   & .conv.console-conv-row > .console-row-main:has(.c1:focus-within) .console-branch-pill {opacity:1}
 }
+
+html[data-console="1"] .desk-removed-dialog {
+  width:min(460px,calc(100vw - 28px));
+  & .setting-note {font-size:13px;color:var(--muted);margin:0}
+  & .desk-removed-list {overflow:auto;max-height:min(50vh,420px);scrollbar-width:thin}
+  & .desk-removed-item {display:flex;gap:10px;align-items:center;min-height:46px;border-bottom:1px solid var(--line)}
+  & .desk-removed-item .mark {width:17px;height:17px;flex:none}
+  & .desk-removed-item span {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 14px/22px var(--console-ui-font)}
+  & .desk-removed-item button {font:400 13px var(--console-ui-font);color:var(--blue);padding:6px 10px;background:transparent;min-height:30px;border:none;box-shadow:none}
+  & .desk-removed-item button:hover {background:var(--console-side-hover)}
+}

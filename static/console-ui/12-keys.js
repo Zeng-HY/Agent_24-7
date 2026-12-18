@@ -113,6 +113,7 @@
       }
     }
     for (const c of Object.values(layout.meta_cache || {})) add(local, c);
+    for(const c of window.deskArrangement?.removed()||[])add(local,c);
     for (const c of memory?.aliases?.() || []) add(local, c);
     for (const c of memory?.recent?.() || []) add(local, c);
     for (const row of document.querySelectorAll('.tree-item,.tree-branch')) add(local, row._consoleConversation);
@@ -187,7 +188,7 @@
         const meta = el('span', 'desk-find-meta');
         meta.title = place;
         meta.append(marked('small', [source, place].filter(Boolean).join(' · ')),
-          el('small', '', STATUS[c.status] || STATUS.unknown));
+          el('small', '', window.deskArrangement?.hidden(keyOf(c))?'已从列表移除':STATUS[c.status] || STATUS.unknown));
         row.append(icon, main, meta);
         row.onclick = () => pick(i);
         return row;

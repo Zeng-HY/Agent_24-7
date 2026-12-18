@@ -227,6 +227,9 @@
         item('全部折叠','chevron-right',()=>window.consoleUI.collapseAllGroups());
       divider();
       item('列表排序和筛选…','list-filter',()=>window.listDisplayUI?.open(more));
+      if(window.deskArrangement?.manual())item('恢复自动排序','refresh-cw',()=>window.deskArrangement.resetOrdering());
+      const removed=window.deskArrangement?.removed().length;
+      if(removed)item('已移除的对话 · '+removed,'messages-square',()=>window.deskArrangement.showRemoved());
       openSheet(menu.id,more);
     };
     let agentSignature;

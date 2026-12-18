@@ -110,9 +110,13 @@ def test_sidebar_hints(scene):
     scene.groups = [dict(id='g1', name='测试分组', items=[], collapsed=True)]
     page = open_chat(scene)
     start(page, row(4))
-    assert hint(page) == '拖动以调整位置或挂靠'
+    assert hint(page) == '上下拖动排序，按住 Shift 挂靠'
     assert not refused(page)
     move(page, row(8))
+    assert hint(page) == '松手后：排在这条之后'
+    page.keyboard.down('Shift')
+    move(page, row(8))
+    page.keyboard.up('Shift')
     assert hint(page).startswith('松手后：↳ 挂靠到「测试对话 8」下')
     assert page.locator(row(8) + '.is-drop-parent').count() == 1
     search = '#consoleSidebar .mono-nav-button:nth-child(2)'

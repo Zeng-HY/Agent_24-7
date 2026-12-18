@@ -21,6 +21,7 @@
     ['查找对话','Ctrl K'],['新建对话','Alt N'],['打开或关闭设置','Ctrl ,'],
     ['返回上一条对话','Alt ←',true],['前进到下一条对话','Alt →',true],
     ['打开侧边对话','Alt S'],['预览项目文件','Alt P'],['选择随消息附带的挂靠','Alt L'],
+    ['上移或下移选中的普通对话','Alt ↑/↓'],['将对话挂靠到另一条下','Shift 拖动'],
     ['新建时选择助手','Alt 1–9'],['关闭当前弹层','Esc']
   ];
   function keycaps(combo) {
@@ -148,6 +149,7 @@
   function beforeOpen(){
     if(!filter)return;
     filter.value='';
+    $('deskOrderReset').hidden=!window.deskArrangement?.manual();
     setDevice();
     const compact=$('deskCompact'),titles=$('deskLocalTitles');
     if(compact)compact.checked=root.dataset.consoleRows==='compact';
@@ -260,6 +262,15 @@
     note.id='deskDeviceNote';device.append(manage,client,note);
     section('chat').append(preference('deskLocalTitles','本地短标题','仅简化这台电脑上的显示，仍可搜索原题。',value=>window.deskMemory?.setEnabled?.(value)),
       preference('deskCompact','紧凑行高','缩小侧栏的对话间距，在同一屏显示更多内容。',value=>window.consoleDevice?.setRowHeight(value?28:32)));
+    const removed=el('button','setting-row','已移除的对话');
+    removed.id='deskRestoreList';
+    removed.type='button';
+    removed.append(icon('chevron-right',15));
+    removed.onclick=()=>window.deskArrangement?.showRemoved();
+    const reset=el('button','setting-row','恢复侧栏自动排序');
+    reset.id='deskOrderReset';reset.type='button';
+    reset.onclick=()=>{closeSheet(sheet.id);window.deskArrangement?.resetOrdering();};
+    section('chat').append(removed,reset);
     const keys=section('keys');
     for(const [name,combo,onlyMono] of hotkeys){
       const row=el('div','desk-info-row'+(onlyMono?' desk-advanced':''));

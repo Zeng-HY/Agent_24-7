@@ -869,7 +869,9 @@ class DesktopConsoleBrowserTests(unittest.TestCase):
 
                 # 6) Phase 3: Mouse Drag-and-Drop Hierarchical Docking (dock DeepSeek chat onto middle of Claude chat!)
                 claude_sel = '#convList .conv[data-key="claude:local_22222222-3333-4444-5555-666666666666"]'
+                page.keyboard.down('Shift')
                 drag_to('#convList .conv[data-key="deepseek:ds-1"]', claude_sel, dst_y_ratio=0.5)
+                page.keyboard.up('Shift')
                 if mono:
                     page.locator(claude_sel + ' .console-branch-pill').click()
                 page.wait_for_function("() => document.querySelectorAll('.console-children-rail .conv[data-key=\"deepseek:ds-1\"]').length === 1")
