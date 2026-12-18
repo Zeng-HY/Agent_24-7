@@ -14,7 +14,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -150,6 +150,7 @@ class RouteSelectionTests(unittest.TestCase):
             now[0] += 2.5
             self.assertEqual(ca.detect_route(clock=lambda: now[0]), ("none", None))
 
+    @patch("codex_session.available",new=lambda:False)
     def test_manifest_and_commands_recompute_live_on_route_change(self) -> None:
         pipes = [["codex-ipc"]]
         with patch.object(ca, "_list_pipes", side_effect=lambda: list(pipes[0])):
@@ -638,6 +639,7 @@ class AppToolsBridgeTests(unittest.TestCase):
         saved_file = self.bridge.images_root / TID / f"{uploaded['id']}.png"
         self.assertTrue(saved_file.is_file())
 
+    @patch("codex_session.available",new=lambda:False)
     def test_unsupported_actions_return_plain_chinese_errors(self) -> None:
         with self.assertRaises(ca.AppToolsError) as compact_err:
             self.bridge.send({"id": TID, "request_id": "req-compact-001", "text": "/compact"})
@@ -671,6 +673,7 @@ class AppToolsBridgeTests(unittest.TestCase):
             self.assertIn("Codex 没在运行", err["error"])
             self.assertTrue(err["not_submitted"])
 
+    @patch("codex_session.available",new=lambda:False)
     def test_protocol_one_and_two_capabilities_now_routes_commands_and_untrusted_actions(self) -> None:
         import codex_hooks as ch
 
@@ -736,8 +739,8 @@ class AppToolsBridgeTests(unittest.TestCase):
             self.assertIn("还没装上", st_ni["capability_notes"]["stop"])
             self.assertEqual(st_ni["capability_notes"]["approve"], st_ni["capability_notes"]["stop"])
             self.assertEqual(st_ni["capability_notes"]["answer"], st_ni["capability_notes"]["stop"])
-            self.assertEqual(st_ni["capability_notes"]["slash_commands"], "新版 Codex 不能从手机压缩对话（/compact）")
-            self.assertEqual(st_ni["capability_notes"]["mode"], "新版 Codex 从手机发的消息跟着电脑上当前的模式走，手机上不能切换")
+            self.assertEqual(st_ni["capability_notes"]["slash_commands"], "未找到本机 Codex App Server")
+            self.assertEqual(st_ni["capability_notes"]["mode"], "未找到本机 Codex App Server")
 
             # Protocol 1 on apptools still omits both fields
             code_p1, st_p1 = _call_http(server, "GET", f"/api/codex/state?id={TID}", protocol=1)
@@ -809,46 +812,27 @@ class AppToolsBridgeTests(unittest.TestCase):
             code_cmd, _ = _call_http(server, "GET", f"/api/agents/codex/commands?id={TID}", protocol=2)
             self.assertEqual(code_cmd, 400)
 
-    def test_plan_mode_note_on_apptools_send_and_new_chat_only(self) -> None:
-        from unittest.mock import Mock
+    def test_plan_mode_routes_to_native_bridge_in_existing_and_new_chat(self) -> None:
+        import composer_references
         import new_conversations
 
-        expected_text = "已交给 Codex。新版 Codex 从手机发的消息跟着电脑上当前的模式走，这次选的「计划模式」没有生效。"
+        def accept(body, parsed):
+            self.assertEqual(body["settings"]["mode"],"plan")
+            return {"accepted":True,"text":"已交给 Codex"}
+        native=patch.object(self.bridge.native,"submit",side_effect=accept)
+        submitted=native.start()
+        self.addCleanup(native.stop)
+        res=self.bridge.send({"id":TID,"request_id":"req-plan-00001","text":"请先出计划",
+                              "settings":{"model":"gpt-test","effort":"high","mode":"plan"}})
+        self.assertTrue(res["accepted"])
+        self.assertEqual(submitted.call_count,1)
+        self.assertFalse(self.sent_calls)
+        res_default=self.bridge.send({"id":TID,"request_id":"req-plan-00002","text":"普通执行消息",
+                                      "settings":{"model":"gpt-test","effort":"high","mode":"default"}})
+        self.assertEqual(res_default["text"],"已交给 Codex")
+        self.assertEqual(submitted.call_count,1)
+        self.assertEqual(len(self.sent_calls),1)
 
-        # 1) Normal send on apptools with mode="plan" carries explanation
-        res_plan = self.bridge.send({
-            "id": TID,
-            "request_id": "req-plan-00001",
-            "text": "请先出计划",
-            "settings": {"model": "gpt-test", "effort": "high", "mode": "plan"},
-        })
-        self.assertTrue(res_plan["accepted"])
-        self.assertEqual(res_plan["text"], expected_text)
-
-        # 2) Normal send on apptools with mode="default" does NOT carry explanation
-        res_default = self.bridge.send({
-            "id": TID,
-            "request_id": "req-plan-00002",
-            "text": "普通执行消息",
-            "settings": {"model": "gpt-test", "effort": "high", "mode": "default"},
-        })
-        self.assertTrue(res_default["accepted"])
-        self.assertEqual(res_default["text"], "已交给 Codex")
-
-        # 3) Queued send while running with mode="plan" also notes it
-        self.pipe_status = {"type": "active", "activeFlags": []}
-        res_queued = self.bridge.send({
-            "id": TID,
-            "request_id": "req-plan-00003",
-            "text": "排队计划",
-            "intent": "queue",
-            "settings": {"model": "gpt-test", "effort": "high", "mode": "plan"},
-        })
-        self.assertEqual(res_queued["delivery_state"], "queued")
-        self.assertIn(ca.PLAN_MODE_IGNORED_NOTE, res_queued["text"])
-        self.pipe_status = {"type": "idle"}
-
-        # 4) New conversation first message on apptools: mode="plan" carries explanation, default does not
         proj = self.root / "new_proj"
         proj.mkdir()
         history = SimpleNamespace(catalog=lambda: [{"app": "codex", "id": TID, "cwd": str(proj), "folder": "new_proj", "updated": 1}])
@@ -879,7 +863,8 @@ class AppToolsBridgeTests(unittest.TestCase):
 
         st_new_plan = run_new_case("plan", "plan")
         self.assertEqual(st_new_plan["state"], "accepted")
-        self.assertEqual(st_new_plan["message"], expected_text)
+        self.assertEqual(st_new_plan["message"], "首条消息已送达")
+        self.assertEqual(submitted.call_count,2)
 
         st_new_default = run_new_case("default", "default")
         self.assertEqual(st_new_default["state"], "accepted")

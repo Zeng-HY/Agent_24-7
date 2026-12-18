@@ -1,42 +1,218 @@
+  const SLASH_CACHE_TTL_MS = 30000;
+  const SLASH_SKILL_MAX_PAGES = 20;
+  const SLASH_CLAUDE_NEW_COMMANDS = [
+    {name: 'init', text: '/init', title: '生成 CLAUDE.md', detail: '读一遍这个项目，写一份给 Claude 看的说明', scope: '内置命令'},
+    {name: 'review', text: '/review', title: '审查改动', detail: '审查当前的代码改动', scope: '内置命令'},
+    {name: 'plan', text: '/plan', title: '计划模式', detail: '先出计划、不改文件；后面写要计划的事', input: '要计划的事', scope: '内置命令'},
+    {name: 'goal', text: '/goal', title: '长任务目标', detail: '设一个目标，Claude 停下前先检查做到没有；/goal clear 清除', input: '目标', scope: '内置命令'},
+  ];
+  const slashActiveKey = {chat: '', new: ''};
+  const slashInFlight = new Map();
+
+  function normalizeSlashDir(dir) {
+    return String(dir || '').trim().replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
+  }
+
+  function oneLineSlashText(text, limit = 160) {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    return s.length <= limit ? s : s.slice(0, limit - 1) + '…';
+  }
+
+  function readNewStagePlace() {
+    const hasGetter = typeof window.newChatUI?.currentFolder === 'function';
+    let folder = hasGetter ? String(window.newChatUI.currentFolder() || '').trim() : '';
+    const projectless = typeof window.newChatUI?.isProjectless === 'function'
+      ? !!window.newChatUI.isProjectless()
+      : (!folder && ($('newFolderChoice')?.title === '无项目' || $('newFolderName')?.textContent?.trim() === '无项目'));
+    if (!hasGetter && !folder && !projectless) {
+      const title = ($('newFolderChoice')?.title || '').trim();
+      const small = ($('newFolderChoice')?.querySelector('small')?.textContent || '').trim();
+      if (title && /[\\/]/.test(title)) folder = title;
+      else if (small && /[\\/]/.test(small)) folder = small;
+    }
+    if (projectless) folder = '';
+    return {folder, projectless};
+  }
+
+  function isRealSkillRow(row) {
+    if (!row || typeof row !== 'object') return false;
+    if (row.kind !== undefined && row.kind !== 'skill') return false;
+    return typeof row.name === 'string' && row.name.trim().length > 0;
+  }
+
+  function skillToSlashItem(app, row) {
+    const name = row.name.trim();
+    const prefix = app === 'codex' ? '$' : '/';
+    return {
+      name,
+      text: prefix + name,
+      title: '',
+      detail: oneLineSlashText(row.description),
+      scope: row.scope || '本地技能',
+      skillRef: row,
+    };
+  }
+
+  function normalizeCommandItem(row) {
+    if (!row || typeof row !== 'object') return null;
+    const rawName = typeof row.name === 'string' ? row.name.trim().replace(/^[/\$]+/, '') : '';
+    const rawText = typeof row.text === 'string' ? row.text.trim() : '';
+    const text = rawText || (rawName ? '/' + rawName : '');
+    const name = rawName || text.replace(/^[/\$]+/, '');
+    if (!name || !text) return null;
+    return {
+      ...row,
+      name,
+      text,
+      title: typeof row.title === 'string' ? row.title : '',
+      detail: typeof row.detail === 'string' ? row.detail : oneLineSlashText(row.description),
+      scope: typeof row.scope === 'string' ? row.scope : '',
+    };
+  }
+
+  function mergeSlashCatalog(app, commandRows, skillRows) {
+    const merged = [];
+    const byText = new Map();
+    for (const raw of commandRows || []) {
+      const item = normalizeCommandItem(raw);
+      if (!item) continue;
+      const key = item.text.toLowerCase();
+      if (byText.has(key)) continue;
+      byText.set(key, item);
+      merged.push(item);
+    }
+    for (const raw of skillRows || []) {
+      if (!isRealSkillRow(raw)) continue;
+      const item = skillToSlashItem(app, raw);
+      const key = item.text.toLowerCase();
+      const existing = byText.get(key);
+      if (existing) {
+        if (!existing.skillRef && existing.scope !== '内置命令') {
+          existing.skillRef = raw;
+          if (!existing.detail && item.detail) existing.detail = item.detail;
+          if (!existing.scope && item.scope) existing.scope = item.scope;
+        }
+        continue;
+      }
+      byText.set(key, item);
+      merged.push(item);
+    }
+    return merged;
+  }
+
+  async function fetchAllSkills(buildUrl) {
+    let collected = [];
+    let offset = 0;
+    let scanId = '';
+    let didReset = false;
+    let ok = false;
+    for (let page = 0; page < SLASH_SKILL_MAX_PAGES; page++) {
+      let res;
+      try {
+        res = await api(buildUrl(offset, scanId));
+      } catch {
+        break;
+      }
+      if (!res || typeof res !== 'object') break;
+      ok = true;
+      const raw = Array.isArray(res.items) ? res.items : [];
+      if (res.page_reset) {
+        if (didReset) break;
+        didReset = true;
+        collected = [];
+      }
+      if (typeof res.scan_id === 'string' && res.scan_id) scanId = res.scan_id;
+      for (const row of raw) {
+        if (isRealSkillRow(row)) collected.push(row);
+      }
+      if (!res.has_more || raw.length === 0) break;
+      const nextOffset = Number.isFinite(Number(res.next_offset))
+        ? Number(res.next_offset)
+        : (offset + raw.length);
+      if (nextOffset <= 0 || (!res.page_reset && nextOffset <= offset)) break;
+      offset = nextOffset;
+    }
+    return {ok, rows: collected};
+  }
+
   async function fetchSlashCatalog(forNewStage) {
     const app = forNewStage ? (window.newChatUI?.currentApp?.() || Agents.ids()[0]) : cur?.app;
     const cid = forNewStage ? '' : (cur?.id || '');
     if (!app) return [];
-    const cacheKey = app + ':' + (forNewStage ? '__new__' : cid);
-    const cached = slashCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < 30000) return cached.items;
+    if (!forNewStage && (!cid || window.newChatUI?.isPreview?.(cur))) return [];
 
-    let items = [];
-    if (!forNewStage && cid) {
-      const res = await api('/api/composer/commands?app=' + encodeURIComponent(app) + '&id=' + encodeURIComponent(cid));
-      items = Array.isArray(res?.items) ? res.items : [];
-    } else {
-      const defaults = app === 'claude' ? [
-        {name: 'compact', text: '/compact', title: '压缩上下文', detail: '把较早的对话压成摘要，腾出上下文', scope: '内置命令'},
-        {name: 'init', text: '/init', title: '生成 CLAUDE.md', detail: '读一遍这个项目，写一份给 Claude 看的说明', scope: '内置命令'},
-        {name: 'review', text: '/review', title: '审查改动', detail: '审查当前的代码改动', scope: '内置命令'},
-        {name: 'plan', text: '/plan', title: '计划模式', detail: '先出计划、不改文件；后面写要计划的事', input: '要计划的事', scope: '内置命令'},
-        {name: 'goal', text: '/goal', title: '长任务目标', detail: '设一个目标，Claude 停下前先检查做到没有；/goal clear 清除', input: '目标', scope: '内置命令'},
-      ] : [];
-      try {
-        const folder = ($('newFolderChoice')?.querySelector('small')?.textContent || '').trim();
-        const folderQ = folder && /[\\/]/.test(folder) ? '&folder=' + encodeURIComponent(folder) : '';
-        const sk = await api('/api/chat/new/references?app=' + encodeURIComponent(app) + '&kind=skill&query=' + folderQ);
-        const skills = (sk?.items || []).map(s => ({
-          name: s.name,
-          text: '/' + s.name,
-          title: '',
-          detail: s.description || '',
-          scope: s.scope || '本地技能',
-        }));
-        const seen = new Set(defaults.map(d => d.name));
-        items = [...defaults, ...skills.filter(s => s.name && !seen.has(s.name) && seen.add(s.name))];
-      } catch (e) {
-        items = defaults;
-      }
+    const stage = forNewStage ? 'new' : 'chat';
+    const place = forNewStage ? readNewStagePlace() : null;
+    const dirKey = forNewStage
+      ? (place.projectless ? '__projectless__' : normalizeSlashDir(place.folder))
+      : normalizeSlashDir(cur?.cwd || '');
+    const cacheKey = stage + ':' + app + ':' + (forNewStage ? dirKey : (cid + ':' + dirKey));
+
+    if (slashActiveKey[stage] && slashActiveKey[stage] !== cacheKey) {
+      slashCache.delete(slashActiveKey[stage]);
+      slashInFlight.delete(slashActiveKey[stage]);
     }
-    slashCache.set(cacheKey, {at: Date.now(), items});
-    return items;
+    slashActiveKey[stage] = cacheKey;
+
+    const cached = slashCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < SLASH_CACHE_TTL_MS) return cached.items;
+    if (slashInFlight.has(cacheKey)) return slashInFlight.get(cacheKey);
+
+    const work = (async () => {
+      let items = [];
+      let shouldCache = false;
+      if (!forNewStage) {
+        const cmdPromise = api('/api/composer/commands?app=' + encodeURIComponent(app) + '&id=' + encodeURIComponent(cid))
+          .then(res => ({ok: true, rows: Array.isArray(res?.items) ? res.items : []}))
+          .catch(() => ({ok: false, rows: []}));
+        const skillPromise = fetchAllSkills((offset, scanId) => {
+          const p = new URLSearchParams({app, id: cid, kind: 'skill', query: '', offset: String(offset)});
+          if (scanId && offset > 0) p.set('scan_id', scanId);
+          return '/api/composer/references?' + p;
+        });
+        const [cmdRes, skillRes] = await Promise.all([cmdPromise, skillPromise]);
+        items = mergeSlashCatalog(app, cmdRes.rows, skillRes.rows);
+        shouldCache = cmdRes.ok && skillRes.ok;
+      } else {
+        let defaults = app === 'claude' ? SLASH_CLAUDE_NEW_COMMANDS.map(v => ({...v})) : [];
+        if(app==='codex'){
+          try{
+            const res=await api('/api/composer/commands?app=codex&new=1');
+            defaults=(res?.items||[]).filter(r=>['plan','persistent','goal'].includes(r.name));
+          }catch{}
+        }
+        if (place.folder || place.projectless) {
+          const skillRes = await fetchAllSkills((offset, scanId) => {
+            const p = new URLSearchParams({
+              app,
+              folder: place.projectless ? '' : place.folder,
+              projectless: place.projectless ? '1' : '',
+              kind: 'skill',
+              query: '',
+              offset: String(offset),
+            });
+            if (scanId && offset > 0) p.set('scan_id', scanId);
+            return '/api/chat/new/references?' + p;
+          });
+          items = mergeSlashCatalog(app, defaults, skillRes.rows);
+          shouldCache = skillRes.ok;
+        } else {
+          items = defaults;
+          shouldCache = false;
+        }
+      }
+      if (shouldCache && slashActiveKey[stage] === cacheKey) {
+        slashCache.set(cacheKey, {at: Date.now(), items});
+      }
+      return items;
+    })();
+
+    slashInFlight.set(cacheKey, work);
+    try {
+      return await work;
+    } finally {
+      if (slashInFlight.get(cacheKey) === work) slashInFlight.delete(cacheKey);
+    }
   }
 
   function withRefs(fn) {
@@ -304,4 +480,3 @@
       showChatStage();
     }
   });
-

@@ -140,13 +140,66 @@ def _child_details(path, log_stamp, meta_stamp, owner_alive: bool | None = None)
                         if text:
                             title = text.splitlines()[0][:80]
                             break
+    phase = meta.get("workflowPhase")
+    if isinstance(phase, str) and phase.strip():
+        title = phase.strip()[:60] + " · " + (title or "子智能体")
     state = {"running": False}
     if meta.get("finished") is not True:
-        lines, _ = chats.read_tail(path, 256 << 10)
-        _, state = chats.parse_claude(lines, include_sidechain=True)
+        # Workflow tool results can explicitly end a worker without an assistant end_turn.
+        lines, _ = chats.read_tail(path, 32 << 10)
+        try:
+            last = json.loads(lines[-1]) if lines else {}
+        except ValueError:
+            last = {}
+        if not isinstance(last, dict) or last.get("toolEndsTurn") is not True:
+            _, state = chats.parse_claude(lines, include_sidechain=True)
+            if isinstance(last, dict) and last.get("type") == "api-request":
+                state = {"running": True}
     if owner_alive is False and state.get("running"):
         state = {**state, "running": False, "status": "stopped"}
     return path, log_stamp[1], title or "子智能体", state
+
+
+def _child_stamps(root):
+    """Claude writes flat agents and workflows/wf_*/agent-* under this session only."""
+    import stat
+    import re
+    def safe(info):
+        return not (stat.S_ISLNK(info.st_mode) or
+                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+    if not safe(root.parent.lstat()) or not safe(root.lstat()):
+        return ()
+    directories = [root]
+    workflows = root / "workflows"
+    if workflows.is_dir() and safe(workflows.lstat()):
+        for sub in workflows.iterdir():
+            if not re.fullmatch(r"wf_[a-zA-Z0-9_-]+", sub.name):
+                continue
+            try:
+                info = sub.lstat()
+                if safe(info) and stat.S_ISDIR(info.st_mode):
+                    directories.append(sub)
+            except OSError:
+                continue
+    stamps = []
+    for directory in directories:
+        try:
+            import os
+            prefix = "" if directory == root else directory.relative_to(root).as_posix() + "/"
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if not re.fullmatch(r"agent-[a-zA-Z0-9_-]+[.](jsonl|meta[.]json)",entry.name):
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if safe(info) and stat.S_ISREG(info.st_mode) and info.st_size:
+                        stamps.append((prefix + entry.name, info.st_size, info.st_mtime_ns))
+        except OSError:
+            continue
+    return tuple(sorted(stamps))
 
 
 @lru_cache(maxsize=1024)
@@ -157,7 +210,7 @@ def _child_files(directory, directory_mtime, signature, owner_alive=None):
         if name.endswith(".jsonl"):
             path = directory / name
             try:
-                files.append(_child_details(path, stamp, stamps.get(path.with_suffix(".meta.json").name), owner_alive))
+                files.append(_child_details(path, stamp, stamps.get(name[:-6] + ".meta.json"), owner_alive))
             except OSError:
                 continue
     return files
@@ -285,24 +338,29 @@ class ClaudeAgent(Agent):
     def _children(self, item):
         path = self.transcript_path(item)
         if path is None:
-            return []
+            # A headless session can create workflow records before its parent log is flushed.
+            import re
+            cli = str(item.get("cli") or "")
+            cwd = item.get("origin") or item.get("cwd")
+            if not cwd or not re.fullmatch(r"[a-zA-Z0-9_-]+", cli):
+                return []
+            path = chats.CLAUDE_PROJECTS / re.sub(r"[^A-Za-z0-9]", "-", cwd) / (cli + ".jsonl")
         directory = path.with_suffix("") / "subagents"
         if not directory.is_dir():
             return []
         try:
-            signature = []
-            for file in directory.glob("agent-*"):
-                if file.name.endswith((".jsonl", ".meta.json")):
-                    stat = file.stat()
-                    signature.append((file.name, stat.st_size, stat.st_mtime_ns))
+            signature = _child_stamps(directory)
+            if not signature:
+                return []
             controller = getattr(getattr(self, "_server", None), "claude", None)
             owner_alive = controller.delivery_plan(item["id"], item)["running"] if controller else None
-            files = _child_files(directory, directory.stat().st_mtime_ns, tuple(sorted(signature)), owner_alive)
+            files = _child_files(directory, directory.stat().st_mtime_ns, signature, owner_alive)
         except OSError:
             return []
         kids = []
         for file, mtime, title, state in files:
-            kids.append(dict(app=self.id, id=item["id"] + _CHILD_MARK + file.stem[6:],
+            child_id = (file.relative_to(directory).parent / file.stem[6:]).as_posix()
+            kids.append(dict(app=self.id, id=item["id"] + _CHILD_MARK + child_id,
                              parent=item["id"], title=title, kind="subagent", readable=True,
                              cwd=item.get("cwd", ""), folder=item.get("folder", ""),
                              updated=mtime // 1000000, status=state.get("status") or chats._status(state, mtime / 1e9),

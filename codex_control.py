@@ -426,7 +426,7 @@ def catalog():
     try:
         data = json.loads((chats.CODEX_HOME / "models_cache.json").read_text(encoding="utf-8"))
         models = [{"id": m["slug"], "name": m.get("display_name") or m["slug"],
-                   "efforts": [v["effort"] for v in m.get("supported_reasoning_levels", [])],
+                   "efforts": [v["effort"] for v in m.get("supported_reasoning_levels") or [] if isinstance(v,dict) and v.get("effort")],
                    "default_effort": m.get("default_reasoning_level"),
                    "service_tiers": m.get("service_tiers", []),
                    "images": "image" in m.get("input_modalities", [])}
@@ -1524,10 +1524,18 @@ class Bridge:
         text = str(body.get("text", "")).strip()
         ids = body.get("attachments") or []
         command = composer_commands.parse(text)
-        if command and command[0] == "/compact" and not ids and not body.get("references") and not body.get("plan_id"):
+        if command and command[0] == "/compact":
+            if ids or body.get("references") or body.get("plan_id"):
+                raise ControlError("请移除附件、引用或计划，单独发送 /compact。",400)
             if command[1]:
                 raise ControlError("Codex 的 /compact 不带说明，删掉后面的字再发；草稿已保留", 400)
             return self.compact(body)
+        if command and command[0] in ("/goal", "/persistent"):
+            raise ControlError("旧版 Codex 不支持这个命令，草稿已保留。",400)
+        if command and command[0] == "/plan":
+            text=command[1]
+            if not text:
+                raise ControlError("请在 /plan 后输入要规划的任务。",400)
         if not isinstance(ids, list) or len(ids) > 5 or len(set(ids)) != len(ids):
             raise ControlError("每条消息最多 5 张不同图片", 400)
         files = any(isinstance(v, dict) and v.get("kind") in ("file", "folder") for v in body.get("references") or [])
@@ -1577,7 +1585,10 @@ class Bridge:
             expected = body.get("expected_settings")
             if expected and normalize_settings(expected) != selected_settings(state):
                 raise ControlError("电脑端设置已变化，请重新打开模型面板确认后再发送")
-            desired = self.validate_settings(body.get("settings"), state, bool(ids))
+            wanted = body.get("settings")
+            if command and command[0]=="/plan":
+                wanted = {**selected_settings(state), **(wanted or {}), "mode":"plan"}
+            desired = self.validate_settings(wanted, state, bool(ids))
             images = [self.attachment(ident, tid) for ident in ids]
             if sum(v["original_size"] for v in images) > 50 << 20:
                 raise ControlError("图片合计不能超过 50 MB", 413)

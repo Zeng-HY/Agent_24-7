@@ -1104,6 +1104,12 @@ class Bridge:
                 st = _ConvState(tid)
                 self._states[tid] = st
             st.stop_requested = True
+            for ask in self.asks.values():
+                if ask.item.get("id") == tid and not ask.done.is_set():
+                    ask.reply = {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                 "decision": {"behavior":"deny", "message":"用户停止了本轮", "interrupt":True}}}
+                    ask.ended = "phone"
+                    ask.done.set()
             tool_name = st.tool_name
             step_started_at = st.step_started_at
             session_id = st.session_id

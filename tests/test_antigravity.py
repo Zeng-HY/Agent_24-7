@@ -851,12 +851,13 @@ class SendTests(ControlBase):
             agent.send({"id": "a", "text": words})
             self.assertEqual(hub.calls("SendUserCascadeMessage")[-1]["body"]["items"], [{"text": words}])
 
-    def test_unavailable_slash_catalog_sends_text(self):
+    def test_unavailable_slash_catalog_preserves_reserved_commands(self):
         hub, _, calls = self.slash_service(unavailable=True)
         agent = antigravity.AGENT()
         self.assertEqual(agent.commands("a"), [])
-        agent.send({"id": "a", "text": "/plan 你好"})
-        self.assertEqual(hub.calls("SendUserCascadeMessage")[-1]["body"]["items"], [{"text": "/plan 你好"}])
+        with self.assertRaises(antigravity.ControlError):
+            agent.send({"id": "a", "text": "/plan 你好"})
+        self.assertFalse(hub.calls("SendUserCascadeMessage"))
         self.assertEqual(sum(call.args[0] == "GetSlashCommands" for call in calls.call_args_list), 2)
 
     def test_delivery_ids_join_paged_history_without_collapsing_repeat_sends(self):

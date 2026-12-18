@@ -104,9 +104,9 @@ function initializeclaudeUI(){
     }else if(input.placeholder?.startsWith('后台还有')){
       input.placeholder='输入消息…';
     }
-    stop.hidden=!Agents.canNow(me.app,'stop',data)||!data.stop_token||data.running===false;
+    stop.hidden=!Agents.canNow(me.app,'stop',data)||(!data.stop_token&&!data.backend_managed)||data.running===false;
     stop.disabled=false;stop.setAttribute('aria-busy','false');
-    stop.onclick=()=>{if(!active(me)||stop.hidden)return;stop.setAttribute('aria-busy','true');choose(me,{token:data.stop_token},stop);};
+    stop.onclick=()=>{if(!active(me)||stop.hidden)return;if(window.activityUI?.requestStop)return activityUI.requestStop(me,data,stop);stop.setAttribute('aria-busy','true');choose(me,{token:data.stop_token},stop);};
     if(workspaceUI.composing){cache.set(me.id,data);updateSendButton();return;}
     currentData=data;adoptBtn.hidden=me.app!=='claude'||!data.backend_managed||!!data.desktop_adopted;cache.set(me.id,data);window.updateConvBranchUI?.();updateSendButton();window.codexUI?.setClaudeImages(me,data.images||[]);controls.hidden=false;
     // Model, effort and mode come from the conversation's own record and the lists kept from the PC, so they show while

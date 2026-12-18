@@ -677,6 +677,7 @@ def kill_running_command(
 
     killer = kill_process or _default_kill_process
     killed: list[int] = []
+    candidates = []
     for proc in procs:
         if not isinstance(proc, dict):
             continue
@@ -687,13 +688,24 @@ def kill_running_command(
         cmdline = str(proc.get("cmdline") or "")
         if "codex-primary-runtime" not in cmdline.lower():
             continue
-        if raw_cmd not in cmdline and norm_cmd not in _normalize_cmd(cmdline):
+        # Never kill on a substring match or when parallel workers run identical commands.
+        parts = re.split(r"\s-(?:command|c)\s+", cmdline, maxsplit=1, flags=re.I)
+        if len(parts) != 2:
+            continue
+        script = parts[1].strip()
+        if script.startswith('"') and script.endswith('"'):
+            script = script[1:-1]
+        if not (script == raw_cmd or script.endswith("\n" + raw_cmd)):
             continue
         owner = _short_user(str(proc.get("owner") or ""))
         if not owner or owner != want_user or owner == "codexsandboxoffline":
             continue
         if not _has_codex_ancestor(pid, by_pid):
             continue
+        candidates.append(pid)
+    if len(candidates) != 1:
+        return []
+    for pid in candidates:
         try:
             if killer(pid) is not False:
                 killed.append(pid)
@@ -946,7 +958,7 @@ class CodexHookServer:
         self._lock = threading.RLock()
         self._last_view: dict[str, float] = {}
         self._phone_turns: set[str] = set()
-        self._stop_flags: set[str] = set()
+        self._stop_flags: dict[str, tuple[str, float]] = {}
         self._active_commands: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, _PendingHook] = {}
         self._progress: dict[str, list[dict[str, Any]]] = {}
@@ -1049,7 +1061,7 @@ class CodexHookServer:
         if tid:
             with self._lock:
                 self._phone_turns.add(tid)
-                self._stop_flags.discard(tid)
+                self._stop_flags.pop(tid, None)
 
     def is_watching(self, tid: str) -> bool:
         if not tid:
@@ -1139,13 +1151,26 @@ class CodexHookServer:
 
     # -- phone actions (stop, approve, answer)
 
+    def _stopping(self, tid, turn_id):
+        entry = self._stop_flags.get(tid)
+        if not entry:
+            return False
+        expected, deadline = entry
+        if self._clock() > deadline or (expected and turn_id and expected != turn_id):
+            self._stop_flags.pop(tid, None)
+            return False
+        return True
+
     def request_stop(self, tid: str, *, turn_id: str = "") -> dict[str, Any]:
         with self._lock:
-            self._stop_flags.add(tid)
             active_cmd = dict(self._active_commands[tid]) if tid in self._active_commands else None
+            if turn_id and active_cmd and active_cmd.get("turn_id") != turn_id:
+                active_cmd = None
+            self._stop_flags[tid] = (turn_id or (active_cmd or {}).get("turn_id", ""), self._clock() + 600)
             # Unblock any waiting approval/question on this thread
             for pending in list(self._pending.values()):
-                if pending.tid == tid and not pending.done.is_set():
+                if (pending.tid == tid and not pending.done.is_set() and
+                        (not turn_id or pending.card.get("turn_id") in (None, "", turn_id))):
                     pending.cancelled = True
                     pending.done.set()
         killed: list[int] = []
@@ -1326,7 +1351,7 @@ class CodexHookServer:
 
         watching = self.is_watching(tid)
         with self._lock:
-            has_stop = tid in self._stop_flags
+            has_stop = self._stopping(tid, str(data.get("turn_id") or ""))
         has_queue = bool(callable(self._has_queued) and self._has_queued(tid))
 
         # An approval on a PC nobody is sitting at still belongs to the phone: hold it there. Every
@@ -1361,7 +1386,7 @@ class CodexHookServer:
             self._record_progress(tid, "PreToolUse", data)
 
         with self._lock:
-            if tid in self._stop_flags:
+            if self._stopping(tid, turn_id):
                 return json.dumps({
                     "hookSpecificOutput": {
                         "hookEventName": "PreToolUse",
@@ -1445,7 +1470,7 @@ class CodexHookServer:
         if not watching and not away and not console:
             return ""
         with self._lock:
-            if tid in self._stop_flags:
+            if self._stopping(tid, turn_id):
                 return json.dumps({
                     "hookSpecificOutput": {
                         "hookEventName": "PermissionRequest",
@@ -1529,12 +1554,13 @@ class CodexHookServer:
 
     def _handle_stop(self, tid: str, data: dict[str, Any]) -> str:
         with self._lock:
-            self._stop_flags.discard(tid)
+            stopped = self._stopping(tid, str(data.get("turn_id") or ""))
+            self._stop_flags.pop(tid, None)
             self._active_commands.pop(tid, None)
             self._phone_turns.discard(tid)
         self._record_progress(tid, "Stop", data)
 
-        if data.get("stop_hook_active") is True:
+        if stopped or data.get("stop_hook_active") is True:
             return "{}"
         if callable(self._pop_queued):
             try:

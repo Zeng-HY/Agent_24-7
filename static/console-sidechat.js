@@ -23,7 +23,7 @@
   }
     const enc = encodeURIComponent;
   const hasVal = v => v !== '' && v !== null && v !== undefined;
-  const EFFORT_ZH = {off: '关', none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', ultra: 'Ultra'};
+  const EFFORT_ZH = {off: '关', none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', ultra: 'Ultra', persistent: 'Persistent'};
   const CARET_SVG = Icons.svg('chevron-down', {size: null, cls: 'cside-caret'});
   const CHECK_SVG = Icons.svg('check', {size: null, cls: 'cside-check'});
   const KIND_LABELS = {side_chat: '侧问', fork: '分叉', side_session: '子代理', delegated: '派出', manual: '拖入'};

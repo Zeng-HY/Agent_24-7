@@ -587,7 +587,7 @@
     ensureDraft().catch(()=>{});
     await loadFolders();};
   for(const id of ['newPickerResults','newSuggestions'])$(id).addEventListener('keydown',e=>{if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;const rows=[...$(id).querySelectorAll('button')];if(!rows.length)return;e.preventDefault();const index=rows.indexOf(document.activeElement);rows[e.key==='Home'?0:e.key==='End'?rows.length-1:(index+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length].focus();});
-  window.sendNew=send;window.newChatUI={open:window.openNewSheet,sync:renderProgress,isPreview,openPreview:()=>openPreview(jobs.at(-1)),decorateRows,renderFirst,addFiles,addDesktopFiles,selectApp(app){appButtons.get(app)?.click();},currentApp:()=>d.app,route(c,fromHistory){
+  window.sendNew=send;window.newChatUI={open:window.openNewSheet,sync:renderProgress,isPreview,openPreview:()=>openPreview(jobs.at(-1)),decorateRows,renderFirst,addFiles,addDesktopFiles,selectApp(app){appButtons.get(app)?.click();},currentApp:()=>d.app,currentFolder:()=>d.projectless?'':(d.folder||''),isProjectless:()=>!!d.projectless,route(c,fromHistory){
     if(!isPreview(c)){const done=jobs.find(j=>j.pending?.state==='accepted'&&j.pending.id===c.id&&j.app===c.app);if(done){drop(done);renderProgress();}return false;}  // opened from the list
     const j=jobs.find(v=>v.preview_id===c.id);if(j)openPreview(j,fromHistory);else if(handoff?.preview_id===c.id)openConv(handoff,fromHistory);else toast('这个创建请求已处理，请从对话列表打开');return true;}};
   $('cvText').addEventListener('compositionend',()=>setTimeout(settle,0));

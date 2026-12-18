@@ -2474,6 +2474,8 @@ class AntigravityAgent(Agent):
             text = "请查看这些图片。"
         rid = str(payload.get("request_id") or "")
         slash = _slash_plan(conv_id, text)
+        if not slash and (composer_commands.parse(text) or ("",))[0] in ("/compact","/goal","/plan"):
+            raise ControlError("未能确认 Antigravity 支持这条命令，请刷新后再试。",409)
         match_text = "/" + slash[0]["name"] + slash[1] if slash else text
         digest = request_digest or _digest(payload)
         desktop = {"desktop": payload} if "desktop_intent" in payload else {}
@@ -2571,6 +2573,9 @@ class AntigravityAgent(Agent):
         item = self._find(conv_id, fresh=True)
         if item.get("status") not in ("running", "waiting"):
             raise ControlError(NOT_RUNNING, 409)
+        expected = payload.get("expected_turn") or payload.get("turn_id")
+        if expected and str(expected) != str(pc_clock.to_true_seconds(int(item.get("turn_started") or 0))):
+            raise ControlError("运行轮次已变化，未执行停止。", 409)
         try:
             _rpc("CancelCascadeInvocation", {"cascadeId": str(item["id"]), "killBackgroundTasks": True},
                  timeout=SEND_TIMEOUT)

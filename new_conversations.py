@@ -196,13 +196,18 @@ class NewConversations:
         if not wanted:return None
         if not isinstance(wanted,dict):raise chats.ChatError('模型设置无效，尚未创建对话')
         model,effort=wanted.get('model'),wanted.get('effort')
-        if model in (None,'') and effort in (None,''):return None
-        offered={m['id']:m for m in self.options(app)['models']}
+        if model in (None,'') and effort in (None,'') and not (app=='codex' and wanted.get('mode')=='plan'):return None
+        options=self.options(app)
+        offered={m['id']:m for m in options['models']}
+        if app=='codex' and not model:
+            model=options.get('default_model_id') or (next(iter(offered)) if len(offered)==1 else None)
         if model not in offered:raise chats.ChatError(f'模型「{model}」不在电脑上的模型列表里，尚未创建对话；请重新选择')
         efforts={str(e['id']):e['id'] for e in offered[model]['efforts']}
         if effort not in (None,'') and str(effort) not in efforts:
             raise chats.ChatError(f'「{model}」没有这一档推理强度，尚未创建对话；请重新选择')
-        return {'model':model,'effort':None if effort in (None,'') else efforts[str(effort)]}
+        settings={'model':model,'effort':None if effort in (None,'') else efforts[str(effort)]}
+        if app=='codex' and wanted.get('mode')=='plan':settings['mode']='plan'
+        return settings
 
     def submit(self,body):
         entered=time.perf_counter()
@@ -433,6 +438,7 @@ class NewConversations:
         effort picked, the desktop's effort if the model takes it, else the model's default; a speed the model does not
         offer goes back to the default one (the send's check would refuse it)."""
         out=dict(settings);out['model']=chosen['model']
+        if chosen.get('mode')=='plan':out['mode']='plan'
         model=next((m for m in codex_control.catalog()['models'] if m['id']==chosen['model']),{})
         out['effort']=chosen.get('effort') or (out.get('effort') if out.get('effort') in model.get('efforts',[]) else model.get('default_effort'))
         if out.get('service_tier') and out['service_tier'] not in [v.get('id') for v in model.get('service_tiers',[])]:out['service_tier']=None

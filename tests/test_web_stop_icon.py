@@ -89,8 +89,8 @@ async function run() {
     page.api = async () => running;
     await page.claudeUI.refresh(page.cur, true);
     state(claude, false, false);
-    await failClick(claude, '/api/claude/choose');
-    state(claude, true, false);
+    await failClick(claude, '/api/agents/claude/stop');
+    state(claude, false, false);
     await page.claudeUI.refresh(page.cur, true);
     state(claude, false, false);
     const queued = elements.find(node => node.textContent === '立即补充');

@@ -181,7 +181,7 @@
 
   document.addEventListener('teleply-linked-changed', syncBranchesTopPill);
 
-  function openConsoleBranchesPopover(anchorEl = branchesTopBtn, focusFirst = false) {
+  function openConsoleBranchesPopover(anchorEl = branchesTopBtn, focusFirst = false, refreshOnly = false) {
     if (!cur) return;
     branchesMenuBox.replaceChildren();
     const items = collectBranchesForConv(cur);
@@ -271,6 +271,21 @@
       }
     }
 
+    const parent = buildLiveConvMap().get(convKey(cur)) || cur;
+    const loaded = (parent.children || []).length + (convMoreKids.get(convKey(parent)) || []).length;
+    if (parent.child_count > loaded) {
+      const more = el('button', 'console-branch-foot-btn', '再显示 ' + Math.min(parent.child_count-loaded,50) + ' 条挂靠');
+      more.type = 'button';
+      more.onclick = async () => {
+        more.disabled = true;
+        const scroll = branchesMenuBox.scrollTop;
+        await moreChildren(parent);
+        if (!more.isConnected || !cur || convKey(cur)!==convKey(parent) || branchesMenu.hidden) return;
+        openConsoleBranchesPopover(anchorEl,false,true);
+        branchesMenuBox.scrollTop = scroll;
+      };
+      branchesMenuBox.append(more);
+    }
     const foot = el('div', 'console-branches-foot');
     const newSideAction = el('button', 'console-branch-foot-btn', '+ 新建侧边提问');
     newSideAction.type = 'button';
@@ -295,7 +310,7 @@
     }
     branchesMenuBox.append(foot, el('div', 'console-branches-hint', 'Alt+S 新建侧问 · Alt+L 选下一条附带哪些'));
 
-    openSheet(branchesMenu.id, anchorEl && !anchorEl.hidden ? anchorEl : sideChatTopBtn);
+    if(!refreshOnly) openSheet(branchesMenu.id, anchorEl && !anchorEl.hidden ? anchorEl : sideChatTopBtn);
     if (focusFirst) requestAnimationFrame(() => branchesMenuBox.querySelector(branchFocusSelector)?.focus());
   }
 

@@ -1024,7 +1024,10 @@ class HookExeTests(unittest.TestCase):
         parsed_deny = json.loads(out_deny)
         self.assertEqual(parsed_deny["hookSpecificOutput"]["permissionDecision"], "deny")
 
-        # Stop hook hands off queued item via exe stdout
+        # Explicit interruption must not immediately restart via the queued prompt.
+        stopped, _ = self._run_hook("Stop", json.dumps({"session_id": TID, "turn_id":"t-1", "stop_hook_active": False}).encode(), pipe)
+        self.assertEqual(json.loads(stopped), {})
+        # A later natural completion still takes the queued item.
         out_q, _ = self._run_hook("Stop", json.dumps({"session_id": TID, "stop_hook_active": False}).encode(), pipe)
         self.assertEqual(json.loads(out_q), {"decision": "block", "reason": "下一条排队任务"})
 

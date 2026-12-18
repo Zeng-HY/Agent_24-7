@@ -146,7 +146,7 @@
     $('modelChoice').querySelector('.composer-label').textContent=away ? (onDesktop?'重试读取':'电脑上打开') : settings ? modelName+(separate?'':' · '+strength) : '模型';
     const canMode=Agents.settingsNow(me.app,s).includes('mode');
     $('modelChoice').classList.toggle('is-away',away);$('modeChoice').hidden=away||!canMode;
-    $('modeChoice').querySelector('.composer-label').textContent=settings?.mode==='plan'?'计划模式':'普通执行';$('modeChoice').classList.toggle('is-plan',settings?.mode==='plan');
+    $('modeChoice').querySelector('.composer-label').textContent=modeNames[modeKey(settings)];$('modeChoice').classList.toggle('is-plan',settings?.mode==='plan');
     $('modelChoice').disabled=sending || (!away && !s?.available);$('modeChoice').disabled=sending || !s?.available || !canMode;$('addImageBtn').disabled=sending;
     $('cvText').placeholder=canMode&&settings?.mode==='plan'?'说明需要规划或调整的内容…':'输入消息…';
     const box=$('attachmentPreviews');box.innerHTML='';box.hidden=!d.images.length;
@@ -200,6 +200,10 @@
   }
   async function applyState(me,data){
     if(!isCodex(me)||!data)return;
+    if(active(me) && data.native_notice && nativeNotices.get(chatKey(me))!==data.native_notice_id){
+      nativeNotices.set(chatKey(me),data.native_notice_id);
+      toast(data.native_notice,!!data.native_failed);
+    }
     states.set(chatKey(me),data);window.activityUI?.onControl(me,data);if(active(me)){window.updateConvBranchUI?.();updateSendButton();}
       const pending=pendingSends.get(chatKey(me));
       if(pending?.request_id && pending.state==='unconfirmed'){
@@ -209,6 +213,29 @@
         if(data.available && typeof data.running==='boolean'){me.status=data.running?'running':'idle';$('cvMeta').textContent=Agents.name(me.app)+(me.folder?' · '+me.folder:'')+' · '+STATUS[me.status];}
         paintComposer();renderMsgs(currentMessages);renderAsk(me,data);
       }
+  }
+  const nativeNotices = new Map();
+  function selectSlashMode(me, raw) {
+    if (!isCodex(me) || !/^\/(plan|persistent|goal)$/.test(raw)) return false;
+    const s = states.get(chatKey(me));
+    if (!s?.available || !Agents.settingsNow(me.app,s).includes('mode')) return false;
+    const selected = draft(me).settings || s.settings;
+    const model = s.catalog?.models?.find(m => m.id === selected?.model);
+    const supports = model?.efforts?.includes('persistent');
+    if (raw === '/goal' && !supports) return false;
+    if (raw !== '/plan' && !supports) {
+      toast('当前模型不支持 Persistent，请先选择支持此模式的模型。',true);
+      return true;
+    }
+    if (s.running) { toast('请等本轮结束再切换模式。',true); return true; }
+    const plan = raw === '/plan';
+    const values = plan ? {mode:'plan'} : {mode:'default',effort:'persistent',managed:false};
+    if (plan && selected.effort==='persistent') values.effort=model?.default_effort||'high';
+    chooseSettings(me, values);
+    const field=$('cvText');
+    field.value=''; saveDraft(); autoGrow(); updateSendButton(); field.focus();
+    toast(plan?'已选计划模式，输入要规划的任务':'已选 Persistent，输入要持续推进的任务');
+    return true;
   }
   function chooseSettings(me,values){const d=draft(me),s=states.get(chatKey(me));if(!s?.available)return;d.base={...s.settings};d.settings={...(d.settings||s.settings),...values};save(me);paintComposer();hideNote();}
   function modelList(){return states.get(chatKey(current()))?.catalog?.models||[];}
@@ -233,7 +260,7 @@
       b.onclick=()=>{modelEdit.model=m.id;if(!(m.service_tiers||[]).some(t=>t.id===modelEdit.service_tier))modelEdit.service_tier=null;if(!m.efforts.includes(modelEdit.effort))modelEdit.effort=m.default_effort||m.efforts[0];finishModelPick();};rows.append(b);
     }
     const efforts=$('effortRows');efforts.innerHTML='';const m=modelList().find(m=>m.id===modelEdit.model);
-    for(const value of m?.efforts||[]){const b=el('button','',EFFORT[value]||value);b.setAttribute('role','radio');b.setAttribute('aria-checked',String(modelEdit.effort===value));b.onclick=()=>{modelEdit.effort=value;finishModelPick();};efforts.append(b);}
+    for(const value of m?.efforts||[]){const b=el('button','',EFFORT[value]||value);b.setAttribute('role','radio');b.setAttribute('aria-checked',String(modelEdit.effort===value));b.onclick=()=>{modelEdit.effort=value;if(value==='persistent')modelEdit.mode='default';finishModelPick();};efforts.append(b);}
     const speeds=$('speedRows');speeds.replaceChildren();
     for(const tier of [{id:null,name:'标准'},...(m?.service_tiers||[])]){const b=el('button','',tier.name);b.setAttribute('role','radio');b.setAttribute('aria-checked',String((modelEdit.service_tier??null)===tier.id));b.onclick=()=>{modelEdit.service_tier=tier.id;finishModelPick();};speeds.append(b);}
     $('speedNotice').textContent=m?.service_tiers?.find(t=>t.id===modelEdit.service_tier)?.description||'速度与推理强度分别设置。Fast 模式可能增加用量。';
@@ -241,7 +268,41 @@
   }
   $('applyModel').onclick=()=>{if(!current())return;chooseSettings(cur,modelEdit);closeSheet('modelSheet');toast('已选择下条消息的模型与推理强度');};
   async function openModels(strength=false){const me=current();if(!me)return;const onDesktop=document.documentElement.dataset.console==='1';if(me.app==='codex'&&states.get(chatKey(me))?.available===false){if(!onDesktop){await openOnPC();if(active(me))await refresh(me,true);return;}await refresh(me,true);const retryState=states.get(chatKey(me));if(!active(me))return;if(!retryState?.available){showNote(retryState?.reason||'Codex 状态暂时无法读取，请稍后重试','warn');return;}modelEdit={...(draft(me).settings||retryState.settings)};showModels(strength);return;}await refresh(me,true);const s=states.get(chatKey(me));if(!active(me)||!s?.available)return;modelEdit={...(draft(me).settings||s.settings)};showModels(strength);}
-  function openModes(){const me=current(),s=states.get(chatKey(me));if(!s?.available||!Agents.settingsNow(me.app,s).includes('mode'))return;const selected=draft(me).settings||s.settings,box=$('modeRows');box.innerHTML='';for(const [value,name,description] of [['default','普通执行','分析问题并完成你要求的操作。'],['plan','计划模式','先分析和制定计划，确认后再开始执行。']]){const b=el('button','option-card');b.setAttribute('role','radio');b.setAttribute('aria-checked',String(selected.mode===value));b.append(el('span','choice-dot'));const text=el('span','',name);text.append(el('small','',description));b.append(text);b.onclick=()=>{chooseSettings(me,{mode:value});closeSheet('modeSheet');toast('下条消息使用'+name);};box.append(b);}openSheet('modeSheet');}
+  function modeKey(settings) {
+    if(settings?.mode==='plan')return 'plan';
+    if(settings?.effort==='persistent')return 'persistent';
+    return settings?.managed?'managed':'default';
+  }
+  const modeNames={default:'普通执行',plan:'计划模式',persistent:'持续模式',managed:'后台执行'};
+  function openModes(){
+    const me=current(),s=states.get(chatKey(me));
+    if(!s?.available||!Agents.settingsNow(me.app,s).includes('mode'))return;
+    const selected=draft(me).settings||s.settings,box=$('modeRows');
+    const model=modelList().find(m=>m.id===selected.model);
+    const rows=[['default','按当前模型和权限完成任务。'],['plan','先分析和制定计划，确认后再开始执行。']];
+    if(s.route==='apptools'){
+      if(model?.efforts?.includes('persistent'))rows.push(['persistent','Persistent · 持续推进长任务，可能增加用量。']);
+      rows.push(['managed','由遥应在后台运行下一轮，可直接中断。请保持遥应运行。']);
+    }
+    box.replaceChildren();
+    for(const [value,description] of rows){
+      const b=el('button','option-card');
+      b.setAttribute('role','radio');
+      b.setAttribute('aria-checked',String(modeKey(selected)===value));
+      b.append(el('span','choice-dot'));
+      const text=el('span','',modeNames[value]);text.append(el('small','',description));b.append(text);
+      b.onclick=()=>{
+        const change={mode:value==='plan'?'plan':'default'};
+        if(s.route==='apptools')change.managed=value==='managed';
+        if(value==='persistent')change.effort='persistent';
+        else if(selected.effort==='persistent')change.effort=model?.default_effort||'high';
+        chooseSettings(me,change);closeSheet('modeSheet');toast('下条消息使用'+modeNames[value]);
+      };
+      box.append(b);
+    }
+    openSheet('modeSheet');
+  }
+
   function hasChanges(me){const d=draft(me),s=states.get(chatKey(me));return d.images.length>0||!!d.settings||!!window.referencesUI?.count();}
   function settleReceipt(me,ticket,result){
     ticket.state='delivered';ticket.note='已确认送达';persistPending();workspaceUI?.update(me,ticket);
@@ -249,11 +310,12 @@
   }
   async function send(planId=null,intent='auto',action=null){
     const me=current();if(!me||sending||window.workspaceUI?.composing)return;const d=draft(me);
-    const s=states.get(chatKey(me));if(intent==='auto'&&s?.running&&!planId)intent='queue';if(!s?.available){showNote(s?.reason||'Codex 控制连接不可用','bad');return;}
+    const s=states.get(chatKey(me));if(intent==='auto'&&s?.running&&!planId)intent=s.managed?'steer':'queue';if(!s?.available){showNote(s?.reason||'Codex 控制连接不可用','bad');return;}
     if(s.running&&intent!=='queue'&&d.settings){showNote('新模型设置需要排队；草稿已保留','warn');return;}
     if(d.images.some(v=>v.status!=='ready')){showNote('请先完成图片上传','warn');return;}
     if(!planId&&filesGoingUp(me)){showNote('文件还在传到电脑，传完再发；没传上的点「重试」或去掉','warn');return;}
     const originalText=$('cvText').value,text=planId?'请执行这份计划。':originalText.trim();if(!text&&!d.images.length&&!(!planId&&fileRefs(me)))return;saveDraft();
+    if(!planId && selectSlashMode(me,text))return;
     const previous=pendingSends.get(chatKey(me));if(previous?.state==='unconfirmed' && !(await askConfirm('上一条消息的结果尚未确认，再次发送可能重复。仍要发送吗？')))return;
     const rid=uid(),settings={...(d.settings||s.settings)},base=d.base||s.settings;
     if(planId)settings.mode='default';
@@ -268,6 +330,7 @@
     d.images=[];d.settings=null;d.base=null;save(me);pendingSends.set(chatKey(me),ticket);persistPending();sending=true;paintComposer();if(intent!=='queue')showNote(ticket.note);else hideNote();renderMsgs(currentMessages);
     try{
       const result=await api('/api/codex/send',body);if(!result.accepted)throw Error(result.text||'Codex 尚未确认接收');
+      ticket.commandOnly=result.intent==='command';
       ticket.state=result.delivery_state==='queued'?'queued':'delivered';ticket.note=result.text||'已交给 Codex';
       window.listTouched?.();
       // Preserve the live composer. The accepted send is independent of its new draft.
@@ -428,7 +491,7 @@
     const ready=d.images.filter(v=>v.meta);if(ready.length&&Agents.isLegacy(me.app))try{const data=await api('/api/codex/attachments?id='+encodeURIComponent(me.id)+'&ids='+ready.map(v=>v.meta.id).join(','));const valid=new Map(data.items.map(v=>[v.id,v]));for(const image of ready)if(!valid.has(image.meta.id)){image.meta=null;image.status='failed';image.error='图片已过期，请重试或重新选择';}save(me);}catch(e){}
     if(active(me))paintComposer();if(isCodex(me))await refresh(me,true);
   }
-  window.codexUI={paintComposer,previewImage,onOpen,applyState,lastControl(me){return me&&states.get(chatKey(me))||null;},setClaudeImages(me,images){states.set(chatKey(me),{images});},saveCurrentDraft(){if(current())save(cur);},
+  window.codexUI={selectSlashMode,paintComposer,previewImage,onOpen,applyState,lastControl(me){return me&&states.get(chatKey(me))||null;},setClaudeImages(me,images){states.set(chatKey(me),{images});},saveCurrentDraft(){if(current())save(cur);},
     async restoreSubmission(item){const d=draft(item);d.images=(item.images||[]).map(v=>({...v,status:'ready'}));d.settings=canonicalSettings(item.settings);d.base=canonicalSettings(item.base);save(item);if(active(item))await onOpen(cur);},
     onClose(){if(current())save(cur);ask=null;if(askOpen())closeSheet(askSheet.id);},refresh,observations,renderCard,renderImages,openModels,openModes,
     openAttachments(anchor){if(current())openSheet('attachmentMenu',anchor);},

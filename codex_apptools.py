@@ -1366,6 +1366,8 @@ class AppToolsBridge:
         enable_background_drain: bool = True,
         enable_background_watch: bool = True,
     ) -> None:
+        import codex_session
+        self.native = codex_session.NativeTurns(self)
         self.legacy = legacy_bridge
         self.client = client or AppToolsClient(log=getattr(legacy_bridge, "log", None))
         self.data_dir = Path(data_dir) if data_dir is not None else default_data_dir()
@@ -1431,6 +1433,7 @@ class AppToolsBridge:
 
     def close(self) -> None:
         self._stop.set()
+        self.native.close()
         self._drain_wake.set()
         self._reconcile_wake.set()
 
@@ -1604,8 +1607,12 @@ class AppToolsBridge:
                 pass
         models = codex_control.catalog().get("models") or []
         if not model and models:
-            model = models[0]["id"]
-            effort = effort or models[0].get("default_effort")
+            from agents.codex import configured_model
+            configured, level = configured_model()
+            row = next((m for m in models if m["id"] == configured),models[0])
+            model = row["id"]
+            effort = effort or (level if model == configured and level in row.get("efforts", ())
+                                else row.get("default_effort"))
         return {"model": model, "effort": effort, "mode": "default", "service_tier": None}
 
     def _validate_settings(self, wanted: dict | None, current: dict) -> dict:
@@ -1622,6 +1629,9 @@ class AppToolsBridge:
                     code="unknown_model",
                     not_submitted=True,
                 )
+            if (wanted.get("model") != current.get("model") and "effort" not in wanted and
+                    desired.get("effort") not in model.get("efforts", ())):
+                desired["effort"] = model.get("default_effort")
             if desired.get("effort") and model.get("efforts") and desired["effort"] not in model["efforts"]:
                 raise AppToolsError(
                     f"{desired['model']} 不支持推理强度 {desired['effort']}，尚未发送消息；可选：{', '.join(model['efforts'])}",
@@ -1663,6 +1673,9 @@ class AppToolsBridge:
             except Exception:
                 pass
         now = self._clock()
+        active_native = self.native.state(tid)
+        if active_native is not None:
+            return active_native
         if not fresh:
             cached = self._status_cache.get(tid)
             if cached and now - cached[0] < STATUS_CACHE_TTL:
@@ -1721,6 +1734,7 @@ class AppToolsBridge:
                 "command": command_state(file_state, self.hooks, tid),
                 "observed_at": int(time.time() * 1000),
             }
+            result.update(self.native.notes.get(tid,{}))
             if hook_notice:
                 result["hook_notice"] = hook_notice
                 result["hook_status"] = self.hooks.trust_status() if self.hooks is not None else "not_installed"
@@ -1833,15 +1847,13 @@ class AppToolsBridge:
         ids = body.get("attachments") or []
         references = body.get("references") or []
 
-        command = composer_commands.parse(text)
-        if command and command[0] == "/compact" and not ids and not references and not body.get("plan_id"):
-            raise AppToolsError(
-                "新版 Codex 暂不支持从手机执行 /compact，请等它自动压缩或在电脑上输入 /compact",
-                400,
-                code="unsupported_on_route",
-                not_submitted=True,
-            )
-
+        import codex_session
+        parsed = codex_session.command(text)
+        wanted = body.get("settings") or {}
+        if not isinstance(wanted,dict) or wanted.get('mode') not in (None,'default','plan'):
+            raise AppToolsError("请重新选择对话模式。",400,not_submitted=True)
+        if body.get('plan_id'):
+            raise AppToolsError("无法核对原计划，请先核对计划内容。",409,not_submitted=True)
         if not isinstance(ids, list) or len(ids) > 5 or len(set(ids)) != len(ids):
             raise AppToolsError("每条消息最多 5 张不同图片", 400, code="invalid_attachments", not_submitted=True)
         files = any(isinstance(v, dict) and v.get("kind") in ("file", "folder") for v in references)
@@ -1856,6 +1868,9 @@ class AppToolsBridge:
         times = _CallTimes()
         try:
             with self._lock:
+                if (parsed or self.native.current(tid) or _is_plan_mode_requested(wanted)
+                        or wanted.get("effort")=="persistent" or wanted.get("managed") is True):
+                    return self.native.submit(body,parsed)
                 prior = self.receipt(tid, rid)
                 if prior["state"] != "unknown":
                     return self.legacy._begin(rid, tid, body)
@@ -1903,7 +1918,6 @@ class AppToolsBridge:
 
                 # Only send model/thinking when explicitly selected or known
                 wanted = body.get("settings") or {}
-                plan_mode_ignored = _is_plan_mode_requested(wanted)
                 send_model = desired.get("model") if wanted.get("model") else None
                 send_thinking = desired.get("effort") if wanted.get("effort") else None
 
@@ -1932,7 +1946,7 @@ class AppToolsBridge:
                         "request_id": rid,
                         "queue_message_id": rid,
                         "intent": "queue",
-                        "text": f"已排队。{PLAN_MODE_IGNORED_NOTE}" if plan_mode_ignored else "已排队",
+                        "text": "已排队",
                         "compiled_prompt": prompt,
                         "evidence": {"source": "teleply_queue"},
                     }
@@ -1971,7 +1985,7 @@ class AppToolsBridge:
                     "delivery_state": "accepted",
                     "intent": actual_intent,
                     "request_id": rid,
-                    "text": f"已交给 Codex。{PLAN_MODE_IGNORED_NOTE}" if plan_mode_ignored else "已交给 Codex",
+                    "text": "已交给 Codex",
                     "settings": desired,
                     "compiled_prompt": prompt,
                     "evidence": {"source": "app_tools_ack"},
@@ -2146,19 +2160,32 @@ class AppToolsBridge:
 
     def stop_turn(self, body: dict) -> dict:
         tid = str(body.get("id", ""))
+        active = self.native.current(tid)
+        expected = str(body.get("turn_id") or body.get("expected_turn") or "")
+        if active:
+            return active.interrupt(expected)
         if self.hooks is None or not getattr(self.hooks, "is_trusted", lambda: False)():
-            raise AppToolsError(
-                "请在电脑上停止（在 Codex 设置 → Hooks 信任遥应钩子后，才能从手机停止）",
-                409,
-                code="hooks_not_trusted",
-                not_submitted=True,
-            )
+            raise AppToolsError("请先在 Codex 设置里信任遥应 Hooks，才能停止原客户端的任务。",
+                                409,code="hooks_not_trusted",not_submitted=True)
+        if not expected:
+            raise AppToolsError("请先刷新，确认要停止的轮次。",409,code="turn_changed",not_submitted=True)
+        if expected:
+            path = self._thread_file(tid)
+            if path:
+                state = latest_turn_state(path)
+                if state.get("turn_id") and state["turn_id"] != expected:
+                    raise AppToolsError("当前轮次已变化，未执行停止",409,code="turn_changed",not_submitted=True)
+                if state.get("turn_id")==expected and state.get("running") is False:
+                    return {"ok":True,"ended":True,"turn_id":expected,"text":"本轮已结束"}
         result = self.hooks.request_stop(tid, turn_id=str(body.get("turn_id") or body.get("expected_turn") or ""))
         self._status_cache.pop(tid, None)
         return result
 
     def answer(self, body: dict) -> dict:
         tid = str(body.get("id", ""))
+        active = self.native.current(tid)
+        if active and str(body.get("question_id") or "").startswith("server:"):
+            return active.answer(body)
         if self.hooks is None or not getattr(self.hooks, "is_trusted", lambda: False)():
             raise AppToolsError(
                 "请在电脑上批准或回答（在 Codex 设置 → Hooks 信任遥应钩子后，才能从手机处理）",
@@ -2335,7 +2362,7 @@ class AppToolsBridge:
                     body = json.loads(raw_data or "{}")
                 except ValueError:
                     continue
-                if body.get("question_id") or body.get("action"):
+                if body.get("question_id") or body.get("action") or result.get("intent")=="command" or (composer_commands.parse(body.get("text") or "") or [None])[0]=="/compact":
                     continue
                 ev_mid = (result.get("evidence") or {}).get("message_id")
                 if ev_mid:
@@ -2422,6 +2449,9 @@ class AppToolsBridge:
             still_queued = any(v["id"] == rid for v in self.queues.list_items(tid))
             if still_queued:
                 return {**codex_control.delivery_fields(body), "state": "queued", "request_id": rid, "result": result}
+
+        if result.get('intent')=='command' or (composer_commands.parse(body.get("text") or "") or [None])[0]=='/compact':
+            return {**codex_control.delivery_fields(body),'state':status,'request_id':rid,'result':result}
 
         # Check rollout transcript for matching self-delegation / hook_prompt to upgrade ack -> delivered
         existing_ev = result.get("evidence") or {}

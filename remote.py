@@ -848,7 +848,8 @@ class Handler(BaseHTTPRequestHandler):
             if self._app_visible(app) is False:
                 self._json({'error':'没有这个来源'},400);return
             try:
-                if agent.home_list:chats.find(app,q.get('id',''))
+                if agent.home_list and not (app=='codex' and q.get('new')=='1' and not q.get('id')):
+                    chats.find(app,q.get('id',''))
                 self._json(composer_commands.catalog(app,q.get('id',''),self.server.references,self.server.deepseek))
             except (chats.ChatError,deepseek_control.DeepSeekError,OSError,ValueError,TypeError) as exc:self._json({'error':str(exc)},400)
             return

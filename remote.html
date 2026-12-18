@@ -1176,6 +1176,7 @@ async function sendConv(deliveryMode=null, action=null) {
   if (!cur || sending || window.workspaceUI?.composing) return;
   if(window.consoleInput?.desktop() && action){
     const me=cur, field=$('cvText'), text=field.value.trim();
+    if(window.codexUI?.selectSlashMode?.(me,text))return;
     const images=codexUI.imageSnapshot(me)||[], references=window.referencesUI?.snapshot(me)||[];
     if(!text && !images.length && !references.length)return;
     const body={id:me.id,text,intent:deliveryMode,request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join(''),
@@ -1197,7 +1198,10 @@ async function sendConv(deliveryMode=null, action=null) {
     try{
       const reply=await api('/api/agents/'+encodeURIComponent(me.app)+'/send',body);
       if(reply.ok===false)throw Object.assign(Error(reply.last_error_text || reply.error || '发送失败'),{notSubmitted:true,draft:reply.draft});
-      window.linkedUI?.sent(me);
+      ticket.commandOnly=reply.intent==='command';
+      if(!reply.command)window.linkedUI?.sent(me);
+      if(reply.command && cur && chatKey(cur)===chatKey(me))toast(reply.text || '已提交命令');
+      if(me.app==='codex' && (reply.command || reply.evidence?.source==='codex_app_server'))codexUI.refresh(me,true).catch(()=>{});
       Object.assign(item,{delivered_as:reply.delivered_as,reason_code:reply.reason_code,reply_text:reply.text,
         client_id:reply.client_id,source_id:reply.evidence?.message_id});
       ticket.state=reply.delivered_as==='queued' || reply.queued || reply.delivery_state==='queued'?'queued':'accepted';
@@ -1789,7 +1793,7 @@ if (window.ResizeObserver) new ResizeObserver(()=>document.documentElement.style
 function askConfirm(text) { return new Promise(resolve => { if (confirmResolve) { resolve(false); return; } confirmResolve = resolve; $('confirmText').textContent = text; openSheet('confirmSheet'); }); }
 function answerConfirm(value) { const resolve = confirmResolve; confirmResolve = null; closeSheet('confirmSheet'); if (resolve) resolve(value); }
 
-const EFFORT = {none:'无',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'Ultra'};
+const EFFORT = {none:'无',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'Ultra',persistent:'Persistent'};
 function modelLabel(value) { return value ? value.replace(/^gpt-/i,'GPT-') : '模型暂无数据'; }
 function number(value) { return typeof value === 'number' ? value.toLocaleString() : '暂无数据'; }
 function stamp(value) { const d=new Date(value); return value && !isNaN(d) ? d.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '暂无数据'; }

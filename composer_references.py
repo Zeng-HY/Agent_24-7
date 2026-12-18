@@ -2,6 +2,7 @@
 Files and folders on this computer are references too (10-20, pc_files.py): their paths go under the message."""
 from __future__ import annotations
 import hashlib,json,logging,os,re,stat,threading,time,tomllib,unicodedata,uuid
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass
@@ -51,10 +52,13 @@ class _IndexedChat:
     aux: str
     cwd: str
     ini: str
+    cwd_prefix: str = ''
+    title_cf: str = ''
+    source_key: tuple = ()
 
 
 class _ChatIndex:
-    def __init__(self, catalog):
+    def __init__(self, catalog, previous=None):
         from agents import registry
         from agents.base import UnknownAgent
         rows = {(r['app'], r['id']): r for r in catalog}
@@ -64,6 +68,7 @@ class _ChatIndex:
                 rows.setdefault((app, child['id']), {'app': app} | child)
         self.rows = {}
         names = {}
+        prev_rows = previous.rows if previous is not None else {}
         for key, row in rows.items():
             app, tid = key
             if app not in names:
@@ -73,44 +78,96 @@ class _ChatIndex:
                 except (UnknownAgent, ValueError, KeyError, AttributeError, TypeError):
                     names[app] = ''
             title = row.get('title') or ''
-            folder = os.path.basename(os.path.normpath(row.get('folder') or ''))
-            aux = normalize(' '.join([folder, app, names[app], tid[:6]]))
-            cwd = row.get('cwd')
-            ini = ''.join(lazy_pinyin(title, style=Style.FIRST_LETTER)) if lazy_pinyin else ''
-            self.rows[key] = _IndexedChat(row, normalize(title), aux,
-                os.path.normcase(os.path.normpath(cwd)) if cwd else '', re.sub('[^a-zA-Z0-9]', '', ini).lower())
+            raw_folder = row.get('folder') or ''
+            raw_cwd = row.get('cwd') or ''
+            app_name = names[app]
+            source_key = (title, raw_folder, raw_cwd, app_name)
+            old = prev_rows.get(key)
+            if old is not None and old.source_key == source_key:
+                self.rows[key] = _IndexedChat(row, old.t, old.aux, old.cwd, old.ini,
+                                              old.cwd_prefix, old.title_cf, source_key)
+                continue
+            if old is not None and old.source_key and old.source_key[0] == title:
+                t = old.t
+                ini = old.ini
+                title_cf = old.title_cf
+            else:
+                t = normalize(title)
+                raw_ini = ''.join(lazy_pinyin(title, style=Style.FIRST_LETTER)) if lazy_pinyin else ''
+                ini = re.sub('[^a-zA-Z0-9]', '', raw_ini).lower()
+                title_cf = title.casefold()
+            folder = os.path.basename(os.path.normpath(raw_folder))
+            aux = normalize(' '.join([folder, app, app_name, tid[:6]]))
+            cwd = os.path.normcase(os.path.normpath(raw_cwd)) if raw_cwd else ''
+            cwd_prefix = (cwd.rstrip(os.sep) + os.sep) if cwd else ''
+            self.rows[key] = _IndexedChat(row, t, aux, cwd, ini, cwd_prefix, title_cf, source_key)
+        self.names = names
+        self.by_updated = tuple(sorted(self.rows, key=lambda k: (-(self.rows[k].data.get('updated') or 0), k)))
+        by_cwd = {}
+        for key, indexed in self.rows.items():
+            if indexed.cwd:
+                bucket = by_cwd.get(indexed.cwd)
+                if bucket is None:
+                    by_cwd[indexed.cwd] = (indexed.cwd_prefix, [key])
+                else:
+                    bucket[1].append(key)
+        self.by_cwd = {cwd: (prefix, tuple(keys)) for cwd, (prefix, keys) in by_cwd.items()}
+
+    def folder_matches(self, cwd, cwd_prefix):
+        if not cwd:
+            return ()
+        matched = []
+        for other_cwd, (other_prefix, keys) in self.by_cwd.items():
+            if cwd == other_cwd or cwd.startswith(other_prefix) or other_cwd.startswith(cwd_prefix):
+                matched.extend(keys)
+        return matched
+
+
+def _score_only(qn, letters, row):
+    if not qn:
+        return 1
+    if row.t.startswith(qn) or (letters and row.ini.startswith(qn)):
+        return 3
+    if qn in row.t or qn in row.aux or (letters and qn in row.ini):
+        return 2
+    chars = iter(row.t)
+    return 1 if all(c in chars for c in qn) else 0
+
+
+def _match_ranges(score, literal, title_cf):
+    if not literal:
+        return []
+    if score > 1:
+        start = title_cf.find(literal)
+        return [[start, start + len(literal)]] if start >= 0 else []
+    ranges = []
+    pos = 0
+    for c in literal:
+        if c.isspace():
+            continue
+        pos = title_cf.find(c, pos)
+        if pos < 0:
+            return []
+        ranges.append([pos, pos + 1])
+        pos += 1
+    return ranges
 
 
 def _score(query, row):
     qn = normalize(query)
     if not qn:
         return 1, []
-    letters = qn.isascii() and qn.isalpha()
-    if row.t.startswith(qn) or (letters and row.ini.startswith(qn)):
-        score = 3
-    elif qn in row.t or qn in row.aux or (letters and qn in row.ini):
-        score = 2
-    else:
-        chars = iter(row.t)
-        if not all(c in chars for c in qn):
-            return 0, []
-        score = 1
-    title = (row.data.get('title') or '').casefold()
-    literal = query.strip().casefold()
-    start = title.find(literal)
-    if score > 1:
-        return score, [[start, start + len(literal)]] if start >= 0 else []
-    ranges = []
-    pos = 0
-    for c in literal:
-        if c.isspace():
-            continue
-        pos = title.find(c, pos)
-        if pos < 0:
-            return score, []
-        ranges.append([pos, pos + 1])
-        pos += 1
-    return score, ranges
+    score = _score_only(qn, qn.isascii() and qn.isalpha(), row)
+    if not score:
+        return 0, []
+    title_cf = getattr(row, 'title_cf', None)
+    if not title_cf and row.data.get('title'):
+        title_cf = row.data['title'].casefold()
+    return score, _match_ranges(score, query.strip().casefold(), title_cf or '')
+
+
+_RANKED_CACHE_MAX = 64
+_DIGEST_APP_RE = re.compile(r'^[a-z][a-z0-9_-]{0,63}$')
 
 
 class References:
@@ -119,6 +176,14 @@ class References:
         self.delegations = self.layout = self.digests = self.status_resolver = None
         self._index = None
         self._index_revision = None
+        self._index_lock = threading.Lock()
+        self._index_waiters = {}
+        self._context_refs = (None, None, None)
+        self._relations_cache = OrderedDict()
+        self._ranked_cache = OrderedDict()
+        self._layout_cache = None
+        self._digest_store = None
+        self._digest_dirs = {}
         self.files=files  # pc_files.Files: the files attached by their path on this computer
     @staticmethod
     def _config(path):
@@ -223,17 +288,103 @@ class References:
         page=hits[offset:offset+30]
         return {'items':[{k:v for k,v in row.items() if k not in ('path','cwd')} for row in page],
                 'has_more':offset+30<len(hits),'next_offset':offset+30,'total':len(hits),**extra}
-    def _ranked(self, app, tid, query, offset):
-        start = time.perf_counter()
-        with self.lock:
+    def _context_matches(self, index, store, layout):
+        ref_index, ref_store, ref_layout = self._context_refs
+        return ref_index is index and ref_store is store and ref_layout is layout
+
+    def _reset_context_if_changed(self, index, store, layout):
+        if not self._context_matches(index, store, layout):
+            self._context_refs = (index, store, layout)
+            self._relations_cache.clear()
+            self._ranked_cache.clear()
+
+    @staticmethod
+    def _lru_get(cache, key):
+        value = cache.get(key)
+        if value is not None:
+            cache.move_to_end(key)
+        return value
+
+    @staticmethod
+    def _lru_put(cache, key, value, limit=_RANKED_CACHE_MAX):
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > limit:
+            cache.popitem(last=False)
+
+    def _ensure_index(self):
+        while True:
             revision = self.history.revision()
-            if self._index is None or self._index_revision != revision:
-                self._index = _ChatIndex(self.history.catalog())
-                self._index_revision = revision
-            rows = self._index.rows
-        current = app, tid
+            with self._index_lock:
+                if self._index is not None and self._index_revision == revision:
+                    return revision, self._index
+                waiter = self._index_waiters.get(revision)
+                if waiter is None:
+                    waiter = threading.Event()
+                    self._index_waiters[revision] = waiter
+                    prev = self._index
+                    leader = True
+                else:
+                    leader = False
+            if not leader:
+                waiter.wait()
+                continue
+            try:
+                catalog = self.history.catalog()
+                after = self.history.revision()
+                index = _ChatIndex(catalog, previous=prev)
+                end = self.history.revision()
+                with self._index_lock:
+                    if after == end and (after == revision or (prev is None and revision == 0 and after != 0)):
+                        self._index = index
+                        self._index_revision = after
+                        self._relations_cache.clear()
+                        self._ranked_cache.clear()
+                return (after if after == end else revision), index
+            finally:
+                with self._index_lock:
+                    if self._index_waiters.get(revision) is waiter:
+                        del self._index_waiters[revision]
+                    waiter.set()
+
+    def _layout_groups(self, layout, current, layout_rev):
+        if layout is None:
+            return ()
+        rev_fn = getattr(layout, 'revision', None)
+        if not callable(rev_fn) or layout_rev is None:
+            target = f'{current[0]}:{current[1]}'
+            for group in layout.get().get('groups') or ():
+                raw_items = group.get('items') or ()
+                if target in raw_items:
+                    return tuple(tuple(m.split(':', 1)) for m in raw_items)
+            return ()
+        with self._index_lock:
+            cached = self._layout_cache
+            if cached is not None and cached[0] is layout and cached[1] == layout_rev:
+                return cached[2].get(current, ())
+        data = layout.get()
+        member_to_group = {}
+        for group in data.get('groups') or ():
+            raw_items = group.get('items') or ()
+            members = tuple(tuple(m.split(':', 1)) for m in raw_items)
+            for m_key in members:
+                member_to_group.setdefault(m_key, members)
+        if rev_fn() == layout_rev:
+            with self._index_lock:
+                self._layout_cache = (layout, layout_rev, member_to_group)
+        return member_to_group.get(current, ())
+
+    def _relations_for(self, index, revision, store, store_rev, layout, layout_rev, current, cacheable):
+        rel_key = (current, revision, store_rev, layout_rev)
+        if cacheable:
+            with self._index_lock:
+                self._reset_context_if_changed(index, store, layout)
+                cached = self._lru_get(self._relations_cache, rel_key)
+                if cached is not None:
+                    return cached
+        rows = index.rows
+        app, _ = current
         relations = {}
-        store = self.delegations
 
         def add(key, tier, relation, kind=None):
             if key != current and key in rows:
@@ -255,46 +406,246 @@ class References:
         if parent in rows:
             add(parent, 2, 'parent', TREE_KIND.get(edge['source'], 'delegated') if edge else 'subagent')
             children(parent, 2, 'sibling')
-        for group in self.layout.get()['groups'] if self.layout else ():
-            if f'{app}:{tid}' in group['items']:
-                for member in group['items']:
-                    add(tuple(member.split(':', 1)), 3, 'group')
-                break
-        recent = {(r['to_app'], r['to_id']): r['updated_at'] for r in store.references_from(*current)} if store else {}
-        hits = []
-        counts = [0] * 4
-        cwd = record.cwd if record else ''
-        for key, row in rows.items():
-            if key == current:
-                continue
-            score, ranges = _score(query, row)
-            if not score:
-                continue
-            if cwd and row.cwd and (cwd == row.cwd or cwd.startswith(row.cwd.rstrip(os.sep) + os.sep)
-                                    or row.cwd.startswith(cwd.rstrip(os.sep) + os.sep)):
+        for member in self._layout_groups(layout, current, layout_rev):
+            add(member, 3, 'group')
+        if record and record.cwd:
+            for key in index.folder_matches(record.cwd, record.cwd_prefix):
                 add(key, 3, 'folder')
-            tier, relation, kind = relations.get(key, (4, 'other', None))
-            counts[tier-1] += 1
-            order = (tier, -score, relation == 'sibling', tier == 4 and key not in recent,
-                     -recent.get(key, 0) if tier == 4 else 0, -(row.data.get('updated') or 0), key)
-            hits.append((order, key, tier, relation, kind, ranges))
-        hits.sort()
+        child_count = sum(rel[0] == 1 for rel in relations.values())
+        result = (relations, child_count)
+        if cacheable and (store is None or store.revision() == store_rev) and (layout is None or layout.revision() == layout_rev):
+            with self._index_lock:
+                if self._context_matches(index, store, layout):
+                    self._lru_put(self._relations_cache, rel_key, result)
+        return result
+
+    def _ranked_hits(self, index, revision, store, store_rev, layout, layout_rev, current, qn, cacheable):
+        ranked_key = (current, revision, store_rev, layout_rev, qn)
+        prefix_entry = None
+        if cacheable:
+            with self._index_lock:
+                self._reset_context_if_changed(index, store, layout)
+                cached = self._lru_get(self._ranked_cache, ranked_key)
+                if cached is not None:
+                    return cached
+                if len(qn) > 1:
+                    prefix_entry = self._ranked_cache.get((current, revision, store_rev, layout_rev, qn[:-1]))
+        rows = index.rows
+        counts = [0, 0, 0, 0]
+        if prefix_entry is not None:
+            child_count = prefix_entry[3]
+            letters = qn.isascii() and qn.isalpha()
+            t123 = []
+            for key, tier, relation, kind, _ in prefix_entry[0]:
+                score = _score_only(qn, letters, rows[key])
+                if not score:
+                    continue
+                counts[tier - 1] += 1
+                updated = rows[key].data.get('updated') or 0
+                t123.append(((tier, -score, relation == 'sibling', -updated, key), key, tier, relation, kind, score))
+            t123.sort()
+            tier123_hits = tuple((key, tier, relation, kind, score) for _, key, tier, relation, kind, score in t123)
+            t4_3, t4_2, t4_1 = [], [], []
+            for bucket in prefix_entry[1]:
+                for updated, key in bucket:
+                    score = _score_only(qn, letters, rows[key])
+                    if score == 3:
+                        t4_3.append((updated, key))
+                    elif score == 2:
+                        t4_2.append((updated, key))
+                    elif score == 1:
+                        t4_1.append((updated, key))
+            t4_2.sort(key=lambda pair: (-pair[0], pair[1]))
+            t4_1.sort(key=lambda pair: (-pair[0], pair[1]))
+            counts[3] = len(t4_3) + len(t4_2) + len(t4_1)
+            tier4_buckets = (tuple(t4_3), tuple(t4_2), tuple(t4_1))
+        else:
+            relations, child_count = self._relations_for(index, revision, store, store_rev, layout, layout_rev, current, cacheable)
+            if not qn:
+                t123 = []
+                for key, (tier, relation, kind) in relations.items():
+                    counts[tier - 1] += 1
+                    updated = rows[key].data.get('updated') or 0
+                    t123.append(((tier, relation == 'sibling', -updated, key), key, tier, relation, kind, 1))
+                t123.sort()
+                tier123_hits = tuple((key, tier, relation, kind, 1) for _, key, tier, relation, kind, _ in t123)
+                t4_1 = tuple((rows[key].data.get('updated') or 0, key) for key in index.by_updated
+                             if key != current and key not in relations)
+                counts[3] = len(t4_1)
+                tier4_buckets = ((), (), t4_1)
+            else:
+                letters = qn.isascii() and qn.isalpha()
+                t123 = []
+                t4_3, t4_2, t4_1 = [], [], []
+                for key in index.by_updated:
+                    if key == current:
+                        continue
+                    row = rows[key]
+                    score = _score_only(qn, letters, row)
+                    if not score:
+                        continue
+                    rel = relations.get(key)
+                    updated = row.data.get('updated') or 0
+                    if rel is not None:
+                        tier, relation, kind = rel
+                        counts[tier - 1] += 1
+                        t123.append(((tier, -score, relation == 'sibling', -updated, key), key, tier, relation, kind, score))
+                    else:
+                        if score == 3:
+                            t4_3.append((updated, key))
+                        elif score == 2:
+                            t4_2.append((updated, key))
+                        else:
+                            t4_1.append((updated, key))
+                t123.sort()
+                tier123_hits = tuple((key, tier, relation, kind, score) for _, key, tier, relation, kind, score in t123)
+                counts[3] = len(t4_3) + len(t4_2) + len(t4_1)
+                tier4_buckets = (tuple(t4_3), tuple(t4_2), tuple(t4_1))
+        result = (tier123_hits, tier4_buckets, tuple(counts), child_count)
+        if cacheable and (store is None or store.revision() == store_rev) and (layout is None or layout.revision() == layout_rev):
+            with self._index_lock:
+                if self._context_matches(index, store, layout):
+                    self._lru_put(self._ranked_cache, ranked_key, result)
+        return result
+
+    def _digest_dir_files(self, digests, app):
+        root = getattr(digests, 'root', None)
+        if not isinstance(root, (str, os.PathLike)) or not isinstance(app, str) or not _DIGEST_APP_RE.fullmatch(app):
+            return None
+        app_dir = Path(root) / app
+        try:
+            st = os.stat(app_dir)
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        with self._index_lock:
+            if self._digest_store is not digests:
+                self._digest_store = digests
+                self._digest_dirs.clear()
+            cached = self._digest_dirs.get(app)
+            if cached is not None and cached[0] == sig:
+                return cached[1]
+        if sig is None:
+            names = frozenset()
+        else:
+            try:
+                with os.scandir(app_dir) as entries:
+                    names = frozenset(e.name for e in entries if e.name.endswith('.json'))
+            except OSError:
+                names = frozenset()
+        with self._index_lock:
+            if self._digest_store is digests:
+                if len(self._digest_dirs) >= 32 and app not in self._digest_dirs:
+                    self._digest_dirs.pop(next(iter(self._digest_dirs)))
+                self._digest_dirs[app] = (sig, names)
+        return names
+
+    def _digest_chars(self, key, dir_cache):
+        digests = self.digests
+        if digests is None:
+            return None
+        root = getattr(digests, 'root', None)
+        mem_cache = getattr(digests, 'cache', None)
+        if isinstance(root, (str, os.PathLike)) and isinstance(mem_cache, dict):
+            if key in mem_cache:
+                return digests.cached_chars(*key)
+            app, tid = key
+            if app not in dir_cache:
+                dir_cache[app] = self._digest_dir_files(digests, app)
+            names = dir_cache[app]
+            if names is not None:
+                fname = hashlib.sha1(tid.encode()).hexdigest() + '.json'
+                if fname not in names:
+                    return None
+        return digests.cached_chars(*key)
+
+    def _ranked(self, app, tid, query, offset):
+        start = time.perf_counter()
+        revision, index = self._ensure_index()
+        rows = index.rows
+        current = app, tid
+        store = self.delegations
+        layout = self.layout
+        store_rev = store.revision() if store is not None and callable(getattr(store, 'revision', None)) else None
+        layout_rev = layout.revision() if layout is not None and callable(getattr(layout, 'revision', None)) else None
+        cacheable = (store is None or store_rev is not None) and (layout is None or layout_rev is not None)
+        qn = normalize(query)
+        literal = query.strip().casefold()
+        tier123_hits, tier4_buckets, counts, child_count = self._ranked_hits(
+            index, revision, store, store_rev, layout, layout_rev, current, qn, cacheable)
+        total = counts[0] + counts[1] + counts[2] + counts[3]
+        n123 = len(tier123_hits)
+        end = offset + 30
+        page_entries = []
+        if offset < n123:
+            page_entries.extend(tier123_hits[offset:end])
+        if end > n123 and offset < total and counts[3]:
+            t4_start = max(0, offset - n123)
+            t4_end = end - n123
+            recent = {(r['to_app'], r['to_id']): r['updated_at'] for r in store.references_from(*current)} if store else {}
+            pos = 0
+            for score_val, bucket in zip((3, 2, 1), tier4_buckets):
+                blen = len(bucket)
+                if not blen:
+                    continue
+                if pos + blen <= t4_start:
+                    pos += blen
+                    continue
+                if pos >= t4_end:
+                    break
+                local_start = max(0, t4_start - pos)
+                local_end = min(blen, t4_end - pos)
+                if recent:
+                    rec_items = []
+                    for updated, key in bucket:
+                        if key in recent:
+                            rec_items.append((-(recent[key] or 0), -updated, key))
+                    if rec_items:
+                        rec_items.sort()
+                        rec_set = {k for _, _, k in rec_items}
+                        rec_len = len(rec_items)
+                        if local_start < rec_len:
+                            for _, _, key in rec_items[local_start:local_end]:
+                                page_entries.append((key, 4, 'other', None, score_val))
+                        if local_end > rec_len:
+                            skip = max(0, local_start - rec_len)
+                            need = local_end - max(local_start, rec_len)
+                            taken = 0
+                            for _, key in bucket:
+                                if key in rec_set:
+                                    continue
+                                if skip:
+                                    skip -= 1
+                                    continue
+                                page_entries.append((key, 4, 'other', None, score_val))
+                                taken += 1
+                                if taken >= need:
+                                    break
+                    else:
+                        for _, key in bucket[local_start:local_end]:
+                            page_entries.append((key, 4, 'other', None, score_val))
+                else:
+                    for _, key in bucket[local_start:local_end]:
+                        page_entries.append((key, 4, 'other', None, score_val))
+                pos += blen
         page = []
-        for _, key, tier, relation, kind, ranges in hits[offset:offset+30]:
-            data = rows[key].data
+        dir_cache = {}
+        for key, tier, relation, kind, score in page_entries:
+            row = rows[key]
+            data = row.data
             item = chats.public(data)
             item.pop('cwd', None)
+            ranges = _match_ranges(score, literal, row.title_cf) if qn else []
             item.update(kind='chat', description=data.get('folder', ''), relation=relation, rel_kind=kind,
                         tier=tier, status=data.get('status'), last_activity=item['updated'], match_ranges=ranges,
-                        digest_chars=self.digests.cached_chars(*key) if self.digests else None, full_chars=None)
+                        digest_chars=self._digest_chars(key, dir_cache), full_chars=None)
             page.append(item)
-        if self.status_resolver:
+        if self.status_resolver and page:
             for item, status in zip(page, self.status_resolver([dict(item) for item in page])):
                 item['status'] = status.get('status')
-        n = sum(rel[0] == 1 for rel in relations.values())
-        return dict(items=page, has_more=offset+30 < len(hits), next_offset=offset+30, total=len(hits),
+        return dict(items=page, has_more=end < total, next_offset=end, total=total,
                     tiers=[dict(tier=i, count=c) for i, c in enumerate(counts, 1)],
-                    all_children=dict(title=f'全部挂靠的对话（{n}）', count=n) if n else None,
+                    all_children=dict(title=f'全部挂靠的对话（{child_count}）', count=child_count) if child_count else None,
                     revision=revision, took_ms=int((time.perf_counter()-start)*1000))
 
     def resolve(self,app,tid,selections,*,cwd=None,native_skills=True):

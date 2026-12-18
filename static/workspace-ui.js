@@ -140,6 +140,10 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
       if(ownerKey===key && draftId===item.draft_id)clearDraftId();
       else if(otherDraftIds.get(key)===item.draft_id)otherDraftIds.delete(key);
     }
+    if(ticket.commandOnly && ['accepted','delivered'].includes(ticket.state)){
+      outbox.delete(rid);
+      if(pendingSends.get(chatKey(me))===ticket){pendingSends.delete(chatKey(me));persistPending();}
+    }
     received(item);try{saveOutbox();}catch(e){}if(cur&&chatKey(cur)===chatKey(me)){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}}
   // Text sitting in Claude's box on the PC turned this message away (10-12: an "e" typed there). Send it again, replacing
   // exactly that text: the card goes, the message comes back as it was (text, pictures, references) and is sent at once.

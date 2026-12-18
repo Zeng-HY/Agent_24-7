@@ -829,7 +829,9 @@ class Controller:
             settled['running']=True
             rev=signature([tid,'headless',turn_anchor(path)])
             settled['stop_revision']=rev
-            settled['stop_token']=self._ticket(tid,'headless_stop',{'cli_id':cli_id},rev)
+            import claude_headless as background
+            owner=background.turn_owner(cli_id) if cli_id else None
+            settled['stop_token']=self._ticket(tid,'headless_stop',{'cli_id':cli_id,'owner':owner},rev)
         return self._held(tid,settled)
     def state(self,tid,fresh=False,silent=False,*,refresh=None):
         if refresh is not None:fresh=refresh
@@ -1516,7 +1518,14 @@ class Controller:
             if ticket['kind']=='headless_stop':
                 import claude_headless
                 cli_id=str(ticket['option'].get('cli_id') or (tid[6:] if tid.startswith('local_') else '')).strip()
-                killed=claude_headless.stop_headless(cli_id)
+                expected=ticket['option'].get('owner')
+                if expected is None:
+                    if (signature([tid,'headless',turn_anchor(chats.claude_transcript(item))])!=ticket['revision']
+                            or claude_headless.turn_owner(cli_id) is not None):
+                        raise chats.ChatError('该轮已变化，请刷新后再停止。')
+                    killed=False
+                else:
+                    killed=claude_headless.stop_headless(cli_id,expected=expected)
                 if self.hooks is not None and self.hooks.is_active(tid):
                     try:self.hooks.request_stop(tid)
                     except Exception:pass

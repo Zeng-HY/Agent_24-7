@@ -719,6 +719,8 @@ class Bridge:
         started=time.monotonic()
         sid=body.get('id');self.find(sid);text=body.get('text','');ids=body.get('attachments',[])
         if not isinstance(text,str) or len(text)>20000 or not isinstance(ids,list) or len(ids)>5 or any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids):raise DeepSeekError('消息或图片数量超出限制',400,not_submitted=True)
+        if (composer_commands.parse(text) or ('',))[0]=='/compact' and (ids or body.get('references')):
+            raise DeepSeekError('请移除引用和图片，单独发送 /compact。',400,not_submitted=True)
         if body.get('references'):  # conversations and files (10-20: their paths go under the text); no skills
             if not getattr(self,'references',None):raise DeepSeekError('引用服务暂不可用',503,not_submitted=True)
             if any(not isinstance(ref,dict) or ref.get('kind') not in ('chat','file','folder','quote','handback') for ref in body['references']):raise DeepSeekError('DeepSeek 不能用技能，只能引用对话、文字、交回结论和附文件',400,not_submitted=True)
@@ -741,7 +743,7 @@ class Bridge:
         command=composer_commands.parse(text)
         if command and not ids and not body.get('references') and command[0][1:] not in composer_commands.DEEPSEEK_HIDDEN \
                 and any(c['name']==command[0][1:] for c in self.commands(sid)):
-            if body.get('desktop_intent') in ('queue', 'steer'):
+            if body.get('desktop_intent') in ('queue', 'steer') or (route_intent and self.state(sid).get('running')):
                 raise DeepSeekError('原厂命令需要在空闲时执行', 409, not_submitted=True)
             return self.command(sid,body,text.strip())
         def operation():
@@ -804,7 +806,7 @@ class Bridge:
         return self.once(body.get('request_id'),sid,body,operation)
     def stop(self,sid,expected_turn=None):
         state=self.state(sid)
-        if not expected_turn or expected_turn!=state['turn_id']:raise DeepSeekError('当前轮次已变化，请刷新后再停止')
+        if not state.get('running') or not expected_turn or expected_turn!=state['turn_id']:raise DeepSeekError('当前轮次已变化，请刷新后再停止')
         return self.client.call('session/cancel',{'request':{'sessionId':sid}})
     def image_support(self):
         support=dict(IMAGE_SUPPORT_SEED)

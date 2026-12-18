@@ -339,6 +339,18 @@ def _child_status(row):
         return "unknown"
 
 
+def configured_model():
+    """Desktop defaults for empty threads, before the first turn_context is written."""
+    import tomllib
+    try:
+        config = tomllib.loads((chats.CODEX_HOME / "config.toml").read_text("utf-8-sig"))
+        profile = config.get("profiles", {}).get(config.get("profile"), {})
+        return (profile.get("model", config.get("model")),
+                profile.get("model_reasoning_effort", config.get("model_reasoning_effort")))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None, None
+
+
 class CodexAgent(Agent):
     id = "codex"
     supports_queue_cancel = True
@@ -446,19 +458,22 @@ class CodexAgent(Agent):
             can_fork = True
             bridge = getattr(server, "codex", None) if server is not None else None
             apptools = getattr(bridge, "_apptools_bridge", None) if bridge is not None else None
-            if apptools is not None and apptools.client.supports_fork() is False:
+            if apptools is not None and getattr(apptools.client,"supports_fork",lambda:False)() is False:
                 can_fork = False
+            import codex_session
+            runtime = codex_session.available()
+            owned = bool(apptools and isinstance(getattr(apptools,"native",None),codex_session.NativeTurns) and apptools.native.current(conv_id))
             caps = {
                 "list": True,
                 "read": True,
                 "search": True,
                 "open": True,
-                "stop": bool(hooks_trusted),
+                "stop": bool(hooks_trusted or owned),
                 "kill_command": bool(hooks_trusted),
-                "queue": True,
+                "queue": not owned,
                 "steer": True,
-                "approve": bool(hooks_trusted),
-                "answer": bool(hooks_trusted),
+                "approve": bool(hooks_trusted or owned),
+                "answer": bool(hooks_trusted or owned),
                 "new": True,
                 "new_projectless": True,
                 "new_permission": False,
@@ -471,19 +486,18 @@ class CodexAgent(Agent):
                 "usage": True,
                 "waiting": True,
                 "attachments": True,
-                "slash_commands": False,
-                "settings": ["model", "effort"],
+                "slash_commands": runtime,
+                "settings": ["model", "effort"] + (["mode"] if runtime else []),
                 "send_modes": ["send", "steer", "queue"],
                 "statuses": ["running", "waiting", "idle", "unknown"],
             }
             notes = {
                 "permission": PERMISSION_NOTE,
-                "slash_commands": "新版 Codex 不能从手机压缩对话（/compact）",
-                "mode": "新版 Codex 从手机发的消息跟着电脑上当前的模式走，手机上不能切换",
+                **({} if runtime else {"mode": "未找到本机 Codex App Server", "slash_commands": "未找到本机 Codex App Server"}),
             }
             if not can_fork:
                 notes["fork"] = "电脑上的 Codex 暂未开放分叉工具"
-            if not hooks_trusted:
+            if not hooks_trusted and not owned:
                 hook_reason = (
                     codex_hooks.TRUST_HINT
                     if trust == "pending_trust"
@@ -990,9 +1004,17 @@ class CodexAgent(Agent):
     def commands(self, conv_id: str, *, references=None, deepseek=None) -> list:
         import codex_apptools
         import composer_commands
-        if codex_apptools.current_route() != "legacy":
-            return []
-        return [composer_commands.item(**v) for v in composer_commands.CODEX]
+        import codex_control, codex_session
+        route=codex_apptools.current_route()
+        if route=='legacy':
+            return [composer_commands.item(**v) for v in composer_commands.CODEX]
+        if route!='apptools' or not codex_session.available():return []
+        rows=[composer_commands.item(**composer_commands.COMPACT),
+              composer_commands.item('plan','计划模式','先制定计划，确认后执行','任务'),
+              composer_commands.item('goal','长任务目标','支持持续模式的模型会开启 Persistent，其他模型使用原生目标','目标')]
+        if any('persistent' in m.get('efforts',[]) for m in codex_control.catalog()['models']):
+            rows.append(composer_commands.item('persistent','持续模式','需要支持 Persistent 的模型，适合长任务','任务'))
+        return rows
 
     def skill_roots(self, home, cwd: str, read_config, warnings: list, warn_fn) -> tuple[list, set]:
         import stat
@@ -1340,15 +1362,7 @@ class CodexAgent(Agent):
                             for value, (name, description, _, _) in NEW_PERMISSIONS.items()],
                 "default_label": "跟电脑上 Codex 的设置", "note": "",
             }
-        import tomllib
-        try:
-            config = tomllib.loads((chats.CODEX_HOME / "config.toml").read_text("utf-8-sig"))
-            profile = config.get("profiles", {}).get(config.get("profile"), {})
-            model = profile.get("model", config.get("model"))
-            effort = profile.get("model_reasoning_effort", config.get("model_reasoning_effort"))
-        except (OSError, ValueError, TypeError, AttributeError):
-            return result
-        return self._with_default_model(result, model, effort)
+        return self._with_default_model(result, *configured_model())
 
     def validate_new_permission(self, permission: str, confirmed: bool) -> None:
         if not CODEX_NEW_PERMISSION:
@@ -1557,7 +1571,7 @@ class CodexAgent(Agent):
             handler._json(fn(backend))
         except (codex_control.ControlError, chats.ChatError, OSError, ValueError, TypeError) as exc:
             not_submitted = bool(getattr(exc, "not_submitted", False))
-            if isinstance(exc, codex_control.ControlError) and body.get("request_id"):
+            if isinstance(exc, codex_control.ControlError) and not hasattr(exc,"not_submitted") and body.get("request_id"):
                 try:
                     not_submitted = backend.receipt(str(body.get("id", "")), str(body["request_id"]))["state"] in ("unknown", "rejected")
                 except Exception:

@@ -671,12 +671,27 @@ def is_busy_headless(cli_id: str) -> bool:
 
 
 
-def stop_headless(cli_id: str) -> bool:
+def _turn_owner(key):
+    proc = _ACTIVE_PROCS.get(key)
+    keeper = _KEEPERS.get(key)
+    if not proc or (keeper and not keeper.get("busy", True)):
+        return None
+    return (id(proc), id(keeper.get("turn_result")) if keeper else 0)
+
+
+def turn_owner(cli_id):
+    with _LOCK:
+        return _turn_owner(cli_id.strip().lower())
+
+
+def stop_headless(cli_id: str, *, expected=None) -> bool:
     """Terminate an active headless `claude.exe` subprocess for `cli_id` without touching any window."""
     key = str(cli_id or "").strip().lower()
     if not key:
         return False
     with _LOCK:
+        if expected is not None and _turn_owner(key) != expected:
+            raise chats.ChatError("该轮已结束或已切换，没有停止其他任务。")
         proc = _ACTIVE_PROCS.get(key)
         _KEEPERS.pop(key, None)
     if proc is None or proc.poll() is not None:
