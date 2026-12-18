@@ -1,3 +1,173 @@
+  window.deskMemory = (() => {
+    const prefix = 'lbr_desk_memory_v1_';
+    const maxRecent = 200;
+    const maxAlias = 48;
+    const fallback = new Map();
+    let aliasIndex;
+    let titleGroups;
+    let editor;
+
+    function read(name, defaultValue) {
+      let raw = fallback.get(name);
+      if (raw === undefined) {
+        try { raw = localStorage.getItem(prefix + name); } catch {}
+      }
+      try { return JSON.parse(raw) ?? defaultValue; } catch { return defaultValue; }
+    }
+
+    function write(name, value) {
+      const raw = JSON.stringify(value);
+      try {
+        localStorage.setItem(prefix + name, raw);
+        fallback.delete(name);
+      } catch { fallback.set(name, raw); }
+      titleGroups = null;
+      if (name === 'aliases') aliasIndex = null;
+    }
+
+    function metadata(c) {
+      if (typeof c?.app !== 'string' || !c.app.trim() ||
+          typeof c.id !== 'string' || !c.id.trim()) return null;
+      return {app: c.app, id: c.id, title: typeof c.title === 'string' ? c.title : '',
+        folder: typeof c.folder === 'string' ? c.folder : ''};
+    }
+
+    const same = (a, b) => a.app === b?.app && a.id === b?.id;
+    const enabled = () => read('enabled', true) !== false;
+    function rows(name) {
+      const value = read(name, []);
+      return Array.isArray(value) ? value.filter(c => metadata(c)) : [];
+    }
+    function aliases() {
+      return rows('aliases').filter(c => typeof c.alias === 'string' && c.alias.trim());
+    }
+    const keyFor = c => c?.app + ':' + c?.id;
+    function alias(c) {
+      if (!aliasIndex) {
+        aliasIndex = new Map(aliases().map(row => [keyFor(row), row.alias]));
+        queueMicrotask(() => { aliasIndex = null; });
+      }
+      return aliasIndex.get(keyFor(c)) || '';
+    }
+    function recent() {
+      return rows('recent').filter(c => Number.isFinite(c.openedAt))
+        .sort((a, b) => b.openedAt - a.openedAt).slice(0, maxRecent);
+    }
+    function visit(c) {
+      const meta = metadata(c);
+      if (!meta) return;
+      const history = recent().filter(row => !same(row, c));
+      history.unshift({...meta, openedAt: Date.now()});
+      write('recent', history.slice(0, maxRecent));
+    }
+
+    function shorten(raw) {
+      if (raw.length < 42) return raw;
+      const lines = raw.trim().replace(/[^\S\r\n]+/gu, ' ');
+      const stripped = lines.replace(/^(?:请帮我|麻烦帮我|我们继续做)[\s，,：:]*/u, '');
+      const clean = stripped.replace(/\s+/gu, ' ').trim();
+      if (stripped === lines && !/^(?:请|检查|修复|更新|整理|核对|分析|实现|继续|对比|编写|完成|比较|处理|测试|Review\b|Fix\b|Update\b)/iu.test(lines)) return raw;
+      const parts = stripped.split(/[，,；;。！？\n]|\.\s+/u).map(s => s.trim()).filter(Boolean);
+      const topic = parts[0];
+      if (!topic || topic.length < 4 || topic.length > 42) return clean || raw;
+      // Keep entire clauses carrying identifiers, including paths, filenames and task numbers.
+      const details = parts.slice(1).filter(s => /\d|[\/\\]|[\p{L}\d_-]+\.[a-z0-9]+\b/iu.test(s));
+      const candidate = [topic, ...details].join(' · ');
+      return candidate.length <= 52 && candidate.length < clean.length ? candidate : clean;
+    }
+
+    function groups() {
+      if (titleGroups) return titleGroups;
+      // Reuse the index for all rows in this render, including paged-out visits.
+      const groups = new Map();
+      const known = new Map(recent().map(c => [keyFor(c), c]));
+      for (const [key, c] of buildLiveConvMap()) known.set(key, c);
+
+      for (const c of known.values()) {
+        const label = alias(c) || shorten(c.title || '');
+        if (!groups.has(label)) groups.set(label, []);
+        groups.get(label).push(c);
+      }
+      titleGroups = groups;
+      queueMicrotask(() => { titleGroups = null; });
+      return groups;
+    }
+
+    function title(c) {
+      const raw = c?.title || '无标题对话';
+      if (!enabled()) return raw;
+      const manual = alias(c);
+      if (manual) return manual;
+      const label = shorten(raw);
+      if (label === raw) return raw;
+      const peers = groups().get(label) || [];
+      if (!peers.some(p => !same(p, c))) return label;
+      const detail = raw.split(/[，,；;。！？\n]/u).map(s => s.trim()).find(s =>
+        s.length >= 2 && s.length <= 24 && !label.includes(s) &&
+        peers.every(p => same(p, c) || !p.title?.includes(s)));
+      if (detail) return label + ' · ' + detail;
+      if (peers.some(p => !same(p, c) && p.title === raw)) {
+        const others = peers.filter(p => !same(p, c));
+        for (const field of ['folder', 'app']) {
+          if (c[field] && others.every(p => p[field] !== c[field])) return label + ' · ' + c[field];
+        }
+        return label + ' · ' + keyFor(c);
+      }
+      return raw;
+    }
+
+    function edit(c) {
+      const meta = metadata(c);
+      if (!meta) return;
+      editor?.close();
+      const dialog = el('dialog', 'console-dialog');
+      editor = dialog;
+      dialog.setAttribute('aria-label', '修改本地短标题');
+      const head = el('div', 'console-dialog-head');
+      head.append(el('b', '', '修改本地短标题'));
+      const body = el('div', 'console-dialog-body');
+      const original = el('div', '', meta.title || '无标题对话');
+      original.style.cssText = 'max-height:20vh;overflow:auto;overflow-wrap:anywhere';
+      const field = el('input', 'console-dialog-input');
+      field.setAttribute('aria-label', '本地短标题');
+      field.maxLength = maxAlias;
+      field.value = alias(c);
+      field.placeholder = '留空恢复默认标题';
+      body.append(el('span', 'console-field-label', '原始标题'), original,
+        el('span', 'console-field-label', '本地短标题'), field);
+      const foot = el('div', 'console-dialog-foot');
+      const clear = el('button', 'tp-button', '清除');
+      clear.onclick = () => { field.value = ''; field.focus(); };
+      const cancel = el('button', 'tp-button', '取消');
+      cancel.onclick = () => dialog.close();
+      const save = el('button', 'tp-button primary', '保存');
+      save.onclick = () => {
+        const entries = aliases().filter(row => !same(row, meta));
+        const value = field.value.trim();
+        if (value) entries.push({...meta, alias: value});
+        write('aliases', entries);
+        dialog.close();
+        window.renderConvs?.();
+      };
+      field.onkeydown = e => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save.click(); }
+      };
+      dialog.addEventListener('close', () => {
+        dialog.remove();
+        if (editor === dialog) editor = null;
+      }, {once: true});
+      foot.append(clear, cancel, save);
+      dialog.append(head, body, foot);
+      document.body.append(dialog);
+      dialog.showModal();
+      field.focus();
+      field.select();
+    }
+
+    return {title, alias, aliases, edit, enabled, visit, recent,
+      setEnabled(value) { write('enabled', Boolean(value)); window.renderConvs?.(); }};
+  })();
+
   const footActions = el('div', 'console-foot-actions');
   const refreshBtn = el('button', 'icon-btn');
   refreshBtn.type = 'button';
