@@ -1,4 +1,4 @@
-"""Read just the processing and internal beta states for a Teleply iOS build."""
+"""Report only the processing and internal beta states for a Teleply iOS build."""
 import json
 import os
 import re
@@ -7,14 +7,20 @@ import subprocess
 APP_ID = "6826968427"
 
 
-def lookup(*args):
-    result = subprocess.run(
-        ["app-store-connect", "builds", *args, "--json", "--no-color"],
+def apple(*args):
+    return subprocess.run(
+        ["app-store-connect", *args, "--no-color"],
         stdout=subprocess.PIPE, text=True, check=True, timeout=60,
-    )
-    value = json.loads(result.stdout)
-    if isinstance(value, dict):
-        value = value.get("data", value)
+    ).stdout
+
+
+def lookup(*args):
+    value = json.loads(apple("builds", *args, "--json"))
+    while isinstance(value, dict) and "id" not in value:
+        key = next((k for k in ["data", "builds", "results", "betaBuildDetails"] if k in value), None)
+        if key is None:
+            break
+        value = value[key]
     return value if isinstance(value, list) else [value]
 
 
@@ -28,8 +34,21 @@ def main():
     number = os.environ.get("TESTFLIGHT_BUILD", "")
     if not re.fullmatch(r"[1-9][0-9]{0,8}", number):
         raise SystemExit("Set TESTFLIGHT_BUILD to a numeric build number.")
-    matches = lookup("list", "--app-id", APP_ID, "--platform", "IOS", "--build-version-number", number)
-    builds = [row for row in matches if isinstance(row, dict) and str(attribute(row, "version")) == number]
+    latest = apple("get-latest-testflight-build-number", APP_ID).strip().splitlines()[-1]
+    if latest.isdigit():
+        print("TestFlight latest number:", latest, flush=True)
+    # An upload can exist before its pre-release version relationship is populated.
+    rows = lookup("list", "--app-id", APP_ID)
+    by_version = {}
+    for row in rows:
+        if isinstance(row, dict):
+            version = str(attribute(row, "version"))
+            if version.isdecimal():
+                by_version.setdefault(version, []).append(row)
+    print("TestFlight available numbers:", sorted(by_version, key=int, reverse=True)[:3], flush=True)
+    if not by_version and rows and isinstance(rows[0], dict):
+        print("TestFlight response fields:", sorted(rows[0].keys()), flush=True)
+    builds = by_version.get(number, [])
     if len(builds) != 1:
         raise SystemExit(f"TestFlight {number} matched {len(builds)} builds.")
     build = builds[0]
