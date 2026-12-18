@@ -65,32 +65,63 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] {
   & .mono-agent { display: inline-flex; align-items: center; justify-content: center; height: 28px; min-height: 28px; min-width: 36px; padding: 0 8px; gap: 4px; border: 0; border-radius: var(--tp-r-xs); background: transparent; color: var(--mono-tx2) }
   & .mono-agent[aria-pressed="true"] { background: var(--mono-act); color: var(--mono-tx) }
   & .mono-agent-count { font-size: 12px }
-  /* A <section>, so drop the page-wide card look (background, border, radius, margin) it would pick up. */
-  & #consoleSidebar .mono-waiting { order: 2; margin: 0; padding: 2px 8px 6px; border: 0; border-radius: 0; background: none; box-shadow: none }
+  & #consoleSidebar:has(.mono-nav) header button[aria-label="新建对话"] { display:none }
+  & #consoleSidebar .mono-nav { order:1; display:grid; padding:0 8px 6px; gap:2px }
+  & #consoleSidebar .mono-nav-button {
+    display:flex; align-items:center; gap:10px; width:100%; height:32px; min-height:32px;
+    padding:0 9px; border:0; background:transparent; border-radius:var(--tp-r-xs);
+    font:500 13px var(--mono-font); color:var(--mono-tx);
+  }
+  & .mono-nav-button :is(kbd,.mono-pending-count) {margin-left:auto;font:400 12px var(--mono-font);color:var(--mono-tx3)}
+  & .mono-pending-count {min-width:20px;border-radius:10px;background:var(--mono-act);font-variant-numeric:tabular-nums}
+  & .mono-failed-label {margin-left:auto;color:var(--red);font-size:12px}
+  & .mono-nav-button.has-failure .mono-pending-count {margin-left:0;background:var(--red);color:white;font-weight:600}
+  & #consoleSidebar :is(.mono-nav-button,.mono-view-tabs button,.mono-agent-clear):hover {background:var(--mono-hov)}
+  & #consoleSidebar .mono-view-tabs {order:3;display:flex;gap:4px;align-items:center;padding:5px 10px;border-top:1px solid var(--mono-bd)}
+  & #consoleSidebar :is(.mono-view-tabs button,.mono-agent-clear) {
+    min-height:26px;padding:0 7px;border:0;border-radius:var(--tp-r-xs);
+    background:transparent;color:var(--mono-tx2);font:400 12px var(--mono-font);
+  }
+  & #consoleSidebar .mono-view-tabs [aria-pressed="true"] {background:var(--mono-act);font-weight:600;color:var(--mono-tx)}
+  & #consoleSidebar .mono-filter-toggle {margin-left:auto}
+  & #consoleSidebar .mono-agents {order:4}
+  & #consoleSidebar .mono-agents.selected-only [aria-pressed="false"] {display:none}
+  & #consoleSidebar .console-filter-stack {order:2;padding:0}
+  /* Keep the legacy input keyboard-focusable and visible for active queries. */
+  & #consoleSidebar:has(.mono-nav) .console-search-row:not(:focus-within):not(:has(.has-value)) {
+    position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;pointer-events:none;
+  }
+  & #monoWaitingPanel .box {
+    width:min(360px,calc(100vw - 24px));max-height:min(60dvh,480px);
+    overflow:auto;padding:6px;background:var(--mono-sf);color:var(--mono-tx);
+    border:1px solid var(--mono-bd);border-radius:var(--tp-r-sm);box-shadow:var(--mono-sh);
+  }
+  & #monoWaitingPanel .hint {padding:6px 10px}
   & .mono-waiting-head { padding: 3px 10px 5px; font-size: 12px; color: var(--mono-tx3) }
   & :is(.mono-waiting-row,.mono-waiting-more) { display: flex; align-items: center; width: 100%; height: 32px; min-height: 32px; text-align: left; gap: 8px; padding: 0 10px; border: 0; border-radius: var(--tp-r-xs); background: transparent; font-size: 13px; color: var(--mono-tx2) }
   & :is(.mono-agent,.mono-waiting-row,.mono-waiting-more):hover { background: var(--mono-hov) }
   & .mono-waiting-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   & .mono-waiting-when { font-size: 12px; font-weight: 400; color: var(--mono-tx3); flex: none }
-  & #consoleSidebar .mono-waiting-item { display:flex; align-items:center; width:100%; gap:2px }
-  & #consoleSidebar .mono-waiting-item > .mono-waiting-row { flex:1; min-width:0 }
-  & #consoleSidebar .mono-waiting-conv { font-size:12px; color:var(--mono-tx3); flex:none; white-space:nowrap }
-  & #consoleSidebar .mono-waiting-dismiss { width:24px; height:24px; min-height:24px; flex:none; padding:0; border:0; border-radius:var(--tp-r-sm); background:transparent; color:var(--mono-tx3); font:400 15px/1 var(--mono-font); cursor:pointer }
-  & #consoleSidebar .mono-waiting-dismiss:hover { background:var(--mono-hov); color:var(--mono-tx) }
-  & #consoleSidebar .mono-waiting-dismiss:focus-visible { outline:2px solid var(--mono-acc) }
-  & #consoleSidebar .mono-waiting-failed .mono-waiting-row { display:grid; grid-template-columns:16px 15px minmax(0,1fr) auto; grid-template-rows:auto auto; column-gap:8px; row-gap:1px; height:auto; min-height:44px; padding:5px 10px; align-items:center }
-  &[data-console-rows="compact"] #consoleSidebar .mono-waiting-failed .mono-waiting-row { height:auto; min-height:40px; padding-block:3px }
-  & #consoleSidebar .mono-waiting-failed .mono-waiting-row > .mono-waiting-mark { grid-column:1; grid-row:1 / span 2 }
-  & #consoleSidebar .mono-waiting-failed .mono-waiting-row > :is(.mark,.mark-img) { grid-column:2; grid-row:1 / span 2 }
-  & #consoleSidebar .mono-waiting-failed .mono-waiting-title { grid-column:3; grid-row:1; color:var(--mono-tx) }
-  & #consoleSidebar .mono-waiting-failed .mono-waiting-when { grid-column:4; grid-row:1 }
-  & #consoleSidebar .mono-waiting-failed .mono-waiting-conv { grid-column:3 / span 2; grid-row:2; overflow:hidden; text-overflow:ellipsis }
+  & #monoWaitingPanel .mono-waiting-item { display:flex; align-items:center; width:100%; gap:2px }
+  & #monoWaitingPanel .mono-waiting-item > .mono-waiting-row { flex:1; min-width:0 }
+  & #monoWaitingPanel .mono-waiting-conv { font-size:12px; color:var(--mono-tx3); flex:none; white-space:nowrap }
+  & #monoWaitingPanel .mono-waiting-dismiss { width:24px; height:24px; min-height:24px; flex:none; padding:0; border:0; border-radius:var(--tp-r-sm); background:transparent; color:var(--mono-tx3); font:400 15px/1 var(--mono-font); cursor:pointer }
+  & #monoWaitingPanel .mono-waiting-dismiss:hover { background:var(--mono-hov); color:var(--mono-tx) }
+  & #monoWaitingPanel .mono-waiting-dismiss:focus-visible { outline:2px solid var(--mono-acc) }
+  & #monoWaitingPanel .mono-waiting-failed .mono-waiting-row { display:grid; grid-template-columns:16px 15px minmax(0,1fr) auto; grid-template-rows:auto auto; column-gap:8px; row-gap:1px; height:auto; min-height:44px; padding:5px 10px; align-items:center }
+  &[data-console-rows="compact"] #monoWaitingPanel .mono-waiting-failed .mono-waiting-row { height:auto; min-height:40px; padding-block:3px }
+  & #monoWaitingPanel .mono-waiting-failed .mono-waiting-row > .mono-waiting-mark { grid-column:1; grid-row:1 / span 2 }
+  & #monoWaitingPanel .mono-waiting-failed .mono-waiting-row > :is(.mark,.mark-img) { grid-column:2; grid-row:1 / span 2 }
+  & #monoWaitingPanel .mono-waiting-failed .mono-waiting-title { grid-column:3; grid-row:1; color:var(--mono-tx) }
+  & #monoWaitingPanel .mono-waiting-failed .mono-waiting-when { grid-column:4; grid-row:1 }
+  & #monoWaitingPanel .mono-waiting-failed .mono-waiting-conv { grid-column:3 / span 2; grid-row:2; overflow:hidden; text-overflow:ellipsis }
   & :is(.mono-agent,.mono-waiting-row,.mono-waiting-more) { font-weight: 400 }
   & .mono-waiting-row :is(.mark,.mark-img) { width: 15px; height: 15px; flex: none }
   & .mono-agent :is(.mark,.mark-img) { width: 16px; height: 16px; flex: none }
+  /* Legacy compact height. The conversation list stylesheet overrides rows to 32px. */
   &[data-console-rows="compact"] { --mono-row-height: 28px }
   &[data-console-rows="compact"] #consoleSidebar :is(.tree-row,.conv.console-conv-row,.mono-waiting-row) { min-height: 28px }
-  &[data-console-rows="compact"] #consoleSidebar .mono-waiting-row { height: 28px }
+  &[data-console-rows="compact"] #monoWaitingPanel .mono-waiting-row { height: 28px }
   & :is(.mono-agent,.mono-waiting-row,.mono-waiting-more,#consoleViewMoreBtn,#monoViewMenu button):focus-visible { outline: 2px solid var(--mono-acc) }
   & #consoleSidebar .console-view-bar { order: 4; display: none }
   & #consoleSidebar .console-side-scroll { order: 5; scrollbar-width: thin }
