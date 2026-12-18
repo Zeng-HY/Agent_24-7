@@ -1,8 +1,10 @@
-"""Cache images returned by Claude tools."""
+"""Cached Claude images and on-demand local previews of recorded tool images."""
 import base64
 import binascii
 import hashlib
 import io
+import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -107,3 +109,78 @@ def prune():
                 if total <= CACHE_TARGET:
                     break
         return count
+
+# A display record carries only a count and a private span in the owning
+# transcript. Never treat a filename or a tool argument as permission to read it.
+_INLINE = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,", re.ASCII | re.IGNORECASE)
+_MAX_RECORD = 64 << 20
+
+
+def returned_images(output):
+    if not isinstance(output, list):
+        return
+    for part in output:
+        if not isinstance(part, dict) or part.get("type") not in ("input_image", "output_image", "image"):
+            continue
+        url = part.get("image_url")
+        if isinstance(url, str) and _INLINE.match(url):
+            yield url
+
+
+def _record_image(entry, message, index, thumb):
+    with entry.lock:
+        row = entry.by_id.get(message) or {}
+        span = row.get("_picture_span")
+        if (not span or row.get("role") != "tool" or row.get("id") != message or
+                not 0 <= index < row.get("tool_image_count", 0)):
+            raise ValueError
+        start, size = span
+        if size > _MAX_RECORD:
+            raise OverflowError
+        path = entry.path
+    # The log may have been rotated while the request was in flight.
+    with path.open("rb") as f:
+        f.seek(start)
+        record = json.loads(f.read(size))
+    payload = record.get("payload") or {}
+    if (record.get("type") != "response_item" or
+            payload.get("type") not in ("custom_tool_call_output", "function_call_output") or
+            message != "exec:" + str(payload.get("call_id") or "")):
+        raise ValueError
+    url = next(v for i, v in enumerate(returned_images(payload.get("output"))) if i == index)
+    prefix = _INLINE.match(url)
+    if len(url) - prefix.end() > 4 * ((MAX_DECODED + 2) // 3):
+        raise OverflowError
+    data = base64.b64decode(url[prefix.end():], validate=True)
+    if len(data) > MAX_DECODED:
+        raise OverflowError
+    fmt = prefix[1].lower()
+    with Image.open(io.BytesIO(data), formats=[fmt.upper()]) as im:
+        if im.width * im.height > 36_000_000:
+            raise OverflowError
+        if thumb:
+            im.thumbnail((THUMB_EDGE, THUMB_EDGE))
+            buf = io.BytesIO()
+            im.convert("RGBA").save(buf, "WEBP", quality=84)
+            return buf.getvalue(), "image/webp"
+        im.verify()
+        return data, "image/" + fmt
+
+
+def serve_record_image(handler, app, body):
+    import chats
+    from chat_history import HistoryError
+    tid, mid = body.get("id"), body.get("message")
+    index, thumb = body.get("index"), body.get("thumb", True)
+    if (not isinstance(tid, str) or not tid or not isinstance(mid, str) or not mid or
+            type(index) is not int or type(thumb) is not bool):
+        return handler._json({"error": "无效的图片编号"}, 400)
+    try:
+        _, entry = handler.server.history.transcript(app, tid)
+        data, mime = _record_image(entry, mid, index, thumb)
+    except (OverflowError, Image.DecompressionBombError):
+        return handler._json({"error": "图片太大，无法预览"}, 413)
+    except (chats.ChatError, HistoryError, OSError, ValueError, TypeError, StopIteration, binascii.Error,
+            SyntaxError, AttributeError):
+        return handler._json({"error": "这张图片暂时无法查看"}, 404)
+    handler._send(200, data, mime, {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})

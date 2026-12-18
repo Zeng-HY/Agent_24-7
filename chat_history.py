@@ -259,7 +259,10 @@ class Transcript:
                         seen.add(uuid)
                     parsed={}
                     msgs,state=self.agent.parse_record(raw,self.context,parsed)
+                    # Allow an adapter to index an output without retaining its encoded data.
+                    self.context['_record_span']=(self.offset-len(raw),len(raw))
                     msgs=activity_records.enrich(self.app,raw,msgs,self.context,record=parsed or None)
+                    self.context.pop('_record_span',None)
                     for k,v in state.items():
                         self.state[k]=v
                     for m in msgs:

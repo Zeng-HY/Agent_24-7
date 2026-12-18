@@ -413,3 +413,34 @@ html[data-console="1"][data-console-design="mono"] #convView {
     & #convView .desk-working:not([hidden])::before {animation:tp-work-spin .9s linear infinite}
   }
 }
+
+/* Equal-height tool thumbnails keep portrait screenshots intact. */
+html[data-console="1"][data-console-design="mono"] #convView #cvMsgs {
+  & .desk-pictures {display:block;min-width:0;margin:5px 0 11px;color:var(--mono-tx2);font:400 13px/20px var(--mono-font)}
+  & .desk-pictures > summary {
+    display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none;
+    width:fit-content;min-height:28px;padding:0 5px 0 0;color:var(--mono-tx3)
+  }
+  & .desk-pictures > summary::-webkit-details-marker {display:none}
+  & .desk-pictures > summary:hover {color:var(--mono-tx)}
+  & .desk-pictures[open] > summary svg:last-child {transform:rotate(90deg)}
+  & .desk-picture-rail {
+    display:flex;align-items:center;gap:5px;overflow:auto;scrollbar-width:thin;
+    padding:4px 3px 5px 14px;margin:2px 0 0 7px;border-left:1px solid var(--mono-bd2)
+  }
+  & .desk-picture {
+    height:82px;min-height:0;max-width:180px;min-width:32px;flex:0 0 auto;
+    box-sizing:border-box;overflow:hidden;display:flex;align-items:center;justify-content:center;
+    border:1px solid var(--mono-bd2);background:var(--mono-code);border-radius:var(--tp-r-sm);
+    padding:0;box-shadow:none;cursor:zoom-in;color:var(--mono-tx2)
+  }
+  & .desk-picture img {display:block;margin:0;height:80px;width:auto;max-width:178px;max-height:none;object-fit:contain;border:0}
+  & .desk-picture:hover {border-color:var(--mono-tx3)}
+  & .desk-picture:focus-visible {outline:2px solid var(--mono-link);outline-offset:1px}
+  & .desk-picture.unavailable {font-size:12px;padding:0 10px}
+  & .desk-latest-pictures {display:none}
+  & .desk-current-turn .activity-body[hidden] ~ .desk-latest-pictures {display:block}
+}
+@media (prefers-reduced-motion:no-preference) {
+  html[data-console-design="mono"][data-glass-quality="full"] .desk-pictures > summary svg:last-child {transition:transform .11s ease-out}
+}

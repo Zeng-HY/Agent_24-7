@@ -73,6 +73,8 @@ def _plugin_label(server: str, title: str) -> str:
 def _command_summary(payload):
     """Describe a command without forwarding the program, tool output or credentials."""
     name = str(payload.get("name") or "").rsplit(".", 1)[-1]
+    if name == "view_image":
+        return "查看图片"
     if name not in ("exec", "exec_command", "shell", "shell_command", "apply_patch", "write_stdin", "wait"):
         return ""
     if name in ("wait", "write_stdin"):
@@ -140,6 +142,8 @@ def _command_activity(payload, messages, context, ts):
             return
         row = dict(role="tool", source_id="exec:" + call, time=ts, text=label,
                    activity_title=label, tool_status="running")
+        if str(payload.get("name") or "").rsplit(".", 1)[-1] in {"view_image","exec","wait"}:
+            row["_may_have_pictures"] = True
         calls[call] = row
         messages.append(row)
     elif kind in ("function_call_output", "custom_tool_call_output"):
@@ -155,6 +159,13 @@ def _command_activity(payload, messages, context, ts):
         row["tool_status"] = "failed" if code not in (None, 0, "0") or payload.get("status") == "failed" else "completed"
         if code is not None:
             row["result"] = "退出码 " + str(code)[:12]
+        if (row.pop("_may_have_pictures", False) and row["tool_status"] == "completed"
+                and isinstance(out, list) and context.get("_record_span")):
+            from tool_images import returned_images
+            count = sum(1 for _ in returned_images(out))
+            if count:
+                row["_picture_span"] = context["_record_span"]
+                row["tool_image_count"] = count
 
 
 def _plugin_completed(item, messages, context, ts):
@@ -1717,6 +1728,11 @@ class CodexAgent(Agent):
             )
 
     def http_post(self, handler, sub: str, body: dict) -> None:
+        if sub == "tool-image":
+            if handler._console_local_only():
+                from tool_images import serve_record_image
+                serve_record_image(handler, self.id, body)
+            return
         if sub == "kill-command":
             self.http_kill_command(handler, body)
             return

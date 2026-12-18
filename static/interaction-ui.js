@@ -69,9 +69,9 @@
     for (const item of items) {
       const prev=rows.at(-1);
       const compact = item.role==='tool' && item.tool_status==='completed' &&
-        item.source_id?.startsWith('exec:') && item.activity_title && !item.files?.length;
+        item.source_id?.startsWith('exec:') && item.activity_title && !item.files?.length && !item.tool_image_count;
       if(compact && prev?.tool_status==='completed' && prev.source_id?.startsWith('exec:') &&
-         (prev.firstLabel || prev.activity_title)===item.activity_title && !prev.files?.length){
+         (prev.firstLabel || prev.activity_title)===item.activity_title && !prev.files?.length && !prev.tool_image_count){
         const count=(prev.repeat || 1)+1;
         const label=item.activity_title;
         rows[rows.length-1]={...prev,firstLabel:label,repeat:count,activity_title:label+' × '+count,
@@ -101,6 +101,100 @@
     if(images.length>6)group.append(el('span','tool-image-more','还有 '+(images.length-6)+' 张'));
     return group;
   }
+  // Only the images actually returned by a tool can be viewed. No paths,
+  // raw tool arguments or external URLs are taken from a Codex transcript.
+  const pictureCache=new Map();
+  let previewTicket=0;
+  async function recordBlob(pic,thumb){
+    const key=JSON.stringify([pic.app,pic.id,pic.message,pic.index,pic.time]);
+    if(thumb && pictureCache.has(key))return pictureCache.get(key);
+    const request=(async()=>{
+      const response=await fetch('/api/agents/'+encodeURIComponent(pic.app)+'/tool-image',{
+        method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Teleply-Protocol':'2'},
+        body:JSON.stringify({id:pic.id,message:pic.message,index:pic.index,thumb})
+      });
+      if(!response.ok)throw Error(response.status===413?'图片太大，无法预览':'图片暂时无法读取');
+      const blob=await response.blob();
+      if(!/^image\/(png|jpeg|webp|gif)$/.test(blob.type))throw Error('图片暂时无法读取');
+      return blob;
+    })();
+    if(thumb){
+      pictureCache.set(key,request);
+      if(pictureCache.size>48)pictureCache.delete(pictureCache.keys().next().value);
+      request.catch(()=>{if(pictureCache.get(key)===request)pictureCache.delete(key);});
+    }
+    return request;
+  }
+  async function viewPicture(pic,btn,label){
+    const ticket=++previewTicket;
+    try{
+      if(pic.url)return window.codexUI?.previewImage({url:pic.url,name:pic.name||label});
+      const blob=await recordBlob(pic,false);
+      if(ticket!==previewTicket||!btn.isConnected||!btn.offsetWidth||chatKey(cur)!==chatKey(pic)||overlays.length)return;
+      const url=URL.createObjectURL(blob), full=$('fullImage');
+      const release=()=>{
+        URL.revokeObjectURL(url);
+        full.removeEventListener('load',release);full.removeEventListener('error',release);
+      };
+      full.addEventListener('load',release);full.addEventListener('error',release);
+      window.codexUI.previewImage({url,name:label});
+    }catch(e){if(ticket===previewTicket && btn.isConnected)toast(e.message,true);}
+  }
+  function pictureStrip(set,storageKey){
+    const first=set[0],key=storageKey+':images:'+first.message;
+    const box=el('details','desk-pictures');
+    box.dataset.messageId=first.message;
+    const header=el('summary');
+    header.append(Icons.el('image',{size:15}),el('span','','已查看 '+set.length+' 张图像'),Icons.el('chevron-right',{size:13}));
+    const rail=el('div','desk-picture-rail');
+    box.append(header,rail);
+    function draw(){
+      if(!box.open || rail.childElementCount)return;
+      for(const [i,pic] of set.entries()){
+        const btn=el('button','desk-picture'),img=el('img');
+        const label='图像 '+(i+1)+' / '+set.length;
+        btn.type='button';btn.title=pic.name||label;btn.setAttribute('aria-label','放大查看'+label);
+        img.alt=pic.name||label;img.decoding='async';
+        btn.append(img);rail.append(btn);
+        btn.onclick=()=>viewPicture(pic,btn,label);
+        const failed=()=>{
+          btn.classList.add('unavailable');btn.textContent='预览不可用';
+          btn.title='点击尝试查看大图';
+        };
+        img.onerror=failed;
+        if(pic.url){img.loading='lazy';img.src=pic.thumbnail||pic.url;}
+        else recordBlob(pic,true).then(blob=>{
+          if(!btn.isConnected)return;
+          const url=URL.createObjectURL(blob);
+          img.onload=()=>URL.revokeObjectURL(url);
+          img.onerror=()=>{URL.revokeObjectURL(url);failed();};
+          img.src=url;
+        },failed);
+      }
+    }
+    box.ontoggle=()=>{
+      if(!box.isConnected)return;
+      toolExpanded.set(key,box.open);
+      if(toolExpanded.size>1000)toolExpanded.delete(toolExpanded.keys().next().value);
+      draw();
+    };
+    box.open=toolExpanded.get(key)??true;
+    return box;
+  }
+  function withPictures(items){
+    const rows=[];
+    for(const item of items){
+      const n=item.role==='tool' && item.tool_status==='completed' && Number.isSafeInteger(item.tool_image_count)
+        ?item.tool_image_count:0;
+      if(!n || !cur || !item.id){rows.push(item);continue;}
+      let batch=rows.at(-1);
+      if(!batch?.pictures){batch={pictures:[]};rows.push(batch);}
+      for(let index=0;index<n;index++)batch.pictures.push({app:cur.app,id:cur.id,message:item.id,index,time:item.time});
+    }
+    return rows;
+  }
+
+
   function render(node,group){
     let panels=codePanels.capture(node);
     const storageKey=chatKey(cur)+':'+(group.segmentId||group.id),model=state(group);
@@ -121,7 +215,8 @@
     head.className='activity-heading';head.append(el('span','activity-status'),el('span','activity-clock'),el('span','activity-chevron','›'));
     const body=el('div','activity-body');body.hidden=expanded[storageKey]===undefined?(isMono()||!model.running):!expanded[storageKey];head.setAttribute('aria-expanded',String(!body.hidden));
     function paint(){if(body.children.length)panels=codePanels.capture(node);body.replaceChildren();const items=displaySteps(group.items);
-      for(const item of items){
+      for(const item of isMono()?withPictures(items):items){
+        if(item.pictures){body.append(pictureStrip(item.pictures,storageKey));continue;}
         if(item.role==='assistant'){const text=el('div','activity-progress');text.dataset.messageId=item.id||item.source_id||'';text.innerHTML=md(item.text,true);body.append(text);continue;}
         const detail=el('details','activity-item'),title=el('summary');
         detail.dataset.messageId=item.id||item.source_id||'';const toolKey=storageKey+':'+(item.id||item.source_id||item.time+':'+item.text);detail.dataset.panelScope=toolKey;detail.open=toolExpanded.get(toolKey)||false;detail.addEventListener('toggle',()=>{if(!node.contains(detail))return;toolExpanded.set(toolKey,detail.open);codePanels.restore(node);if(toolExpanded.size>1000)toolExpanded.delete(toolExpanded.keys().next().value);});
@@ -142,9 +237,14 @@
             btn.replaceChildren(Icons.el('copy',{size:15}));
           }
         }
-        if(Array.isArray(item.images)&&item.images.length)detail.append(toolImages(item.images));
+        const attached=Array.isArray(item.images) && item.images.length;
+        if(attached && !isMono())detail.append(toolImages(item.images));
         if(Array.isArray(item.files))window.readingUI?.decorateFilesOnly?.(detail,item);
         body.append(detail);
+        if(attached && isMono()){
+          const photos=item.images.filter(img=>img.url).map(img=>({...img,message:item.id||item.source_id}));
+          if(photos.length)body.append(pictureStrip(photos,storageKey));
+        }
         if(item.change_notice)body.append(el('div','hint',item.change_notice));
         if(item.current_file&&item.tool_status==='completed'){const link=el('a','tp-button','查看当前文件');link.href='#';link.dataset.resultIndex='0';link.dataset.messageId=item.id||item.source_id||'';body.append(link);}
         for(const c of item.changes||[]){const b=button('',()=>showDiff(c,group.items.flatMap(m=>m.changes||[])));b.className='file-change';b.append(el('span','',c.path.split(/[\\/]/).at(-1)),el('small','',`+${c.added} −${c.removed} · 查看差异 ›`));body.append(b);}
@@ -161,6 +261,14 @@
         const summary=el('div','desk-progress-note');
         summary.textContent=last.text.replace(/\*\*([^*]+)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1');
         node.append(summary);
+      }
+    }
+    if(isMono() && model.running && group.last && group.items.at(-1)?.tool_image_count){
+      const newest=withPictures(group.items).at(-1);
+      if(newest?.pictures){
+        const glimpse=pictureStrip(newest.pictures,storageKey);
+        glimpse.classList.add('desk-latest-pictures');
+        node.append(glimpse);
       }
     }
     tickNode(node);codePanels.restore(node,panels);
