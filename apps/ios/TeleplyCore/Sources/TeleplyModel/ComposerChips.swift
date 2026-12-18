@@ -2,6 +2,7 @@ import Foundation
 
 /// Effort names as the web writes them (remote.html EFFORT; Android EffortNames).
 public func effortName(_ value: String) -> String {
+    if value.lowercased() == "persistent" { return "∞" }
     if Labels.english {
         return ["none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Very High", "max": "Max", "ultra": "Ultra"][value] ?? value
     }

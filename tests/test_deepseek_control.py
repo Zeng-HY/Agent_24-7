@@ -486,6 +486,7 @@ class CommandTests(unittest.TestCase):
     def methods(self):
         return [m for m,_ in self.calls if m in ('session/prompt','commands/execute')]
     def test_a_command_of_its_own_list_runs_once_as_a_command(self):
+        p=patch.object(self.bridge,'state',return_value={'status':'idle','running':False});p.start();self.addCleanup(p.stop)
         body={'id':SID,'request_id':'c'*32,'text':'/compact','intent':'steer','attachments':[]}
         result=self.bridge.send(body)
         self.assertEqual((result['command'],result['accepted']),('/compact',True))

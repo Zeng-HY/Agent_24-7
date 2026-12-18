@@ -46,7 +46,9 @@ data class WorkspaceState(val key:ChatKey?=null,val ready:Boolean=false,val pane
                           /** 核对上次操作 reading the computer: the button waits; nothing else does. */
                           val checking:Boolean=false,
                           /** A file being turned into PDF on the computer (PowerPoint, the old .doc and .ppt), and why there is no preview ([previewNote]). */
-                          val converting:Boolean=false,val previewNote:String="") {
+                          val converting:Boolean=false,val previewNote:String="",
+                          /** Slash commands from GET /api/composer/commands?app=...&id=... for the current conversation. */
+                          val commands:List<ComposerCommand> = emptyList(),val commandsLoaded:Boolean=false) {
     /** One Claude button at a time: its click waits for the computer's window. */
     val pressing:Boolean get() = cards.values.any { it.startsWith("pressing:") }
 }
@@ -101,7 +103,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     /** Where this phone keeps answer thumbs and originals (§7); set by the app, absent in tests. */
     var mediaDir:java.io.File?=null
     private var saveJob:Job?=null
-    private var generation=0;private var read:Job?=null;private var choiceRead:Job?=null
+    private var generation=0;private var read:Job?=null;private var choiceRead:Job?=null;private var commandRead:Job?=null
+    private val commandCache=mutableMapOf<ChatKey,List<ComposerCommand>>()
     private val mutex=Mutex();private val demo=mutableMapOf<ChatKey,String>()
     private val newIds=Mutex()
     private val active=mutableSetOf<ChatKey>()
@@ -139,8 +142,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private fun update(k:ChatKey,f:(WorkspaceState)->WorkspaceState) { if(valid(k)) mutable.update(f) }
     fun bind(next:ChatKey?,service:ReadApi?,synthetic:Boolean) {
         if(key==next && api===service) return
-        read?.cancel();choiceRead?.cancel();newReads.values.forEach { it.cancel() };newReads.clear();jobs.forEach { it.cancel() };jobs.clear();val g=++generation
-        key=next;api=service;fixture=synthetic;mutable.value=WorkspaceState(key=next,newData=next?.let { lists[it]?.toString() } ?: "{}")
+        read?.cancel();choiceRead?.cancel();commandRead?.cancel();newReads.values.forEach { it.cancel() };newReads.clear();jobs.forEach { it.cancel() };jobs.clear();val g=++generation
+        key=next;api=service;fixture=synthetic;mutable.value=WorkspaceState(key=next,newData=next?.let { lists[it]?.toString() } ?: "{}",commands=next?.let { commandCache[it] }.orEmpty(),commandsLoaded=next!=null && next in commandCache)
         if(next==null) return
         modes[next]=synthetic
         read=launchSafe {
@@ -554,8 +557,35 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
             if(JSONArray(job.images).length()>0) update(k) { it.copy(newNote="照片没有跟着恢复，请重新添加") }
         }
     }
-    fun selectSettings(settings:JSONObject,expected:JSONObject) {
-        val k=key ?: return;launchSafe { persist(k,saved(k).put("settings",settings).put("expected_settings",expected));update(k) { it.copy(result="设置已绑定下一条消息，尚未发送") } }
+    /** Loads slash commands for the current existing conversation from `GET /api/composer/commands?app=...&id=...`. */
+    fun loadCommands(force:Boolean=false) {
+        val k=key ?: return;val service=api ?: return
+        if(k.chat=="@new") return
+        if(!force && k in commandCache) {
+            update(k) { it.copy(commands=commandCache[k].orEmpty(),commandsLoaded=true) }
+            return
+        }
+        commandRead?.cancel()
+        commandRead=launchSafe {
+            try {
+                val reply=service.detail(k.device,"composer/commands",mapOf("app" to k.app,"id" to k.chat))
+                val items=parseComposerCommands(reply)
+                if(!valid(k)) return@launchSafe
+                commandCache[k]=items
+                update(k) { it.copy(commands=items,commandsLoaded=true) }
+            } catch(e:CancellationException) { throw e }
+            catch(e:ServiceFailure) {
+                if(!valid(k)) return@launchSafe
+                if(e.status==404 || e.status==400) {
+                    commandCache[k]=emptyList()
+                    update(k) { it.copy(commands=emptyList(),commandsLoaded=true) }
+                }
+            }
+            catch(_:Exception) { /* transient network error: keep previous commands without blocking composer */ }
+        }
+    }
+    fun selectSettings(settings:JSONObject,expected:JSONObject,note:String="设置已绑定下一条消息，尚未发送") {
+        val k=key ?: return;launchSafe { persist(k,saved(k).put("settings",settings).put("expected_settings",expected));update(k) { it.copy(result=note) } }
     }
     /** 项目 of a new conversation: a folder, or 无项目. Chosen skills belong to the old folder and are dropped (web). */
     fun chooseFolder(path:String,projectless:Boolean) {

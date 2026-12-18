@@ -1104,7 +1104,8 @@ class StopTests(ControlBase):
     def test_a_running_conversation_can_be_stopped(self):
         self.build([fake.row("a", status="CASCADE_RUN_STATUS_RUNNING")])
         hub = self.hub()
-        result = antigravity.AGENT().stop({"id": "a"})
+        agent = antigravity.AGENT()
+        result = agent.stop({"id": "a","turn_id":agent.state("a")["turn_id"]})
         self.assertTrue(result["ok"])
         self.assertEqual(result["text"], "已让 Antigravity 停下")
         body = hub.calls("CancelCascadeInvocation")[-1]["body"]
@@ -1113,8 +1114,8 @@ class StopTests(ControlBase):
     def test_a_waiting_conversation_can_be_stopped(self):
         self.build([fake.row("a", status="CASCADE_RUN_STATUS_RUNNING")])
         hub = self.hub([fake.waiting_step()])
-        antigravity.AGENT().state("a")
-        antigravity.AGENT().stop({"id": "a"})
+        agent = antigravity.AGENT()
+        agent.stop({"id": "a", "turn_id":agent.state("a")["turn_id"]})
         self.assertEqual(len(hub.calls("CancelCascadeInvocation")), 1)
 
     def test_an_idle_conversation_cannot_be_stopped(self):

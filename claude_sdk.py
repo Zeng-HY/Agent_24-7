@@ -762,7 +762,7 @@ class SdkManager:
         with self._operations, self._cv:
             s = self._session(conv_id)
             w = self._workers.get(s["id"])
-            if not w or not w.running or (token and token != w.token):
+            if not w or not w.running or not token or token != w.token:
                 raise SdkConflictError("当前轮次已改变")
             try:
                 self._control(w, "interrupt")

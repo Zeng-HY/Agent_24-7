@@ -44,7 +44,7 @@
   const askBody=panel('deepseekAskSheet','DeepSeek 在等你');
   const subsBody=panel('deepseekSubList','这个对话的子智能体');
   const askOpen=()=>overlays.some(o=>o.id==='deepseekAskSheet');
-  stop.onclick=async()=>{const me=cur;if(!active(me)||busy)return;stop.disabled=true;stop.setAttribute('aria-busy','true');try{await api('/api/deepseek/stop',{id:me.id,expected_turn:state?.turn_id||state?.active_turn_id});toast('已请求停止，排队消息仍保留');}catch(e){toast(e.message,true);}finally{stop.disabled=false;stop.setAttribute('aria-busy','false');await refresh(me);}};
+  stop.onclick=async()=>{const me=cur;if(!active(me)||busy)return;if(window.activityUI?.requestStop)return activityUI.requestStop(me,state,stop);stop.disabled=true;stop.setAttribute('aria-busy','true');try{await api('/api/deepseek/stop',{id:me.id,expected_turn:state?.turn_id||state?.active_turn_id});toast('已请求停止，排队消息仍保留');}catch(e){toast(e.message,true);}finally{stop.disabled=false;stop.setAttribute('aria-busy','false');await refresh(me);}};
   const EFFORT={off:'关',none:'关',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高'};
   const PERMISSION={'read-only':'仅可查看','workspace-write':'工作区内修改','danger-full-access':'完全权限',auto:'自动审查'};  // the Harness's own names
   function modelLabel(s){

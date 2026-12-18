@@ -335,6 +335,10 @@ struct ComposerCard: View {
     @State private var selection: TextSelection?
     @State private var voice = VoiceInput()
     @State private var confirming: JSONValue?
+    @State private var actionsShown = false
+    @State private var confirmingCompactKey: ChatKey?
+    @State private var compactFromBox = false
+    @State private var goalSheetKey: ChatKey?
     /// The words a / or $ list row put in the box: the list stays away until they change.
     @State private var picked: String?
     @FocusState private var focused: Bool
@@ -357,10 +361,28 @@ struct ComposerCard: View {
         let canSend = chat.ready && reachable && !chat.submitting && (!words.isEmpty || extras) && words.count <= 20_000
         // A new conversation's page: words only, sent once the conversation exists; no files or chips yet.
         let newPage = isNewPage(chat.key?.chat)
-        let prompt = newPage ? L("可以先写下一条，创建完成后发送") : chat.hint.isEmpty ? L("输入消息…") : chat.hint
+        let codexPlanHint = !newPage && app == "codex" && chat.hint.isEmpty && model.codexMobileActions.activeMode == .plan
+        let prompt = newPage ? L("可以先写下一条，创建完成后发送")
+            : codexPlanHint ? CodexActionCopy.planInputHint()
+            : chat.hint.isEmpty ? L("输入消息…") : L(chat.hint)
         let trigger = listAsked(newPage: newPage)
         VStack(alignment: .leading, spacing: 0) {
             StatusLine(model: model, voice: voice)
+            if !newPage, app == "codex", !voice.active, model.codexMobileActions.supportsGoal,
+               let goal = model.codexMobileActions.goal {
+                Button { actionsShown = true } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "target").foregroundStyle(Palette.accent)
+                        Text(verbatim: goal.objective).lineLimit(1).foregroundStyle(Palette.ink)
+                        Spacer(minLength: 0)
+                        Text(verbatim: CodexActionCopy.goalStatusLabel(goal.status))
+                            .foregroundStyle(Palette.muted).fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "chevron.up").foregroundStyle(Palette.muted)
+                    }
+                    .captionFont(.medium).padding(.horizontal, 10)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
             // While recording, the card shows what is heard in place of the box (web: the box becomes the recorder).
             if voice.active {
                 VoiceLive(voice: voice)
@@ -369,7 +391,7 @@ struct ComposerCard: View {
                 if let trigger {
                     SuggestionList(model: model, trigger: trigger) { pick($0, trigger) }
                 }
-                TextField("", text: $text, selection: $selection, prompt: Text(LK(prompt)).foregroundStyle(Palette.muted), axis: .vertical)
+                TextField("", text: $text, selection: $selection, prompt: Text(verbatim: prompt).foregroundStyle(Palette.muted), axis: .vertical)
                     .bodyFont()
                     .foregroundStyle(Palette.ink)
                     .tint(Palette.accent)
@@ -411,7 +433,14 @@ struct ComposerCard: View {
         .onChange(of: trigger) { _, next in model.workspace.suggest(next) }
         .onChange(of: text) { if text != chat.draft { chat.edit(text) } }
         .onChange(of: chat.draftReset, initial: true) { if text != chat.draft { text = chat.draft; selection = TextSelection(insertionPoint: text.endIndex) } }
-        .onChange(of: chat.key) { text = chat.draft; selection = TextSelection(insertionPoint: text.endIndex) }
+        .onChange(of: chat.key) {
+            text = chat.draft
+            selection = TextSelection(insertionPoint: text.endIndex)
+            actionsShown = false
+            confirmingCompactKey = nil
+            compactFromBox = false
+            goalSheetKey = nil
+        }
         .onChange(of: chat.focus) { focused = true }
         // A file or 本轮差异 goes over the page: the keyboard goes first, or it comes back over the card on return
         // (0.4.0 screenshots: the card stayed under the keyboard).
@@ -423,6 +452,33 @@ struct ComposerCard: View {
             }
         } message: { option in
             Text(option["description"].string())
+        }
+        .alert(CodexActionCopy.compactConfirmTitle(), isPresented: compactConfirmShown, presenting: confirmingCompactKey) { targetKey in
+            Button(role: .cancel) {
+                compactFromBox = false
+            } label: {
+                Text(verbatim: CodexActionCopy.cancel())
+            }
+            Button {
+                let clearTypedCompact = compactFromBox && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/compact"
+                compactFromBox = false
+                guard model.conversation.key == targetKey else { return }
+                if clearTypedCompact {
+                    text = ""
+                    model.conversation.edit("")
+                }
+                model.conversation.runCommand("/compact", for: targetKey)
+            } label: {
+                Text(verbatim: CodexActionCopy.compactConfirmButton())
+            }
+        } message: { _ in
+            let runtime = runtimeOf(app: "codex", control: model.conversation.control.raw, page: model.runtime)
+            Text(verbatim: CodexActionCopy.compactConfirmMessage(percent: contextPercent(runtime)))
+        }
+        .sheet(isPresented: goalSheetShown) {
+            if let targetKey = goalSheetKey {
+                CodexGoalSheet(model: model, targetKey: targetKey)
+            }
         }
     }
 
@@ -502,7 +558,11 @@ struct ComposerCard: View {
                 .accessibilityLabel(Text("电脑上打开这个对话"))
             } else if !generic {
                 modelChip(labels: labels, narrow: narrow)
-                modeChip(labels: labels, narrow: narrow, modeName: modeName)
+                if app == "codex" {
+                    codexControls(narrow: narrow)
+                } else {
+                    modeChip(labels: labels, narrow: narrow, modeName: modeName)
+                }
             } else if let key = model.workspace.key, key == model.conversation.key {
                 AgentChoiceMenus(workspace: model.workspace, settings: model.catalog.caps(app).settings, narrow: narrow)
                     .id(key)
@@ -539,13 +599,145 @@ struct ComposerCard: View {
         .accessibilityValue(Text(L(labels.plan ? "计划模式" : "")))
     }
 
+    @ViewBuilder
+    private func codexControls(narrow: Bool) -> some View {
+        let chat = model.conversation
+        let actions = model.codexMobileActions
+        let raw = chat.control.raw
+        let current = raw["settings"]
+        let chosen = model.workspace.saved["settings"].isObject ? model.workspace.saved["settings"] : current
+        let modelRow = codexModelRow(id: actions.modelID, catalog: raw["catalog"])
+        let compacting = chat.control.compacting || chat.compactStatus.isActive
+
+        if actions.activeMode == .plan {
+            Button {
+                let next = codexSettingsSelectingPlan(false, from: chosen, model: modelRow)
+                chat.dismissCommandNotice()
+                model.workspace.selectSettings(next, expected: current, notice: CodexActionCopy.planCancelledNotice())
+            } label: {
+                HStack(spacing: 4) {
+                    Text(verbatim: CodexActionCopy.planTitle())
+                        .scaledFont(narrow ? 11 : 12, .medium, relativeTo: .caption)
+                        .lineLimit(1)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(Palette.selectedInk)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .background(Palette.selectedFill, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.workspace.busy || !chat.control.available)
+            .accessibilityLabel(Text(verbatim: CodexActionCopy.cancelPlanAccessibility()))
+        } else if actions.activeMode == .managed {
+            Button {
+                let next = codexSettingsSelectingManaged(false, from: chosen, model: modelRow)
+                chat.dismissCommandNotice()
+                model.workspace.selectSettings(next, expected: current, notice: CodexActionCopy.managedCancelledNotice())
+            } label: {
+                HStack(spacing: 4) {
+                    Text(verbatim: CodexActionCopy.managedPill())
+                        .scaledFont(narrow ? 11 : 12, .medium, relativeTo: .caption)
+                        .lineLimit(1)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(Palette.selectedInk)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .background(Palette.selectedFill, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.workspace.busy || !chat.control.available)
+            .accessibilityLabel(Text(verbatim: CodexActionCopy.cancelManagedAccessibility()))
+        }
+
+        let highlighted = actions.activeMode != .default || actions.goal != nil || compacting || actions.turnManaged
+        Button {
+            if !actions.hasMobileActions { model.workspace.ensureComposerCommands() }
+            actionsShown = true
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: compacting ? "arrow.2.circlepath" : "gearshape")
+                    .font(.system(size: narrow ? 14 : 15, weight: .medium))
+                    .foregroundStyle(highlighted ? Palette.selectedInk : Palette.muted)
+                    .frame(width: 34, height: 32)
+                    .background(highlighted ? Palette.selectedFill : .clear, in: Capsule())
+                    .contentShape(Capsule())
+                if actions.goal != nil && !compacting {
+                    Circle()
+                        .fill(actions.goal?.isPaused == true ? Palette.warning : Palette.accent)
+                        .frame(width: 6, height: 6)
+                        .offset(x: -5, y: 5)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(model.workspace.busy || !chat.control.available)
+        .accessibilityLabel(Text(verbatim: CodexActionCopy.gearAccessibility()))
+        .popover(isPresented: $actionsShown) {
+            CodexActionsPanel(
+                model: model,
+                onRequestCompact: { targetKey in
+                    compactFromBox = false
+                    confirmingCompactKey = targetKey
+                },
+                onRequestGoalInput: { targetKey in
+                    goalSheetKey = targetKey
+                }
+            )
+            .presentationCompactAdaptation(typeSize.isAccessibilitySize ? PresentationAdaptation.sheet : .popover)
+        }
+    }
+
+    private func triggerSend(queue: Bool) {
+        let chat = model.conversation
+        let app = chat.key?.app ?? model.app
+        if app == "codex", !queue {
+            let raw = chat.control.raw
+            let current = raw["settings"]
+            let chosen = model.workspace.saved["settings"].isObject ? model.workspace.saved["settings"] : current
+            let actions = model.codexMobileActions
+            let modelRow = codexModelRow(id: actions.modelID, catalog: raw["catalog"])
+            if let slash = codexSlashCommand(chat.draft, actions: actions, running: chat.control.running,
+                                             compacting: chat.control.compacting, chosen: chosen, model: modelRow) {
+                switch slash {
+                case .selectSettings(let settings, let notice, let hint):
+                    chat.dismissCommandNotice()
+                    model.workspace.selectSettings(settings, expected: current, notice: notice)
+                    text = ""
+                    chat.edit("")
+                    chat.focusInput(hint: hint)
+                    return
+                case .runCommand(let cmd):
+                    if cmd == "/compact" {
+                        compactFromBox = true
+                        confirmingCompactKey = chat.key
+                    } else {
+                        text = ""
+                        chat.edit("")
+                        chat.runCommand(cmd, for: chat.key)
+                    }
+                    return
+                case .refuse(let reason):
+                    chat.error = reason
+                    return
+                }
+            }
+        }
+        model.conversation.send(queue: queue)
+    }
+
     /// 11-27 (design §4.1, S1): a tap sends an interjection while the source runs, unless the assistant only queues; a
     /// hold on the key offers 排队到这一轮结束后再发 only when it takes both (SendKeyModes). Off a running turn the label
     /// and the menu are exactly what they always were.
     @ViewBuilder
     private func sendButton(tapQueues: Bool, steers: Bool, queues: Bool, enabled: Bool) -> some View {
         let button = Button {
-            if enabled { model.conversation.send(queue: tapQueues) }
+            if enabled { triggerSend(queue: tapQueues) }
         } label: {
             Image(systemName: "arrow.up")
                 .font(.system(size: 17, weight: .semibold))
@@ -577,6 +769,14 @@ struct ComposerCard: View {
 
     private var confirmShown: Binding<Bool> {
         Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })
+    }
+
+    private var compactConfirmShown: Binding<Bool> {
+        Binding(get: { confirmingCompactKey != nil }, set: { if !$0 { confirmingCompactKey = nil; compactFromBox = false } })
+    }
+
+    private var goalSheetShown: Binding<Bool> {
+        Binding(get: { goalSheetKey != nil }, set: { if !$0 { goalSheetKey = nil } })
     }
 }
 
@@ -697,13 +897,15 @@ private struct StatusLine: View {
         // they also win over a kept result of 电脑上打开. A new assistant's state says the same in capability_notes.
         let away = awayReason(app: app, raw: chat.control.raw)
         let blocked = model.sendBlockedNote(app)
-        let text = blocked ?? statusLineText(chatError: chat.error, workspaceError: workspace.error, note: "",
+        let commandNote = away == nil ? (chat.commandNotice ?? "") : ""
+        let text = blocked ?? statusLineText(chatError: chat.error, workspaceError: workspace.error, note: commandNote,
                                              result: workspace.result, unknown: unknown, away: away, receipt: receipt)
         let isError = chat.error != nil || workspace.error != nil
+        let isWarning = !isError && chat.commandNoticeFailed && !commandNote.isEmpty && text == commandNote
         let opens = blocked == nil && away != nil && text == away
         let liveSending: (created: Int64, agentName: String)? = {
             guard text == "提交中", let sub = lastSubmission, sub.label == "提交中",
-                  blocked == nil, !isError, workspace.result.isEmpty, !unknown, away == nil else { return nil }
+                  blocked == nil, !isError, commandNote.isEmpty, workspace.result.isEmpty, !unknown, away == nil else { return nil }
             return (sub.created, Labels.sourceName(sub.app, catalog: model.catalog))
         }()
         if let text {
@@ -721,7 +923,7 @@ private struct StatusLine: View {
                 } else {
                     Text(L(text))
                         .noteFont()
-                        .foregroundStyle(isError ? Palette.danger : Palette.muted)
+                        .foregroundStyle(isError ? Palette.danger : isWarning ? Palette.warning : Palette.muted)
                         // The computer's reason whole: it says what to do.
                         .lineLimit(opens || blocked != nil ? 3 : 2)
                         .frame(maxWidth: .infinity, alignment: .leading)

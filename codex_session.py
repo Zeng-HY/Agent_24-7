@@ -15,6 +15,7 @@ import uuid
 
 from archives import ArchiveError, CodexRefused, CodexServer
 import codex_control
+import codex_mobile
 
 
 def available():
@@ -52,8 +53,13 @@ def plan_input(parsed, settings):
         return "goal_" + text, "", desired
     if name == "/plan":
         desired["mode"] = "plan"
-        if desired.get("effort") == "persistent":
-            desired["effort"] = options(desired.get("model")).get("default_effort") or "high"
+    if desired.get("mode") == "plan" and desired.get("effort") == "persistent":
+        model = options(desired.get("model"))
+        levels = [e for e in model.get("efforts", ()) if e != "persistent"]
+        if not levels:
+            raise CodexRefused("当前模型没有可用于计划模式的推理档位。")
+        preferred = model.get("default_effort")
+        desired["effort"] = preferred if preferred in levels else levels[0]
     if name == "/persistent" or (name == "/goal" and persistent):
         if not persistent:
             raise CodexRefused("当前模型不支持 Persistent，请选择支持的模型。")
@@ -84,6 +90,11 @@ class Session(CodexServer):
         self.completed = ""
         self.history_id = ""
         self.user_message = threading.Event()
+        self.plan = None
+        self.goal_active = False
+        self.notice_id = uuid.uuid4().hex
+        self.settling = None
+        self.stop_requested = False
         self.dispatched = False
         self.closing = False
         super().__init__()
@@ -121,14 +132,31 @@ class Session(CodexServer):
             self.invalidate()
 
     def _notify(self, method, p):
-        if p.get("threadId") != self.tid or not self.dispatched:
+        if p.get("threadId") != self.tid or self.closing or self.terminal.is_set():
+            return
+        if method in ("thread/goal/updated", "thread/goal/cleared"):
+            with self.guard:
+                self.goal_active = (p.get("goal") or {}).get("status") == "active"
+            self.invalidate()
+            return
+        if not self.dispatched:
             return
         turn = p.get("turn") or {}
         if method == "turn/started":
-            if self.turn and self.turn != turn.get("id"):
-                return
-            self.turn = turn.get("id") or self.turn
+            with self.guard:
+                if self.turn and self.turn != turn.get("id") and not self.settling:
+                    return
+                if self.settling:
+                    self.settling.cancel()
+                    self.settling = None
+                self.completed = ""
+                self.plan = None
+                self.turn = turn.get("id") or self.turn
             self.invalidate()
+        if method == "item/completed" and p.get("turnId") == self.turn:
+            item = p.get("item") or {}
+            if item.get("type") == "plan" and item.get("id") and item.get("text"):
+                self.plan = dict(turn_id=self.turn, id=item["id"], text=item["text"])
         if method == "item/started" and (p.get("item") or {}).get("type") == "userMessage":
             self.history_id = str(p["item"].get("id") or "")
             self.user_message.set()
@@ -140,8 +168,33 @@ class Session(CodexServer):
                 self.error = "Codex 执行失败，请查看这轮记录。"
             with self.guard:
                 self.pending.clear()
-            self.terminal.set()
+                if (
+                    self.goal_active
+                    and self.completed == "completed"
+                    and not self.stop_requested
+                    and self.operation != "compact"
+                ):
+                    # Codex emits turn/completed before automatically starting a goal continuation.
+                    self._wait_for_continuation()
+                else:
+                    self.terminal.set()
             self.invalidate()
+
+    def _wait_for_continuation(self):
+        if self.settling:
+            self.settling.cancel()
+
+        def settle():
+            with self.guard:
+                if self.settling is timer:
+                    self.settling = None
+                    self.terminal.set()
+            self.invalidate()
+
+        timer = threading.Timer(3.0, settle)
+        timer.daemon = True
+        self.settling = timer
+        timer.start()
 
     def _request(self, msg):
         p = msg.get("params") or {}
@@ -259,9 +312,13 @@ class Session(CodexServer):
         op = self.operation
         if op.startswith("goal_"):
             action = op[5:]
+            goal = self.call("thread/goal/get", target)
+            info = (goal or {}).get("goal") or {}
+            if action != "status" and not info.get("objective"):
+                raise CodexRefused("当前没有可管理的目标。")
+            if action == "clear":
+                self.call("thread/goal/clear", target)
             if action in ("clear", "status"):
-                goal = self.call("thread/goal/" + ("get" if action == "status" else "clear"), target)
-                info = (goal or {}).get("goal") or {}
                 return (
                     "已清除目标"
                     if action == "clear"
@@ -271,6 +328,10 @@ class Session(CodexServer):
                         else "当前没有目标"
                     )
                 )
+            if action == "resume":
+                with self.guard:
+                    self.dispatched = True
+                    self._wait_for_continuation()
             self.call(
                 "thread/goal/set",
                 {**target, "status": "paused" if action == "pause" else "active", "origin": "user"},
@@ -317,7 +378,17 @@ class Session(CodexServer):
         if not expected or expected != self.turn:
             raise CodexRefused("轮次已经变化，没有停止其他任务。")
         if not self.terminal.is_set():
-            self.call("turn/interrupt", {"threadId": self.tid, "turnId": expected}, timeout=6)
+            self.stop_requested = True
+            if self.goal_active:
+                self.call(
+                    "thread/goal/set", {"threadId": self.tid, "status": "paused", "origin": "user"}, timeout=6
+                )
+            if self.turn != expected:
+                raise CodexRefused("原轮次已经变化，请核对后再停止。")
+            if self.settling and self.completed:
+                self.terminal.set()
+            elif not self.terminal.is_set():
+                self.call("turn/interrupt", {"threadId": self.tid, "turnId": expected}, timeout=6)
         ended = self.terminal.wait(0.15)
         return dict(
             ok=True,
@@ -329,6 +400,8 @@ class Session(CodexServer):
 
     def close(self):
         self.closing = True
+        if self.settling:
+            self.settling.cancel()
         super().close()
         self.released.set()
 
@@ -340,11 +413,37 @@ class NativeTurns:
         self.bridge = bridge
         self.live = {}
         self.notes = {}
+        self.plans = {}
         self.lock = threading.Lock()
 
     def current(self, tid):
         with self.lock:
             return self.live.get(tid)
+
+    def confirmable_plan(self, tid, state):
+        with self.lock:
+            cached = self.plans.get(tid)
+        if not state.get("native_plan") and cached and cached["turn_id"] == state.get("turn_id"):
+            state = {**state, "native_plan": cached}
+        return codex_mobile.plan_card(tid, state)
+
+    @staticmethod
+    def notice(session):
+        if session.error or (session.operation == "compact" and session.completed):
+            ok = session.completed == "completed" and not session.error
+            return dict(
+                native_notice_id=session.notice_id,
+                native_failed=not ok,
+                native_notice=session.error or ("上下文压缩完成" if ok else "压缩已结束，未确认成功"),
+            )
+        return {}
+
+    def notice_for(self, tid):
+        with self.lock:
+            session = self.live.get(tid)
+            if session and session.terminal.is_set():
+                return self.notice(session)
+            return self.notes.get(tid, {})
 
     def _retire(self, tid, session):
         if session.dispatched:
@@ -358,14 +457,13 @@ class NativeTurns:
             with self.lock:
                 if self.live.get(tid) is session:
                     del self.live[tid]
-                    if session.error or (session.operation == "compact" and session.completed):
-                        ok = session.completed == "completed" and not session.error
-                        self.notes[tid] = dict(
-                            native_notice_id=uuid.uuid4().hex,
-                            native_failed=not ok,
-                            native_notice=session.error
-                            or ("上下文压缩完成" if ok else "压缩已结束，未确认成功"),
-                        )
+                    if session.completed == "completed" and session.plan:
+                        self.plans[tid] = session.plan
+                        if len(self.plans) > 64:
+                            self.plans.pop(next(iter(self.plans)))
+                    notice = self.notice(session)
+                    if notice:
+                        self.notes[tid] = notice
                     if len(self.notes) > 100:
                         self.notes.pop(next(iter(self.notes)))
             self.bridge._status_cache.pop(tid, None)
@@ -390,7 +488,9 @@ class NativeTurns:
             pending = [v[1] for v in session.pending.values()]
         questions = pending + self.bridge._build_questions(tid, session.turn, [])
         compact = session.operation == "compact"
+        catalog = codex_control.catalog()
         return dict(
+            mobile_actions=codex_mobile.actions(tid, catalog),
             available=True,
             route="apptools",
             managed=True,
@@ -405,7 +505,7 @@ class NativeTurns:
             compact_started=int(session.started) if compact else 0,
             questions=questions,
             plan=None,
-            catalog=codex_control.catalog(),
+            catalog=catalog,
             recent_turns=[],
             queued=[],
             queue_available=False,
@@ -429,8 +529,9 @@ class NativeTurns:
             reject("对话或请求编号无效。")
         if bridge.receipt(tid, rid)["state"] != "unknown":
             return bridge.legacy._begin(rid, tid, body)
-        if body.get("plan_id"):
-            reject("请确认当前计划后在普通执行模式发出，草稿已保留。")
+        plan_id = body.get("plan_id")
+        if plan_id and (owner or parsed or body.get("attachments") or body.get("references")):
+            reject("执行计划不能附带命令、图片或引用，请核对计划。", "plan_changed")
         if body.get("intent") in ("queue", "after_turn") and owner:
             reject("此轮由后台服务执行，暂不能排队。请直接插话或等待完成。")
         if parsed and parsed[0] == "/compact" and (body.get("references") or body.get("attachments")):
@@ -449,8 +550,15 @@ class NativeTurns:
             if settings.get("mode") not in ("plan", "default", None):
                 reject("当前模式无效。")
             op, words, settings = plan_input(parsed, settings)
+            if op.startswith("goal_") and "persistent" in options(settings.get("model")).get("efforts", ()):
+                known, existing = codex_mobile.read_goal(tid)
+                if not existing:
+                    reject("当前模型使用持续模式，没有单独的目标可管理。")
             if not parsed:
                 words = str(body.get("text") or "").strip()
+            if plan_id:
+                settings["mode"] = "default"
+                words = "执行计划"  # Replaced below using the verified plan, never taken from the client.
             if (
                 op in ("turn", "goal")
                 and settings.get("effort") == "persistent"
@@ -483,12 +591,24 @@ class NativeTurns:
                 owner.pending or not body.get("expected_turn") or body.get("expected_turn") != owner.turn
             ):
                 reject("请确认当前轮次并先处理待回答的问题。", "turn_changed")
+            if plan_id:
+                plan = self.confirmable_plan(tid, before)
+                if not plan or plan["id"] != plan_id:
+                    reject("这份计划已更新或已执行，请刷新后核对最新计划。", "plan_changed")
+                words = "请按下面这份已确认计划开始实施：\n\n" + plan["text"]
+                if len(words) > chats.MAX_TEXT:
+                    reject("计划过长，请先精简后再确认执行。")
             if op in ("turn", "goal"):
                 words = bridge._build_prompt(tid, words, images, body.get("references") or [])
             with self.lock:
                 if self.live.get(tid) is not owner:
                     reject("对话状态已变化，未执行。", "turn_changed")
-                prior = bridge.legacy._begin(rid, tid, body)
+                try:
+                    prior = bridge.legacy._begin(rid, tid, body)
+                except codex_control.ControlError as exc:
+                    if exc.code == "plan_submitted":
+                        reject(str(exc), exc.code)
+                    raise
                 if prior:
                     return prior
         except CodexRefused as exc:
@@ -512,7 +632,14 @@ class NativeTurns:
                     now.get("running") and not now.get("stale")
                 ):
                     raise CodexRefused("对话已经开始新一轮，未接管。")
+                if plan_id:
+                    current = self.confirmable_plan(tid, now)
+                    if not current or current["id"] != plan_id:
+                        raise CodexRefused("计划已经更新，未执行。")
                 message = session.begin(words)
+                if op in ("turn", "goal", "compact"):
+                    with self.lock:
+                        self.plans.pop(tid, None)
             for v in images:
                 v["used"] = True
                 bridge.legacy._write_meta(v)
@@ -560,6 +687,13 @@ class NativeTurns:
             raise err from None
         finally:
             if session:
+                if not session.dispatched:
+                    # A status query, pause, clear or rejected operation owns no live turn.
+                    session.terminal.set()
+                    with self.lock:
+                        if self.live.get(tid) is session:
+                            del self.live[tid]
+                    bridge._status_cache.pop(tid, None)
                 threading.Thread(
                     target=self._retire, args=(tid, session), daemon=True, name="codex-native-watch"
                 ).start()

@@ -241,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
         query = urlencode([(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k != 't'])
         target = parsed.path + ('?' + query if query else '')
         port, headers = self.upstream()
-        for name in ('Content-Type', 'Accept', 'Range', 'If-Range', 'Last-Event-ID', 'User-Agent'):
+        for name in ('Content-Type', 'Accept', 'Range', 'If-Range', 'Last-Event-ID', 'User-Agent', 'X-Teleply-Protocol', 'X-Teleply-Client'):
             if name in self.headers:
                 headers[name] = self.headers[name]
         if self.command == 'POST':

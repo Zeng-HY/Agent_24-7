@@ -743,7 +743,7 @@ class Bridge:
         command=composer_commands.parse(text)
         if command and not ids and not body.get('references') and command[0][1:] not in composer_commands.DEEPSEEK_HIDDEN \
                 and any(c['name']==command[0][1:] for c in self.commands(sid)):
-            if body.get('desktop_intent') in ('queue', 'steer') or (route_intent and self.state(sid).get('running')):
+            if body.get('desktop_intent') in ('queue', 'steer'):
                 raise DeepSeekError('原厂命令需要在空闲时执行', 409, not_submitted=True)
             return self.command(sid,body,text.strip())
         def operation():
@@ -799,6 +799,8 @@ class Bridge:
         name=line.split()[0]
         def operation():
             self._check_desktop_intent(sid, body)
+            if self.state(sid).get('running'):
+                raise DeepSeekError('原厂命令需要在空闲时执行', 409, not_submitted=True)
             result=self.client.call('commands/execute',{'agentId':sid,'line':line,'submittedAttachments':[]})
             if isinstance(result,dict) and result.get('kind')=='error':
                 raise DeepSeekError('DeepSeek 没有执行 '+name+'：'+str(result.get('text') or '')[:160],409,not_submitted=True)

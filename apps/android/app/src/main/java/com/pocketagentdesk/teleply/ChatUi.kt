@@ -413,6 +413,7 @@ class ChatSheets {
     var pending by mutableStateOf(false)
     var prompts by mutableStateOf(false)
     var usage by mutableStateOf(false)
+    var confirmCompact by mutableStateOf(false)
     var select by mutableStateOf<Message?>(null)
     /** Hands a message on whole: read from the computer first when the page cut it short (复制 · 选择文字 · 分享). */
     var whole: (Message, (Message) -> Unit) -> Unit = { message, use -> use(message) }
@@ -443,19 +444,25 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
         // A new conversation's page has nothing to stop and no menu yet (web .new-provisional).
         if (isNewPage(s.chat)) return@Row
         val stopToken = raw.string("stop_token")
-        val usesDesktopStop = s.catalog.cardLayout(s.app) == "claude.v1"
-        // 此刻能力（第二批设计 A1）：钩子没信任、助手没运行时不显示停止。
-        val canStop = s.catalog.capsAt(s.app, raw).stop && chat.control.running && (!usesDesktopStop || stopToken.isNotBlank())
+        val layout = s.catalog.cardLayout(s.app)
+        val usesDesktopStop = layout == "claude.v1"
+        val compacting = isCompacting(raw)
+        // 此刻能力（第二批设计 A1）：钩子没信任、助手没运行时不显示停止；Codex 停止只按本轮 turn_id 发，压缩中不可停。
+        val canStop = s.catalog.capsAt(s.app, raw).stop && chat.control.running &&
+            (!usesDesktopStop || stopToken.isNotBlank()) &&
+            (layout != "codex.v1" || (chat.control.turn.isNotBlank() && !compacting))
         if (canStop) {
+            val activeTurn = chat.control.turn
             StopPill("停止这一轮", enabled = chat.control.available && !chat.submitting, disabledReason = "暂时不能控制这个来源") {
-                if (usesDesktopStop) vm.workspace.action("claude/choose", JSONObject().put("token", stopToken), local = claudePress("stop")) else vm.composer.stop()
+                if (usesDesktopStop) vm.workspace.action("claude/choose", JSONObject().put("token", stopToken), local = claudePress("stop"))
+                else vm.composer.stop(activeTurn)
             }
             Spacer(Modifier.width(8.dp))
         }
         // 会话状态 opens from the capsule like a menu (spec 0.4 §4.3), from the ring or from the ⋯ menu.
-        val runtimePanel = { MenuRequest(more.bounds, MenuPlacement.BelowEnd, "会话状态", width = 300.dp) { RuntimePanel(vm) } }
+        val runtimePanel = { MenuRequest(more.bounds, MenuPlacement.BelowEnd, "会话状态", width = 300.dp) { RuntimePanel(vm, sheets) } }
         CapsuleToolbar(Modifier.menuAnchor(more)) {
-            if (percent != null) ContextRing(percent, { menus?.show(runtimePanel()) })
+            if (percent != null || compacting) ContextRing(percent, { menus?.show(runtimePanel()) }, compacting = compacting)
             TeleplyIconButton(TeleplyIcons.More, "对话菜单", {
                 menus?.show(MenuRequest(more.bounds, MenuPlacement.BelowEnd, "对话菜单") { ChatMenu(s, vm, chat, sheets) { menus.showAfter(runtimePanel()) } })
             }, style = IconButtonStyle.Plain)
@@ -1396,6 +1403,19 @@ private fun ChatSheetsHost(s: ReaderState, vm: ReaderViewModel, chat: ComposerSt
     if (sheets.pending) PendingSheet(chat, vm) { sheets.pending = false }
     if (sheets.prompts) PromptLibrarySheet(vm) { sheets.prompts = false }
     if (sheets.usage) UsageSheet(vm) { sheets.usage = false }
+    if (sheets.confirmCompact) {
+        val targetKey = chat.key
+        val runtime = runtimeOf(s, raw)
+        val percent = runtimeContextPercent(runtime)
+        CompactConfirmDialog(
+            percent = percent,
+            onConfirm = {
+                sheets.confirmCompact = false
+                vm.composer.runCodexCommand("/compact", expectedKey = targetKey, clearMatchingDraft = false)
+            },
+            onDismiss = { sheets.confirmCompact = false },
+        )
+    }
     sheets.select?.let { message -> SelectTextSheet(message) { sheets.select = null } }
 }
 
@@ -1408,18 +1428,26 @@ fun wan(n: Long): String = if (n < 10_000) "$n" else "%.1f".format(Locale.ROOT, 
  * are. The same facts as the web sheet, read live while the panel is open.
  */
 @Composable
-private fun MenuScope.RuntimePanel(vm: ReaderViewModel) {
+private fun MenuScope.RuntimePanel(vm: ReaderViewModel, sheets: ChatSheets) {
     val p = LocalTeleply.current
     val s by vm.state.collectAsStateWithLifecycle()
     val chat by vm.composer.state.collectAsStateWithLifecycle()
+    val ws by vm.workspace.state.collectAsStateWithLifecycle()
     val raw = remember(chat.control.raw) { runCatching { JSONObject(chat.control.raw) }.getOrDefault(JSONObject()) }
+    val saved = remember(ws.saved) { runCatching { JSONObject(ws.saved) }.getOrDefault(JSONObject()) }
     val runtime = runtimeOf(s, raw) ?: JSONObject()
-    if (runtime.length() == 0) {
+    val layout = s.catalog.cardLayout(s.app)
+    val codexCaps = remember(layout, raw, saved, ws.commands, s.catalog, s.app) {
+        if (layout == "codex.v1") resolveCodexMobileCaps(raw, saved, ws.commands, s.catalog.capsAt(s.app, raw), hasCapsNow(raw)) else null
+    }
+    val unconfirmedCompact = chat.submissions.any { it.action == "command" && it.text.trim() == "/compact" && it.label in listOf("提交中", "送达状态待确认") }
+    val feedback = remember(raw, runtime, unconfirmedCompact) { compactFeedback(raw, runtime, unconfirmedCompact) }
+    if (runtime.length() == 0 && codexCaps?.canCompact != true && feedback.status == CompactStatus.Idle) {
         MenuHint("这个会话还没有可显示的状态。")
         return
     }
     val state = runtime.string("context_state")
-    val percent = if (state == "available" && runtime.has("percent")) Math.round(runtime.optDouble("percent")).toInt().coerceIn(0, 100) else null
+    val percent = feedback.percent
     val ink = if ((percent ?: 0) >= 80) p.amber else p.text
     val used = runtime.optLong("used_tokens")
     val window = runtime.optLong("context_window")
@@ -1436,6 +1464,10 @@ private fun MenuScope.RuntimePanel(vm: ReaderViewModel) {
                     Text(contextText(state), style = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold), color = p.muted)
                 }
                 Text("上下文", style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(start = 8.dp, bottom = 5.dp))
+                if (feedback.status == CompactStatus.Compacting) {
+                    Spacer(Modifier.width(8.dp))
+                    CircularProgressIndicator(Modifier.padding(bottom = 4.dp).size(14.dp), color = p.accent, strokeWidth = 2.dp, trackColor = Color.Transparent)
+                }
             }
             if (percent != null) {
                 Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(6.dp).clip(CircleShape).background(p.glassTrack)) {
@@ -1443,22 +1475,54 @@ private fun MenuScope.RuntimePanel(vm: ReaderViewModel) {
                 }
             }
             if (counts != null) Text(counts, style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(top = 8.dp))
+            if (feedback.status != CompactStatus.Idle) {
+                val noteColor = when (feedback.status) {
+                    CompactStatus.Compacting, CompactStatus.Succeeded -> p.accent
+                    CompactStatus.Unconfirmed -> p.amber
+                    CompactStatus.Failed -> p.error
+                    CompactStatus.Idle -> p.muted
+                }
+                Text(feedback.detail, style = MaterialTheme.typography.note, color = noteColor, modifier = Modifier.padding(top = 6.dp))
+            }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val effort = runtime.string("effort")
-            RuntimeTile("模型", modelLabel(s.app, raw, runtime.string("model"), s.catalog), null, Modifier.weight(1f))
-            RuntimeTile("推理强度", if (effort.isBlank()) "暂无" else effortName(effort), effort.takeIf { effortName(it) != it }, Modifier.weight(1f))
+        if (runtime.length() > 0) {
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val effort = runtime.string("effort")
+                val effortText = when {
+                    effort.isBlank() -> "暂无"
+                    effort == "persistent" -> "∞ 持续"
+                    else -> effortName(effort)
+                }
+                RuntimeTile("模型", modelLabel(s.app, raw, runtime.string("model"), s.catalog), null, Modifier.weight(1f))
+                RuntimeTile("推理强度", effortText, effort.takeIf { it.isNotBlank() && effortText != it }, Modifier.weight(1f))
+            }
+            val seconds = maxOf(runtime.optLong("model_time"), runtime.optLong("usage_time"))
+            val ago = if (seconds > 0) agoLabel(if (seconds > 10_000_000_000L) seconds else seconds * 1000) else ""
+            val fresh = when {
+                ago.isBlank() -> null
+                ago == "刚刚" -> "刚刚更新"
+                ago.endsWith("前") -> "${ago}更新"
+                else -> "$ago 更新"
+            }
+            val footer = listOfNotNull(if (layout == "claude.v1") "来自电脑上的 Claude" else "来自会话记录", fresh, if (percent != null) "比例是估算值" else null).joinToString(" · ")
+            Text(footer, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, modifier = Modifier.padding(top = 12.dp))
         }
-        val seconds = maxOf(runtime.optLong("model_time"), runtime.optLong("usage_time"))
-        val ago = if (seconds > 0) agoLabel(if (seconds > 10_000_000_000L) seconds else seconds * 1000) else ""
-        val fresh = when {
-            ago.isBlank() -> null
-            ago == "刚刚" -> "刚刚更新"
-            ago.endsWith("前") -> "${ago}更新"
-            else -> "$ago 更新"
-        }
-        val footer = listOfNotNull(if (s.catalog.cardLayout(s.app) == "claude.v1") "来自电脑上的 Claude" else "来自会话记录", fresh, if (percent != null) "比例是估算值" else null).joinToString(" · ")
-        Text(footer, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, modifier = Modifier.padding(top = 12.dp))
+    }
+    if (codexCaps != null && codexCaps.canCompact) {
+        MenuDivider()
+        val canTrigger = chat.control.available && !chat.control.running && !codexCaps.compacting && !chat.submitting && !unconfirmedCompact
+        MenuRow(
+            text = if (codexCaps.compacting) "正在压缩上下文…" else "压缩上下文",
+            onClick = { sheets.confirmCompact = true },
+            icon = TeleplyIcons.Refresh,
+            detail = when {
+                codexCaps.compacting -> "等待电脑完成压缩"
+                unconfirmedCompact -> "上次压缩未确认，请先核对"
+                chat.control.running -> "等当前轮次结束后可压缩"
+                else -> "整理较早对话，保留草稿和附件"
+            },
+            enabled = canTrigger,
+        )
     }
 }
 

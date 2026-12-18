@@ -743,6 +743,13 @@ def _prior_turn_marker(path: Path, end: int) -> bytes | None:
     return None
 
 
+def command_receipt(body, result):
+    if result.get("intent")=="command":
+        return True
+    cmd = composer_commands.parse(body.get("text") or "")
+    return bool(cmd and (cmd[0]=="/compact" or (cmd[0]=="/goal" and cmd[1] in ("","status","clear","resume","pause"))))
+
+
 def latest_turn_state(path: Path | None) -> dict[str, Any]:
     """Read tail of a Codex rollout JSONL to find latest turn id, running status, timestamps, step and command."""
     info: dict[str, Any] = {
@@ -812,11 +819,14 @@ def latest_turn_state(path: Path | None) -> dict[str, Any]:
         if kind == "turn_context":
             tid = payload.get("turn_id")
             if tid:
+                if tid != info.get("turn_id"):
+                    info.pop("native_plan", None)
                 info["turn_id"] = tid
         elif kind == "event_msg":
             ev = payload.get("type")
             tid = payload.get("turn_id")
             if ev == "task_started":
+                info.pop("native_plan", None)
                 if tid:
                     info["turn_id"] = tid
                     if tid not in turns:
@@ -842,7 +852,9 @@ def latest_turn_state(path: Path | None) -> dict[str, Any]:
             elif ev == "item_completed":
                 item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
                 item_type = str(item.get("type") or "")
-                if item_type in ("FunctionCall", "CustomToolCall"):
+                if item_type in ("Plan","plan") and tid and item.get("text") and item.get("id"):
+                    info["native_plan"] = {"id":item["id"], "turn_id":tid, "text":item["text"]}
+                elif item_type in ("FunctionCall", "CustomToolCall"):
                     open_call(
                         item.get("call_id") or item.get("id"),
                         item.get("name"),
@@ -1734,7 +1746,11 @@ class AppToolsBridge:
                 "command": command_state(file_state, self.hooks, tid),
                 "observed_at": int(time.time() * 1000),
             }
-            result.update(self.native.notes.get(tid,{}))
+            import codex_mobile
+            if not running and kind=="idle" and not waiting and not queued:
+                result["plan"] = self.native.confirmable_plan(tid, file_state)
+            result["mobile_actions"] = codex_mobile.actions(tid, result["catalog"])
+            result.update(self.native.notice_for(tid))
             if hook_notice:
                 result["hook_notice"] = hook_notice
                 result["hook_status"] = self.hooks.trust_status() if self.hooks is not None else "not_installed"
@@ -1852,12 +1868,12 @@ class AppToolsBridge:
         wanted = body.get("settings") or {}
         if not isinstance(wanted,dict) or wanted.get('mode') not in (None,'default','plan'):
             raise AppToolsError("请重新选择对话模式。",400,not_submitted=True)
-        if body.get('plan_id'):
-            raise AppToolsError("无法核对原计划，请先核对计划内容。",409,not_submitted=True)
+        if body.get("plan_id") is not None and (not isinstance(body["plan_id"], str) or not body["plan_id"]):
+            raise AppToolsError("请核对最新计划。",409,code="plan_changed",not_submitted=True)
         if not isinstance(ids, list) or len(ids) > 5 or len(set(ids)) != len(ids):
             raise AppToolsError("每条消息最多 5 张不同图片", 400, code="invalid_attachments", not_submitted=True)
         files = any(isinstance(v, dict) and v.get("kind") in ("file", "folder") for v in references)
-        if (not text and not ids and not files) or len(text) > chats.MAX_TEXT:
+        if (not text and not ids and not files and not body.get("plan_id")) or len(text) > chats.MAX_TEXT:
             raise AppToolsError("请填写消息或添加图片，文字不能超过 20000 字", 400, code="invalid_text", not_submitted=True)
 
         intent = body.get("intent", "auto")
@@ -1868,7 +1884,7 @@ class AppToolsBridge:
         times = _CallTimes()
         try:
             with self._lock:
-                if (parsed or self.native.current(tid) or _is_plan_mode_requested(wanted)
+                if (parsed or body.get("plan_id") or self.native.current(tid) or _is_plan_mode_requested(wanted)
                         or wanted.get("effort")=="persistent" or wanted.get("managed") is True):
                     return self.native.submit(body,parsed)
                 prior = self.receipt(tid, rid)
@@ -2362,7 +2378,7 @@ class AppToolsBridge:
                     body = json.loads(raw_data or "{}")
                 except ValueError:
                     continue
-                if body.get("question_id") or body.get("action") or result.get("intent")=="command" or (composer_commands.parse(body.get("text") or "") or [None])[0]=="/compact":
+                if body.get("question_id") or body.get("action") or command_receipt(body,result):
                     continue
                 ev_mid = (result.get("evidence") or {}).get("message_id")
                 if ev_mid:
@@ -2450,7 +2466,7 @@ class AppToolsBridge:
             if still_queued:
                 return {**codex_control.delivery_fields(body), "state": "queued", "request_id": rid, "result": result}
 
-        if result.get('intent')=='command' or (composer_commands.parse(body.get("text") or "") or [None])[0]=='/compact':
+        if command_receipt(body,result):
             return {**codex_control.delivery_fields(body),'state':status,'request_id':rid,'result':result}
 
         # Check rollout transcript for matching self-delegation / hook_prompt to upgrade ack -> delivered

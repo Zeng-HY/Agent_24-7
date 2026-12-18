@@ -1,8 +1,11 @@
 import Foundation
 
 /// 0.6.6: the note a send's saved body gets when the source ran it as a command of its own (Codex's and DeepSeek's
-/// /compact): no message of it ever comes into the record, so it does not wait in the timeline.
+/// /compact, or Codex's /goal status|pause|resume|clear): no message of it ever comes into the record, so it does not
+/// wait in the timeline. Real turns (`intent == "start"`) are never treated as bubbleless commands.
 public let commandNote = "_command"
+/// dev.102: reply intent saved beside a command note when known; `"start"` always keeps its outbox bubble.
+public let commandIntentNote = "_command_intent"
 
 /// 11-01: the notes a send keeps in its body for finding its message in the record, written by ChatModel.dispatch and
 /// never sent. `claudeOffsetNote` is where Claude's record stood when the computer pressed Enter; `acceptedAtNote` is
@@ -34,7 +37,7 @@ public func outboxSends(_ submissions: [Submission], messages: [Message], now: I
         guard record.action == "send", !record.request.isEmpty else { continue }
         guard !["未接收", "已取消排队", "已移除"].contains(record.label) else { continue }
         if record.body.contains(commandNote), let notes = try? JSONValue.parse(Data(record.body.utf8)),
-           !notes[commandNote].string().isEmpty { continue }
+           !notes[commandNote].string().isEmpty, notes[commandIntentNote].string() != "start" { continue }
         // 11-16: 已送达 is the computer's word that the record has it. A minute later the record is the truth, so
         // the light bubble goes even when this page cannot see that row (the page may be only the newest 60 rows).
         if record.label == "已送达", now - sendBase(record) >= 60_000 { continue }

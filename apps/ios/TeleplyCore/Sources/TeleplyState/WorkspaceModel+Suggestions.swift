@@ -18,6 +18,38 @@ public struct ComposerLists: Equatable, Sendable {
 }
 
 extension WorkspaceModel {
+    /// Commands fetched for the currently bound conversation only (nil until loaded for this `key`).
+    public var currentComposerCommands: [JSONValue]? {
+        guard let key, suggestions.key == key else { return nil }
+        return suggestions.commands
+    }
+
+    /// Loads `composer/commands` once per conversation on demand (used by `/` suggestions and by the Codex mobile
+    /// actions panel on older computers without `mobile_actions`).
+    public func ensureComposerCommands() {
+        guard let key, let client, key.chat != "@new", !isNewPage(key.chat) else { return }
+        if suggestions.key != key {
+            for read in suggestionReads.values { read.cancel() }
+            suggestionReads = [:]
+            suggestions = ComposerLists(key: key)
+        }
+        guard suggestions.commands == nil, suggestionReads[.command] == nil else { return }
+        suggestions.busy.insert(.command)
+        suggestions.failed = nil
+        suggestionReads[.command] = Task { [weak self] in
+            let value = try? await client.detail(device: key.device, route: "composer/commands",
+                                                 query: [("app", key.app), ("id", key.chat)])
+            guard let self, self.suggestions.key == key else { return }
+            self.suggestionReads[.command] = nil
+            self.suggestions.busy.remove(.command)
+            if let value {
+                self.suggestions.commands = value["items"].array
+            } else {
+                self.suggestions.failed = "读不到命令列表，请稍后再输入 / 试一次。"
+            }
+        }
+    }
+
     /// What the box asks for now. The commands are read once per conversation and kept (they change only with the
     /// source); the skills are asked for again as the words after $ change, as the 引用技能 search does.
     public func suggest(_ trigger: ComposerTrigger?) {
@@ -29,21 +61,7 @@ extension WorkspaceModel {
         }
         switch trigger.kind {
         case .command:
-            guard suggestions.commands == nil, suggestionReads[.command] == nil else { return }
-            suggestions.busy.insert(.command)
-            suggestions.failed = nil
-            suggestionReads[.command] = Task { [weak self] in
-                let value = try? await client.detail(device: key.device, route: "composer/commands",
-                                                     query: [("app", key.app), ("id", key.chat)])
-                guard let self, self.suggestions.key == key else { return }
-                self.suggestionReads[.command] = nil
-                self.suggestions.busy.remove(.command)
-                if let value {
-                    self.suggestions.commands = value["items"].array
-                } else {
-                    self.suggestions.failed = "读不到命令列表，请稍后再输入 / 试一次。"
-                }
-            }
+            ensureComposerCommands()
         case .skill:
             // DeepSeek takes no skills (composer_references refuses them), so $ is only a character there.
             guard key.app != "deepseek", suggestions.skills == nil || suggestions.skillQuery != trigger.query else { return }

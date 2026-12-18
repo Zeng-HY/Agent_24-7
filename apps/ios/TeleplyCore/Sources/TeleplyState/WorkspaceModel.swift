@@ -325,12 +325,12 @@ public final class WorkspaceModel {
 
     /// A model, effort or mode picked from a Codex chip: bound to the next message, checked by Codex against
     /// [expected] (what the conversation had when it was picked).
-    public func selectSettings(_ settings: JSONValue, expected: JSONValue) {
+    public func selectSettings(_ settings: JSONValue, expected: JSONValue, notice: String? = nil) {
         guard let key else { return }
         var next = current(key).object
         next["settings"] = settings
         next["expected_settings"] = expected
-        result = "设置已绑定下一条消息，尚未发送"
+        result = notice ?? "设置已绑定下一条消息，尚未发送"
         keep(key, .object(next))
     }
 

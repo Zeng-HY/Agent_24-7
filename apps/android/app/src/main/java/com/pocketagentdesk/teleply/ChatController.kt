@@ -29,7 +29,9 @@ data class ComposerState(val key:ChatKey?=null,val draft:String="",val ready:Boo
     /** 核对 in progress for this request; then its one-line result [checkNote] for a few seconds ([checked]). */
     val checking:String="",val checked:String="",val checkNote:String="",
     /** 11-27 S5/S2: when each steer was accepted (S5's seconds start here), and the kill-command's one line. */
-    val steerSince:Map<String,Long> = emptyMap(),val killNote:String="",val killFailed:Boolean=false,val killBusy:Boolean=false)
+    val steerSince:Map<String,Long> = emptyMap(),val killNote:String="",val killFailed:Boolean=false,val killBusy:Boolean=false,
+    /** Wave102: feedback line for standalone commands (/compact, /goal ...) and Codex native_notice. */
+    val commandNotice:String="",val commandNoticeFailed:Boolean=false,val commandNoticeId:String="")
 
 /**
  * Kept in a send's local copy (its body), never sent: where Claude's record stood when the computer pressed Enter and
@@ -60,6 +62,8 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     var pollPaused:()->Boolean = { false }
     /** The conversation's state was read from the computer (entering, a poll, after a send, an action's reply). */
     var seen:(ChatKey)->Unit = {}
+    /** Called when Codex finishes compacting (compacting true -> false), so page runtime metadata can refresh. */
+    var onCompactionEnded:(ChatKey)->Unit = {}
     private fun isClaudeLayout(app:String)=catalog().cardLayout(app)=="claude.v1"
     private fun isCodexLayout(app:String)=catalog().cardLayout(app)=="codex.v1"
     private val mutable=MutableStateFlow(ComposerState())
@@ -80,7 +84,43 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     private val confirming=mutableSetOf<String>()
     /** 11-27 S3: the last timed request per conversation. */
     private val timings=mutableMapOf<ChatKey,SendTiming>()
+    /** Wave102: deduplicate native_notice_id and track compaction transitions per conversation. */
+    private val seenNativeNotices=mutableMapOf<ChatKey,String>()
+    private val wasCompacting=mutableMapOf<ChatKey,Boolean>()
     private fun update(k:ChatKey,f:(ComposerState)->ComposerState) { if(key==k) mutable.update(f) }
+    private fun applyControl(k:ChatKey,incoming:Control,connection:String?=null,revisionDelta:Int=0) {
+        if(key!=k) return
+        val merged=mergeControl(state.value.control,incoming)
+        val raw=runCatching { JSONObject(merged.raw) }.getOrDefault(JSONObject())
+        val nowCompacting=isCompacting(raw)
+        val previouslyCompacting=wasCompacting[k]==true
+        wasCompacting[k]=nowCompacting
+        val notice=raw.string("native_notice").trim()
+        val noticeId=raw.string("native_notice_id").trim().ifBlank { notice }
+        val failed=raw.optBoolean("native_failed",false)
+        val freshNotice=notice.isNotBlank() && seenNativeNotices[k]!=noticeId
+        if(freshNotice) seenNativeNotices[k]=noticeId
+        update(k) { cur ->
+            val nextControl=mergeControl(cur.control,incoming)
+            cur.copy(
+                control=nextControl,
+                connection=connection ?: cur.connection,
+                revision=cur.revision+revisionDelta,
+                commandNotice=if(freshNotice) notice else cur.commandNotice,
+                commandNoticeFailed=if(freshNotice) failed else cur.commandNoticeFailed,
+                commandNoticeId=if(freshNotice) noticeId else cur.commandNoticeId,
+            )
+        }
+        if(previouslyCompacting && !nowCompacting) onCompactionEnded(k)
+    }
+    fun showCommandNotice(text:String,failed:Boolean=false) {
+        val k=key ?: return
+        update(k) { it.copy(error=null,commandNotice=text,commandNoticeFailed=failed,commandNoticeId=UUID.randomUUID().toString()) }
+    }
+    fun clearCommandNotice() {
+        val k=key ?: return
+        update(k) { it.copy(commandNotice="",commandNoticeFailed=false) }
+    }
     fun bind(next:ChatKey?,service:ReadApi?,active:Boolean,synthetic:Boolean,onFrame:(LiveFrame)->Unit) {
         if(key==next && api===service && foreground==active && fixture==synthetic) return
         job?.cancel(); val t=++token
@@ -110,7 +150,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                         update(next) { it.copy(connection="正在核对实时状态",control=it.control.copy(available=false)) }
                         val control=service.control(next.device,next.chat)
                         if(t!=token) return@launch
-                        update(next) { it.copy(control=mergeControl(it.control,control)) }
+                        applyControl(next,control)
                         seen(next)
                         // Recovery reads receipts only. No mutation is replayed.
                         state.value.submissions.filter { it.label in Unsettled || it.action=="stop" }.forEach { reconcile(it,service,synthetic) }
@@ -124,7 +164,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                                     if(pollPaused()) continue
                                     val fresh=service.control(next.device,next.chat,fresh=false)
                                     // The same state as before changes nothing on the page (StateFlow keeps an equal value).
-                                    if(t==token) { update(next) { it.copy(control=mergeControl(it.control,fresh)) };seen(next) }
+                                    if(t==token) { applyControl(next,fresh);seen(next) }
                                     // Claude has no receipts: its queued and unconfirmed sends are looked for in its record (web pollReceipts).
                                     if(isClaudeLayout(next.app)) claudePending(next).forEach { runCatching { reconcile(it,service,synthetic) } }
                                 }
@@ -137,17 +177,29 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                                     if(foreground) pollWaitingSteer(next,service,synthetic)
                                 }
                             } else null
+                            // Wave102: while Codex is compacting, poll control quietly so completion/native_notice arrives promptly.
+                            val compactWatch=if(isCodexLayout(next.app) && !synthetic) launch {
+                                while(isActive) {
+                                    delay(2_500)
+                                    if(foreground && !pollPaused() && isCompacting(state.value.control.raw)) {
+                                        val fresh=runCatching { service.control(next.device,next.chat,fresh=false) }.getOrNull()
+                                        if(fresh!=null && t==token) { applyControl(next,fresh);seen(next) }
+                                    }
+                                }
+                            } else null
                             if(synthetic) {
                                 try { service.events(next.device,next.chat).collect { frame ->
                                 if(t==token) {
                                     onFrame(frame)
-                                    update(next) { it.copy(connection="实时连接正常",control=frame.control?.let { c -> mergeControl(it.control,c) } ?: it.control,revision=it.revision+if(frame.messages.isNotEmpty()) 1 else 0) }
+                                    val delta=if(frame.messages.isNotEmpty()) 1 else 0
+                                    if(frame.control!=null) applyControl(next,frame.control,connection="实时连接正常",revisionDelta=delta)
+                                    else update(next) { it.copy(connection="实时连接正常",revision=it.revision+delta) }
                                     if(frame.control!=null) state.value.submissions.filter { r ->
                                         r.action=="stop" && r.label.contains("等待") || r.label=="已排队" && r.request !in queuedWithoutEvidence && frame.control.queued.none { it.id==r.request }
                                     }.forEach { reconcile(it,service,synthetic) }
                                     retry=1000L
                                 }
-                                } } finally { polling?.cancel();steerWatch?.cancel() }
+                                } } finally { polling?.cancel();steerWatch?.cancel();compactWatch?.cancel() }
                             } else {
                                 var streamRetry=1000L
                                 try {
@@ -158,7 +210,9 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                                             service.events(next.device,next.chat).collect { frame ->
                                                 if(t==token) {
                                                     onFrame(frame)
-                                                    update(next) { it.copy(connection="实时连接正常",control=frame.control?.let { c -> mergeControl(it.control,c) } ?: it.control,revision=it.revision+if(frame.messages.isNotEmpty()) 1 else 0) }
+                                                    val delta=if(frame.messages.isNotEmpty()) 1 else 0
+                                                    if(frame.control!=null) applyControl(next,frame.control,connection="实时连接正常",revisionDelta=delta)
+                                                    else update(next) { it.copy(connection="实时连接正常",revision=it.revision+delta) }
                                                     if(frame.control!=null) state.value.submissions.filter { r ->
                                                         r.action=="stop" && r.label.contains("等待") || r.label=="已排队" && r.request !in queuedWithoutEvidence && frame.control.queued.none { it.id==r.request }
                                                     }.forEach { reconcile(it,service,synthetic) }
@@ -180,7 +234,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                                             catch(_:Exception) { }
                                         }
                                     }
-                                } finally { polling?.cancel();steerWatch?.cancel() }
+                                } finally { polling?.cancel();steerWatch?.cancel();compactWatch?.cancel() }
                             }
                         }
                         // Fixtures with no stream do not spin forever in tests.
@@ -350,12 +404,105 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     fun send(queue:Boolean=false) = submit("send",queue=queue)
     /** 执行计划: Codex carries out the plan it made, in normal mode (web codex-ui.js send(planId)); the draft is left alone. */
     fun executePlan(plan:String) = submit("send",plan=plan)
-    fun stop() = submit("stop")
+    fun stop(expectedTurn:String="") = submit("stop",expectedTurn=expectedTurn)
     fun cancel(message:String) = submit("queue-action",message=message)
     /** 立即补充: hand a queued message to the running turn (B05). Claude does this with a desktop token instead. */
     fun promote(message:String) = submit("queue-action",message=message,promote=true)
     /** A state the computer sent back with an action (Claude settings): shown as read, no second request. */
-    fun applyState(k:ChatKey,raw:JSONObject) { if(key==k) { update(k) { it.copy(control=mergeControl(it.control,parseControl(raw))) };seen(k) } }
+    fun applyState(k:ChatKey,raw:JSONObject) { if(key==k) { applyControl(k,parseControl(raw));seen(k) } }
+    /**
+     * Wave102: runs a standalone Codex command (`/compact` or `/goal status|pause|resume|clear`) on the legal `send`
+     * channel with a client-generated unique `request_id`, `id`, `text`, and `intent="auto"` — never carrying draft
+     * attachments, references, or settings, only while idle, never leaking into chat bubbles, and never clearing the
+     * draft unless [clearMatchingDraft] is true and the draft equals the command text.
+     */
+    fun runCodexCommand(commandText:String,expectedKey:ChatKey?=key,clearMatchingDraft:Boolean=false):Boolean {
+        val k=key ?: return false
+        if(expectedKey!=null && expectedKey!=k) return false
+        val service=api ?: return false
+        val s=state.value
+        val clean=commandText.trim()
+        if(clean.isBlank() || !isCodexLayout(k.app)) return false
+        val controlRaw=runCatching { JSONObject(s.control.raw) }.getOrDefault(JSONObject())
+        val caps=catalog().capsAt(k.app,controlRaw)
+        if("send" !in caps.sendModes) return false
+        if(!foreground || !s.ready || !s.control.available) return false
+        if(s.control.running || isCompacting(controlRaw)) {
+            update(k) { it.copy(commandNotice="请等当前轮次结束后再执行命令。",commandNoticeFailed=true) }
+            return false
+        }
+        if(s.submissions.any { it.action=="command" && it.text.trim()==clean && it.label in listOf("提交中","送达状态待确认") }) {
+            update(k) { it.copy(commandNotice="相同命令的结果尚待确认，请先核对，不会自动重发。",commandNoticeFailed=true) }
+            return false
+        }
+        if(!inFlight.add(k)) return false
+        val rid=UUID.randomUUID().toString()
+        val body=JSONObject().put("id",k.chat).put("request_id",rid).put("text",clean).put("intent","auto")
+        val record=Submission(rid,k.scope,k.device,app=k.app,chat=k.chat,text=clean,action="command",turn="",body=body.toString())
+        val synthetic=fixture
+        val binding=token
+        val version=draftVersions[k] ?: 0
+        val matchesDraft=s.draft.trim()==clean || (slashTriggerQuery(s.draft)?.let { q -> clean.removePrefix("/").startsWith(q,ignoreCase=true) }==true)
+        val shouldClear=clearMatchingDraft && matchesDraft
+        update(k) { it.copy(submitting=true,error=null,commandNotice="",commandNoticeFailed=false) }
+        scope.launch {
+            dispatch(k,service,"command",body,record,synthetic,binding,version,clearDraft=shouldClear,extra=null)
+        }
+        return true
+    }
+    /**
+     * Wave102: starts a Codex native Goal (`/goal <objective>`) on non-persistent models from the Goal dialog.
+     * Backend returns `intent="start"` (normal conversation turn) while preserving the composer's existing draft/extras.
+     */
+    fun startCodexGoal(objective:String,expectedKey:ChatKey?=key):Boolean {
+        val k=key ?: return false
+        if(expectedKey!=null && expectedKey!=k) return false
+        val service=api ?: return false
+        val s=state.value
+        val clean=objective.trim()
+        if(clean.isBlank() || !isCodexLayout(k.app)) return false
+        if(clean.lowercase() in setOf("status","pause","resume","clear")) {
+            update(k) { it.copy(commandNotice="请写下具体的目标，管理命令可在目标菜单中选择。",commandNoticeFailed=true) }
+            return false
+        }
+        val controlRaw=runCatching { JSONObject(s.control.raw) }.getOrDefault(JSONObject())
+        val info=catalog().info(k.app)
+        val caps=catalog().capsAt(k.app,controlRaw)
+        val fullText="/goal $clean"
+        if("send" !in caps.sendModes || fullText.length>info.params.maxText) return false
+        if(!foreground || !s.ready || !s.control.available) return false
+        if(s.control.running || isCompacting(controlRaw)) {
+            update(k) { it.copy(commandNotice="请等当前轮次结束后再设定目标。",commandNoticeFailed=true) }
+            return false
+        }
+        if(s.submissions.any { it.action=="send" && it.text.trim()==fullText && it.label in listOf("提交中","送达状态待确认") }) {
+            update(k) { it.copy(error="相同内容的原提交尚待确认，请先核对状态，不能重复发送。") }
+            return false
+        }
+        if(!inFlight.add(k)) return false
+        update(k) { it.copy(sent=it.sent+1,killNote="",killFailed=false,commandNotice="",commandNoticeFailed=false) }
+        val rid=UUID.randomUUID().toString()
+        val body=JSONObject().put("id",k.chat).put("request_id",rid).put("text",fullText).put("intent","auto")
+            .put("client_sent_ms",System.currentTimeMillis())
+        timings[k]?.let { t ->
+            body.put("client_prev",JSONObject().put("request_id",t.requestId).put("roundtrip_ms",t.roundtripMs).apply { t.serverMs?.let { put("server_ms",it) } })
+        }
+        val bound=boundSettings()
+        val current=controlRaw.optJSONObject("settings") ?: JSONObject()
+        val selected=JSONObject((bound.optJSONObject("settings") ?: current).toString())
+        selected.put("mode","default")
+        selected.remove("managed")
+        body.put("settings",selected).put("expected_settings",bound.optJSONObject("expected_settings") ?: current)
+        val record=Submission(rid,k.scope,k.device,app=k.app,chat=k.chat,text=fullText,action="send",turn="",body=body.toString())
+        val synthetic=fixture
+        val binding=token
+        val version=draftVersions[k] ?: 0
+        update(k) { it.copy(submitting=true,error=null) }
+        scope.launch {
+            dispatch(k,service,"send",body,record,synthetic,binding,version,clearDraft=false,extra=null)
+        }
+        return true
+    }
     /**
      * Words written on a new conversation's page before it existed go on to the conversation (web writeDraft): added
      * under a draft already there, never over it.
@@ -381,7 +528,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     fun refreshControl() {
         val k=key ?: return;val service=api ?: return;val t=token
         scope.launch {
-            try { val fresh=service.control(k.device,k.chat);if(t==token) { update(k) { it.copy(control=mergeControl(it.control,fresh)) };seen(k) } }
+            try { val fresh=service.control(k.device,k.chat);if(t==token) { applyControl(k,fresh);seen(k) } }
             catch(e:CancellationException) { throw e } catch(_:Exception) { }
         }
     }
@@ -411,7 +558,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
             dispatch(k,service,"send",body,next,synthetic,binding,version,clearDraft=false)
         }
     }
-    private fun submit(action:String,queue:Boolean=false,message:String="",promote:Boolean=false,plan:String?=null) {
+    private fun submit(action:String,queue:Boolean=false,message:String="",promote:Boolean=false,plan:String?=null,expectedTurn:String="") {
         val k=key ?: return;val service=api ?: return;val s=state.value
         val planned=plan!=null
         if(action=="send" && !planned && s.submissions.any { it.action=="send" && it.text.trim()==s.draft.trim() && it.label in listOf("提交中","送达状态待确认") }) {
@@ -430,9 +577,10 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         val reachable=s.control.available || action=="send" && !planned && !promote && sendsWhileAway(k.app,snap)
         if(!foreground || !s.ready || !reachable || !inFlight.add(k)) return
         val canSendNow=if(queue) ("queue" in caps.sendModes && caps.queue && s.control.queueAvailable) else if(s.control.running) ("steer" in caps.sendModes || "send" in caps.sendModes) else ("send" in caps.sendModes)
-        if(action=="send" && !planned && (!canSendNow || (s.draft.isBlank() && !hasExtras) || s.draft.trim().length>info.params.maxText) || action=="stop" && (!caps.stop || !s.control.running) || promote && (!s.control.running || (!caps.steer && "steer" !in caps.sendModes)) || planned && (!canPlan || s.control.running)) { inFlight.remove(k);return }
+        val invalidStop=action=="stop" && (!caps.stop || !s.control.running || (isCodexLayout(k.app) && (s.control.turn.isBlank() || isCompacting(controlRaw))) || (expectedTurn.isNotBlank() && expectedTurn!=s.control.turn))
+        if(action=="send" && !planned && (!canSendNow || (s.draft.isBlank() && !hasExtras) || s.draft.trim().length>info.params.maxText) || invalidStop || promote && (!s.control.running || (!caps.steer && "steer" !in caps.sendModes)) || planned && (!canPlan || s.control.running)) { inFlight.remove(k);return }
         // 11-16: the page follows the bottom again as soon as you send (the bubble comes once its copy is written).
-        if(action=="send") update(k) { it.copy(sent=it.sent+1,killNote="",killFailed=false) }
+        if(action=="send") update(k) { it.copy(sent=it.sent+1,killNote="",killFailed=false,commandNotice="",commandNoticeFailed=false) }
         val rid=UUID.randomUUID().toString()
         val body=JSONObject().put("id",k.chat)
         when(action) {
@@ -441,7 +589,8 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                 val raw=runCatching { JSONObject(s.control.raw) }.getOrDefault(JSONObject())
                 val bound=boundSettings()
                 val current=raw.optJSONObject("settings") ?: JSONObject()
-                val settings=JSONObject((bound.optJSONObject("settings") ?: current).toString()).put("mode","default")
+                val models=raw.optJSONObject("catalog")?.rows("models") { it }.orEmpty()
+                val settings=codexSelectDefaultMode(bound.optJSONObject("settings") ?: current,current,models)
                 body.put("request_id",rid).put("text","请执行这份计划。").put("intent","auto").put("plan_id",plan).put("attachments",org.json.JSONArray())
                     .put("settings",settings).put("expected_settings",bound.optJSONObject("expected_settings") ?: current)
             } else { body.put("request_id",rid).put("text",s.draft.trim()).put("intent",if(queue) "queue" else if(s.control.running) "steer" else "auto");if(s.control.running) body.put("expected_turn",s.control.turn) }
@@ -475,21 +624,29 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     private suspend fun dispatch(k:ChatKey,service:ReadApi,action:String,body:JSONObject,record:Submission,synthetic:Boolean,binding:Int,version:Long,clearDraft:Boolean,extra:JSONObject?=null,resend:Boolean=false,spans:List<VoiceSpan> = emptyList()) {
         var began=false
         try {
-            // A 重发 keeps the draft (its content is the original request); every other send writes its snapshot and
-            // clears the box.
-            writes.withLock { if(synthetic) demo[record.request]=record else if(resend) persistent.submission(record) else persistent.begin(record) }
+            // Only a real draft-clearing send calls begin() (which clears Room chat_draft).
+            // Standalone commands, executePlan, startCodexGoal and resends preserve the stored draft.
+            writes.withLock {
+                if(synthetic) demo[record.request]=record
+                else if(resend || !clearDraft || action=="command") persistent.submission(record)
+                else persistent.begin(record)
+            }
             began=true
             if(extra!=null) sentExtras(k,extra)
             // Only clear the exact submitted draft; newer edits survive even a slow database.
-            if(clearDraft && (draftVersions[k] ?: 0)==version) { memory[k]=""; voiceSpans.remove(k) }
+            if(clearDraft && (draftVersions[k] ?: 0)==version) {
+                memory[k]=""; voiceSpans.remove(k)
+                if(!synthetic && (resend || action=="command")) writes.withLock { persistent.draft(k,"") }
+            }
             update(k) {
                 val clear=clearDraft && (draftVersions[k] ?: 0)==version
                 it.copy(draft=if(clear) "" else it.draft,draftReset=it.draftReset+if(clear) 1 else 0,submissions=listOf(record)+it.submissions)
             }
+            val apiRoute=if(action=="command") "send" else action
             val clock=TimeSource.Monotonic.markNow()
-            val result=service.command(k.device,action,body)
+            val result=service.command(k.device,apiRoute,body)
             val roundtrip=clock.elapsedNow().inWholeMilliseconds
-            if(action!="stop" && isCodexLayout(k.app)) { require(result.string("request_id")==record.request) { "回执身份不匹配" } }
+            if(apiRoute!="stop" && isCodexLayout(k.app)) { require(result.string("request_id")==record.request) { "回执身份不匹配" } }
             if (spans.isNotEmpty()) scope.launch {
                 val pairs = withContext(Dispatchers.Default) { correctionsForSend(spans, record.text) }
                 for (pair in pairs) {
@@ -500,7 +657,13 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
             }
             // 11-27 S3: a send or 立即补充 is timed here, where the network really is. 重发 counts too, for the next one.
             if(action=="send" || action=="queue-action" && body.string("action")=="promote") rememberTiming(k,record.request,roundtrip,result)
-            if(action=="send" && isClaudeLayout(k.app) && result.optBoolean("pressed")) {
+            val commandReply=action=="command" || result.string("intent")=="command"
+            if(commandReply) {
+                val accepted=result.optBoolean("accepted",result.optBoolean("ok",true))
+                val note=result.string("text").ifBlank { if(accepted) "命令已执行" else "命令未执行" }
+                save(record.copy(label=if(accepted) RemovedLabel else "未接收"),synthetic)
+                if(binding==token) update(k) { it.copy(commandNotice=note,commandNoticeFailed=!accepted,commandNoticeId=record.request) }
+            } else if(action=="send" && isClaudeLayout(k.app) && result.optBoolean("pressed")) {
                 // The computer pressed Enter in Claude's box. Whether Claude read it is then looked for in its record (web chat/check).
                 val pressed=record.copy(label="已接收",body=JSONObject(record.body).put(ClaudeOffset,result.optLong("offset")).put(ClaudeCheckText,result.string("check_text").ifBlank { body.string("text") }).toString())
                 save(pressed,synthetic)
@@ -514,18 +677,30 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                 markSteerAccepted(k,saved)
             }
             val control=runCatching { service.control(k.device,k.chat) }.getOrNull()
-            if(control!=null && binding==token && foreground) { update(k) { it.copy(control=mergeControl(it.control,control)) };seen(k) }
+            if(control!=null && binding==token && foreground) { applyControl(k,control);seen(k) }
         } catch(e:Exception) {
             if(began) {
                 val failure=e as? ServiceFailure
-                val kept=if(failure?.notSubmitted==true) JSONObject(record.body).put(SendErrorKey,failure.message.orEmpty()).apply {
-                    if(failure.draft.isNotBlank()) put(DesktopDraftKey,failure.draft)
-                    if(failure.code.isNotBlank()) put(SendCodeKey,failure.code)
-                    failure.imageModels?.takeIf { it.length()>0 }?.let { put(ImageModelsKey,it) }
-                }.toString() else record.body
-                save(record.copy(label=if(failure?.notSubmitted==true) "未接收" else "送达状态待确认",body=kept),synthetic)
-                // 重发: the computer's own words, e.g. 这次请求已提交过，结果尚未确认; the label is back to 待确认.
-                if(resend) failure?.detail?.takeIf { it.isNotBlank() }?.let { message -> update(k) { it.copy(error=message) } }
+                if(action=="command") {
+                    if(failure?.notSubmitted==true) {
+                        save(record.copy(label=RemovedLabel),synthetic)
+                        val reason=failure.detail.ifBlank { failure.message.orEmpty() }.ifBlank { "命令未执行" }
+                        if(binding==token) update(k) { it.copy(commandNotice=reason,commandNoticeFailed=true,commandNoticeId=record.request) }
+                    } else {
+                        save(record.copy(label="送达状态待确认"),synthetic)
+                        val reason=if(e is IllegalArgumentException && !e.message.isNullOrBlank()) e.message!! else "命令结果未确认，请先核对，不会自动重发。"
+                        if(binding==token) update(k) { it.copy(commandNotice=reason,commandNoticeFailed=true,commandNoticeId=record.request) }
+                    }
+                } else {
+                    val kept=if(failure?.notSubmitted==true) JSONObject(record.body).put(SendErrorKey,failure.message.orEmpty()).apply {
+                        if(failure.draft.isNotBlank()) put(DesktopDraftKey,failure.draft)
+                        if(failure.code.isNotBlank()) put(SendCodeKey,failure.code)
+                        failure.imageModels?.takeIf { it.length()>0 }?.let { put(ImageModelsKey,it) }
+                    }.toString() else record.body
+                    save(record.copy(label=if(failure?.notSubmitted==true) "未接收" else "送达状态待确认",body=kept),synthetic)
+                    // 重发: the computer's own words, e.g. 这次请求已提交过，结果尚未确认; the label is back to 待确认.
+                    if(resend) failure?.detail?.takeIf { it.isNotBlank() }?.let { message -> update(k) { it.copy(error=message) } }
+                }
             }
             else update(k) { it.copy(error="无法保存提交快照，尚未发送。") }
         } finally { inFlight.remove(k);update(k) { it.copy(submitting=false) } }
@@ -562,7 +737,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                 if(binding==token) update(k) { it.copy(killNote="已结束命令，正在插话…",killFailed=false) }
                 // The command is gone now: read the state again so the button goes with it.
                 val control=runCatching { service.control(k.device,k.chat) }.getOrNull()
-                if(control!=null && binding==token && foreground) { update(k) { it.copy(control=mergeControl(it.control,control)) };seen(k) }
+                if(control!=null && binding==token && foreground) { applyControl(k,control);seen(k) }
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
                 val reason=if(e is ServiceFailure) e.detail.ifBlank { e.message.orEmpty() } else e.message.orEmpty()
@@ -638,6 +813,31 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         val response=receipt ?: service.receipt(record.device,record.chat,record.request)
         require(response.string("request_id").let { it==record.request || it.isBlank() && response.string("state")=="unknown" })
         val state=response.string("state")
+        if(record.action=="command") {
+            val owner=ChatKey(record.scope,record.device,record.chat,record.app)
+            val replyText=response.optJSONObject("result")?.string("text").orEmpty()
+            return when {
+                state=="accepted" -> {
+                    save(record.copy(label=RemovedLabel),synthetic)
+                    val note=replyText.ifBlank { "命令已接收" }
+                    update(owner) { it.copy(commandNotice=note,commandNoticeFailed=false,commandNoticeId=record.request) }
+                    runCatching { service.control(record.device,record.chat) }.getOrNull()?.let { applyControl(owner,it);seen(owner) }
+                    if(report) "已核对：$note" else null
+                }
+                state=="rejected" -> {
+                    save(record.copy(label=RemovedLabel),synthetic)
+                    val note=replyText.ifBlank { "命令未接收" }
+                    update(owner) { it.copy(commandNotice=note,commandNoticeFailed=true,commandNoticeId=record.request) }
+                    if(report) "已核对：$note" else null
+                }
+                state=="unknown" && response.optBoolean("missing") -> {
+                    save(record.copy(label=RemovedLabel),synthetic)
+                    update(owner) { it.copy(commandNotice="电脑没收到这条命令，可重新发起。",commandNoticeFailed=true,commandNoticeId=record.request) }
+                    if(report) "已核对：电脑没收到" else null
+                }
+                else -> if(report) checkResultText(state,false,record.label) else null
+            }
+        }
         var label=receiptLabel(state,response.optJSONObject("result") ?: JSONObject(),record.action,response.optBoolean("missing"))
         val noEvidence=state=="unknown" && !response.optBoolean("missing")
         if(noEvidence) label=record.label

@@ -314,7 +314,11 @@ func codexPlan(_ raw: JSONValue, for message: Message) -> JSONValue? {
     let id = plan["id"].string()
     guard !id.isEmpty, !plan["text"].string().isEmpty else { return nil }
     // Not `c ? plan : nil`: that nil is JSONValue.null, which made every message of the conversation a plan card.
-    guard message.id == id || message.details["source_id"].string() == id else { return nil }
+    let source = plan["source_id"].string()
+    let match = source.isEmpty ? id : source
+    guard message.id == match || message.details["source_id"].string() == match else { return nil }
+    if !plan["turn_id"].string().isEmpty, !message.details["turn_id"].string().isEmpty,
+       plan["turn_id"].string() != message.details["turn_id"].string() { return nil }
     return plan
 }
 
@@ -379,9 +383,12 @@ struct CodexPlanCard: View {
                     Button("继续修改") {
                         let current = chat.control.raw["settings"].isObject ? chat.control.raw["settings"] : [:]
                         let bound = model.workspace.saved["settings"]
-                        var settings = (bound.isObject ? bound : current).object
-                        settings["mode"] = "plan"
-                        model.workspace.selectSettings(.object(settings), expected: current)
+                        let base = bound.isObject ? bound : current
+                        let modelID = base["model"].string().isEmpty ? current["model"].string() : base["model"].string()
+                        let modelRow = codexModelRow(id: modelID, catalog: chat.control.raw["catalog"])
+                        let settings = codexSettingsSelectingPlan(true, from: base, model: modelRow)
+                        model.conversation.dismissCommandNotice()
+                        model.workspace.selectSettings(settings, expected: current)
                         chat.focusInput(hint: "写下需要调整的地方…")
                     }
                     .buttonStyle(PillStyle(wide: true))

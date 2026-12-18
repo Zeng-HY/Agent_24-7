@@ -2427,7 +2427,8 @@ class AntigravityAgent(Agent):
             questions = _waiting_cards(str(item["id"]))
             if questions:
                 status = "waiting"
-        return {"available": True, "running": running, "status": status, "turn_id": "",
+        started = pc_clock.to_true_seconds(int(item.get("turn_started") or 0))
+        return {"available": True, "running": running, "status": status, "turn_id": str(started) if running and started else "",
                 "modes_now": {"turn": None, "enter": "next_invocation" if running else "send",
                               "steer": False, "send": not running, "queue": False, "next_invocation": True,
                               "steer_images": False, "can_fork": self.manifest()["capabilities"]["fork"], "can_answer_free_text": False},
@@ -2574,7 +2575,7 @@ class AntigravityAgent(Agent):
         if item.get("status") not in ("running", "waiting"):
             raise ControlError(NOT_RUNNING, 409)
         expected = payload.get("expected_turn") or payload.get("turn_id")
-        if expected and str(expected) != str(pc_clock.to_true_seconds(int(item.get("turn_started") or 0))):
+        if not expected or not item.get("turn_started") or str(expected) != str(pc_clock.to_true_seconds(int(item.get("turn_started") or 0))):
             raise ControlError("运行轮次已变化，未执行停止。", 409)
         try:
             _rpc("CancelCascadeInvocation", {"cascadeId": str(item["id"]), "killBackgroundTasks": True},

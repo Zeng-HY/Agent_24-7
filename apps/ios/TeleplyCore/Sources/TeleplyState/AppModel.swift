@@ -205,6 +205,12 @@ public final class AppModel {
         let live = conversation.control.step
         return live.isEmpty ? pageMeta["step"].string() : live
     }
+    /// dev.102: resolved Codex mobile actions and mode state for the currently open conversation.
+    public var codexMobileActions: CodexMobileActions {
+        CodexMobileActions.resolve(control: conversation.control,
+                                   saved: workspace.saved,
+                                   composerCommands: workspace.currentComposerCommands)
+    }
     public internal(set) var hits: [Message] = []
     public internal(set) var hitCursor: String?
     public internal(set) var hitMore = false
@@ -325,6 +331,9 @@ public final class AppModel {
             workspace.settleStaleChoice(key)
             let raw = conversation.control.raw
             workspace.prefetchClaudeCatalog(key, model: raw["settings"]["model"].string(), quiet: raw["catalog_quiet"].bool())
+            if key.app == "codex", raw["available"].bool(), !raw["mobile_actions"].isObject {
+                workspace.ensureComposerCommands()
+            }
         }
         self.conversation = conversation
         self.workspace = workspace

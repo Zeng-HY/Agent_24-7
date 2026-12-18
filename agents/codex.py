@@ -488,7 +488,7 @@ class CodexAgent(Agent):
                 "attachments": True,
                 "slash_commands": runtime,
                 "settings": ["model", "effort"] + (["mode"] if runtime else []),
-                "send_modes": ["send", "steer", "queue"],
+                "send_modes": ["send", "steer"] if owned else ["send", "steer", "queue"],
                 "statuses": ["running", "waiting", "idle", "unknown"],
             }
             notes = {
@@ -1570,7 +1570,8 @@ class CodexAgent(Agent):
                 )
             handler._json(fn(backend))
         except (codex_control.ControlError, chats.ChatError, OSError, ValueError, TypeError) as exc:
-            not_submitted = bool(getattr(exc, "not_submitted", False))
+            from archives import CodexRefused
+            not_submitted = isinstance(exc, CodexRefused) or bool(getattr(exc, "not_submitted", False))
             if isinstance(exc, codex_control.ControlError) and not hasattr(exc,"not_submitted") and body.get("request_id"):
                 try:
                     not_submitted = backend.receipt(str(body.get("id", "")), str(body["request_id"]))["state"] in ("unknown", "rejected")

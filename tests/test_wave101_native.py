@@ -163,7 +163,7 @@ def test_goal_status_and_menu(bridge, monkeypatch):
         "goal",
         "persistent",
     ]
-    assert "测试目标" in b.send_planned(body(tid, "/goal status"))["text"]
+    assert "测试目标" in b.send_planned(body(tid, "/goal status",settings=dict(model="older",effort="medium")))["text"]
     assert peer.calls[-1][0] == "thread/goal/get"
 
 

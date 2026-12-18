@@ -85,7 +85,7 @@ class MobilePolish(unittest.TestCase):
                     ctx.route('https://relay.test/**',route);page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                     page.goto('https://relay.test/d/'+A+'/');page.wait_for_function('!!window.readingUI && !!window.sidebarUI')
                     self.assertEqual(page.evaluate('localStorage.getItem("ar-last-device")'),A);self.assertEqual(page.title(),'Teleply');self.assertEqual(page.locator('meta[name="apple-mobile-web-app-title"]').get_attribute('content'),'Teleply')
-                    page.get_by_role('button',name='打开导航',exact=True).tap();page.locator('.mark.deepseek').wait_for(state='visible')
+                    page.get_by_role('button',name='打开导航',exact=True).tap();page.locator('.nav-tree .tree-row .mark.deepseek').first.wait_for(state='visible')
                     self.assertEqual(page.locator('.nav-tree linearGradient,.nav-tree rect').count(),0)
                     self.assertEqual(page.locator('.fd').first.evaluate('e=>getComputedStyle(e).filter'),'none')
                     shots=os.environ.get('AR_POLISH_SHOTS')

@@ -257,14 +257,111 @@ function initializereferencesUI(){
     }
     return identity(item);
   }
+  const SLASH_CACHE_TTL_MS=30000, SLASH_SKILL_MAX_PAGES=20;
+  const mobileSlashCache=new Map(), mobileSlashInFlight=new Map();
+  let mobileSlashActiveKey='';
+  const normalizeSlashDir=dir=>String(dir||'').trim().replaceAll('/','\\').replace(/\\+$/,'').toLowerCase();
+  const oneLineSlashText=(text,limit=160)=>{const s=String(text||'').replace(/\s+/g,' ').trim();return s.length<=limit?s:s.slice(0,limit-1)+'…';};
+  function isRealSkillRow(row){
+    if(!row||typeof row!=='object')return false;
+    if(row.kind!==undefined&&row.kind!=='skill')return false;
+    return typeof row.name==='string'&&row.name.trim().length>0;
+  }
+  function skillToSlashItem(app,row){
+    const name=row.name.trim(),prefix=app==='codex'?'$':'/';
+    return {name,text:prefix+name,title:'',detail:oneLineSlashText(row.description),scope:row.scope||'本地技能',skillRef:row};
+  }
+  function normalizeCommandItem(row){
+    if(!row||typeof row!=='object')return null;
+    const rawName=typeof row.name==='string'?row.name.trim().replace(/^[/\$]+/,''):'';
+    const rawText=typeof row.text==='string'?row.text.trim():'';
+    const text=rawText||(rawName?'/'+rawName:'');
+    const name=rawName||text.replace(/^[/\$]+/,'');
+    if(!name||!text)return null;
+    return {...row,name,text,title:typeof row.title==='string'?row.title:'',
+      detail:typeof row.detail==='string'?row.detail:oneLineSlashText(row.description),
+      scope:typeof row.scope==='string'?row.scope:''};
+  }
+  function mergeSlashCatalog(app,commandRows,skillRows){
+    const merged=[],byText=new Map();
+    for(const raw of commandRows||[]){
+      const item=normalizeCommandItem(raw);if(!item)continue;
+      const key=item.text.toLowerCase();if(byText.has(key))continue;
+      byText.set(key,item);merged.push(item);
+    }
+    for(const raw of skillRows||[]){
+      if(!isRealSkillRow(raw))continue;
+      const item=skillToSlashItem(app,raw),key=item.text.toLowerCase(),existing=byText.get(key);
+      if(existing){
+        if(!existing.skillRef&&existing.scope!=='内置命令'){
+          existing.skillRef=raw;
+          if(!existing.detail&&item.detail)existing.detail=item.detail;
+          if(!existing.scope&&item.scope)existing.scope=item.scope;
+        }
+        continue;
+      }
+      byText.set(key,item);merged.push(item);
+    }
+    return merged;
+  }
+  async function fetchAllMobileSkills(me){
+    let collected=[],offset=0,scanId='',didReset=false,ok=false;
+    for(let page=0;page<SLASH_SKILL_MAX_PAGES;page++){
+      let res;
+      try{
+        const p=new URLSearchParams({app:me.app,id:me.id,kind:'skill',query:'',offset:String(offset)});
+        if(scanId&&offset>0)p.set('scan_id',scanId);
+        res=await api('/api/composer/references?'+p);
+      }catch{break;}
+      if(!res||typeof res!=='object')break;
+      ok=true;
+      const raw=Array.isArray(res.items)?res.items:[];
+      if(res.page_reset){if(didReset)break;didReset=true;collected=[];}
+      if(typeof res.scan_id==='string'&&res.scan_id)scanId=res.scan_id;
+      for(const row of raw)if(isRealSkillRow(row)&&validSkillRef(row,me))collected.push(row);
+      if(!res.has_more||raw.length===0)break;
+      const nextOffset=Number.isFinite(Number(res.next_offset))?Number(res.next_offset):(offset+raw.length);
+      if(nextOffset<=0||(!res.page_reset&&nextOffset<=offset))break;
+      offset=nextOffset;
+    }
+    return {ok,rows:collected};
+  }
+  async function mobileSlashCatalog(input){
+    if(desktop())return [];
+    const me=controllers.get(input)?.owner?.()||(cur&&!window.newChatUI?.isPreview?.(cur)?cur:null);
+    if(!me||!me.app||!me.id)return [];
+    const cacheKey=me.app+':'+me.id+':'+normalizeSlashDir(me.cwd||'');
+    if(mobileSlashActiveKey&&mobileSlashActiveKey!==cacheKey){
+      mobileSlashCache.delete(mobileSlashActiveKey);mobileSlashInFlight.delete(mobileSlashActiveKey);
+    }
+    mobileSlashActiveKey=cacheKey;
+    const cached=mobileSlashCache.get(cacheKey);
+    if(cached&&Date.now()-cached.at<SLASH_CACHE_TTL_MS)return cached.items;
+    if(mobileSlashInFlight.has(cacheKey))return mobileSlashInFlight.get(cacheKey);
+    const work=(async()=>{
+      const cmdPromise=api('/api/composer/commands?app='+encodeURIComponent(me.app)+'&id='+encodeURIComponent(me.id))
+        .then(res=>({ok:true,rows:Array.isArray(res?.items)?res.items:[]}))
+        .catch(()=>({ok:false,rows:[]}));
+      const [cmdRes,skillRes]=await Promise.all([cmdPromise,fetchAllMobileSkills(me)]);
+      const items=mergeSlashCatalog(me.app,cmdRes.rows,skillRes.rows);
+      if(cmdRes.ok&&skillRes.ok&&mobileSlashActiveKey===cacheKey){
+        mobileSlashCache.set(cacheKey,{at:Date.now(),items});
+      }
+      return items;
+    })();
+    mobileSlashInFlight.set(cacheKey,work);
+    try{return await work;}finally{if(mobileSlashInFlight.get(cacheKey)===work)mobileSlashInFlight.delete(cacheKey);}
+  }
+  function invalidateSlashCache(){mobileSlashCache.clear();mobileSlashInFlight.clear();mobileSlashActiveKey='';}
   const commands=new Map(), controllers=new Map(), labels={smart:'摘要',full:'全文',position:'只给位置',selection:'选中的一段'};
-  let slashSource=async()=>[], active=null, menuState=null, lastPointer=null;
+  let slashSource=mobileSlashCatalog, active=null, menuState=null, lastPointer=null;
   document.addEventListener('pointermove',e=>{lastPointer={x:e.clientX,y:e.clientY};},true);
   const popup=el('div','reference-popup'), list=el('div','reference-list'), preview=el('div','reference-preview'), foot=el('div','reference-foot');
   const carryMenu=el('div','reference-carry-menu');
   popup.id='referenceSuggestions';list.setAttribute('role','listbox');
   carryMenu.id='referenceCarryMenu';carryMenu.setAttribute('role','menu');
-  popup.hidden=carryMenu.hidden=true;popup.append(list,preview,foot);document.body.append(popup,carryMenu);
+  popup.hidden=carryMenu.hidden=true;popup.append(list,preview,foot);
+  ((!desktop()&&$('convView'))||document.body).append(popup,carryMenu);
   style.textContent+=`
     #referenceSuggestions.reference-popup,#referenceCarryMenu{position:fixed;z-index:10000;border:1px solid var(--mono-mbd,#ccd0d5);border-radius:8px;background:var(--mono-menu,#fff);box-shadow:var(--mono-sh,0 4px 16px #0002);color:var(--mono-tx2,#34383d);font-family:inherit;line-height:1.4;font-size:13px;overflow:hidden;box-sizing:border-box}
     #referenceSuggestions:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto}
@@ -298,6 +395,14 @@ function initializereferencesUI(){
     html[data-console="1"] .reference-chip button{min-width:0;min-height:0;padding:4px 6px}
     html[data-console="1"][data-theme=dark] .reference-chip button{background:transparent}
     .reference-total{align-self:center}
+    html:not([data-console="1"]) #referenceSuggestions.reference-popup{border-radius:16px;border-color:var(--line,#e1e4ea);background:var(--card,#fff);color:var(--text,#1d2330);box-shadow:var(--shadow,0 8px 32px rgba(29,35,48,.12))}
+    html:not([data-console="1"]) .reference-list.is-slash .reference-row{min-height:44px;height:auto;padding:8px 12px;border-radius:10px}
+    html:not([data-console="1"]) .reference-list.is-slash .reference-tier{height:28px;padding:0 12px;color:var(--muted,#6b7280)}
+    html:not([data-console="1"]) .reference-popup:has(.is-slash) .reference-foot{border-top-color:var(--line,#e1e4ea);color:var(--muted,#6b7280)}
+    html:not([data-console="1"]) .reference-list.is-slash .slash-skill{border-top-color:var(--line,#e1e4ea)}
+    :root[data-theme=dark]:not([data-console="1"]) #referenceSuggestions.reference-popup{background:var(--card,#141414);border-color:var(--line,#333);color:var(--text,#eee)}
+    :root[data-theme=dark]:not([data-console="1"]) .reference-popup [aria-selected=true]{background:#17253b;color:#b1cdff}
+    :root[data-theme=dark]:not([data-console="1"]) .reference-row:hover{background:#292929}
   `;
   function size(r,mode=r.carry||'smart'){
     return ({smart:r.digest_chars,full:r.full_chars,position:60,selection:r.selection?.length})[mode];
@@ -362,15 +467,22 @@ function initializereferencesUI(){
   }
   const headings=['','挂靠在这条对话下','上级和同级','同组、同文件夹','其他对话'];
   function position(s){
+    // On mobile, remote.html's syncInert() marks direct body children outside #convView inert while a chat is open.
+    if(!desktop()){
+      const host=s.input?.closest?.('#convView')||document.body;
+      if(popup.parentNode!==host)host.append(popup);
+      if(popup.inert)popup.inert=false;
+    }
     // The preview column needs a wide input: in the right-pane side chat or a narrow split tile the list keeps to the input's width instead of covering the next pane.
     const r=s.anchor.getBoundingClientRect(),wide=desktop()&&innerWidth>=1200&&r.width>=480;
     const slash=s.kind==='slash';
     const split=slash && r.width>=560 && innerWidth>=620 && s.sections?.filter(v=>v[1].length).length===2;
     preview.hidden=!wide||s.kind!=='chat';
     list.classList.toggle('is-slash',slash);list.classList.toggle('is-split',!!split);
-    list.style.maxHeight=slash?Math.max(90,Math.min(370,r.top-54))+'px':'';
-    popup.style.width=(split?Math.min(680,r.width):!preview.hidden?680:Math.min(440,Math.max(280,r.width),innerWidth))+'px';
-    popup.style.left=Math.max(0,Math.min(r.left,innerWidth-parseFloat(popup.style.width)))+'px';
+    list.style.maxHeight=slash?Math.max(90,Math.min(desktop()?370:320,r.top-(desktop()?54:64)))+'px':'';
+    const width=split?Math.min(680,r.width):!preview.hidden?680:desktop()?Math.min(440,Math.max(280,r.width),innerWidth):Math.min(440,Math.max(240,r.width),innerWidth-16);
+    popup.style.width=width+'px';
+    popup.style.left=(desktop()?Math.max(0,Math.min(r.left,innerWidth-width)):Math.max(8,Math.min(r.left,innerWidth-width-8)))+'px';
     popup.style.bottom=innerHeight-r.top+8+'px';
   }
   function highlight(s,i){
@@ -453,7 +565,9 @@ function initializereferencesUI(){
       }
     }else (s.items||[]).forEach(v=>add(v));
     popup.hidden=!s.rows.length;
-    foot.textContent=s.kind==='slash'?'↑↓ 选择　Enter 或 Tab 确定　Esc 关闭':'↑↓ 选择　Enter 确定　Tab '+(s.kind==='chat'?'切换带入方式　→ 展开':'确定')+'　Esc 关闭';
+    foot.textContent=desktop()
+      ?(s.kind==='slash'?'↑↓ 选择　Enter 或 Tab 确定　Esc 关闭':'↑↓ 选择　Enter 确定　Tab '+(s.kind==='chat'?'切换带入方式　→ 展开':'确定')+'　Esc 关闭')
+      :(s.kind==='slash'?'点选命令或技能':'点选即可引用');
     const prevKey=previous?rowKey(s,previous):'';
     const prev=prevKey?s.rows.findIndex(r=>r.item&&rowKey(s,r.item)===prevKey):-1;
     highlight(s,prev>=0?prev:Math.max(0,s.rows.findIndex(r=>!r.disabled)));
@@ -492,6 +606,7 @@ function initializereferencesUI(){
     if(kind==='slash'){
       const end=s.end+(input.value.slice(s.end).match(/^\s*/)[0].length);
       if(me&&r.skillRef!=null){attachSkillRef(s,r.skillRef,0,end);return;}
+      if(!desktop()&&me&&window.codexUI?.handleMobileSlashPick?.(me,r,input,0,end)){hide();return;}
       input.setRangeText(r.run?'':(r.text||'/'+r.name)+' ',0,end,'end');
       input.dispatchEvent(new Event('input',{bubbles:true}));hide();r.run?.(input);return;
     }
@@ -523,7 +638,7 @@ function initializereferencesUI(){
       const pos=input.selectionStart,me=owner(),value=input.value;
       if(composing||workspaceUI.composing||input.selectionEnd!==pos||overlays.length){close();return;}
       const ref=value.slice(0,pos).match(/(?:^|[\s\p{P}])([@$])([^\s@$]{0,60})$/u);
-      const slash=desktop()&&!value.includes('\n')&&value.match(/^\/([\p{L}\p{N}_:.-]{0,60})(?:\s|$)/u);
+      const slash=(desktop()||!!me)&&!value.includes('\n')&&value.match(/^\/([\p{L}\p{N}_:.-]{0,60})(?:\s|$)/u);
       let kind,query,start,end;
       if(ref&&me){kind=ref[1]==='@'?'chat':'skill';query=ref[2];end=pos;start=end-query.length-1;}
       else if(slash&&pos<=1+slash[1].length){kind='slash';query=slash[1];start=0;end=query.length+1;}
@@ -601,6 +716,10 @@ function initializereferencesUI(){
     if(menuState&&!carryMenu.contains(e.target))closeCarry();
   });
   addEventListener('resize',()=>{if(active&&!popup.hidden)position(active);});
+  if(window.visualViewport){
+    visualViewport.addEventListener('resize',()=>{if(active&&!popup.hidden)position(active);});
+    visualViewport.addEventListener('scroll',()=>{if(active&&!popup.hidden)position(active);});
+  }
   async function loadPicker(more=false){if(!pickerTarget)return;const me=pickerTarget,kind=pickerKind,version=++generation,query=$('referenceSearch').value.trim(),results=$('referenceResults');$('referenceMore').disabled=true;
     try{const result=await search(me,kind,query,more?nextOffset:0);if(version!==generation||pickerTarget!==me)return;if(!more)results.replaceChildren();for(const v of result.items)results.append(row(v,me,null,null));if(!more&&!result.items.length)results.append(el('div','reference-empty','没有匹配项，试试其他关键词'));nextOffset=result.next_offset;hasMore=result.has_more;$('referenceMore').hidden=!hasMore;}catch(e){if(version===generation)results.replaceChildren(el('div','reference-empty',e.message));}finally{$('referenceMore').disabled=false;}}
   function openPicker(kind){pickerPick=null;if(!cur)return;hide();pickerTarget={...cur};pickerKind=kind;panel.querySelector('b').textContent=kind==='chat'?'引用对话':'使用技能';$('referenceSearch').value='';$('referenceResults').textContent='正在读取…';$('referenceCaption').textContent=kind==='chat'?'选择准确对话，随消息附带最近公开摘要。不会向该对话发送消息。':'按名称或说明搜索当前客户端的本地技能，例如：中文、翻译、表格。';$('referenceMore').hidden=true;openSheet(panel.id);loadPicker();}
@@ -609,7 +728,7 @@ function initializereferencesUI(){
     openPicker('chat');pickerPick=onPick;panel.querySelector('b').textContent=title;
     $('referenceCaption').textContent='选择对话后，引文会放进它的草稿。';
   }
-  window.referencesUI={repaint(){main.paint();},attach,insertTrigger,addChat,addHandback,handback,setSlashSource(fn){slashSource=fn;},registerCommand(cmd){commands.set(cmd.name,cmd);},addQuote,pickChat,onOpen(){hide();closeCarry();main.paint();},onClose(){hide();closeCarry();pickerTarget=null;pickerPick=null;},onSheetClose(id){if(id===panel.id){generation++;pickerTarget=null;pickerPick=null;}},
+  window.referencesUI={repaint(){main.paint();},attach,insertTrigger,addChat,addHandback,handback,setSlashSource(fn){slashSource=fn;},invalidateSlashCache,registerCommand(cmd){commands.set(cmd.name,cmd);},addQuote,pickChat,onOpen(){hide();closeCarry();invalidateSlashCache();main.paint();},onClose(){hide();closeCarry();invalidateSlashCache();pickerTarget=null;pickerPick=null;},onSheetClose(id){if(id===panel.id){generation++;pickerTarget=null;pickerPick=null;}},
     count(){return entries().length;},snapshot(me=cur){return entries(me).filter(v=>!(isFile(v)&&v.status)).map(v=>({...v}));},
     clear(me){drafts.set(chatKey(me),[]);try{save(me);}catch(e){}refresh(me);},
     restore(me,refs){if(entries(me).length)throw Error('当前已有引用，请先处理');drafts.set(chatKey(me),(refs||[]).map(v=>({...v})));save(me);refresh(me);},openPicker,

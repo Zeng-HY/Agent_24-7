@@ -17,28 +17,54 @@ func contextPercent(_ runtime: JSONValue) -> Int? {
     return min(100, max(0, Int(runtime["percent"].double().rounded())))
 }
 
+/// Reusable context usage progress ring visual shared by the title bar (`ContextRing`) and the Codex compact row.
+struct ContextRingGlyph: View {
+    let percent: Int?
+    var compacting = false
+    var size: CGFloat = 26
+
+    var body: some View {
+        let warn = (percent ?? 0) >= 80
+        let strokeColor: Color = compacting ? Palette.accent : warn ? Palette.warning : Palette.muted
+        let fraction: CGFloat = compacting ? 0.72 : CGFloat(percent ?? 0) / 100
+        ZStack {
+            Circle().stroke(Palette.line, lineWidth: 3)
+            if percent != nil || compacting {
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(strokeColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            if compacting {
+                Image(systemName: "arrow.2.circlepath")
+                    .font(.system(size: max(9, size * 0.36), weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+            } else if let percent {
+                Text(verbatim: "\(percent)")
+                    .font(.system(size: max(9, size * 0.34), weight: .semibold))
+                    .foregroundStyle(warn ? Palette.warning : Palette.muted)
+            } else {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: max(9, size * 0.36), weight: .medium))
+                    .foregroundStyle(Palette.muted)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 /// Context usage ring (web .ctx-ring; spec 4.3): 26 pt, 3 pt stroke, the percentage inside at 9 pt (it does not
 /// grow with the text size, so the large content viewer shows it); amber from 80%.
 struct ContextRing: View {
     let percent: Int
+    var compacting = false
     let action: () -> Void
 
     var body: some View {
-        let warn = percent >= 80
         Button(action: action) {
-            ZStack {
-                Circle().stroke(Palette.line, lineWidth: 3)
-                Circle()
-                    .trim(from: 0, to: CGFloat(percent) / 100)
-                    .stroke(warn ? Palette.warning : Palette.muted, lineWidth: 3)
-                    .rotationEffect(.degrees(-90))
-                Text(verbatim: "\(percent)")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Palette.muted)
-            }
-            .frame(width: 26, height: 26)
-            .frame(width: 36, height: 36)
-            .contentShape(Rectangle())
+            ContextRingGlyph(percent: percent, compacting: compacting, size: 26)
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("上下文已用约 \(percent)%，查看会话状态"))

@@ -1240,6 +1240,11 @@ class Bridge:
                 if old[2] in ("accepted", "queued", "cancelled", "rejected"):
                     return json.loads(old[3])
                 raise ControlError("这次请求已提交过，结果尚未确认；请检查对话，不会重复发送")
+            if body.get("plan_id"):
+                prior = con.execute("SELECT 1 FROM deliveries WHERE thread=? AND state IN ('dispatching','accepted','queued') AND json_extract(data,'$.plan_id')=? LIMIT 1",
+                                    (tid,body["plan_id"])).fetchone()
+                if prior:
+                    raise ControlError("这份计划已提交或正在等待确认，请刷新后查看进度。",409,code="plan_submitted")
             if body.get("question_id"):
                 prior = con.execute("SELECT state FROM deliveries WHERE thread=? AND json_extract(data,'$.question_id')=? ORDER BY created DESC LIMIT 1",
                                     (tid, body["question_id"])).fetchone()
@@ -1456,6 +1461,8 @@ class Bridge:
     def validate_settings(self, wanted, state, has_images):
         current = selected_settings(state)
         desired = normalize_settings({**current, **(wanted or {})})
+        if desired.get("managed") is False:
+            desired.pop("managed")
         if set(desired) != {"model", "effort", "mode", "service_tier"} or desired["mode"] not in ("default", "plan"):
             raise ControlError("无效的会话设置", 400)
         models = catalog()["models"]

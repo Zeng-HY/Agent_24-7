@@ -230,6 +230,17 @@ public let unknownReceiptLabel = "送达状态待确认"
 /// kept never reached it. The same request id may go out again: the computer de-duplicates by it (codex_control._begin).
 public let missingLabel = "电脑没收到"
 
+/// Whether a send reply ran as a command with no user chat bubble in the transcript.
+/// Newer computers set `intent: "command"` for bubbleless commands (`/compact`, `/goal status|pause|resume|clear`)
+/// and `intent: "start"` for real turns (`/plan <task>`, `/persistent <task>`, `/goal <task>`).
+/// Older computers omit `intent` and only send `command` (for `/compact`).
+public func isCommandOnlyReply(_ result: JSONValue) -> Bool {
+    let intent = result["intent"].string()
+    if intent == "command" { return true }
+    if !intent.isEmpty { return false }
+    return !result["command"].string().isEmpty
+}
+
 /// The words under a sent message: only real evidence says 已送达 (spec B03, B04). 11-26: `missing` says the computer's
 /// delivery records know nothing of the request at all, so the phone can send it again under the same request id.
 public func receiptLabel(state: String, result: JSONValue, action: String, missing: Bool = false) -> String {
@@ -241,8 +252,9 @@ public func receiptLabel(state: String, result: JSONValue, action: String, missi
     case "queued": words = "已排队"
     case "accepted" where action == "stop": words = "停止请求已接收，等待轮次确认"
     case "accepted" where result["evidence"]["source"].string() == "conversation_record": words = "已送达"
-    // 0.6.6: a command the source ran itself (/compact); no message of it will ever be in the record to confirm it.
-    case "accepted" where !result["command"].string().isEmpty: words = "已送达"
+    // 0.6.6 / dev.102: a command the source ran itself (/compact, /goal status|pause|resume|clear); no message of it
+    // will ever be in the record to confirm it. Real tasks (intent="start") stay 已接收 until the record confirms them.
+    case "accepted" where action == "command" || isCommandOnlyReply(result): words = "已送达"
     case "accepted": words = "已接收"
     default: words = unknownReceiptLabel
     }

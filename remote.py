@@ -850,6 +850,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if agent.home_list and not (app=='codex' and q.get('new')=='1' and not q.get('id')):
                     chats.find(app,q.get('id',''))
+                if not agent.can_now('slash_commands',self.server,q.get('id','')):
+                    self._json({'items':[]})
+                    return
                 self._json(composer_commands.catalog(app,q.get('id',''),self.server.references,self.server.deepseek))
             except (chats.ChatError,deepseek_control.DeepSeekError,OSError,ValueError,TypeError) as exc:self._json({'error':str(exc)},400)
             return

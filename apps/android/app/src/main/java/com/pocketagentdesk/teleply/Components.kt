@@ -325,31 +325,75 @@ fun <T> SegmentedChoice(options: List<Pair<T, String>>, selected: T, onSelect: (
 
 /**
  * Context usage ring (web .ctx-ring): 26dp, 3dp stroke, the percentage inside; amber from 80%.
+ * When [compacting] is true, reuses the ring slot as an active progress indicator.
  * The number is decorative and does not scale with the font; screen readers get a full sentence.
  */
 @Composable
-fun ContextRing(percent: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ContextRing(percent: Int?, onClick: () -> Unit, modifier: Modifier = Modifier, compacting: Boolean = false) {
     val p = LocalTeleply.current
-    val value = percent.coerceIn(0, 100)
-    val warn = value >= 80
+    val value = percent?.coerceIn(0, 100)
+    val warn = (value ?: 0) >= 80
     val numberSize = with(LocalDensity.current) { 9.dp.toSp() }
+    val desc = when {
+        compacting && value != null -> "正在压缩上下文，当前已用约 $value%，查看会话状态"
+        compacting -> "正在压缩上下文，查看会话状态"
+        value != null -> "上下文已用约 $value%，查看会话状态"
+        else -> "查看会话状态"
+    }
     Box(
         modifier
             .minimumInteractiveComponentSize()
             .size(44.dp)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "上下文已用约 $value%，查看会话状态" },
+            .semantics { contentDescription = desc },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(26.dp)) {
-            val stroke = 3.dp.toPx()
-            val inset = Offset(stroke / 2, stroke / 2)
-            val arc = Size(size.width - stroke, size.height - stroke)
-            drawArc(p.line, 0f, 360f, useCenter = false, topLeft = inset, size = arc, style = Stroke(stroke))
-            drawArc(if (warn) p.amber else p.muted, -90f, 3.6f * value, useCenter = false, topLeft = inset, size = arc, style = Stroke(stroke))
+        if (compacting) {
+            CircularProgressIndicator(Modifier.size(26.dp), color = p.accent, trackColor = p.line, strokeWidth = 3.dp)
+            if (value != null) {
+                Text("$value", style = TextStyle(fontSize = numberSize, lineHeight = numberSize, fontWeight = FontWeight.SemiBold), color = p.accent)
+            }
+        } else if (value != null) {
+            Canvas(Modifier.size(26.dp)) {
+                val stroke = 3.dp.toPx()
+                val inset = Offset(stroke / 2, stroke / 2)
+                val arc = Size(size.width - stroke, size.height - stroke)
+                drawArc(p.line, 0f, 360f, useCenter = false, topLeft = inset, size = arc, style = Stroke(stroke))
+                drawArc(if (warn) p.amber else p.muted, -90f, 3.6f * value, useCenter = false, topLeft = inset, size = arc, style = Stroke(stroke))
+            }
+            Text("$value", style = TextStyle(fontSize = numberSize, lineHeight = numberSize, fontWeight = FontWeight.SemiBold), color = p.muted)
         }
-        Text("$value", style = TextStyle(fontSize = numberSize, lineHeight = numberSize, fontWeight = FontWeight.SemiBold), color = p.muted)
+    }
+}
+
+/** Compact non-clickable ring visual reused inside the Codex mode panel's Compact row. */
+@Composable
+fun CompactContextRing(percent: Int?, compacting: Boolean, modifier: Modifier = Modifier) {
+    val p = LocalTeleply.current
+    val value = percent?.coerceIn(0, 100)
+    val warn = (value ?: 0) >= 80
+    val numberSize = with(LocalDensity.current) { 8.dp.toSp() }
+    Box(modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        when {
+            compacting -> {
+                CircularProgressIndicator(Modifier.size(22.dp), color = p.accent, trackColor = p.line, strokeWidth = 2.5.dp)
+                if (value != null) {
+                    Text("$value", style = TextStyle(fontSize = numberSize, lineHeight = numberSize, fontWeight = FontWeight.SemiBold), color = p.accent)
+                }
+            }
+            value != null -> {
+                Canvas(Modifier.size(22.dp)) {
+                    val stroke = 2.5.dp.toPx()
+                    val inset = Offset(stroke / 2, stroke / 2)
+                    val arc = Size(size.width - stroke, size.height - stroke)
+                    drawArc(p.line, 0f, 360f, useCenter = false, topLeft = inset, size = arc, style = Stroke(stroke))
+                    drawArc(if (warn) p.amber else p.muted, -90f, 3.6f * value, useCenter = false, topLeft = inset, size = arc, style = Stroke(stroke))
+                }
+                Text("$value", style = TextStyle(fontSize = numberSize, lineHeight = numberSize, fontWeight = FontWeight.SemiBold), color = p.muted)
+            }
+            else -> Icon(TeleplyIcons.Refresh, contentDescription = null, tint = p.muted, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
