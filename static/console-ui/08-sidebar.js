@@ -314,6 +314,9 @@
         mutateLayout({action: 'undock_item', key}, '已解除挂靠');
       }, {icon: 'unlink'});
     }
+    if (monoList() && window.deskMemory?.edit) {
+      addMenuButton(rowMenuBox, '修改本地短标题', () => window.deskMemory?.edit?.(target), {icon: 'pencil'});
+    }
     if (Agents.can(c.app, 'rename') && !c.chain && !c.kind) {
       addMenuButton(rowMenuBox, '重命名', () => startConvRename(c, anchorNode.closest('.conv') ||
         document.querySelector('#convList .conv[data-key="' + CSS.escape(key) + '"]')), {icon: 'pencil'});
@@ -499,7 +502,8 @@
     addMenuButton(rowMenuBox, '新建对话', () => openSameDirNew(cur?.app || Agents.ids()[0], false, ''), {icon: 'square-pen'});
     addMenuButton(rowMenuBox, '新建分组…', () => openGroupDialog(), {icon: 'folder-plus'});
     rowMenuBox.append(el('div', 'console-menu-head', '视图'));
-    addMenuButton(rowMenuBox, '按分组看', () => applySidebarView('recent'), {pressed: sidebarView === 'recent', icon: 'menu'});
+    if (monoList()) addMenuButton(rowMenuBox, '最近打开', () => selectDeskView('opened'), {pressed: deskView() === 'opened', icon: 'clock'});
+    addMenuButton(rowMenuBox, '按分组看', () => selectDeskView('groups'), {pressed: deskView() === 'groups', icon: 'menu'});
     addMenuButton(rowMenuBox, '按文件夹看', () => applySidebarView('projects'), {pressed: sidebarView === 'projects', icon: 'folder'});
     addMenuButton(rowMenuBox, '全部折叠', collapseAllGroups, {icon: 'chevron-right'});
     openSheet(rowMenu.id, e.target);
@@ -661,6 +665,34 @@
     return convApp.split(',').includes(c.app);
   }
 
+  const recentViewKey = 'teleply.desk.recentView';
+  let recentView = 'opened';
+  try { if (localStorage.getItem(recentViewKey) === 'groups') recentView = 'groups'; } catch (_) {}
+  let visitSnapshot = null;
+  const activityOrder = new Map();
+  const monoList = () => root.dataset.consoleDesign === 'mono';
+  const rowTitle = c => (monoList() && window.deskMemory?.title?.(c)) || c.title || '无标题对话';
+  function deskView() {
+    if (sidebarView === 'projects') return 'projects';
+    return monoList() ? recentView : 'groups';
+  }
+  function selectDeskView(view) {
+    if (!['opened', 'groups', 'projects'].includes(view)) return;
+    if (monoList() && view !== 'projects') {
+      recentView = view;
+      try { localStorage.setItem(recentViewKey, view); } catch (_) {}
+    }
+    visitSnapshot = null;
+    activityOrder.clear();
+    applySidebarView(view === 'projects' ? 'projects' : 'recent', true);
+  }
+  window.deskViews = {get: deskView, select: selectDeskView};
+
+  function hiddenOpenedChild(c, visibleKeys) {
+    return visibleKeys && (visibleKeys.has(convKey(c)) || !matchesAppFilter(c) ||
+      window.interactionUI?.list?.([c]).length === 0);
+  }
+
   function buildDesktopConvRow(c, {zone = 'ungrouped', groupId = '', parentConv = null, manualChild = false, chainSegment = false, branchSummary = null, onToggleBranches = null} = {}) {
     const key = c.app + ':' + c.id;
     const isChild = !!parentConv;
@@ -670,7 +702,7 @@
     row.dataset.zone = zone;
     if (c.chain) { row.classList.add('console-chain-row'); row.dataset.chainId = c.chain.chain_id; }
     row.tabIndex = 0;
-    row.setAttribute('aria-label', [c.chain && ('接力链 ' + c.chain.segs.length + ' 段'), Agents.name(c.app), c.title, isLive && (c.status === 'waiting' ? '等待处理' : '运行中')].filter(Boolean).join('，'));
+    row.setAttribute('aria-label', [c.chain && ('接力链 ' + c.chain.segs.length + ' 段'), Agents.name(c.app), rowTitle(c), isLive && (c.status === 'waiting' ? '等待处理' : '运行中')].filter(Boolean).join('，'));
     rowPreviews.set(row, c);
     if (groupId) row.dataset.groupId = groupId;
     if (manualChild) row.dataset.manualDocked = '1';
@@ -686,9 +718,12 @@
       avatar.title = Agents.name(c.app);
       avatar.insertAdjacentHTML('afterbegin', Agents.icon(c.app));
     }
+    let statusDot;
     if (isLive) {
       const dot = el('span', 'console-avatar-dot' + (c.status === 'waiting' ? ' waiting' : ''));
-      avatar.append(dot);
+      dot.title = c.status === 'waiting' ? '等待处理' : '运行中';
+      if (monoList()) statusDot = dot;
+      else avatar.append(dot);
     }
 
     // Right Column: Title + Time/Menu, Status/Folder + Unified Branch Pill, Calm Preview
@@ -701,10 +736,13 @@
       const kindMeta = CHILD_KIND_META[effectiveKind] || CHILD_KIND_META.side_chat;
       l1.append(el('span', 'console-child-tag ' + kindMeta.cls, kindMeta.tag));
     }
-    l1.append(el('span', 'ct', c.title || '无标题对话'));
+    const title = el('span', 'ct', rowTitle(c));
+    if (monoList()) title.title = c.title || '';
+    l1.append(title);
+    if (statusDot) l1.append(statusDot);
     const singleLine = root.dataset.consoleSkin === 'glass' && root.dataset.consoleSummary !== '1';
-    if (singleLine && c.status === 'waiting') l1.append(el('span', 'console-meta-status waiting', '待处理'));
-    else if (c.updated && !(singleLine && (branchSummary || c.chain))) {
+    if (!monoList() && singleLine && c.status === 'waiting') l1.append(el('span', 'console-meta-status waiting', '待处理'));
+    else if (!monoList() && c.updated && !(singleLine && (branchSummary || c.chain))) {
       const time = ago(c.updated);
       l1.append(el('span', 'cm', singleLine && /^\d{2}-\d{2} /.test(time) ? time.slice(0,5) : time));
     }
@@ -737,9 +775,9 @@
 
     if (!isChild) {
       const l2 = el('div', 'c2');
-      if (c.status === 'running') {
+      if (!monoList() && c.status === 'running') {
         l2.append(el('span', 'console-meta-status running', '运行中'));
-      } else if (c.status === 'waiting') {
+      } else if (!monoList() && c.status === 'waiting') {
         l2.append(el('span', 'console-meta-status waiting', '等待处理'));
       }
 
@@ -765,17 +803,20 @@
         pill.onclick = e => { e.stopPropagation(); toggleChain(c.chain); };
         if (singleLine) l1.append(pill); else l2.append(pill);
       }
-      if (branchSummary && branchSummary.total > 0 && onToggleBranches) {
-        const pill = el('button', 'console-dock-pill console-branch-pill' + (branchSummary.open ? ' is-open' : '') + (branchSummary.running > 0 ? ' has-running' : ''));
-        pill.type = 'button';
-        pill.setAttribute('aria-expanded', String(!!branchSummary.open));
-        pill.title = (branchSummary.open ? '收起' : '展开') + branchSummary.label;
+      if (branchSummary && branchSummary.total > 0) {
+        const pill = el(onToggleBranches ? 'button' : 'span', 'console-dock-pill console-branch-pill' + (branchSummary.open ? ' is-open' : '') + (branchSummary.running > 0 ? ' has-running' : ''));
+        if (onToggleBranches) {
+          pill.type = 'button';
+          pill.setAttribute('aria-expanded', String(!!branchSummary.open));
+        }
+        pill.title = (onToggleBranches ? (branchSummary.open ? '收起' : '展开') : '') + branchSummary.label;
         if (branchSummary.running > 0) {
           pill.append(el('span', 'console-branch-pill-dot'));
         }
         const caret=el('span','console-branch-caret');
         caret.innerHTML=Icons.svg('chevron-right', {size: 12});
-        pill.append(caret,el('span','',branchSummary.total+(singleLine?'':' '+branchSummary.noun)));
+        if (onToggleBranches) pill.append(caret);
+        pill.append(el('span', '', branchSummary.total + (singleLine ? '' : ' ' + branchSummary.noun)));
         if (!branchSummary.open) {
           const states = [];
           if (branchSummary.runningOnly) states.push(branchSummary.runningOnly + ' 运行中');
@@ -786,7 +827,7 @@
             pill.title += suffix;
           }
         }
-        pill.onclick = e => {
+        if (onToggleBranches) pill.onclick = e => {
           e.stopPropagation();
           onToggleBranches();
         };
@@ -802,7 +843,7 @@
       }
     } else {
       body.append(l1);
-      if (!singleLine && (c.status === 'running' || c.status === 'waiting')) {
+      if (!singleLine && !monoList() && (c.status === 'running' || c.status === 'waiting')) {
         const l2 = el('div', 'c2');
         l2.append(el('span', 'console-meta-status ' + (c.status === 'waiting' ? 'waiting' : 'running'), c.status === 'waiting' ? '等待处理' : '运行中'));
         body.append(l2);
@@ -924,7 +965,7 @@
     return out;
   }
 
-  function appendConversationWithChildren(container, c, {zone, groupId = '', dockedChildrenMap, liveMap, depth = 0}) {
+  function appendConversationWithChildren(container, c, {zone, groupId = '', dockedChildrenMap, liveMap, depth = 0, visibleKeys = null}) {
     const key = c.app + ':' + c.id;
     const kidPairs = [];
     if (depth < 3) {
@@ -932,7 +973,7 @@
       for (const owner of c.chain ? c.chain.segs : [c]) {
         for (const ch of collectBranchesForConv(owner, liveMap, dockedChildrenMap)) {
           const k = ch.app + ':' + ch.id;
-          if (seenKids.has(k) || chainByKey.has(k)) continue;
+          if (seenKids.has(k) || (!visibleKeys && chainByKey.has(k))) continue;
           seenKids.add(k);
           kidPairs.push([ch, owner]);
         }
@@ -941,15 +982,19 @@
     const unifiedKids = kidPairs.map(p => p[0]);
     const totalCount = Math.max(unifiedKids.length, depth < 3 ? (Number(c.child_count) || 0) : 0);
     const hasManualDocked = unifiedKids.some(ch => ch.manualDocked);
-    const activeChildInside = !!(cur && unifiedKids.some(ch => ch.app === cur.app && ch.id === cur.id));
-    const isExpanded = convFolds.has(key) || ((activeChildInside || hasManualDocked) && !dockCollapsed.has(key));
+    const activeChildInside = !!(cur && unifiedKids.some(ch =>
+      convKey(ch) === convKey(cur) || (monoList() && layout.docked?.[convKey(cur)] === convKey(ch))));
+    const autoExpand = (activeChildInside && !visibleKeys) || (hasManualDocked && !monoList());
+    const isExpanded = convFolds.has(key) || (autoExpand && !dockCollapsed.has(key));
+    // Pinned and visited children have their own position in the opened snapshot.
+    const availableKids = visibleKeys ? kidPairs.filter(([ch]) => !hiddenOpenedChild(ch, visibleKeys)) : kidPairs;
     const runningCount = Math.max(
       Number(c.child_running) || 0,
       unifiedKids.filter(ch => ch.status === 'running' || ch.status === 'waiting').length
     );
     const noun = '挂靠';
 
-    const toggleUnifiedBranches = totalCount > 0 ? () => {
+    const toggleUnifiedBranches = (availableKids.length || totalCount > unifiedKids.length) ? () => {
       if (isExpanded) {
         convFolds.delete(key);
         dockCollapsed.add(key);
@@ -989,8 +1034,11 @@
 
     if (totalCount > 0 && isExpanded) {
       const rail = el('div', 'console-children-rail');
-      const limited = unifiedKids.length > 3 && !dockShowAll.has(key);
-      for (const [ch, owner] of limited ? kidPairs.slice(0, 3) : kidPairs) {
+      const revealCurrent = !visibleKeys && monoList() && activeChildInside;
+      const limited = availableKids.length > 3 && !dockShowAll.has(key) && !revealCurrent;
+      for (const [ch, owner] of limited ? availableKids.slice(0, 3) : availableKids) {
+        if (visibleKeys?.has(convKey(ch))) continue;
+        visibleKeys?.add(convKey(ch));
         const isManual = !!ch.manualDocked;
         const childRow = buildDesktopConvRow(ch, {
           zone: isManual ? 'child' : 'auto-child',
@@ -1005,14 +1053,16 @@
             const subRail = el('div', 'console-children-rail');
             for (const gk of grandKeys) {
               const gc = resolveConvByKey(gk, liveMap);
-              if (gc) subRail.append(buildDesktopConvRow(gc, {zone: 'child', groupId, parentConv: ch, manualChild: true}));
+              if (!gc || hiddenOpenedChild(gc, visibleKeys)) continue;
+              visibleKeys?.add(gk);
+              subRail.append(buildDesktopConvRow(gc, {zone: 'child', groupId, parentConv: ch, manualChild: true}));
             }
             if (subRail.childNodes.length) rail.append(subRail);
           }
         }
       }
       if (limited) {
-        const more = el('button', 'console-children-more', '还有 ' + (unifiedKids.length - 3) + ' 条挂靠 ›');
+        const more = el('button', 'console-children-more', '还有 ' + (availableKids.length - 3) + ' 条挂靠 ›');
         more.type = 'button';
         more.onclick = () => { dockShowAll.add(key); renderConvs(); };
         rail.append(more);
@@ -1052,6 +1102,48 @@
     }
   }
 
+  function openedRows(liveMap, baseList, headings) {
+    if (visitSnapshot === null && window.deskMemory?.recent) {
+      visitSnapshot = window.deskMemory.recent().map(c => ({...c}));
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const rows = [];
+    const add = (c, heading) => {
+      if (!c || !matchesAppFilter(c) || headings.has(convKey(c))) return;
+      headings.set(convKey(c), heading);
+      rows.push(c);
+    };
+    const visited = new Map((visitSnapshot || []).map(c => [convKey(c), c]));
+    for (const key of layout.pinned || []) {
+      add(liveMap.get(key) || visited.get(key) || resolveConvByKey(key, liveMap), '置顶');
+    }
+    for (const record of visitSnapshot || []) {
+      const heading = record.openedAt >= today ? '今天' : record.openedAt >= yesterday ? '昨天' : '更早';
+      const key = convKey(record);
+      add(liveMap.get(key) || record, heading);
+    }
+    // Keep loaded pages reachable. Newly loaded activity follows the visible snapshot.
+    const activity = [...baseList].sort((a, b) => {
+      const left = activityOrder.get(convKey(a)) ?? Infinity;
+      const right = activityOrder.get(convKey(b)) ?? Infinity;
+      return left === right ? (b.updated || 0) - (a.updated || 0) : left - right;
+    });
+    for (const c of activity) {
+      const key = convKey(c);
+      if (!activityOrder.has(key)) activityOrder.set(key, activityOrder.size);
+      add(c, '最近活动');
+    }
+    const allowed = new Set((window.interactionUI?.list(rows) || rows).map(convKey));
+    return rows.filter(c => {
+      const key = convKey(c);
+      const nestedActivity = headings.get(key) === '最近活动' && allowed.has(layout.docked?.[key]);
+      return allowed.has(key) && !nestedActivity;
+    });
+  }
+
   function renderDesktopConvs() {
     if (dragState) {
       pendingRenderAfterDrag = true;
@@ -1066,6 +1158,7 @@
     const searchInput = document.querySelector('.conversation-search input');
     const isSearching = !!(searchInput && searchInput.value.trim());
     chainByKey = !isSearching && (!convApp || convApp === 'all') ? buildChainIndex(liveMap) : new Map();
+    const opened = !isSearching && deskView() === 'opened';
     const chainSeen = new Set();
 
     // Build reverse map: parentKey -> [childKey, ...]
@@ -1080,7 +1173,7 @@
     const frag = document.createDocumentFragment();
     const claimedTopLevel = new Set(dockedChildSet);
 
-    if (!isSearching) {
+    if (!isSearching && !opened) {
       // 1) Pinned Section
       const pinnedKeys = (layout.pinned || []).filter(k => !dockedChildSet.has(k));
       pinnedKeys.forEach(k => claimedTopLevel.add(k));
@@ -1216,12 +1309,13 @@
     }
 
     // 3) Default / Ungrouped Conversation Stream
-    const baseList = window.interactionUI?.list(convItems) || convItems || [];
-    const remaining = isSearching
+    const baseList = opened ? (convItems || []) : (window.interactionUI?.list(convItems) || convItems || []);
+    const headings = new Map();
+    const remaining = opened ? openedRows(liveMap, baseList, headings) : isSearching
       ? baseList
       : foldChains(baseList.filter(c => !claimedTopLevel.has(c.app + ':' + c.id)), chainSeen);
 
-    const hasOrganizedSections = !isSearching && ((layout.pinned || []).length > 0 || (layout.groups || []).length > 0);
+    const hasOrganizedSections = !opened && !isSearching && ((layout.pinned || []).length > 0 || (layout.groups || []).length > 0);
     if (hasOrganizedSections) {
       const streamHead = el('div', 'console-sec-head');
       streamHead.dataset.sec = 'ungrouped';
@@ -1240,25 +1334,32 @@
     if (!remaining.length && !hasOrganizedSections) {
       nextRows.push(el('div', 'hint', NO_APPS || '没有匹配的对话。'));
     } else {
+      const visibleKeys = opened ? new Set(remaining.map(convKey)) : null;
       let previousGroup = null;
       for (const c of remaining) {
-        const heading = window.interactionUI?.groupName(c);
+        const heading = opened ? headings.get(convKey(c)) : window.interactionUI?.groupName(c);
         if (heading && heading !== previousGroup) {
-          nextRows.push(el('h3', 'display-group', heading));
+          const header = el('h3', 'display-group', heading);
+          if (opened && heading === '置顶') {
+            header.classList.add('console-sec-head');
+            header.dataset.sec = 'pinned';
+          }
+          nextRows.push(header);
           previousGroup = heading;
         }
         const key = convKey(c);
+        const zone = opened && heading === '置顶' ? 'pinned' : 'ungrouped';
         if (c.chain || c.group || c.child_count || c.children?.length || c.branches?.length ||
             dockedChildrenMap.has(key) || convMoreKids.get(key)?.length) {
           const tree = document.createDocumentFragment();
-          appendConversationWithChildren(tree, c, {zone: 'ungrouped', dockedChildrenMap, liveMap});
+          appendConversationWithChildren(tree, c, {zone, dockedChildrenMap, liveMap, visibleKeys});
           nextRows.push(...tree.childNodes);
           continue;
         }
-        const sig = JSON.stringify([c, root.dataset.consoleSkin, root.dataset.consoleSummary, c.updated && ago(c.updated)]);
+        const sig = JSON.stringify([c, zone, rowTitle(c), root.dataset.consoleDesign, root.dataset.consoleSkin, root.dataset.consoleSummary, c.updated && ago(c.updated)]);
         let row = reusable.get(key);
         if (!row || rowSignatures.get(row) !== sig) {
-          row = buildDesktopConvRow(c);
+          row = buildDesktopConvRow(c, {zone});
           rowSignatures.set(row, sig);
         }
         nextRows.push(row);
@@ -1278,6 +1379,15 @@
     if (isDesktop()) return renderDesktopConvs();
     return baseRenderConvs.apply(this, arguments);
   };
+
+  // Opening from search or another panel can select a folded child without a list poll.
+  new MutationObserver(() => {
+    if (!cur || root.dataset.consoleStage !== 'chat' || !monoList() || deskView() !== 'groups') return;
+    const key = convKey(cur);
+    if (layout.docked?.[key] && !$('convList')?.querySelector('.conv[data-key="' + CSS.escape(key) + '"]')) {
+      renderConvs();
+    }
+  }).observe(root, {attributes: true, attributeFilter: ['data-console-stage']});
 
   // ==================== Apply Manual Project Ordering in "按项目" View ====================
   let applyingProjOrder = false;
@@ -1770,7 +1880,12 @@
   });
 
   // ==================== Sidebar View Switching & Stage Management ====================
-  function applySidebarView(next) {
+  function applySidebarView(next, refresh = false) {
+    const previous = sidebarView;
+    if (sidebarView === 'projects' && next !== 'projects') {
+      visitSnapshot = null;
+      activityOrder.clear();
+    }
     sidebarView = next === 'projects' ? 'projects' : 'recent';
     try { localStorage.setItem(SIDEBAR_VIEW_KEY, sidebarView); } catch (e) {}
     saveDeviceLayout({view: sidebarView});
@@ -1785,6 +1900,8 @@
       if (navTree && navTree.parentElement !== projectHost) projectHost.append(navTree);
       Promise.resolve(window.sidebarUI?.load?.(false)).then(applyProjectOrderToTree);
     }
+    if (refresh || (monoList() && previous !== sidebarView && sidebarView === 'recent')) renderConvs();
+    else if (monoList()) window.consoleMonoShell?.sync?.();
     syncActiveRowHighlight();
   }
 
