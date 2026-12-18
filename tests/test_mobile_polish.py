@@ -96,16 +96,19 @@ class MobilePolish(unittest.TestCase):
                     page.evaluate('dismissOverlays()')
                     page.evaluate("""text=>{cur={app:'codex',id:'fixture'};document.getElementById('convView').style.display='flex';document.getElementById('cvTitle').textContent='分块复制示例';const bubble=document.createElement('div');bubble.className='bub assistant';bubble.innerHTML=md(text,true);document.getElementById('cvMsgs').replaceChildren(bubble);}""",text)
                     self.assertEqual(page.locator('.code-copy').count(),3)
-                    page.get_by_role('button',name='复制命令',exact=True).tap();self.assertEqual(page.evaluate('copied.at(-1)'),command)
-                    page.get_by_role('button',name='复制文本',exact=True).first.tap();self.assertEqual(page.evaluate('copied.at(-1)'),prompt)
-                    page.get_by_role('button',name='复制行内内容',exact=True).tap();self.assertEqual(page.evaluate('copied.at(-1)'),'git status --short')
+                    # Fences use the shared panel contract (code_panels_ui_check): raw content includes the final line break.
+                    for index,original in enumerate((command,prompt)):
+                        page.locator('.code-wrap').nth(index).get_by_role('button',name='复制原文',exact=True).tap()
+                        self.assertEqual(page.evaluate('copied.at(-1)'),original+'\n')
+                    self.assertEqual(page.locator('.bub p code').inner_text(),'git status --short')
+                    self.assertEqual(page.locator('.inline-copy').count(),0)
                     self.assertTrue(page.locator('.msg-menu').is_hidden())
-                    self.assertEqual(page.locator('.code-wrap').last.locator('pre').inner_text(),'内嵌围栏\n```python\nprint(1)\n```')
+                    self.assertEqual(page.locator('.code-wrap').last.locator('pre').inner_text(),'内嵌围栏\n```python\nprint(1)\n```\n')
                     if shots:
                         page.locator('#cvMsgs').evaluate('e=>e.scrollTop=0');page.screenshot(path=str(Path(shots)/(engine+'-snippet-copy.png')))
                     # Incomplete streamed blocks remain copyable, without HTML interpretation.
                     page.evaluate('text=>document.querySelector(".bub").innerHTML=md(text,true)','```prompt\n<img src=x>\npartial 😀')
-                    page.get_by_role('button',name='复制当前内容',exact=True).tap();self.assertEqual(page.evaluate('copied.at(-1)'),'<img src=x>\npartial 😀')
+                    page.get_by_role('button',name='复制原文',exact=True).tap();self.assertEqual(page.evaluate('copied.at(-1)'),'<img src=x>\npartial 😀')
                     self.assertEqual(page.locator('.bub img').count(),0);self.assertEqual(errors,[]);browser.close()
 
 if __name__=='__main__':unittest.main()
