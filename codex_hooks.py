@@ -50,7 +50,16 @@ HOOK_STATE_EVENT_NAMES: dict[str, tuple[str, ...]] = {
     "PermissionRequest": ("permission_request", "PermissionRequest"),
     "Stop": ("stop", "Stop"),
 }
+_EVENT_ALIASES: dict[str, str] = {
+    "pretooluse": "PreToolUse",
+    "pre_tool_use": "PreToolUse",
+    "permissionrequest": "PermissionRequest",
+    "permission_request": "PermissionRequest",
+    "stop": "Stop",
+}
 TRUST_HINT = "在 Codex 设置 → Hooks 里打开并信任 3 个遥应钩子，手机才能批准、停止、回答"
+NOT_INSTALLED_HINT = "遥应的 Codex 钩子还没装上，手机暂时不能批准、停止、回答"
+DISABLED_HINT = "已关闭遥应 Codex 钩子，请在电脑上批准或回答"
 
 WATCH_WINDOW_SECONDS = 20.0
 # How long without keyboard/mouse input counts as "nobody is at this PC" (11-24 night: 2 minutes).
@@ -61,6 +70,7 @@ APPROVAL_SAFETY_MARGIN_SECONDS = 60.0
 APPROVAL_HOLD_SECONDS = PERMISSION_HOOK_TIMEOUT_SECONDS - APPROVAL_SAFETY_MARGIN_SECONDS
 HOLD_POLL_SECONDS = 1.0
 QUESTION_TIMEOUT_SECONDS = 120.0
+DELIVERY_CONFIRM_TIMEOUT_SECONDS = 3.0
 TRUST_CACHE_TTL = 2.0
 MAX_FRAME_BYTES = 4 << 20
 MAX_PROGRESS_EVENTS = 20
@@ -71,6 +81,7 @@ APPROVAL_DENY_MESSAGE = "用户在手机上拒绝了这次操作。"
 _CODEX_HOME_OVERRIDE: Path | None = None
 _TRUST_CACHE_LOCK = threading.Lock()
 _TRUST_CACHE: dict[str, tuple[float, str]] = {}
+_TRUST_CACHE_EPOCH = 0
 
 _HOOK_STEPS = {
     "bash": "run",
@@ -88,6 +99,11 @@ _HOOK_STEPS = {
 }
 
 
+def _normalize_event_name(raw: Any) -> str:
+    text = str(raw or "").strip()
+    return _EVENT_ALIASES.get(text.lower(), text)
+
+
 def set_default_codex_home_override(path: Path | None) -> None:
     """Test-only hook to ensure tests never read or write the real user's ~/.codex."""
     global _CODEX_HOME_OVERRIDE
@@ -97,6 +113,9 @@ def set_default_codex_home_override(path: Path | None) -> None:
 def default_codex_home() -> Path:
     if _CODEX_HOME_OVERRIDE is not None:
         return _CODEX_HOME_OVERRIDE
+    env_home = str(os.environ.get("CODEX_HOME") or "").strip()
+    if env_home:
+        return Path(env_home)
     return Path.home() / ".codex"
 
 
@@ -381,15 +400,22 @@ def _trust_cache_key(home: Path) -> str:
 
 def reset_trust_cache() -> None:
     """Clear the 2-second read_trust_status cache (used after hook edits and in tests)."""
+    global _TRUST_CACHE_EPOCH
     with _TRUST_CACHE_LOCK:
         _TRUST_CACHE.clear()
+        _TRUST_CACHE_EPOCH += 1
 
 
 def _norm_state_path(raw_path: str) -> str:
     text = str(raw_path or "").strip().replace("/", "\\")
-    if text.startswith("\\\\?\\"):
+    if text.upper().startswith("\\\\?\\UNC\\"):
+        text = "\\\\" + text[8:]
+    elif text.startswith("\\\\?\\"):
         text = text[4:]
-    text = re.sub(r"\\{2,}", r"\\", text)
+    if text.startswith("\\\\"):
+        text = "\\\\" + re.sub(r"\\{2,}", r"\\", text[2:])
+    else:
+        text = re.sub(r"\\{2,}", r"\\", text)
     return text.casefold()
 
 
@@ -423,7 +449,12 @@ def _command_handler_body(handler: Any) -> tuple[str, int, Any] | None:
     """(command, timeout seconds, async value) of one command handler; None for anything else."""
     if not isinstance(handler, dict):
         return None
+    htype = handler.get("type")
+    if htype not in (None, "", "command"):
+        return None
     command = handler.get("command")
+    if not isinstance(command, str) or not command.strip():
+        command = handler.get("commandWindows")
     if not isinstance(command, str) or not command.strip():
         return None
     try:
@@ -479,27 +510,96 @@ def command_hook_trusted_hashes(event: str, handler: Any, matcher: Any = None) -
     return hashes
 
 
-def _read_trust_status_uncached(home: Path) -> str:
+def _load_hooks_json_dict(home: Path) -> tuple[Path, dict[str, Any] | None]:
     hooks_path = home / "hooks.json"
     if not hooks_path.is_file():
-        return "not_installed"
+        return hooks_path, None
     try:
         hooks_data = json.loads(hooks_path.read_text(encoding="utf-8-sig") or "{}")
     except (OSError, ValueError):
-        return "not_installed"
+        return hooks_path, None
     if not isinstance(hooks_data, dict):
-        return "not_installed"
+        return hooks_path, None
+    return hooks_path, hooks_data
 
-    coords = _find_teleply_coords(hooks_data)
-    if not all(event in coords and coords[event] for event, _ in HOOK_EVENTS):
-        return "not_installed"
 
+def _load_config_toml_dict(home: Path) -> dict[str, Any] | None:
     cfg_path = home / "config.toml"
     if not cfg_path.is_file():
-        return "pending_trust"
+        return None
     try:
         cfg_data = tomllib.loads(cfg_path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeError, ValueError):
+        return None
+    return cfg_data if isinstance(cfg_data, dict) else None
+
+
+def _config_disables_hooks(cfg_data: dict[str, Any]) -> bool:
+    features = cfg_data.get("features")
+    if isinstance(features, dict) and features.get("codex_hooks") is False:
+        return True
+    hooks_cfg = cfg_data.get("hooks")
+    if isinstance(hooks_cfg, dict) and hooks_cfg.get("enabled") is False:
+        return True
+    return False
+
+
+def _path_candidates(hooks_path: Path) -> set[str]:
+    out = {str(hooks_path), os.path.abspath(str(hooks_path)), os.path.normpath(str(hooks_path))}
+    try:
+        out.add(str(hooks_path.resolve()))
+    except OSError:
+        pass
+    return out
+
+
+def _coord_is_trusted(
+    event: str,
+    coord: tuple[int, int, dict[str, Any], Any],
+    norm_state: dict[str, dict[str, Any]],
+    path_candidates: set[str],
+) -> bool:
+    gi, hi, handler, matcher = coord
+    event_names = HOOK_STATE_EVENT_NAMES.get(event, (event,))
+    matched = None
+    for p_str in path_candidates:
+        for ev_name in event_names:
+            candidate_key = _norm_state_key(f"{p_str}:{ev_name}:{gi}:{hi}")
+            if candidate_key in norm_state:
+                matched = norm_state[candidate_key]
+                break
+        if matched is not None:
+            break
+    if matched is None:
+        return False
+    # Codex omits `enabled` when trusted (only writes `trusted_hash`); explicit `enabled = false` disables it.
+    if matched.get("enabled") is False or matched.get("disabled") is True or matched.get("trusted") is False:
+        return False
+    trusted_hash = matched.get("trusted_hash")
+    if not isinstance(trusted_hash, str) or not trusted_hash.strip():
+        return False
+    # Codex writes `sha256:<hex>` over the handler it trusted. When the handler in hooks.json changed
+    # (this release raises PermissionRequest's timeout to a full day), that hash is stale: Codex
+    # wants the hooks trusted again, so the phone must say so instead of offering dead buttons.
+    stored = trusted_hash.strip()
+    if stored.lower().startswith("sha256:"):
+        expected = command_hook_trusted_hashes(event, handler, matcher)
+        if not expected or stored.lower() not in expected:
+            return False
+    return True
+
+
+def _read_events_trust_uncached(home: Path, events: tuple[str, ...]) -> str:
+    hooks_path, hooks_data = _load_hooks_json_dict(home)
+    if hooks_data is None:
+        return "not_installed"
+
+    coords = _find_teleply_coords(hooks_data)
+    if not all(event in coords and coords[event] for event in events):
+        return "not_installed"
+
+    cfg_data = _load_config_toml_dict(home)
+    if cfg_data is None or _config_disables_hooks(cfg_data):
         return "pending_trust"
 
     state = (cfg_data.get("hooks") or {}).get("state") if isinstance(cfg_data.get("hooks"), dict) else None
@@ -507,36 +607,24 @@ def _read_trust_status_uncached(home: Path) -> str:
         return "pending_trust"
 
     norm_state = {_norm_state_key(str(k)): v for k, v in state.items() if isinstance(v, dict)}
-    path_candidates = {str(hooks_path), str(hooks_path.resolve())}
-    for event, _ in HOOK_EVENTS:
-        gi, hi, handler, matcher = coords[event][0]
-        event_names = HOOK_STATE_EVENT_NAMES.get(event, (event,))
-        matched = None
-        for p_str in path_candidates:
-            for ev_name in event_names:
-                candidate_key = _norm_state_key(f"{p_str}:{ev_name}:{gi}:{hi}")
-                if candidate_key in norm_state:
-                    matched = norm_state[candidate_key]
-                    break
-            if matched is not None:
-                break
-        if matched is None:
+    path_candidates = _path_candidates(hooks_path)
+    for event in events:
+        if not any(_coord_is_trusted(event, coord, norm_state, path_candidates) for coord in coords[event]):
             return "pending_trust"
-        # Codex omits `enabled` when trusted (only writes `trusted_hash`); explicit `enabled = false` disables it.
-        if matched.get("enabled") is False:
-            return "pending_trust"
-        trusted_hash = matched.get("trusted_hash")
-        if not isinstance(trusted_hash, str) or not trusted_hash.strip():
-            return "pending_trust"
-        # Codex writes `sha256:<hex>` over the handler it trusted. When the handler in hooks.json changed
-        # (this release raises PermissionRequest's timeout to a full day), that hash is stale: Codex
-        # wants the 3 hooks trusted again, so the phone must say so instead of offering dead buttons.
-        stored = trusted_hash.strip()
-        if stored.lower().startswith("sha256:"):
-            expected = command_hook_trusted_hashes(event, handler, matcher)
-            if expected and stored.lower() not in expected:
-                return "pending_trust"
     return "enabled"
+
+
+def _read_trust_status_uncached(home: Path) -> str:
+    return _read_events_trust_uncached(home, tuple(event for event, _ in HOOK_EVENTS))
+
+
+def read_event_trust_status(event: str, *, codex_home: Path | None = None) -> str:
+    """Fresh read-only trust check for a single Teleply hook event ('not_installed' | 'pending_trust' | 'enabled')."""
+    canonical = _normalize_event_name(event)
+    if canonical not in HOOK_STATE_EVENT_NAMES:
+        return "not_installed"
+    home = Path(codex_home) if codex_home is not None else default_codex_home()
+    return _read_events_trust_uncached(home, (canonical,))
 
 
 def read_trust_status(
@@ -734,10 +822,27 @@ def _tool_step(tool_name: str, tool_input: Any) -> str:
     return ""
 
 
+_PATCH_FILE_RE = re.compile(r"^\*\*\*\s+(?:(?:Update|Add|Delete)\s+File|Move\s+to):\s*(.+?)\s*$", re.M)
+
+
+def _parse_tool_input(tool_input: Any) -> Any:
+    if isinstance(tool_input, str):
+        stripped = tool_input.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            try:
+                parsed = json.loads(stripped)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                pass
+    return tool_input
+
+
 def _command_text(tool_input: Any) -> str:
-    if isinstance(tool_input, dict):
+    parsed = _parse_tool_input(tool_input)
+    if isinstance(parsed, dict):
         for key in ("command", "cmd", "script"):
-            val = tool_input.get(key)
+            val = parsed.get(key)
             if isinstance(val, str) and val.strip():
                 return val.strip()
             if isinstance(val, list) and val:
@@ -745,38 +850,126 @@ def _command_text(tool_input: Any) -> str:
     return ""
 
 
-def _describe_permission(tool_name: str, tool_input: Any) -> tuple[str, str, str, list[str], str]:
-    """Return (approval_type, header, command, files, prompt) for a PermissionRequest hook."""
-    low = (tool_name or "").lower()
-    cmd = _command_text(tool_input)
-    files: list[str] = []
-    if isinstance(tool_input, dict):
-        for key in ("path", "file_path", "target_file"):
-            v = tool_input.get(key)
-            if isinstance(v, str) and v.strip():
-                files.append(v.strip())
-        if isinstance(tool_input.get("paths"), list):
-            files.extend(str(v) for v in tool_input["paths"] if isinstance(v, str) and v.strip())
+def _extract_patch_files(text: Any) -> list[str]:
+    if not isinstance(text, str) or "*** " not in text:
+        return []
+    out: list[str] = []
+    for match in _PATCH_FILE_RE.findall(text):
+        path = str(match or "").strip()
+        if path and path not in out:
+            out.append(path)
+    return out
 
-    if cmd or low in ("bash", "exec", "shell", "exec_command", "powershell"):
-        prompt = cmd or f"运行工具 {tool_name}"
+
+def _extract_files(tool_input: Any) -> list[str]:
+    parsed = _parse_tool_input(tool_input)
+    files: list[str] = []
+
+    def add(val: Any) -> None:
+        if isinstance(val, str):
+            text = val.strip()
+            if text and text not in files:
+                files.append(text)
+
+    if isinstance(parsed, str):
+        for path in _extract_patch_files(parsed):
+            add(path)
+        return files
+    if not isinstance(parsed, dict):
+        return files
+
+    for key in ("path", "file_path", "filePath", "filepath", "target_file", "destination"):
+        add(parsed.get(key))
+    for key in ("paths", "files"):
+        items = parsed.get(key)
+        if isinstance(items, list):
+            for entry in items:
+                if isinstance(entry, str):
+                    add(entry)
+                elif isinstance(entry, dict):
+                    add(entry.get("path") or entry.get("file_path") or entry.get("filePath"))
+    changes = parsed.get("changes")
+    if isinstance(changes, dict):
+        for path in changes.keys():
+            add(path)
+    elif isinstance(changes, list):
+        for entry in changes:
+            if isinstance(entry, dict):
+                add(entry.get("path") or entry.get("file_path") or entry.get("filePath"))
+            elif isinstance(entry, str):
+                add(entry)
+    for key in ("patch", "input", "diff"):
+        for path in _extract_patch_files(parsed.get(key)):
+            add(path)
+    return files
+
+
+def _permission_reason(data: dict[str, Any] | None, tool_input: Any, cmd: str) -> str:
+    parsed = _parse_tool_input(tool_input)
+    candidates: list[Any] = []
+    if isinstance(data, dict):
+        candidates.extend((data.get("reason"), data.get("message")))
+    if isinstance(parsed, dict):
+        candidates.extend((parsed.get("reason"), parsed.get("description")))
+    for val in candidates:
+        if isinstance(val, str):
+            text = val.strip()
+            if text and text != cmd:
+                return text[:2000]
+    return ""
+
+
+def _permission_cwd(data: dict[str, Any] | None, tool_input: Any) -> str:
+    parsed = _parse_tool_input(tool_input)
+    for source, keys in ((data, ("cwd",)), (parsed, ("workdir", "cwd"))):
+        if isinstance(source, dict):
+            for key in keys:
+                val = source.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()[:600]
+    return ""
+
+
+def _describe_permission(
+    tool_name: str,
+    tool_input: Any,
+    data: dict[str, Any] | None = None,
+) -> tuple[str, str, str, list[str], str]:
+    """Return (approval_type, header, command, files, prompt) for a PermissionRequest hook."""
+    parsed = _parse_tool_input(tool_input)
+    base_low = (tool_name or "").rsplit(".", 1)[-1].lower()
+    cmd = _command_text(parsed)
+    files = _extract_files(parsed)
+    reason = _permission_reason(data, parsed, cmd)
+
+    if cmd or base_low in (
+        "bash", "exec", "shell", "shell_command", "exec_command",
+        "command_execution", "local_shell", "powershell", "pwsh",
+    ):
+        body = cmd or f"运行工具 {tool_name}"
+        prompt = "\n\n".join(v for v in (reason, body) if v)
         return "command", "Codex 想运行命令", cmd, [], prompt
-    if low in ("apply_patch", "edit", "write", "write_file") or files:
-        prompt = "\n".join(files) if files else f"修改文件（{tool_name}）"
+    if base_low in ("apply_patch", "edit", "edit_file", "write", "write_file", "patch") or files:
+        body = "\n".join(files) if files else f"修改文件（{tool_name}）"
+        prompt = "\n\n".join(v for v in (reason, body) if v)
         return "file", "Codex 想改文件", "", files, prompt
 
     summary = ""
-    if isinstance(tool_input, dict) and tool_input:
-        summary = json.dumps(tool_input, ensure_ascii=False)
+    if isinstance(parsed, dict) and parsed:
+        summary = json.dumps(parsed, ensure_ascii=False)
         if len(summary) > 500:
             summary = summary[:500] + "…"
+    elif isinstance(parsed, str) and parsed.strip():
+        summary = parsed.strip()[:500]
     short_tool = tool_name.split("__")[-1] if "__" in tool_name else tool_name
     header = f"Codex 想调用工具 {short_tool}" if short_tool else "Codex 请求批准"
-    prompt = f"{tool_name}\n\n{summary}".strip() if summary else tool_name or "请确认是否允许此次操作"
+    base = f"{tool_name}\n\n{summary}".strip() if summary else tool_name or "请确认是否允许此次操作"
+    prompt = "\n\n".join(v for v in (reason, base) if v)
     return "tool", header, "", [], prompt
 
 
 def _normalize_questions(tool_input: Any) -> list[dict[str, Any]]:
+    tool_input = _parse_tool_input(tool_input)
     if not isinstance(tool_input, dict):
         return []
     raw_qs = tool_input.get("questions")
@@ -813,15 +1006,101 @@ def _card_revision(answers: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(answers, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
+def _approval_card_revision(card: dict[str, Any]) -> str:
+    return _card_revision({
+        "id": card.get("id") or "",
+        "turn_id": card.get("turn_id") or "",
+        "approval_type": card.get("approval_type") or "",
+        "tool_name": card.get("tool_name") or "",
+        "reason": card.get("reason") or "",
+        "command": card.get("command") or "",
+        "cwd": card.get("cwd") or "",
+        "files": card.get("files") or [],
+        "choices": card.get("choices") or [],
+    })
+
+
+def _question_card_revision(card: dict[str, Any]) -> str:
+    return _card_revision({
+        "id": card.get("id") or "",
+        "turn_id": card.get("turn_id") or "",
+        "questions": card.get("questions") or [],
+    })
+
+
+def _answer_fingerprint(body: dict[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            {
+                "question_id": body.get("question_id"),
+                "answers": body.get("answers"),
+                "decision": body.get("decision"),
+                "answer_revision": body.get("answer_revision"),
+                "turn_id": body.get("turn_id"),
+                "expected_turn": body.get("expected_turn"),
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _control_error(
+    message: str,
+    status: int = 409,
+    code: str = "",
+    *,
+    not_submitted: bool = True,
+) -> codex_control.ControlError:
+    exc = codex_control.ControlError(message, status=status, code=code)
+    exc.not_submitted = not_submitted
+    return exc
+
+
+def _is_pipe_disconnected(handle) -> bool:
+    try:
+        import pywintypes
+        import win32pipe
+
+        win32pipe.PeekNamedPipe(handle, 0)
+        return False
+    except pywintypes.error as exc:
+        # 109=ERROR_BROKEN_PIPE, 232=ERROR_NO_DATA, 233=ERROR_PIPE_NOT_CONNECTED
+        return exc.winerror in (109, 232, 233)
+    except Exception:
+        return False
+
+
 class _PendingHook:
-    def __init__(self, *, tid: str, kind: str, card: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        *,
+        tid: str,
+        kind: str,
+        card: dict[str, Any],
+        tool_use_id: str = "",
+        pipe_closed: Callable[[], bool] | None = None,
+        needs_pipe_confirm: bool = False,
+    ) -> None:
         self.tid = tid
         self.kind = kind  # "approval" | "native"
         self.card = card
+        self.tool_use_id = tool_use_id
+        self.pipe_closed = pipe_closed
+        self.needs_pipe_confirm = needs_pipe_confirm
         self.done = threading.Event()
+        self.delivered_event = threading.Event()
+        self.delivered: bool | None = None
+        self.delivery_error: str = ""
         self.decision: str | None = None           # "allow" | "deny" (for approval)
         self.answers: dict[str, list[str]] | None = None  # for request_user_input
         self.cancelled = False
+
+    def mark_delivered(self, ok: bool, error: str = "") -> None:
+        if self.delivered is None:
+            self.delivered = bool(ok)
+            self.delivery_error = error
+        self.delivered_event.set()
 
 
 def _current_user_security_attributes():
@@ -948,6 +1227,7 @@ class CodexHookServer:
         self.away_seconds = away_seconds
         self.hold_poll = max(0.01, float(hold_poll))
         self.question_timeout = question_timeout
+        self.delivery_confirm_timeout = DELIVERY_CONFIRM_TIMEOUT_SECONDS
         self.watch_window = watch_window
         self.log = log
 
@@ -961,9 +1241,11 @@ class CodexHookServer:
         self._stop_flags: dict[str, tuple[str, float]] = {}
         self._active_commands: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, _PendingHook] = {}
+        self._answered_requests: dict[str, tuple[str, str, dict[str, Any]]] = {}
+        self._inflight_requests: dict[str, tuple[str, str, threading.Event, dict[str, Any]]] = {}
         self._progress: dict[str, list[dict[str, Any]]] = {}
         self._waiters: dict[str, list[threading.Event]] = {}
-        self._trust_cache: tuple[float, str] | None = None
+        self._trust_cache: tuple[int, float, str] | None = None
 
         self._stop_event = threading.Event()
         self._win_stop_event = None
@@ -1007,6 +1289,7 @@ class CodexHookServer:
             for pending in list(self._pending.values()):
                 pending.cancelled = True
                 pending.done.set()
+                pending.mark_delivered(False, "server_closed")
             for waiters in self._waiters.values():
                 for ev in waiters:
                     ev.set()
@@ -1041,14 +1324,35 @@ class CodexHookServer:
         if not self.enabled:
             return "not_installed"
         now = self._clock()
-        if not fresh and self._trust_cache is not None and now - self._trust_cache[0] < TRUST_CACHE_TTL:
-            return self._trust_cache[1]
-        status = read_trust_status(codex_home=self.codex_home, force=fresh)
-        self._trust_cache = (now, status)
+        with _TRUST_CACHE_LOCK:
+            epoch = _TRUST_CACHE_EPOCH
+        cached = self._trust_cache
+        if (
+            not fresh
+            and cached is not None
+            and len(cached) == 3
+            and cached[0] == epoch
+            and now - cached[1] < TRUST_CACHE_TTL
+        ):
+            return cached[2]
+        status = read_trust_status(codex_home=self.codex_home, force=True)
+        self._trust_cache = (epoch, now, status)
         return status
 
     def is_trusted(self, *, fresh: bool = False) -> bool:
         return self.trust_status(fresh=fresh) == "enabled"
+
+    def is_event_trusted(self, event: str, *, fresh: bool = False) -> bool:
+        if not self.enabled:
+            return False
+        if not fresh and self.is_trusted(fresh=False):
+            return True
+        return read_event_trust_status(event, codex_home=self.codex_home) == "enabled"
+
+    def has_pending(self, tid: str, qid: str) -> bool:
+        with self._lock:
+            pending = self._pending.get(qid)
+            return pending is not None and pending.tid == tid and not pending.done.is_set()
 
     # -- phone activity & observation
 
@@ -1142,12 +1446,52 @@ class CodexHookServer:
             return [dict(v) for v in self._progress.get(tid, [])]
 
     def pending_cards(self, tid: str) -> list[dict[str, Any]]:
+        pruned = False
         with self._lock:
             out = []
-            for item in self._pending.values():
-                if item.tid == tid and not item.done.is_set():
-                    out.append(dict(item.card))
-            return out
+            for cid, item in list(self._pending.items()):
+                if item.tid != tid or item.done.is_set():
+                    continue
+                if callable(item.pipe_closed) and item.pipe_closed():
+                    item.cancelled = True
+                    item.done.set()
+                    item.mark_delivered(False, "hook_disconnected")
+                    self._pending.pop(cid, None)
+                    pruned = True
+                    continue
+                out.append(dict(item.card))
+        if pruned:
+            self._notify_change(tid)
+        return out
+
+    def _cancel_stale_pending(
+        self,
+        tid: str,
+        *,
+        keep_turn_id: str = "",
+        match_turn_id: str = "",
+        reason: str = "turn_ended",
+    ) -> bool:
+        changed = False
+        with self._lock:
+            for cid, pending in list(self._pending.items()):
+                if pending.tid != tid or pending.done.is_set():
+                    continue
+                card_turn = str(pending.card.get("turn_id") or "")
+                should_cancel = False
+                if keep_turn_id:
+                    should_cancel = bool(card_turn and card_turn != keep_turn_id)
+                elif match_turn_id:
+                    should_cancel = card_turn in ("", match_turn_id)
+                else:
+                    should_cancel = True
+                if should_cancel:
+                    pending.cancelled = True
+                    pending.done.set()
+                    pending.mark_delivered(False, reason)
+                    self._pending.pop(cid, None)
+                    changed = True
+        return changed
 
     # -- phone actions (stop, approve, answer)
 
@@ -1173,6 +1517,7 @@ class CodexHookServer:
                         (not turn_id or pending.card.get("turn_id") in (None, "", turn_id))):
                     pending.cancelled = True
                     pending.done.set()
+                    pending.mark_delivered(False, "turn_stopped")
         killed: list[int] = []
         if active_cmd and active_cmd.get("command"):
             killed = kill_running_command(
@@ -1218,62 +1563,173 @@ class CodexHookServer:
         }
 
     def submit_answer(self, tid: str, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise _control_error("答复内容格式无效", 400, code="invalid_answer", not_submitted=True)
+        body_tid = str(body.get("id") or "").strip()
+        if body_tid and body_tid != tid:
+            raise _control_error("对话编号不匹配，请刷新后再审批", 409, code="thread_mismatch", not_submitted=True)
         qid = str(body.get("question_id") or "")
-        rid = str(body.get("request_id") or "")
-        answers = body.get("answers") or {}
+        rid = str(body.get("request_id") or "").strip()
+        raw_answers = body.get("answers")
+        fingerprint = _answer_fingerprint(body)
+
+        inflight_wait: tuple[threading.Event, dict[str, Any]] | None = None
+        inflight_state: dict[str, Any] | None = None
+        inflight_event: threading.Event | None = None
+        pending: _PendingHook | None = None
+        response: dict[str, Any] | None = None
+        pruned_disconnected = False
+
         with self._lock:
-            pending = self._pending.get(qid)
-            if pending is None or pending.tid != tid or pending.done.is_set():
-                raise codex_control.ControlError("这个问题已回答或已失效，请刷新", 409)
-            expected_rev = pending.card.get("answer_revision") or _card_revision({})
-            if body.get("answer_revision", expected_rev) != expected_rev:
-                raise codex_control.ControlError("答案已在其他设备更新，请刷新核对后再修改", 409)
+            if rid:
+                answered = self._answered_requests.get(rid)
+                if answered is not None:
+                    prev_tid, prev_fp, prev_res = answered
+                    if prev_tid != tid or prev_fp != fingerprint:
+                        raise _control_error("请求编号已用于其他内容", 409, code="request_id_conflict", not_submitted=True)
+                    return dict(prev_res)
+                inflight = self._inflight_requests.get(rid)
+                if inflight is not None:
+                    inf_tid, inf_fp, inf_ev, inf_box = inflight
+                    if inf_tid != tid or inf_fp != fingerprint:
+                        raise _control_error("请求编号已用于其他内容", 409, code="request_id_conflict", not_submitted=True)
+                    inflight_wait = (inf_ev, inf_box)
 
-            if pending.kind == "approval":
-                decision = self._parse_approval_decision(answers, body)
-                pending.decision = decision
-                pending.done.set()
-                self._notify_change(tid)
-                return {
-                    "ok": True,
-                    "accepted": True,
-                    "delivery_state": "accepted",
-                    "request_id": rid,
-                    "text": "已允许本次操作" if decision == "allow" else "已拒绝本次操作",
-                    "evidence": {"source": "codex_hook_approval"},
-                }
+            if inflight_wait is None:
+                pending = self._pending.get(qid)
+                if pending is None or pending.tid != tid or pending.done.is_set():
+                    raise _control_error("这个问题已回答或已失效，请刷新", 409, code="pending_expired", not_submitted=True)
+                if callable(pending.pipe_closed) and pending.pipe_closed():
+                    pending.cancelled = True
+                    pending.done.set()
+                    pending.mark_delivered(False, "hook_disconnected")
+                    self._pending.pop(qid, None)
+                    pruned_disconnected = True
+                else:
+                    card_turn = str(pending.card.get("turn_id") or "")
+                    expected_turn = str(body.get("turn_id") or body.get("expected_turn") or "").strip()
+                    if expected_turn and card_turn and expected_turn != card_turn:
+                        raise _control_error("当前轮次已变化，请刷新后再审批", 409, code="turn_changed", not_submitted=True)
+                    expected_rev = pending.card.get("answer_revision") or _card_revision({})
+                    if "answer_revision" in body and body.get("answer_revision") != expected_rev:
+                        raise _control_error("答案已在其他设备更新，请刷新核对后再修改", 409, code="revision_mismatch", not_submitted=True)
 
-            # request_user_input question card
-            qs = pending.card.get("questions") or []
-            if not isinstance(answers, dict) or set(answers.keys()) != {str(q["id"]) for q in qs}:
-                raise codex_control.ControlError("请回答所有问题", 400)
-            cleaned_answers: dict[str, list[str]] = {}
-            for q in qs:
-                vals = answers.get(str(q["id"]))
-                if (
-                    not isinstance(vals, list)
-                    or not vals
-                    or any(not isinstance(v, str) or not v.strip() or len(v) > 8000 for v in vals)
-                ):
-                    raise codex_control.ControlError("答案不能为空或过长", 400)
-                if not q.get("isMultiple") and len(vals) != 1:
-                    raise codex_control.ControlError("这个问题只允许选择一项", 400)
-                cleaned_answers[str(q["id"])] = [v.strip() for v in vals]
-            pending.answers = cleaned_answers
-            pending.done.set()
-        self._notify_change(tid)
-        return {
-            "ok": True,
-            "accepted": True,
-            "delivery_state": "accepted",
-            "request_id": rid,
-            "text": "答案已交给 Codex",
-            "evidence": {"source": "codex_hook_answer"},
-        }
+                    if pending.kind == "approval":
+                        if pending.card.get("answerable") is False:
+                            raise _control_error("这一项需要在电脑上的 Codex 里处理", 409, code="answer_in_vendor_app", not_submitted=True)
+                        decision = self._parse_approval_decision(raw_answers, body)
+                        pending.decision = decision
+                        response = {
+                            "ok": True,
+                            "accepted": True,
+                            "delivery_state": "accepted",
+                            "request_id": rid,
+                            "text": "已允许本次操作" if decision == "allow" else "已拒绝本次操作",
+                            "evidence": {"source": "codex_hook_approval"},
+                        }
+                    else:
+                        qs = pending.card.get("questions") or []
+                        answers = raw_answers if isinstance(raw_answers, dict) else None
+                        if answers is None or set(answers.keys()) != {str(q["id"]) for q in qs}:
+                            raise _control_error("请回答所有问题", 400, code="invalid_answer", not_submitted=True)
+                        cleaned_answers: dict[str, list[str]] = {}
+                        for q in qs:
+                            vals = answers.get(str(q["id"]))
+                            if (
+                                not isinstance(vals, list)
+                                or not vals
+                                or any(not isinstance(v, str) or not v.strip() or len(v) > 8000 for v in vals)
+                            ):
+                                raise _control_error("答案不能为空或过长", 400, code="invalid_answer", not_submitted=True)
+                            if not q.get("isMultiple") and len(vals) != 1:
+                                raise _control_error("这个问题只允许选择一项", 400, code="invalid_answer", not_submitted=True)
+                            cleaned_answers[str(q["id"])] = [v.strip() for v in vals]
+                        pending.answers = cleaned_answers
+                        response = {
+                            "ok": True,
+                            "accepted": True,
+                            "delivery_state": "accepted",
+                            "request_id": rid,
+                            "text": "答案已交给 Codex",
+                            "evidence": {"source": "codex_hook_answer"},
+                        }
+
+                    if rid:
+                        inflight_event = threading.Event()
+                        inflight_state = {}
+                        self._inflight_requests[rid] = (tid, fingerprint, inflight_event, inflight_state)
+                    pending.done.set()
+
+        if pruned_disconnected:
+            self._notify_change(tid)
+            raise _control_error(
+                "Codex 审批连接已断开，请刷新并检查电脑上的 Codex",
+                409,
+                code="hook_disconnected",
+                not_submitted=True,
+            )
+
+        if inflight_wait is not None:
+            wait_ev, box = inflight_wait
+            wait_ev.wait(max(0.5, float(self.delivery_confirm_timeout) + 1.0))
+            if "error" in box:
+                raise box["error"]
+            if "result" in box:
+                return dict(box["result"])
+            raise _control_error(
+                "上次答复结果仍待核对，请刷新检查电脑上的 Codex",
+                409,
+                code="answer_unconfirmed",
+                not_submitted=False,
+            )
+
+        assert pending is not None and response is not None
+        delivery_err: codex_control.ControlError | None = None
+        try:
+            if pending.needs_pipe_confirm:
+                confirmed = pending.delivered_event.wait(max(0.1, float(self.delivery_confirm_timeout)))
+                if not confirmed:
+                    delivery_err = _control_error(
+                        "Codex 钩子回复超时，审批结果未确认，请刷新核对；不会自动重试",
+                        504,
+                        code="hook_confirm_timeout",
+                        not_submitted=False,
+                    )
+                elif pending.delivered is not True:
+                    delivery_err = _control_error(
+                        "Codex 审批连接已断开，此次审批未确认送达，请刷新并检查电脑上的 Codex",
+                        409,
+                        code=pending.delivery_error or "hook_disconnected",
+                        not_submitted=False,
+                    )
+            if delivery_err is not None:
+                if inflight_state is not None:
+                    inflight_state["error"] = delivery_err
+                raise delivery_err
+            if rid:
+                with self._lock:
+                    self._answered_requests[rid] = (tid, fingerprint, dict(response))
+                    if len(self._answered_requests) > 256:
+                        self._answered_requests.pop(next(iter(self._answered_requests)))
+            if inflight_state is not None:
+                inflight_state["result"] = dict(response)
+            self._notify_change(tid)
+            return response
+        finally:
+            if rid and inflight_event is not None:
+                with self._lock:
+                    cur = self._inflight_requests.get(rid)
+                    if cur is not None and cur[2] is inflight_event:
+                        self._inflight_requests.pop(rid, None)
+                inflight_event.set()
 
     def _parse_approval_decision(self, answers: Any, body: dict[str, Any]) -> str:
         raw = None
-        if isinstance(answers, dict) and "decision" in answers:
+        if answers is not None and not isinstance(answers, dict):
+            raise _control_error("请选择「允许一次」或「拒绝」", 400, code="invalid_decision", not_submitted=True)
+        if isinstance(answers, dict) and answers:
+            if set(answers.keys()) != {"decision"}:
+                raise _control_error("请选择「允许一次」或「拒绝」", 400, code="invalid_decision", not_submitted=True)
             vals = answers.get("decision")
             if isinstance(vals, list) and len(vals) == 1 and isinstance(vals[0], str):
                 raw = vals[0].strip()
@@ -1283,7 +1739,7 @@ class CodexHookServer:
             return "allow"
         if raw in ("拒绝", "decline", "deny"):
             return "deny"
-        raise codex_control.ControlError("请选择「允许一次」或「拒绝」", 400)
+        raise _control_error("请选择「允许一次」或「拒绝」", 400, code="invalid_decision", not_submitted=True)
 
     # -- hook event core
 
@@ -1338,49 +1794,105 @@ class CodexHookServer:
 
     def handle_event(self, event_name: str, payload: dict[str, Any] | None) -> str:
         """Process one Codex hook event and return the exact stdout string to print."""
+        return self._handle_event_internal(event_name, payload)
+
+    def _handle_event_internal(
+        self,
+        event_name: str,
+        payload: dict[str, Any] | None,
+        *,
+        pipe_closed: Callable[[], bool] | None = None,
+        needs_pipe_confirm: bool = False,
+        created_pending: list[_PendingHook] | None = None,
+    ) -> str:
         data = payload if isinstance(payload, dict) else {}
-        event = str(event_name or data.get("hook_event_name") or "").strip()
+        event = _normalize_event_name(event_name or data.get("hook_event_name") or "")
         is_stop = event.lower() == "stop"
 
         if not self.enabled:
             return "{}" if is_stop else ""
 
-        tid = str(data.get("session_id") or "").strip()
+        tid = str(data.get("session_id") or data.get("thread_id") or "").strip()
         if not tid:
             return "{}" if is_stop else ""
 
+        turn_id = str(data.get("turn_id") or "").strip()
         watching = self.is_watching(tid)
         with self._lock:
-            has_stop = self._stopping(tid, str(data.get("turn_id") or ""))
+            has_stop = self._stopping(tid, turn_id)
         has_queue = bool(callable(self._has_queued) and self._has_queued(tid))
 
         # An approval on a PC nobody is sitting at still belongs to the phone: hold it there. Every
         # other event keeps the instant empty reply when the phone is not looking.
         if event == "PermissionRequest" and not watching and not has_stop and self.is_desktop_away():
             self._log("Codex 批准：电脑前没人，先把这次批准交给手机，一直等")
-            return self._handle_permission_request(tid, str(data.get("turn_id") or ""), data,
-                                                   watching=False, away=True)
+            return self._handle_permission_request(
+                tid,
+                turn_id,
+                data,
+                watching=False,
+                away=True,
+                pipe_closed=pipe_closed,
+                needs_pipe_confirm=needs_pipe_confirm,
+                created_pending=created_pending,
+            )
         # 12-17: the person is in 遥应's console (even on another conversation): the card waits there, with buttons.
         if event == "PermissionRequest" and not watching and not has_stop and self.is_teleply_in_front():
             self._log("Codex 批准：遥应窗口在最前面，批准框留在遥应里")
-            return self._handle_permission_request(tid, str(data.get("turn_id") or ""), data,
-                                                   watching=False, console=True)
+            return self._handle_permission_request(
+                tid,
+                turn_id,
+                data,
+                watching=False,
+                console=True,
+                pipe_closed=pipe_closed,
+                needs_pipe_confirm=needs_pipe_confirm,
+                created_pending=created_pending,
+            )
         # Fast path: thread is not watched, not stopped, and has no queued messages -> instant empty.
         if not watching and not has_stop and not has_queue:
             return "{}" if is_stop else ""
 
-        turn_id = str(data.get("turn_id") or "")
         if event == "PreToolUse":
-            return self._handle_pre_tool_use(tid, turn_id, data, watching=watching)
+            return self._handle_pre_tool_use(
+                tid,
+                turn_id,
+                data,
+                watching=watching,
+                pipe_closed=pipe_closed,
+                needs_pipe_confirm=needs_pipe_confirm,
+                created_pending=created_pending,
+            )
         if event == "PermissionRequest":
-            return self._handle_permission_request(tid, turn_id, data, watching=watching)
+            return self._handle_permission_request(
+                tid,
+                turn_id,
+                data,
+                watching=watching,
+                pipe_closed=pipe_closed,
+                needs_pipe_confirm=needs_pipe_confirm,
+                created_pending=created_pending,
+            )
         if is_stop:
             return self._handle_stop(tid, data)
         return ""
 
-    def _handle_pre_tool_use(self, tid: str, turn_id: str, data: dict[str, Any], *, watching: bool) -> str:
+    def _handle_pre_tool_use(
+        self,
+        tid: str,
+        turn_id: str,
+        data: dict[str, Any],
+        *,
+        watching: bool,
+        pipe_closed: Callable[[], bool] | None = None,
+        needs_pipe_confirm: bool = False,
+        created_pending: list[_PendingHook] | None = None,
+    ) -> str:
         tool_name = str(data.get("tool_name") or "")
         tool_input = data.get("tool_input")
+
+        if turn_id and self._cancel_stale_pending(tid, keep_turn_id=turn_id, reason="turn_changed"):
+            self._notify_change(tid)
 
         if watching:
             self._record_progress(tid, "PreToolUse", data)
@@ -1411,10 +1923,20 @@ class CodexHookServer:
                 "turn_id": turn_id or None,
                 "questions": questions,
                 "status": "pending",
-                "answer_revision": _card_revision({}),
                 "editable": False,
             }
-            pending = _PendingHook(tid=tid, kind="native", card=card)
+            card["answer_revision"] = _question_card_revision(card)
+            tool_use_id = str(data.get("tool_use_id") or data.get("call_id") or "").strip()
+            pending = _PendingHook(
+                tid=tid,
+                kind="native",
+                card=card,
+                tool_use_id=tool_use_id,
+                pipe_closed=pipe_closed,
+                needs_pipe_confirm=needs_pipe_confirm,
+            )
+            if created_pending is not None:
+                created_pending.append(pending)
             with self._lock:
                 self._pending[card_id] = pending
             self._notify_change(tid)
@@ -1423,14 +1945,34 @@ class CodexHookServer:
                     self._on_waiting(tid, card)
                 except Exception:
                     pass
+            deadline = time.monotonic() + float(self.question_timeout)
+            answered = False
+            cancel_reason = "timeout"
             try:
-                answered = pending.done.wait(self.question_timeout)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    if pending.done.wait(min(self.hold_poll, remaining)):
+                        answered = True
+                        break
+                    if callable(pipe_closed) and pipe_closed():
+                        cancel_reason = "hook_disconnected"
+                        break
             finally:
                 with self._lock:
+                    if pending.done.is_set() and not pending.cancelled and pending.answers:
+                        answered = True
+                    else:
+                        pending.cancelled = True
+                        pending.done.set()
+                        pending.mark_delivered(False, cancel_reason)
                     self._pending.pop(card_id, None)
                 self._notify_change(tid)
             if not answered or pending.cancelled or not pending.answers:
                 return ""
+            if not pending.needs_pipe_confirm:
+                pending.mark_delivered(True)
             parts = []
             for q in questions:
                 qid = str(q["id"])
@@ -1457,18 +1999,27 @@ class CodexHookServer:
                 }
         return ""
 
-    def _handle_permission_request(self, tid: str, turn_id: str, data: dict[str, Any], *,
-                                   watching: bool, away: bool = False, console: bool = False) -> str:
+    def _handle_permission_request(
+        self,
+        tid: str,
+        turn_id: str,
+        data: dict[str, Any],
+        *,
+        watching: bool,
+        away: bool = False,
+        console: bool = False,
+        pipe_closed: Callable[[], bool] | None = None,
+        needs_pipe_confirm: bool = False,
+        created_pending: list[_PendingHook] | None = None,
+    ) -> str:
         """Hold one approval for the phone or 遥应's console: while one watches, while the PC's desk is empty, or
         while 遥应's own window is in front.
 
         Waiting ends on an answer from 遥应, on new keyboard/mouse input at the PC while another program's window is
         in front (the desktop dialog comes out at once; input into 遥应's own window keeps the card here, 12-17),
-        when the turn is stopped, or APPROVAL_SAFETY_MARGIN_SECONDS before Codex's hook timeout. Nothing here ever
-        answers on its own.
+        when the hook pipe disconnects, when the turn is stopped, or APPROVAL_SAFETY_MARGIN_SECONDS before Codex's
+        hook timeout. Nothing here ever answers on its own.
         """
-        if not watching and not away and not console:
-            return ""
         with self._lock:
             if self._stopping(tid, turn_id):
                 return json.dumps({
@@ -1477,21 +2028,42 @@ class CodexHookServer:
                         "decision": {"behavior": "deny", "message": "用户在手机上已停止这一轮。"},
                     }
                 }, ensure_ascii=False)
+        if not watching and not away and not console:
+            return ""
+        if turn_id and self._cancel_stale_pending(tid, keep_turn_id=turn_id, reason="turn_changed"):
+            self._notify_change(tid)
         tool_name = str(data.get("tool_name") or "")
         tool_input = data.get("tool_input")
-        approval_type, header, cmd, files, prompt = _describe_permission(tool_name, tool_input)
+        tool_use_id = str(data.get("tool_use_id") or data.get("call_id") or "").strip()
+        if tool_use_id:
+            with self._lock:
+                for cid, existing in list(self._pending.items()):
+                    if existing.tid == tid and existing.kind == "approval" and existing.tool_use_id == tool_use_id and not existing.done.is_set():
+                        if callable(existing.pipe_closed) and existing.pipe_closed():
+                            existing.cancelled = True
+                            existing.done.set()
+                            existing.mark_delivered(False, "hook_disconnected")
+                            self._pending.pop(cid, None)
+                        else:
+                            self._log("Codex 批准：收到重复的同一 tool_use_id 审批请求，忽略重复项")
+                            return ""
+
+        approval_type, header, cmd, files, prompt = _describe_permission(tool_name, tool_input, data)
+        reason = _permission_reason(data, tool_input, cmd)
+        cwd = _permission_cwd(data, tool_input)
         req_id = secrets.token_hex(8)
         card_id = f"approval:{turn_id or 'active'}:{req_id}"
-        card = {
+        card: dict[str, Any] = {
             "id": card_id,
             "request_id": req_id,
             "kind": "approval",
             "turn_id": turn_id or None,
             "status": "pending",
             "approval_type": approval_type,
-            "reason": "",
+            "tool_name": tool_name,
+            "reason": reason,
             "command": cmd,
-            "cwd": str(data.get("cwd") or ""),
+            "cwd": cwd,
             "files": files,
             "answerable": True,
             "question": prompt,
@@ -1503,11 +2075,20 @@ class CodexHookServer:
                 "options": [{"label": "允许一次"}, {"label": "拒绝"}],
                 "isOther": False,
             }],
-            "answer_revision": _card_revision({}),
             "editable": False,
         }
+        card["answer_revision"] = _approval_card_revision(card)
         hold_start = self.desktop_input_ticks()
-        pending = _PendingHook(tid=tid, kind="approval", card=card)
+        pending = _PendingHook(
+            tid=tid,
+            kind="approval",
+            card=card,
+            tool_use_id=tool_use_id,
+            pipe_closed=pipe_closed,
+            needs_pipe_confirm=needs_pipe_confirm,
+        )
+        if created_pending is not None:
+            created_pending.append(pending)
         with self._lock:
             self._pending[card_id] = pending
         self._notify_change(tid)
@@ -1519,13 +2100,19 @@ class CodexHookServer:
         # The hold is timed on the real clock (the thread really waits); self._clock only decides watching.
         deadline = time.monotonic() + self._approval_hold_limit()
         answered = False
+        cancel_reason = "timeout"
         try:
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    cancel_reason = "timeout"
                     break
                 if pending.done.wait(min(self.hold_poll, remaining)):
                     answered = True
+                    break
+                if callable(pipe_closed) and pipe_closed():
+                    cancel_reason = "hook_disconnected"
+                    self._log("Codex 批准：钩子管道已断开，取消等待中的批准卡片")
                     break
                 if self.desktop_input_since(hold_start):
                     if self.is_teleply_in_front():
@@ -1533,15 +2120,24 @@ class CodexHookServer:
                         # and from now on count only input that comes after this.
                         hold_start = self.desktop_input_ticks() or hold_start
                         continue
+                    cancel_reason = "desktop_takeover"
                     self._log("Codex 批准：电脑前有人在别的窗口动了键盘鼠标，马上把批准框交回 Codex")
                     break
         finally:
             with self._lock:
+                if pending.done.is_set() and not pending.cancelled and pending.decision in ("allow", "deny"):
+                    answered = True
+                else:
+                    pending.cancelled = True
+                    pending.done.set()
+                    pending.mark_delivered(False, cancel_reason)
                 self._pending.pop(card_id, None)
             self._notify_change(tid)
         # Never auto-approve: only explicit "allow" or "deny" from phone produces a decision.
         if not answered or pending.cancelled or pending.decision not in ("allow", "deny"):
             return ""
+        if not pending.needs_pipe_confirm:
+            pending.mark_delivered(True)
         decision_body: dict[str, Any] = {"behavior": pending.decision}
         if pending.decision == "deny":
             decision_body["message"] = APPROVAL_DENY_MESSAGE
@@ -1553,11 +2149,14 @@ class CodexHookServer:
         }, ensure_ascii=False)
 
     def _handle_stop(self, tid: str, data: dict[str, Any]) -> str:
+        turn_id = str(data.get("turn_id") or "").strip()
         with self._lock:
-            stopped = self._stopping(tid, str(data.get("turn_id") or ""))
+            stopped = self._stopping(tid, turn_id)
             self._stop_flags.pop(tid, None)
             self._active_commands.pop(tid, None)
             self._phone_turns.discard(tid)
+        if self._cancel_stale_pending(tid, match_turn_id=turn_id, reason="turn_ended"):
+            self._notify_change(tid)
         self._record_progress(tid, "Stop", data)
 
         if stopped or data.get("stop_hook_active") is True:
@@ -1649,6 +2248,8 @@ class CodexHookServer:
         import win32file
         import win32pipe
 
+        active_pending: list[_PendingHook] = []
+        wrote_ok = False
         try:
             header = _read_pipe_exact(handle, 4)
             if not header:
@@ -1666,16 +2267,27 @@ class CodexHookServer:
             event = str(req.get("event") or "") if isinstance(req, dict) else ""
             payload = req.get("payload") if isinstance(req, dict) and isinstance(req.get("payload"), dict) else {}
             self._record_env(payload, req.get('env') if isinstance(req, dict) else None)
-            stdout_text = self.handle_event(event, payload)
+            stdout_text = self._handle_event_internal(
+                event,
+                payload,
+                pipe_closed=lambda: _is_pipe_disconnected(handle),
+                needs_pipe_confirm=True,
+                created_pending=active_pending,
+            )
             resp = json.dumps({"stdout": stdout_text}, ensure_ascii=False).encode("utf-8")
-            _write_pipe_all(handle, struct.pack("<I", len(resp)) + resp)
-            try:
-                win32file.FlushFileBuffers(handle)
-            except Exception:
-                pass
+            wrote_ok = _write_pipe_all(handle, struct.pack("<I", len(resp)) + resp)
+            for pending in active_pending:
+                pending.mark_delivered(wrote_ok, "" if wrote_ok else "hook_disconnected")
+            if wrote_ok:
+                try:
+                    win32file.FlushFileBuffers(handle)
+                except Exception:
+                    pass
         except Exception:
-            pass
+            wrote_ok = False
         finally:
+            for pending in active_pending:
+                pending.mark_delivered(wrote_ok, "" if wrote_ok else "hook_disconnected")
             try:
                 win32pipe.DisconnectNamedPipe(handle)
             except Exception:

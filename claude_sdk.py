@@ -43,9 +43,21 @@ class SdkBusyError(SdkError):
 CLAUDE_USER_HOME = Path.home() / ".claude"
 PERMISSION_TO_CLI = dict(manual="default", ask="default", default="default",
                          acceptEdits="acceptEdits", plan="plan", auto="auto", dontAsk="dontAsk")
+_PERMISSION_ALIASES = {
+    "manual": "default",
+    "ask": "default",
+    "ask permissions": "default",
+    "default": "default",
+    "acceptedits": "acceptEdits",
+    "accept edits": "acceptEdits",
+    "accept_edits": "acceptEdits",
+    "plan": "plan",
+    "plan mode": "plan",
+    "auto": "auto",
+}
 CLI_TO_LABEL = {"default": "Ask permissions", "acceptEdits": "Accept edits", "plan": "Plan",
                 "auto": "Auto", "dontAsk": "Don't ask"}
-SAFE_NEW_PERMISSION_VALUES = ("manual", "ask", "auto", "plan")
+SAFE_NEW_PERMISSION_VALUES = ("manual", "ask", "default", "auto", "plan")
 
 
 def default_data_dir() -> Path:
@@ -327,10 +339,14 @@ def probe_usage(live: bool = False, *, data_dir: Path | None = None, exe: Path |
     return _lookup("usage", live, None, data_dir, exe)
 
 
-def _permission(value):
+def _permission(value, *, for_new: bool = False):
     """Normalize an explicitly allowed permission mode."""
-    mode = PERMISSION_TO_CLI.get(value)
-    if mode not in ("default", "acceptEdits", "plan", "auto"):
+    if not isinstance(value, str):
+        raise SdkError("不支持此权限模式")
+    key = value.strip()
+    mode = PERMISSION_TO_CLI.get(key) or _PERMISSION_ALIASES.get(key.lower())
+    allowed = ("default", "plan", "auto") if for_new else ("default", "acceptEdits", "plan", "auto")
+    if mode not in allowed:
         raise SdkError("不支持此权限模式")
     return mode
 
@@ -409,7 +425,7 @@ class SdkManager:
                 _save(self._index, self._sessions)
             except OSError:
                 pass
-        self._exe_finder = exe_finder or find_claude_exe
+        self._exe_finder = exe_finder
         self._opener = opener or getattr(os, "startfile", None)
         self._workers = {}
         self._cv = threading.Condition()
@@ -467,25 +483,29 @@ class SdkManager:
         s = item_or_id if isinstance(item_or_id, dict) else self.get_session(item_or_id)
         return find_transcript_path(s["cli"], s.get("cwd")) if s else None
 
+    def _resolve_exe(self):
+        return self._exe_finder() if self._exe_finder is not None else find_claude_exe()
+
     def probe_config(self, force=False, *, cwd=None):
         """Probe configuration using this manager's storage."""
-        return probe_config(force, cwd=cwd, data_dir=self.data_dir, exe=self._exe_finder())
+        return probe_config(force, cwd=cwd, data_dir=self.data_dir, exe=self._resolve_exe())
 
     def probe_commands(self, force=False, *, cwd=None):
         """Probe slash commands."""
-        return probe_commands(force, cwd=cwd, data_dir=self.data_dir, exe=self._exe_finder())
+        return probe_commands(force, cwd=cwd, data_dir=self.data_dir, exe=self._resolve_exe())
 
     def probe_usage(self, live=False):
         """Probe rate limits."""
-        return probe_usage(live, data_dir=self.data_dir, exe=self._exe_finder())
+        return probe_usage(live, data_dir=self.data_dir, exe=self._resolve_exe())
 
     def _start(self, s, resume):
         """Start and initialize a worker, retaining control of its pipes."""
+        s["permission_mode"] = _permission(s.get("permission_mode") or "default")
         args = ["--permission-prompt-tool", "stdio", "--resume" if resume else "--session-id", s["cli"]]
         for key, flag in [("model", "--model"), ("effort", "--effort"), ("permission_mode", "--permission-mode")]:
-            if s[key]:
+            if s.get(key):
                 args.extend([flag, s[key]])
-        w = _Worker(_spawn(self._exe_finder(), args, s["cwd"]))
+        w = _Worker(_spawn(self._resolve_exe(), args, s["cwd"]))
         self._workers[s["id"]] = w
         threading.Thread(target=self._listen, args=(s, w), daemon=True).start()
         self._begin(w, "initialize")
@@ -600,7 +620,7 @@ class SdkManager:
         """Create a persistent conversation and dispatch its first turn."""
         cli = str(uuid.uuid4())
         sid = "sdk_" + cli
-        mode = _permission(permission if permission is not None else "default")
+        mode = _permission(permission if permission not in (None, "") else "default", for_new=True)
         cwd = str(Path(cwd).resolve()) if str(cwd or "").strip() else _scratch_cwd(self.data_dir)
         selected = None
         if model or effort:
@@ -673,7 +693,10 @@ class SdkManager:
                 prompt = dict(token=token, tool_name=tool, input=copy.deepcopy(req.get("input", {})),
                               title=questions[0]["question"] if questions else tool, questions=copy.deepcopy(questions),
                               choices=[dict(c, name=c["label"], token=f"{token}/{i}") for i, c in enumerate(choices)])
-            mode = s["permission_mode"]
+            try:
+                mode = _permission(s.get("permission_mode") or "default")
+            except SdkError:
+                mode = "default"
             mode_label = CLI_TO_LABEL[mode]
             mode_options = [dict(name=label, label=label, value=m)
                             for m, label in CLI_TO_LABEL.items() if m != "dontAsk"]
@@ -700,7 +723,11 @@ class SdkManager:
                   for m in conf["models"]]
         efforts = [dict(name=e["label"], value=e["id"], raw=e["id"], selected=e["id"] == (s["effort"] or current["default_effort"]))
                    for e in current.get("efforts", [])]
-        modes = [dict(name=label, value=mode, description="", selected=mode == s["permission_mode"])
+        try:
+            current_mode = _permission(s.get("permission_mode") or "default")
+        except SdkError:
+            current_mode = "default"
+        modes = [dict(name=label, value=mode, description="", selected=mode == current_mode)
                  for mode, label in CLI_TO_LABEL.items() if mode != "dontAsk"]
         fast_ok = bool(current.get("supports_fast")) and not conf["fast_mode_disabled_reason"]
         fast_info = dict(available=fast_ok, selected=bool(s["fast"]), state="on" if s["fast"] else "off",

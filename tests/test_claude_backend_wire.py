@@ -297,7 +297,10 @@ def test_settings_permission_history_invalidation_and_hook_skip(backend, monkeyp
             agent.prepare_new_submission(svc, "r", {}, {"settings": {"permission": bad}})
 
     data = dict(folder="project", attachments=[], compiled="audit", settings={"model": "opus", "effort": "max"})
-    agent.prepare_new_submission(svc, "r", data, {"settings": {"model": "opus", "effort": "max", "permission": "auto"}})
+    selection = {"settings": {"model": "opus", "effort": "max", "permission": "auto"}}
+    with pytest.raises(chats.InputNotSubmitted, match="Auto.*确认"):
+        agent.prepare_new_submission(svc, "r", data, selection)
+    agent.prepare_new_submission(svc, "r", data, {**selection, "permission_confirmed": True})
     assert data["permission"] == "auto"
     sdk.create_session.return_value = dict(id="sdk_abc", title="audit", cli="abc")
     agent.run_new(svc, "r", data, Mock())

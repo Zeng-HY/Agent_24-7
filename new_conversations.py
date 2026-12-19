@@ -220,8 +220,13 @@ class NewConversations:
                 parent_app,parent_id=endpoint(body['parent'])
                 _agent(parent_app)
                 supplied['parent']={'app':parent_app,'id':parent_id}
+            raw_settings=body.get('settings') if isinstance(body.get('settings'),dict) else {}
+            permission=body.get('permission')
+            settings_permission=raw_settings.get('permission') if permission in (None,'') and raw_settings.get('permission') not in (None,'') else None
             if not supplied['permission']:
-                supplied.pop('permission');supplied.pop('permission_confirmed')
+                supplied.pop('permission')
+                if settings_permission is None:
+                    supplied.pop('permission_confirmed')
             if not supplied['projectless']:supplied.pop('projectless')  # as stored before projectless existed
             if not supplied['settings']:supplied.pop('settings')  # and before the model could be picked
             if body.get('silent') is True:supplied['silent']=True
@@ -231,9 +236,9 @@ class NewConversations:
             app=body.get('app');projectless=body.get('projectless') is True
             agent=_agent(app)
             chosen=self._settings(app,body.get('settings'))
-            permission=body.get('permission')
-            if permission:
-                agent.validate_new_permission(permission,body.get('permission_confirmed') is True)
+            effective_permission=permission if permission not in (None,'') else settings_permission
+            if effective_permission is not None:
+                agent.validate_new_permission(effective_permission,body.get('permission_confirmed') is True)
             if projectless:
                 if not agent.can('new_projectless'):raise chats.ChatError(agent.new_projectless_error())
                 folder=''  # projectless folder allocated in prepare_new_submission once sound

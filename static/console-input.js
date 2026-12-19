@@ -27,8 +27,20 @@
     return {intent, turn: initial.turn || (state?.running ? decision(me.app,state).turn : null)};
   }
 
+  const PLAN_PLACEHOLDER = '请执行这份计划。';
+  function isPlanRecord(item) {
+    if (!item || typeof item !== 'object') return false;
+    if (item.plan_exec || item.plan_id || item.body?.plan_id || item.submission?.plan_id) return true;
+    if (item.app === 'codex') {
+      const original = String(item.originalText ?? '').trim();
+      const text = String(item.text ?? '').trim();
+      if (original === PLAN_PLACEHOLDER || text === PLAN_PLACEHOLDER) return true;
+    }
+    return false;
+  }
+
   async function restoreRejected(me, item, version) {
-    if (!item || !cur || chatKey(cur) !== chatKey(me) || version !== workspaceUI.version ||
+    if (!item || isPlanRecord(item) || !cur || chatKey(cur) !== chatKey(me) || version !== workspaceUI.version ||
         workspaceUI.composing || $('cvText').value || codexUI.attachmentCount() || window.referencesUI?.count()) return;
     workspaceUI.setDraftId(item.draft_id);
     $('cvText').value = item.originalText;
@@ -40,6 +52,105 @@
   }
 
   const checking = new WeakSet();
+  const retryingPlans = new Set();
+  function isRetryingPlan(me, planId = '') {
+    if (!me) return false;
+    const key = chatKey(me);
+    return retryingPlans.has(key) || (!!planId && retryingPlans.has(key + ':' + planId));
+  }
+  async function retryPlan(me, planId, opts = {}) {
+    const target = me || cur;
+    const pid = typeof planId === 'string' ? planId.trim() : '';
+    if (!target || !cur || chatKey(cur) !== chatKey(target) || target.app !== 'codex') return false;
+    if (!pid) {
+      toast('这条旧记录缺少原计划编号，请刷新后在原计划卡片中重新执行', true);
+      return false;
+    }
+    const key = chatKey(target), lockKey = key + ':' + pid;
+    if (sending || checking.has(cur) || retryingPlans.has(key) || retryingPlans.has(lockKey)) return false;
+    if (window.newChatUI?.isPreview(cur)) return false;
+    if (window.activityUI?.isStopping?.(target)) {
+      toast('正在停止这一轮，请等结果确认后再执行计划', true);
+      return false;
+    }
+    const pending = pendingSends.get(key);
+    if (['sending', 'unconfirmed'].includes(pending?.state)) {
+      toast('上一条消息结果尚未确认，请先核对，不会自动重发', true);
+      return false;
+    }
+    const blocker = window.workspaceUI?.planRetryBlocker?.(target, pid, opts.rid);
+    if (blocker) {
+      toast(blocker, true);
+      return false;
+    }
+    if (typeof window.codexUI?.retryPlan !== 'function') {
+      toast('当前页面不支持直接重发计划，请刷新后在计划卡片中重新执行', true);
+      return false;
+    }
+    retryingPlans.add(key);
+    retryingPlans.add(lockKey);
+    if (typeof hideNote === 'function') hideNote();
+    if (opts.button) {
+      opts.button.disabled = true;
+      opts.button.setAttribute('aria-busy', 'true');
+    }
+    window.workspaceUI?.syncPlanRetryButtons?.();
+    updateSendButton();
+    try {
+      const state = await api('/api/codex/state?id=' + encodeURIComponent(target.id) + '&fresh=1&silent=1', null, 20000);
+      if (!cur || chatKey(cur) !== key) return false;
+      if (typeof window.codexUI?.applyState === 'function') {
+        try { await window.codexUI.applyState(target, state); } catch {}
+      }
+      if (!cur || chatKey(cur) !== key) return false;
+      if (!state || state.available === false) {
+        toast(state?.reason || 'Codex 状态暂时不可用，无法核实计划，未执行', true);
+        return false;
+      }
+      if (state.running || state.compacting) {
+        toast('当前轮次仍在运行，请等结束后再核对计划', true);
+        return false;
+      }
+      if (Array.isArray(state.questions) && state.questions.some(q => q?.status === 'pending')) {
+        toast('请先处理待回答的问题，再核对计划', true);
+        return false;
+      }
+      if (Array.isArray(state.queued) && state.queued.length) {
+        toast('当前还有排队消息，请等结束后再核对计划', true);
+        return false;
+      }
+      const livePlan = state.plan;
+      if (!livePlan || !livePlan.ready || livePlan.id !== pid) {
+        toast(livePlan?.ready && livePlan.id && livePlan.id !== pid
+          ? '这份计划已更新，请核对最新计划后再执行'
+          : '这份计划已失效或已执行，请核对最新状态', true);
+        return false;
+      }
+      const freshPending = pendingSends.get(key);
+      if (sending || ['sending', 'unconfirmed'].includes(freshPending?.state)) {
+        toast('上一条消息结果尚未确认，请先核对，不会自动重发', true);
+        return false;
+      }
+      const freshBlocker = window.workspaceUI?.planRetryBlocker?.(target, pid, opts.rid);
+      if (freshBlocker) {
+        toast(freshBlocker, true);
+        return false;
+      }
+      return await window.codexUI.retryPlan(cur, pid);
+    } catch (e) {
+      if (!e?.handled) toast(e?.message || '无法核实计划状态，未执行', true);
+      return false;
+    } finally {
+      retryingPlans.delete(key);
+      retryingPlans.delete(lockKey);
+      if (opts.button?.isConnected) {
+        opts.button.disabled = false;
+        opts.button.removeAttribute('aria-busy');
+      }
+      window.workspaceUI?.syncPlanRetryButtons?.();
+      if (cur && chatKey(cur) === key) updateSendButton();
+    }
+  }
   function hasCandidate(fresh) {
     return [fresh ? 'newSuggestions' : 'referenceSuggestions', 'consoleSlashPalette']
       .some(id => $(id) && !$(id).hidden);
@@ -61,7 +172,7 @@
   }
   async function main(requested) {
     if(!cur)return toast('请选择会话',true);
-    if (sending || checking.has(cur) || window.newChatUI?.isPreview(cur) || window.workspaceUI?.composing) return;
+    if (sending || checking.has(cur) || isRetryingPlan(cur) || window.newChatUI?.isPreview(cur) || window.workspaceUI?.composing) return;
     if (hasCandidate(false) || composing.has($('cvText'))) return;
     if (!$('cvText').value.trim() && !window.codexUI?.attachmentCount()) return;
     const action = mainAction(requested);
@@ -109,7 +220,7 @@
     const draft = !!(field && (field.value.trim() || composing.has(field) || window.workspaceUI?.composing ||
       window.codexUI?.attachmentCount() || window.referencesUI?.count() || window.codexUI?.blocked()));
     const row = primary?.closest('.cv-row');
-    const busy = sending || checking.has(cur) || !!window.filesUI?.picking?.(cur);
+    const busy = sending || checking.has(cur) || isRetryingPlan(cur) || !!window.filesUI?.picking?.(cur);
     const stopMode = (state?.running || stopping) && !draft && !busy && !window.newChatUI?.isPreview(cur);
     if (row) row.dataset.primaryAction = stopMode ? 'stop' : 'send';
     if (primary && busy) primary.disabled = true;
@@ -122,6 +233,7 @@
       queue.disabled = (primary ? primary.disabled : false) || stopping || !!queued.reason;
     }
     if (primary) primary.disabled ||= !!action.reason;
+    window.workspaceUI?.syncPlanRetryButtons?.();
   }
 
   function key(e, submit, candidate) {
@@ -155,6 +267,6 @@
     }
   }, true);
   function primary() { return main(null); }
-  window.consoleInput = {desktop, decision, verify, main, primary, paint, key, restoreRejected};
+  window.consoleInput = {desktop, decision, verify, main, primary, paint, key, restoreRejected, retryPlan, isRetryingPlan};
   updateSendButton();
 })();

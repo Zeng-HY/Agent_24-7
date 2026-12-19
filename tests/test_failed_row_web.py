@@ -114,7 +114,9 @@ def test_text_gets_first_line(scene):
     message = "示例文"*10
     rows = seed(scene, [dict(text=message)])
     expect(rows.locator(".mono-waiting-title")).to_have_text(message[:16]+"…")
-    got = rows.locator(".mono-waiting-title").evaluate("""el => {
+    expect(rows.locator(".mono-waiting-title")).to_be_visible()
+    got = scene.page.evaluate("""() => {
+        const el = document.querySelector(".mono-waiting-failed .mono-waiting-title");
         const a = el.getBoundingClientRect(), b = el.parentElement.querySelector('.mono-waiting-conv').getBoundingClientRect();
         return {width: Math.round(a.width), below: b.top >= a.bottom - 1};
     }""")

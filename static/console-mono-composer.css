@@ -170,9 +170,16 @@ html[data-console="1"][data-console-design="mono"] {
     }
     & .new-composer { padding: 11px 12px 10px !important; }
     & .new-composer textarea, & .new-composer textarea:focus { min-height: 72px; }
-    & .new-composer-bar { flex-wrap: wrap; gap: 3px; margin-top: 2px; }
-    & .new-composer-bar > .hint { flex: 1 0 0; }
-    & .console-new-options-grid { display: contents; }
+    & .new-composer-bar { flex-wrap: nowrap; align-items: center; gap: 3px; margin-top: 2px; }
+    & .new-composer-bar > .hint { display: none; }
+    & .console-new-options-grid {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      flex: 1 1 0;
+      min-width: 0;
+      gap: 3px;
+    }
     & .is-recording .console-new-options-grid { display: none; }
     & .new-folder {
       flex: 0 1 auto;
@@ -199,6 +206,22 @@ html[data-console="1"][data-console-design="mono"] {
     }
     & #newFolderChoice { max-width: min(19ch, 100%); }
     & #newModelChoice { max-width: min(31ch, 100%); }
+    & #newPermissionChoice { max-width: min(24ch, 100%); }
+    & #newPermissionChoice[data-permission-state="selected"] {
+      color: var(--mono-tx);
+      background: var(--mono-act);
+      & strong { font-weight: 500; }
+    }
+    & #newPermissionChoice[data-permission-state="selected-confirm"] {
+      color: var(--mono-wait);
+      background: color-mix(in srgb, var(--mono-wait) 13%, transparent);
+      & strong { font-weight: 500; }
+      &:hover {
+        color: var(--mono-wait);
+        background: color-mix(in srgb, var(--mono-wait) 19%, transparent);
+      }
+    }
+    & #newPermissionChoice[data-permission-state="global-risk"] { color: var(--mono-wait); }
     & :is(#newFolderPath,#newPermissionDetail) { display: none; }
     & .new-permission-note {
       margin: 0 4px;
@@ -206,6 +229,7 @@ html[data-console="1"][data-console-design="mono"] {
       font: 400 12px/1.55 var(--mono-font);
       overflow-wrap: anywhere;
     }
+    & .new-permission-note:is([data-state="selected-confirm"],[data-state="global-risk"]) { color: var(--mono-wait); }
     & .new-composer-bar :is(#newAdd,#newBtn,.mic-btn) {
       flex: none;
       width: 28px;

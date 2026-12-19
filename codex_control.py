@@ -1227,7 +1227,19 @@ class Bridge:
         finally:
             con.close()
 
-    def _begin(self, rid, tid, body):
+    def plan_branch(self, tid, plan_id):
+        """The source has no new turn when the plan started in a separate branch."""
+        if not (self.data_root / "delivery.sqlite").exists():
+            return None
+        with self._db() as con:
+            row = con.execute(
+                "SELECT json_extract(result,'$.branch_id') FROM deliveries "
+                "WHERE thread=? AND state='accepted' AND json_extract(data,'$.plan_id')=? LIMIT 1",
+                (tid, plan_id),
+            ).fetchone()
+        return row[0] if row else None
+
+    def _begin(self, rid, tid, body, *, plan_prompt=None):
         if not recordable(rid):
             raise ControlError("无效的发送请求编号", 400)
         fingerprint = hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -1236,7 +1248,7 @@ class Bridge:
             old = con.execute("SELECT thread,fingerprint,state,result FROM deliveries WHERE id=?", (rid,)).fetchone()
             if old:
                 if old[0] != tid or old[1] != fingerprint:
-                    raise ControlError("请求编号已用于其他内容")
+                    raise ControlError("请求编号已用于其他内容", 409, code="request_id_conflict")
                 if old[2] in ("accepted", "queued", "cancelled", "rejected"):
                     return json.loads(old[3])
                 raise ControlError("这次请求已提交过，结果尚未确认；请检查对话，不会重复发送")
@@ -1257,7 +1269,12 @@ class Bridge:
             prior = con.execute("SELECT count(*) FROM deliveries WHERE thread=? AND json_extract(data,'$.draft_id')=?",
                                 (tid, draft)).fetchone()[0] if draft else 0
             stored = {**stored, "draft_id": draft, "attempts": prior + 1}
-            con.execute("INSERT INTO deliveries VALUES (?,?,?,?,?,?,?)", (rid, tid, fingerprint, "dispatching", "{}", json.dumps(stored,ensure_ascii=False), time.time()))
+            # A desktop timeout may be followed by a late self-delegation. Only the
+            # verified plan is evidence of receipt. Keep the client fingerprint unchanged.
+            initial = {"compiled_prompt": plan_prompt} if plan_prompt else {}
+            con.execute("INSERT INTO deliveries VALUES (?,?,?,?,?,?,?)",
+                        (rid, tid, fingerprint, "dispatching", json.dumps(initial),
+                         json.dumps(stored, ensure_ascii=False), time.time()))
         return None
 
     def _finish(self, rid, result):

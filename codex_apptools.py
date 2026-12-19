@@ -819,6 +819,16 @@ def latest_turn_state(path: Path | None) -> dict[str, Any]:
         if kind == "turn_context":
             tid = payload.get("turn_id")
             if tid:
+                collaboration = payload.get("collaboration_mode") or {}
+                info["plan_context"] = {
+                    "turn_id": tid,
+                    "mode": collaboration.get("mode") if isinstance(collaboration, dict) else None,
+                    "cwd": payload.get("cwd"),
+                    "sandbox": payload.get("sandbox_policy"),
+                    "policy": payload.get("approval_policy"),
+                    "reviewer": payload.get("approvals_reviewer"),
+                }
+            if tid:
                 if tid != info.get("turn_id"):
                     info.pop("native_plan", None)
                 info["turn_id"] = tid
@@ -1749,6 +1759,10 @@ class AppToolsBridge:
             import codex_mobile
             if not running and kind=="idle" and not waiting and not queued:
                 result["plan"] = self.native.confirmable_plan(tid, file_state)
+                if result["plan"]:
+                    child = self.legacy.plan_branch(tid, result["plan"]["id"])
+                    if child:
+                        result["plan"].update(ready=False, branch_id=child)
             result["mobile_actions"] = codex_mobile.actions(tid, result["catalog"])
             result.update(self.native.notice_for(tid))
             if hook_notice:
@@ -1767,11 +1781,21 @@ class AppToolsBridge:
             self._status_cache[tid] = (self._clock(), result, status_sig)
             return dict(result)
         except (codex_control.ControlError, chats.ChatError, OSError) as exc:
+            # A live hook waits on its own local connection. A failed metadata
+            # read must not discard it, or enable sends on an unknown thread.
+            pending = []
+            if self.hooks is not None:
+                try:
+                    pending = [c for c in self._build_questions(tid, None, [])
+                               if c.get("status") == "pending" and c.get("kind") == "approval"]
+                except (codex_control.ControlError, chats.ChatError, OSError):
+                    pass
             return {
                 "available": False,
                 "route": "apptools",
                 "reason": str(exc),
-                "questions": [],
+                "status": "waiting" if pending else "unknown",
+                "questions": pending,
                 "plan": None,
                 "catalog": codex_control.catalog(),
                 "queued": [
@@ -1793,11 +1817,42 @@ class AppToolsBridge:
     def _build_questions(self, tid: str, active_turn_id: str | None, active_flags: list[str]) -> list[dict]:
         cards: list[dict] = []
         if self.hooks is not None:
-            cards.extend(self.hooks.pending_cards(tid))
+            hook_cards = list(self.hooks.pending_cards(tid))
+            active = self.native.current(tid)
+            if active is not None and not active.terminal.is_set():
+                managed_turn = str(active.turn or active_turn_id or "").strip()
+                if managed_turn:
+                    hook_cards = [
+                        c
+                        for c in hook_cards
+                        if not c.get("turn_id") or str(c.get("turn_id")) == managed_turn
+                    ]
+            cards.extend(hook_cards)
         has_approval_card = any(c.get("kind") == "approval" and c.get("status") == "pending" for c in cards)
         has_question_card = any(c.get("kind") == "native" and c.get("status") == "pending" for c in cards)
-        notice = self._hook_notice()
-        suffix = f"（{notice}）" if notice else ""
+        approval_notice = self._hook_notice()
+        question_notice = approval_notice
+        if self.hooks is not None:
+            if getattr(self.hooks, "enabled", True) is False:
+                disabled_note = "遥应的 Codex 钩子已关闭，暂时不能在遥应里批准或回答"
+                approval_notice = disabled_note
+                question_notice = disabled_note
+            else:
+                trust_fn = getattr(self.hooks, "trust_status", None)
+                trust_state = trust_fn() if callable(trust_fn) else ""
+                if trust_state == "not_installed":
+                    missing_note = "遥应的 Codex 钩子还没装上，请重启遥应或检查 Codex 设置 → Hooks"
+                    approval_notice = missing_note
+                    question_notice = missing_note
+                elif trust_state == "pending_trust":
+                    ev_fn = getattr(self.hooks, "is_event_trusted", None)
+                    if callable(ev_fn):
+                        if ev_fn("PermissionRequest"):
+                            approval_notice = ""
+                        if ev_fn("PreToolUse"):
+                            question_notice = ""
+        approval_suffix = f"（{approval_notice}）" if approval_notice else ""
+        question_suffix = f"（{question_notice}）" if question_notice else ""
         if "waitingOnApproval" in active_flags and not has_approval_card:
             cards.append({
                 "id": f"approval:{active_turn_id or 'active'}:desktop",
@@ -1811,14 +1866,14 @@ class AppToolsBridge:
                 "cwd": "",
                 "files": [],
                 "answerable": False,
-                "question": "在等你在电脑上批准" + suffix,
+                "question": "在等你在电脑上批准" + approval_suffix,
                 "choices": [],
             })
         if "waitingOnUserInput" in active_flags and not has_question_card:
             cards.append({
                 "id": f"native:{active_turn_id or 'active'}:desktop",
                 "request_id": "desktop-question",
-                "kind": "approval",
+                "kind": "native",
                 "turn_id": active_turn_id,
                 "status": "pending",
                 "approval_type": "other",
@@ -1827,14 +1882,22 @@ class AppToolsBridge:
                 "cwd": "",
                 "files": [],
                 "answerable": False,
-                "question": "在等你在电脑上回答" + suffix,
+                "question": "在等你在电脑上回答" + question_suffix,
                 "choices": [],
             })
         for q in cards:
-            q.setdefault(
-                "answer_revision",
-                hashlib.sha256(json.dumps(q.get("answers", {}), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16],
-            )
+            if not q.get("answer_revision"):
+                rev_seed = {
+                    "id": q.get("id", ""),
+                    "kind": q.get("kind", ""),
+                    "turn_id": q.get("turn_id"),
+                    "question": q.get("question", ""),
+                    "choices": q.get("choices", []),
+                    "answers": q.get("answers", {}),
+                }
+                q["answer_revision"] = hashlib.sha256(
+                    json.dumps(rev_seed, sort_keys=True, ensure_ascii=False).encode()
+                ).hexdigest()[:16]
             q.setdefault("editable", False)
         return cards
 
@@ -2198,20 +2261,121 @@ class AppToolsBridge:
         return result
 
     def answer(self, body: dict) -> dict:
-        tid = str(body.get("id", ""))
-        active = self.native.current(tid)
-        if active and str(body.get("question_id") or "").startswith("server:"):
-            return active.answer(body)
-        if self.hooks is None or not getattr(self.hooks, "is_trusted", lambda: False)():
+        if not isinstance(body, dict):
+            raise AppToolsError("答复内容格式无效", 400, code="invalid_answer", not_submitted=True)
+        tid = str(body.get("id") or "").strip()
+        qid = str(body.get("question_id") or "").strip()
+        rid = str(body.get("request_id") or "").strip()
+        ledger_rid = rid if codex_control.recordable(rid) else ""
+
+        if not tid or not qid:
+            raise AppToolsError("缺少对话或审批编号", 400, code="invalid_answer", not_submitted=True)
+
+        # Reserve before writing an RPC reply. This prevents simultaneous requests
+        # from using one request id for two approvals, even across transports.
+        if ledger_rid:
+            try:
+                prior = self.legacy._begin(ledger_rid, tid, body)
+            except codex_control.ControlError as exc:
+                raise AppToolsError(str(exc), exc.status, code=exc.code or "answer_unconfirmed",
+                                    not_submitted=exc.code == "request_id_conflict") from None
+            if prior is not None:
+                if prior.get("delivery_state") == "rejected":
+                    raise AppToolsError(prior.get("text") or "未提交", 409,
+                                        code=prior.get("last_error_code", ""), not_submitted=True)
+                return prior
+        try:
+            result = self._answer_once(tid, qid, body)
+        except codex_control.ControlError as exc:
+            not_sub = bool(getattr(exc, "not_submitted", True))
+            if ledger_rid and not_sub:
+                codex_control.reject_delivery(self.legacy, ledger_rid, exc)
+            if isinstance(exc, AppToolsError):
+                raise
+            raise AppToolsError(str(exc), exc.status, code=exc.code or "hook_answer_error",
+                                not_submitted=not_sub) from None
+        finally:
+            self._status_cache.pop(tid, None)
+        if ledger_rid:
+            self.legacy._finish(ledger_rid, result)
+        return result
+
+    def _answer_once(self, tid: str, qid: str, body: dict) -> dict:
+        if qid.startswith("server:"):
+            from archives import ArchiveError
+            import codex_session
+
+            active = self.native.current(tid)
+            if active is None or active.terminal.is_set():
+                raise AppToolsError(
+                    "这项审批已失效或本轮已结束，请刷新核对",
+                    409,
+                    code="pending_expired",
+                    not_submitted=True,
+                )
+            try:
+                return active.answer(body)
+            except codex_session.CodexRefused as exc:
+                raise AppToolsError(str(exc), exc.status, code="answer_refused", not_submitted=True) from None
+            except ArchiveError as exc:
+                raise AppToolsError(str(exc), exc.status, code="session_disconnected") from None
+
+        if self.hooks is None:
             raise AppToolsError(
                 "请在电脑上批准或回答（在 Codex 设置 → Hooks 信任遥应钩子后，才能从手机处理）",
                 409,
                 code="hooks_not_trusted",
                 not_submitted=True,
             )
-        result = self.hooks.submit_answer(tid, body)
-        self._status_cache.pop(tid, None)
-        return result
+        if getattr(self.hooks, "enabled", True) is False:
+            raise AppToolsError(
+                "遥应的 Codex 钩子已关闭，请在电脑上批准或回答",
+                409,
+                code="hooks_not_trusted",
+                not_submitted=True,
+            )
+
+        def _check_trusted(fn_name: str, *args: Any) -> bool | None:
+            fn = getattr(self.hooks, fn_name, None)
+            if not callable(fn):
+                return None
+            try:
+                return bool(fn(*args, fresh=True))
+            except TypeError:
+                return bool(fn(*args))
+
+        trusted = _check_trusted("is_trusted")
+        if not trusted:
+            event_name = ""
+            if qid.startswith("approval:"):
+                event_name = "PermissionRequest"
+            elif qid.startswith("native:"):
+                event_name = "PreToolUse"
+            if event_name and _check_trusted("is_event_trusted", event_name) is True:
+                trusted = True
+        if not trusted:
+            trust_state = ""
+            trust_fn = getattr(self.hooks, "trust_status", None)
+            if callable(trust_fn):
+                try:
+                    trust_state = str(trust_fn(fresh=True) or "")
+                except TypeError:
+                    trust_state = str(trust_fn() or "")
+            if trust_state == "not_installed":
+                msg = "请在电脑上批准或回答（遥应的 Codex 钩子还没装上，请重启遥应或检查 Codex 设置 → Hooks）"
+            else:
+                msg = "请在电脑上批准或回答（在 Codex 设置 → Hooks 信任遥应钩子后，才能从手机处理）"
+            raise AppToolsError(msg, 409, code="hooks_not_trusted", not_submitted=True)
+
+        if qid.endswith(":desktop"):
+            raise AppToolsError(
+                "这一项需要在电脑上的 Codex 里批准或回答",
+                409,
+                code="answer_in_vendor_app",
+                not_submitted=True,
+            )
+
+        return self.hooks.submit_answer(tid, body)
 
     def confirm_open(self, tid: str, seconds: float = 5.0, step: float = 0.5) -> dict:
         deadline = self._clock() + seconds
@@ -2378,7 +2542,7 @@ class AppToolsBridge:
                     body = json.loads(raw_data or "{}")
                 except ValueError:
                     continue
-                if body.get("question_id") or body.get("action") or command_receipt(body,result):
+                if body.get("question_id") or body.get("action") or body.get("plan_branch") or command_receipt(body,result):
                     continue
                 ev_mid = (result.get("evidence") or {}).get("message_id")
                 if ev_mid:
@@ -2389,7 +2553,7 @@ class AppToolsBridge:
                     continue
                 if rid in by_req:
                     continue
-                prompt = result.get("compiled_prompt") or body.get("text") or ""
+                prompt = result.get("compiled_prompt") or ("" if body.get("plan_id") else body.get("text")) or ""
                 if prompt:
                     pending.append((rid, result, body, prompt))
             if not pending:
@@ -2466,14 +2630,14 @@ class AppToolsBridge:
             if still_queued:
                 return {**codex_control.delivery_fields(body), "state": "queued", "request_id": rid, "result": result}
 
-        if command_receipt(body,result):
+        if body.get("plan_branch") or command_receipt(body,result):
             return {**codex_control.delivery_fields(body),'state':status,'request_id':rid,'result':result}
 
         # Check rollout transcript for matching self-delegation / hook_prompt to upgrade ack -> delivered
         existing_ev = result.get("evidence") or {}
         if existing_ev.get("message_id"):
             self._link_delivery(tid, rid, existing_ev)
-        prompt = result.get("compiled_prompt") or body.get("text") or ""
+        prompt = result.get("compiled_prompt") or ("" if body.get("plan_id") else body.get("text")) or ""
         if status in ("dispatching", "accepted", "queued") and prompt and not existing_ev.get("message_id"):
             evidence = find_delegation_delivery(
                 self._thread_file(tid),

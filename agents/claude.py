@@ -226,6 +226,76 @@ def _own_turn_running(tid: str) -> bool:
     return bool(cli_id and claude_headless.is_busy_headless(cli_id))
 
 
+def _use_quiet_state(tid: str) -> bool:
+    """Use native quiet state while a windowless turn runs or for headless-only sessions without a desktop tab."""
+    try:
+        item = chats.find("claude", tid)
+    except chats.ChatError:
+        return False
+    cli_id = str(item.get("cli") or (tid[6:] if tid.startswith("local_") else "")).strip()
+    busy = bool(cli_id and claude_headless.is_busy_headless(cli_id))
+    return busy or item.get("headless") is True
+
+
+_NEW_PERMISSION_ALIASES = {
+    "manual": "manual",
+    "default": "manual",
+    "ask": "ask",
+    "ask permissions": "ask",
+    "auto": "auto",
+    "plan": "plan",
+    "plan mode": "plan",
+}
+
+
+def _normalize_new_permission(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return _NEW_PERMISSION_ALIASES.get(value.strip().lower())
+
+
+def _merge_new_permissions(raw_perms, *, include_standard: bool) -> dict:
+    from claude_control import new_permissions
+    base = new_permissions([])
+    std_by_val = {opt["value"]: opt for opt in base["options"]}
+    perms = dict(raw_perms) if isinstance(raw_perms, dict) else {}
+    existing = perms.get("options") if isinstance(perms.get("options"), list) else []
+    merged: list[dict] = []
+    seen: set[str] = set()
+    for opt in existing:
+        if not isinstance(opt, dict):
+            continue
+        val = _normalize_new_permission(opt.get("value"))
+        if val is None:
+            continue
+        if include_standard and val == "ask":
+            val = "manual"
+        if val in seen:
+            continue
+        seen.add(val)
+        std = std_by_val.get("manual" if val == "ask" else val, {})
+        raw_name = str(opt.get("name") or "").strip()
+        if include_standard and val == "manual" and raw_name.lower() in ("", "ask", "ask permissions", "default"):
+            name = std.get("name", "Manual")
+        else:
+            name = raw_name or (val.title() if val == "ask" else std.get("name", val.title()))
+        merged.append({
+            "value": val,
+            "name": name,
+            "description": opt.get("description") if opt.get("description") is not None else std.get("description", ""),
+            "confirm": val == "auto",
+        })
+    if include_standard or not merged:
+        for val in ("auto", "manual", "plan"):
+            if val not in seen:
+                merged.append(dict(std_by_val[val]))
+    return {
+        **base,
+        **{k: v for k, v in perms.items() if k != "options" and v not in (None, "")},
+        "options": merged,
+    }
+
+
 _ACTIVE_SDK = None
 
 
@@ -929,11 +999,29 @@ class ClaudeAgent(Agent):
 
     # -- new conversation hooks
 
+    @staticmethod
+    def _sdk_has_exe(sdk) -> bool:
+        if sdk is None:
+            return False
+        finder = vars(sdk).get("_exe_finder") if hasattr(sdk, "__dict__") else None
+        if callable(finder):
+            return bool(finder())
+        import claude_sdk
+        return bool(claude_sdk.find_claude_exe())
+
+    def _has_backend_runtime(self, svc) -> bool:
+        sdk = vars(svc).get("claude_sdk") if hasattr(svc, "__dict__") else None
+        if sdk is None:
+            ctrl = vars(svc).get("claude") if hasattr(svc, "__dict__") else None
+            sdk = vars(ctrl).get("sdk") if hasattr(ctrl, "__dict__") else None
+        return self._sdk_has_exe(sdk)
+
     def new_options(self, svc) -> dict:
         import claude_headless
         from claude_control import new_permissions
-        if svc.claude:
-            options = svc.claude.new_options()
+        ctrl = vars(svc).get("claude") if hasattr(svc, "__dict__") else getattr(svc, "claude", None)
+        if ctrl:
+            options = ctrl.new_options()
             models = [{**m, "efforts": [{"id": e, "label": e} if isinstance(e, str) else e
                                          for e in m.get("efforts", [])]} for m in options.get("models", [])]
             res = {**options, "models": models}
@@ -941,8 +1029,13 @@ class ClaudeAgent(Agent):
             res = {
                 "models": [], "note": "Claude 的模型列表暂时读不到", "permissions": new_permissions([])
             }
+        headless_fallback = False
         if not res.get("models") and claude_headless.can_run_headless():
             res = {**res, "models": claude_headless.default_new_models(), "note": ""}
+            headless_fallback = True
+        backend = self._has_backend_runtime(svc) or headless_fallback
+        if backend or "permissions" in res:
+            res["permissions"] = _merge_new_permissions(res.get("permissions"), include_standard=backend)
         # The SDK labels its default alias "Default (recommended)" and provides its resolved model ID.
         default = next((m for m in res["models"] if m["id"] == "default"), {})
         resolved = default.get("model_id")
@@ -951,11 +1044,28 @@ class ClaudeAgent(Agent):
         return self._with_default_model(res, model["id"] if model else None)
 
     def validate_new_permission(self, permission: str, confirmed: bool) -> None:
-        from claude_control import MODE_DESCRIPTIONS
-        if not isinstance(permission, str) or permission not in MODE_DESCRIPTIONS:
+        norm = _normalize_new_permission(permission)
+        if norm is None:
             raise chats.InputNotSubmitted("Claude 权限选项已变化，请重新选择")
-        if permission == "auto" and confirmed is not True:
+        if norm == "auto" and confirmed is not True:
             raise chats.InputNotSubmitted("Claude Auto 模式需要先确认")
+
+    def _match_offered_permission(self, svc, norm: str) -> str | None:
+        perms = self.new_options(svc).get("permissions")
+        options = perms.get("options") if isinstance(perms, dict) and isinstance(perms.get("options"), list) else []
+        offered: list[str] = []
+        for option in options:
+            if isinstance(option, dict):
+                val = _normalize_new_permission(option.get("value"))
+                if val and val not in offered:
+                    offered.append(val)
+        if norm in offered:
+            return norm
+        if norm == "manual" and "ask" in offered:
+            return "ask"
+        if norm == "ask" and "manual" in offered:
+            return "manual"
+        return None
 
     def prepare_new_submission(self, svc, rid: str, data: dict, body: dict) -> None:
         import new_conversations
@@ -965,18 +1075,29 @@ class ClaudeAgent(Agent):
             data["fast"] = bool(fast)
         if body.get("use_desktop") is True:
             data["use_desktop"] = True
-        if permission := body.get("permission"):
-            options = self.new_options(svc)["permissions"]["options"]
-            if not any(option["value"] == permission for option in options):
+        if body.get("permission") not in (None, ""):
+            raw_perm = body.get("permission")
+            confirmed = body.get("permission_confirmed") is True
+            self.validate_new_permission(raw_perm, confirmed)
+            norm = _normalize_new_permission(raw_perm)
+            matched = self._match_offered_permission(svc, norm)
+            if not matched:
                 raise chats.InputNotSubmitted("Claude 权限选项已变化，请重新选择")
-            data.update(permission=permission, permission_confirmed=body.get("permission_confirmed") is True)
+            data.update(permission=matched, permission_confirmed=confirmed)
         elif raw_settings.get("permission") not in (None, ""):
             s_perm = raw_settings.get("permission")
-            if not isinstance(s_perm, str) or s_perm not in ("manual", "ask", "default", "acceptEdits", "plan", "auto"):
+            norm = _normalize_new_permission(s_perm)
+            if norm is None:
                 raise chats.InputNotSubmitted("Claude 权限选项无效，请重新选择")
-            if body.get("permission_confirmed") is False:
+            if norm == "auto" and body.get("permission_confirmed") is not True:
                 raise chats.InputNotSubmitted("Claude Auto 模式需要先确认")
-            data["permission"] = s_perm
+            ctrl = vars(svc).get("claude") if hasattr(svc, "__dict__") else getattr(svc, "claude", None)
+            matched = self._match_offered_permission(svc, norm) if ctrl is not None else ("manual" if norm == "ask" else norm)
+            if not matched:
+                raise chats.InputNotSubmitted("Claude 权限选项已变化，请重新选择")
+            data["permission"] = matched
+            if "permission_confirmed" in body:
+                data["permission_confirmed"] = body.get("permission_confirmed") is True
         data["known_ids"] = [v["id"] for v in new_conversations.chats.claude_sessions(1000000, pending=True)]
 
     def run_new(self, svc, rid: str, data: dict, trace) -> None:
@@ -984,14 +1105,24 @@ class ClaudeAgent(Agent):
         import claude_headless
         import new_conversations
         silent = data.get("silent") is True or (data.get("submitted") or {}).get("silent") is True
+        raw_perm = data.get("permission")
+        if raw_perm not in (None, ""):
+            norm_perm = _normalize_new_permission(raw_perm)
+            if norm_perm is None:
+                raise chats.InputNotSubmitted("Claude 权限选项无效，请重新选择")
+            if norm_perm == "auto" and data.get("permission_confirmed") is not True:
+                # Legacy saved jobs may combine an Auto selection with /plan.
+                if composer_commands.plan_words(data.get("compiled") or "") is None:
+                    raise chats.InputNotSubmitted("Claude Auto 模式需要先确认")
+                norm_perm = "plan"
+            data["permission"] = norm_perm
 
         def dispatched():
             svc._save(rid, "dispatching", data, {"message": "已提交，正在核对新对话…"})
 
         sdk = vars(svc).get("claude_sdk") if hasattr(svc, "__dict__") else None
         if not silent and sdk is not None and not data.get("use_desktop"):
-            import claude_sdk
-            if claude_sdk.find_claude_exe():
+            if self._sdk_has_exe(sdk):
                 images = [svc.bridge.attachment(v, "new:" + rid) for v in data.get("attachments", ())]
                 return self._create_backend(sdk, svc, rid, data, trace, images, dispatched)
         locked = not silent and claude_headless.desktop_locked()
@@ -1564,7 +1695,7 @@ class ClaudeAgent(Agent):
                 extra["capabilities_now"] = self._now_capabilities(self.capabilities_now(handler.server, tid))
                 quiet = False
             else:
-                quiet = silent or _own_turn_running(tid)
+                quiet = silent or _use_quiet_state(tid)
             if sdk is not None:
                 plan = handler.server.claude.delivery_plan(tid, self._sdk_row(item))
                 extra["modes_now"] = plan["modes_now"]

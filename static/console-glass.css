@@ -221,6 +221,14 @@ html[data-console="1"][data-console-skin="glass"] {
     border-radius:var(--tp-r-lg); background:var(--cg-surface); border-color:var(--cg-edge);
     box-shadow:0 2px 8px #33436a0e;
   }
+  &:not([data-console-design="mono"]) #consoleMain #newSheet #newPermissionChoice[data-permission-state="selected"] {
+    border-color:var(--tp-focus,var(--blue));
+    background:color-mix(in srgb,var(--tp-focus,var(--blue)) 10%,var(--cg-surface));
+  }
+  &:not([data-console-design="mono"]) #consoleMain #newSheet #newPermissionChoice[data-permission-state="selected-confirm"] {
+    border-color:var(--amber,#d97706);
+    background:color-mix(in srgb,var(--amber,#f59e0b) 13%,var(--cg-surface));
+  }
   & #consoleMain #newSheet .new-apps button {border-radius:var(--tp-r-lg)}
   & #consoleMain #newSheet .new-apps button[aria-checked="true"] {
     background:var(--cg-active); box-shadow:0 2px 8px #152d551c;

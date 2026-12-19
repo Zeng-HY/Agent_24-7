@@ -84,6 +84,7 @@ html[data-console="1"][data-console-design="mono"] :is(.sheet, #newPicker).popov
   &#modelSheet .effort-choices button[aria-checked="true"] {color:var(--mono-sel);font-weight:600}
   &#modelSheet #modelNotice {border-top:1px solid var(--mono-bd);margin-top:4px}
   &#newStrengthSheet {--mono-menu-width:168px}
+  &#newPermissionSheet {--mono-menu-width:288px}
   &:is(#newModelSheet,#newStrengthSheet,#newPermissionSheet) .sh-head button {display:none}
   &#newPicker .sh-head { display:none }
   & #newModelRows {gap:0}
@@ -182,6 +183,11 @@ html[data-console="1"][data-console-design="mono"] :is(.sheet, #newPicker).popov
   }
   & .new-pick-row small { grid-row: 2; grid-column: 1; min-width: 0 }
   & .new-pick-row[aria-selected="true"]::after { grid-row: 1; grid-column: 2 }
+  & #newPermissionRows .new-perm-title { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0 }
+  & #newPermissionRows .new-perm-badge {
+    font:500 11px/1.2 var(--mono-font); padding:1px 6px; border-radius:var(--tp-r-full);
+    color:var(--mono-wait); background:color-mix(in srgb,var(--mono-wait) 14%,transparent);
+  }
   & #newPickerResults .new-pick-row { grid-template-columns: 15px minmax(0,1fr) auto }
   & #newPickerResults .new-pick-row {
     display:flex; align-items:center;gap:7px;flex-wrap:nowrap;min-height:30px;

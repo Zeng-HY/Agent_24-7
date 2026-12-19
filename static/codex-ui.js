@@ -659,6 +659,12 @@
     if(isDesktop()||!mobilePanelOpen())return;
     renderMobilePanel(false);
   }
+  function markCompactRequested(key,op){
+    // The terminal notification can arrive before the HTTP acknowledgement.
+    if(nativeNotices.get(key)!==op.previousNotice)return;
+    compactNotices.delete(key);
+    compactRequests.set(key,{request_id:op.request_id,started:Date.now(),sawCompacting:false});
+  }
   async function verifyCommandReceipt(me){
     const target=me?{app:me.app,id:me.id}:current();
     if(!target||!isCodex(target))return;
@@ -671,7 +677,7 @@
       if(receipt?.state==='accepted'){
         const note=receipt.result?.text||(op.kind==='compact'?'已开始压缩':'已执行');
         commandOps.delete(key);
-        if(op.kind==='compact')compactRequests.set(key,{request_id:op.request_id,started:Date.now(),sawCompacting:false});
+        if(op.kind==='compact')markCompactRequested(key,op);
         if(active(target))toast(note);
       }else if(['unknown','rejected'].includes(receipt?.state)){
         commandOps.delete(key);
@@ -722,7 +728,7 @@
     const rid=uid();
     const kind=commandText==='/compact'?'compact':'goal';
     const body={id:target.id,request_id:rid,text:commandText,intent:'auto',attachments:[],references:[]};
-    const op={key,id:target.id,kind,command:commandText,request_id:rid,state:'sending',note:kind==='compact'?'正在请求压缩上下文…':'正在执行目标命令…',started:Date.now(),checking:false};
+    const op={key,id:target.id,kind,previousNotice:nativeNotices.get(key),command:commandText,request_id:rid,state:'sending',note:kind==='compact'?'正在请求压缩上下文…':'正在执行目标命令…',started:Date.now(),checking:false};
     commandOps.set(key,op);
     if(active(target)){paintComposer();refreshMobilePanel();}
     try{
@@ -734,8 +740,7 @@
         $('cvText').value='';saveDraft();autoGrow();updateSendButton();
       }
       if(kind==='compact'){
-        compactNotices.delete(key);
-        compactRequests.set(key,{request_id:rid,started:Date.now(),sawCompacting:false});
+        markCompactRequested(key,op);
         if(typeof boostUntil==='number')boostUntil=Math.max(boostUntil,Date.now()+45000);
       }else{
         applyGoalCommandFeedback(key,commandText,note,caps);
@@ -754,8 +759,7 @@
           $('cvText').value='';saveDraft();autoGrow();updateSendButton();
         }
         if(kind==='compact'){
-          compactNotices.delete(key);
-          compactRequests.set(key,{request_id:rid,started:Date.now(),sawCompacting:false});
+          markCompactRequested(key,op);
           if(typeof boostUntil==='number')boostUntil=Math.max(boostUntil,Date.now()+45000);
         }else{
           applyGoalCommandFeedback(key,commandText,note,caps);
@@ -1063,7 +1067,25 @@
     ticket.state='delivered';ticket.note='已确认送达';persistPending();workspaceUI?.update(me,ticket);
     if(active(me)){if(ticket.state==='queued'||window.consoleInput?.desktop())hideNote();else showNote(ticket.note,'ok');}
   }
-  async function send(planId=null,intent='auto',action=null){
+  function openPlanBranch(me,id){
+    if(!id||!active(me))return;
+    window.sidebarUI?.load?.(true);
+    openConv({app:me.app,id,title:me.title||'计划执行分支',folder:me.folder||'',cwd:me.cwd||'',
+      kind:'fork',parent:me.id,parent_title:me.title||'',updated:Date.now()});
+  }
+  async function retryPlan(me,planId,branch=false){
+    if(!me||!isCodex(me)||!active(me)||!planId||sending)return false;
+    // The outbox has just fetched fresh state. A branch dialog can stay open indefinitely.
+    if(branch)await refresh(me,true);
+    if(!active(me)||sending)return false;
+    const state=states.get(chatKey(me));
+    if(!state?.available||state.running||!state.plan?.ready||state.plan.id!==planId){
+      toast(state?.reason||'原计划已变更、正在执行或已经提交，请核对最新对话。',true);
+      return false;
+    }
+    return send(planId,'auto',null,branch);
+  }
+  async function send(planId=null,intent='auto',action=null,branch=false){
     const me=current();if(!me||sending||window.workspaceUI?.composing)return;const d=draft(me);
     const s=states.get(chatKey(me));
     const originalText=$('cvText').value,text=planId?'请执行这份计划。':originalText.trim();
@@ -1102,7 +1124,12 @@
     if(!planId&&filesGoingUp(me)){showNote('文件还在传到电脑，传完再发；没传上的点「重试」或去掉','warn');return;}
     if(!text&&!d.images.length&&!(!planId&&fileRefs(me)))return;saveDraft();
     if(!planId && selectSlashMode(me,text))return;
-    const previous=pendingSends.get(chatKey(me));if(previous?.state==='unconfirmed' && !(await askConfirm('上一条消息的结果尚未确认，再次发送可能重复。仍要发送吗？')))return;
+    const previous=pendingSends.get(chatKey(me));
+    if(planId&&previous?.state==='unconfirmed'){
+      toast('上一条消息仍待核对，暂不重复提交计划。',true);return false;
+    }
+    if(previous?.state==='unconfirmed' && !(await askConfirm('上一条消息的结果尚未确认，再次发送可能重复。仍要发送吗？')))return;
+    if(!active(me)||sending)return false;
     const rid=uid(),settings={...(d.settings||s.settings)},base=d.base||s.settings;
     if(planId)settings.mode='default';
     else if(!isDesktop()&&isCodex(me)){
@@ -1119,18 +1146,24 @@
         }
       }
     }
-    const imageIds=planId?[]:d.images.map(v=>v.meta.id),ticket={text:text||(d.images.length?d.images.length+' 张图片':'附带的文件'),started:Date.now(),state:'sending',note:'正在发送给 Codex…',request_id:rid,originalText,draftSettings:d.settings?{...d.settings}:null};
+    let offerBranch=false,branchId=null;
+    const imageIds=planId?[]:d.images.map(v=>v.meta.id),ticket={text:text||(d.images.length?d.images.length+' 张图片':'附带的文件'),started:Date.now(),state:'sending',note:'正在发送给 Codex…',request_id:rid,originalText:planId?'':originalText,draftSettings:!planId&&d.settings?{...d.settings}:null};
     const sentImages=planId?[]:d.images.map(v=>({localId:v.localId,name:v.name,size:v.size,meta:v.meta,...(v.pc?{pc:v.pc}:{})}));
-    const body={id:me.id,request_id:rid,text,attachments:imageIds,settings,expected_settings:base,intent:intent==="send"?"auto":intent,...(action?{desktop_intent:action.mode}:{}),expected_turn:action?action.turn:(s.running?s.active_turn_id:null)};if(planId)body.plan_id=planId;
+    const body={id:me.id,request_id:rid,text,attachments:imageIds,settings,expected_settings:base,intent:intent==="send"?"auto":intent,...(action?{desktop_intent:action.mode}:{}),expected_turn:action?action.turn:(s.running?s.active_turn_id:null)};if(planId){
+      body.plan_id=planId;
+      if(branch)body.plan_branch=true;
+    }
     const references=planId?[]:window.referencesUI?.snapshot(me)||[];if(references.length)body.references=references;
     ticket.submission={text,attachments:imageIds,settings,plan_id:planId,references};
     let captured, version;
-    try{captured=workspaceUI.capture(me,ticket,{transport:'codex',body,images:sentImages,settings,base,originalText,plan:!!planId,references});}catch(e){toast(e.message,true);return;}
+    try{captured=workspaceUI.capture(me,ticket,{transport:'codex',body,images:sentImages,settings,base,originalText:planId?'':originalText,plan:!!planId,references});}catch(e){toast(e.message,true);return;}
     version=workspaceUI.version;
-    if(!planId)d.images=[];d.settings=null;d.base=null;save(me);pendingSends.set(chatKey(me),ticket);persistPending();sending=true;paintComposer();if(intent!=='queue')showNote(ticket.note);else hideNote();renderMsgs(currentMessages);
+    if(!planId){d.images=[];d.settings=null;d.base=null;}
+    save(me);pendingSends.set(chatKey(me),ticket);persistPending();sending=true;paintComposer();if(intent!=='queue')showNote(ticket.note);else hideNote();renderMsgs(currentMessages);
     try{
       const result=await api('/api/codex/send',body);if(!result.accepted)throw Error(result.text||'Codex 尚未确认接收');
-      ticket.commandOnly=result.intent==='command';
+      branchId=result.branch_id;
+      ticket.commandOnly=!!branchId||result.intent==='command';
       ticket.state=result.delivery_state==='queued'?'queued':'delivered';ticket.note=result.text||'已交给 Codex';
       window.listTouched?.();
       // Preserve the live composer. The accepted send is independent of its new draft.
@@ -1138,10 +1171,26 @@
     }catch(e){
       let receipt=null;try{receipt=await api('/api/codex/receipt?id='+encodeURIComponent(me.id)+'&request_id='+rid);}catch(ignore){}
       if(['accepted','queued','cancelled'].includes(receipt?.state)){
+        branchId=receipt.result?.branch_id;
+        ticket.commandOnly=!!branchId;
         ticket.state=receipt.state==='accepted'?'delivered':receipt.state;ticket.note=receipt.result?.text||'已交给 Codex';if(active(me)){if(ticket.state==='queued'||window.consoleInput?.desktop())hideNote();else showNote(ticket.note,'ok');}
-      }else{ticket.state=e.notSubmitted||['unknown','rejected'].includes(receipt?.state)?'rejected':'unconfirmed';ticket.note=ticket.state==='rejected'?'未发送：'+e.message:'尚未确认送达；会继续按请求编号核对，不会自动重发。';if(active(me))showNote(ticket.note,ticket.state==='rejected'?'bad':'warn');}
+      }else{
+        ticket.state=e.notSubmitted||receipt?.state==='rejected'||(!planId&&receipt?.state==='unknown')?'rejected':'unconfirmed';
+        offerBranch=!!planId&&!branch&&e.code==='plan_needs_branch'&&ticket.state==='rejected';
+        ticket.note=ticket.state==='rejected'?(planId?'':'未发送：')+e.message:'尚未确认送达，会继续按请求编号核对，不会自动重发。';
+        if(active(me)){
+          if(planId&&isDesktop())hideNote();
+          else showNote(ticket.note,ticket.state==='rejected'?'bad':'warn');
+        }
+      }
       if(action && e.notSubmitted && ticket.state==="rejected") await window.consoleInput.restoreRejected(me,captured,version);
     }finally{persistPending();window.workspaceUI?.update(me,ticket);sending=false;updateSendButton();if(active(me)){paintComposer();await loadConv(true);await refresh(me,true);schedulePoll();}}
+    if(!active(me))return false;
+    if(branchId){openPlanBranch(me,branchId);return true;}
+    if(offerBranch&&await askConfirm('原 Codex 客户端还持有这份计划，无法切换执行模式。要在同一工作目录新建分叉并执行吗？分叉会保留对话上下文，原对话和草稿保持不变。')){
+      return retryPlan(me,planId,true);
+    }
+    return ticket.state==='delivered';
   }
   const normalize = text => String(text||'').replace(/\s/g,'');
   function observations(){return states.get(chatKey(current()))||{};}
@@ -1160,6 +1209,11 @@
       if(card.editable){const edit=el('button','','修改答案');edit.onclick=()=>{const me=current();if(!me)return;sentCards.delete(card.id);ask={me,card,sel:askLoad(me,card),page:0,busy:null,error:'',editing:true};for(const q of card.questions){const vals=card.answers?.[q.id]||[];ask.sel[q.id]={labels:vals,other:!vals.every(v=>(q.options||[]).some(o=>o.label===v)),text:vals.join('、')};}openAsk();};node.append(edit);}return;
     }
     if(custom.type==='plan'){
+      if(custom.plan.branch_id){
+        const me=current(),button=el('button','','查看执行分支');
+        button.onclick=()=>openPlanBranch(me,custom.plan.branch_id);
+        node.append(el('div','card-title','已在分叉中提交计划'),button);
+      }
       if(!custom.plan.ready){
         const plan=custom.plan,key=chatKey(cur)+':plan:'+plan.id,detail=el('details','plan-history');detail.open=questionExpanded.get(key)||false;
         detail.append(el('summary','','历史计划'));const text=el('div','reply-text');text.innerHTML=md(plan.text,true);detail.append(text);detail.addEventListener('toggle',()=>questionExpanded.set(key,detail.open));node.className='historical-plan';node.append(detail);return;
@@ -1180,40 +1234,609 @@
   // the message box, and a sheet with one question at a time, each choice with its description. It used to be a form in
   // the conversation (10-12). Choices only update drafts; all answers require an explicit submit.
   // Picks are kept per question (lbr_question_…), secrets excepted.
-  const askCss=el('style');askCss.textContent='#codexAskSheet .sh-body{gap:10px}.ask-head{font-size:13px;color:var(--muted);font-weight:500;margin-bottom:-4px}.ask-other{font:inherit;font-size:16px;width:100%;min-height:96px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;resize:vertical;flex:none}.ask-review{display:flex;flex-direction:column;gap:8px}.ask-review button{display:block;width:100%;min-height:56px;margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:#fff;text-align:left;font-weight:400}.ask-review small{display:block;font-size:13px;color:var(--muted);margin-bottom:4px;line-height:1.5}.ask-review b{display:block;font-size:15px;font-weight:600;line-height:1.5;white-space:pre-wrap}';document.head.append(askCss);
+  const askCss=el('style');askCss.textContent=[
+    '#codexAskSheet .sh-body{gap:10px}.ask-head{font-size:13px;color:var(--muted);font-weight:500;margin-bottom:-4px}.ask-other{font:inherit;font-size:16px;width:100%;min-height:96px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;resize:vertical;flex:none}.ask-review{display:flex;flex-direction:column;gap:8px}.ask-review button{display:block;width:100%;min-height:56px;margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:#fff;text-align:left;font-weight:400}.ask-review small{display:block;font-size:13px;color:var(--muted);margin-bottom:4px;line-height:1.5}.ask-review b{display:block;font-size:15px;font-weight:600;line-height:1.5;white-space:pre-wrap}',
+    'html[data-console="1"] #convView #cvOpts:has(> .codex-approval-host){width:min(calc(100% - 24px),740px);max-height:none;padding:0;margin-inline:auto}',
+    '.codex-approval-host{width:100%;box-sizing:border-box}',
+    'html[data-console="1"] .codex-approval-host .codex-approval-card,.codex-approval-card{width:100%;box-sizing:border-box;border:1px solid var(--mono-bd2,var(--line,#e1e4ea));border-radius:var(--tp-r-md,12px) var(--tp-r-md,12px) 0 0;background:var(--mono-sf,var(--card,#fff));color:var(--mono-tx,var(--text,#1d2330));padding:10px 12px;font-size:13px;line-height:1.5;max-height:46vh;overflow:auto}',
+    '.codex-approval-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}',
+    '.codex-approval-head svg{width:16px;height:16px;flex:none}',
+    '.codex-approval-head .pc-title{font-size:13.5px;font-weight:600;min-width:0;overflow-wrap:anywhere}',
+    '.codex-approval-badge{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;line-height:1.5;white-space:nowrap;background:var(--mono-act,var(--bg,#f4f5f7));color:var(--mono-tx2,var(--muted,#6b7280))}',
+    '.codex-approval-badge.is-pending{background:color-mix(in srgb,var(--mono-wait,var(--amber,#d97706)) 14%,transparent);color:var(--mono-wait,var(--amber,#b45309))}',
+    '.codex-approval-badge.is-vendor{background:color-mix(in srgb,var(--mono-tx2,var(--muted,#6b7280)) 14%,transparent);color:var(--mono-tx2,var(--muted,#6b7280))}',
+    '.codex-approval-badge.is-submitted{background:color-mix(in srgb,var(--mono-add,var(--green,#16a34a)) 14%,transparent);color:var(--mono-add,var(--green,#15803d))}',
+    '.codex-approval-badge.is-expired,.codex-approval-badge.is-unconfirmed{background:color-mix(in srgb,var(--mono-del,var(--red,#dc2626)) 14%,transparent);color:var(--mono-del,var(--red,#dc2626))}',
+    '.codex-approval-head-right{margin-left:auto;display:inline-flex;align-items:center;gap:4px;flex:none}',
+    'html[data-console="1"] .codex-approval-host button{cursor:pointer;font-family:inherit;min-height:32px;padding:5px 12px;border-radius:var(--tp-r-xs,8px);font-size:13px;font-weight:500;line-height:1.35;border:1px solid var(--mono-bd2,var(--line,#dcdde0));background:var(--mono-in,var(--card,#fff));color:var(--mono-tx,var(--text,#202124));box-shadow:none}',
+    'html[data-console="1"] .codex-approval-host button:disabled{opacity:.5;cursor:not-allowed}',
+    'html[data-console="1"] .codex-approval-host button:enabled:hover{background:var(--mono-hov,#f0f1f2)}',
+    'html[data-console="1"] .codex-approval-host .codex-approval-collapse,html[data-console="1"] .codex-approval-host .pc-count,html[data-console="1"] .codex-approval-host .codex-approval-expand{min-height:26px;padding:2px 8px;font-size:12px;border:0;background:transparent;color:var(--mono-tx2,var(--muted,#6b7280))}',
+    'html[data-console="1"] .codex-approval-host .pc-collapsed{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:34px;height:auto;padding:6px 12px;border:1px solid var(--mono-bd2,var(--line,#dcdde0));border-radius:var(--tp-r-md,10px) var(--tp-r-md,10px) 0 0;background:var(--mono-sf,var(--card,#fff));color:var(--mono-tx,var(--text,#202124));text-align:left}',
+    '.codex-approval-details{display:flex;flex-direction:column;gap:6px;margin:0 0 8px}',
+    '.codex-approval-row{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12.5px;line-height:1.5}',
+    '.codex-approval-block{display:flex;flex-direction:column;gap:4px;min-width:0}',
+    '.codex-approval-label{flex:none;font-size:12px;font-weight:600;color:var(--mono-tx2,var(--muted,#6b7280))}',
+    '.codex-approval-value{min-width:0;color:var(--mono-tx,var(--text,#1d2330));white-space:pre-wrap;overflow-wrap:anywhere}',
+    '.codex-approval-path{min-width:0;padding:1px 6px;border-radius:6px;background:var(--mono-code,var(--bg,#f4f5f7));color:var(--mono-tx,var(--text,#1d2330));font:12px/1.5 var(--mono-monospace,ui-monospace,Consolas,monospace);overflow-wrap:anywhere;word-break:break-word}',
+    '.codex-approval-code{margin:0;padding:8px 10px;border-radius:8px;border:1px solid var(--mono-bd,var(--line,#e1e4ea));background:var(--mono-code,var(--bg,#f4f5f7));color:var(--mono-tx,var(--text,#1d2330));font:12.5px/1.55 var(--mono-monospace,ui-monospace,Consolas,monospace);white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:9.5em;overflow:auto}',
+    '.codex-approval-code.is-expanded{max-height:none}',
+    '.codex-approval-files{list-style:none;margin:0;padding:6px 8px;border-radius:8px;border:1px solid var(--mono-bd,var(--line,#e1e4ea));background:var(--mono-code,var(--bg,#f4f5f7));display:flex;flex-direction:column;gap:3px;max-height:10em;overflow:auto}',
+    '.codex-approval-files.is-expanded{max-height:none}',
+    '.codex-approval-files li{min-width:0;font:12px/1.45 var(--mono-monospace,ui-monospace,Consolas,monospace);color:var(--mono-tx,var(--text,#1d2330));overflow-wrap:anywhere}',
+    '.codex-approval-note{font-size:12.5px;line-height:1.5;color:var(--mono-tx2,var(--muted,#6b7280));margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}',
+    '.codex-approval-note.is-error{color:var(--mono-del,var(--red,#dc2626))}',
+    '.codex-approval-note.is-ok{color:var(--mono-add,var(--green,#16a34a))}',
+    '.codex-approval-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}',
+    'html[data-console="1"] .codex-approval-host .codex-approval-btn.is-deny:enabled:hover{border-color:var(--mono-del,var(--red,#dc2626));color:var(--mono-del,var(--red,#dc2626))}',
+    'html[data-console="1"] .codex-approval-host .codex-approval-btn.is-allow:enabled:hover{border-color:var(--mono-acc,var(--blue,#2563eb));color:var(--mono-acc,var(--blue,#2563eb))}',
+    '.codex-approval-foot{margin-top:6px;font-size:12px;color:var(--mono-tx3,var(--muted,#6b7280))}',
+    '#codexAskSheet .codex-approval-details{margin-bottom:4px}',
+    '#codexAskSheet .codex-approval-expand{align-self:flex-start;min-height:32px;padding:4px 8px;border:0;background:transparent;color:var(--blue);font-size:13px;font-weight:500}'
+  ].join('');document.head.append(askCss);
   const askSheet=el('div','sheet');askSheet.id='codexAskSheet';askSheet.setAttribute('aria-label','Codex 在等你选');
   askSheet.innerHTML='<div class="box"><div class="sh-head"><b>Codex 在等你选</b><span class="ask-progress"></span><button class="icon-btn" aria-label="关闭">'+icon('close')+'</button></div><div class="sh-body"></div></div>';
   document.body.append(askSheet);askSheet.querySelector('.sh-head button').onclick=()=>closeSheet(askSheet.id);askSheet.onclick=e=>{if(e.target===askSheet)closeSheet(askSheet.id);};
   let ask=null;const sentCards=new Map(),askOpen=()=>overlays.some(o=>o.id===askSheet.id); // sentCards: answered here, still listed by Codex -> its conversation
+  const approvalStates=new Map(),completedApprovals=new Set(),expiredApprovals=new Set();
+  let desktopApprovalActiveId=null;
+  const APPROVAL_DETAIL_LINES=6,APPROVAL_FILES_PREVIEW=6;
+  function rememberApprovalKey(set,key){
+    set.add(key);
+    if(set.size>120)set.delete(set.values().next().value);
+  }
+  function isPendingApprovalRow(row){
+    if(!row||typeof row!=='object'||!row.id)return false;
+    if(row.kind!=='approval')return false;
+    if(row.answers&&typeof row.answers==='object'&&Object.keys(row.answers).length)return false;
+    return !row.status||row.status==='pending';
+  }
+  function approvalChoicesOf(row){
+    const rawChoices=Array.isArray(row.choices)&&row.choices.length
+      ?row.choices
+      :(Array.isArray(row.questions?.[0]?.options)?row.questions[0].options:[]);
+    const allowLabels=new Set(['允许一次','accept','allow']);
+    const denyLabels=new Set(['拒绝','decline','deny']);
+    let allow=null,deny=null;
+    for(const opt of rawChoices){
+      if(!opt||typeof opt!=='object')continue;
+      const label=String(opt.label||'').trim();
+      const oid=String(opt.id||'').trim().toLowerCase();
+      if(!allow&&(oid==='accept'||oid==='allow'||allowLabels.has(label))){
+        allow={decision:'accept',label:label||'允许一次',value:label||'允许一次'};
+      }else if(!deny&&(oid==='decline'||oid==='deny'||denyLabels.has(label))){
+        deny={decision:'decline',label:label||'拒绝',value:label||'拒绝'};
+      }else if(!deny&&(oid==='cancel'||label==='取消本轮')){
+        deny={decision:'cancel',label:'取消本轮',value:'取消本轮'};
+      }
+    }
+    return {allow,deny,questionId:String(row.questions?.[0]?.id||'decision')};
+  }
+  function normalizeApproval(row,data){
+    const id=String(row.id);
+    const requestId=String(row.request_id??'');
+    const revision=typeof row.answer_revision==='string'?row.answer_revision:'';
+    const source=id.startsWith('server:')?'session':(requestId==='desktop-approval'||requestId==='desktop-question'?'desktop':'hooks');
+    const approvalType=String(row.approval_type||'').trim().toLowerCase();
+    const rawCmd=Array.isArray(row.command)
+      ?row.command.filter(v=>typeof v==='string'||typeof v==='number').map(String).join(' ').trim()
+      :String(row.command||'').replace(/\r\n/g,'\n').trim();
+    let cwd=String(row.cwd||'').trim();
+    const reason=String(row.reason||'').replace(/\r\n/g,'\n').trim();
+    const fileSet=new Set(),files=[];
+    if(Array.isArray(row.files)){
+      for(const f of row.files){
+        const p=typeof f==='string'?f.trim():(f&&typeof f==='object'?String(f.path||f.file||f.name||'').trim():'');
+        if(p&&!fileSet.has(p)){fileSet.add(p);files.push(p);}
+      }
+    }
+    let grantRoot=String(row.grantRoot||row.grant_root||'').trim();
+    const rawQuestion=String(row.question||row.questions?.[0]?.question||'').replace(/\r\n/g,'\n').trim();
+    if(rawQuestion){
+      for(const line of rawQuestion.split('\n')){
+        const trimmed=line.trim();
+        if(!cwd&&trimmed.startsWith('工作目录 '))cwd=trimmed.slice('工作目录 '.length).trim();
+        if(!grantRoot&&(source==='session'||approvalType==='file')&&trimmed.startsWith('目录 '))grantRoot=trimmed.slice('目录 '.length).trim();
+      }
+    }
+    let extraNote='';
+    if(rawQuestion&&rawQuestion!==rawCmd&&rawQuestion!==reason&&!(files.length&&rawQuestion===files.join('\n'))){
+      let rest=rawQuestion;
+      if(reason){
+        if(rest===reason)rest='';
+        else if(rest.startsWith(reason+'\n'))rest=rest.slice(reason.length+1).trimStart();
+      }
+      if(rawCmd){
+        if(rest===rawCmd)rest='';
+        else if(rest.startsWith(rawCmd+'\n'))rest=rest.slice(rawCmd.length+1).trimStart();
+        else if(rest.includes('\n'+rawCmd+'\n'))rest=rest.replace('\n'+rawCmd+'\n','\n');
+        else if(rest.endsWith('\n'+rawCmd))rest=rest.slice(0,rest.length-rawCmd.length-1);
+      }
+      const hasStructured=!!(reason||rawCmd||cwd||files.length||grantRoot);
+      const kept=[];
+      for(const line of rest.split('\n')){
+        const t=line.trim();
+        if(cwd&&t==='工作目录 '+cwd)continue;
+        if(grantRoot&&t==='目录 '+grantRoot)continue;
+        if(files.length&&fileSet.has(t))continue;
+        if(hasStructured&&(t==='允许这次命令吗？'||t==='允许修改文件吗？'))continue;
+        if((files.length||grantRoot)&&t==='Codex 想修改这些文件')continue;
+        kept.push(line);
+      }
+      extraNote=kept.join('\n').replace(/^\n+|\n+$/g,'');
+    }
+    const rawHeader=String(row.title||row.questions?.[0]?.header||'').trim();
+    let title='';
+    if(requestId==='desktop-question')title='Codex 在原客户端等你回答';
+    else if(requestId==='desktop-approval')title='Codex 在原客户端等你批准';
+    else if(rawHeader&&rawHeader!=='确认操作')title=rawHeader;
+    else if(approvalType==='command')title='Codex 想运行命令';
+    else if(approvalType==='file')title='Codex 想改文件';
+    else if(approvalType==='tool')title='Codex 想调用工具';
+    else if(approvalType==='other')title='Codex 在原客户端等你处理';
+    else title=rawHeader||'Codex 请求批准';
+    const choices=approvalChoicesOf(row);
+    const rawExp=Number(row.expires_at||0);
+    const expiresAt=rawExp>0?(rawExp<1e12?rawExp*1000:rawExp):0;
+    const expiredByTime=expiresAt>0&&Date.now()>expiresAt;
+    const desktopOnly=row.answerable===false||requestId==='desktop-approval'||requestId==='desktop-question'||approvalType==='other'||(!choices.allow&&!choices.deny);
+    const capBlocked=data?.capabilities_now?.approve===false&&source!=='session';
+    const answerable=!desktopOnly&&!capBlocked&&!expiredByTime;
+    let vendorReason='';
+    if(!answerable){
+      if(expiredByTime)vendorReason='这条审批已过期，无法在此提交，请在 Codex 客户端核对最新状态。';
+      else if(capBlocked)vendorReason=Agents.noteNow(cur?.app||'codex','approve',data)||data?.hook_notice||extraNote||'当前无法在遥应里直接批准，请在电脑上的 Codex 客户端处理。';
+      else vendorReason=extraNote||data?.hook_notice||'这种请求当前只能在电脑上的 Codex 客户端处理。';
+      if(vendorReason&&extraNote===vendorReason)extraNote='';
+    }
+    const fingerprint=JSON.stringify([id,requestId,revision,approvalType,rawCmd,cwd,reason,files,grantRoot,extraNote,answerable,choices.allow?.value||'',choices.deny?.value||'']);
+    return {row,id,requestId,revision,source,approvalType,title,command:rawCmd,cwd,reason,files,grantRoot,extraNote,choices,questionId:choices.questionId,expiresAt,expiredByTime,answerable,vendorReason,fingerprint};
+  }
+  function approvalLedgerKey(me,id){return chatKey(me)+'::'+id;}
+  function approvalDoneKey(me,id,revision){return chatKey(me)+'::'+id+'::'+(revision||'');}
+  function approvalStateFor(me,info){
+    const key=approvalLedgerKey(me,info.id),doneKey=approvalDoneKey(me,info.id,info.revision);
+    let entry=approvalStates.get(key);
+    if(!entry||(entry.state!=='submitting'&&(entry.revision!==info.revision||entry.fingerprint!==info.fingerprint))){
+      entry={
+        chatKey:chatKey(me),cardId:info.id,revision:info.revision,fingerprint:info.fingerprint,
+        state:'idle',decision:'',choiceLabel:'',requestId:'',message:'',
+        expanded:false,collapsed:false,opening:false,checking:false,
+      };
+      approvalStates.set(key,entry);
+    }
+    if(entry.state==='idle'){
+      if(completedApprovals.has(doneKey)){
+        entry.state='submitted';
+        entry.message=entry.message||'该审批已提交，等待 Codex 同步状态…';
+      }else if(expiredApprovals.has(doneKey)||info.expiredByTime){
+        entry.state='expired';
+        entry.message=entry.message||'该审批已失效或已过期，未提交。请刷新核对。';
+      }
+    }
+    return entry;
+  }
+  function pruneApprovalStates(me,activeInfos){
+    const prefix=chatKey(me)+'::',activeIds=new Set(activeInfos.map(v=>v.id));
+    for(const [k,entry] of approvalStates){
+      if(k.startsWith(prefix)&&!activeIds.has(entry.cardId)&&entry.state!=='submitting'){
+        approvalStates.delete(k);
+      }
+    }
+  }
+  function clearDesktopApprovals(){
+    const host=$('codexApprovalCards');
+    if(host)host.remove();
+  }
+  function buildApprovalDetailsNode(info,expanded,onToggleExpand){
+    const box=el('div','codex-approval-details');
+    let hasLong=false;
+    if(info.reason){
+      const row=el('div','codex-approval-row');row.dataset.field='reason';
+      row.append(el('span','codex-approval-label','原因'),el('span','codex-approval-value',info.reason));
+      box.append(row);
+    }
+    if(info.command){
+      const block=el('div','codex-approval-block');block.dataset.field='command';
+      block.append(el('span','codex-approval-label','命令'));
+      const pre=el('pre','codex-approval-code'+(expanded?' is-expanded':''),info.command);
+      if(info.command.split('\n').length>APPROVAL_DETAIL_LINES||info.command.length>360)hasLong=true;
+      block.append(pre);
+      box.append(block);
+    }
+    if(info.cwd){
+      const row=el('div','codex-approval-row');row.dataset.field='cwd';
+      row.append(el('span','codex-approval-label','工作目录'),el('code','codex-approval-path',info.cwd));
+      box.append(row);
+    }
+    if(info.files.length){
+      const block=el('div','codex-approval-block');block.dataset.field='files';
+      block.append(el('span','codex-approval-label','涉及文件（'+info.files.length+'）'));
+      const list=el('ul','codex-approval-files'+(expanded?' is-expanded':''));
+      const shown=expanded?info.files:info.files.slice(0,APPROVAL_FILES_PREVIEW);
+      for(const f of shown){const li=el('li');li.append(el('code','',f));list.append(li);}
+      if(!expanded&&info.files.length>APPROVAL_FILES_PREVIEW){
+        hasLong=true;
+        list.append(el('li','','…还有 '+(info.files.length-APPROVAL_FILES_PREVIEW)+' 个文件'));
+      }else if(info.files.length>APPROVAL_FILES_PREVIEW){
+        hasLong=true;
+      }
+      block.append(list);
+      box.append(block);
+    }
+    if(info.grantRoot){
+      const row=el('div','codex-approval-row');row.dataset.field='grant_root';
+      row.append(el('span','codex-approval-label','授权目录'),el('code','codex-approval-path',info.grantRoot));
+      box.append(row);
+    }
+    if(info.extraNote){
+      const block=el('div','codex-approval-block');block.dataset.field='detail';
+      if(info.command||info.files.length||info.cwd||info.reason)block.append(el('span','codex-approval-label','详情'));
+      const pre=el('pre','codex-approval-code'+(expanded?' is-expanded':''),info.extraNote);
+      if(info.extraNote.split('\n').length>APPROVAL_DETAIL_LINES||info.extraNote.length>360)hasLong=true;
+      block.append(pre);
+      box.append(block);
+    }
+    if(hasLong&&typeof onToggleExpand==='function'){
+      const toggle=el('button','codex-approval-expand',expanded?'收起完整内容':'展开完整内容');
+      toggle.type='button';
+      toggle.onclick=onToggleExpand;
+      box.append(toggle);
+    }
+    return box.childElementCount?box:null;
+  }
+  async function openApprovalInCodex(me,entry){
+    if(!me||entry?.opening)return;
+    if(entry)entry.opening=true;
+    if(active(me))renderAsk(me,states.get(chatKey(me)));
+    try{
+      if(isDesktop()){
+        const res=await api('/api/agents/codex/open',{id:me.id});
+        if(active(me))toast(res?.text||'已在电脑上切到该 Codex 对话');
+      }else{
+        await openOnPC();
+      }
+    }catch(e){
+      if(entry)entry.message=e?.message||'无法打开原客户端，请手动切到 Codex 处理';
+      if(active(me))toast(e?.message||'无法打开 Codex',true);
+    }finally{
+      if(entry)entry.opening=false;
+      if(active(me))await refresh(me,true);
+    }
+  }
+  async function refreshApprovalState(me,entry){
+    if(!me||entry?.checking)return;
+    if(entry)entry.checking=true;
+    if(active(me))renderAsk(me,states.get(chatKey(me)));
+    let receiptState='';
+    try{
+      if(entry&&entry.state==='unconfirmed'&&entry.requestId){
+        try{
+          const receipt=await api('/api/codex/receipt?id='+encodeURIComponent(me.id)+'&request_id='+encodeURIComponent(entry.requestId));
+          receiptState=String(receipt?.state||'');
+          if(receiptState==='accepted'){
+            entry.state='submitted';
+            entry.message=receipt.result?.text||'电脑已确认收到该审批结果。';
+            rememberApprovalKey(completedApprovals,approvalDoneKey(me,entry.cardId,entry.revision));
+          }else if(receiptState==='dispatching'){
+            entry.message='上次提交仍在电脑端确认中，不会重复发送。';
+          }
+        }catch{}
+      }
+      await refresh(me,true);
+      if(entry&&entry.state==='unconfirmed'){
+        const freshState=states.get(chatKey(me));
+        const stillLive=freshState?.available&&(freshState.questions||[]).some(q=>isPendingApprovalRow(q)&&String(q.id)===entry.cardId);
+        if(stillLive&&receiptState!=='accepted'&&receiptState!=='dispatching'){
+          entry.state='idle';
+          entry.requestId='';
+          entry.decision='';
+          entry.message=receiptState==='rejected'?'经核对上次操作未送达，可重新确认。':'已刷新核对，该审批仍在等待处理，请重新确认后再操作。';
+        }
+      }
+    }finally{
+      if(entry)entry.checking=false;
+      if(active(me))renderAsk(me,states.get(chatKey(me)));
+    }
+  }
+  async function submitApproval(me,info,choice){
+    if(!me||!info||!choice||!active(me))return;
+    const entry=approvalStateFor(me,info);
+    const doneKey=approvalDoneKey(me,info.id,info.revision);
+    if(entry.state!=='idle'||completedApprovals.has(doneKey)||expiredApprovals.has(doneKey))return;
+    const liveState=states.get(chatKey(me));
+    const liveRow=(liveState?.questions||[]).find(q=>isPendingApprovalRow(q)&&String(q.id)===info.id);
+    const liveInfo=liveRow?normalizeApproval(liveRow,liveState):null;
+    if(!liveInfo){
+      entry.state='expired';
+      entry.message='该审批已失效或已处理，未提交。请刷新核对。';
+      rememberApprovalKey(expiredApprovals,doneKey);
+      renderAsk(me,liveState);
+      return;
+    }
+    if(!liveInfo.answerable){
+      entry.state='expired';
+      entry.message=liveInfo.vendorReason||'当前只能在原客户端处理，未提交。';
+      rememberApprovalKey(expiredApprovals,doneKey);
+      renderAsk(me,liveState);
+      return;
+    }
+    if(liveInfo.revision!==info.revision||liveInfo.fingerprint!==info.fingerprint){
+      entry.state='expired';
+      entry.message='审批内容已变化，未提交，请核对最新内容。';
+      rememberApprovalKey(expiredApprovals,doneKey);
+      renderAsk(me,liveState);
+      return;
+    }
+    const rid=uid();
+    entry.state='submitting';
+    entry.decision=choice.decision;
+    entry.choiceLabel=choice.label;
+    entry.requestId=rid;
+    entry.message='正在提交「'+choice.label+'」…';
+    renderAsk(me,liveState);
+    const payload={
+      id:me.id,
+      request_id:rid,
+      question_id:info.id,
+      answers:{[info.questionId]:[choice.value]},
+    };
+    if(info.revision)payload.answer_revision=info.revision;
+    if(info.row.turn_id)payload.turn_id=info.row.turn_id;
+    try{
+      const result=await api('/api/codex/answer',payload);
+      if(!result||result.ok===false||result.delivery_state==='rejected'){
+        const err=new Error(result?.text||result?.error||'审批未提交，请刷新核对');
+        err.status=409;err.rejectedByServer=true;
+        throw err;
+      }
+      entry.state='submitted';
+      entry.message=result.text||(choice.decision==='accept'?'已允许本次操作，等待 Codex 继续…':'已拒绝本次操作，等待 Codex 确认…');
+      rememberApprovalKey(completedApprovals,doneKey);
+      sentCards.set(info.id,me.id);
+      if(active(me)){
+        toast(result.text||(choice.decision==='accept'?'已允许本次操作':'已拒绝本次操作'));
+        renderAsk(me,states.get(chatKey(me)));
+        await refresh(me,true);
+      }
+    }catch(e){
+      const status=Number(e?.status||0);
+      const msg=String(e?.message||'连接异常');
+      const isExpired=!!e?.rejectedByServer||status===404||status===409||status===410||e?.code==='hooks_not_trusted'||/已回答|已失效|已变化|过期|不存在|原软件|电脑上/.test(msg);
+      if(isExpired||(status===400&&e?.notSubmitted)){
+        entry.state='expired';
+        entry.message=isExpired?msg:('未提交：'+msg);
+        rememberApprovalKey(expiredApprovals,doneKey);
+      }else{
+        entry.state='unconfirmed';
+        entry.message='提交结果未确认（'+msg+'），已阻止重复提交。请先刷新核对当前状态。';
+      }
+      if(active(me)){
+        toast(entry.message,true);
+        renderAsk(me,states.get(chatKey(me)));
+        if(isExpired)refresh(me,true);
+      }
+    }
+  }
+  function renderDesktopApprovals(me,data,infos){
+    const box=$('cvOpts');
+    if(!box||!infos.length){clearDesktopApprovals();return;}
+    pruneApprovalStates(me,infos);
+    if(!infos.some(v=>v.id===desktopApprovalActiveId))desktopApprovalActiveId=infos[0].id;
+    const index=Math.max(0,infos.findIndex(v=>v.id===desktopApprovalActiveId));
+    const info=infos[index];
+    const entry=approvalStateFor(me,info);
+    let host=$('codexApprovalCards');
+    const sig=JSON.stringify([
+      chatKey(me),info.fingerprint,index,infos.length,
+      entry.state,entry.decision,entry.message,entry.collapsed,entry.expanded,entry.opening,entry.checking
+    ]);
+    if(host&&host.parentNode===box&&host.dataset.sig===sig)return;
+    if(!host||host.parentNode!==box){
+      host?.remove();
+      host=el('div','codex-approval-host');
+      host.id='codexApprovalCards';
+      box.prepend(host);
+    }
+    host.dataset.sig=sig;
+    host.replaceChildren();
+    if(entry.collapsed){
+      const bar=el('button','pc-collapsed');
+      bar.type='button';
+      bar.dataset.codexApprovalCollapsed='1';
+      const label=info.answerable?'Codex 在等你批准 · 展开':'Codex 在原客户端等待处理 · 展开';
+      bar.textContent=label+(infos.length>1?'（共 '+infos.length+' 项）':'');
+      bar.onclick=()=>{entry.collapsed=false;renderDesktopApprovals(me,data,infos);};
+      host.append(bar);
+      return;
+    }
+    const card=el('div','codex-approval-card pc-card');
+    card.setAttribute('role','group');
+    card.setAttribute('aria-label',info.title);
+    card.dataset.codexApproval='1';
+    card.dataset.cardId=info.id;
+    card.dataset.source=info.source;
+    card.dataset.approvalType=info.approvalType||'other';
+    card.dataset.answerable=String(info.answerable);
+    card.dataset.state=info.answerable?entry.state:'vendor_only';
+    const head=el('div','pc-head codex-approval-head');
+    head.innerHTML=Agents.icon(me.app);
+    head.append(el('strong','pc-title',info.title));
+    const badgeInfo=!info.answerable
+      ?['is-vendor','仅原客户端可操作']
+      :entry.state==='submitting'?['is-pending','提交中…']
+      :entry.state==='submitted'?['is-submitted','已提交']
+      :entry.state==='expired'?['is-expired','已失效']
+      :entry.state==='unconfirmed'?['is-unconfirmed','结果待核对']
+      :['is-pending','待批准'];
+    head.append(el('span','codex-approval-badge '+badgeInfo[0],badgeInfo[1]));
+    const right=el('span','codex-approval-head-right');
+    if(infos.length>1){
+      const count=el('button','pc-count',(index+1)+'/'+infos.length+' ›');
+      count.type='button';
+      count.onclick=()=>{desktopApprovalActiveId=infos[(index+1)%infos.length].id;renderDesktopApprovals(me,data,infos);};
+      right.append(count);
+    }
+    const collapse=el('button','codex-approval-collapse','收起');
+    collapse.type='button';
+    collapse.setAttribute('aria-label','收起审批卡片（不作答）');
+    collapse.onclick=()=>{entry.collapsed=true;renderDesktopApprovals(me,data,infos);};
+    right.append(collapse);
+    head.append(right);
+    card.append(head);
+    const details=buildApprovalDetailsNode(info,entry.expanded,()=>{entry.expanded=!entry.expanded;renderDesktopApprovals(me,data,infos);});
+    if(details)card.append(details);
+    const noteText=entry.message||(!info.answerable?info.vendorReason:'');
+    if(noteText){
+      const noteCls='codex-approval-note'+(entry.state==='expired'||entry.state==='unconfirmed'?' is-error':entry.state==='submitted'?' is-ok':'');
+      const note=el('div',noteCls,noteText);
+      note.setAttribute('role','status');
+      note.setAttribute('aria-live','polite');
+      card.append(note);
+    }
+    const actions=el('div','codex-approval-actions');
+    if(info.answerable){
+      const locked=entry.state!=='idle';
+      if(info.choices.deny){
+        const denyBtn=el('button','codex-approval-btn is-deny',entry.state==='submitting'&&entry.decision===info.choices.deny.decision?'正在提交…':info.choices.deny.label);
+        denyBtn.type='button';
+        denyBtn.dataset.decision=info.choices.deny.decision;
+        denyBtn.disabled=locked;
+        denyBtn.onclick=()=>submitApproval(me,info,info.choices.deny);
+        actions.append(denyBtn);
+      }
+      if(info.choices.allow){
+        const allowBtn=el('button','codex-approval-btn is-allow',entry.state==='submitting'&&entry.decision==='accept'?'正在提交…':info.choices.allow.label);
+        allowBtn.type='button';
+        allowBtn.dataset.decision='accept';
+        allowBtn.disabled=locked;
+        allowBtn.onclick=()=>submitApproval(me,info,info.choices.allow);
+        actions.append(allowBtn);
+      }
+      if(entry.state==='expired'||entry.state==='unconfirmed'||entry.state==='submitted'){
+        const refBtn=el('button','codex-approval-btn is-refresh',entry.checking?'刷新中…':'刷新状态');
+        refBtn.type='button';
+        refBtn.dataset.action='refresh';
+        refBtn.disabled=entry.checking;
+        refBtn.onclick=()=>refreshApprovalState(me,entry);
+        actions.append(refBtn);
+      }
+    }else{
+      const openBtn=el('button','codex-approval-btn is-vendor',entry.opening?'正在打开…':'在 Codex 里处理 ↗');
+      openBtn.type='button';
+      openBtn.dataset.action='open-vendor';
+      openBtn.disabled=entry.opening;
+      openBtn.onclick=()=>openApprovalInCodex(me,entry);
+      const refBtn=el('button','codex-approval-btn is-refresh',entry.checking?'刷新中…':'刷新状态');
+      refBtn.type='button';
+      refBtn.dataset.action='refresh';
+      refBtn.disabled=entry.checking;
+      refBtn.onclick=()=>refreshApprovalState(me,entry);
+      actions.append(openBtn,refBtn);
+    }
+    card.append(actions);
+    const footText=!info.answerable
+      ?'当前无法在遥应里直接批准或拒绝，请切到 Codex 原客户端处理。'
+      :entry.state==='submitting'?'正在提交审批结果，请稍候…'
+      :entry.state==='submitted'?'已提交审批结果，重复点击不会再次放行。'
+      :entry.state==='expired'?'该审批已失效，不会放行；请刷新确认最新状态。'
+      :entry.state==='unconfirmed'?'结果未确认，已阻止重复提交；请先刷新核对。'
+      :'请核对命令与目录后再点击操作，不会默认批准。';
+    card.append(el('div','pc-foot codex-approval-foot',footText));
+    card.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&!e.isComposing){
+        e.preventDefault();
+        entry.collapsed=true;
+        renderDesktopApprovals(me,data,infos);
+      }
+    });
+    host.append(card);
+  }
   const askKey=(me,card)=>'lbr_question_'+me.id+':'+card.id;
-  function askLoad(me,card){const saved=localGet(askKey(me,card),{}),sel={};for(const q of card.questions){const v=saved[q.id]||{};sel[q.id]={labels:Array.isArray(v.labels)?v.labels:[],other:!!v.other,text:q.isSecret?'':String(v.text||'')};}return sel;}
-  function askSave(){if(!ask)return;const saved={};for(const q of ask.card.questions)if(!q.isSecret)saved[q.id]=ask.sel[q.id];try{localStorage.setItem(askKey(ask.me,ask.card),JSON.stringify(saved));}catch(e){}}
-  function answerOf(q){const v=ask.sel[q.id];return v.other?(v.text.trim()?[v.text.trim()]:[]):v.labels;}
+  function askLoad(me,card){
+    const sel={};
+    const isApproval=card?.kind==='approval';
+    const saved=isApproval?{}:localGet(askKey(me,card),{});
+    for(const q of card.questions||[]){const v=saved[q.id]||{};sel[q.id]={labels:isApproval?[]:(Array.isArray(v.labels)?v.labels:[]),other:!isApproval&&!!v.other,text:isApproval||q.isSecret?'':String(v.text||'')};}
+    return sel;
+  }
+  function askSave(){if(!ask||ask.card?.kind==='approval')return;const saved={};for(const q of ask.card.questions||[])if(!q.isSecret)saved[q.id]=ask.sel[q.id];try{localStorage.setItem(askKey(ask.me,ask.card),JSON.stringify(saved));}catch(e){}}
+  function answerOf(q){const v=ask.sel[q.id];return v?(v.other?(v.text.trim()?[v.text.trim()]:[]):v.labels):[];}
   const answered=q=>answerOf(q).length>0;
   function renderAsk(me,data){
     if(window.pendingCardsUI?.owns()){
       ask=null; $('cvOpts').querySelector('.codex-ask')?.remove();
       if(askOpen())closeSheet(askSheet.id);
+      const approvals=(data?.questions||[]).filter(isPendingApprovalRow).map(row=>normalizeApproval(row,data));
+      if(approvals.length){
+        renderDesktopApprovals(me,data,approvals);
+        const rest=Array.isArray(data?.pending)?data.pending.filter(c=>c&&c.kind!=='approval'):[];
+        pendingCardsUI.show(me,rest,{refresh:()=>refresh(me,true)});
+        return;
+      }
+      clearDesktopApprovals();
+      pruneApprovalStates(me,[]);
       pendingCardsUI.show(me,data?.pending,{refresh:()=>refresh(me,true)}); return;
     }
-    const box=$('cvOpts'),pending=(data?.questions||[]).filter(q=>q.status==='pending'&&q.questions?.length),card=pending[0];
+    clearDesktopApprovals();
+    const box=$('cvOpts'),pending=(data?.questions||[]).filter(q=>isPendingApprovalRow(q)||(q?.status==='pending'&&q.questions?.length)),card=pending[0];
     for(const [id,tid] of sentCards)if(tid===me.id&&!pending.some(q=>q.id===id))sentCards.delete(id);
     if(!card){if(ask?.editing&&ask.me.id===me.id){const latest=data?.questions?.find(q=>q.id===ask.card.id&&q.editable);if(latest){ask.card=latest;return;}}if(ask?.me.id===me.id){ask=null;if(askOpen())closeSheet(askSheet.id);}if(box.querySelector('.codex-ask'))box.replaceChildren();return;}
-    const fresh=!ask||ask.me.id!==me.id||ask.card.id!==card.id,n=card.questions.length;
+    const isApproval=card.kind==='approval';
+    const info=isApproval?normalizeApproval(card,data):null;
+    const qs=card.questions||[];
+    const fresh=!ask||ask.me.id!==me.id||ask.card.id!==card.id||(isApproval&&ask.info?.fingerprint!==info.fingerprint),n=qs.length;
     if(ask?.editing&&askOpen())return;
-    if(fresh){ask={me,card,sel:askLoad(me,card),page:0,busy:null,error:''};const first=card.questions.findIndex(q=>!answered(q));ask.page=first<0?(n>1?n:0):first;}
-    const sent=sentCards.has(card.id),q=card.questions[0];
-    const what=sent?'答案已提交，等 Codex 接着做':String(q.header||q.question||'Codex 在等你选').split('\n')[0]+(n>1?'（'+n+' 个问题）':'');
-    const sig=JSON.stringify([me.id,card.id,what]);
+    if(fresh){ask={me,card,info,sel:askLoad(me,card),page:0,busy:null,error:'',expanded:false};const first=isApproval?0:qs.findIndex(q=>!answered(q));ask.page=first<0?(n>1?n:0):first;}
+    else if(isApproval){ask.info=info;ask.card=card;}
+    const sent=sentCards.has(card.id)||(isApproval&&completedApprovals.has(approvalDoneKey(me,info.id,info.revision)));
+    const q=qs[0]||{};
+    const what=sent?'答案已提交，等 Codex 接着做'
+      :isApproval?(info.answerable?info.title:(info.title+' · 仅原客户端'))
+      :String(q.header||q.question||'Codex 在等你选').split('\n')[0]+(n>1?'（'+n+' 个问题）':'');
+    const goLabel=sent?'刷新 ›':(isApproval&&!info.answerable?'查看 ›':'去选择 ›');
+    const sig=JSON.stringify([me.id,card.id,what,goLabel]);
     if(box.dataset.askSig!==sig||!box.querySelector('.codex-ask')){
       const pill=el('button','optbox ask-pill codex-ask');pill.type='button';pill.setAttribute('aria-label','Codex 在等你选，打开选项');
-      pill.append(el('span','ask-dot'),el('span','ask-text',what),el('span','ask-go',sent?'刷新 ›':'去选择 ›'));
+      pill.append(el('span','ask-dot'),el('span','ask-text',what),el('span','ask-go',goLabel));
       pill.onclick=sent?()=>refresh(me,true):openAsk;box.dataset.askSig=sig;box.replaceChildren(pill);}
     if(fresh&&askOpen())paintAsk();
   }
   function openAsk(){if(!ask||sentCards.has(ask.card.id))return;paintAsk();if(!askOpen())openSheet(askSheet.id);}
   function paintAsk(){
     const body=askSheet.querySelector('.sh-body');body.replaceChildren();if(!ask)return;
+    if(ask.card?.kind==='approval'){
+      const info=ask.info||normalizeApproval(ask.card,states.get(chatKey(ask.me)));
+      ask.info=info;
+      askSheet.querySelector('.sh-head b').textContent=info.title;
+      askSheet.querySelector('.ask-progress').textContent=info.answerable?'待批准':'仅原客户端';
+      const details=buildApprovalDetailsNode(info,!!ask.expanded,()=>{ask.expanded=!ask.expanded;paintAsk();});
+      if(details)body.append(details);
+      if(!info.answerable){
+        body.append(el('p','card-note',info.vendorReason||'这条审批只能在电脑上的 Codex 客户端处理。'));
+        if(ask.error)body.append(el('p','card-note error',ask.error));
+        const bar=el('div','card-actions ask-nav');
+        const openBtn=el('button','big','电脑上打开');openBtn.type='button';openBtn.onclick=()=>openApprovalInCodex(ask.me,null);
+        const refBtn=el('button','','刷新状态');refBtn.type='button';refBtn.onclick=()=>refresh(ask.me,true);
+        bar.append(refBtn,openBtn);body.append(bar);
+        return;
+      }
+      const q=(ask.card.questions&&ask.card.questions[0])||{id:info.questionId,options:[info.choices.allow,info.choices.deny].filter(Boolean).map(c=>({label:c.value})),isOther:false};
+      if(!ask.sel[q.id])ask.sel[q.id]={labels:[],other:false,text:''};
+      const v=ask.sel[q.id],busy=!!ask.busy;
+      for(const o of q.options||[]){
+        const row=el('button','option-card ask-choice'),cap=el('span','ask-caption');row.type='button';row.setAttribute('role','radio');row.setAttribute('aria-checked',String(!v.other&&v.labels.includes(o.label)));
+        cap.append(el('b','',o.label));if(o.description)cap.append(el('small','',o.description));row.append(el('span','choice-dot'),cap);row.disabled=busy;
+        if(ask.busy===o.label){row.classList.add('is-choosing');cap.append(el('small','ask-status','正在提交…'));}
+        row.onclick=()=>pickChoice(q,o.label);window.navigationUI?.tapTick?.(row);body.append(row);
+      }
+      if(ask.error)body.append(el('p','card-note error',ask.error));
+      const bar=el('div','card-actions ask-nav');
+      const b=el('button','big ask-next',ask.busy?'提交中…':'提交答案');b.type='button';b.disabled=busy||!answered(q);b.onclick=()=>advance(q);window.navigationUI?.tapTick?.(b);bar.append(b);
+      body.append(bar);
+      return;
+    }
+    askSheet.querySelector('.sh-head b').textContent='Codex 在等你选';
     const qs=ask.card.questions,n=qs.length,busy=!!ask.busy;
     askSheet.querySelector('.ask-progress').textContent=n>1?(ask.page<n?(ask.page+1)+'/'+n:'核对'):'';
     if(ask.page>=n){paintReview(body);return;}
@@ -1255,40 +1878,61 @@
     v.labels=[label];askSave();paintAsk();
   }
   function advance(q){
-    if(!ask||ask.busy||!answered(q))return;const qs=ask.card.questions,n=qs.length;ask.error='';
+    if(!ask||ask.busy||!answered(q))return;const qs=ask.card.questions||[q],n=qs.length;ask.error='';
     if(n===1){submit(q.isMultiple||ask.sel[q.id].other?'submit':ask.sel[q.id].labels[0]);return;}
     let next=qs.findIndex((x,i)=>i>ask.page&&!answered(x));if(next<0)next=qs.findIndex(x=>!answered(x));
     ask.page=next<0?n:next;paintAsk();
   }
   async function submit(marker){
-    if(!ask||ask.busy)return;const {me,card}=ask,answers={};
-    for(const [i,q] of card.questions.entries()){const vals=answerOf(q);if(!vals.length){ask.page=i;ask.error='这一题还没回答';paintAsk();return;}answers[String(q.id)]=vals;}
+    if(!ask||ask.busy)return;const {me,card}=ask,isApproval=card.kind==='approval',qs=(card.questions&&card.questions.length)?card.questions:(isApproval?[{id:ask.info?.questionId||'decision'}]:[]),answers={};
+    for(const [i,q] of qs.entries()){const vals=answerOf(q);if(!vals.length){ask.page=i;ask.error='这一题还没回答';paintAsk();return;}answers[String(q.id)]=vals;}
+    if(isApproval){
+      const info=ask.info||normalizeApproval(card,states.get(chatKey(me)));
+      const doneKey=approvalDoneKey(me,info.id,info.revision);
+      if(completedApprovals.has(doneKey)||expiredApprovals.has(doneKey)){
+        ask.error='该审批已处理或已失效，请刷新查看。';paintAsk();return;
+      }
+      const liveState=states.get(chatKey(me));
+      const liveRow=(liveState?.questions||[]).find(q=>isPendingApprovalRow(q)&&String(q.id)===info.id);
+      const liveInfo=liveRow?normalizeApproval(liveRow,liveState):null;
+      if(!liveInfo||!liveInfo.answerable||liveInfo.revision!==info.revision||liveInfo.fingerprint!==info.fingerprint){
+        rememberApprovalKey(expiredApprovals,doneKey);
+        ask.error='审批已失效或已变化，未提交，请刷新查看。';paintAsk();return;
+      }
+    }
     ask.busy=marker;ask.error='';paintAsk();
     const attemptKey=askKey(me,card)+':attempt';let attempt=localGet(attemptKey,null),error=null;
     try{
       if(attempt){
         const receipt=await api('/api/codex/receipt?id='+encodeURIComponent(me.id)+'&request_id='+attempt.request_id);
-        if(receipt.state==='accepted'){if(ask)ask.busy=null;localStorage.removeItem(attemptKey);sentCards.set(card.id,me.id);if(askOpen())closeSheet(askSheet.id);await refresh(me,true);return;}
+        if(receipt.state==='accepted'){if(ask)ask.busy=null;localStorage.removeItem(attemptKey);sentCards.set(card.id,me.id);if(isApproval)rememberApprovalKey(completedApprovals,approvalDoneKey(me,card.id,card.answer_revision||''));if(askOpen())closeSheet(askSheet.id);await refresh(me,true);return;}
         if(!['unknown','rejected'].includes(receipt.state))throw Error('上次答复仍待核对，请稍后核对；不会重复发送');
         if(receipt.state==='unknown'&&attempt.answers&&!same(attempt.answers,answers))throw Error('上次答复还未确认，请先核对原答复');
         if(receipt.state==='rejected')attempt=null;
       }
-      attempt=attempt||{id:me.id,question_id:card.id,request_id:uid(),answers,answer_revision:card.answer_revision};
+      attempt=attempt||{id:me.id,question_id:card.id,request_id:uid(),answers,...(card.answer_revision?{answer_revision:card.answer_revision}:{})};
       if(!attempt.answers)attempt.answers=answers;
-      const savedAttempt=card.questions.some(q=>q.isSecret)?{...attempt,answers:undefined}:attempt;
+      const savedAttempt=qs.some(q=>q.isSecret)?{...attempt,answers:undefined}:attempt;
       localStorage.setItem(attemptKey,JSON.stringify(savedAttempt));
-      const result=await api('/api/codex/answer',attempt);if(!result.ok)throw Error(result.text||'答复未提交');
+      const result=await api('/api/codex/answer',attempt);if(!result||result.ok===false||result.delivery_state==='rejected')throw Object.assign(Error(result?.text||result?.error||'答复未提交'),{status:409,notSubmitted:true});
       localStorage.removeItem(attemptKey);
-    }catch(e){error=e;if(e.notSubmitted){localStorage.removeItem(attemptKey);const fresh=states.get(chatKey(me))?.questions?.find(q=>q.id===card.id);if(fresh)card.answer_revision=fresh.answer_revision;}}
+    }catch(e){error=e;if(e.notSubmitted){localStorage.removeItem(attemptKey);const fresh=states.get(chatKey(me))?.questions?.find(q=>q.id===card.id);if(fresh&&!isApproval)card.answer_revision=fresh.answer_revision;}}
     if(ask?.card.id!==card.id)return;ask.busy=null;
-    if(error){ask.error='提交结果未确认：'+error.message+'。请先刷新查看，不会重复提交。';paintAsk();if(active(me))refresh(me,true);return;}
-    sentCards.set(card.id,me.id);try{localStorage.removeItem(askKey(me,card));}catch(e){}
-    const only=card.questions.length===1&&!card.questions[0].isSecret;toast(only?'已选：'+answers[String(card.questions[0].id)].join('、'):'答案已提交给 Codex');
+    if(error){
+      if(isApproval&&([404,409,410].includes(Number(error.status||0))||/已回答|已失效|已变化|过期/.test(String(error.message||'')))){
+        rememberApprovalKey(expiredApprovals,approvalDoneKey(me,card.id,card.answer_revision||''));
+      }
+      ask.error='提交结果未确认：'+error.message+'。请先刷新查看，不会重复提交。';paintAsk();if(active(me))refresh(me,true);return;
+    }
+    sentCards.set(card.id,me.id);if(isApproval)rememberApprovalKey(completedApprovals,approvalDoneKey(me,card.id,card.answer_revision||''));try{localStorage.removeItem(askKey(me,card));}catch(e){}
+    const only=qs.length===1&&!qs[0].isSecret;toast(only?'已选：'+answers[String(qs[0].id)].join('、'):'答案已提交给 Codex');
     if(askOpen())closeSheet(askSheet.id);if(active(me)){renderAsk(me,states.get(chatKey(me)));await refresh(me,true);}
   }
   const showPendingBase=window.showPending; // the bar under the title opens the sheet too
   window.showPending=()=>{if(ask&&cur?.app==='codex'&&cur.id===ask.me.id)openAsk();else showPendingBase?.();};
   async function onOpen(me){
+    clearDesktopApprovals();
+    desktopApprovalActiveId=null;
     if(ask&&ask.me.id!==me.id){ask=null;if(askOpen())closeSheet(askSheet.id);}
     if(mobilePanelOpen())closeSheet('codexMobileSheet');
     $('codexComposerTools').hidden=!isCodex(me);$('attachmentPreviews').hidden=true;attachmentErrors.hidden=true;controlNote.hidden=true;
@@ -1300,9 +1944,9 @@
     const ready=d.images.filter(v=>v.meta);if(ready.length&&Agents.isLegacy(me.app))try{const data=await api('/api/codex/attachments?id='+encodeURIComponent(me.id)+'&ids='+ready.map(v=>v.meta.id).join(','));const valid=new Map(data.items.map(v=>[v.id,v]));for(const image of ready)if(!valid.has(image.meta.id)){image.meta=null;image.status='failed';image.error='图片已过期，请重试或重新选择';}save(me);}catch(e){}
     if(active(me))paintComposer();if(isCodex(me))await refresh(me,true);
   }
-  window.codexUI={selectSlashMode,handleMobileSlashPick,confirmAndCompact,sendCodexCommand,verifyCommandReceipt,paintComposer,previewImage,onOpen,applyState,lastControl(me){return me&&states.get(chatKey(me))||null;},setClaudeImages(me,images){states.set(chatKey(me),{images});},saveCurrentDraft(){if(current())save(cur);},
+  window.codexUI={retryPlan,selectSlashMode,handleMobileSlashPick,confirmAndCompact,sendCodexCommand,verifyCommandReceipt,paintComposer,previewImage,onOpen,applyState,lastControl(me){return me&&states.get(chatKey(me))||null;},setClaudeImages(me,images){states.set(chatKey(me),{images});},saveCurrentDraft(){if(current())save(cur);},
     async restoreSubmission(item){const d=draft(item);d.images=(item.images||[]).map(v=>({...v,status:'ready'}));d.settings=canonicalSettings(item.settings);d.base=canonicalSettings(item.base);save(item);if(active(item))await onOpen(cur);},
-    onClose(){if(current())save(cur);ask=null;if(askOpen())closeSheet(askSheet.id);if(mobilePanelOpen())closeSheet('codexMobileSheet');codexModePills.hidden=true;codexStatusStrip.hidden=true;if(!isDesktop())syncContextRing(null,null);},refresh,observations,renderCard,renderImages,openModels,openModes,
+    onClose(){if(current())save(cur);clearDesktopApprovals();desktopApprovalActiveId=null;ask=null;if(askOpen())closeSheet(askSheet.id);if(mobilePanelOpen())closeSheet('codexMobileSheet');codexModePills.hidden=true;codexStatusStrip.hidden=true;if(!isDesktop())syncContextRing(null,null);},refresh,observations,renderCard,renderImages,openModels,openModes,
     openAttachments(anchor){if(current())openSheet('attachmentMenu',anchor);},
     imageSnapshot(me=cur){return draft(me).images.map(v=>({localId:v.localId,name:v.name,size:v.size,meta:v.meta,...(v.pc?{pc:v.pc}:{})}));},
     clearImages(me){draft(me).images=[];save(me);if(active(me))paintComposer();},

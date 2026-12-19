@@ -1864,11 +1864,12 @@ html[data-console="1"] #consoleMain #newSheet .new-composer textarea:focus {
 
 html[data-console="1"] #consoleMain #newSheet .console-new-options-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 10px;
 }
 
 html[data-console="1"] #consoleMain #newSheet .new-folder {
+  min-width: 0;
   margin-top: 0 !important;
   padding: 10px 14px;
   min-height: 54px;
@@ -1889,6 +1890,26 @@ html[data-console="1"] #consoleMain #newSheet .new-folder:hover {
 
 html[data-console="1"][data-theme="dark"] #consoleMain #newSheet .new-folder:hover {
   background: #1c1e23;
+}
+
+html[data-console="1"]:not([data-console-design="mono"]) #consoleMain #newSheet #newPermissionChoice[data-permission-state="selected"] {
+  border-color: var(--tp-focus, var(--blue));
+  background: color-mix(in srgb, var(--tp-focus, var(--blue)) 8%, var(--console-side-canvas));
+}
+
+html[data-console="1"][data-theme="dark"]:not([data-console-design="mono"]) #consoleMain #newSheet #newPermissionChoice[data-permission-state="selected"] {
+  border-color: #8ab4ff;
+  background: color-mix(in srgb, #8ab4ff 14%, #141518);
+}
+
+html[data-console="1"]:not([data-console-design="mono"]) #consoleMain #newSheet #newPermissionChoice[data-permission-state="selected-confirm"] {
+  border-color: #d97706;
+  background: color-mix(in srgb, #f59e0b 11%, var(--console-side-canvas));
+}
+
+html[data-console="1"][data-theme="dark"]:not([data-console-design="mono"]) #consoleMain #newSheet #newPermissionChoice[data-permission-state="selected-confirm"] {
+  border-color: #f2ab6c;
+  background: color-mix(in srgb, #f59e0b 15%, #141518);
 }
 
 /* Drag-over visual cue for dropping images/files onto composers */

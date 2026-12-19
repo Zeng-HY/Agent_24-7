@@ -56,10 +56,21 @@ _PERMISSION_TO_CLI = {
     "manual": "default",
     "default": "default",
     "ask": "default",
+    "ask permissions": "default",
     "plan": "plan",
+    "plan mode": "plan",
     "acceptedits": "acceptEdits",
     "accept": "acceptEdits",
     "accept_edits": "acceptEdits",
+}
+_NEW_PERMISSION_TO_CLI = {
+    "auto": "auto",
+    "manual": "default",
+    "default": "default",
+    "ask": "default",
+    "ask permissions": "default",
+    "plan": "plan",
+    "plan mode": "plan",
 }
 _INTERACTIVE_ONLY_COMMANDS = {"/login", "/logout", "/vim", "/terminal-setup", "/theme", "/config", "/doctor", "/bug"}
 
@@ -308,8 +319,9 @@ def _register_keeper(key, entry):
             _sweeper.start()
 
 
-def send_to_keeper(cli_id, user_msg):
+def send_to_keeper(cli_id, user_msg, *, expected_flags=None):
     key = cli_id.lower()
+    stale_proc = None
     with _LOCK:
         if _DRAINING.is_set():
             raise chats.InputNotSubmitted("遥应正在重启，草稿已保留。请在重连后发送。")
@@ -322,9 +334,31 @@ def send_to_keeper(cli_id, user_msg):
             return None
         if entry["busy"]:
             return None
-        result = threading.Event()
-        entry.update(turn_result=result, busy=True, used=time.monotonic(), idle_sweeps=0)
-        receipt = proc, entry["errors"], entry["exited"], result
+        if expected_flags is not None and entry.get("flags") != expected_flags:
+            del _KEEPERS[key]
+            if _ACTIVE_PROCS.get(key) is proc:
+                _ACTIVE_PROCS.pop(key, None)
+                _ACTIVE_CLIS.discard(key)
+                _ACTIVE_PIDS.discard(proc.pid)
+            stale_proc = proc
+        else:
+            result = threading.Event()
+            entry.update(turn_result=result, busy=True, used=time.monotonic(), idle_sweeps=0)
+            receipt = proc, entry["errors"], entry["exited"], result
+    if stale_proc is not None:
+        try:
+            stale_proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            stale_proc.wait(timeout=KEEP_CLOSE_WAIT)
+        except subprocess.TimeoutExpired:
+            stale_proc.terminate()
+            try:
+                stale_proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                stale_proc.kill()
+        return None
     try:
         proc.stdin.write(json.dumps(user_msg, ensure_ascii=False) + "\n")
         proc.stdin.flush()
@@ -897,6 +931,41 @@ def get_session_overrides(tid: str) -> dict[str, Any]:
         return dict(row) if isinstance(row, dict) else {}
 
 
+def _remember_session_overrides(
+    tid: str,
+    *,
+    model_id: str | None = None,
+    effort_cli: str | None = None,
+    perm_cli: str | None = None,
+) -> None:
+    if not tid or not (model_id or effort_cli or perm_cli):
+        return
+    with _LOCK:
+        all_ov = _load_all_overrides()
+        entry: dict[str, Any] = dict(all_ov.get(tid) or {})
+        entry["updated_at"] = int(time.time() * 1000)
+        if model_id:
+            entry["model"] = model_id
+        if effort_cli:
+            entry["effort"] = effort_cli
+        if perm_cli:
+            mk, ml = _MODE_WORD_MAP.get(perm_cli.lower(), (perm_cli, perm_cli.title()))
+            entry["mode"] = mk
+            entry["mode_label"] = ml
+        all_ov[tid] = entry
+        _save_all_overrides(all_ov)
+
+
+def _drop_session_overrides(tid: str) -> None:
+    if not tid:
+        return
+    with _LOCK:
+        all_ov = _load_all_overrides()
+        if tid in all_ov:
+            all_ov.pop(tid, None)
+            _save_all_overrides(all_ov)
+
+
 def _merged_model_definitions(fallback_catalogs: dict | None = None) -> list[dict]:
     models = [dict(m) for m in default_new_models()]
     seen_labels = {m["label"].lower() for m in models}
@@ -967,9 +1036,9 @@ def effective_native_state(tid: str, recorded: dict | None, fallback_catalogs: d
     raw_effort = ov.get("effort") if "effort" in ov else rec.get("effort")
     step, eff_key, eff_label = _effort_step_for(mdef, raw_effort)
 
-    raw_mode = str(ov.get("mode") or rec.get("mode") or "auto").strip()
-    mode_first = raw_mode.split()[0].lower() if raw_mode else "auto"
-    mode_key, mode_label = _MODE_WORD_MAP.get(mode_first, ("auto", "Auto"))
+    raw_mode = str(ov.get("mode") or rec.get("mode") or "default").strip()
+    mode_first = raw_mode.split()[0].lower() if raw_mode else "default"
+    mode_key, mode_label = _MODE_WORD_MAP.get(mode_first, ("default", "Manual"))
 
     settings_out = {
         **rec,
@@ -1096,9 +1165,10 @@ def apply_native_setting(
             row["effort_label"] = eff_label
 
         elif kind == "mode":
-            first = str(name or "").strip().split()[0].lower() if str(name or "").strip() else ""
+            raw_target = value if isinstance(value, str) and value.strip() else name
+            first = str(raw_target or "").strip().split()[0].lower() if str(raw_target or "").strip() else ""
             if first not in _MODE_WORD_MAP:
-                raise chats.ChatError(f"不支持的模式：{name}")
+                raise chats.ChatError(f"不支持的模式：{raw_target}")
             mk, ml = _MODE_WORD_MAP[first]
             row["mode"] = mk
             row["mode_label"] = ml
@@ -1135,8 +1205,10 @@ def resolve_cli_settings(
     effort_cli: str | None = None
     perm_cli: str | None = None
 
-    if permission:
-        perm_cli = _PERMISSION_TO_CLI.get(str(permission).strip().lower())
+    if permission not in (None, ""):
+        if not isinstance(permission, str):
+            raise chats.InputNotSubmitted("Claude 权限选项无效，尚未发送")
+        perm_cli = _NEW_PERMISSION_TO_CLI.get(permission.strip().lower())
         if not perm_cli:
             raise chats.InputNotSubmitted("Claude 权限选项无效，尚未发送")
 
@@ -1500,7 +1572,8 @@ def _spawn_turn(
         proc.stdin.flush()
         if keep_open:
             _register_keeper(cli_id.lower(), dict(proc=proc, busy=True, used=time.monotonic(), tpath=tpath,
-                                                 errors=errors, exited=exited, turn_result=got_result, idle_sweeps=0))
+                                                 errors=errors, exited=exited, turn_result=got_result, idle_sweeps=0,
+                                                 flags=(model_id, effort_cli, perm_cli)))
         else:
             proc.stdin.close()
     except Exception as exc:
@@ -1574,6 +1647,13 @@ def run_new_headless(svc: Any, rid: str, data: dict, trace: Any) -> None:
     exe = find_claude_exe()
     if exe is None:
         raise chats.InputNotSubmitted("未找到本机 Claude Code 核心程序，尚未创建对话")
+    model_id, effort_cli, perm_cli = resolve_cli_settings(
+        getattr(svc, "claude", None),
+        data.get("settings"),
+        data.get("permission"),
+    )
+    if perm_cli == "auto" and data.get("permission_confirmed") is not True:
+        raise chats.InputNotSubmitted("Claude Auto 模式需要先确认")
     if data.get("projectless") and not data.get("folder"):
         data["folder"] = projectless_folder()
     cwd = data["folder"]
@@ -1589,11 +1669,7 @@ def run_new_headless(svc: Any, rid: str, data: dict, trace: Any) -> None:
         data["title"] = chats.one_line(data.get("text") or "新对话", 60) or "新对话"
         svc._save(rid, "prepared", data, {"message": "正在后台启动 Claude 新对话…"})
 
-    model_id, effort_cli, perm_cli = resolve_cli_settings(
-        getattr(svc, "claude", None),
-        data.get("settings"),
-        data.get("permission"),
-    )
+    tid = data.get("id") or f"local_{cli_id}"
     images = [svc.bridge.attachment(v, "new:" + rid) for v in (data.get("attachments") or [])]
     user_msg = build_stream_user_message(data["compiled"], images)
     tpath = transcript_path_for(cwd, cli_id)
@@ -1607,24 +1683,33 @@ def run_new_headless(svc: Any, rid: str, data: dict, trace: Any) -> None:
         model_id=model_id,
         permission_mode=perm_cli,
     )
+    saved_overrides = False
+    if model_id or effort_cli or perm_cli:
+        _remember_session_overrides(tid, model_id=model_id, effort_cli=effort_cli, perm_cli=perm_cli)
+        saved_overrides = True
     svc._save(rid, "dispatching", data, {"message": "已后台提交，正在确认新对话记录…"})
-    _proc, errors, exited, got_result = _spawn_turn(
-        exe,
-        cli_id=cli_id,
-        cwd=cwd,
-        resume=resume,
-        user_msg=user_msg,
-        keep_open=keep_enabled(),
-        tpath=tpath,
-        model_id=model_id,
-        effort_cli=effort_cli,
-        perm_cli=perm_cli,
-        title=data.get("title") or "新对话",
-    )
+    try:
+        _proc, errors, exited, got_result = _spawn_turn(
+            exe,
+            cli_id=cli_id,
+            cwd=cwd,
+            resume=resume,
+            user_msg=user_msg,
+            keep_open=keep_enabled(),
+            tpath=tpath,
+            model_id=model_id,
+            effort_cli=effort_cli,
+            perm_cli=perm_cli,
+            title=data.get("title") or "新对话",
+        )
 
-    trace.phase("claude_record", "等待首条消息记录")
-    if not _wait_transcript_delivery(tpath, offset, data["compiled"], bool(images), exited, errors, got_result):
-        raise chats.ChatError("尚未在 Claude 记录中确认新对话，请稍后核对；不会重复发送")
+        trace.phase("claude_record", "等待首条消息记录")
+        if not _wait_transcript_delivery(tpath, offset, data["compiled"], bool(images), exited, errors, got_result):
+            raise chats.ChatError("尚未在 Claude 记录中确认新对话，请稍后核对；不会重复发送")
+    except chats.SendNotSubmitted:
+        if saved_overrides and not resume and offset == 0 and not tpath.is_file():
+            _drop_session_overrides(tid)
+        raise
 
     trace.phase("receipt", "保存送达回执")
     write_session_index(
@@ -1749,7 +1834,7 @@ def send_existing_headless(
 
     try:
         user_msg = build_stream_user_message(text, images)
-        kept = send_to_keeper(cli_id, user_msg)
+        kept = send_to_keeper(cli_id, user_msg, expected_flags=(model_id, effort_cli, perm_cli))
         if kept is None:
             with _LOCK:
                 if _KEEPERS.get(cli_id.lower(), {}).get("busy"):
@@ -1858,16 +1943,7 @@ def create_sidechat_headless(
         (settings or {}).get("permission") if isinstance(settings, dict) else None,
     )
     if isinstance(settings, dict) and (settings.get("model") or settings.get("effort") or settings.get("permission")):
-        all_ov = _load_all_overrides()
-        entry: dict[str, Any] = {"updated_at": int(time.time() * 1000)}
-        if model_id:
-            entry["model"] = model_id
-        if effort_cli:
-            entry["effort"] = effort_cli
-        if perm_cli:
-            entry["mode"] = perm_cli
-        all_ov[new_tid] = entry
-        _save_all_overrides(all_ov)
+        _remember_session_overrides(new_tid, model_id=model_id, effort_cli=effort_cli, perm_cli=perm_cli)
 
     tpath = transcript_path_for(cwd, new_cli_id)
     offset = chats.file_size(tpath)

@@ -20,15 +20,90 @@
   function clearDraftId(){setDraftId('');}
   const testMode=new URLSearchParams(location.search).get('input_test');
   const outboxKey='lbr_outbox_v1',sceneKey='lbr_scene_v1',dismissedKey='lbr_outbox_dismissed_v1';
+  const PLAN_PLACEHOLDER='请执行这份计划。',PLAN_LABEL='执行计划';
+  function extractPlanId(item,ticket,extra){
+    const candidates=[extra?.plan_id,extra?.body?.plan_id,ticket?.plan_id,ticket?.submission?.plan_id,item?.plan_id,item?.body?.plan_id,item?.submission?.plan_id];
+    for(const value of candidates){
+      if(typeof value==='string'&&value.trim())return value.trim();
+    }
+    return '';
+  }
+  function isPlanPlaceholder(value){return typeof value==='string'&&value.trim()===PLAN_PLACEHOLDER;}
+  function isPlanItem(item){
+    if(!item||typeof item!=='object')return false;
+    if(item.plan_exec===true||extractPlanId(item))return true;
+    return item.app==='codex'&&(isPlanPlaceholder(item.text)||isPlanPlaceholder(item.originalText));
+  }
+  function displayText(item){return isPlanItem(item)?PLAN_LABEL:(item.originalText||item.text||'');}
+  function formatFailureNote(note){return String(note||'').replace(/^(?:未发送|没发出去)[：:]\s*/,'');}
+  function normalizeItem(item){
+    if(!item||typeof item!=='object'||!isPlanItem(item))return item;
+    const planId=extractPlanId(item);
+    item.plan_exec=true;
+    if(planId){
+      item.plan_id=planId;
+      if(item.body&&typeof item.body==='object')item.body.plan_id=planId;
+    }else delete item.plan_id;
+    item.text=PLAN_LABEL;
+    item.originalText='';
+    item.images=[];
+    item.references=[];
+    item.settings=null;
+    item.base=null;
+    item.draft_id=planId?'plan:'+planId:'';
+    return item;
+  }
+  function dedupePlanFailures(){
+    const kept=new Map();
+    for(const item of [...outbox.values()]){
+      if(item.state!=='rejected'||!isPlanItem(item))continue;
+      const planId=extractPlanId(item);
+      if(!planId)continue;
+      const group=item.app+':'+item.id+':'+planId;
+      const prev=kept.get(group);
+      if(!prev){kept.set(group,item);continue;}
+      const newer=(item.started||0)>=(prev.started||0)?item:prev;
+      const older=newer===item?prev:item;
+      newer.attempts=Math.max(newer.attempts||1,older.attempts||1);
+      if(newer.predecessor==='outbox:'+older.rid)newer.predecessor=older.predecessor;
+      outbox.delete(older.rid);
+      kept.set(group,newer);
+    }
+  }
+  function planRetryBlocker(me,planId,rid=''){
+    if(!me)return '请选择会话';
+    const target=rid?outbox.get(rid):null;
+    if(rid&&!target)return '这条记录已不存在';
+    if(target&&target.state!=='rejected'){
+      if(['sending','pressed','unconfirmed'].includes(target.state))return '上次执行结果尚未确认，请先核对，不会自动重发';
+      return '这条计划记录当前不能重发';
+    }
+    for(const item of outbox.values()){
+      if(item.app!==me.app||item.id!==me.id||item.rid===rid)continue;
+      if(['sending','pressed','unconfirmed'].includes(item.state))return '上一条消息结果尚未确认，请先核对，不会自动重发';
+      if(planId&&extractPlanId(item)===planId&&['queued','accepted','delivered'].includes(item.state))return '这份计划已提交，请刷新后查看进度';
+    }
+    return '';
+  }
+  function syncPlanRetryButtons(){
+    for(const btn of document.querySelectorAll('#cvMsgs [data-plan-retry]')){
+      const pid=btn.dataset.planRetry||'';
+      const busy=!!(cur&&window.consoleInput?.isRetryingPlan?.(cur,pid));
+      btn.disabled=busy||sending;
+      if(busy)btn.setAttribute('aria-busy','true');
+      else btn.removeAttribute('aria-busy');
+    }
+  }
   function read(key,def){try{return JSON.parse(localStorage.getItem(key))??def;}catch(e){return def;}}
   const dismissed=new Set(read(dismissedKey,[])||[]);
-  const outbox=new Map((read(outboxKey,[])||[]).filter(v=>!dismissed.has(v.rid)).map(v=>[v.rid,v]));
+  const outbox=new Map((read(outboxKey,[])||[]).filter(v=>!dismissed.has(v.rid)).map(v=>[v.rid,normalizeItem(v)]));
   for(const item of outbox.values())if(item.state==='sending'||item.state==='pressed'){item.state='unconfirmed';item.note='正在核对上次发送结果';}
   const armedReplace=new Map();
   let failureSignature='';
   function failures(){
     return [...outbox.values()].filter(v=>v.state==='rejected').sort((a,b)=>b.started-a.started)
-      .map(({rid,app,id,title,originalText,text,started,attempts})=>({rid,app,id,title:title||'',text:originalText||text||'',started,attempts}));
+      .map(v=>({rid:v.rid,app:v.app,id:v.id,title:v.title||'',text:displayText(v),started:v.started,attempts:v.attempts,
+        ...(isPlanItem(v)?{plan_exec:true,plan_id:extractPlanId(v)||''}:{})}));
   }
   function failureNode(rid){return document.querySelector('#cvMsgs [data-outbox-rid="'+CSS.escape(rid)+'"]');}
   async function focusFailure(rid){
@@ -81,21 +156,27 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
   if(window.visualViewport){visualViewport.addEventListener('resize',logEvent);visualViewport.addEventListener('scroll',logEvent);}
   let sceneTimer; $('cvMsgs').addEventListener('scroll',()=>{clearTimeout(sceneTimer);sceneTimer=setTimeout(saveScene,200);},{passive:true});
   function capture(me,ticket,extra={}){
-    if(composing)throw Error('请先完成当前输入');
+    const planId=extractPlanId(null,ticket,extra);
+    const planExec=!!planId||(me.app==='codex'&&isPlanPlaceholder(ticket?.text));
+    if(!planExec&&composing)throw Error('请先完成当前输入');
     const box = $('cvMsgs'), from = box.scrollTop;
     const follow = !desktop() || (box.scrollHeight - box.clientHeight - from < 52 && extra.body?.intent !== 'queue');
     const rid=ticket.request_id||ticket.rid||('legacy-'+Date.now()+'-'+Math.random().toString(36).slice(2));ticket.rid=rid;
-    const item={position_version:2,rid,app:me.app,id:me.id,title:me.title||'',started:ticket.started,state:'sending',note:ticket.note,text:ticket.text,originalText:extra.originalText??input.value,transport:extra.transport||'legacy',body:extra.body||null,images:extra.images||[],settings:extra.settings||null,base:extra.base||null,references:extra.references||[]};
+    const item=normalizeItem({position_version:2,rid,app:me.app,id:me.id,title:me.title||'',started:ticket.started,state:'sending',note:ticket.note,text:planExec?PLAN_LABEL:ticket.text,originalText:planExec?'':(extra.originalText??input.value),transport:extra.transport||'legacy',body:extra.body||null,images:planExec?[]:(extra.images||[]),settings:planExec?null:(extra.settings||null),base:planExec?null:(extra.base||null),references:planExec?[]:(extra.references||[]),...(planExec?{plan_exec:true,...(planId?{plan_id:planId}:{})}:{})});
     const tail=[...$('cvMsgs').children].filter(n=>!['empty','notice'].includes(n.dataset.key)&&!n.dataset.key?.startsWith('mark:')).at(-1);item.predecessor=tail?._activity?.items.at(-1)?.id||tail?.dataset.key||currentMessages.at(-1)?.id||null;
-    item.draft_id=extra.body?.draft_id || currentDraftId();
-    const previous=[...outbox.values()].filter(v=>v.state==='rejected' && v.app===me.app && v.id===me.id && v.draft_id===item.draft_id);
+    item.draft_id=planExec?(planId?'plan:'+planId:''):(extra.body?.draft_id || currentDraftId());
+    const previous=[...outbox.values()].filter(v=>{
+      if(v.state!=='rejected'||v.app!==me.app||v.id!==me.id)return false;
+      if(planExec)return !!planId&&extractPlanId(v)===planId;
+      return !isPlanItem(v)&&v.draft_id===item.draft_id;
+    });
     item.attempts=1+Math.max(0,...previous.map(v=>v.attempts || 1));
     for(const old of previous){
       if(item.predecessor==='outbox:'+old.rid)item.predecessor=old.predecessor;
       outbox.delete(old.rid);
     }
     outbox.set(rid,item);try{saveOutbox();}catch(e){outbox.delete(rid);for(const old of previous)outbox.set(old.rid,old);throw Error('无法保存发送副本，未发送。请释放浏览器存储空间后重试');}
-    if(!extra.plan){input.value='';editVersion++;writeDraft(me,'');window.referencesUI?.clear(me);autoGrow();updateSendButton();}
+    if(!extra.plan&&!planExec){input.value='';editVersion++;writeDraft(me,'');window.referencesUI?.clear(me);autoGrow();updateSendButton();}
     if (follow) {
       for (const [id,at] of justSent) if (performance.now()-at >= 1500) justSent.delete(id);
       justSent.set(rid,performance.now());
@@ -134,7 +215,7 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
   }
   // receivedAt: when the PC confirmed it; the bubble stands in until the conversation's own copy of it comes
   function received(item){if(item.state==='delivered'&&!item.receivedAt){item.receivedAt=Date.now();if(item.body?.intent==='queue')item.predecessor=currentMessages.at(-1)?.id||item.predecessor;}}
-  function update(me,ticket){const rid=ticket.request_id||ticket.rid,item=outbox.get(rid);if(!item)return;Object.assign(item,{state:ticket.state,note:ticket.note,offset:ticket.offset,check_text:ticket.check_text,draft:ticket.draft||null});if(['accepted','queued','delivered'].includes(ticket.state)){
+  function update(me,ticket){const rid=ticket.request_id||ticket.rid,item=outbox.get(rid);if(!item)return;const planExec=isPlanItem(item);Object.assign(item,{state:ticket.state,note:ticket.note,offset:ticket.offset,check_text:ticket.check_text,draft:planExec?null:(ticket.draft||null)});if(!planExec&&['accepted','queued','delivered'].includes(ticket.state)){
       selectOwner();
       const key=chatKey(me);
       if(ownerKey===key && draftId===item.draft_id)clearDraftId();
@@ -144,11 +225,17 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
       outbox.delete(rid);
       if(pendingSends.get(chatKey(me))===ticket){pendingSends.delete(chatKey(me));persistPending();}
     }
-    received(item);try{saveOutbox();}catch(e){}if(cur&&chatKey(cur)===chatKey(me)){renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();}}
+    received(item);try{saveOutbox();}catch(e){}if(cur&&chatKey(cur)===chatKey(me)){
+      if(desktop()&&['rejected','accepted','delivered','queued'].includes(item.state)&&typeof hideNote==='function'){
+        const noteEl=$('cvNote');
+        if(planExec||(item.state==='rejected'&&noteEl&&noteEl.style.display!=='none'&&noteEl.textContent===item.note))hideNote();
+      }
+      renderMsgs(currentMessages);window.claudeUI?.renderQueue?.();
+    }}
   // Text sitting in Claude's box on the PC turned this message away (10-12: an "e" typed there). Send it again, replacing
   // exactly that text: the card goes, the message comes back as it was (text, pictures, references) and is sent at once.
   async function resendReplacing(item){
-    if(!item?.draft||composing)return;
+    if(!item?.draft||isPlanItem(item)||composing)return;
     await restore(item);
     if(!cur||chatKey(cur)!==item.app+':'+item.id||input.value!==(item.originalText??item.text??''))return; // a newer draft was there
     dismissed.add(item.rid);try{localStorage.setItem(dismissedKey,JSON.stringify([...dismissed]));}catch(e){}
@@ -182,12 +269,14 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
     saveOutbox();
     if(cur&&chatKey(cur)===chatKey(saved))renderMsgs(currentMessages);
   }
-  function sameDraft(item){return draftId===item.draft_id&&input.value===(item.originalText??item.text??'');}
+  function sameDraft(item){return !isPlanItem(item)&&draftId===item.draft_id&&input.value===(item.originalText??item.text??'');}
   async function restoreAndDismiss(item){
+    if(!item||isPlanItem(item))return;
     if(!sameDraft(item)&&!draftOccupied())await restore(item);
     if(cur&&chatKey(cur)===chatKey(item)&&sameDraft(item)){removeRecord(item);input.focus();}
   }
   async function restore(item){
+    if(!item||isPlanItem(item))return;
     if(composing){toast('请先完成当前输入',true);return;}
     if(!cur||chatKey(cur)!==item.app+':'+item.id){const c=await api('/api/chat?app='+item.app+'&id='+encodeURIComponent(item.id));openConv(c);}
     const hasText=!!input.value.trim(),hasImages=window.codexUI?.attachmentCount()>0;
@@ -229,20 +318,23 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
   const unresolvedButton=el('button','menu-row','待核对发送记录');unresolvedButton.hidden=true;
   $('convMenu').querySelector('.sh-body').append(unresolvedButton);
   function setUnresolved(items){unresolved=items;unresolvedButton.hidden=!items.length;unresolvedButton.textContent='待核对发送记录（'+items.length+'）';if(Date.now()-lastResolution>4000)queueMicrotask(resolveLocations);}
-  unresolvedButton.onclick=()=>{dismissOverlays();let sheet=$('unresolvedSends');if(!sheet){sheet=el('div','sheet');sheet.id='unresolvedSends';sheet.innerHTML='<div class="box"><div class="sh-head"><b>待核对发送记录</b><button class="tp-icon-button" aria-label="关闭">'+icon('close')+'</button></div><div class="sh-body"></div></div>';sheet.querySelector('button').onclick=()=>closeSheet(sheet.id);document.body.append(sheet);}const body=sheet.querySelector('.sh-body');body.replaceChildren(el('p','hint','这些记录缺少可靠的来源位置，暂不插入对话。原内容和草稿仍保留，不会自动重发。'));for(const item of unresolved){const row=el('div','unresolved-send');row.append(el('p','',item.originalText||item.text||'图片或引用消息'));const check=el('button','tp-button','重新核对');check.onclick=async()=>{await resolveLocations();if(!unresolved.some(v=>v.rid===item.rid))row.remove();};const back=el('button','tp-button','恢复草稿');back.onclick=()=>restore(outbox.get(item.rid));row.append(check,back);body.append(row);}openSheet(sheet.id);};
+  unresolvedButton.onclick=()=>{dismissOverlays();let sheet=$('unresolvedSends');if(!sheet){sheet=el('div','sheet');sheet.id='unresolvedSends';sheet.innerHTML='<div class="box"><div class="sh-head"><b>待核对发送记录</b><button class="tp-icon-button" aria-label="关闭">'+icon('close')+'</button></div><div class="sh-body"></div></div>';sheet.querySelector('button').onclick=()=>closeSheet(sheet.id);document.body.append(sheet);}const body=sheet.querySelector('.sh-body');body.replaceChildren(el('p','hint','这些记录缺少可靠的来源位置，暂不插入对话。原内容和草稿仍保留，不会自动重发。'));for(const item of unresolved){const row=el('div','unresolved-send');row.append(el('p','',displayText(item)||'图片或引用消息'));const check=el('button','tp-button','重新核对');check.onclick=async()=>{await resolveLocations();if(!unresolved.some(v=>v.rid===item.rid))row.remove();};row.append(check);if(!isPlanItem(item)){const back=el('button','tp-button','恢复草稿');back.onclick=()=>restore(outbox.get(item.rid));row.append(back);}body.append(row);}openSheet(sheet.id);};
   function paintReceipt(node,said){
     if (desktop() && said.k === 'done') return;
     node.classList.add('has-receipt');node.append(el('span','send-receipt '+said.k,said.text));}
   function renderOutbox(node,item){
     const sent=justSent.get(item.rid);justSent.delete(item.rid);if(performance.now()-sent<1500)queueMicrotask(()=>pop(node));  // drawn for the first time, just sent (and by then in the page)
+    const live=outbox.get(item.rid)||item;
+    const planExec=isPlanItem(live);
+    const planId=planExec?extractPlanId(live):'';
     node.onkeydown=null;
     if(node.hasAttribute('data-outbox-rid')){
       node.removeAttribute('tabindex');node.removeAttribute('aria-label');delete node.dataset.outboxRid;
     }
     node.className='bub user outbox'+(item.line?'':' problem');node.replaceChildren();
-    node.append(document.createTextNode(item.originalText||item.text||''));
-    if(item.images?.length)codexUI?.renderImages(node,item.images.map(v=>v.meta).filter(Boolean));
-    if(item.references?.length)node.append(el('div','outbox-refs',item.references.map(v=>window.filesUI?.isFile(v)?filesUI.label(v):(v.kind==='skill'?'$':'@')+(v.name||v.title)).join(' · ')));
+    node.append(document.createTextNode(displayText(live)));
+    if(!planExec&&live.images?.length)codexUI?.renderImages(node,live.images.map(v=>v.meta).filter(Boolean));
+    if(!planExec&&live.references?.length)node.append(el('div','outbox-refs',live.references.map(v=>window.filesUI?.isFile(v)?filesUI.label(v):(v.kind==='skill'?'$':'@')+(v.name||v.title)).join(' · ')));
     if(item.line){paintReceipt(node,item.line);return;}
     // a problem: the bubble says it, and tapping that shows what can be done about it
     const state=el('button','outbox-state',item.app==='codex'?(item.transport==='legacy'?'旧记录待核对 ›':({rejected:'未提交 ›',queued:'已排队 ›',cancelled:'已取消 ›'}[item.state]||'结果待核对 ›')):({rejected:'没发出去 ›',queued:'已排队 ›'}[item.state]||'没确认送达 ›')),actions=el('div','message-actions');actions.hidden=true;
@@ -252,63 +344,106 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
     if(desktop()&&!['rejected','cancelled','queued'].includes(item.state)){
       node.classList.add('unsure');state.textContent='没确认送达 · 核对 ›';
     }
+    let retry=null;
     if(failed){
-      node.tabIndex=0;node.dataset.outboxRid=item.rid;node.setAttribute('aria-label','没发出去的消息');
+      node.tabIndex=0;node.dataset.outboxRid=item.rid;node.setAttribute('aria-label',planExec?'没发出去的计划执行':'没发出去的消息');
       const priorWindowWarning=item.app==='claude' && /正开在电脑的 Claude 窗口里/.test(item.note||'');
-      const note=Array.from(priorWindowWarning?'上次发送时，这段对话被其他 Claude 进程占用。重发前会重新检查。':item.note||'');
+      const cleanNote=priorWindowWarning?'上次发送时，这段对话被其他 Claude 进程占用。重发前会重新检查。':formatFailureNote(item.note||'');
+      const note=Array.from(cleanNote);
       const reason=el('div','outbox-reason','没发出去'+(note.length?'：'+note.slice(0,80).join('')+(note.length>80?'…':''):''));
-      reason.title=priorWindowWarning?note.join(''):item.note||'';
+      reason.title=cleanNote;
       const time=new Date(item.started).toTimeString().slice(0,5);
-      node.append(reason,el('div','outbox-attempts',(item.attempts>1?'已试 '+item.attempts+' 次 · ':'')+time));
+      node.append(reason);
+      if(planExec&&!planId){
+        node.append(el('div','outbox-reason','旧记录缺少原计划编号，请刷新后在原计划卡片中重新执行'));
+      }
+      node.append(el('div','outbox-attempts',(item.attempts>1?'已试 '+item.attempts+' 次 · ':'')+time));
       actions.hidden=false;
-      const retry=el('button','','重发');
-      retry.onclick=async()=>{
-        if(draftOccupied() && (draftId!==item.draft_id || input.value!==item.originalText))return toast('请先处理当前草稿');
-        if(!draftOccupied())await restore(item);
-        else{
-          if(JSON.stringify(window.referencesUI?.snapshot(cur)||[])!==JSON.stringify(item.references||[]) ||
-            JSON.stringify(codexUI.imageSnapshot(cur).map(v=>v.meta?.id))!==JSON.stringify((item.images||[]).map(v=>v.meta?.id)))
-            return toast('请先处理当前草稿');
+      if(planExec){
+        if(planId){
+          retry=el('button','','重发');
+          retry.type='button';
+          retry.dataset.planRetry=planId;
+          const busy=!!(cur&&window.consoleInput?.isRetryingPlan?.(cur,planId));
+          retry.disabled=busy||sending;
+          if(busy)retry.setAttribute('aria-busy','true');
+          retry.onclick=async()=>{
+            const latest=outbox.get(item.rid);
+            if(!latest)return;
+            const latestPlanId=extractPlanId(latest);
+            if(!latestPlanId){
+              toast('这条旧记录缺少原计划编号，请刷新后在原计划卡片中重新执行',true);
+              return;
+            }
+            if(window.consoleInput?.retryPlan){
+              await window.consoleInput.retryPlan(cur,latestPlanId,{rid:latest.rid,button:retry});
+              syncPlanRetryButtons();
+            }else{
+              toast('当前页面不支持直接重发计划，请刷新后在计划卡片中重新执行',true);
+            }
+          };
+          actions.append(retry);
         }
-        if(input.value===item.originalText && draftId===item.draft_id)await consoleInput.main(['queue','after_turn'].includes(item.body?.intent)?'queue':null);
-      };
-      actions.append(retry);
+      }else{
+        retry=el('button','','重发');
+        retry.onclick=async()=>{
+          const latest=outbox.get(item.rid)||item;
+          if(latest.state!=='rejected')return;
+          if(draftOccupied() && (draftId!==latest.draft_id || input.value!==latest.originalText))return toast('请先处理当前草稿');
+          if(!draftOccupied())await restore(latest);
+          else{
+            if(JSON.stringify(window.referencesUI?.snapshot(cur)||[])!==JSON.stringify(latest.references||[]) ||
+              JSON.stringify(codexUI.imageSnapshot(cur).map(v=>v.meta?.id))!==JSON.stringify((latest.images||[]).map(v=>v.meta?.id)))
+              return toast('请先处理当前草稿');
+          }
+          if(input.value===latest.originalText && draftId===latest.draft_id)await consoleInput.main(['queue','after_turn'].includes(latest.body?.intent)?'queue':null);
+        };
+        actions.append(retry);
+      }
     }
     state.setAttribute('aria-expanded','false');state.onclick=()=>{actions.hidden=!actions.hidden;state.setAttribute('aria-expanded',String(!actions.hidden));};
     const why=()=>{if(item.note&&!failed)actions.append(el('div','outbox-why',item.note));};  // the toast is gone by the time one looks
     if(!['rejected','cancelled'].includes(item.state)){const check=el('button','','重新核对');check.onclick=async()=>{check.disabled=true;const result=await pollReceipts(item.rid);const latest=outbox.get(item.rid);if(!latest)return;toast(latest.state==='delivered'?'已送达':result?.errors?'暂时连不上电脑':latest.state==='queued'?'还在排队':'还没确认；不会自动重发',!!result?.errors);if(check.isConnected)check.disabled=false;};actions.append(check);why();}
-    else{why();if(item.state==='rejected'&&item.draft){const shown=item.draft.length>8?item.draft.slice(0,8)+'…':item.draft,swap=el('button','outbox-replace','换掉电脑上的「'+shown+'」再发');swap.onclick=()=>resendReplacing(outbox.get(item.rid));actions.append(swap);}}
-    const back=el('button','','恢复草稿');back.onclick=()=>{const latest=outbox.get(item.rid);if(latest)restore(latest);};
+    else{why();if(!planExec&&item.state==='rejected'&&item.draft){const shown=item.draft.length>8?item.draft.slice(0,8)+'…':item.draft,swap=el('button','outbox-replace','换掉电脑上的「'+shown+'」再发');swap.onclick=()=>resendReplacing(outbox.get(item.rid));actions.append(swap);}}
+    const back=planExec?null:el('button','','恢复草稿');
+    if(back)back.onclick=()=>{const latest=outbox.get(item.rid);if(latest)restore(latest);};
     const remove=el('button','','移除');remove.onclick=()=>dismiss(outbox.get(item.rid));
-    actions.append(back,remove);
+    if(back)actions.append(back);
+    actions.append(remove);
     if(!failed){node.append(state,actions);return;}
     const swap=actions.querySelector('.outbox-replace');
     if(swap)actions.append(swap);
     node.append(actions);
-    const conflict=()=>draftOccupied()&&!sameDraft(item);
-    back.dataset.restoreFailure='';
-    const refresh=()=>{back.textContent=!conflict()?'恢复草稿':armedReplace.get(item.rid)>Date.now()?'再点一次替换':'替换草稿…';};
-    back.refreshLabel=refresh;
-    refresh();
-    back.onclick=async()=>{
-      if(conflict()){
-        if(!(armedReplace.get(item.rid)>Date.now())){
-          armedReplace.set(item.rid,Date.now()+5000);
-          refresh();
-          setTimeout(()=>failureNode(item.rid)?.querySelector('[data-restore-failure]')?.refreshLabel(),5001);
-          return;
+    const conflict=()=>!planExec&&draftOccupied()&&!sameDraft(item);
+    if(back){
+      back.dataset.restoreFailure='';
+      const refresh=()=>{back.textContent=!conflict()?'恢复草稿':armedReplace.get(item.rid)>Date.now()?'再点一次替换':'替换草稿…';};
+      back.refreshLabel=refresh;
+      refresh();
+      back.onclick=async()=>{
+        if(conflict()){
+          if(!(armedReplace.get(item.rid)>Date.now())){
+            armedReplace.set(item.rid,Date.now()+5000);
+            refresh();
+            setTimeout(()=>failureNode(item.rid)?.querySelector('[data-restore-failure]')?.refreshLabel(),5001);
+            return;
+          }
+          input.value='';window.referencesUI?.clear(cur);window.codexUI?.clearImages?.(cur);clearDraftId();
         }
-        input.value='';window.referencesUI?.clear(cur);window.codexUI?.clearImages?.(cur);clearDraftId();
-      }
-      await restoreAndDismiss(item);
-    };
+        await restoreAndDismiss(item);
+      };
+    }
     node.onkeydown=e=>{
       if(e.target!==node||e.isComposing)return;
-      if(e.key==='Enter')actions.firstElementChild.click();
-      else if(e.key==='Delete')remove.click();
+      if(e.key==='Enter'){
+        if(!e.repeat){
+          if(retry)retry.click();
+          else if(planExec)toast('这条旧记录缺少原计划编号，请刷新后在原计划卡片中重新执行',true);
+        }
+      }else if(e.key==='Delete')remove.click();
       else if(e.key==='Escape')input.focus();
       else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
-        if(conflict())toast('输入框里有别的字，先点「替换草稿…」');else back.click();
+        if(back){if(conflict())toast('输入框里有别的字，先点「替换草稿…」');else back.click();}
       }else return;
       e.preventDefault();e.stopPropagation();
     };
@@ -324,7 +459,7 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
     }
   });
   function pendingQueue(me){return [...outbox.values()].filter(v=>v.app===me?.app&&v.id===me?.id&&v.body?.intent==='queue'&&['sending','queued','unconfirmed'].includes(v.state)).map(v=>({id:v.rid,text:v.originalText||v.text||'',status:v.state,local:true}));}
-  function editableQueue(me,id){const item=outbox.get(id);return !!item&&item.app===me?.app&&item.id===me?.id&&!!item.body;}
+  function editableQueue(me,id){const item=outbox.get(id);return !!item&&!isPlanItem(item)&&item.app===me?.app&&item.id===me?.id&&!!item.body;}
   function draftOccupied(){return composing||!!input.value.trim()||!!window.codexUI?.attachmentCount()||!!window.referencesUI?.count();}
   async function editQueued(me,id,cancel){
     const onDesktop=document.documentElement.dataset.console==='1';
@@ -351,7 +486,7 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
     // DeepSeek's queued ones are settled by the conversation's copy, as its receipt says accepted all the while
     let errors=0;try{for(const item of [...outbox.values()].filter(v=>v.id===me.id&&v.app===me.app&&(!onlyRid||v.rid===onlyRid)&&['unconfirmed','pressed','queued'].includes(v.state)&&!(v.delivered_as==='queued' || v.transport==='deepseek'&&v.state==='queued')).slice(-8)){
       try{let delivered=false;
-        if(item.transport==='codex'){const r=await api('/api/codex/receipt?id='+encodeURIComponent(item.id)+'&request_id='+item.rid);delivered=r.state==='accepted';item.client_id=r.result?.client_id||item.client_id;item.source_id=r.result?.evidence?.message_id||item.source_id;if(['queued','cancelled','rejected'].includes(r.state)){item.state=r.state;item.note=r.result?.text||r.state;}}
+        if(item.transport==='codex'){const r=await api('/api/codex/receipt?id='+encodeURIComponent(item.id)+'&request_id='+item.rid);delivered=r.state==='accepted';item.client_id=r.result?.client_id||item.client_id;item.source_id=r.result?.evidence?.message_id||item.source_id;if(['queued','cancelled','rejected'].includes(r.state)){item.state=r.state;item.note=r.result?.text||r.state;const ticket=pendingSends.get(item.app+':'+item.id);if((ticket?.request_id||ticket?.rid)===item.rid){ticket.state=item.state;ticket.note=item.note;persistPending();}}}
         else if(item.transport==='deepseek'){const r=await api('/api/deepseek/receipt?request_id='+encodeURIComponent(item.rid));if(r.state==='accepted'){if(item.body?.intent!=='queue')delivered=true;else{item.state='queued';item.note='已排队';}}}
         else if(item.transport==='agent'){const r=await api('/api/agents/'+encodeURIComponent(item.app)+'/receipt?id='+encodeURIComponent(item.id)+'&request_id='+encodeURIComponent(item.rid));delivered=r.state==='accepted';}
         else if(item.app!=='codex'&&item.offset!=null){const r=await api('/api/chat/check',{app:item.app,id:item.id,offset:item.offset,text:item.check_text||item.text});delivered=r.delivered;if(r.queued){item.state='queued';item.note='已进入 Claude 队列，等待读取';}}
@@ -393,12 +528,14 @@ html[data-console="1"] .bub.user.outbox.problem.unsure::before{content:'?';backg
       if(res.ok){item.state='cancelled';const ticket=pendingSends.get(chatKey(item));if(ticket?.rid===rid){ticket.state='cancelled';persistPending();}saveOutbox();renderMsgs(currentMessages);}
     }catch(err){toast(({409:'已经送出，取不回了',400:'这一家不支持取回'})[err.status] || err.message,true);}
   }
-  window.workspaceUI={failures,focusFailure,cancel,currentDraftId,setDraftId,clearDraftId,get composing(){return composing;},get version(){return editVersion;},capture,update,observations,acceptSource,setUnresolved,resolveLocations,renderOutbox,paintReceipt,pollReceipts,saveScene,diagnostics,queued,pendingQueue,queueMenu,editQueued,editableQueue,dismissRid(rid){return dismiss(outbox.get(rid));},
+  window.workspaceUI={failures,focusFailure,cancel,currentDraftId,setDraftId,clearDraftId,planRetryBlocker,syncPlanRetryButtons,isPlanItem,get composing(){return composing;},get version(){return editVersion;},capture,update,observations,acceptSource,setUnresolved,resolveLocations,renderOutbox,paintReceipt,pollReceipts,saveScene,diagnostics,queued,pendingQueue,queueMenu,editQueued,editableQueue,dismissRid(rid){return dismiss(outbox.get(rid));},
     delivered(rid){return outbox.get(rid)?.state==='delivered';},
     has(rid){return outbox.has(rid)||dismissed.has(rid);},  // a send this page keeps (deepseek-ui.js: its draft has left the box)
     canPoll(){return !document.hidden&&!composing&&testMode!=='pause';},get paused(){return testMode==='pause';}};
   // Migrate the previous single pending entry without inventing delivery success.
-  for(const [key,ticket] of pendingSends){const [app,...parts]=key.split(':'),id=parts.join(':'),rid=ticket.request_id||ticket.rid;if(dismissed.has(rid)){pendingSends.delete(key);continue;}if(rid&&!outbox.has(rid)&&ticket.state!=='delivered')outbox.set(rid,{...ticket,rid,app,id,transport:ticket.request_id?'codex':'legacy',images:[],body:ticket.submission||null});}persistPending();
+  for(const [key,ticket] of pendingSends){const [app,...parts]=key.split(':'),id=parts.join(':'),rid=ticket.request_id||ticket.rid;if(dismissed.has(rid)){pendingSends.delete(key);continue;}if(rid&&!outbox.has(rid)&&ticket.state!=='delivered')outbox.set(rid,normalizeItem({...ticket,rid,app,id,transport:ticket.request_id?'codex':'legacy',images:[],body:ticket.submission||null}));}
+  dedupePlanFailures();
+  persistPending();
   try{saveOutbox();}catch(e){}if(document.readyState==='complete')restoreScene();else window.addEventListener('load',restoreScene,{once:true});
   setInterval(()=>{pollReceipts();resolveLocations();},4000);
 })();

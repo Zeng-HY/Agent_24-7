@@ -458,6 +458,10 @@ class CodexAgent(Agent):
             can_fork = True
             bridge = getattr(server, "codex", None) if server is not None else None
             apptools = getattr(bridge, "_apptools_bridge", None) if bridge is not None else None
+            hooks = getattr(apptools, "hooks", None)
+            event_trust = getattr(hooks, "is_event_trusted", None)
+            can_approve = hooks_trusted or (callable(event_trust) and event_trust("PermissionRequest") is True)
+            can_answer = hooks_trusted or (callable(event_trust) and event_trust("PreToolUse") is True)
             if apptools is not None and getattr(apptools.client,"supports_fork",lambda:False)() is False:
                 can_fork = False
             import codex_session
@@ -472,8 +476,8 @@ class CodexAgent(Agent):
                 "kill_command": bool(hooks_trusted),
                 "queue": not owned,
                 "steer": True,
-                "approve": bool(hooks_trusted or owned),
-                "answer": bool(hooks_trusted or owned),
+                "approve": bool(can_approve or owned),
+                "answer": bool(can_answer or owned),
                 "new": True,
                 "new_projectless": True,
                 "new_permission": False,
@@ -505,8 +509,10 @@ class CodexAgent(Agent):
                 )
                 notes["stop"] = hook_reason
                 notes["kill_command"] = hook_reason
-                notes["approve"] = hook_reason
-                notes["answer"] = hook_reason
+                if not can_approve:
+                    notes["approve"] = hook_reason
+                if not can_answer:
+                    notes["answer"] = hook_reason
             return {"capabilities": caps, "notes": notes}
         caps = {
             "list": True,
