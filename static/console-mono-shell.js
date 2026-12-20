@@ -123,7 +123,7 @@
     inbox.append(failedLabel,badge);
     nav.append(inbox);
     const tabs = el('div','mono-view-tabs');
-    const opened = el('button','','最近打开'), groups = el('button','','分组');
+    const opened = el('button','','最近活动'), groups = el('button','','分组');
     function getView() {
       return window.deskViews?.get?.() ||
         (sidebar.querySelector('.console-view-switch button:last-child')?.getAttribute('aria-checked') === 'true' ? 'projects' : 'groups');

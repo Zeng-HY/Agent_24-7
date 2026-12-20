@@ -1878,7 +1878,12 @@ setInterval(() => { if (mode === 'chat' && (!cur || document.documentElement.dat
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || (window.workspaceUI && !workspaceUI.canPoll())) return;
   refreshStatus();  // Offer an update; never replace a user's page automatically.
-  if (mode === 'chat') { if (cur) loadConv(false); else loadConvs(); }
+  if (mode === 'chat') {
+    if (cur) loadConv(false);
+    // A desktop conversation and its sidebar are visible at the same time.
+    // Refresh stale activity on return, even when the selected chat did not change.
+    if (!cur || (document.documentElement.dataset.console === '1' && Date.now() - listLoadedAt >= 3000)) loadConvs();
+  }
 });
 try { if (sessionStorage.getItem('lbr_page_updated')) { sessionStorage.removeItem('lbr_page_updated'); setTimeout(() => toast('页面已更新到新版'), 600); } } catch (e) {}
 try { convApp = localStorage.getItem('lbr_conv_app') || 'all'; } catch (e) {}

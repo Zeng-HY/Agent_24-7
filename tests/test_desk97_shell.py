@@ -117,7 +117,7 @@ def test_navigation_contract_and_fallback(scene):
       window.deskMemory = {enabled:()=>true, setEnabled:v=>{window.short = v}};
       consoleMonoShell.sync();
     }""")
-    expect(page.get_by_role("button", name="最近打开")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_role("button", name="最近活动")).to_have_attribute("aria-pressed", "true")
     search.click()
     assert page.evaluate("window.didFind")
     page.get_by_role("button", name="分组", exact=True).click()

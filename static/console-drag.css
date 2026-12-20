@@ -34,8 +34,6 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"] #c
   & .conv.console-conv-row .console-branch-pill:hover {background:var(--mono-bg)}
   & .console-custom-group .console-group-empty {display:none}
   & .display-group[data-sec=pinned] {min-height:24px}
-  & .desk-all-rows {width:100%;color:var(--mono-tx2);font:400 13px/22px var(--mono-font);border:0;background:none;display:flex;align-items:center;gap:8px;padding:8px 13px}
-  & .desk-all-rows:hover {background:var(--mono-hov)}
   & .conv.console-conv-row :is(.cm, .console-meta-status, .console-branch-state) { display: none; }
   & .display-group { color: var(--mono-tx3); font: 400 12px/20px var(--mono-font); margin: 14px 0 4px; padding: 0 12px; }
 }
@@ -47,7 +45,6 @@ html[data-console="1"][data-console-design="mono"][data-console-skin="glass"]:no
   min-height: var(--desk-list-row-height);
 }
 
-html[data-console-design="mono"] #convList.desk-folded + .list-more {display:none}
 
 /* Recent items are entry points, with the full relationship tree in Groups.
    Keep branch controls in the tab order and expose them on hover or focus. */

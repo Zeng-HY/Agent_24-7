@@ -20,18 +20,24 @@ def scene(edge):
         page.close()
 
 
-def test_opened_snapshot_and_local_title(scene):
+def test_activity_dates_and_local_title(scene):
     page = scene.page
     page.add_init_script("""const day = new Date(); day.setHours(0,0,0,0);
       window.visits = [['c2', Date.now()], ['c4', day-1], ['c6', day-172800000]].map(
         ([id,openedAt]) => ({app:'codex',id,title:id,openedAt}));
       localStorage.lbr_desk_memory_v1_recent = JSON.stringify(visits);
       localStorage.lbr_desk_memory_v1_aliases = JSON.stringify([{...visits[1],alias:'短标题'}]);""")
+    # Dates come from the feed, independently of when each chat was opened.
+    chats = fake_chats(6)
+    today = page.evaluate("new Date().setHours(0,0,0,0)")
+    for c, offset in zip(chats, [0, -1, -2, -3, -172800000, -172800001]):
+        c['updated'] = today + offset
+    page.route('**/api/chats?*', lambda r: r.fulfill(json={'items': chats, 'has_more': False}))
     layout = {'pinned': ['codex:c2']}
     page.route('**/api/console/layout', lambda r: r.fulfill(json=layout))
     scene.open(console=True)
     headings = page.locator('#convList .display-group')
-    expect(headings).to_have_text(['置顶', '昨天', '更早', '最近活动'])
+    expect(headings).to_have_text(['置顶', '今天', '昨天', '更早'])
     expect(page.locator('#convList [data-key="codex:c2"]')).to_have_count(1)
     row = page.locator('#convList [data-key="codex:c4"]')
     expect(row.locator('.ct')).to_have_text('短标题')
@@ -52,8 +58,9 @@ def test_opened_snapshot_and_local_title(scene):
     expect(row.locator('.console-avatar-dot')).to_have_count(1)
     assert keys.evaluate_all('nodes=>nodes.map(n=>n.dataset.key)') == order
     page.evaluate("deskViews.select('opened')")
-    expect(headings).to_have_text(['置顶', '今天', '昨天', '最近活动'])
-    assert keys.nth(1).get_attribute('data-key') == 'codex:c6'
+    expect(headings).to_have_text(['置顶', '今天', '昨天', '更早'])
+    assert keys.evaluate_all('nodes=>nodes.map(n=>n.dataset.key)') == order
+    assert order[1] == 'claude:c1'
     page.evaluate("deskViews.select('projects')")
     expect(page.locator('.console-project-host')).to_be_visible()
     assert page.evaluate('deskViews.get()') == 'projects'
@@ -71,7 +78,8 @@ def test_empty_history_paging_filters_and_density(scene):
     page.route('**/api/chats?*', chats_route)
     scene.open(console=True)
     assert page.evaluate('deskViews.get()') == 'opened'
-    expect(page.locator('#convList h3')).to_have_text(['最近活动'])
+    expect(page.locator('#convList h3').first).to_have_text('今天' if chats[0]['updated'] >=
+                                                          page.evaluate("new Date().setHours(0,0,0,0)") else '昨天')
     rows = page.locator('#convList .conv')
     expect(rows).to_have_count(20)
     assert rows.first.bounding_box()['height'] == 40
@@ -124,7 +132,7 @@ def test_group_reveals_current_child_and_classic_keeps_manual_expansion(scene):
     expect(page.locator('#convList .console-children-more')).to_be_visible()
     assert page.locator('#convList .cm').count() > 0
 
-def test_established_history_has_a_short_default_list(scene):
+def test_established_history_keeps_the_full_activity_page(scene):
     scene.open(console=True)
     p = scene.page
     p.evaluate("""() => {
@@ -132,8 +140,8 @@ def test_established_history_has_a_short_default_list(scene):
         deskViews.select('opened');
     }""")
     rows = p.locator('#convList .conv')
-    expect(rows).to_have_count(10)
-    p.locator('.desk-all-rows').click()
     expect(rows).to_have_count(30)
+    expect(rows.first).to_have_attribute('data-key', 'claude:c1')
+    expect(p.locator('.desk-all-rows')).to_have_count(0)
     p.evaluate("deskViews.select('opened');openConv(convItems[25])")
     expect(p.locator('#convList .conv.is-current')).to_have_attribute('data-key', 'codex:c26')

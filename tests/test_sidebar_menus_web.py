@@ -153,7 +153,7 @@ def test_blank_menu_collapse_all(scene):
     page = start(scene)
     page.locator('#convList').dispatch_event('contextmenu')
     menu = page.locator('#consoleRowMenu')
-    assert labels(menu) == ['新建对话', '新建分组…', '视图', '最近打开', '按分组看', '按文件夹看', '全部折叠']
+    assert labels(menu) == ['新建对话', '新建分组…', '视图', '最近活动', '按分组看', '按文件夹看', '全部折叠']
     with page.expect_response(lambda r: r.url.endswith('/layout') and r.request.post_data_json.get('group_id') == 'g2'):
         menu.get_by_role('button', name='全部折叠').click()
     assert scene.posts == [dict(action='toggle_group', group_id=g, collapsed=True) for g in ['g1', 'g2']]

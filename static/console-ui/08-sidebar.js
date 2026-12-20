@@ -512,7 +512,7 @@
     addMenuButton(rowMenuBox, '新建对话', () => openSameDirNew(cur?.app || Agents.ids()[0], false, ''), {icon: 'square-pen'});
     addMenuButton(rowMenuBox, '新建分组…', () => openGroupDialog(), {icon: 'folder-plus'});
     rowMenuBox.append(el('div', 'console-menu-head', '视图'));
-    if (monoList()) addMenuButton(rowMenuBox, '最近打开', () => selectDeskView('opened'), {pressed: deskView() === 'opened', icon: 'clock'});
+    if (monoList()) addMenuButton(rowMenuBox, '最近活动', () => selectDeskView('opened'), {pressed: deskView() === 'opened', icon: 'clock'});
     addMenuButton(rowMenuBox, '按分组看', () => selectDeskView('groups'), {pressed: deskView() === 'groups', icon: 'menu'});
     addMenuButton(rowMenuBox, '按文件夹看', () => applySidebarView('projects'), {pressed: sidebarView === 'projects', icon: 'folder'});
     addMenuButton(rowMenuBox, '全部折叠', collapseAllGroups, {icon: 'chevron-right'});
@@ -678,8 +678,6 @@
   const recentViewKey = 'teleply.desk.recentView';
   let recentView = 'opened';
   try { if (localStorage.getItem(recentViewKey) === 'groups') recentView = 'groups'; } catch (_) {}
-  let visitSnapshot = null, allActivity = false;
-  const activityOrder = new Map();
   const monoList = () => root.dataset.consoleDesign === 'mono';
   const rowTitle = c => (monoList() && window.deskMemory?.title?.(c)) || c.title || '无标题对话';
   function deskView() {
@@ -692,17 +690,16 @@
       recentView = view;
       try { localStorage.setItem(recentViewKey, view); } catch (_) {}
     }
-    visitSnapshot = null;
-    allActivity = false;
-    activityOrder.clear();
     applySidebarView(view === 'projects' ? 'projects' : 'recent', true);
   }
+  let hasOutsideSelection = false;
   function showVisit(c) {
     if (!monoList() || deskView() !== 'opened' || !c?.id || !matchesAppFilter(c)) return;
     const key = convKey(c);
-    // Keep a clicked row in place, but make a result from outside the visible snapshot reachable.
-    if ($('convList')?.querySelector('.conv[data-key="' + CSS.escape(key) + '"]')) return;
-    visitSnapshot = null;
+    // A search hit can be outside the loaded pages. Keep it reachable without
+    // turning an ordinary click into activity or retaining a previous search hit.
+    if ($('convList')?.querySelector('.conv[data-key="' + CSS.escape(key) + '"]') &&
+        !hasOutsideSelection) return;
     renderConvs();
   }
   window.deskViews = {get: deskView, select: selectDeskView, showVisit};
@@ -740,7 +737,14 @@
     const order=arrangement.orders.get(scope);
     if(!order?.length)return rows;
     const ranks=new Map(order.map((k,i)=>[k,i]));
-    return [...rows].sort((a,b)=>(ranks.get(convKey(a))??Infinity)-(ranks.get(convKey(b))??Infinity));
+    const compare = (a,b) => (ranks.get(convKey(a))??Infinity) - (ranks.get(convKey(b))??Infinity);
+    if (scope !== 'opened') return [...rows].sort(compare);
+    // Preserve the order of rows the user arranged. An unseen conversation
+    // occupies its own chronological slot instead of falling behind every saved row.
+    const arranged = c => ranks.has(convKey(c));
+    const known = rows.filter(arranged).sort(compare);
+    let index = 0;
+    return rows.map(c => arranged(c) ? known[index++] : c);
   }
   function setListOrder(scope,keys){
     if(keys.length)arrangement.orders.set(scope,keys);
@@ -763,7 +767,6 @@
   function resetOrdering(){
     const old=new Map(arrangement.orders);
     arrangement.orders.clear();
-    visitSnapshot=null;activityOrder.clear();
     refreshArrangement();
     showUndoBar('已恢复自动排序',()=>{arrangement.orders=old;refreshArrangement();hideUndoBar();});
   }
@@ -1128,12 +1131,26 @@
       convKey(ch) === convKey(cur) || (monoList() && layout.docked?.[convKey(cur)] === convKey(ch))));
     const autoExpand = (activeChildInside && !visibleKeys) || (hasManualDocked && !monoList());
     const isExpanded = convFolds.has(key) || (autoExpand && !dockCollapsed.has(key));
-    // Pinned and visited children have their own position in the opened snapshot.
+    // Do not repeat a child already shown as a top-level entry.
     const availableKids = visibleKeys ? kidPairs.filter(([ch]) => !hiddenOpenedChild(ch, visibleKeys)) : kidPairs;
-    const runningCount = Math.max(
-      Number(c.child_running) || 0,
-      unifiedKids.filter(ch => ch.status === 'running' || ch.status === 'waiting').length
-    );
+    // The activity tab also shows the second level of locally docked chats
+    // when expanded. Keep its control visible while one of them is working.
+    const activity = new Map(unifiedKids.map(ch => [convKey(ch), ch.status]));
+    if (visibleKeys) {
+      for (const [child] of availableKids) {
+        if (!child.manualDocked) continue;
+        for (const id of dockedChildrenMap.get(convKey(child)) || []) {
+          const grandchild = liveMap.get(id);
+          if (grandchild && !hiddenInList(id) && !hiddenOpenedChild(grandchild, visibleKeys)) {
+            activity.set(id, grandchild.status);
+          }
+        }
+      }
+    }
+    const states = [...activity.values()];
+    const runningOnly = states.filter(status => status === 'running').length;
+    const waiting = states.filter(status => status === 'waiting').length;
+    const runningCount = Math.max(Number(c.child_running) || 0, runningOnly + waiting);
     const noun = '挂靠';
 
     const toggleUnifiedBranches = (availableKids.length || totalCount > unifiedKids.length) ? () => {
@@ -1155,8 +1172,8 @@
       branchSummary: totalCount > 0 ? {
         total: totalCount,
         running: runningCount,
-        runningOnly: unifiedKids.filter(ch => ch.status === 'running').length,
-        waiting: unifiedKids.filter(ch => ch.status === 'waiting').length,
+        runningOnly,
+        waiting,
         open: isExpanded,
         noun,
         label: totalCount + ' 条' + noun,
@@ -1244,46 +1261,70 @@
     }
   }
 
-  function openedRows(liveMap, baseList, headings) {
-    if (visitSnapshot === null && window.deskMemory?.recent) {
-      visitSnapshot = window.deskMemory.recent().map(c => ({...c}));
+  // 'opened' is the persisted view ID. Rank by the agent feed on every refresh.
+  // Local visits are still used by Ctrl+K and to resolve off-page pins/manual rows.
+  function activityRows(liveMap, baseList, headings) {
+    const pins = new Set(layout.pinned || []);
+    const order = arrangement.orders.get('opened') || [];
+    const saved = new Map();
+    if (pins.size || order.length) {
+      for (const c of window.deskMemory?.recent?.() || []) saved.set(convKey(c), c);
     }
+    const rows = new Map();
+    function add(c) {
+      if (!c || !matchesAppFilter(c)) return;
+      const key = convKey(c);
+      if (!hiddenInList(key) && !rows.has(key)) rows.set(key, c);
+    }
+    for (const key of pins) add(liveMap.get(key) || saved.get(key) || resolveConvByKey(key, liveMap));
+    baseList.forEach(add);
+    for (const key of order) add(liveMap.get(key) || saved.get(key));
+    const current = cur && !cur.group && !window.newChatUI?.isPreview?.(cur) ? convKey(cur) : null;
+    const outside = current && !rows.has(current);
+    hasOutsideSelection = !!outside;
+    if (outside) add(liveMap.get(current) || cur);
+
+    const candidates = [...rows.values()];
+    const filtered = window.interactionUI?.list(candidates) || candidates;
+    const allowed = new Set(filtered.map(convKey));
+    const pinRows = [];
+    for (const key of pins) {
+      if (!allowed.has(key)) continue;
+      headings.set(key, '置顶');
+      pinRows.push(rows.get(key));
+    }
+
+    // A docked child's activity belongs to its parent while it is nested. The
+    // server already does this for delegated children, but not local arrangements.
+    const field = window.interactionUI?.sortField?.() || 'updated';
+    const times = new Map(filtered.map(c => [convKey(c), Number(c[field]) || 0]));
+    const nested = key => key !== current && !pins.has(key) && allowed.has(layout.docked?.[key]);
+    const ordinary = filtered.filter(c => {
+      const key = convKey(c);
+      if (!nested(key)) return !pins.has(key);
+      if (field === 'updated') {
+        // A child can be two levels deep. Propagate to the visible ancestor
+        // regardless of the order in which the rows arrived.
+        let parent = layout.docked[key];
+        if (nested(parent)) parent = layout.docked[parent];
+        times.set(parent, Math.max(times.get(parent), times.get(key)));
+      }
+      return false;
+    });
+    const stamp = c => times.get(convKey(c));
+    ordinary.sort((a, b) => stamp(b) - stamp(a) || convKey(a).localeCompare(convKey(b)));
+
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const yesterday = new Date(today);
     yesterday.setDate(yesterday.getDate() - 1);
-    const rows = [];
-    const add = (c, heading) => {
-      if (!c || hiddenInList(convKey(c)) || !matchesAppFilter(c) || headings.has(convKey(c))) return;
-      headings.set(convKey(c), heading);
-      rows.push(c);
-    };
-    const visited = new Map((visitSnapshot || []).map(c => [convKey(c), c]));
-    for (const key of layout.pinned || []) {
-      add(liveMap.get(key) || visited.get(key) || resolveConvByKey(key, liveMap), '置顶');
-    }
-    for (const record of visitSnapshot || []) {
-      const heading = record.openedAt >= today ? '今天' : record.openedAt >= yesterday ? '昨天' : '更早';
-      const key = convKey(record);
-      add(liveMap.get(key) || record, heading);
-    }
-    // Keep loaded pages reachable. Newly loaded activity follows the visible snapshot.
-    const activity = [...baseList].sort((a, b) => {
-      const left = activityOrder.get(convKey(a)) ?? Infinity;
-      const right = activityOrder.get(convKey(b)) ?? Infinity;
-      return left === right ? (b.updated || 0) - (a.updated || 0) : left - right;
-    });
-    for (const c of activity) {
+    for (const c of ordinary) {
+      const t = stamp(c);
       const key = convKey(c);
-      if (!activityOrder.has(key)) activityOrder.set(key, activityOrder.size);
-      add(c, '最近活动');
+      headings.set(key, t >= today ? '今天' : t >= yesterday ? '昨天' : '更早');
+      if (outside && key === current && !t) headings.set(key, '当前对话');
     }
-    const allowed = new Set((window.interactionUI?.list(rows) || rows).map(convKey));
-    return rows.filter(c => {
-      const key = convKey(c);
-      const nestedActivity = headings.get(key) === '最近活动' && allowed.has(layout.docked?.[key]);
-      return allowed.has(key) && !nestedActivity;
-    });
+    return [...pinRows, ...ordinary];
   }
 
   function renderDesktopConvs() {
@@ -1473,14 +1514,10 @@
     }
     const baseList = opened ? sourceRows : (window.interactionUI?.list(sourceRows) || sourceRows);
     const headings = new Map();
-    let remaining = opened ? openedRows(liveMap, baseList, headings) : isSearching
+    let remaining = opened ? activityRows(liveMap, baseList, headings) : isSearching
       ? baseList
       : foldChains(baseList.filter(c => !claimedTopLevel.has(c.app + ':' + c.id)), chainSeen);
 
-    // Once there's a personal history, keep the default list short. A first-time
-    // visitor can still browse the complete activity feed without any setup.
-    const visitedCount = opened ? remaining.filter(c => ['今天','昨天','更早'].includes(headings.get(convKey(c)))).length : 0;
-    const recentLimit = Math.min(10, visitedCount) + (opened ? remaining.filter(c => headings.get(convKey(c)) === '置顶').length : 0);
     const manual = !isSearching && arrangement.orders.has(orderScope());
     if(manual){
       const isPin=c=>headings.get(convKey(c))==='置顶';
@@ -1489,9 +1526,6 @@
       if(opened)for(const c of normal)headings.set(convKey(c),'手动排序');
       remaining=[...pinned,...normal];
     }
-    const folded = opened && !manual && !allActivity && visitedCount >= 6 && remaining.length > recentLimit && convApp === 'all';
-    if (folded) remaining = remaining.slice(0, recentLimit);
-    box.classList.toggle('desk-folded', folded);
     const hasOrganizedSections = !opened && !isSearching && ((layout.pinned || []).length > 0 || (layout.groups || []).length > 0);
     if (hasOrganizedSections) {
       const streamHead = el('div', 'console-sec-head');
@@ -1543,12 +1577,6 @@
       }
     }
 
-    if (folded) {
-      const more = el('button','desk-all-rows','全部对话');
-      more.append(Icons.el('chevron-right',{size:14}));
-      more.onclick = () => { allActivity = true; renderConvs(); };
-      nextRows.push(more);
-    }
     const focusedKey = box.contains(document.activeElement) && document.activeElement.closest('.console-conv-row')?.dataset.key;
     hideRowPreview();
     reconcileList(box, nextRows);
@@ -2098,10 +2126,6 @@
   // ==================== Sidebar View Switching & Stage Management ====================
   function applySidebarView(next, refresh = false) {
     const previous = sidebarView;
-    if (sidebarView === 'projects' && next !== 'projects') {
-      visitSnapshot = null;
-      activityOrder.clear();
-    }
     sidebarView = next === 'projects' ? 'projects' : 'recent';
     try { localStorage.setItem(SIDEBAR_VIEW_KEY, sidebarView); } catch (e) {}
     saveDeviceLayout({view: sidebarView});

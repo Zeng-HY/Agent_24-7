@@ -396,7 +396,8 @@
       : options.find(v=>v[0]===(key==='source'?convApp:(preferences[key]||options[0][0])))?.[1]||options[0][1]),el('span','menu-arrow','›'));menu.append(b);}fitOverlays();}
   const trigger=button('',()=>{menuPage();openSheet(display.id,trigger);});trigger.className='icon-btn list-display';trigger.setAttribute('aria-label','列表显示选项');trigger.innerHTML=icon('more');document.querySelector('.conversation-home .chips').append(trigger);
   window.listDisplayUI={open:anchor=>{menuPage();openSheet(display.id,anchor);}};
-  function list(items){let result=items.filter(c=>!preferences.status||preferences.status==='all'||c.status===preferences.status);result=[...result].sort((a,b)=>{const field=preferences.sort==='created'?'created':'updated';return (Number(b[field])||-Infinity)-(Number(a[field])||-Infinity);});
+  const sortField=()=>preferences.sort==='created'?'created':'updated';
+  function list(items){let result=items.filter(c=>!preferences.status||preferences.status==='all'||c.status===preferences.status);result=[...result].sort((a,b)=>{const field=sortField();return (Number(b[field])||-Infinity)-(Number(a[field])||-Infinity);});
     if(preferences.group==='project'||preferences.group==='app')result.sort((a,b)=>groupName(a).localeCompare(groupName(b)));return result;}
   function groupName(c){return preferences.group==='project'?(c.folder||'未分组'):preferences.group==='app'?Agents.name(c.app):'';}
   let keyboard=false;
@@ -411,6 +412,6 @@
     }
     clearTimeout(node._tpEntering);node.classList.add('tp-entering');node._tpEntering=setTimeout(()=>node.classList.remove('tp-entering'),300);node.querySelectorAll('.box button').forEach((b,i)=>b.style.setProperty('--enter-delay',Math.min(i*15,60)+'ms'));}
   const query=()=> (preferences.sort==='created'?'&sort=created':'')+(preferences.status&&preferences.status!=='all'?'&status='+encodeURIComponent(preferences.status):'');
-  window.interactionUI={syncWorking,formatDuration,meta,control,decorate,render,list,groupName,opened,query,sortLabel:()=>preferences.sort==='created'?'按创建时间排序':'按最近活动排序'};
+  window.interactionUI={syncWorking,formatDuration,meta,control,decorate,render,list,groupName,opened,query,sortField,sortLabel:()=>preferences.sort==='created'?'按创建时间排序':'按最近活动排序'};
   if(query())readingUI.loadList(false,true);
 })();
