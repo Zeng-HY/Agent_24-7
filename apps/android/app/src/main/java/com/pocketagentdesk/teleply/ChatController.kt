@@ -211,6 +211,11 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                                             service.events(next.device,next.chat).collect { frame ->
                                                 if(t==token) {
                                                     onFrame(frame)
+                                                    val current = frame.control ?: state.value.control
+                                                    if (!current.questions && (!frame.snapshot || current.running) &&
+                                                        antigravityQuestionSignal(next.app, frame.messages.lastOrNull())) {
+                                                        refreshControl()
+                                                    }
                                                     val delta=if(frame.messages.isNotEmpty()) 1 else 0
                                                     if(frame.control!=null) applyControl(next,frame.control,connection="实时连接正常",revisionDelta=delta)
                                                     else update(next) { it.copy(connection="实时连接正常",revision=it.revision+delta) }
@@ -806,10 +811,20 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                 save(record.copy(label=MissingLabel,body=body.toString()),synthetic)
                 return if(report) checkResultText("unknown",true,MissingLabel) else null
             }
-            // No receipts for Claude: what its record shows decides, and nothing is sent again.
-            val r=claudeCheck(record,service) ?: return if(report) claudeCheckResultText(false,false) else null
+            // If the send reply was lost, recover the transcript boundary from
+            // the matching receipt. Queue admission alone cannot prove delivery.
+            val notes=JSONObject(record.body)
+            val result=receipt?.optJSONObject("result")
+            val checked=if(!notes.has(ClaudeOffset) && receipt!=null && receipt.string("request_id")==record.request &&
+                receipt.string("state") in setOf("accepted","queued") && result!=null &&
+                result.optBoolean("pressed") && result.optLong("offset",-1)>=0) {
+                val text=result.string("check_text").ifBlank { notes.string("text").ifBlank { record.text } }
+                if(text.isBlank()) record else record.copy(body=notes.put(ClaudeOffset,result.getLong("offset"))
+                    .put(ClaudeCheckText,text).toString())
+            } else record
+            val r=claudeCheck(checked,service) ?: return if(report) claudeCheckResultText(false,false) else null
             val label=when { r.optBoolean("delivered") -> "已送达";r.optBoolean("queued") -> "已排队";else -> record.label }
-            if(label!=record.label) save(record.copy(label=label),synthetic)
+            if(label!=record.label || checked!=record) save(checked.copy(label=label),synthetic)
             return if(report) claudeCheckResultText(r.optBoolean("delivered"),r.optBoolean("queued")) else null
         }
         val visit=queuedWithoutEvidence

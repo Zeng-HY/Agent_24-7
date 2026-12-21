@@ -971,7 +971,12 @@ fun pendingCards(app: String, raw: JSONObject, catalog: AgentCatalogSnapshot = A
         // A3：有 title 时横条用 title；按钮能不能点交给卡片按此刻能力判断。
         val title = card.string("title").ifBlank { "" }
         if (card.string("kind") == "approval") PendingCard("approval", title.ifBlank { "${catalog.name(app)} 等你批准" })
-        else PendingCard("question", title.ifBlank { card.rows("questions") { it }.firstOrNull()?.string("question").orEmpty().ifBlank { "${catalog.name(app)} 有问题要问你" } })
+        else {
+            val first = card.rows("questions") { it }.firstOrNull()
+            val words = first?.takeUnless { it.optBoolean("isSecret") }?.string("question").orEmpty().trim()
+            val summary = if (app == "antigravity") words.ifBlank { title } else title.ifBlank { words }
+            PendingCard("question", summary.ifBlank { "${catalog.name(app)} 有问题要问你" })
+        }
     }
 }
 
@@ -1052,6 +1057,9 @@ private fun CodexCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewModel, 
         val sent = pendingRoute(saved, "codex/answer")?.optJSONObject("body")?.string("question_id") == card.string("id")
         QuestionCard {
             CardTitle("Codex 想问你")
+            if (card.string("kind") == "async" && card.string("detail").isNotBlank()) {
+                Text(card.string("detail"), style = MaterialTheme.typography.note, color = p.muted)
+            }
             questions.forEach { q ->
                 // Not getString: a question without an id would end the app while the card is drawn.
                 val id = q.string("id")

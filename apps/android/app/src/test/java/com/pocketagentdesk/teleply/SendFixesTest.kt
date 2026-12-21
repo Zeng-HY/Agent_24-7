@@ -51,6 +51,30 @@ private class SendApi : TestApi() {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SendFixesTest {
+    @Test fun lostClaudeReplyUsesOnlyTheMatchingReceiptAndChecksTheRecord() = runTest {
+        for (matches in listOf(false, true)) {
+            val k = key.copy(app = "claude")
+            val store = SendStore()
+            store.records["r1"] = record(key = k)
+            val api = SendApi().apply {
+                claudeDelivered = true
+                receipts["r1"] = JSONObject().put("request_id", if (matches) "r1" else "different")
+                    .put("state", "accepted").put("result", JSONObject().put("pressed", true)
+                        .put("offset", 89).put("check_text", "照片说明"))
+            }
+            val c = ChatController(backgroundScope, store)
+            c.bind(k, api, true, false) {}
+            runCurrent()
+            val result = c.state.value.submissions.single()
+            assertEquals(if (matches) "已送达" else "送达状态待确认", result.label)
+            if (matches) {
+                assertEquals(89L, JSONObject(result.body).getLong(ClaudeOffset))
+                assertEquals("照片说明", JSONObject(result.body).getString(ClaudeCheckText))
+            }
+            assertTrue(api.sent.isEmpty())
+        }
+    }
+
     private val key = ChatKey("account", "a".repeat(32), "chat")
 
     private fun body(id: String = "r1", text: String = "原来的内容") = JSONObject()

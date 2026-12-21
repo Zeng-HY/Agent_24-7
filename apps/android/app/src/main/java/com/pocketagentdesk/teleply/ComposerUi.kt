@@ -131,7 +131,7 @@ fun InputArea(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: Work
             val saved = remember(ws.saved) { json(ws.saved) }
             // Only the bars above the card animate their height: the animation clips, and would cut the card's shadow.
             Column(Modifier.fillMaxWidth().animateContentSize()) {
-                AskBar(s.app, s.catalog, cards, saved, chat, vm, onAsk)
+                AskBar(s, cards, saved, chat, vm, onAsk)
                 QueueTray(s.app, s.catalog, chat, raw, vm, ws)
                 // 11-27 S5/S2: a steer waiting for the current step, with 结束这条命令 when it can be ended.
                 SteerWaitBar(s, chat, raw, vm)
@@ -240,14 +240,16 @@ internal fun RemovePendingDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
  * A tap scrolls to the first open card in the timeline. After Codex got an answer: "答案已提交，等 Codex 接着做".
  */
 @Composable
-private fun AskBar(app: String, catalog: AgentCatalogSnapshot, cards: List<PendingCard>, saved: JSONObject, chat: ComposerState, vm: ReaderViewModel, onAsk: () -> Unit) {
+private fun AskBar(s: ReaderState, cards: List<PendingCard>, saved: JSONObject, chat: ComposerState, vm: ReaderViewModel, onAsk: () -> Unit) {
     val p = LocalTeleply.current
-    val first = cards.firstOrNull() ?: return
+    val retry = cards.isEmpty() && retryQuestionRead(s, chat.control)
+    val first = cards.firstOrNull() ?: if (retry) PendingCard("refresh", "Antigravity · 问题") else return
     if (first.kind == "approval") GuideTip("approval", "看清助手要做的事，再点批准。")
-    val layout = catalog.cardLayout(app)
+    val layout = s.catalog.cardLayout(s.app)
     val codexSent = layout == "codex.v1" && saved.optJSONObject("pending_action")?.let { it.string("route") == "codex/answer" && it.string("status") == "done" } == true
     val (summary, go, action) = when {
         codexSent -> Triple("答案已提交，等 Codex 接着做", "刷新 ›", { vm.composer.refreshControl() })
+        retry -> Triple(first.summary, "刷新 ›", { vm.composer.refreshControl() })
         layout == "deepseek.v1" -> Triple(first.summary + if (first.count > 1) "（共 ${first.count} 项）" else "", "去处理 ›", onAsk)
         layout == "claude.v1" -> Triple(first.summary + if (first.progress.isNotBlank()) "（${first.progress}）" else "", "去选择 ›", onAsk)
         first.kind == "approval" -> Triple(first.summary, "去处理 ›", onAsk)
@@ -293,7 +295,7 @@ private fun QueueTray(app: String, catalog: AgentCatalogSnapshot, chat: Composer
                 Spacer(Modifier.width(8.dp))
                 Text(row.text, style = MaterialTheme.typography.bodyMedium, color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
                 val running = chat.control.running
-                if (canPromote) {
+                if (canPromote && (layout != "claude.v1" || row.token.isNotBlank())) {
                     PillButton(
                         "立即补充",
                         { if (layout == "claude.v1") vm.workspace.action("claude/choose", JSONObject().put("token", row.token), local = claudePress("steer", row.id)) else vm.composer.promote(row.id) },

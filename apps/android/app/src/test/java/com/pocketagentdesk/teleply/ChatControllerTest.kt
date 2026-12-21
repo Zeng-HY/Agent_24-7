@@ -71,6 +71,46 @@ class ChatControllerTest {
         assertEquals("other",c.state.value.key!!.chat)
     }
     private val key=ChatKey("account","a".repeat(32),"chat")
+
+    @Test fun antigravityQuestionReadsFreshStateAndNeverSendsAnAnswer() = runTest {
+        val reads = mutableListOf<Boolean>()
+        val tool = Message("step", "tool", "ask_question")
+        val api = object : TestApi() {
+            override suspend fun control(device: String, chat: String, fresh: Boolean): Control {
+                reads += fresh
+                return Control(available = true, running = true, questions = reads.size >= 2)
+            }
+            override fun events(device: String, chat: String) = flow {
+                emit(LiveFrame(1, true, listOf(tool.copy(role = "user")), null))
+                emit(LiveFrame(2, false, listOf(tool), null))
+                delay(100)
+                emit(LiveFrame(3, false, listOf(tool), null))
+                awaitCancellation()
+            }
+        }
+        val controller = ChatController(backgroundScope, DraftStore())
+        controller.bind(key.copy(app = "antigravity"), api, true, false) {}
+        advanceTimeBy(150)
+        runCurrent()
+        assertEquals(listOf(true, true), reads)
+        assertTrue(controller.state.value.control.questions)
+    }
+
+    @Test fun questionRefreshIsOnlyForTheLatestAntigravityPrompt() {
+        val tool = Message("step", "tool", "ask_question")
+        val s = ReaderState(app = "antigravity", messages = listOf(tool))
+        val running = Control(available = true, running = true)
+        assertTrue(retryQuestionRead(s, running))
+        assertFalse(retryQuestionRead(s.copy(newer = true), running))
+        assertFalse(retryQuestionRead(s, Control()))
+        assertFalse(retryQuestionRead(s.copy(app = "codex"), running))
+        assertFalse(antigravityQuestionSignal(s.app, tool.copy(role = "user")))
+        assertFalse(antigravityQuestionSignal(s.app, tool.copy(status = "failed")))
+        assertTrue(antigravityQuestionSignal(s.app, tool.copy(role = "assistant", kind = "question", text = "选哪个？")))
+        val catalog = AgentCatalogSnapshot.fromServer(AgentCatalogSnapshot.BuiltinAgents + FixtureWorld.TESTING_AGENT.copy(id = s.app))
+        val raw = JSONObject("""{"questions":[{"title":"Antigravity","kind":"question","status":"pending","questions":[{"question":"用哪个？"},{"question":"输出格式？"}]}]}""")
+        assertEquals("用哪个？", pendingCards(s.app, raw, catalog).single().summary)
+    }
     /** 0.8 (web claude-ui.js): a fresh read on entering, then polls every 5 s that may use the computer's last read. */
     @Test fun claudePollsEveryFiveSecondsWithoutFreshReadsAndNotDuringATap()=runTest {
         val reads=mutableListOf<Boolean>()

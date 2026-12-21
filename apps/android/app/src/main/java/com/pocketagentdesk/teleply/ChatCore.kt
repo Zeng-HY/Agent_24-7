@@ -13,6 +13,21 @@ fun mergeControl(previous:Control,incoming:Control):Control {
 }
 fun parseControl(j: JSONObject) = Control(j.optBoolean("available"), j.optBoolean("running"), j.string("active_turn_id").ifBlank { j.string("turn_id") }, j.optBoolean("queue_available"), j.rows("queued") { Queued(it.string("id"),it.string("text"),it.string("status")) }, j.rows("recent_turns") { it.getString("id") to it.string("status") }.toMap(), j.rows("questions") { it }.isNotEmpty() || j.optJSONObject("prompt")!=null || j.rows("interactions") { it }.isNotEmpty(),j.toString())
 data class LiveFrame(val seq: Long, val snapshot: Boolean, val messages: List<Message>, val control: Control?)
+
+/** The transcript can arrive before the native interaction. It can trigger a read, never a submission. */
+internal fun antigravityQuestionSignal(app: String, message: Message?): Boolean {
+    if (app != "antigravity" || message == null || message.status == "failed") return false
+    return when (message.role) {
+        "assistant" -> message.kind == "question"
+        "tool" -> message.text.trim().lowercase() in setOf("ask_question", "ask question")
+        else -> false
+    }
+}
+
+internal fun retryQuestionRead(s: ReaderState, control: Control): Boolean =
+    control.running && s.anchor == null && !s.newer &&
+        antigravityQuestionSignal(s.app, s.messages.lastOrNull())
+
 class StreamReducer(private val chat: String,private val app:String="codex",private val hasLiveControl:Boolean=false) {
     private var seq = 0L
     fun accept(j: JSONObject): LiveFrame? {
