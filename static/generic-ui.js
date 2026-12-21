@@ -652,10 +652,13 @@
     const box = view.box || $('cvOpts');
     if (!box || !me) return;
     if (!Agents.isGenericLayout(me.app)) { clear(view); if (view === main) clearChoices(); return; }
-    if (view === main && pendingCardsUI.owns()) {
+    if (view === main && pendingCardsUI.owns() && Array.isArray(control?.pending)) {
       clear(view); showChoices(me, control);
       pendingCardsUI.show(me, control?.pending, {refresh: () => main.refresh(me)}); return;
     }
+    // Older state responses carry native questions only. An explicit empty
+    // pending list, however, means the unified deck was intentionally cleared.
+    if (view === main && pendingCardsUI.owns()) pendingCardsUI.clear();
     if (view === main) showChoices(me, control);
     const cards = (Array.isArray(control && control.questions) ? control.questions : [])
       .filter(c => c && c.status === 'pending' && Array.isArray(c.questions) && c.questions.length);

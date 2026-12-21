@@ -1594,6 +1594,21 @@ class CodexAgent(Agent):
             handler.log.write(traceback.format_exc())
             handler._json({"error": "Codex 操作结果未确认，请检查对话；不会自动重试"}, 500)
 
+    def attach_capabilities_now(self, handler, conv_id, data):
+        data = super().attach_capabilities_now(handler, conv_id, data)
+        # App Tools async questions are answered through the active conversation.
+        # They do not rely on a PreToolUse hook and confer no approval capability.
+        if (isinstance(data, dict) and data.get("route") == "apptools"
+                and (data.get("capabilities_now") or {}).get("send_modes")
+                and any(q.get("kind") == "async" and q.get("status") == "pending" and q.get("answerable")
+                        for q in data.get("questions") or [] if isinstance(q, dict))):
+            data["capabilities_now"] = {**data["capabilities_now"], "answer": True}
+            data["capability_notes"] = {k:v for k,v in (data.get("capability_notes") or {}).items() if k != "answer"}
+            if data.get("running") and not any(q.get("kind") != "async" and q.get("status") == "pending"
+                                               for q in data["questions"]):
+                data["modes_now"] = {**data["modes_now"], "enter": "steer"}
+        return data
+
     def http_state(self, handler) -> None:
         q = handler._query()
         def run():

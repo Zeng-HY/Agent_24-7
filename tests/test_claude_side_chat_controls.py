@@ -96,6 +96,47 @@ class Desktop:
     def log(self, text): pass
 
 
+class Desktop19ComposerTests(unittest.TestCase):
+    """The Dec 20 layout exposes the main toolbar beside Prompt, with no approval-dock marker."""
+    def page(self, controls=('Add', 'Environment: Local', 'Model: Opus 5.5'), *, side=False,
+             second=False, primary=True, marker="epitaxy-prompt relative"):
+        edit = Node('Prompt', 'EditControl')
+        send = Node('Send', 'ButtonControl')
+        toolbar = Node(children=[Node(label, 'ButtonControl') for label in controls])
+        boxes = [Node(children=[Node(children=[edit])]), send, toolbar]
+        if second:
+            boxes.append(Node('Prompt', 'EditControl'))
+        area = Node(children=boxes, cls=marker)
+        sidebar = Node('Side chat', children=[Node('Prompt', 'EditControl'), Node('Send', 'ButtonControl')])
+        group = Node('Side chat' if side else '', children=[area])
+        pane = Node('Primary pane' if primary else 'Unrelated', children=[group, sidebar])
+        doc = Node('target - Claude Code', 'DocumentControl', children=[pane])
+        desktop = object.__new__(chats.Desktop)
+        desktop._claude_document = lambda root, tid: doc if tid == 'target' else None
+        desktop._find = lambda scope, kind, name=None: [
+            c for c, _ in walk(scope) if c.ControlTypeName == kind and (name is None or c.Name == name)]
+        return desktop, doc, edit, area, send
+
+    def test_primary_pane_contains_one_identifiable_composer_without_the_old_class(self):
+        desktop, doc, edit, area, send = self.page()
+        self.assertEqual(desktop._claude_verified_prompt(None, 'target'), (doc, edit))
+        self.assertIs(desktop._claude_dock(doc), area)
+        self.assertIs(desktop._claude_send_button(doc, edit, 'target'), send)
+        send.IsEnabled = False
+        with self.assertRaises(chats.InputNotSubmitted):
+            desktop._claude_send_button(doc, edit, 'target')
+        with self.assertRaises(chats.InputNotSubmitted):
+            desktop._claude_verified_prompt(None, 'different-id')
+
+    def test_unverified_area_never_qualifies_just_because_it_has_an_editor(self):
+        for setup in (dict(side=True), dict(primary=False), dict(second=True), dict(marker="unrelated"),
+                      dict(marker="not-epitaxy-prompt"),
+                      dict(controls=('Add', 'Model: Opus')), dict(controls=('Add', 'Environment: Local'))):
+            desktop, *_ = self.page(**setup)
+            with self.subTest(setup), self.assertRaises(chats.InputNotSubmitted):
+                desktop._claude_verified_prompt(None, 'target')
+
+
 class SideChatCase(unittest.TestCase):
     def controller(self, desktop):
         c = claude_control.Controller(desktop)

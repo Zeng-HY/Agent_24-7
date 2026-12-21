@@ -790,6 +790,11 @@ class Controller:
         else:
             route = "idle"
         running = route != "idle"
+        if route == "sdk":
+            # Keep routing to the owner, but a warm process between turns is idle.
+            active = getattr(self.sdk, "has_active_turn", None)
+            if active is not None:
+                running = active(cli) is not False
         path = chats.conv_path(item) if running and not (hs or {}).get("anchor") else None
         turn = (hs or {}).get("anchor") or (turn_anchor(path) if path and path.is_file() else None)
         enter = "steer" if route == "hook" else "queued" if running else "send"

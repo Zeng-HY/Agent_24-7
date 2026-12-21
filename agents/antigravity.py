@@ -629,6 +629,23 @@ def _last_record_type(path: Path) -> str:
     return ""
 
 
+def _ends_in_question(path: Path) -> bool:
+    """An unresolved transcript call warrants a native check, never an answer token."""
+    for raw in reversed(_tail_lines(path)):
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("type") == "SYSTEM_MESSAGE":
+            continue
+        if row.get("type") == "ASK_QUESTION":
+            return row.get("status") == "WAITING"
+        calls = row.get("tool_calls")
+        return (row.get("type") == "PLANNER_RESPONSE" and isinstance(calls, list)
+                and any(isinstance(c, dict) and c.get("name") == "ask_question" for c in calls))
+    return False
+
+
 # ---------------------------------------------------------------- one record's messages
 
 
@@ -637,11 +654,47 @@ def _media(record: dict) -> bool:
     return isinstance(value, (list, dict)) and bool(value)
 
 
+def _question_history(args) -> dict:
+    """The log stores questions as a JSON string and choices as strings.
+    Keep a readable, non-interactive row after the native request closes."""
+    try:
+        if isinstance(args, str):
+            args = json.loads(args)
+        questions = args.get("questions") if isinstance(args, dict) else None
+        if isinstance(questions, str):
+            questions = json.loads(questions)
+    except ValueError:
+        questions = None
+    sections = []
+    if isinstance(questions, list):
+        for index, question in enumerate(questions, 1):
+            if not isinstance(question, dict) or not _text(question.get("question")):
+                break
+            title = _text(question["question"])
+            if len(questions) > 1:
+                title = f"第 {index} 题　{title}"
+            if question.get("is_multi_select") is True or question.get("isMultiSelect") is True:
+                title += "（可多选）"
+            options = question.get("options", [])
+            if not isinstance(options, list):
+                break
+            labels = [_text(o.get("text") if isinstance(o, dict) else o) for o in options]
+            if not all(labels):
+                break
+            choices = "\n".join("- " + label.replace("\n", "\n  ") for label in labels)
+            sections.append(title + ("\n\n" + choices if choices else ""))
+        if sections and len(sections) == len(questions):
+            return {"role": "assistant", "kind": "question", "text": "\n\n".join(sections)}
+    return {"role": "event", "text": "Antigravity 提了问题，记录里没有完整题目。"}
+
+
 def _tool_message(call: dict, status: str) -> dict | None:
     name = _text(call.get("name"))
     if not name:
         return None
     args = call.get("args")
+    if name == "ask_question":
+        return _question_history(args)
     if name == "update_steps":
         import chats
         if isinstance(args, str):
@@ -804,6 +857,8 @@ def _records(path: Path, hide_warm_up: bool = True) -> list[dict]:
 
 
 def _record_tool(call, status, cut_fields, record, index):
+    if call.get("name") == "ask_question" and "tool_calls" in cut_fields:
+        return {**_question_history(call.get("args")), "_question_index": index, "_step": record.get("step_index")}
     if call.get("name") == "update_steps" and "tool_calls" in cut_fields:
         return {"role": "plan", "items": [], "text": "清单（内容被截断）",
                 "_plan_index": index, "_step": record.get("step_index")}
@@ -1043,7 +1098,8 @@ def _full_records(path: Path, steps: set[int]) -> dict:
 def _fill_cut(messages: list[dict], conv_id: str) -> None:
     steps = set()
     for message in messages:
-        if (message.get("_truncated") or message.get("_finish_cut") or "_plan_index" in message) and isinstance(message.get("_step"), int):
+        if (message.get("_truncated") or message.get("_finish_cut") or "_plan_index" in message
+                or "_question_index" in message) and isinstance(message.get("_step"), int):
             steps.add(message["_step"])
     if not steps:
         return
@@ -1052,12 +1108,13 @@ def _fill_cut(messages: list[dict], conv_id: str) -> None:
         record = full.get(message.get("_step")) if isinstance(message.get("_step"), int) else None
         if not record:
             continue
-        if "_plan_index" in message:
+        if "_plan_index" in message or "_question_index" in message:
             calls = record.get("tool_calls") or []
-            index = message["_plan_index"]
-            if index < len(calls) and isinstance(calls[index], dict) and calls[index].get("name") == "update_steps":
+            index = message.get("_plan_index", message.get("_question_index"))
+            expected = "update_steps" if "_plan_index" in message else "ask_question"
+            if index < len(calls) and isinstance(calls[index], dict) and calls[index].get("name") == expected:
                 card = _tool_message(calls[index], "")
-                if card:
+                if card and (expected != "ask_question" or card.get("kind") == "question"):
                     message.update(card)
         if message.get("_truncated"):
             content = record.get("content")
@@ -1363,7 +1420,8 @@ def _pending_steps(data: dict) -> list[dict]:
         interaction = interaction if isinstance(interaction, dict) else {}
         permission = interaction.get("permission")
         ask = interaction.get("askQuestion")
-        if not interaction:
+        if not interaction or (step.get("type") == "CORTEX_STEP_TYPE_ASK_QUESTION"
+                               and not permission and not ask):
             ask = step.get("askQuestion")
         metadata = step.get("metadata")
         info = metadata.get("sourceTrajectoryStepInfo") if isinstance(metadata, dict) else None
@@ -1464,8 +1522,9 @@ def _approval_card(step: dict) -> dict:
     }
 
 
-def _waiting_cards(conv_id: str) -> list[dict]:
-    return [_question_card(step) if "questions" in step else _approval_card(step) for step in waiting_steps(conv_id)]
+def _waiting_cards(conv_id: str, *, fresh: bool = False) -> list[dict]:
+    steps = waiting_steps(conv_id, max_age=0) if fresh else waiting_steps(conv_id)
+    return [_question_card(step) if "questions" in step else _approval_card(step) for step in steps]
 
 
 def _listed(row: dict) -> dict:
@@ -2338,6 +2397,7 @@ class AntigravityAgent(Agent):
             message.pop("_truncated", None)
             chats.split_user_context(message)
             message.pop("_plan_index", None)
+            message.pop("_question_index", None)
             message.pop("_finish_cut", None)
             message.pop("_step", None)
             message.pop("_picture", None)
@@ -2400,6 +2460,7 @@ class AntigravityAgent(Agent):
             message.pop("_truncated", None)
             chats.split_user_context(message)
             message.pop("_plan_index", None)
+            message.pop("_question_index", None)
             message.pop("_finish_cut", None)
             message.pop("_step", None)
             message.pop("_picture", None)
@@ -2418,15 +2479,19 @@ class AntigravityAgent(Agent):
     def state(self, conv_id: str, *, fresh: bool = False) -> dict:
         item = self._find(conv_id, fresh)
         status = item.get("status") or "unknown"
-        running = status == "running"
+        running = status in ("running", "waiting")
         step = ""
         questions: list[dict] = []
-        if running and item.get("id"):
-            step = STEP_NAMES.get(_last_tool_name(_transcript_path(item["id"])), "")
-            # Reading the app's waiting steps is at most once every 3 seconds, and only for a running turn.
-            questions = _waiting_cards(str(item["id"]))
+        path = _transcript_path(item["id"]) if item.get("id") else None
+        if path and (running or _ends_in_question(path)):
+            # An open conversation can outpace its sidebar summary. Only a
+            # current native WAITING interaction may produce clickable options.
+            questions = _waiting_cards(str(item["id"]), fresh=fresh)
             if questions:
                 status = "waiting"
+                running = True
+            if running:
+                step = STEP_NAMES.get(_last_tool_name(path), "")
         started = pc_clock.to_true_seconds(int(item.get("turn_started") or 0))
         return {"available": True, "running": running, "status": status, "turn_id": str(started) if running and started else "",
                 "modes_now": {"turn": None, "enter": "next_invocation" if running else "send",
@@ -2434,7 +2499,7 @@ class AntigravityAgent(Agent):
                               "steer_images": False, "can_fork": self.manifest()["capabilities"]["fork"], "can_answer_free_text": False},
                 # 11-27: the phone counts this turn up from these against its own now.
                 "turn_started": pc_clock.to_true_seconds(int(item.get("turn_started") or 0)),
-                "turn_ended": pc_clock.to_true_seconds(int(item.get("turn_ended") or 0)), "step": step,
+                "turn_ended": 0 if running else pc_clock.to_true_seconds(int(item.get("turn_ended") or 0)), "step": step,
                 "settings": {},
                 "runtime": antigravity_context.runtime_for(str(item["id"]), item.get("updated"), running, _rpc)
                 if item.get("id") else {},

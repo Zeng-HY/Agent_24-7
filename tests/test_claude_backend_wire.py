@@ -178,6 +178,32 @@ def test_new_backend_plan(backend, text):
         assert sdk.create_session.call_args.kwargs["permission"] == "plan"
 
 
+def test_mobile_followup_uses_visible_caption_for_check_and_replay(backend):
+    agent, sdk, _, handler = backend
+    ledger = handler.server.codex
+    ledger._begin.return_value = None
+    ledger.attachment.return_value = dict(app="claude", original_size=13, id="a"*32)
+    sdk.send_message.return_value = dict(ok=True, queued=True, pressed=True, offset=543, running=True)
+    text = "[遥应·挂靠清单 v1]\ncontext\n[/遥应·挂靠清单 v1]\n\ncaption"
+    result = agent.chat_send_with_references(handler, dict(id="sdk_abc", text=text, app="claude",
+        intent="steer", request_id="a"*32, attachments=["a"*32]))
+    assert result["check_text"] == "caption"
+    assert result["pressed"] and result["offset"] == 543 and not result.get("delivered")
+    assert ledger._finish.call_args.args[1]["check_text"] == "caption"
+
+
+def test_legacy_choose_uses_only_the_current_sdk_stop_token(backend):
+    agent, sdk, ctrl, handler = backend
+    sdk.state.return_value = dict(running=True, stop_token="current")
+    sdk.interrupt.return_value = dict(ok=True, stopped=True)
+    for token in ("old", "", "current"):
+        agent.http_legacy_post(handler, "choose", {"id": "sdk_abc", "token": token})
+        if token != "current":
+            sdk.interrupt.assert_not_called()
+    sdk.interrupt.assert_called_once_with("sdk_abc", token="current")
+    sdk.answer_prompt.assert_not_called()
+
+
 def test_send_stop_answer(backend):
     agent, sdk, _, handler = backend
     handler.server.references.compose.return_value = ("composed", [])

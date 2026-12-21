@@ -121,8 +121,11 @@ class CapabilitiesNowPaddingTests(unittest.TestCase):
             def _client_protocol(self):
                 return 2
 
+        # Capabilities depend on the local App Server. Test both installations
+        # instead of letting the machine running pytest select one.
         with patch("codex_apptools.current_route", return_value="apptools"), \
-             patch("codex_hooks.read_trust_status", return_value="enabled"):
+             patch("codex_hooks.read_trust_status", return_value="enabled"), \
+             patch("codex_session.available", return_value=False):
             out = codex.attach_capabilities_now(Handler(), "c-1", {"available": True})
         now = out["capabilities_now"]
         self.assertIs(now["skills"], True)
@@ -133,6 +136,25 @@ class CapabilitiesNowPaddingTests(unittest.TestCase):
             self.assertIn(key, manifest_caps)
             if isinstance(manifest_caps[key], bool):
                 self.assertFalse(value and not manifest_caps[key], key)
+        with patch("codex_apptools.current_route", return_value="apptools"), \
+             patch("codex_hooks.read_trust_status", return_value="enabled"), \
+             patch("codex_session.available", return_value=True):
+            running = registry.get("codex").attach_capabilities_now(Handler(), "c-1", {"available": True})
+        self.assertTrue(running["capabilities_now"]["slash_commands"])
+        self.assertIn("mode", running["capabilities_now"]["settings"])
+
+    def test_async_answer_is_available_without_enabling_approval_or_stopping_followups(self):
+        handler = SimpleNamespace(server=SimpleNamespace(), _client_protocol=lambda:2)
+        data = {"route":"apptools", "running":True, "status":"waiting", "active_turn_id":"t",
+                "questions":[{"id":"async:c", "kind":"async", "answerable":True, "status":"pending",
+                              "questions":[{"id":"0","question":"怎么做？","options":[{"label":"手动"}]}]}]}
+        with patch("codex_apptools.current_route", return_value="apptools"), \
+             patch("codex_hooks.read_trust_status", return_value="not_installed"):
+            out = registry.get("codex").attach_capabilities_now(handler, "c-1", data)
+        self.assertTrue(out["capabilities_now"]["answer"])
+        self.assertFalse(out["capabilities_now"]["approve"])
+        self.assertEqual(out["modes_now"]["enter"], "steer")
+        self.assertEqual(out["pending"][0]["questions"][0]["options"][0]["label"], "手动")
 
 
 class TestingAnswerTests(unittest.TestCase):

@@ -721,11 +721,17 @@ def async_questions(path, active_turn):
             turn_id = p.get("turn_id") or turn_id
         if rec.get("type") == "response_item" and p.get("type") == "function_call" and p.get("name") in ("request_user_input_async", "functions.request_user_input_async"):
             try:
-                args = json.loads(p.get("arguments") or "{}")
-            except ValueError:
+                raw = p.get("arguments") or "{}"
+                args = raw if isinstance(raw, dict) else json.loads(raw)
+            except (ValueError, TypeError):
                 continue
             call_id = p.get("call_id")
-            if call_id:
+            questions = args.get("questions") if isinstance(args, dict) else None
+            if (isinstance(call_id, str) and call_id and isinstance(questions, list) and questions
+                    and all(isinstance(q, dict) and isinstance(q.get("title"), str) and q["title"].strip()
+                            and isinstance(q.get("options", []), list)
+                            and all(isinstance(v, str) and v.strip() for v in q.get("options", []))
+                            for q in questions)):
                 qs = [{"id": str(i), "question": q.get("title", ""),
                        "options": [{"label": v, "description": ""} for v in q.get("options", [])], "isOther": True}
                       for i, q in enumerate(args.get("questions", []))]

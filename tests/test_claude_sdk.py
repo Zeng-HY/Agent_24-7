@@ -149,6 +149,114 @@ def test_probes(lab, monkeypatch):
     assert not manager.probe_config(cwd=str(manager.data_dir))["available"]
 
 
+def test_picture_caption_is_checkable_without_inserting_attachment_ids(lab):
+    m, processes, _ = lab
+    s = m.create_session(str(m.data_dir), "hello")
+    path = sdk.CLAUDE_USER_HOME / "projects" / sdk.encode_cwd(s['cwd']) / (s['cli'] + ".jsonl")
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'{"type":"user","message":{"content":"same words"}}\n')
+    image_id = "ab" * 16
+    reply = m.send_message(s["id"], "same words", images=[dict(data="YQ==", id=image_id)],
+                           attachments=[image_id])
+    content = processes[-1].messages[-1]["message"]["content"]
+    assert [b["type"] for b in content] == ["image", "text"]
+    assert content[-1]["text"] == "same words"
+    assert reply["pressed"] and reply["offset"] == path.stat().st_size
+    assert not reply.get("delivered")
+    import chats
+    assert chats.claude_delivery_stage(path, reply["offset"], "same words") == "unknown"
+
+
+def test_inline_steer_consumed_in_current_turn_does_not_start_a_phantom_turn(lab):
+    m, processes, _ = lab
+    s = m.create_session(str(m.data_dir), "hello")
+    sid = s["id"]
+    path = sdk.CLAUDE_USER_HOME / "projects" / sdk.encode_cwd(s['cwd']) / (s['cli'] + ".jsonl")
+    path.parent.mkdir(parents=True)
+    path.touch()
+    words = "[遥应·挂靠清单 v1]\ncontext\n[/遥应·挂靠清单 v1]\n\nfollow up"
+    assert m.send_message(sid, words)["queued"]
+    assert m.state(sid)["queued"] == [dict(text="follow up")]
+    record = dict(type="attachment", entrypoint="sdk-cli", uuid="wrapper", attachment=dict(
+        type="queued_command", prompt=[dict(type="text", text=words)], source_uuid="source",
+        rowSource="local", commandMode="prompt", hostsOwnTurn=True))
+    with path.open("a", encoding="utf8") as stream:
+        stream.write(json.dumps(record) + "\n")
+    assert m.state(sid)["queued"] == []
+    assert m.state(sid)["running"]
+    processes[-1].emit(type="result")
+    with m._cv:
+        assert m._cv.wait_for(lambda: not m.state(sid)["running"], 2)
+    import claude_control
+    controller = claude_control.Controller(None, m.data_dir / "models.json", sdk=m)
+    plan = controller._delivery_plan(sid, s, None)
+    assert plan["route"] == "sdk" and not plan["running"] and plan["enter"] == "send"
+    assert not m.send_message(sid, "next")["queued"]
+    assert m.has_active_turn(s["cli"])
+
+
+def test_partial_records_and_two_identical_steers_are_consumed_once(lab):
+    m, processes, _ = lab
+    s = m.create_session(str(m.data_dir), "hello")
+    sid = s["id"]
+    path = sdk.CLAUDE_USER_HOME / "projects" / sdk.encode_cwd(s['cwd']) / (s['cli'] + ".jsonl")
+    path.parent.mkdir(parents=True)
+    record = dict(type="attachment", entrypoint="sdk-cli", attachment=dict(
+        type="queued_command", prompt="same", source_uuid="one",
+        rowSource="local", commandMode="prompt", hostsOwnTurn=True))
+    path.write_text(json.dumps(record) + "\n", encoding="utf8")
+    m.send_message(sid, "same")
+    m.send_message(sid, "same")
+    with path.open("a", encoding="utf8") as stream:
+        stream.write(json.dumps(record))
+    assert len(m.state(sid)["queued"]) == 2
+    with path.open("a", encoding="utf8") as stream:
+        stream.write("\n")
+    assert len(m.state(sid)["queued"]) == 1
+    assert len(m.state(sid)["queued"]) == 1  # rereading cannot consume the same record twice
+    record["attachment"]["source_uuid"] = "two"
+    with path.open("a", encoding="utf8") as stream:
+        stream.write(json.dumps(record) + "\n")
+    processes[-1].emit(type="result")
+    with m._cv:
+        assert m._cv.wait_for(lambda: not m.state(sid)["running"], 2)
+
+
+def test_completed_turn_with_stale_worker_does_not_spin_or_stop_the_next_turn(lab):
+    m, processes, _ = lab
+    s = m.create_session(str(m.data_dir), "hello")
+    sid = s["id"]
+    path = sdk.CLAUDE_USER_HOME / "projects" / sdk.encode_cwd(s['cwd']) / (s['cli'] + ".jsonl")
+    path.parent.mkdir(parents=True)
+    rows = [dict(type="assistant", sessionId=s["cli"], uuid="answer", message=dict(stop_reason="end_turn")),
+            dict(type="last-prompt"), dict(type="session-owner"), dict(type="atis-latch"),
+            dict(type="api-request-route"),
+            dict(type="system", sessionId=s["cli"], subtype="stop_hook_summary", parentUuid="answer")]
+    def append(*records):
+        with path.open("a", encoding="utf8") as f:
+            for row in records:
+                f.write(json.dumps(row) + "\n")
+    w = m._workers[sid]
+    previous_token = w.token
+    w.last_activity -= 60
+    append(*rows[:-1])
+    assert m.state(sid)["running"]  # no end hook yet
+    append(rows[-1])
+    w.pending["ask"] = dict(tool_name="AskUserQuestion", input={})
+    assert m.state(sid)["running"]
+    w.pending.clear()
+    assert not m.state(sid)["running"] and not m.has_active_turn(s["cli"])
+    assert m.state(sid)["stop_token"] is None and m.has_live_cli(s["cli"])
+    assert not m.send_message(sid, "follow up")["queued"]
+    w.last_activity -= 60
+    assert m.state(sid)["running"] and w.token != previous_token
+    append(*rows, dict(type="user", sessionId=s["cli"]))
+    assert m.state(sid)["running"]
+    append(*rows[:-1], dict(rows[-1], parentUuid="wrong"))
+    assert m.has_active_turn(s["cli"])
+    assert len(processes) == 1 and processes[0].poll() is None
+
+
 def test_session_lifecycle(lab):
     m, processes, opened = lab
     dispatch = []

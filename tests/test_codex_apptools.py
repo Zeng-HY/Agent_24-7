@@ -522,6 +522,66 @@ class AppToolsBridgeTests(unittest.TestCase):
         locs = self.bridge.delivery_locations(TID, ["req-send-000001"])
         self.assertEqual(locs["req-send-000001"]["message_id"], "call-self-1")
 
+    def _append_async(self, *rows):
+        with self.rollout.open("a", encoding="utf-8") as f:
+            for kind, payload in rows:
+                f.write(json.dumps({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                    "type":kind, "payload":payload}) + "\n")
+
+    def _ask_async(self):
+        self.pipe_status = {"type":"active", "activeFlags":[]}
+        qs = [{"title": "要做到哪一步？", "options": ["仅本地", "测试", "发版"]}]
+        self._append_async(
+            ("event_msg", {"type":"task_started", "turn_id":"turn-2"}),
+            ("response_item", {"type":"function_call", "name":"request_user_input_async",
+                               "call_id":"pick", "arguments":json.dumps({"questions": qs})}),
+            ("event_msg", {"type":"agent_message", "delivery":"async", "questions":qs,
+                           "phase":"final_answer", "message":"要做到哪一步？"}),
+            ("response_item", {"type":"function_call_output", "call_id":"pick", "output":'{"accepted":true}'}))
+        st = self.bridge.status(TID, fresh=True)
+        self.assertEqual(st["status"], "waiting")
+        card, = st["questions"]
+        self.assertEqual([o["label"] for o in card["questions"][0]["options"]], ["仅本地","测试","发版"])
+        self.assertEqual(card["id"], "async:pick")
+        return dict(id=TID, request_id="answer-request-1", question_id=card["id"],
+                    answer_revision=card["answer_revision"], answers={"0":["测试"]})
+
+    def test_async_prompt_is_a_card_and_its_reply_is_handed_over_once(self):
+        body = self._ask_async()
+        first = self.bridge.answer(body)
+        self.assertTrue(first["accepted"])
+        self.assertEqual(self.bridge.answer(body), first)
+        self.assertEqual(len(self.sent_calls),1)
+        self.assertIn("测试", self.sent_calls[0]["arguments"]["prompt"])
+        self.assertNotIn("发版", self.sent_calls[0]["arguments"]["prompt"])
+        self.assertEqual(self.bridge.status(TID, fresh=True)["questions"], [])
+        with self.assertRaises(ca.AppToolsError):
+            self.bridge.answer(dict(body, request_id="answer-request-2"))
+        self.assertEqual(len(self.sent_calls),1)
+
+    def test_async_prompt_already_answered_in_codex_is_not_sent_again(self):
+        body = self._ask_async()
+        text = "<send_user_message_question_reply>" + json.dumps([{
+            "questionItemId":json.dumps(["request_user_input_async","pick",0]), "answer":"测试"
+        }]) + "</send_user_message_question_reply>"
+        self._append_async(("event_msg",dict(type="user_message", message=text)))
+        self.assertEqual(self.bridge.status(TID, fresh=True)["questions"], [])
+        with self.assertRaises(ca.AppToolsError):
+            self.bridge.answer(body)
+        self.assertFalse(self.sent_calls)
+
+    def test_async_bad_revision_wrong_turn_and_blank_response_are_refused(self):
+        body = self._ask_async()
+        for i, change in enumerate([{"answers":{"0":["  "]}}, {"answer_revision":"old"}, {"answers":{}}]):
+            with self.assertRaises(ca.AppToolsError):
+                self.bridge.answer(dict(body, request_id=f"answer-change-{i}", **change))
+        self._append_async(("event_msg",dict(type="task_complete",turn_id="turn-2")),
+                           ("event_msg",dict(type="task_started",turn_id="turn-3")))
+        with self.assertRaises(ca.AppToolsError):
+            self.bridge.answer(body)
+        self.assertEqual(self.bridge.status(TID, fresh=True)["questions"], [])
+        self.assertFalse(self.sent_calls)
+
     def test_premature_idle_is_not_trusted_while_rollout_turn_is_still_open(self) -> None:
         now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         with self.rollout.open("a", encoding="utf-8") as f:

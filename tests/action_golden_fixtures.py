@@ -216,9 +216,10 @@ def build() -> dict:
             def send(self, body):
                 calls.append(["codex.send", body])
                 if body.get("id") == "bad":
-                    err = codex_control.ControlError("桌面未接管", 409, code="not_taken")
-                    err.not_submitted = True
-                    raise err
+                    # The legacy bridge omits not_submitted, so the receipt
+                    # must establish this refusal. A modern explicit refusal
+                    # has its own test and must not query the receipt.
+                    raise codex_control.ControlError("桌面未接管", 409, code="not_taken")
                 return {"ok": True, "accepted": True, "request_id": body.get("request_id", ""), "text": "已交给 Codex"}
 
             def stop_turn(self, body):

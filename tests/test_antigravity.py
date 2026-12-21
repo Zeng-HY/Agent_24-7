@@ -347,6 +347,47 @@ class ReadTests(Base):
         self.assertIn(13, seen[0])     # the cut user message
         self.assertIn(16, seen[0])     # the cut plain finish result
 
+    def test_history_keeps_the_questions_and_choices_after_the_live_card_is_gone(self):
+        groups = [{"question": "选择主题", "options": ["浅色", "深色"], "is_multi_select": False},
+                  {"question": "输出格式", "options": ["文档", "PDF"], "is_multi_select": True}]
+        call = {"name": "ask_question", "args": {"questions": json.dumps(groups)}}
+        self.build([fake.row("a")], {"a": [
+            fake.record(1, "PLANNER_RESPONSE", "MODEL", "请确认", tool_calls=[call]),
+            fake.record(2, "GENERIC", "MODEL", "private tool output"),
+        ]})
+        intro, question = self.page()["messages"]
+        self.assertEqual(intro["text"], "请确认")
+        self.assertEqual((question["role"], question["kind"]), ("assistant", "question"))
+        for words in ("选择主题", "浅色", "深色", "输出格式", "文档", "PDF", "多选"):
+            self.assertIn(words, question["text"])
+        self.assertNotIn("ask_question", question["text"])
+        self.assertNotIn("answer_revision", question)
+        self.assertNotIn("private tool output", question["text"])
+        with patch.object(antigravity, "waiting_steps") as poll:
+            self.assertEqual(antigravity.AGENT().state("a")["questions"], [])
+            poll.assert_not_called()
+
+    def test_truncated_questions_recover_from_the_matching_full_call_only(self):
+        short = {"name": "ask_question", "args": {"questions": "incomplete JSON"}}
+        long = {"name": "ask_question", "args": json.dumps({"questions": [
+            {"question": "目的地", "options": [{"id": "opaque", "text": "桌面"}]},
+            {"question": "还有哪些要求？"}]})}
+        self.build([fake.row("a")], {"a": [
+            fake.record(4, "PLANNER_RESPONSE", "MODEL", tool_calls=[short], truncated_fields=["tool_calls"]),
+            fake.record(5, "PLANNER_RESPONSE", "MODEL", tool_calls=[short], truncated_fields=["tool_calls"]),
+        ]}, {"a": [
+            fake.record(4, "PLANNER_RESPONSE", "MODEL", tool_calls=[long]),
+            fake.record(5, "PLANNER_RESPONSE", "MODEL", tool_calls=[{"name":"read_file","args":"private"}]),
+        ]})
+        good, bad = self.page()["messages"]
+        self.assertIn("桌面", good["text"])
+        self.assertIn("还有哪些要求？", good["text"])
+        self.assertNotIn("opaque", good["text"])
+        self.assertNotIn("private", bad["text"])
+        self.assertNotIn("incomplete", bad["text"])
+        self.assertNotIn("ask_question", bad["text"])
+        self.assertFalse(any(k.startswith("_") for row in (good, bad) for k in row))
+
     def test_a_tool_output_is_never_shown_as_an_answer(self):
         page = self.page(limit=100)
         texts = [message["text"] for message in page["messages"]]
@@ -1155,6 +1196,29 @@ class ApprovalTests(ControlBase):
         self.assertEqual((question["id"], question["isMultiple"], question["isOther"]), ("decision", False, False))
         self.assertEqual([option["label"] for option in question["options"]],
                          ["允许一次", "本对话里这条都允许", "拒绝"])
+
+    def test_unresolved_prompt_verifies_native_step_even_if_summary_still_says_idle(self):
+        call = {"name":"ask_question", "args":{"questions":'[{"question":"historical text"}]'}}
+        self.build([fake.row("a")], {"a":[fake.record(1, "PLANNER_RESPONSE", "MODEL", tool_calls=[call])]})
+        hub = self.hub([])
+        agent = antigravity.AGENT()
+        self.assertEqual(agent.state("a")["questions"], [])
+        hub.steps = [fake.question_step()]
+        state = agent.state("a", fresh=True)
+        self.assertEqual(state["status"], "waiting")
+        self.assertTrue(state["running"])
+        self.assertEqual(state["questions"][0]["questions"][0]["question"], "选择主题")
+        hub.steps[0]["status"] = "CORTEX_STEP_STATUS_DONE"
+        self.assertEqual(agent.state("a", fresh=True)["questions"], [])
+        self.assertFalse(hub.calls("HandleCascadeUserInteraction"))
+
+    def test_empty_request_envelope_does_not_hide_the_native_step_questions(self):
+        step = fake.question_step()
+        step["askQuestion"] = step["requestedInteraction"]["askQuestion"]
+        step["requestedInteraction"] = {"askQuestion": {}}
+        self.hub([step])
+        card, = antigravity.AGENT().state("a")["questions"]
+        self.assertEqual([q["question"] for q in card["questions"]], ["选择主题", "输出格式"])
 
     def test_native_questions_and_permissions_are_independent(self):
         hub = self.hub([fake.waiting_step(), fake.question_step()])

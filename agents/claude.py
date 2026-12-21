@@ -1541,7 +1541,8 @@ class ClaudeAgent(Agent):
                     if not managed:
                         raise chats.InputNotSubmitted("后台 Claude 会话暂时无法定位，请重新打开对话")
                     sdk_tid = managed["id"]
-                details = send_details(body, "queued", "backend_session")
+                if plan["running"]:
+                    details = send_details(body, "queued", "backend_session")
         requested = body.get("desktop_intent") if plan is None else None
         if requested and requested not in ("send", "queue"):
             raise chats.InputNotSubmitted("此请求需要使用独立的插话入口")
@@ -1642,7 +1643,11 @@ class ClaudeAgent(Agent):
         for image in images:
             image["used"] = True
             handler.server.codex._write_meta(image)
-        if body.get("references") or images:
+        if sdk is not None and result.get("pressed"):
+            # iOS uses these words both to check the transcript and to collapse
+            # the local bubble. Context is shown separately from the caption.
+            result["check_text"] = chats.split_teleply_blocks(text)[0] or text
+        elif body.get("references") or images:
             result["check_text"] = text
         if recorded:
             handler.server.codex._finish(request_id, result)
@@ -1976,7 +1981,15 @@ class ClaudeAgent(Agent):
                     body.get("value"), body.get("expected_model"), silent=silent,
                 )
             if sub == "choose":
-                return handler.server.claude.choose(tid, str(body.get("token", "")), body.get("value"), silent=silent)
+                token = str(body.get("token", ""))
+                sdk = self._owned_sdk(handler, tid)
+                if sdk is not None and token:
+                    # Existing iOS builds send Stop to choose, using the live SDK
+                    # token. interrupt checks it again under the worker lock.
+                    state = sdk.state(tid)
+                    if state.get("running") and token == state.get("stop_token"):
+                        return sdk.interrupt(tid, token=token)
+                return handler.server.claude.choose(tid, token, body.get("value"), silent=silent)
             if sub == "close-menu":
                 return handler.server.claude.close_menu(tid, silent=silent)
             if sub == "next":

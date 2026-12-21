@@ -368,6 +368,7 @@ def _effort(model, value):
 def _message(text, images, attachments, cli):
     """Build a user message with inline images and attachment references."""
     blocks = []
+    inline_ids = set()
     for image in images or []:
         item = image if isinstance(image, dict) else {"path": str(image)}
         path = item.get("path")
@@ -379,11 +380,13 @@ def _message(text, images, attachments, cli):
                 data = base64.b64encode(Path(path).read_bytes()).decode("ascii")
         if data:
             blocks.append(dict(type="image", source=dict(type="base64", media_type=mime or "image/png", data=data)))
+            if item.get("id"):
+                inline_ids.add(item["id"])
         elif path:
             blocks.append(dict(type="text", text=str(path)))
     for item in attachments or []:
         path = item.get("path") if isinstance(item, dict) else item
-        if path:
+        if path and path not in inline_ids:
             blocks.append(dict(type="text", text=str(path)))
     blocks.append(dict(type="text", text=text))
     return dict(type="user", session_id=cli, parent_tool_use_id=None, message=dict(role="user", content=blocks))
@@ -400,6 +403,8 @@ class _Worker:
         self.token = None
         self.revision = 0
         self.queued = []
+        self.sent_offset = None
+        self.last_activity = 0.0
         self.startup = []
         self.seen_event = False
 
@@ -446,15 +451,20 @@ class SdkManager:
                 return not bool(s.get("desktop_adopted"))
             return any(r.get("cli") == cli_id and not r.get("desktop_adopted") for r in self._sessions.values())
 
-    def has_live_cli(self, cli_id: str) -> bool:
-        """Check whether a live stream-json worker process is running for this CLI session UUID."""
+    def has_live_cli(self, cli_id: str, *, busy_only=False) -> bool:
+        """A warm worker owns the session even between turns."""
         if not isinstance(cli_id, str) or not cli_id:
             return False
         with self._cv:
             s = self._sessions.get("sdk_" + cli_id) or next(
                 (r for r in self._sessions.values() if r.get("cli") == cli_id), None)
             w = self._workers.get(s["id"]) if s else None
-            return bool(w and w.proc.poll() is None)
+            if busy_only and w:
+                self._settle_finished(s, w)
+            return bool(w and (not busy_only or w.running) and w.proc.poll() is None)
+
+    def has_active_turn(self, cli_id: str) -> bool:
+        return self.has_live_cli(cli_id, busy_only=True)
 
     def get_session(self, conv_id: str) -> dict | None:
         """Read metadata by catalog or CLI id."""
@@ -579,12 +589,14 @@ class SdkManager:
         kind = e.get("type")
         if kind in ("system", "assistant", "stream_event", "result", "control_request"):
             w.seen_event = True
+            w.last_activity = time.monotonic()
         if kind == "control_response":
             response = e["response"]
             w.responses[response["request_id"]] = response
         elif kind == "control_request" and e["request"].get("subtype") == "can_use_tool":
             w.pending[e["request_id"]] = e["request"]
         elif kind == "result":
+            self._retire_inline(s, w)
             w.running = bool(w.queued)
             w.token = str(uuid.uuid4()) if w.running else None
             if w.queued:
@@ -603,11 +615,94 @@ class SdkManager:
                 w.token = str(uuid.uuid4())
                 w.revision += 1
 
-    def _dispatch(self, s, w, msg, text):
+    def _settle_finished(self, s, w):
+        """A live worker can outlast an answered turn. Only clear a stale
+        indicator when the last stop hook confirms this dispatch's end_turn.
+        Never interrupt the worker or use elapsed time alone as evidence."""
+        if (not w.running or w.pending or w.queued or w.sent_offset is None
+                or time.monotonic() - w.last_activity < 5):
+            return
+        try:
+            path = self.transcript_path(s)
+            if not path:
+                return
+            with path.open("rb") as stream:
+                size = stream.seek(0, os.SEEK_END)
+                if size <= w.sent_offset:
+                    return
+                stream.seek(max(w.sent_offset, size - 512 * 1024))
+                rows = stream.read().splitlines()
+            stop = None
+            for raw in reversed(rows):
+                row = json.loads(raw)
+                if not isinstance(row, dict) or row.get("isSidechain"):
+                    continue
+                if row.get("type") in ("last-prompt", "session-owner", "atis-latch", "api-request-route",
+                                       "data-flow-records", "api-request-blob"):
+                    continue
+                if row.get("sessionId") != s["cli"]:
+                    return
+                if stop is None:
+                    if (row.get("type") != "system" or row.get("subtype") != "stop_hook_summary"
+                            or not row.get("parentUuid") or row.get("hookAdditionalContext")):
+                        return
+                    stop = row["parentUuid"]
+                    continue
+                if (row.get("type") == "assistant" and row.get("uuid") == stop
+                        and isinstance(row.get("message"), dict) and row["message"].get("stop_reason") == "end_turn"
+                        and path.stat().st_size == size):
+                    w.running = False
+                    w.token = None
+                return
+        except (OSError, ValueError):
+            return  # a partial or rotated record does not establish completion
+
+    def _retire_inline(self, s, w):
+        """An interjection read inside the active turn produces no second
+        result. Consume one pending copy per matching main-session record."""
+        if not w.queued:
+            return
+        import chats
+        try:
+            path = self.transcript_path(s)
+            if path is None:
+                return
+            with path.open("rb") as stream:
+                end = stream.seek(0, os.SEEK_END)
+                cursor = stream.seek(min(row["after"] for row in w.queued))
+                while w.queued and cursor < end:
+                    start = cursor
+                    raw = stream.readline()
+                    if not raw.endswith(b"\n"):
+                        break  # leave a partial record for the next poll
+                    cursor = stream.tell()
+                    if b'"queued_command"' not in raw:
+                        continue
+                    try:
+                        record = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if not isinstance(record, dict) or not isinstance(record.get("attachment"), dict):
+                        continue
+                    steer = chats._claude_steer_message(record)
+                    if steer:
+                        words = steer["text"].removeprefix("[图片] ")
+                        for index, row in enumerate(w.queued):
+                            if row["after"] <= start and chats.norm(row["text"]) == chats.norm(words):
+                                w.queued.pop(index)
+                                break
+                for row in w.queued:
+                    row["after"] = max(row["after"], cursor)
+        except OSError:
+            pass  # no evidence yet; regular result handling still applies
+
+    def _dispatch(self, s, w, msg, text, offset=0):
         """Track the turn only after writing its message."""
         _write(w.proc, msg)
+        w.sent_offset = offset
+        w.last_activity = time.monotonic()
         if w.running:
-            w.queued.append(dict(text=text))
+            w.queued.append(dict(text=text, after=offset))
         else:
             w.token = str(uuid.uuid4())
             w.revision += 1
@@ -662,6 +757,8 @@ class SdkManager:
         with self._operations, self._cv:
             s = self._session(conv_id)
             w = self._workers.get(s["id"])
+            if w:
+                self._settle_finished(s, w)
             if expected_turn and (not w or w.token != expected_turn):
                 raise SdkConflictError("当前轮次已改变")
             try:
@@ -673,16 +770,24 @@ class SdkManager:
                     except (OSError, SdkError):
                         self._stop(s["id"])
                         raise
-                self._dispatch(s, w, msg, text)
+                # Capture the boundary before writing, even for a warm worker.
+                # A previous identical question must never acknowledge this one.
+                path = self.transcript_path(s)
+                offset = path.stat().st_size if path else 0
+                self._dispatch(s, w, msg, text, offset)
             except OSError as err:
                 raise SdkError(str(err)) from err
-            return dict(ok=True, id=s["id"], queued=bool(w.queued))
+            return dict(ok=True, id=s["id"], queued=bool(w.queued), accepted=True,
+                        pressed=True, offset=offset, running=True)
 
     def state(self, conv_id: str, refresh: bool = False) -> dict:
         """Return the current Teleply conversation state."""
         with self._cv:
             s = self._session(conv_id)
             w = self._workers.get(s["id"])
+            if w:
+                self._retire_inline(s, w)
+                self._settle_finished(s, w)
             running = bool(w and w.running and w.proc.poll() is None)
             prompt = None
             if w and w.pending:
@@ -701,6 +806,10 @@ class SdkManager:
             mode_options = [dict(name=label, label=label, value=m)
                             for m, label in CLI_TO_LABEL.items() if m != "dontAsk"]
             model_shown = s.get("model_label") or s["model"]
+            queued = []
+            if w and w.queued:
+                import chats
+                queued = [dict(text=chats.split_teleply_blocks(row["text"])[0] or row["text"]) for row in w.queued]
             return dict(available=True, on_screen=False, backend_managed=True, desktop_adopted=s["desktop_adopted"],
                         adoptable=True, model=s["model"], model_id=s["model_id"], model_label=model_shown,
                         recorded_label=model_shown, effort=s["effort"], effort_label=_effort_display(s["effort"]),
@@ -708,7 +817,7 @@ class SdkManager:
                         mode_label=mode_label, mode_options=mode_options,
                         settings=dict(model=s["model_id"] or s["model"], effort=s["effort"], mode=mode_label),
                         running=running, step="running" if running else "", stop_token=w.token if running else None,
-                        stop_revision=w.revision if w else 0, prompt=prompt, queued=copy.deepcopy(w.queued) if w else [],
+                        stop_revision=w.revision if w else 0, prompt=prompt, queued=queued,
                         actions=[], observed_at=int(time.time() * 1000), cached=False)
 
     def catalog(self, conv_id: str, fresh: bool = False) -> dict:

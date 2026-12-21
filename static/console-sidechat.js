@@ -156,6 +156,7 @@
     pane.append(historyTools,msgs,latest);
     const cards = node('div', 'cside-cards');
     const deck = window.pendingCardsUI?.mount?.({host:cards, input});
+    const nativeCards = window.genericCards?.mount?.(cards, refresh);
     let refs = null;
     function attachRefs() {
       refs = window.referencesUI.attach(input, {
@@ -906,7 +907,13 @@
             control = state;
             sideRuntime = state?.runtime || page.runtime || null;
             meter?.update();
-            deck?.show(conv, state?.pending, {refresh});
+            if (agents.isGenericLayout(target.app) && !Array.isArray(state?.pending)) {
+              deck?.clear();
+              nativeCards?.paint(conv, state);
+            } else {
+              nativeCards?.clear();
+              deck?.show(conv, state?.pending, {refresh});
+            }
             if(wall)syncTileSettings(target,state);
             syncAction();
             if (!input.placeholder.startsWith('写给 ')) input.placeholder=wall?'输入消息…':control?.modes_now?.enter==='steer'?'补充消息…':'继续追问…';
@@ -1392,6 +1399,7 @@
         for(const p of photos)URL.revokeObjectURL(p.url);
         closePop();
         deck?.clear();
+        nativeCards?.clear();
         removeEventListener('teleply-references-ready', attachRefs);
         refs?.destroy();
         visibleMessages.disconnect();

@@ -593,6 +593,35 @@ class SendTests(unittest.TestCase):
                 'usage':{'input_tokens':10,'cache_read_input_tokens':765000,'cache_creation_input_tokens':700},'content':[]}}
         out=chats.parse_runtime('claude',[json.dumps(v).encode() for v in (answer,boundary)])
         self.assertEqual((out['used_tokens'],out['context_state'],out['source']),(12751,'available','compact'))  # 12-14: claude_context gives the share
+    def test_sdk_midturn_prompt_and_old_image_echo_match_visible_words(self):
+        words = '[遥应·挂靠清单 v1]\ncontext\n[/遥应·挂靠清单 v1]\n\nfollow up'
+        blocks = [{'type':'image','source':{}}, {'type':'text','text':'ad'*16}, {'type':'text','text':words}]
+        attachment = dict(type='queued_command', rowSource='local', commandMode='prompt',
+                          hostsOwnTurn=True, source_uuid='src', prompt=blocks)
+        turn = dict(type='attachment', entrypoint='sdk-cli', uuid='wrapped', attachment=attachment)
+        ordinary = dict(type='user', entrypoint='sdk-cli', uuid='msg', message=dict(content=blocks))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'session.jsonl'
+            for record in (ordinary, turn):
+                path.write_bytes(json.dumps(record).encode() + b'\n')
+                message, = chats.parse_claude([path.read_bytes()])[0]
+                self.assertEqual(message['text'], '[图片] follow up')
+                self.assertEqual(message['teleply_context'][0]['body'], 'context')
+                for text in (words, 'follow up'):
+                    self.assertEqual(chats.claude_delivery_match(path, 0, text),
+                                     dict(stage='received', uuid=message['source_id']))
+                self.assertEqual(chats.claude_delivery_stage(path, 0, 'follow'), 'unknown')
+            for bad in (dict(origin={'kind':'peer'}), dict(rowSource='remote'), dict(hostsOwnTurn=False),
+                        dict(commandMode='tool'), dict(humanTurn=False)):
+                path.write_bytes(json.dumps(dict(turn, attachment={**attachment, **bad})).encode() + b'\n')
+                self.assertEqual(chats.parse_claude([path.read_bytes()])[0], [])
+                self.assertEqual(chats.claude_delivery_stage(path, 0, 'follow up'), 'unknown')
+
+    def test_a_real_hex_caption_is_kept(self):
+        blocks = [dict(type='image', source={}), dict(type='text', text='ab'*16)]
+        raw = json.dumps(dict(type='user', entrypoint='sdk-cli', message=dict(content=blocks))).encode()
+        self.assertEqual(chats.parse_claude([raw])[0][0]['text'], '[图片] ' + 'ab'*16)
+
     def test_midturn_attachment_proves_read_and_is_public_input(self):
         record={'type':'attachment','uuid':'attachment-id','timestamp':'now','attachment':{'type':'queued_command','prompt':'补充指令','humanTurn':True,'origin':{'kind':'human'},'source_uuid':'source-1'},'rendered':[{'content':'PRIVATE TRANSPORT WRAPPER'}]}
         raw=(json.dumps(record)+'\n').encode()

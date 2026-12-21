@@ -1712,7 +1712,8 @@ class AppToolsBridge:
             thread_data = self.client.read_thread(tid, include_turns=False, turn_id=file_state.get("turn_id"))
             running, active_flags, kind = self._parse_pipe_status(thread_data, file_state)
 
-            questions = self._build_questions(tid, file_state.get("turn_id") if running else None, active_flags)
+            questions = self._build_questions(tid, file_state.get("turn_id") if running else None, active_flags,
+                                              async_path=path if running and file_state.get("running") else None)
             waiting = any(q.get("status") == "pending" for q in questions)
             # Polling queue drain when hooks aren't handling Stop
             if kind == "idle" and not running and not waiting and self.queues.has_any(tid):
@@ -1814,7 +1815,30 @@ class AppToolsBridge:
             return "在 Codex 设置 → Hooks 里打开并信任 3 个遥应钩子，手机才能批准、停止、回答"
         return ""
 
-    def _build_questions(self, tid: str, active_turn_id: str | None, active_flags: list[str]) -> list[dict]:
+    def _async_cards(self, tid, path, turn):
+        """Only typed tool calls in the open turn are eligible. A native
+        answer is in the rollout, a reply from Teleply is in the send ledger."""
+        if not path or not turn:
+            return []
+        rows = [q for q in codex_control.async_questions(path, turn)
+                if q["status"] == "pending" and q["turn_id"] == turn]
+        if not rows:
+            return []
+        with self.legacy._db() as con:
+            sent = {r[0] for r in con.execute(
+                "SELECT json_extract(data,'$.question_id') FROM deliveries "
+                "WHERE thread=? AND state='accepted' AND json_extract(data,'$.question_id') LIKE 'async:%'", (tid,))}
+        cards = []
+        for row in rows:
+            if row["id"] in sent:
+                continue
+            revision = hashlib.sha256(json.dumps([turn, row["id"], row["questions"]],
+                                                  sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+            cards.append(dict(row, answer_revision=revision, answerable=True, editable=False,
+                              detail="回答将作为补充消息交给当前对话。Codex 原窗口可能仍显示这道题。"))
+        return cards
+
+    def _build_questions(self, tid: str, active_turn_id: str | None, active_flags: list[str], *, async_path=None) -> list[dict]:
         cards: list[dict] = []
         if self.hooks is not None:
             hook_cards = list(self.hooks.pending_cards(tid))
@@ -1828,8 +1852,12 @@ class AppToolsBridge:
                         if not c.get("turn_id") or str(c.get("turn_id")) == managed_turn
                     ]
             cards.extend(hook_cards)
+        # Async requests remain answerable while work and normal sends continue.
+        # Only the status reader supplies a path; a send checks blocking prompts only.
+        if active_turn_id and async_path:
+            cards.extend(self._async_cards(tid, async_path, active_turn_id))
         has_approval_card = any(c.get("kind") == "approval" and c.get("status") == "pending" for c in cards)
-        has_question_card = any(c.get("kind") == "native" and c.get("status") == "pending" for c in cards)
+        has_question_card = any(c.get("kind") in ("native", "async") and c.get("status") == "pending" for c in cards)
         approval_notice = self._hook_notice()
         question_notice = approval_notice
         if self.hooks is not None:
@@ -1968,7 +1996,7 @@ class AppToolsBridge:
                         questions = self._build_questions(tid, file_state.get("turn_id"), flags)
                     else:
                         questions = self._status_cache[tid][1].get("questions", ())
-                    waiting = any(q.get("status") == "pending" for q in questions)
+                    waiting = any(q.get("status") == "pending" and q.get("kind") != "async" for q in questions)
                     details = choose_send(body, running, file_state.get("turn_id"), waiting, "Codex")
                 else:
                     if "desktop_intent" in body:
@@ -2260,6 +2288,40 @@ class AppToolsBridge:
         self._status_cache.pop(tid, None)
         return result
 
+    def _answer_async(self, tid, qid, body):
+        # App Tools has no submit-user-input RPC. Forward this explicit user
+        # choice in the active conversation, never as a permission decision.
+        path = self._thread_file(tid)
+        state = latest_turn_state(path)
+        turn = state.get("turn_id")
+        expired = AppToolsError("问题已回答、已修改或当前轮次已结束，请刷新核对", 409,
+                                code="pending_expired", not_submitted=True)
+        if not turn or not state.get("running") or self.native.current(tid) is not None:
+            raise expired
+        thread = self.client.read_thread(tid, include_turns=False, turn_id=turn)
+        running, _, _ = self._parse_pipe_status(thread, state)
+        now = latest_turn_state(path)
+        if not running or not now.get("running") or now.get("turn_id") != turn:
+            raise expired
+        card = next((c for c in self._async_cards(tid, path, turn) if c["id"] == qid), None)
+        if card is None or body.get("answer_revision") != card["answer_revision"]:
+            raise expired
+        answers = body.get("answers")
+        questions = card["questions"]
+        if not isinstance(answers, dict) or set(answers) != {q["id"] for q in questions}:
+            raise AppToolsError("请答完所有问题", 400, code="invalid_answer", not_submitted=True)
+        lines = []
+        for q in questions:
+            value = answers[q["id"]]
+            if (not isinstance(value, list) or len(value) != 1 or not isinstance(value[0], str)
+                    or not value[0].strip() or len(value[0]) > 8000):
+                raise AppToolsError("每道题请选择一项或填写一条答案", 400, code="invalid_answer", not_submitted=True)
+            lines.append(q["question"] + "\n我的回答是 " + value[0])
+        prompt = "我在遥应里回答了你刚才的问题。\n\n" + "\n\n".join(lines)
+        self.client.send_message_to_thread(tid, prompt, turn_id=turn)
+        return {"ok": True, "accepted": True, "delivery_state": "accepted", "request_id": body["request_id"],
+                "text": "回答已作为补充消息交给 Codex", "evidence": {"source": "app_tools_ack"}}
+
     def answer(self, body: dict) -> dict:
         if not isinstance(body, dict):
             raise AppToolsError("答复内容格式无效", 400, code="invalid_answer", not_submitted=True)
@@ -2268,7 +2330,7 @@ class AppToolsBridge:
         rid = str(body.get("request_id") or "").strip()
         ledger_rid = rid if codex_control.recordable(rid) else ""
 
-        if not tid or not qid:
+        if not tid or not qid or (qid.startswith("async:") and not ledger_rid):
             raise AppToolsError("缺少对话或审批编号", 400, code="invalid_answer", not_submitted=True)
 
         # Reserve before writing an RPC reply. This prevents simultaneous requests
@@ -2301,6 +2363,8 @@ class AppToolsBridge:
         return result
 
     def _answer_once(self, tid: str, qid: str, body: dict) -> dict:
+        if qid.startswith("async:"):
+            return self._answer_async(tid, qid, body)
         if qid.startswith("server:"):
             from archives import ArchiveError
             import codex_session

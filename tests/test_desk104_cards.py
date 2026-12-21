@@ -714,6 +714,25 @@ def test_duplicate_submit_stale_409_and_unconfirmed_errors_do_not_misapprove(des
     assert len(h.answer_posts) == 3
 
 
+def test_async_question_has_three_choices_and_submits_only_the_selected_one(desktop_harness):
+    h = desktop_harness
+    card = dict(id="async:which", request_id="which", kind="async", status="pending", answerable=True,
+                turn_id="turn-1", answer_revision="rev", questions=[dict(id="0", question="做到哪一步？",
+                    isOther=True, options=[dict(label=o) for o in ("本地测试", "完成打包", "发布更新")])])
+    h.states["cx-1"] = make_state("cx-1", [card])
+    h.open_chat("codex", "cx-1")
+    box = h.page.locator("#pendingCards .pc-card")
+    expect(box).to_be_visible()
+    expect(box.locator(".pc-label")).to_have_text(["本地测试", "完成打包", "发布更新", "自己写…"])
+    box.locator(".pc-option").nth(1).click()
+    expect(box.locator(".pc-foot")).to_contain_text("已提交")
+    assert len(h.agent_answer_posts) == 1
+    reply = h.agent_answer_posts[0]
+    assert reply["id"] == "cx-1" and reply["option_key"] == "2"
+    assert reply["pending_id"] == h.states["cx-1"]["pending"][0]["id"]
+    assert not h.answer_posts and not h.errors
+
+
 def test_normal_questions_coexistence_collapse_and_chat_switch_on_desktop(desktop_harness):
     h = desktop_harness
     # 1) Normal question alone still uses pendingCardsUI (#pendingCards .pc-card), no approval host.

@@ -92,7 +92,7 @@
     }
     if (cur.folder && cur.folder !== grp?.name) bits.push(cur.folder);
     // The transcript can still say running after the control stream has published a question.
-    const pending = $('cvOpts')?.querySelector('.gc-wrap') &&
+    const pending = $('cvOpts')?.querySelector('.gc-wrap, .pc-card, .pc-collapsed') &&
       window.genericAgentUI?.lastControl?.(cur)?.questions?.find?.(card => card?.status === 'pending');
     if (pending) bits.push(pending.kind === 'approval' ? '等待批准' : '等待回答');
     else if (cur.status === 'waiting') bits.push('等待你处理');

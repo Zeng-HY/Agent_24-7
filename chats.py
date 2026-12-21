@@ -1179,7 +1179,12 @@ def parse_codex(lines: list[bytes], context: dict | None = None,
                 msgs.append(row)
         elif kind == "agent_message":
             if payload.get("phase") in (None, "commentary", "final_answer"):
+                # The async tool also emits an assistant event containing the
+                # formatted question. Keep its history distinct from a final answer.
+                is_question = (payload.get("delivery") == "async" and isinstance(payload.get("questions"), list)
+                               and bool(payload["questions"]))
                 msgs.append({"role": "assistant", "text": codex_answer(payload.get("message") or ""), "time": ts, "legacy": True,
+                             **({"kind": "question"} if is_question else {}),
                              "phase": payload.get("phase") or "", "source_id": payload.get("id")})
     if saw_items:
         msgs = [m for m in msgs if not (m.get('legacy') and m.get('time') and any(
@@ -1467,13 +1472,38 @@ def _teleply_hook_message(rec: dict) -> dict | None:
     return out
 
 
+def _claude_prompt_blocks(rec, blocks):
+    """Older SDK sends echoed each inline image's upload id in its own
+    text block before the caption. Keep standalone hex captions intact."""
+    if rec.get("entrypoint") == "sdk-cli" and isinstance(blocks, list) and len(blocks) >= 3:
+        n = len(blocks) // 2
+        if (len(blocks) == 2 * n + 1 and all(isinstance(b, dict) for b in blocks)
+                and all(b.get("type") == "image" for b in blocks[:n])
+                and all(b.get("type") == "text" and re.fullmatch("[a-f0-9]{32}", str(b.get("text", "")))
+                        for b in blocks[n:-1]) and blocks[-1].get("type") == "text"):
+            return blocks[:n] + blocks[-1:]
+    return blocks
+
+
 def _claude_steer_message(rec):
     data=rec.get('attachment') or {}
+    if not isinstance(data, dict):
+        return None
     prompt=data.get('prompt')
     if (rec.get('type')!='attachment' or rec.get('isSidechain') or rec.get('isMeta') or
-        data.get('type')!='queued_command' or data.get('humanTurn') is not True or
-        (data.get('origin') or {}).get('kind')!='human' or not isinstance(prompt,(str,list))):
+        data.get('type')!='queued_command' or not isinstance(prompt,(str,list))):
         return None
+    # SDK 2.1.353 identifies local input differently. A peer hand-back is
+    # another queued_command and must never appear as the user's words.
+    origin = data.get('origin') or {}
+    human = data.get('humanTurn') is True and isinstance(origin, dict) and origin.get('kind') == 'human'
+    local = (rec.get('entrypoint') == 'sdk-cli' and not origin and 'humanTurn' not in data
+             and data.get('rowSource') == 'local' and data.get('commandMode') == 'prompt'
+             and data.get('hostsOwnTurn') is True and isinstance(data.get('source_uuid'), str)
+             and data['source_uuid'])
+    if not human and not local:
+        return None
+    prompt = _claude_prompt_blocks(rec, prompt)
     # With pictures the prompt is a list (the pictures, then the text) and the queue's enqueue line holds no text.
     # Read only as a string, such a message was never found: the phone said 没确认送达 for both of them (10-12).
     # 10-27: Claude puts its own note (<system-reminder>Linked sessions now …) before the words; kept, the phone said
@@ -1693,7 +1723,7 @@ def parse_claude(lines: list[bytes], context: dict | None = None,
                     else:
                         text = command
             else:
-                blocks = content or []
+                blocks = _claude_prompt_blocks(rec, content) or []
                 text = clean_claude_user("\n".join(b.get("text", "") for b in blocks
                                                    if isinstance(b, dict) and b.get("type") == "text"))
                 if any(isinstance(b, dict) and b.get("type") == "image" for b in blocks):
@@ -1751,7 +1781,13 @@ def parse_claude(lines: list[bytes], context: dict | None = None,
                     else:
                         msgs.append({**card, "time": ts})
     for message in msgs:
-        split_user_context(message)
+        if message.get("role") == "user" and message["text"].startswith("[图片] [遥应·"):
+            # The marker comes from this reader, before the context that goes in its own panel.
+            text, blocks = split_teleply_blocks(message["text"][len("[图片] "):])
+            if blocks:
+                message.update(text=("[图片] " + text).strip(), teleply_context=blocks)
+        else:
+            split_user_context(message)
     mark_open_next(msgs)
     if last_kind is not None:
         state["running"] = not (last_kind in ("interrupted", "asked", "command_done") or (last_kind == "assistant" and last_stop not in (None, "tool_use")))
@@ -2095,9 +2131,12 @@ def claude_delivery_match(path,offset,text):
             cleaned,_=_extract_codex_images(delivered)
             if want and want in (norm(cleaned),norm(split_teleply_blocks(cleaned)[0])):return {'stage': 'received', 'uuid': rec.get('uuid') or ''}
         steered=_claude_steer_message(rec)
-        if steered and want and norm(re.sub(r'^(\[图片\]\s*)+','',steered['text']))==want:return {'stage': 'received', 'uuid': rec.get('uuid') or ''}  # the mark is ours, not sent
+        if steered and want:
+            words = re.sub(r'^(\[图片\]\s*)+', '', steered['text'])
+            if want in (norm(words), norm(split_teleply_blocks(words)[0])):
+                return {'stage': 'received', 'uuid': steered.get('source_id') or ''}
         if rec.get('type')=='user':
-            actual=_join_text((rec.get('message') or {}).get('content'))
+            actual=_join_text(_claude_prompt_blocks(rec, (rec.get('message') or {}).get('content')))
             # 10-26: Claude writes its own notes (<system-reminder>Linked sessions now …) into the user's record.
             # 12-14: Teleply may put its own blocks ([遥应·挂靠清单 v1] …) before the words; the page checks the words.
             if want and want in (norm(actual),norm(clean_claude_user(actual)),norm(claude_command(actual)),
@@ -2344,6 +2383,35 @@ class Desktop:
         found=scope.Element.FindAll(4,uia.CreatePropertyConditionEx(auto.PropertyId.ClassNameProperty,part,2))  # 2: within the name
         return [auto.Control.CreateControlFromElement(found.GetElement(i)) for i in range(found.Length)]
 
+    def _claude_primary_composer(self, edit, parents):
+        """Claude 19 can expose Prompt and its toolbar without the old dock class.
+        Search only below Primary pane. Never widen the search to the page, another
+        editor, or a toolbar in a side chat. The same scope limits Send as well."""
+        for scope in parents:
+            if "epitaxy-prompt" not in (scope.ClassName or "").split():
+                continue
+            adds = self._find(scope, 'ButtonControl', 'Add')
+            if not adds:
+                continue
+            if len(adds) != 1:
+                return None
+            boxes = self._find(scope, 'EditControl', 'Prompt')
+            if len(boxes) != 1 or claude_control_key(boxes[0]) != claude_control_key(edit):
+                return None
+            buttons = self._find(scope, 'ButtonControl')
+            model = [b for b in buttons if (b.Name or '').startswith('Model:')]
+            env = [b for b in buttons if (b.Name or '').startswith('Environment:')]
+            if len(model) > 1 or len(env) > 1:
+                return None
+            if not model or not env:
+                continue
+            for button in (adds[0], model[0], env[0]):
+                where = self._claude_where(button)
+                if button.IsOffscreen or where is None or where[0]:
+                    return None
+            return scope
+        return None
+
     def _claude_where(self, ctrl):
         """Where in Claude's window a control sits, walked up from it: (in_side_chat, dock), or None when that cannot be
         told (Claude drew that part anew while it was read, or anything else went wrong). Callers take None for "not the
@@ -2352,22 +2420,32 @@ class Desktop:
         in_side_chat: a parent named "Side chat" (11-17: the side chat's region and its composer's group are both), so its
         box, Send, questions and dock can be passed over. The page itself is not read: a session may be titled
         "Side chat" too, and the page's name is that title ("<title> - Claude Code").
-        dock: the nearest parent whose class holds 'group/approval-dock' as a word of its own, or None. In the same page
-        as the session, the side chat has no dock (11-17), and a box outside every dock is not the session's."""
+        dock: the nearest group/approval-dock, or the verified main composer on newer builds."""
         try:
             node = ctrl
             in_side_chat = False
             dock = None
+            parents = []
+            primary = False
             for _ in range(40):
                 node = node.GetParentControl()
                 if node is None:
                     break
                 if node.ControlTypeName in ("DocumentControl", "WindowControl"):
                     break  # the page and the window are not looked at
-                if not in_side_chat and (node.Name or "").strip().casefold().startswith(CLAUDE_SIDE_CHAT.casefold()):
+                name = (node.Name or "").strip().casefold()
+                if name.startswith(CLAUDE_SIDE_CHAT.casefold()):
                     in_side_chat = True
+                if name == "primary pane":
+                    primary = True
+                elif not primary and node.ControlTypeName == "GroupControl":
+                    parents.append(node)
                 if dock is None and approval_dock(node):
                     dock = node
+            if (dock is None and primary and not in_side_chat
+                    and node is not None and node.ControlTypeName == "DocumentControl"
+                    and ctrl.ControlTypeName == 'EditControl' and ctrl.Name == 'Prompt'):
+                dock = self._claude_primary_composer(ctrl, parents)
             return in_side_chat, dock
         except Exception:
             return None
@@ -2392,8 +2470,9 @@ class Desktop:
                 outside_dock+=1;continue
             wanted.append(edit)
         if len(wanted)!=1:
-            # The log only: this runs every 0.1 s while a write is read back, and the phone's words do not change.
-            raise InputNotSubmitted('Claude 输入框不唯一或尚未就绪，尚未发送',
+            reason = ('Claude 已找到输入框，但无法确认它属于主对话，尚未发送'
+                      if len(edits) == outside_dock == 1 else 'Claude 输入框不唯一或尚未就绪，尚未发送')
+            raise InputNotSubmitted(reason,
                                     f'屏幕上可用的 Prompt 框有 {len(edits)} 个：{in_side_chat} 个在侧边对话里，'
                                     f'{outside_dock} 个不在主对话的输入区里，{unclear} 个说不清')
         return doc,wanted[0]
