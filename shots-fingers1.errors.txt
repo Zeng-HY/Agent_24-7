@@ -1,0 +1,6 @@
+815:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=264::    testFingerRows, failed - A pulled row does not go back the way it came
+817:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=276::    testFingerRows, Failed to get matching snapshot: No matches found for first query match sequence: `Descendants matching type Any` -> `Elements matching predicate '"home.thing.deepseek:rent" IN identifiers'`, given input App element pid: 34874
+818:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=323::    testFingerSideways, failed - A swipe to the right does not go back from All
+814:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=353::    testFingerQuestion, failed - The finger went 120.0 down, the rows 62.0
+813:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=353::    testFingerQuestion, failed - The finger went 60.0 down, the rows 227.33333333333337
+816:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=603::    testFingerRows, failed - Missing Put Away
