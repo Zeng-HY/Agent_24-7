@@ -109,8 +109,9 @@ nonisolated final class VoiceCapture: @unchecked Sendable {
                 guard let input = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(count)),
                       let channel = input.int16ChannelData else { state.pointee = .noDataNow; return nil }
                 input.frameLength = input.frameCapacity
+                let start = offset
                 samples.withUnsafeBufferPointer { source in
-                    channel[0].update(from: source.baseAddress!.advanced(by: offset), count: count)
+                    channel[0].update(from: source.baseAddress!.advanced(by: start), count: count)
                 }
                 offset += count
                 state.pointee = .haveData

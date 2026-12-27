@@ -309,8 +309,6 @@ struct FilePage: View {
         let newMarkdown = markdown && workspace.data["view"].string() == "markdown"
         let loaded = !workspace.paneBusy && workspace.paneError == nil
         let text = workspace.fileText
-        let resourceLoader: ((String) async -> Data?)? = newMarkdown
-            ? { await workspace.previewResource(for: workspace.data, path: $0) } : nil
         if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
         if let error = workspace.paneError {
             Text(L(error))
@@ -319,7 +317,7 @@ struct FilePage: View {
         }
         if !text.isEmpty {
             if markdown && rendered {
-                MarkdownView(source: text, resources: newMarkdown, resource: resourceLoader, math: false)
+                MarkdownView(source: text, resources: newMarkdown, resource: newMarkdown ? folderLoader : nil, math: false)
             } else {
                 CodePanel(label: name, code: text, copyLabel: "复制文件内容")
             }
@@ -332,6 +330,11 @@ struct FilePage: View {
                 .foregroundStyle(Palette.muted)
                 .frame(maxWidth: .infinity)
         }
+    }
+
+    /// A Markdown page's relative pictures, from the file's own folder. Not a closure inside `scrolled`: Xcode 26.6 fails there without a reason.
+    private func folderLoader(_ path: String) async -> Data? {
+        await model.workspace.previewResource(for: model.workspace.data, path: path)
     }
 
     /// A file the page does not show: what it is, and Quick Look when the system can show it, else other apps.
