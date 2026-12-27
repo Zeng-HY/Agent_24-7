@@ -1,0 +1,4 @@
+308:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=489::    testHome, failed - Missing home.thing.deepseek:rent
+309:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=489::    testPage, failed - Missing say.line
+307:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=503::    testHome, failed - Cannot tap 撤回
+296:** TEST EXECUTE FAILED **
