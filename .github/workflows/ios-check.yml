@@ -5,7 +5,7 @@
 # iOS 27 simulators hang as soon as a test touches them, even with a page of plain rows (12-27): it only compiles. All walks are iOS 26's,
 # on the Intel Macs: free for public repositories like the others, and with a queue of their own.
 # Marks in the commit message: none: the core and the compiler. "[fingers]": also the simulated finger. "[shots]": the finger and all
-# pictures. "[core]": only the Linux job. "[probe]": only the page of plain rows.
+# pictures. "[core]": only the Linux job. "[probe]": only the page of plain rows. "[large]": only the large phone, the film and the iPad.
 name: iPhone check
 on:
   push:
@@ -13,13 +13,13 @@ on:
 permissions:
   contents: write
 concurrency:
-  # "[core]" and "[probe]" do not stop the Macs of the push before them.
-  group: ios-check-${{ (contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[probe]')) && github.run_id || 'all' }}
+  # "[core]", "[probe]" and "[large]" do not stop the Macs of the push before them.
+  group: ios-check-${{ (contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[probe]') || contains(github.event.head_commit.message, '[large]')) && github.run_id || 'all' }}
   cancel-in-progress: true
 jobs:
   core:
     name: TeleplyCore and its tests (Linux)
-    if: "!contains(github.event.head_commit.message, '[probe]')"
+    if: "!contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[large]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -46,7 +46,7 @@ jobs:
 
   app:
     name: Compiled with the Xcode of the TestFlight build
-    if: "!contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[probe]')"
+    if: "!contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[large]')"
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -92,7 +92,7 @@ jobs:
         env:
           WHAT: shots-fingers1
           SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerSideways DeskTour/testFingerFolder DeskTour/testFingerQuestion DeskTour/testFingerPage DeskTour/testFingerOld"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerSideways DeskTour/testFingerOld DeskTour/testFingerPage DeskTour/testFingerStay DeskTour/testFingerWork DeskTour/testFingerUnfold"
         run: bash .github/walk.sh
       - name: Hand over what shots-fingers1 found
         if: always() && steps.fingers.outcome != 'skipped'
@@ -128,7 +128,7 @@ jobs:
         env:
           WHAT: shots-fingers2
           SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerBack DeskTour/testFingerGlide"
+          SHOT_ONLY: "DeskTour/testFingerCard DeskTour/testFingerBack DeskTour/testFingerRows DeskTour/testFingerQuestion DeskTour/testFingerGlide DeskTour/testFingerFolder DeskTour/testFingerTwice"
         run: bash .github/walk.sh
       - name: Hand over what shots-fingers2 found
         if: always() && steps.fingers.outcome != 'skipped'
@@ -203,7 +203,7 @@ jobs:
 
   large:
     name: The large phone, a film of the movements, the iPad
-    if: contains(github.event.head_commit.message, '[shots]')
+    if: contains(github.event.head_commit.message, '[shots]') || contains(github.event.head_commit.message, '[large]')
     runs-on: macos-26-intel
     timeout-minutes: 150
     env: { SHOT_RUNTIMES: iOS-26-5 }
