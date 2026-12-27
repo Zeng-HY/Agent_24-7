@@ -90,6 +90,8 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
         set(value) { val was = field; field = value; if (value != was) jobs.value.find { it.preview == value }?.let { check(it) } }
     /** An accepted job whose page is on screen: open its conversation (the page decides whether it can now). */
     var settle: (NewJob) -> Unit = {}
+    internal var onSubmit: (ChatKey) -> ((NewJob) -> Unit)? = { null }
+    private val receipts = mutableMapOf<String, (NewJob) -> Unit>()
     /** The wait between two looks; tests on the JVM look again at once (their main clock does not run by itself). */
     var pause: suspend (Long) -> Unit = { delay(it) }
 
@@ -98,6 +100,7 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
         api = service; fixture = synthetic
         if (next == owner) return
         timers.values.forEach { it.cancel() }; timers.clear(); loading?.cancel()
+        receipts.clear()
         owner = next; mutable.value = emptyList()
         if (next == null) return
         loading = scope.launch {
@@ -124,12 +127,14 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
         put(job)
         val service = api ?: return
         val k = owner ?: return
+        onSubmit(k)?.let { receipts[job.request] = it }
         sending += job.request
         scope.launch {
             val pending = try { service.detail(k.device, "chat/new", body = JSONObject(job.body)) }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { JSONObject().put("state", if (e is ServiceFailure && e.notSubmitted) "failed" else "unconfirmed").put("message", e.message ?: "提交结果未确认，请核对") }
             sending -= job.request
+            if (owner != k) return@launch
             val now = current(job.request) ?: return@launch
             val next = now.copy(pending = pending.toString(), note = "")
             put(next)
@@ -151,6 +156,7 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
             var again = 500L
             try {
                 val r = service.detail(k.device, "chat/new/state", mapOf("request_id" to rid, "app" to job.app))
+                if (owner != k) return@launch
                 val now = current(rid) ?: return@launch
                 require(r.string("request_id").let { it.isBlank() || it == rid }) { "回执身份不匹配" }
                 // The computer has no submission for it: the same request may be sent on, it would not be created twice.
@@ -179,6 +185,8 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
         val previous = job.pendingJson()
         val retryable = previous.optBoolean("can_submit") || job.state == "failed" && previous.optBoolean("not_submitted") && previous.optBoolean("can_retry", true)
         if (!retryable || job.request in sending || job.request in checking) return
+        receipts.remove(job.request)
+        onSubmit(k)?.let { receipts[job.request] = it }
         sending += job.request
         put(job.copy(pending = JSONObject(previous.toString()).put("state", "creating").put("message", "正在继续原请求…").toString(), note = ""))
         scope.launch {
@@ -188,11 +196,13 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { JSONObject(previous.toString()).put("state", "unconfirmed").put("can_submit", false).put("not_submitted", false).put("message", "继续发送的结果尚未确认，请核对结果：" + (e.message ?: "")) }
             sending -= job.request
+            if (owner != k) return@launch
             current(job.request)?.let { put(it.copy(pending = pending.toString())); check(it.copy(pending = pending.toString())) }
         }
     }
     /** 移除 / opened: the phone stops following it; nothing on the computer changes. */
     fun drop(job: NewJob) {
+        receipts.remove(job.request)
         timers.remove(job.request)?.cancel()
         mutable.update { list -> list.filter { it.request != job.request } }
         save()
@@ -202,6 +212,8 @@ class NewChatJobs(private val scope: CoroutineScope, private val store: ReaderSt
     private fun put(job: NewJob) {
         mutable.update { list -> if (list.any { it.request == job.request }) list.map { if (it.request == job.request) job else it } else list + job }
         save()
+        if (job.accepted) receipts.remove(job.request)?.invoke(job)
+        else if (job.state == "failed") receipts.remove(job.request)
     }
     private fun save() {
         val k = owner ?: return

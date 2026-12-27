@@ -231,7 +231,7 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
             confirmButton={ TextButton(enabled=!s.layoutBusy,onClick={ vm.deleteGroup(group); deleting=null }) { Text("删除",color=p.error) } },
             dismissButton={ TextButton(onClick={ deleting=null }) { Text("取消") } })
     }
-    val swipe = remember { SwipeState() }
+    val swipe = remember(s.visit) { SwipeState() }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) swipe.open = null }
     var all by rememberSaveable(s.scope, device) { mutableStateOf(false) }
     val asOnComputer = query.isBlank() && s.showsDesk()
@@ -240,7 +240,7 @@ fun ChatListScreen(s: ReaderState, vm: ReaderViewModel, onMenu: () -> Unit, modi
         val board = remember(desk.book.rows, desk.book.order, desk.book.live, desk.clicks, desk.open, s.hidden, unfolded.toMap()) {
             homeBoard(desk, s.hidden, unfolded)
         }
-        val old = remember(s.layoutRows, s.chats) { (s.layoutRows.values + s.chats).associateBy(::chatKey) }
+        val old = remember(s.currentLayoutRows, s.chats) { (s.currentLayoutRows.values + s.chats).associateBy(::chatKey) }
         val groups = s.layout?.groups.orEmpty().takeIf { s.layoutDevice == device }.orEmpty()
         DeskList(board, old, groups, desk, clock, unfolded, moved, folds, toggleFold, swipe, toggleRow,
             { renaming=it }, { moving=it }, { naming=NameRequest(it,null) }, { deleting=it })
@@ -593,7 +593,7 @@ private data class NameRequest(val group: LayoutGroup?, val moving: Chat?)
 private fun LazyListScope.mineRows(s: ReaderState, vm: ReaderViewModel, folds: Set<String>, toggleFold: (String)->Unit,
     swipe: SwipeState, sections: Set<String>, toggleSection: (String)->Unit, onMenu: (Chat)->Unit,
     name: (LayoutGroup?)->Unit, delete: (LayoutGroup)->Unit, clearQuery: ()->Unit) {
-    val parts = mineSections(s.chats,requireNotNull(s.layout),s.layoutRows,s.hidden,s.listSource,s.listStatus,s.listMore)
+    val parts = mineSections(s.chats,requireNotNull(s.layout),s.currentLayoutRows,s.hidden,s.listSource,s.listStatus,s.listMore)
     fun newGroup() = item(key="new-group") { TextButton(enabled=!s.layoutBusy,onClick={ name(null) }) { Text("＋ 新建分组") } }
     for (part in parts) {
         val other = part.id == "__other__"
@@ -636,6 +636,17 @@ private fun SectionHeader(title: String,count: Int?,folded: Boolean?,onClick: ((
     }
 }
 
+@Composable
+private fun RenameChatDialog(current: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(current) }
+    val valid = chatRenameTitle(name) != null
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("改名") },
+        text = { TeleplyTextField(name, { name = it }, label = if (!valid && name.isNotBlank()) "最多 80 个字" else "名字",
+            onDone = { if (valid) onSave(name) }) },
+        confirmButton = { TextButton(enabled = valid, onClick = { onSave(name) }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
+}
+
 private fun LazyListScope.chatItem(chat: Chat,first: Boolean,s: ReaderState,vm: ReaderViewModel,folds: Set<String>,toggleFold: (String)->Unit,swipe: SwipeState,onMenu: ((Chat)->Unit)?) {
     val key = chatKey(chat)
     val open = key in folds
@@ -646,15 +657,20 @@ private fun LazyListScope.chatItem(chat: Chat,first: Boolean,s: ReaderState,vm: 
             // A search hit can be a child displayed at the top level.
             chat.kind.isNotBlank() -> ChatRow(chat, first = first, enabled = !s.listLocked, modifier = Modifier.animateItem()) { vm.openChild(chat, null) }
             else -> Box(Modifier.animateItem()) {
-                SwipeArchive(key, swipe, chat.status == "running", !s.listLocked && s.catalog.can(chat.app) { it.archive }, { vm.archive(chat) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
+                SwipeArchive(key, swipe, chat.status == "running", !s.listLocked && s.catalog.can(chat.app) { it.archive }, { vm.archive(chat, s.visit) }, { vm.notice("这个对话正在运行，先停止这一轮再归档") }) {
                     val anchor = remember { MenuAnchor() }
                     val host = LocalMenuHost.current
+                    val target = s.renameTarget(chat)
+                    var renaming by remember(target) { mutableStateOf(false) }
+                    if (renaming && target != null) RenameChatDialog(chat.title,
+                        { vm.rename(target, it); renaming = false }, { renaming = false })
                     ChatRow(chat, first=first, enabled=!s.listLocked, modifier=Modifier.menuAnchor(anchor), onLongClick=if (onMenu == null) null else ({
                         host?.show(MenuRequest(anchor.bounds,MenuPlacement.BelowStart,"对话操作") {
                             val now by vm.state.collectAsState()
                             val layout = now.layout.takeIf { now.layoutDevice == now.device?.id }
                             val pinned = layout?.isPinned(key) == true
                             MenuRow(if (pinned) "取消置顶" else "置顶",{ if (pinned) vm.unpin(chat) else vm.pin(chat) },enabled=!now.layoutBusy)
+                            if (target != null && target.currentIn(now)) MenuRow("改名…", { renaming = true })
                             MenuRow("移到分组…",{ vm.chooseLayoutGroup { onMenu(chat) } },enabled=!now.layoutBusy)
                             if (layout?.groupOf(key) != null) MenuRow("移出分组",{ vm.removeFromGroup(chat) },enabled=!now.layoutBusy)
                         })

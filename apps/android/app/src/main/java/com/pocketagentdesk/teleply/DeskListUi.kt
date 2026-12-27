@@ -197,7 +197,7 @@ private fun HomeSwipe(member: HomeMember, d: DeskList, s: ReaderState, vm: Reade
     val one = member.item
     SwipeArchive(one.key, d.swipe, member.kind == DeskWords.Running,
         !s.listLocked && s.catalog.can(one.app) { it.archive },
-        { vm.archive(one.chat(member.rec, d.old[one.key])) }, { vm.notice("它正在做，先停下再归档") }, body)
+        { vm.archive(one.chat(member.rec, d.old[one.key]), s.visit) }, { vm.notice("它正在做，先停下再归档") }, body)
 }
 
 @Composable

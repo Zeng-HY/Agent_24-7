@@ -39,6 +39,7 @@ fun capsNow(base: AgentCapabilities, control: JSONObject?): AgentCapabilities {
         newProjectless = flag("new_projectless", base.newProjectless),
         newPermission = flag("new_permission", base.newPermission),
         archive = flag("archive", base.archive),
+        rename = flag("rename", base.rename),
         restore = flag("restore", base.restore),
         delete = flag("delete", base.delete),
         usage = flag("usage", base.usage),

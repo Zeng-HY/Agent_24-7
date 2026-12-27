@@ -59,6 +59,7 @@ data class AgentCapabilities(
     val sendModes: List<String> = emptyList(),
     val statuses: List<String> = listOf("running", "waiting", "idle", "unknown"),
     val fork: Boolean = false,
+    val rename: Boolean = false,
 )
 
 data class AgentParams(
@@ -170,6 +171,7 @@ fun parseAgentInfo(json: JSONObject): AgentInfo? {
         newPermissionOptions = capsObj.optBoolean("new_permission_options"),
         newAttachments = capsObj.optBoolean("new_attachments"),
         archive = capsObj.optBoolean("archive", false),
+        rename = capsObj.optBoolean("rename", false),
         restore = capsObj.optBoolean("restore", false),
         delete = capsObj.optBoolean("delete", false),
         usage = capsObj.optBoolean("usage", false),

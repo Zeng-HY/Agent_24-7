@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +72,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -96,7 +99,7 @@ class SwipeState { var open by mutableStateOf<String?>(null) }
  * an action of the row.
  */
 @Composable
-fun SwipeArchive(key: String, swipe: SwipeState, running: Boolean, enabled: Boolean, onArchive: () -> Unit, onRefused: () -> Unit, content: @Composable () -> Unit) {
+fun SwipeArchive(key: String, swipe: SwipeState, running: Boolean, enabled: Boolean, onArchive: () -> Unit, onRefused: () -> Unit, content: @Composable () -> Unit) = key(swipe) {
     val p = LocalTeleply.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -213,7 +216,7 @@ fun SwipeArchive(key: String, swipe: SwipeState, running: Boolean, enabled: Bool
 
 /** The bar under the list after an archive (web .undo-bar): 对话已归档 and the title, 撤销 for six seconds. */
 @Composable
-fun UndoBar(undo: ArchiveUndo?, onUndo: () -> Unit, onTimeout: (Long) -> Unit, modifier: Modifier = Modifier) {
+fun UndoBar(undo: ArchiveUndo?, onUndo: (Long) -> Unit, onTimeout: (Long) -> Unit, modifier: Modifier = Modifier) {
     LaunchedEffect(undo?.serial, undo?.waiting) { if (undo != null && !undo.waiting) { delay(6000); onTimeout(undo.serial) } }
     AnimatedVisibility(undo != null, modifier, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         val u = undo ?: return@AnimatedVisibility
@@ -227,7 +230,7 @@ fun UndoBar(undo: ArchiveUndo?, onUndo: () -> Unit, onTimeout: (Long) -> Unit, m
                 Text(u.chat.title, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = Color(0xFFAAB3C5), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
-                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !u.waiting, role = Role.Button, onClick = onUndo).padding(horizontal = 14.dp),
+                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !u.waiting, role = Role.Button, onClick = { onUndo(u.serial) }).padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) { Text("撤销", style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold), color = Color(0xFF9FB8FF).copy(alpha = if (u.waiting) 0.4f else 1f)) }
         }
@@ -251,6 +254,13 @@ fun NoticeToast(text: String?, onDone: () -> Unit, modifier: Modifier = Modifier
  */
 @Composable
 fun ArchivedSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
+    val reader by vm.state.collectAsStateWithLifecycle()
+    val visit = reader.visit ?: return
+    key(visit) { ArchivedSheet(vm, visit, onDismiss) }
+}
+
+@Composable
+private fun ArchivedSheet(vm: ReaderViewModel, visit: DeviceVisit, onDismiss: () -> Unit) {
     val p = LocalTeleply.current
     val catalog = LocalAgentCatalog.current
     val scope = rememberCoroutineScope()
@@ -260,7 +270,7 @@ fun ArchivedSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     suspend fun load() {
-        data = try { vm.deviceCall("chat/archived") } catch (e: Exception) { JSONObject().put("items", JSONArray()).put("problems", JSONArray().put(e.message ?: "读不到")) }
+        data = try { vm.archiveCall(visit, "chat/archived") } catch (e: CancellationException) { throw e } catch (e: Exception) { JSONObject().put("items", JSONArray()).put("problems", JSONArray().put(e.message ?: "读不到")) }
         val keys = data!!.rows("items") { it.string("app") + ":" + it.string("id") }.toSet()
         picked = picked.filter { it in keys }.toSet()
     }
@@ -287,7 +297,8 @@ fun ArchivedSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                         ArchivedRow(v, picked.contains(k), can && !busy, !busy, onPick = { picked = if (k in picked) picked - k else picked + k }) {
                             busy = true
                             scope.launch {
-                                try { vm.deviceCall("chat/unarchive", body = JSONObject().put("app", v.string("app")).put("id", v.string("id"))); note = "已恢复，回到对话列表里了"; vm.restored(v.string("app"), v.string("id")) }
+                                try { vm.archiveCall(visit, "chat/unarchive", body = JSONObject().put("app", v.string("app")).put("id", v.string("id"))); note = "已恢复，回到对话列表里了"; vm.restored(visit, v.string("app"), v.string("id")) }
+                                catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { note = "没恢复：" + (e.message ?: "") }
                                 busy = false; load()
                             }
@@ -313,10 +324,11 @@ fun ArchivedSheet(vm: ReaderViewModel, onDismiss: () -> Unit) {
                 busy = true
                 scope.launch {
                     try {
-                        val r = vm.deviceCall("chat/delete", body = JSONObject().put("items", JSONArray(chosen.map { JSONObject().put("app", it.string("app")).put("id", it.string("id")) })).put("confirmed", true))
+                        val r = vm.archiveCall(visit, "chat/delete", body = JSONObject().put("items", JSONArray(chosen.map { JSONObject().put("app", it.string("app")).put("id", it.string("id")) })).put("confirmed", true))
                         val failed = r.rows("results") { it }.filter { !it.optBoolean("ok") }
                         note = if (failed.isNotEmpty()) "删了 ${r.optInt("deleted")} 个，${failed.size} 个没删：${failed.first().string("error")}" else "已删除 ${r.optInt("deleted")} 个对话"
-                    } catch (e: Exception) { note = "没删除：" + (e.message ?: "") }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { note = "没删除：" + (e.message ?: "") }
                     busy = false; picked = emptySet(); load()
                 }
             }) { Text("删除", color = p.error) }
