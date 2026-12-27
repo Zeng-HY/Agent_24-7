@@ -8,7 +8,7 @@ struct TypeBox: View {
     @Binding var text: String
     @Binding var aim: SayTarget?
     let find: Bool
-    let send: (SayTarget, String) -> Void
+    let send: (SayTarget, String) -> Bool
     var rest: () -> Void = {}
     var back: (() -> Void)?
     var close: (() -> Void)?
@@ -20,7 +20,7 @@ struct TypeBox: View {
     var body: some View {
         BlackBar {
             if find || target?.item == nil {
-                BarFind(model: model, text: text, limit: find ? 8 : 5, clear: finish)
+                BarFind(model: model, text: text, searchOnly: find, clear: finish)
             }
             if !find {
                 recipients.padding(.horizontal, 10).padding(.top, 10)
@@ -124,6 +124,25 @@ struct TypeBox: View {
                     .accessibilityLabel(Text("清空"))
                 }
             } else if let target, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if case let .fresh(app, folder, projectless) = target {
+                    Button {
+                        guard model.freshApps.contains(app), !model.workspace.busy else { return }
+                        model.startNew(app: app, folder: folder, projectless: projectless, text: text)
+                        model.workspace.reviewPlan()
+                        finish()
+                    } label: {
+                        ViewThatFits(in: .horizontal) {
+                            Text("先策划").scaledFont(15, .medium).fixedSize()
+                            Image(systemName: "list.number")
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .disabled(model.workspace.busy)
+                    .accessibilityLabel(Text("先策划"))
+                    .accessibilityIdentifier("home.plan")
+                }
                 sendButton(target)
             }
         }
@@ -133,8 +152,12 @@ struct TypeBox: View {
     private func sendButton(_ target: SayTarget) -> some View {
         Button {
             guard !find, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            send(target, text)
-            finish()
+            guard send(target, text) else { return }
+            // The sender consumed this draft. An earlier draft may already be visible underneath it.
+            if !find { aim = nil }
+            focused = false
+            rest()
+            close?()
         } label: {
             Image(systemName: "arrow.up")
                 .scaledFont(19, .semibold)

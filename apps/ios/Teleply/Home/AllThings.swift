@@ -45,6 +45,7 @@ struct AllThings: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, inset)
+                .background(Look.desk, ignoresSafeAreaEdges: .top)
             }
         }
         .onAppear {
@@ -136,11 +137,22 @@ private struct TileButton: View {
     let model: AppModel
     let state: HomeState
     let tile: HomeTile
+    @Environment(MadeOpening.self) private var opening
     @Environment(HoldStage.self) private var stage
     @Environment(\.homeMoving) private var moving
     @Environment(\.homePictures) private var pictures
 
     var body: some View {
+        VStack(spacing: 0) {
+            main
+            if let row = tile.ask?.row ?? tile.going?.row, row.count > 1 {
+                HomeGroupButton(row: row)
+                    .foregroundStyle(Look.dim)
+            }
+        }
+    }
+
+    private var main: some View {
         Button(action: stage.tap {
             if let item = tile.item { model.open(item) }
             else if let going = tile.going { model.open(going) }
@@ -179,7 +191,7 @@ private struct TileButton: View {
     }
 
     private func target() -> HoldTarget? {
-        if let thing = tile.thing { return homeTarget(thing, model, state, moving) }
+        if let thing = tile.thing { return homeTarget(thing, model, state, moving, opening) }
         if let going = tile.going { return homeTarget(going, model, state) }
         if let ask = tile.ask { return homeTarget(ask, state) }
         return nil

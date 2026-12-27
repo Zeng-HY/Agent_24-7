@@ -54,6 +54,78 @@ struct HomeFlowTests {
         return model
     }
 
+    private func answerFiles() {
+        computer.answers { route, query in
+            if route.hasSuffix("/api/chat") {
+                return DeskComputer.yes(#","app":"\#(query["app"].string())","id":"\#(query["id"].string())","messages":[]"#)
+            }
+            if route.hasSuffix("/chat/files") {
+                return DeskComputer.yes(#","items":[{"id":"other","name":"report.pdf","path":"a/report.pdf"},{"id":"chosen","name":"report.pdf","path":"b/report.pdf"}]"#)
+            }
+            return DeskComputer.yes()
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func madeTimeoutAndRetryUseTheSelectedSource(wide: Bool) async throws {
+        let model = try model()
+        model.setSideBySide(wide)
+        let made = HomeMade(item: DeskItem(key: "claude:b"), file: DeskMade(name: "report.pdf", path: "b/report.pdf", kind: "pdf"))
+        let clock = time
+        computer.answers { route, _ in
+            if route.hasSuffix("/api/chat") { try await clock.wait(.seconds(30)) }
+            return DeskComputer.yes()
+        }
+        var failures: [String] = []
+        model.openMade(made) { failures.append($0) }
+        try #require(await soon { self.time.wakes(in: 30_000) })
+        await time.advance(4_999)
+        #expect(failures.isEmpty && model.busy)
+        await time.advance(1)
+        #expect(failures.count == 1 && !model.busy)
+        #expect(bodies("chat/files").isEmpty)
+
+        answerFiles()
+        model.openMade(made) { failures.append($0) }
+        await model.settle()
+        await model.workspace.settle()
+        await time.advance(50)
+        await model.workspace.settle()
+        let request = try #require(bodies("chat/files").first)
+        #expect(request["app"].string() == "claude" && request["id"].string() == "b")
+        #expect(model.workspace.pane == "file" && model.workspace.data["id"].string() == "chosen")
+        #expect(failures.count == 1 && bodies("chat/files").count == 1)
+    }
+
+    @Test func madeWaitCannotFollowAnotherComputer() async throws {
+        let model = try model()
+        let clock = time
+        computer.answers { route, _ in
+            if route.hasSuffix("/api/chat") { try await clock.wait(.seconds(30)) }
+            return DeskComputer.yes()
+        }
+        var failed = false
+        model.openMade(HomeMade(item: item, file: DeskMade(name: "a.pdf", path: "a.pdf", kind: "pdf"))) { _ in failed = true }
+        try #require(await soon { self.time.wakes(in: 30_000) })
+        model.device = nil
+        model.live()
+        await time.advance(5_000)
+        #expect(!failed && bodies("chat/files").isEmpty)
+        model.cancelWork()
+    }
+
+    @Test func restrictedMadeOnlyListsConversationFiles() async throws {
+        let model = try model()
+        answerFiles()
+        model.openMade(HomeMade(item: item, file: DeskMade(name: "tool.exe", path: "tool.exe", kind: "file", open: false)))
+        await model.settle()
+        await model.workspace.settle()
+        await time.advance(50)
+        await model.workspace.settle()
+        #expect(model.workspace.key == key && model.workspace.pane == "files")
+        #expect(bodies("chat/files").count == 1 && bodies("file/meta").isEmpty)
+    }
+
     @Test func chatKeepsDraftAndUsesTheSameReceipt() async throws {
         computer.answers { route, body in
             guard route.hasSuffix("/codex/send") else { return DeskComputer.yes() }

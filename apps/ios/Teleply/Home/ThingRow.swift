@@ -11,6 +11,7 @@ struct ThingRow: View, Equatable {
     let entries: [ThingEntry]?
     let offset: Int64
     let madeFrom: Int
+    @Environment(MadeOpening.self) private var opening
     @Environment(HoldStage.self) private var stage
     @Environment(\.homeMoving) private var moving
     @Environment(\.homePictures) private var pictures
@@ -30,7 +31,7 @@ struct ThingRow: View, Equatable {
             VStack(alignment: .leading, spacing: 0) {
                 main
                     .background { if entries != nil { connector(fromMiddle: true) } }
-                if thing.fresh && !thing.made.isEmpty {
+                if !thing.unreadMade.isEmpty {
                     files
                         .background { if entries != nil { connector(fromMiddle: false) } }
                 }
@@ -57,30 +58,35 @@ struct ThingRow: View, Equatable {
     }
 
     private var main: some View {
-        Button(action: tap { model.open(thing.top) }) {
-            HStack(spacing: 16) {
-                PaperView(face: face, name: thing.name, app: thing.top.app, size: .row,
-                          fresh: thing.fresh, stacked: thing.count > 1,
-                          picture: { await model.desk.picture($0, $1) })
-                    .frame(width: 48, height: 56)
-                    .homePicture("thing|" + thing.id, in: pictures)
-                    .accessibilityHidden(true)
-                title
-                time
+        HStack(spacing: 0) {
+            if let first = thing.made.first {
+                Button(action: tap {
+                    if thing.made.count == 1 { opening.open(first, in: model) }
+                    else { opening.sheet = thing }
+                }) { paper }
+                .accessibilityLabel(Text(verbatim: thing.made.count == 1 ? first.file.name : filesLabel))
+                .accessibilityIdentifier("home.paper." + thing.row.place)
             }
-            .padding(.leading, 12).padding(.trailing, 14).padding(.vertical, 6)
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
+            Button(action: tap { model.open(thing.top) }) {
+                HStack(spacing: 0) {
+                    if thing.made.isEmpty { paper.accessibilityHidden(true) }
+                    title.padding(.trailing, 16)
+                    time
+                }
+                .padding(.trailing, 14).padding(.vertical, 6)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
+            }
+            .accessibilityIdentifier("home.thing." + thing.row.place)
+            .accessibilityAction(named: Text("收起来")) {
+                guard state.settled else { return }
+                state.pulled = nil
+                model.putAway(thing.row)
+            }
         }
         .buttonStyle(ThingPress())
-        .accessibilityIdentifier("home.thing." + thing.row.place)
-        .accessibilityAction(named: Text("收起来")) {
-            guard state.settled else { return }
-            state.pulled = nil
-            model.putAway(thing.row)
-        }
         .holdToSay { _ in
-            var target = homeTarget(thing, model, state, moving)
+            var target = homeTarget(thing, model, state, moving, opening)
             // The swipe already has its own action. The hold supplies the other menu entries to assistive controls.
             if voiceOver || switchControl { target.actions.removeAll { $0.id == "away" } }
             return target
@@ -88,6 +94,20 @@ struct ThingRow: View, Equatable {
         .overlay(alignment: .bottomTrailing) {
             if thing.count > 1 { unfold.padding(.trailing, 14) }
         }
+    }
+
+    private var paper: some View {
+        PaperView(face: face, name: thing.name, app: thing.top.app, size: .row,
+                  fresh: thing.fresh, stacked: thing.count > 1,
+                  picture: { await model.desk.picture($0, $1) })
+            .frame(width: 48, height: 56)
+            .homePicture("thing|" + thing.id, in: pictures)
+            .padding(.leading, 12).padding(.trailing, 16)
+            .contentShape(Rectangle())
+    }
+
+    private var filesLabel: String {
+        Labels.pick("全部 \(thing.made.count) 份文件", english: "All \(thing.made.count) files")
     }
 
     private var title: some View {
@@ -171,22 +191,23 @@ struct ThingRow: View, Equatable {
 
     @ViewBuilder
     private var chips: some View {
-        ForEach(Array(thing.made.prefix(2).enumerated()), id: \.element.id) { index, made in
-            MadeChip(file: made.file, open: tap { model.openMade(made) })
-                .accessibilityIdentifier("home.made.\(madeFrom + index)")
+        if let made = thing.unreadMade.first {
+            MadeChip(file: made.file, open: tap { opening.open(made, in: model) })
+                .accessibilityIdentifier("home.made.\(madeFrom)")
         }
-        if thing.made.count > 2 {
-            Button(action: tap { model.open(thing.top) }) {
-                Text(verbatim: "+\(thing.made.count - 2)")
-                    .scaledFont(14, relativeTo: .subheadline)
-                    .foregroundStyle(Look.ink)
+        if thing.unreadMade.count > 1 {
+            Button(action: tap { opening.sheet = thing }) {
+                Text(verbatim: "+\(thing.unreadMade.count - 1)")
+                    .scaledFont(14, .medium, relativeTo: .subheadline)
+                    .foregroundStyle(Look.dim)
                     .padding(.horizontal, 10)
                     .frame(minWidth: 44, minHeight: 34)
-                    .background(Look.float, in: Capsule())
+                    .background(Look.float, in: RoundedRectangle(cornerRadius: 12))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
+            .accessibilityLabel(Text(verbatim: filesLabel))
             .accessibilityIdentifier("home.moreMade." + thing.row.id)
         }
     }

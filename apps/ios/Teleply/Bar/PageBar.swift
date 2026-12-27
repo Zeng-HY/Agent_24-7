@@ -45,6 +45,7 @@ struct PageBar<Plus: View>: View {
             } else if let other = stage.other {
                 TypeBox(model: model, text: $otherText, aim: $otherAim, find: false, send: { target, text in
                     model.sayBox.propose(target, text, open: false, wait: false)
+                    return true
                 }, close: { clearOther() })
                 .id(other.id)
             } else {
@@ -156,10 +157,11 @@ struct PageBar<Plus: View>: View {
     }
 
     private func stop(_ rec: DeskRecord) -> some View {
-        Button {
+        let owner = model.desk.bindingID
+        return Button {
             guard let live = record, live.key == rec.key, live.turn == rec.turn,
                   live.active, live.canStop, !live.stopping else { return }
-            model.onDesk { await $0.stop(rec.key) }
+            model.deskAction(owner) { await $0.stop(rec.key, turn: rec.turn) }
         } label: {
             ZStack {
                 if rec.state == "running" { PageRing(progress: progress(rec)) }

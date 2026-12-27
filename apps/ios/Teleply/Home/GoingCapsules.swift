@@ -100,6 +100,19 @@ private struct GoingCapsule: View {
         }
         .buttonStyle(PressScaleStyle())
         .holdToSay { _ in homeTarget(going, model, state) }
+        .overlay(alignment: .trailing) {
+            if let group {
+                HomeGroupButton(row: group)
+                    .foregroundStyle(Look.onBlack)
+                    .background(Look.black, in: Circle())
+                    .padding(.trailing, 2)
+            }
+        }
+    }
+
+    private var group: DeskRow? {
+        guard let row = going.row, row.count > 1 else { return nil }
+        return row
     }
 
     private var progress: some View {
@@ -113,7 +126,7 @@ private struct GoingCapsule: View {
 
     private var words: some View {
         HStack(spacing: 10) {
-            if typeSize.isAccessibilitySize || going.job?.problem == true {
+            if typeSize.isAccessibilitySize || going.job?.problem == true || (wide && group != nil) {
                 VStack(alignment: .leading, spacing: 2) {
                     name
                     detail
@@ -122,10 +135,10 @@ private struct GoingCapsule: View {
                 name
                 detail
             }
-            if wide && going.started > 0 { elapsed }
+            if wide && going.started > 0 && !(group != nil && typeSize.isAccessibilitySize) { elapsed }
         }
         .multilineTextAlignment(.leading)
-        .padding(.leading, 53).padding(.trailing, 16)
+        .padding(.leading, 53).padding(.trailing, group == nil ? 16 : 48)
         .padding(.vertical, 4)
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: Look.capsule, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -137,7 +150,7 @@ private struct GoingCapsule: View {
         return layout {
             Text(verbatim: going.name)
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
-            if going.others > 0 {
+            if group == nil && going.others > 0 {
                 Text(verbatim: "+\(going.others)").lineLimit(1).minimumScaleFactor(0.6)
             }
         }

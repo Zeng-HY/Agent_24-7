@@ -27,6 +27,7 @@ extension WorkspaceModel {
 
     /// Closes whichever pane is open; the drafts stay.
     public func close() {
+        newPlan.cancel()
         paneRead?.cancel()
         paneGeneration += 1
         pane = nil
@@ -185,17 +186,24 @@ extension WorkspaceModel {
     /// once, keeping the source, project and picks; the job is sent and followed outside the sheet, so nothing here
     /// waits on the computer but the draft's request id.
     public func create() {
+        guard newPlan.reviewing == nil else { return }
+        create(plannedMessage: nil)
+    }
+
+    // Do not rewrite first_message. A failed preflight must leave an editable goal, without appended steps.
+    func create(plannedMessage: String?) {
         guard let key, let client, ready, key.chat == "@new", !busy else { return }
+        let binding = generation
         busy = true
         error = nil
         work = Task { [weak self] in
             guard let self else { return }
             do {
                 let rid = try await self.ensureNewID(key, client)
-                guard self.key == key else { throw ReadFailure("来源已切换，未提交") }
+                guard self.key == key, self.generation == binding else { return }
                 let saved = self.current(key)
                 let extras = try self.sendExtras()
-                let text = saved["first_message"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = plannedMessage ?? saved["first_message"].string().trimmingCharacters(in: .whitespacesAndNewlines)
                 let allowsExtras = self.catalog.isLegacy(key.app) || self.catalog.caps(key.app).newAttachments
                 let references: JSONValue = allowsExtras ? extras["references"] : []
                 let images = allowsExtras ? saved["uploads"].array.filter { $0["image"].bool() && $0["meta"].isObject }.map { $0["meta"] } : []
@@ -233,7 +241,9 @@ extension WorkspaceModel {
                 // The sheet starts afresh: same source, project and picks; the words, files and request id go with the job.
                 var fresh = saved.object
                 for field in ["new_id", "first_message", "uploads", "references"] { fresh[field] = nil }
+                self.newPlan.reset()
                 await self.persist(key, .object(fresh))
+                guard self.key == key, self.generation == binding else { return }
                 self.busy = false
                 self.created(job)
             } catch {
@@ -248,6 +258,7 @@ extension WorkspaceModel {
     public func restoreNew(_ job: NewJob) {
         guard let key, key.chat == "@new", key.app == job.app else { return }
         var next = current(key).object
+        newPlan.reset()
         next["first_message"] = .string(job.text)
         next["folder"] = .string(job.folder)
         next["projectless"] = .bool(job.projectless)

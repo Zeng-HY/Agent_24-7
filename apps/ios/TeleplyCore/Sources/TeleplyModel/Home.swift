@@ -117,7 +117,7 @@ public struct HomeGoing: Sendable, Equatable, Identifiable {
     public var total: Int
     /// The computer's clock, milliseconds; 0 when unknown.
     public var started: Int64
-    /// How many conversations it began itself run with it.
+    /// How many other conversations run in this row.
     public var others: Int
     public var row: DeskRow?
     public var item: DeskItem?
@@ -157,14 +157,15 @@ public struct HomeThing: Sendable, Equatable, Identifiable {
     public var at: Int64
     /// How many of its conversations run or wait right now.
     public var busy: Int
-    /// What the conversations nobody looked at yet have made, the newest first.
+    /// Latest files of all loaded calm conversations, unread first.
     public var made: [HomeMade]
+    public var unreadMade: [HomeMade]
     public var id: String { row.place }
     public var count: Int { row.count }
     public var pinned: Bool { row.pinned }
 
     public init(row: DeskRow, top: DeskItem, record: DeskRecord? = nil, name: String, line: String = "", fresh: Bool = false,
-                at: Int64 = 0, busy: Int = 0, made: [HomeMade] = []) {
+                at: Int64 = 0, busy: Int = 0, made: [HomeMade] = [], unreadMade: [HomeMade]? = nil) {
         self.row = row
         self.top = top
         self.record = record
@@ -174,6 +175,7 @@ public struct HomeThing: Sendable, Equatable, Identifiable {
         self.at = at
         self.busy = busy
         self.made = made
+        self.unreadMade = unreadMade ?? (fresh ? made : [])
     }
 }
 
@@ -189,94 +191,164 @@ public struct HomeMade: Sendable, Equatable, Identifiable {
     }
 }
 
-/// The three places of the first page. [things] from the thumb upwards: the first one stands lowest.
-public struct HomeBoard: Sendable, Equatable {
-    public var asks: [HomeAsk] = []
-    public var going: [HomeGoing] = []
-    public var things: [HomeThing] = []
-    /// The computer has more rows than it sent.
-    public var more = false
-
-    public init() {}
+/// A card keeps its own conversation even if another member represents this row.
+public struct HomeQuestion: Sendable, Equatable, Identifiable {
+    public let ask: HomeAsk
+    public let card: DeskCard
+    public var id: [String] { [ask.item.key, card.qid, card.id] }
+    fileprivate var since: Int64 { card.since == 0 ? ask.record.started : card.since }
 }
 
-/// Everything the first page shows, from the computer's rows and records.
-///
-/// - [record]: the record of a conversation the way this phone shows it (DeskLink.record), nil for one with nothing going on.
-/// - [hidden]: conversations just archived on this phone. - [away]: rows just put away on it, by their ids. - [jobs]: new
-///   conversations the computer is still making.
-///
-/// asks: every conversation whose record waits, the one that waits longest first.
-/// going: every conversation that runs, the one that began first first, so that none changes its place; then the jobs, the
-/// oldest first. One that another conversation of the same row began (`parent`) while that one runs or waits too is not a
-/// capsule of its own: it counts in the other's `others`. A capsule bears the thing's name, and the conversation's matter
-/// where two capsules would bear the same name.
-/// things: every row in which at least one conversation neither runs nor waits. Finished and not looked at first, the newest
-/// of them lowest; then the pinned ones in the computer's order; then the rest, the newest first.
-public func homeBoard(_ book: DeskBook, record: (String) -> DeskRecord?, hidden: Set<String> = [], away: Set<String> = [],
-                      jobs: [NewJob] = []) -> HomeBoard {
-    var board = HomeBoard()
-    board.more = book.more
-    var present = Set<String>()
-    var children: [String: Int] = [:]
-    for original in book.list {
-        present.formUnion(original.items.map(\.key))
-        guard !away.contains(original.id), let row = original.without(hidden) else { continue }
-        let items = Dictionary(row.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        var records: [String: DeskRecord] = [:]
-        for item in row.items { records[item.key] = record(item.key) }
-        var calm: [DeskItem] = []
-        for item in row.items {
+private extension HomeAsk {
+    var since: Int64 {
+        record.cards.map { $0.since == 0 ? record.started : $0.since }.min() ?? record.started
+    }
+}
+
+private func startedFirst(_ a: HomeGoing, _ b: HomeGoing) -> Bool {
+    if a.started == b.started { return a.id < b.id }
+    return a.started != 0 && (b.started == 0 || a.started < b.started)
+}
+
+/// Everything behind a single entry, including work and files that do not get their own position.
+/// [row] keeps the server identity and count for expansion and row actions. [members] is the visible
+/// subset in a who/project group, otherwise all loaded conversations.
+public struct HomeRow: Sendable, Equatable, Identifiable {
+    public let row: DeskRow
+    public let members: [DeskItem]
+    public let records: [String: DeskRecord]
+    public let waiting: [HomeAsk]
+    public let running: [HomeGoing]
+    public let paper: HomeThing?
+    public var id: String { row.id }
+
+    fileprivate init(_ row: DeskRow, members: [DeskItem], records: [String: DeskRecord]) {
+        self.row = row
+        self.members = members
+        self.records = records
+        let items = Dictionary(members.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        var asks: [HomeAsk] = [], work: [HomeGoing] = [], calm: [DeskItem] = []
+        var children = Set<String>()
+        for item in members {
             guard let rec = records[item.key], rec.active else {
                 calm.append(item)
                 continue
             }
             let name = row.name.isEmpty ? item.title : row.name
             if rec.state == "waiting" {
-                board.asks.append(HomeAsk(row: row, item: item, record: rec, name: name))
+                asks.append(HomeAsk(row: row, item: item, record: rec, name: name))
                 continue
             }
-            let root = ancestor(of: item, in: items) { records[$0.key]?.active == true }
-            if root.key != item.key {
-                if records[root.key]?.state == "running" { children[root.key, default: 0] += 1 }
-                continue
-            }
-            board.going.append(HomeGoing(id: item.key, app: item.app, name: name, line: DeskWords.line(rec, item),
-                                         done: rec.plan?.done ?? 0, total: rec.plan?.total ?? 0, started: rec.started, row: row, item: item))
+            let root = ancestor(of: item, in: items) { records[$0.key]?.state == "running" }
+            if root.key != item.key { children.insert(item.key) }
+            work.append(HomeGoing(id: item.key, app: item.app, name: name, line: DeskWords.line(rec, item),
+                                  done: rec.plan?.done ?? 0, total: rec.plan?.total ?? 0, started: rec.started, row: row, item: item))
         }
-        let fresh = calm.filter { DeskWords.kind(records[$0.key]) == .new }.sorted {
-            (records[$0.key]?.ended ?? 0) > (records[$1.key]?.ended ?? 0)
+        waiting = asks.sorted { $0.since < $1.since }
+        // Prefer a running parent to its children, even when the child's clock is earlier.
+        running = work.sorted {
+            let a = children.contains($0.id), b = children.contains($1.id)
+            return a == b ? startedFirst($0, $1) : !a
         }
-        guard let top = fresh.first ?? calm.max(by: { $0.at < $1.at }) else { continue }
+        paper = Self.paper(row, calm, records, busy: work.count + asks.count)
+    }
+
+    private static func paper(_ row: DeskRow, _ calm: [DeskItem], _ records: [String: DeskRecord], busy: Int) -> HomeThing? {
+        func unread(_ item: DeskItem) -> Bool { DeskWords.kind(records[item.key]) == .new }
+        let ordered = calm.sorted {
+            if unread($0) != unread($1) { return unread($0) }
+            return (records[$0.key]?.ended ?? 0) > (records[$1.key]?.ended ?? 0)
+        }
+        let fresh = ordered.first.map(unread) ?? false
+        guard let top = fresh ? ordered.first : calm.max(by: { $0.at < $1.at }) else { return nil }
         let rec = records[top.key]
         let name = row.name.isEmpty ? top.title : row.name
         let detail = DeskWords.line(rec, top)
         let matter = row.count > 1 && top.matter != name ? top.matter : ""
         let line = matter.isEmpty || detail.isEmpty ? matter + detail : matter + DeskWords.colon + detail
-        var made: [HomeMade] = []
-        for item in fresh {
-            for file in records[item.key]?.made ?? [] where !file.rest { made.append(HomeMade(item: item, file: file)) }
+        var made: [HomeMade] = [], unreadMade: [HomeMade] = []
+        for item in ordered {
+            for file in records[item.key]?.made ?? [] where !file.rest {
+                let result = HomeMade(item: item, file: file)
+                made.append(result)
+                if unread(item) { unreadMade.append(result) }
+            }
         }
-        board.things.append(HomeThing(row: row, top: top, record: rec, name: name, line: line, fresh: !fresh.isEmpty,
-                                      at: fresh.isEmpty ? row.at : (rec?.ended ?? 0), busy: row.items.count - calm.count, made: made))
+        let at = calm.count == row.items.count ? row.at : (calm.map(\.at).max() ?? 0)
+        return HomeThing(row: row, top: top, record: rec, name: name, line: line, fresh: fresh,
+                         at: fresh ? (rec?.ended ?? 0) : at, busy: busy, made: made, unreadMade: unreadMade)
     }
-    func since(_ ask: HomeAsk) -> Int64 {
-        let time = ask.record.cards.first?.since ?? 0
-        return time == 0 ? ask.record.started : time
+}
+
+/// One primary position per row. [things] starts at the thumb and goes upwards.
+public struct HomeBoard: Sendable, Equatable {
+    public var asks: [HomeAsk] = []
+    public var going: [HomeGoing] = []
+    public var things: [HomeThing] = []
+    /// Server order, including rows represented by an ask or capsule.
+    public private(set) var rows: [HomeRow] = []
+    /// Every loaded card, independent of which conversation represents its row.
+    public var questions: [HomeQuestion] {
+        rows.flatMap(\.waiting).flatMap { ask in
+            ask.record.cards.map { HomeQuestion(ask: ask, card: $0) }
+        }.sorted { $0.since < $1.since }
     }
-    board.asks.sort { since($0) < since($1) }
-    board.going.sort {
-        if $0.started == $1.started { return $0.id < $1.id }
-        return $0.started != 0 && ($1.started == 0 || $0.started < $1.started)
-    }
-    let names = Dictionary(grouping: board.going, by: \.name)
-    for i in board.going.indices {
-        let capsule = board.going[i]
-        board.going[i].others = children[capsule.id] ?? 0
-        if let item = capsule.item, (names[capsule.name]?.count ?? 0) > 1 {
-            board.going[i].name = item.matter.isEmpty ? item.title : item.matter
+    /// The computer has more rows than it sent.
+    public var more = false
+
+    public init() {}
+
+    fileprivate mutating func add(_ detail: HomeRow) {
+        rows.append(detail)
+        if let ask = detail.waiting.first {
+            asks.append(ask)
+        } else if var work = detail.running.first {
+            work.others = detail.running.count - 1
+            going.append(work)
+        } else if let paper = detail.paper {
+            things.append(paper)
         }
     }
+
+    fileprivate mutating func order() {
+        asks.sort { $0.since < $1.since }
+        going.sort(by: startedFirst)
+        let names = Dictionary(grouping: going, by: \.name)
+        for i in going.indices {
+            if let item = going[i].item, (names[going[i].name]?.count ?? 0) > 1 {
+                going[i].name = item.matter.isEmpty ? item.title : item.matter
+            }
+        }
+        // A stable sort preserves the computer's pin order and breaks ties in its favour.
+        things.sort {
+            if $0.fresh != $1.fresh { return $0.fresh }
+            if !$0.fresh {
+                if $0.pinned != $1.pinned { return $0.pinned }
+                if $0.pinned { return false }
+            }
+            return $0.at > $1.at
+        }
+    }
+}
+
+/// [all] supplies already fetched conversations by row id, beyond the server's short list.
+/// Newer summaries win. Archived conversations and rows put away on this phone stay out.
+public func homeBoard(_ book: DeskBook, record: (String) -> DeskRecord?, hidden: Set<String> = [], away: Set<String> = [],
+                      jobs: [NewJob] = [], all: [String: [DeskItem]] = [:]) -> HomeBoard {
+    var board = HomeBoard()
+    board.more = book.more
+    var present = Set<String>()
+    for var original in book.list {
+        var seen = Set<String>()
+        original.items = (original.items + (all[original.id] ?? [])).filter { seen.insert($0.key).inserted }
+        original.count = max(original.count, original.items.count)
+        present.formUnion(seen)
+        guard !away.contains(original.id), let row = original.without(hidden) else { continue }
+        var records: [String: DeskRecord] = [:]
+        for item in row.items { records[item.key] = record(item.key) }
+        board.add(HomeRow(row, members: row.items, records: records))
+    }
+    board.order()
     for job in jobs.sorted(by: { $0.created < $1.created }) {
         if !job.createdID.isEmpty {
             let app = job.pending["app"].string()
@@ -286,15 +358,6 @@ public func homeBoard(_ book: DeskBook, record: (String) -> DeskRecord?, hidden:
         let title = oneLine(job.text, limit: 20)
         let name = title.isEmpty ? Labels.pick("新的一件", english: "Something new") : title
         board.going.append(HomeGoing(id: job.preview, app: job.app, name: name, job: job))
-    }
-    // A stable sort preserves the computer's pin order and breaks ties in its favour.
-    board.things.sort {
-        if $0.fresh != $1.fresh { return $0.fresh }
-        if !$0.fresh {
-            if $0.pinned != $1.pinned { return $0.pinned }
-            if $0.pinned { return false }
-        }
-        return $0.at > $1.at
     }
     return board
 }
@@ -355,6 +418,8 @@ public struct HomeTile: Sendable, Equatable, Identifiable {
     public var ask: HomeAsk?
     public var going: HomeGoing?
     public var thing: HomeThing?
+    /// All matching members, even for an active tile. Nil for a pending job.
+    public fileprivate(set) var detail: HomeRow?
 
     public init(ask: HomeAsk) {
         id = "ask|" + ask.id
@@ -401,53 +466,75 @@ public struct HomeGroup: Sendable, Equatable, Identifiable {
     }
 }
 
-/// The groups of 全部; none is empty. A thing stands in one of them only. Inside a group: what waits, what runs, then the
-/// things in the order of the first page.
-///
-/// state: asks, going, fresh, pinned, before. who: one for each assistant, the one with the most tiles first, equal ones by
-/// name. project: one for each project, the one with the newest thing first, and `loose` last. [projects]: a conversation's
-/// project by its key.
-public func homeGroups(_ board: HomeBoard, by sort: HomeSort, projects: [String: String] = [:]) -> [HomeGroup] {
-    let asks = board.asks.map(HomeTile.init(ask:))
-    let going = board.going.map(HomeTile.init(going:))
-    let things = board.things.map(HomeTile.init(thing:))
-    let tiles = asks + going + things
-    switch sort {
-    case .state:
-        return [
-            HomeGroup(kind: .asks, title: Labels.pick("等你定", english: "Your call"), tiles: asks),
-            HomeGroup(kind: .going, title: Labels.pick("在做", english: "Working"), tiles: going),
-            HomeGroup(kind: .fresh, title: Labels.pick("刚做完", english: "Just done"), tiles: things.filter { $0.thing?.fresh == true }),
-            HomeGroup(kind: .pinned, title: Labels.pick("置顶的", english: "Pinned"), tiles: things.filter { $0.thing?.fresh == false && $0.thing?.pinned == true }),
-            HomeGroup(kind: .before, title: Labels.pick("以前的", english: "Earlier"), tiles: things.filter { $0.thing?.fresh == false && $0.thing?.pinned == false })
-        ].filter { !$0.tiles.isEmpty }
-    case .who:
-        return Dictionary(grouping: tiles, by: \.app).map { HomeGroup(kind: .who, app: $0.key, tiles: $0.value) }
-            .sorted { $0.tiles.count == $1.tiles.count ? $0.app < $1.app : $0.tiles.count > $1.tiles.count }
-    case .project:
-        var groups = Dictionary(grouping: tiles) { tile -> String in
-            if let item = tile.item {
-                if let name = projects[item.key], !name.isEmpty { return name }
-                return tile.ask?.record.folder ?? tile.thing?.record?.folder ?? ""
+private extension HomeBoard {
+    /// Use the same priority and order inside each group as on the first page.
+    func tiles() -> [HomeTile] {
+        let details = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result = asks.map(HomeTile.init(ask:)) + going.map(HomeTile.init(going:)) + things.map(HomeTile.init(thing:))
+        for i in result.indices {
+            let tile = result[i]
+            if let row = tile.ask?.row ?? tile.going?.row ?? tile.thing?.row {
+                result[i].detail = details[row.id]
             }
-            return tile.going?.job?.label ?? ""
         }
-        let loose = groups.removeValue(forKey: "")
-        var newest: [String: Int64] = [:]
-        for (name, group) in groups {
-            newest[name] = group.map { tile -> Int64 in
-                if let thing = tile.thing { return thing.at }
-                return tile.item?.at ?? tile.going?.job?.created ?? 0
-            }.max()
-        }
-        let names = groups.keys.sorted { a, b in
-            let left = newest[a] ?? 0, right = newest[b] ?? 0
-            return left == right ? a < b : left > right
-        }
-        var result = names.map { HomeGroup(kind: .project, title: $0, tiles: groups[$0] ?? []) }
-        if let loose { result.append(HomeGroup(kind: .loose, tiles: loose)) }
         return result
     }
+}
+
+/// A row appears once by state and once per matching assistant or project. Each group opens
+/// its own representative and exposes only its members' results. Jobs have no row yet.
+public func homeGroups(_ board: HomeBoard, by sort: HomeSort, projects: [String: String] = [:]) -> [HomeGroup] {
+    if sort == .state {
+        let tiles = board.tiles()
+        return [
+            HomeGroup(kind: .asks, title: Labels.pick("等你定", english: "Your call"), tiles: tiles.filter { $0.ask != nil }),
+            HomeGroup(kind: .going, title: Labels.pick("在做", english: "Working"), tiles: tiles.filter { $0.going != nil }),
+            HomeGroup(kind: .fresh, title: Labels.pick("刚做完", english: "Just done"), tiles: tiles.filter { $0.thing?.fresh == true }),
+            HomeGroup(kind: .pinned, title: Labels.pick("置顶的", english: "Pinned"), tiles: tiles.filter { $0.thing?.fresh == false && $0.thing?.pinned == true }),
+            HomeGroup(kind: .before, title: Labels.pick("以前的", english: "Earlier"), tiles: tiles.filter { $0.thing?.fresh == false && $0.thing?.pinned == false })
+        ].filter { !$0.tiles.isEmpty }
+    }
+
+    var groups: [String: HomeBoard] = [:]
+    var newest: [String: Int64] = [:]
+    for detail in board.rows {
+        let parts = Dictionary(grouping: detail.members) { item -> String in
+            if sort == .who { return item.app }
+            if let name = projects[item.key], !name.isEmpty { return name }
+            return detail.records[item.key]?.folder ?? ""
+        }
+        for (name, members) in parts {
+            let part: HomeRow
+            if parts.count == 1 {
+                part = detail
+            } else {
+                var records: [String: DeskRecord] = [:]
+                for item in members { records[item.key] = detail.records[item.key] }
+                part = HomeRow(detail.row, members: members, records: records)
+            }
+            groups[name, default: HomeBoard()].add(part)
+            let latest = members.map(\.at).max() ?? 0
+            newest[name] = max(newest[name] ?? 0, latest, part.paper?.at ?? 0)
+        }
+    }
+    for key in Array(groups.keys) { groups[key]?.order() }
+    for work in board.going where work.job != nil {
+        let name = sort == .who ? work.app : (work.job?.label ?? "")
+        groups[name, default: HomeBoard()].going.append(work)
+        newest[name] = max(newest[name] ?? 0, work.job?.created ?? 0)
+    }
+    if sort == .who {
+        return groups.map { HomeGroup(kind: .who, app: $0.key, tiles: $0.value.tiles()) }
+            .sorted { $0.tiles.count == $1.tiles.count ? $0.app < $1.app : $0.tiles.count > $1.tiles.count }
+    }
+    let loose = groups.removeValue(forKey: "")
+    let names = groups.keys.sorted { a, b in
+        let left = newest[a] ?? 0, right = newest[b] ?? 0
+        return left == right ? a < b : left > right
+    }
+    var result = names.map { HomeGroup(kind: .project, title: $0, tiles: groups[$0]?.tiles() ?? []) }
+    if let loose { result.append(HomeGroup(kind: .loose, tiles: loose.tiles())) }
+    return result
 }
 
 // MARK: The face of a paper

@@ -26,6 +26,8 @@ public final class SayBox {
         public var until: Int64
         /// A better transcript may still come; the words do not go before it is there or given up ([patience]).
         public var open: Bool
+        var handBody: JSONValue?
+        public internal(set) var uncertain = false
 
         public init(id: String, target: SayTarget, text: String, stage: Stage = .counting, until: Int64 = 0, open: Bool = false) {
             self.id = id
@@ -41,6 +43,93 @@ public final class SayBox {
     public struct Sent: Sendable, Equatable, Identifiable {
         public let id: String
         public var target: SayTarget
+    }
+
+    /// The stable address excludes changing titles, timestamps and progress.
+    public struct Address: Hashable, Sendable {
+        enum Destination: Hashable, Sendable {
+            case chat(String, String)
+            case answer(String, String)
+            case hand(String, String, String)
+            case fresh(String, String, Bool)
+        }
+        let scope: String
+        let device: String
+        let destination: Destination
+    }
+
+    public func address(_ target: SayTarget) -> Address? {
+        guard let place = here() else { return nil }
+        let destination: Address.Destination = switch target {
+        case .chat(let item, let quote): .chat(item.key, quote)
+        case .answer(let item, let qid): .answer(item.key, qid)
+        case .hand(let item, let app, let quote): .hand(item.key, app, quote)
+        case .fresh(let app, let folder, let loose): .fresh(app, folder, loose)
+        }
+        return Address(scope: place.scope, device: place.device, destination: destination)
+    }
+
+    /// Editing a lost receipt temporarily covers any unsent draft for the same recipient.
+    private struct Draft {
+        var text = ""
+        var original: Words?
+        var covered = ""
+    }
+    private var drafts: [Address: Draft] = [:]
+
+    public subscript(address: Address) -> String {
+        get { drafts[address]?.text ?? "" }
+        set {
+            if newValue.isEmpty && drafts[address]?.original == nil { drafts[address] = nil }
+            else { drafts[address, default: Draft()].text = newValue }
+        }
+    }
+
+    public func append(_ text: String, to target: SayTarget) {
+        guard let key = address(target), !text.isEmpty else { return }
+        self[key] = [self[key], text].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    public func edit(_ current: Words) -> Bool {
+        guard words == current, let key = address(current.target),
+              places[current.id]?.scope == key.scope, places[current.id]?.device == key.device,
+              let taken = take() else { return false }
+        if taken.uncertain {
+            drafts[key] = Draft(text: taken.text, original: taken, covered: self[key])
+        } else {
+            append(taken.text, to: taken.target)
+        }
+        return true
+    }
+
+    public func needsConfirmation(_ address: Address) -> Bool {
+        guard let original = drafts[address]?.original else { return false }
+        return original.text != self[address].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @discardableResult
+    public func sendDraft(_ key: Address, to target: SayTarget, confirmed: Bool = false) -> Bool {
+        guard address(target) == key, let draft = drafts[key],
+              !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              confirmed || !needsConfirmation(key) else { return false }
+        drafts[key] = draft.covered.isEmpty ? nil : Draft(text: draft.covered)
+        if let original = draft.original, original.text == draft.text.trimmingCharacters(in: .whitespacesAndNewlines) {
+            places[original.id] = here()
+            words = original
+            retry()
+        } else {
+            propose(target, draft.text, open: false, wait: false)
+        }
+        return true
+    }
+
+    /// Save the actual wire payload before the first create, while the parent still has its original answer.
+    func rememberHand(_ body: JSONValue, for id: String) {
+        if words?.id == id { words?.handBody = body }
+    }
+
+    func uncertain(_ id: String) {
+        if words?.id == id { words?.uncertain = true }
     }
 
     public private(set) var words: Words?
@@ -141,7 +230,7 @@ public final class SayBox {
     public func take() -> Words? {
         guard let current = words, current.stage != .going else { return nil }
         timer?.cancel()
-        if case .failed = current.stage { forget(current) }
+        if case .failed = current.stage, !current.uncertain { forget(current) }
         words = nil
         places[current.id] = nil
         return current
@@ -165,11 +254,11 @@ public final class SayBox {
                 reason = await deliver(current)
             }
             if let reason {
-                current.stage = .failed(reason)
                 if words?.id == current.id {
-                    words = current
+                    words?.stage = .failed(reason)
                     return
                 }
+                current.stage = .failed(reason)
                 keep(current)
             } else {
                 if words?.id == current.id { words = nil }

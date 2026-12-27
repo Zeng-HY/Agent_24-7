@@ -46,7 +46,11 @@ public final class DeskLink {
     @ObservationIgnored private var tries = 0
     @ObservationIgnored private var number = 0
     /// One reply keeps one number: a second tap after a lost answer is the same answer, not a second one.
-    @ObservationIgnored private var requests: [String: String] = [:]
+    @ObservationIgnored private var requests: [String: [Data: String]] = [:]
+    /// A delayed action or response must not cross a change of account or computer, even on a round trip.
+    public private(set) var bindingID = 0
+    @ObservationIgnored private var stopping: [String: Int] = [:]
+    @ObservationIgnored private var queueing: Set<[String]> = []
     @ObservationIgnored private var settling: [String: [Int: Task<DeskOutcome, Never>]] = [:]
     @ObservationIgnored private var asked: [String: Int64] = [:]
     @ObservationIgnored private var warmed: [String: Int64] = [:]
@@ -133,7 +137,10 @@ public final class DeskLink {
         clicks = DeskClicks()
         open = ""
         menus = [:]
+        bindingID += 1
         requests = [:]
+        stopping = [:]
+        queueing = []
         settling = [:]
         asked = [:]
         warmed = [:]
@@ -230,7 +237,25 @@ public final class DeskLink {
             return
         }
         var after = clicks
-        for (key, rec) in next.live where whole || book.live[key] != rec { after.follow(rec) }
+        for (key, rec) in next.live where whole || book.live[key] != rec {
+            after.follow(rec)
+            let previous = book.live[key]
+            if previous?.turn != rec.turn || !rec.active {
+                after.halted[key] = nil
+                stopping[key] = nil
+            }
+            // "again" may arrive in a reconnect snapshot while the retry is still in flight.
+            for card in rec.cards where card.again {
+                after.sending[card.qid] = clicks.sending[card.qid]
+            }
+        }
+        for (key, old) in book.live where old != next.live[key] {
+            for card in old.cards where next.live[key]?.cards.contains(where: { $0.qid == card.qid && $0.id == card.id }) != true {
+                after.sending[card.qid] = nil
+                after.answered[card.qid] = nil
+                requests[card.qid] = nil
+            }
+        }
         if offered != true { offered = true }
         if late { late = false }
         if whole {
@@ -314,25 +339,40 @@ public final class DeskLink {
     }
 
     /// The card is marked at the tap, gone when the computer took the answer, back with the reason when it did not.
-    public func answer(_ key: String, _ qid: String, _ say: DeskSay) async -> DeskOutcome {
+    public func answer(_ key: String, _ qid: String, _ say: DeskSay, pendingID: String? = nil) async -> DeskOutcome {
         guard clicks.sending[qid] == nil, clicks.answered[qid] == nil else { return DeskOutcome(false) }
         let gone = Labels.pick("这个问题已经处理过了", english: "This question has already been dealt with")
-        guard let card = book.live[key]?.cards.first(where: { $0.qid == qid }) else { return DeskOutcome(false, gone) }
-        let mark = qid + jsonText(.object(say.into([:])))
-        let request = requests[mark] ?? newID().replacingOccurrences(of: "-", with: "")
-        requests[mark] = request
+        guard let card = book.live[key]?.cards.first(where: { $0.qid == qid }), !card.id.isEmpty,
+              pendingID == nil || pendingID == card.id,
+              card.answerable || (say.option == "skip" && !card.skip.isEmpty) else { return DeskOutcome(false, gone) }
+        let owner = bindingID
+        // Dictionary insertion order must not give a retried multi-question answer a new request id.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let mark = try? encoder.encode(say.into(["key": .string(key), "pending_id": .string(card.id)])) else {
+            return DeskOutcome(false, plainly.other)
+        }
+        let request = requests[qid]?[mark] ?? newID().replacingOccurrences(of: "-", with: "")
+        requests[qid, default: [:]][mark] = request
         clicks.sending[qid] = say.mark
         let reply = await post("answer", .object(say.into(["key": .string(key), "qid": .string(qid), "pending_id": .string(card.id),
                                                            "request_id": .string(request)])))
-        clicks.sending[qid] = nil
+        guard owner == bindingID else { return DeskOutcome(false) }
+        let current = requests[qid]?[mark] == request && book.live[key]?.cards.contains { $0.qid == qid && $0.id == card.id } == true
+        if current { clicks.sending[qid] = nil }
         if let reply, reply.ok || reply.reason == "pending_gone" {
             // A button that only turns the pages of a card leaves the question open: its next card has another id.
-            if !(reply.ok && say.option.hasPrefix("nav:")) { away(qid) }
+            if current {
+                requests[qid] = nil
+                if !(reply.ok && say.option.hasPrefix("nav:")) { away(qid) }
+            }
             let words = reply.ok ? reply.data["text"].string() : reply.words
             return DeskOutcome(reply.ok, !reply.ok && words.isEmpty ? gone : words, reason: reply.reason)
         }
         // It changed meanwhile: the card as it stands now, to be read again.
-        if let fresh = reply.flatMap({ DeskCard(reply: $0) }), var rec = book.live[key] {
+        if current, reply?.reason == "pending_changed", let fresh = reply.flatMap({ DeskCard(reply: $0) }),
+           fresh.qid == qid, !fresh.id.isEmpty, var rec = book.live[key] {
+            requests[qid] = nil
             rec.cards = rec.cards.map { $0.qid == qid ? fresh : $0 }
             book.live[key] = rec
         }
@@ -352,14 +392,14 @@ public final class DeskLink {
     @discardableResult
     public func set(_ key: String, _ choice: [String: DeskPick], confirmed: Bool = false) -> Task<DeskOutcome, Never> {
         number += 1
-        let mine = number, target = device, before = Array((settling[key] ?? [:]).values)
+        let mine = number, target = device, owner = bindingID, before = Array((settling[key] ?? [:]).values)
         for (what, pick) in choice {
             clicks.picked[key, default: [:]][what] = DeskClicks.Picked(value: pick.value, label: pick.label, number: mine)
         }
         let job = Task { [weak self] in
             // One after the other: two of them on the way at once could arrive the wrong way round.
             for one in before { _ = await one.value }
-            guard let self else { return DeskOutcome(false) }
+            guard let self, self.bindingID == owner else { return DeskOutcome(false) }
             defer { self.settling[key]?[mine] = nil }
             let now = self.clicks.picked[key] ?? [:]
             // Chosen again meanwhile: that one goes out instead.
@@ -368,6 +408,7 @@ public final class DeskLink {
             for (what, pick) in choice { body[what] = .string(pick.value) }
             if confirmed { body["confirmed"] = true }
             let reply = await self.post("set", .object(body), to: target)
+            guard self.bindingID == owner else { return DeskOutcome(false) }
             if let reply, reply.ok {
                 // Taken: the record says so with the next push; until it is here the tap stands.
                 _ = self.later(.milliseconds(1_500)) { $0.drop(key, choice, mine) }
@@ -403,14 +444,21 @@ public final class DeskLink {
         limit.cancel()
     }
 
-    public func stop(_ key: String) async -> DeskOutcome {
+    public func stop(_ key: String, turn: String? = nil) async -> DeskOutcome {
+        guard let rec = record(key), rec.active, rec.canStop, !rec.stopping, stopping[key] == nil,
+              turn == nil || turn == rec.turn else { return DeskOutcome(false) }
         number += 1
-        let mine = number
+        let mine = number, owner = bindingID
+        stopping[key] = mine
         func back(_ link: DeskLink) { if link.clicks.halted[key] == mine { link.clicks.halted[key] = nil } }
         clicks.halted[key] = mine
-        _ = later(.seconds(4)) { back($0) }
         let reply = await post("stop", ["key": .string(key)])
-        if let reply, reply.ok { return DeskOutcome(true, moment: reply.data["how"].string()) }
+        guard owner == bindingID else { return DeskOutcome(false) }
+        if stopping[key] == mine { stopping[key] = nil }
+        if let reply, reply.ok {
+            _ = later(.seconds(4)) { back($0) }
+            return DeskOutcome(true, moment: reply.data["how"].string())
+        }
         back(self)
         return refused(reply, Labels.pick("没停下来，再点一次试试", english: "It didn’t stop. Try once more."),
                        offline: Labels.pick("和电脑断开了，没停下来", english: "Not stopped: the computer can’t be reached"))
@@ -423,8 +471,18 @@ public final class DeskLink {
     /// Words the assistant has not taken in: give them to it now, or take them back. Left-over ones are sent by the computer
     /// itself.
     public func queued(_ key: String, _ id: String, now: Bool) async -> DeskOutcome {
-        let reply = await post("queue", ["key": .string(key), "id": .string(id), "do": .string(now ? "now" : "drop")])
-        if let reply, reply.ok { return DeskOutcome(true, rid: reply.data["rid"].string()) }
+        let action = now ? "now" : "drop", owner = bindingID
+        guard !id.isEmpty, let item = record(key)?.queue.first(where: { $0.id == id }),
+              item.can.contains(action), !(now && item.moment == "step"),
+              queueing.insert([key, id]).inserted else { return DeskOutcome(false) }
+        let reply = await post("queue", ["key": .string(key), "id": .string(id), "do": .string(action)])
+        guard owner == bindingID else { return DeskOutcome(false) }
+        queueing.remove([key, id])
+        if let reply, reply.ok {
+            // A successful click consumes this entry. A push may already have moved it to the next step.
+            book.live[key]?.queue.removeAll { $0 == item }
+            return DeskOutcome(true, rid: reply.data["rid"].string())
+        }
         return refused(reply, plainly.other, offline: plainly.offline)
     }
 

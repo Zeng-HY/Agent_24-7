@@ -17,72 +17,136 @@ import TeleplyState
             if !item.matter.isEmpty { return item.matter }
             return item.title == name ? "" : item.title
         }
+
+        var fields: String { [name, matter, item?.title ?? ""].joined(separator: " ") }
     }
 
     struct Request: Equatable, Sendable {
         let scope: String
         let device: String?
         let text: String
+        let searchOnly: Bool
+
+        var limit: Int { searchOnly ? 8 : 5 }
+
+        var searchable: Bool {
+            guard !text.isEmpty else { return false }
+            if searchOnly { return true }
+            let singleLetter = text.count == 1 && text.first?.isLetter == true
+                && text.range(of: #"\p{Latin}"#, options: .regularExpression) != nil
+            return text.count < 20 && !singleLetter
+        }
+
+        @MainActor func belongs(to model: AppModel) -> Bool {
+            guard let device, !device.isEmpty else { return false }
+            return scope == model.scope && device == model.device?.id && device == model.desk.device
+        }
+    }
+
+    /// A larger snapshot (40 → 400 rows) can have the same feed sequence.
+    struct Version: Equatable {
+        let run: String
+        let seq: Int64
+        let rows: Int
+        let fromMemory: Bool
+        let clicks: DeskClicks
+        let hidden: Set<String>
+        let away: String?
+        let jobs: [NewJob]
+
+        init(_ model: AppModel) {
+            let book = model.homeFromMemory ? model.shelf.book : model.desk.book
+            run = book.run
+            seq = book.seq
+            rows = book.order.count
+            fromMemory = model.homeFromMemory
+            clicks = model.desk.clicks
+            hidden = model.hidden
+            away = model.justPutAway?.id
+            jobs = model.dockJobs
+        }
     }
 
     private(set) var matches: [Match] = []
     private(set) var terms: [String] = []
     private(set) var request: Request?
-    private var far: [Match] = []
+    @ObservationIgnored private var version: Version?
+    @ObservationIgnored private var index: [(match: Match, fields: String)] = []
+    @ObservationIgnored private var near: [Match] = []
+    @ObservationIgnored private var far: [Match] = []
 
-    /// The view owns cancellation. Match the computer too, even when two computers have the very same names.
-    func search(_ model: AppModel, request: Request) async {
-        guard !Task.isCancelled else { return }
-        if self.request?.scope != request.scope || self.request?.device != request.device { far = [] }
-        self.request = request
-        let query = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let singleLetter = query.count == 1 && query.first?.isLetter == true
-            && query.range(of: #"\p{Latin}"#, options: .regularExpression) != nil
-        guard !query.isEmpty, query.count < 20, !singleLetter else {
+    func update(_ model: AppModel, key: Request, version: Version) {
+        guard key.belongs(to: model) else { return }
+        if request?.scope != key.scope || request?.device != key.device {
+            self.version = nil
+            index = []
+            far = []
+        }
+        guard request != key || self.version != version else { return }
+        let changed = request != key
+        request = key
+        guard key.searchable else {
             terms = []
+            near = []
             far = []
             matches = []
             return
         }
-        terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        show(model)
+        if self.version != version {
+            index = makeIndex(model)
+            self.version = version
+        }
+        terms = key.text.split(whereSeparator: \.isWhitespace).map(String.init)
+        near = []
+        var seen = Set<String>()
+        for entry in index where !seen.contains(entry.match.id) && containsTerms(entry.fields) {
+            seen.insert(entry.match.id)
+            near.append(entry.match)
+            if near.count == key.limit { break }
+        }
+        // Keep only still-matching rows while waiting for the next reply.
+        if changed { far = far.filter { containsTerms($0.fields) } }
+        show()
+    }
+
+    private func containsTerms(_ fields: String) -> Bool {
+        terms.allSatisfy { fields.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// Only a change of query or computer restarts the debounce and pending retries.
+    func search(_ model: AppModel, request: Request) async {
+        guard request.searchable else { return }
         for attempt in 0...3 {
             do { try await Task.sleep(for: .milliseconds(attempt == 0 ? 250 : 1_000)) }
             catch { return }
             guard current(model, request) else { return }
-            let found = await model.desk.find(query, limit: 8)
+            let found = await model.desk.find(request.text, limit: 8)
             guard current(model, request) else { return }
             far = (found?.hits ?? []).map { hit in
                 let name = hit.name.isEmpty ? hit.item.title : hit.name
                 return Match(id: hit.id, name: name, app: hit.item.app, item: hit.item)
             }
-            show(model)
+            show()
             if found?.pending != true { return }
         }
     }
 
-    /// Keep the last reply in place while the computer catches up with the next keystroke.
-    private func show(_ model: AppModel) {
-        var results = local(model)
+    private func show() {
+        var results = near
         var seen = Set(results.map(\.id))
         for match in far where seen.insert(match.id).inserted { results.append(match) }
         matches = results
     }
 
     private func current(_ model: AppModel, _ key: Request) -> Bool {
-        !Task.isCancelled && request == key && key.scope == model.scope && key.device == model.device?.id
+        !Task.isCancelled && request == key && key.belongs(to: model)
     }
 
-    private func local(_ model: AppModel) -> [Match] {
+    private func makeIndex(_ model: AppModel) -> [(match: Match, fields: String)] {
         let board = model.home
-        var results: [Match] = []
-        var seen = Set<String>()
+        var results: [(match: Match, fields: String)] = []
         func add(_ match: Match) {
-            guard !seen.contains(match.id) else { return }
-            let fields = [match.name, match.matter, match.item?.title ?? ""].joined(separator: " ")
-            guard terms.allSatisfy({ fields.localizedCaseInsensitiveContains($0) }) else { return }
-            seen.insert(match.id)
-            results.append(match)
+            results.append((match, match.fields))
         }
         for ask in board.asks {
             add(Match(id: ask.id, name: ask.name, app: ask.item.app, item: ask.item, ring: .ask))
@@ -107,16 +171,19 @@ import TeleplyState
 struct BarFind: View {
     let model: AppModel
     let text: String
-    let limit: Int
+    let searchOnly: Bool
     let clear: () -> Void
     @State private var finder = Finder()
 
     var body: some View {
-        let key = Finder.Request(scope: model.scope, device: model.device?.id, text: text)
+        let key = Finder.Request(scope: model.scope, device: model.device?.id,
+                                 text: text.trimmingCharacters(in: .whitespacesAndNewlines), searchOnly: searchOnly)
+        let version = Finder.Version(model)
+        let visible: ArraySlice<Finder.Match> = finder.request == key && key.belongs(to: model) ? finder.matches.prefix(key.limit) : []
         VStack(spacing: 0) {
-            ForEach(Array(finder.matches.prefix(limit).enumerated()), id: \.element.id) { index, match in
+            ForEach(Array(visible.enumerated()), id: \.element.id) { index, match in
                 Button {
-                    guard let request = finder.request, request.scope == model.scope, request.device == model.device?.id else { return }
+                    guard finder.request == key, key.belongs(to: model) else { return }
                     clear()
                     if let work = match.going { model.open(work) }
                     else if let item = match.item { model.open(item) }
@@ -127,7 +194,12 @@ struct BarFind: View {
             }
         }
         .padding(.horizontal, 12)
-        .task(id: key) { await finder.search(model, request: key) }
+        .onChange(of: version) { finder.update(model, key: key, version: version) }
+        .task(id: key) {
+            guard !Task.isCancelled else { return }
+            finder.update(model, key: key, version: version)
+            await finder.search(model, request: key)
+        }
     }
 }
 

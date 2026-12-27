@@ -216,6 +216,7 @@ private struct WorkspaceView: View {
             case (false, false): single
             }
         }
+        .modifier(MadePresentation(model: model))
         .modifier(NotificationGuide(model: model))
         .sheet(isPresented: newShown) { NewChatSheet(model: model) }
         .sheet(item: jobSheet) { route in NewJobSheet(model: model, request: route.id) }

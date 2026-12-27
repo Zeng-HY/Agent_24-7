@@ -53,6 +53,7 @@ public final class WorkspaceModel {
     /// What the new-conversation sheet lists (folders, models, permissions): this phone's copy first, the
     /// computer's when it comes (spec 4.4, 8.4).
     public internal(set) var newData: JSONValue = [:]
+    public let newPlan = NewChatPlan()
     /// A line under the sheet: a list that did not come this time, or photos that could not follow a draft back.
     public internal(set) var newNote: String?
     /// A file page's text (text files) and its copy on this phone: a picture, a PDF, or another file the page shows
@@ -181,6 +182,12 @@ public final class WorkspaceModel {
 
     func bind(_ next: ChatKey?, client: RelayClient, clientGeneration: Int, synthetic: Bool) {
         if next == key && clientGeneration == self.clientGeneration { return }
+        // Only a source change inside the same sheet carries the steps along with the goal.
+        if next?.scope != key?.scope || next?.device != key?.device || (next?.app != key?.app && pane != "new") {
+            newPlan.reset()
+        } else {
+            newPlan.cancel()
+        }
         read?.cancel()
         choiceRead?.cancel()
         paneRead?.cancel()

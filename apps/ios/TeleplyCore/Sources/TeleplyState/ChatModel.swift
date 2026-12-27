@@ -995,8 +995,25 @@ public final class ChatModel {
         return now["send_modes"].array.map { $0.string() }
     }
 
+    /// A lost reply can already have a receipt. A failed check leaves the original request intact.
+    func receivedSay(_ record: Submission, client: RelayClient, synthetic: Bool) async -> Submission? {
+        if labelled(record, "已接收", "已排队", "已送达", "已取消排队") { return record }
+        guard let receipt = try? await client.receipt(device: record.device, app: record.app, chat: record.chat,
+                                                       request: record.request, catalog: catalog),
+              receipt["request_id"].string() == record.request else { return nil }
+        let state = receipt["state"].string()
+        let detail = receipt["result"].isObject ? receipt["result"] : receipt
+        var checked = claudeCheckRecord(record, record.app == "claude" ? receipt : nil)
+        checked.label = catalog.isLegacy(record.app)
+            ? receiptLabel(state: state, result: detail, action: "send")
+            : agentReceiptLabel(state: state, result: detail, action: "send")
+        guard labelled(checked, "已接收", "已排队", "已送达", "已取消排队") else { return nil }
+        await save(checked, synthetic)
+        return checked
+    }
+
     /// The bar has its own text and request number. The open page's draft and attachments never travel with it.
-    func say(_ key: ChatKey, text: String, request: String, record: DeskRecord?) async -> String? {
+    func say(_ key: ChatKey, text: String, request: String, record: DeskRecord?, uncertain: () -> Void = {}) async -> String? {
         let changed = Labels.pick("电脑换了，没有发出去", english: "The computer changed; not sent")
         let generation = clientGeneration
         let deadline = now() + 20_000
@@ -1024,6 +1041,15 @@ public final class ChatModel {
                     previous = saved.first { $0.request == request } ?? submissions.first { $0.request == request }
                 }
                 // A retry keeps even the original intent and timestamp. Receipt notes belong only on this phone.
+                if let previous, previous.key == key, previous.action == "send", previous.text == text,
+                   let checked = await receivedSay(previous, client: client, synthetic: synthetic) {
+                    inFlight.remove(key)
+                    if self.key == key { submitting = false }
+                    sends[request] = nil
+                    give()
+                    reply.resume(returning: checked)
+                    return
+                }
                 let body: JSONValue
                 var copy: Submission
                 if let previous, previous.key == key, previous.action == "send", previous.text == text {
@@ -1052,6 +1078,7 @@ public final class ChatModel {
             return reason.isEmpty ? Labels.pick("没发出去", english: "Not Sent") : reason
         }
         if labelled(result, unknownReceiptLabel) {
+            uncertain()
             return Labels.pick("不知道电脑收到没有，再试一次不会重复", english: "Not sure the computer got it; trying again won’t send it twice")
         }
         return nil

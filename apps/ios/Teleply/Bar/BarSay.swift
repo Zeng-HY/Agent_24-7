@@ -5,6 +5,7 @@ import TeleplyState
 struct BarSay: View {
     let model: AppModel
     let words: SayBox.Words
+    var editAtHome: (() -> Void)?
     @Environment(HoldStage.self) private var stage
 
     private var name: String {
@@ -12,8 +13,9 @@ struct BarSay: View {
         switch words.target {
         case .fresh: return L("新的一件") + " · " + app
         case .chat(let item, _), .answer(let item, _):
-            if let title = model.row(of: item.key)?.name, !title.isEmpty { return title }
-            return item.title
+            let title = model.row(of: item.key)?.name ?? ""
+            if title.isEmpty || title == item.title { return item.title.isEmpty ? app : item.title }
+            return item.title.isEmpty ? title : title + " · " + item.title
         case .hand: return LF("交给 %@", app)
         }
     }
@@ -124,6 +126,7 @@ struct BarSay: View {
 
     private var edit: some View {
         Button {
+            if let editAtHome { editAtHome(); return }
             guard model.sayBox.words?.id == words.id, let taken = model.sayBox.take() else { return }
             stage.typed = HeldWords(target: taken.target, text: taken.text)
         } label: { label(L("改一下")) }

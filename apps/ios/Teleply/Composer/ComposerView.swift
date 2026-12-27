@@ -334,6 +334,7 @@ private struct ComposerGround: ViewModifier {
 struct ComposerCard: View {
     let model: AppModel
     var focus = false
+    @Environment(\.newLook) private var newLook
     var rested: (() -> Void)? = nil
     var keys: ((Bool) -> Void)? = nil
     @Environment(\.phoneScheme) private var phoneScheme
@@ -422,7 +423,19 @@ struct ComposerCard: View {
                         // A new conversation's page: words only, sent once the conversation exists.
                         Spacer(minLength: 0)
                     } else {
-                        controls
+                        HStack(spacing: 4) {
+                            // The page bar is replaced while typing. Keep stop beside the attachment menu.
+                            if newLook, let rec, rec.active, rec.canStop || rec.stopping {
+                                if rec.stopping {
+                                    DeskRing(size: 24, color: Palette.ink).frame(width: 44, height: 44)
+                                        .accessibilityLabel(Text("正在停下"))
+                                } else {
+                                    DeskStop(model: model, rec: rec, ink: Palette.ink)
+                                        .accessibilityIdentifier("page.stop")
+                                }
+                            }
+                            controls
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -595,6 +608,7 @@ struct ComposerCard: View {
         return Group {
             if let rec, rec.pick("model") != nil {
                 DeskChips(model: model, rec: rec, narrow: narrow)
+                    .id(model.conversation.key)
                 // 计划, ∞, 目标 and 压缩 go the way they always went.
                 if app == "codex", !chipAway(app: app, raw: raw) { codexControls(narrow: narrow) }
             } else if chipAway(app: app, raw: raw) && model.offersOpenOnComputer(app) {
@@ -789,8 +803,10 @@ struct ComposerCard: View {
     /// and the menu are exactly what they always were.
     @ViewBuilder
     private func sendButton(tapQueues: Bool, steers: Bool, queues: Bool, enabled: Bool) -> some View {
+        let target = model.conversation.key
+        let turn = model.desk.record(of: target)?.turn
         let button = Button {
-            if enabled { triggerSend(queue: tapQueues) }
+            if enabled, target == model.conversation.key { triggerSend(queue: tapQueues) }
         } label: {
             Image(systemName: "arrow.up")
                 .font(.system(size: 17, weight: .semibold))
@@ -809,7 +825,11 @@ struct ComposerCard: View {
         .accessibilityValue(Text(L(model.conversation.submitting ? "提交中" : "")))
         if steers && queues {
             button.contextMenu {
-                Button("排队到这一轮结束后再发") { model.conversation.send(queue: true) }
+                Button("排队到这一轮结束后再发") {
+                    guard enabled, target == model.conversation.key, model.conversation.sendKey.holdQueues,
+                          turn == model.desk.record(of: target)?.turn else { return }
+                    triggerSend(queue: true)
+                }
             }
         } else {
             button

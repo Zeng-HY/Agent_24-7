@@ -16,7 +16,6 @@ final class HomeState {
 
     /// The bar is a text box with the keyboard under it.
     var typing = false
-    var words = ""
     /// Who gets what is written; nil: a new thing for whom it usually goes to (AppModel.freshTarget).
     var aim: SayTarget?
     /// The question in the bar, by its conversation; nil: the one that waits longest.
@@ -27,13 +26,12 @@ final class HomeState {
     var foldedByHand = ""
     /// How much lower the bar gets when its question folds; 0 without a question. The bar writes it, the list reads it.
     @ObservationIgnored var questionHeight: CGFloat = 0
-    /// What is looked for in 全部. It is never sent to anybody, and [words] stay with the first page.
+    /// Search never reads or writes a recipient’s draft.
     var find = ""
 
-    /// Writes [text] into the bar and opens the keyboard. [aim]: who gets it.
-    func write(_ text: String, to aim: SayTarget? = nil) {
-        words = text
-        self.aim = aim
+    /// Drafts belong to the scoped SayBox address, even when this view is recreated.
+    func write(to target: SayTarget?) {
+        aim = target
         typing = true
     }
 
@@ -70,7 +68,7 @@ final class HomeState {
         }
     }
 
-    /// Keep unfinished words visible for a new task. Their original conversation belongs to the other computer.
+    /// Forget the selection. Its draft stays with the original account and computer.
     func clear() {
         all = false
         typing = false

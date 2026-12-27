@@ -14,6 +14,7 @@ struct HomeBar: View {
     @State private var boundary: CGFloat = 0
     @State private var questionHeight: CGFloat = 0
     @State private var held: [HomeAsk]?
+    @State private var confirmation: (key: SayBox.Address, target: SayTarget, text: String)?
 
     private var pending: HeldWords? {
         guard let typed = stage.typed, barPlace(model, beside: beside, about: typed.target) == .home else { return nil }
@@ -30,7 +31,11 @@ struct HomeBar: View {
         let ask = speaking == nil ? expanded(asks) : nil
         VStack(spacing: 0) {
             if let words = speaking {
-                BarSay(model: model, words: words)
+                BarSay(model: model, words: words, editAtHome: {
+                    guard model.sayBox.edit(words) else { return }
+                    state.turn(toAll: false)
+                    state.write(to: words.target)
+                })
             } else if state.typing {
                 editor
             } else {
@@ -47,7 +52,19 @@ struct HomeBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.bar")
         .onChange(of: stage.busy) { _, busy in held = busy ? asks : nil }
-        .onChange(of: model.device?.id) { held = nil }
+        .onChange(of: model.homePlace) { held = nil; confirmation = nil }
+        .alert(Labels.pick("上一条可能已执行，仍要发送修改后的内容吗？",
+                           english: "The original may have run. Send the edited message too?"),
+               isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
+               presenting: confirmation) { proposed in
+            Button("取消", role: .cancel) {}
+            Button("发送") {
+                guard model.sayBox[proposed.key] == proposed.text,
+                      model.sayBox.sendDraft(proposed.key, to: proposed.target, confirmed: true) else { return }
+                state.aim = nil
+                state.rest()
+            }
+        }
         .onChange(of: pending?.id, initial: true) { accept() }
         .onChange(of: asks.map(\.id)) {
             if let chosen = state.asking, !asks.contains(where: { $0.id == chosen }) { state.asking = nil }
@@ -75,7 +92,7 @@ struct HomeBar: View {
                 BarAnswers(model: model, ask: ask, others: others)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
             } else if state.all, !state.find.isEmpty {
-                BarFind(model: model, text: state.find, limit: 8) { state.find = "" }
+                BarFind(model: model, text: state.find, searchOnly: true) { state.find = "" }
             }
         } row: {
             HomeRow(model: model, state: state, discs: discs)
@@ -84,10 +101,20 @@ struct HomeBar: View {
     }
 
     private var editor: some View {
-        TypeBox(model: model, text: state.all ? $state.find : $state.words, aim: $state.aim, find: state.all,
-                send: { target, text in
-                    if !state.all { model.sayBox.propose(target, text, open: false, wait: false) }
-                }, rest: { state.rest() }, back: { state.turn(toAll: false) }, rowStart: { boundary = $0 })
+        let box = model.sayBox
+        let key = (state.aim ?? model.freshTarget()).flatMap { box.address($0) }
+        // Bind to this precise address so late keyboard writes cannot cross a recipient change.
+        let draft = Binding<String>(get: { key.map { box[$0] } ?? "" },
+                                    set: { value in if let key { box[key] = value } })
+        return TypeBox(model: model, text: state.all ? $state.find : draft, aim: $state.aim, find: state.all,
+                       send: { target, text in
+                           guard !state.all, let key, key == box.address(target), box[key] == text else { return false }
+                           if box.needsConfirmation(key) {
+                               confirmation = (key, target, text)
+                               return false
+                           }
+                           return box.sendDraft(key, to: target)
+                       }, rest: { state.rest() }, back: { state.turn(toAll: false) }, rowStart: { boundary = $0 })
     }
 
     private func accept() {
@@ -97,8 +124,9 @@ struct HomeBar: View {
             state.typing = true
         } else {
             state.turn(toAll: false)
-            let text = [state.words, typed.text].filter { !$0.isEmpty }.joined(separator: " ")
-            state.write(text, to: typed.target)
+            guard let target = typed.target ?? model.freshTarget() else { return }
+            model.sayBox.append(typed.text, to: target)
+            state.write(to: target)
         }
         stage.typed = nil
     }
@@ -184,9 +212,15 @@ private struct HomeRow: View {
     }
 
     private var middle: some View {
-        let draft = state.all ? state.find : state.words
-        return Button { state.typing = true } label: {
-            Text(verbatim: draft.isEmpty ? prompt : draft)
+        let target = state.aim ?? model.freshTarget()
+        let key = target.flatMap { model.sayBox.address($0) }
+        let draft = state.all ? state.find : (key.map { model.sayBox[$0] } ?? "")
+        let title = !state.all ? (target?.item?.title ?? "") : ""
+        let preview = title.isEmpty ? draft : title + " · " + draft
+        return Button {
+            if state.all { state.typing = true } else { state.write(to: target) }
+        } label: {
+            Text(verbatim: draft.isEmpty ? prompt : preview)
                 .scaledFont(17)
                 .foregroundStyle(draft.isEmpty ? Look.onBlackDim : Look.onBlack)
                 .lineLimit(draft.isEmpty ? nil : 2)

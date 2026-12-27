@@ -125,6 +125,25 @@ final class DeskTour: XCTestCase {
         typing.snap("hold-field")
     }
 
+    @MainActor func testReadFileFromPaperAndMenu() {
+        for menu in [false, true] {
+            let w = launch(unhurried: true)
+            w.tap("home.thing.obj:paper")
+            _ = w.ready("page.made.0")
+            if !w.element("home.thing.obj:paper").isHittable {
+                w.at(0.005, 0.5).press(forDuration: 0.05, thenDragTo: w.at(0.85, 0.5))
+            }
+            w.settle()
+            if menu {
+                w.ready("home.thing.obj:paper")?.press(forDuration: 1)
+                w.tap("hold.menu.file0")
+            } else {
+                w.tap("home.paper.obj:paper")
+            }
+            _ = w.wait(w.app.buttons["文件菜单"].firstMatch, "Reopened file")
+        }
+    }
+
     @MainActor func testPage() {
         page("light")
         let running = launch()

@@ -388,7 +388,7 @@ public final class AppModel {
             guard let self, case .chat(let item, _) = words.target, let place = self.sayBox.places[words.id] else { return }
             let key = ChatKey(scope: place.scope, device: place.device, app: item.app, chat: item.chat)
             Task {
-                guard let record = await self.copy(of: words, in: key), labelled(record, "未接收", unknownReceiptLabel) else { return }
+                guard let record = await self.copy(of: words, in: key), labelled(record, "未接收") else { return }
                 self.conversation.dismiss(record)
             }
         }

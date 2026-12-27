@@ -13,25 +13,25 @@ struct BarAnswers: View {
         if let card = ask.record.cards.first {
             VStack(alignment: .leading, spacing: 8) {
                 header
-                question(card)
+                HomeQuestion(card: card) { model.open(ask.item) }
                     .environment(\.barWords, true)
                     .accessibilityAction(named: Text("说一句")) {
                         let target: SayTarget = card.takesWords ? .answer(ask.item, qid: card.qid) : .chat(ask.item, quote: "")
                         stage.typed = HeldWords(target: target, text: "")
                     }
-                Choices(model: model, item: ask.item, card: card)
+                HomeChoices(model: model, item: ask.item, card: card, owner: model.desk.bindingID) { model.open(ask.item) }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 2)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("home.question")
-            .id(card.qid + card.id)
+            .id([String(model.desk.bindingID), ask.item.key, card.qid, card.id])
         }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             AgentDisc(app: ask.item.app, size: 36, ring: .ask, onBlack: true)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: LF("%@，等你回答", ask.name)))
@@ -40,6 +40,11 @@ struct BarAnswers: View {
                 VStack(alignment: .leading, spacing: 2) { heading }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if ask.row.count > 1 {
+                HomeGroupButton(row: ask.row, fullLabel: others.isEmpty)
+                    .foregroundStyle(Look.onBlackDim)
+                    .barButton()
+            }
             HStack(spacing: 0) {
                 ForEach(others.prefix(2)) { other in
                     Button {
@@ -71,9 +76,15 @@ struct BarAnswers: View {
         }
     }
 
-    private func question(_ card: DeskCard) -> some View {
+}
+
+struct HomeQuestion: View {
+    let card: DeskCard
+    let open: () -> Void
+
+    var body: some View {
         let approval = card.kind == "approval"
-        return Button { model.open(ask.item) } label: {
+        return Button(action: open) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: approval ? card.title : DeskWords.question(card))
                     .scaledFont(17, lineHeight: 1.45)
@@ -95,10 +106,12 @@ struct BarAnswers: View {
     }
 }
 
-private struct Choices: View {
+struct HomeChoices: View {
     let model: AppModel
     let item: DeskItem
     let card: DeskCard
+    let owner: Int
+    let open: () -> Void
     @Environment(HomeState.self) private var state
     @State private var sure: String?
     @State private var born = Date()
@@ -115,8 +128,8 @@ private struct Choices: View {
                     }
                 }
             } else {
-                Button { model.open(item) } label: {
-                    pill(L("打开回答"), primary: true, danger: false, going: false)
+                Button(action: open) {
+                    pill(L(card.answerable ? "打开回答" : "打开看看"), primary: true, danger: false, going: false)
                 }
             }
             if !card.skip.isEmpty {
@@ -133,6 +146,7 @@ private struct Choices: View {
             }
         }
         .disabled(!card.sending.isEmpty)
+        .onChange(of: card.sending) { sure = nil }
         .task(id: sure) {
             guard let sure, !sure.isEmpty else { return }
             try? await Task.sleep(for: .seconds(4))
@@ -146,23 +160,30 @@ private struct Choices: View {
             let label = L(option.label)
             let title = sure == option.key && card.sending.isEmpty ? LF("再点一次，%@", label) : label
             Button { answer(option.key, dangerous: option.danger) } label: {
-                pill(title, primary: first == option.key, danger: option.danger, going: going)
+                pill(label, primary: first == option.key, danger: option.danger, going: going, title: title)
             }
             .opacity(card.sending.isEmpty || going ? 1 : 0.45)
             .accessibilityIdentifier("home.answer." + option.key)
         }
     }
 
-    private func pill(_ title: String, primary: Bool, danger: Bool, going: Bool) -> some View {
+    private func pill(_ label: String, primary: Bool, danger: Bool, going: Bool, title: String? = nil) -> some View {
         let ink = danger ? Look.danger : (primary ? Look.black : Look.onBlack)
-        return HStack(spacing: 6) {
-            if going { DeskRing(size: 14, color: ink) }
-            Text(verbatim: title)
-                .scaledFont(16, .semibold)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .multilineTextAlignment(.center)
-        }
+        // The second tap must land on the same button. Measure only the original label.
+        return Text(verbatim: label)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .opacity(0)
+            .frame(maxWidth: .infinity, minHeight: 30)
+            .overlay {
+                HStack(spacing: 6) {
+                    if going { DeskRing(size: 14, color: ink) }
+                    Text(verbatim: title ?? label).lineLimit(3).minimumScaleFactor(0.6)
+                }
+            }
+            .scaledFont(16, .semibold)
+            .multilineTextAlignment(.center)
+            .accessibilityLabel(Text(verbatim: title ?? label))
         .foregroundStyle(ink)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -181,6 +202,6 @@ private struct Choices: View {
             return
         }
         sure = nil
-        model.onDesk { await $0.answer(item.key, card.qid, DeskSay(option: key)) }
+        model.deskAction(owner) { await $0.answer(item.key, card.qid, DeskSay(option: key), pendingID: card.id) }
     }
 }

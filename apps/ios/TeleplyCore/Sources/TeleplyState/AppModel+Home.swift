@@ -61,7 +61,7 @@ extension AppModel {
         return items
     }
 
-    private var homePlace: ChatKey? {
+    public var homePlace: ChatKey? {
         device.map { ChatKey(scope: scope, device: $0.id, app: "@desk", chat: "all") }
     }
 
@@ -105,20 +105,46 @@ extension AppModel {
     }
 
     /// Opens a made file: its conversation, and the file over it.
-    public func openMade(_ made: HomeMade) {
-        guard let device else { return }
+    public func openMade(_ made: HomeMade, onFailure: ((String) -> Void)? = nil) {
+        guard let device, !expired else { return }
         let target = ChatKey(scope: scope, device: device.id, app: made.item.app, chat: made.item.chat)
+        let session = clientGeneration
         open(made.item)
         let generation = sideBySide ? readingGeneration : pageGeneration
         let end = services.now() + 5_000
+        func failed(_ message: String) {
+            if let onFailure { onFailure(message) } else { notice = message }
+        }
         Task {
-            while current(generation), services.now() <= end {
-                if workspace.key == target, workspace.ready {
-                    workspace.openLinkedFile(made.file.path)
+            while current(generation), session == clientGeneration, !expired,
+                  scope == target.scope, self.device?.id == target.device {
+                let here = screen == .reading && app == target.app && chat?.id == target.chat
+                if here, let error {
+                    failed(error)
                     return
                 }
                 let left = end - services.now()
-                guard left > 0 else { return }
+                if left <= 0 {
+                    // A stalled history read also holds the progress line. Leave the iPad list's lane alone.
+                    if generation == readingGeneration { cancelReadingWork() } else { cancelWork() }
+                    live()
+                    failed(Labels.pick("打开文件超时，请重试", english: "Opening the file timed out. Try again."))
+                    return
+                }
+                if here, workspace.key == target, workspace.ready {
+                    guard made.file.open, !made.file.rest else {
+                        workspace.panel("files")
+                        return
+                    }
+                    workspace.openLinkedFile(made.file.path)
+                    if let read = workspace.linkRead {
+                        await read.value
+                        guard current(generation), session == clientGeneration, !expired, !read.isCancelled,
+                              workspace.key == target, workspace.linkRead == read else { return }
+                        if let error = workspace.error { failed(error) }
+                    }
+                    return
+                }
                 do { try await services.pacer.wait(.milliseconds(min(left, 50))) } catch { return }
             }
         }
@@ -209,7 +235,9 @@ extension AppModel {
         switch words.target {
         case .chat(let item, let quote):
             let key = ChatKey(scope: owner.scope, device: owner.device, app: item.app, chat: item.chat)
-            return await conversation.say(key, text: quoted(quote) + text, request: words.id, record: desk.record(item.key))
+            return await conversation.say(key, text: quoted(quote) + text, request: words.id, record: desk.record(item.key)) {
+                self.sayBox.uncertain(words.id)
+            }
         case .answer(let item, let qid):
             guard desk.record(item.key)?.cards.contains(where: { $0.qid == qid }) == true else {
                 return Labels.pick("问题已经不在了，没有发", english: "The question is gone; not sent")
@@ -232,24 +260,33 @@ extension AppModel {
             rememberFresh(app: app, folder: path, projectless: loose)
             return nil
         case .hand(let item, let target, let quote):
-            var passage = quote
-            if passage.isEmpty { passage = await desk.said(item.key) ?? "" }
-            guard !Task.isCancelled, homePlace == owner, !expired else { return changed }
-            let record = desk.record(item.key)
-            if passage.isEmpty { passage = record?.latest ?? "" }
-            let source = chat(of: item)
-            let body = sideChatRequestBody(parent: source, parentCwd: record?.cwd ?? "", app: target, text: text,
+            let body: JSONValue
+            if let frozen = words.handBody {
+                body = frozen
+            } else {
+                var passage = quote
+                if passage.isEmpty { passage = await desk.said(item.key) ?? "" }
+                guard !Task.isCancelled, homePlace == owner, !expired else { return changed }
+                let record = desk.record(item.key)
+                if passage.isEmpty { passage = record?.latest ?? "" }
+                body = sideChatRequestBody(parent: chat(of: item), parentCwd: record?.cwd ?? "", app: target, text: text,
                                            quote: String(passage.prefix(sideChatQuoteLimit)), requestID: words.id)
+                sayBox.rememberHand(body, for: words.id)
+            }
+            let parent = body["parent"]
+            var source = Chat(id: parent["id"].string(), title: parent["title"].string())
+            source.app = parent["app"].string()
+            source.folder = parent["folder"].string()
             do {
                 let result = try await client.createSideChat(device: owner.device, body: body)
                 // The old computer has already accepted the request. Never insert its child into another list.
                 guard homePlace == owner else { return nil }
                 _ = try addSideChat(result, source: source, targetApp: target, text: text, device: owner.device)
                 return nil
-            } catch let failure as SideChatFailure {
-                return failure.message
             } catch {
-                return SideChatFailure.classify(error).message
+                let failure = (error as? SideChatFailure) ?? SideChatFailure.classify(error)
+                if failure.kind == .inProgress || failure.kind == .noReply { sayBox.uncertain(words.id) }
+                return failure.message
             }
         }
     }

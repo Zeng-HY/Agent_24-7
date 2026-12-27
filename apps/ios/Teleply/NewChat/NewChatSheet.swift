@@ -375,7 +375,7 @@ private struct NewComposer: View {
         let uploading = uploads.contains { $0["status"].string() != "ready" }
         let folder = saved["folder"].string()
         // 创建并发送 waits for a project where the assistant needs one (handoff 3.4; the three are unchanged).
-        let canCreate = ready && !voice.active && !workspace.busy && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || extras > 0) && !uploading
+        let canCreate = ready && !voice.active && !workspace.busy && workspace.newPlan.reviewing == nil && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || extras > 0) && !uploading
             && (!folder.isEmpty || model.catalog.caps(app).newProjectless)
         VStack(alignment: .leading, spacing: 0) {
             if ready { AttachmentTiles(workspace: workspace, saved: saved) }
@@ -401,6 +401,15 @@ private struct NewComposer: View {
             HStack(spacing: 4) {
                 AttachButton(model: model, app: app, enabled: ready, onNew: true)
                 Spacer(minLength: 0)
+                Button("先策划") {
+                    focused = false
+                    workspace.reviewPlan()
+                }
+                .frame(minHeight: 44)
+                .foregroundStyle(Look.ink)
+                .disabled(!ready || voice.active || workspace.busy || !model.freshApps.contains(app)
+                          || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("new.plan")
                 Button {
                     guard canCreate else { return }
                     if !model.fixture { RecentFolders.remember(app, folder) }
@@ -429,6 +438,14 @@ private struct NewComposer: View {
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Palette.line, lineWidth: 1))
         // Files dragged in from another app join the first message, as they join a conversation's draft (12-15).
         .attachmentDrop(model: model, app: app, onNew: true)
+        .sheet(isPresented: Binding(
+            get: { ready && workspace.newPlan.reviewing != nil && workspace.newPlan.reviewing == workspace.key },
+            set: { if !$0 { workspace.newPlan.cancel() } }
+        )) {
+            if let owner = workspace.newPlan.reviewing {
+                NewPlanSheet(model: model, owner: owner)
+            }
+        }
     }
 }
 

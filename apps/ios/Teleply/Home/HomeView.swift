@@ -17,13 +17,15 @@ struct HomeView: View {
     @Namespace private var pictures
     @State private var keeper = BoardKeeper()
     @State private var moving: Chat?
+    @State private var group: DeskRow?
+    @State private var readingTop: CGFloat?
     @State private var left: Date?
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var ready: String?
     @State private var asked: Set<String> = []
 
     var body: some View {
-        let board = keeper.board(model.home, busy: stage.busy)
+        let board = keeper.board(model.home, busy: stage.busy, reading: readingTop != nil && !state.all)
         ZStack {
             if state.all {
                 AllThings(model: model, state: state)
@@ -39,15 +41,26 @@ struct HomeView: View {
         .environment(\.homePictures, still ? nil : pictures)
         .animation(still ? .easeInOut(duration: 0.2) : Look.move, value: state.all)
         .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
+        .environment(\.homeGroup, $group)
         .background(Look.desk)
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: board.things.map(\.id)) { state.moved = Date() }
-        .onChange(of: model.device?.id) { changedComputer() }
+        .onChange(of: model.homePlace) { changedComputer() }
         .onChange(of: state.typing) { _, on in if on { state.pulled = nil } }
         .onChange(of: model.chat?.id) { state.pulled = nil }
-        .onChange(of: state.all) { state.pulled = nil }
+        .onChange(of: state.all) {
+            state.pulled = nil
+            readingTop = nil
+            state.scrolledAway = false
+            position.scrollTo(edge: .bottom)
+        }
         .onChange(of: phase) { returned() }
         .task(id: model.desk.on ? model.device?.id : nil) { await firstPicture() }
+        .onChange(of: model.scope) { group = nil }
+        .sheet(item: $group) { row in
+            HomeGroupSheet(model: model, id: row.id)
+                .environment(state)
+        }
         .sheet(item: $moving) { chat in MoveToGroupSheet(model: model, chat: chat) }
         .alert("改名", isPresented: naming, presenting: state.naming) { row in
             TextField("名字", text: $state.name).accessibilityIdentifier("home.rename.name")
@@ -81,7 +94,7 @@ struct HomeView: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(state.scrolledAway ? .top : .bottom, for: .sizeChanges)
+        .defaultScrollAnchor(readingTop != nil || state.scrolledAway ? .top : .bottom, for: .sizeChanges)
         .scrollDisabled(stage.busy)
         .scrollIndicators(.hidden)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
@@ -90,8 +103,14 @@ struct HomeView: View {
         }
         .onScrollPhaseChange { _, next in
             keeper.phase = next
-            if next == .interacting { rest() }
-            if next == .idle { askForRows() }
+            if next == .interacting {
+                if readingTop == nil { readingTop = keeper.top }
+                rest()
+            }
+            if next == .idle {
+                if keeper.bottom { followBottom() }
+                askForRows()
+            }
         }
         .overlay {
             if empty && !model.homeFromMemory && !notes.shown {
@@ -111,6 +130,14 @@ struct HomeView: View {
             }
             .frame(maxWidth: 560)
             .padding(.leading, windowControlsInset)
+            // Even with no capsules, paint all the way through the system status area.
+            .frame(maxWidth: .infinity, minHeight: readingTop ?? 1, alignment: .top)
+            .background(Look.desk, ignoresSafeAreaEdges: .top)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { keeper.top = $0 }
+        }
+        .transaction { transaction in
+            // A taller header (e.g. reconnecting) can still grow without sliding the paper below it.
+            if readingTop != nil { transaction.scrollContentOffsetAdjustmentBehavior = .disabled }
         }
     }
 
@@ -149,9 +176,9 @@ struct HomeView: View {
     private func fileNumbers(_ board: HomeBoard) -> [String: Int] {
         var starts: [String: Int] = [:]
         var next = 0
-        for thing in board.things.prefix(80) where thing.fresh && !thing.made.isEmpty {
+        for thing in board.things.prefix(80) where !thing.unreadMade.isEmpty {
             starts[thing.id] = next
-            next += min(2, thing.made.count)
+            next += 1
         }
         return starts
     }
@@ -161,8 +188,17 @@ struct HomeView: View {
         if state.typing { state.rest() }
     }
 
+    private func followBottom() {
+        guard readingTop != nil || state.scrolledAway else { return }
+        readingTop = nil
+        state.scrolledAway = false
+        position.scrollTo(edge: .bottom)
+    }
+
     private func changedComputer() {
+        readingTop = nil
         state.clear()
+        group = nil
         moving = nil
         ready = nil
         asked = []
@@ -177,6 +213,7 @@ struct HomeView: View {
         guard Date().timeIntervalSince(since) >= 600, !state.typing else { return }
         state.turn(toAll: false)
         state.pulled = nil
+        readingTop = nil
         state.scrolledAway = false
         position.scrollTo(edge: .bottom)
     }
@@ -201,21 +238,23 @@ struct HomeView: View {
         if keeper.phase == .idle { askForRows() }
         guard keeper.phase == .interacting || keeper.phase == .decelerating else { return }
         // A folding question changes the visible end even with a stationary finger.
-        guard old.inset == new.inset, old.height == new.height else { return }
+        guard old.top == new.top, old.inset == new.inset, old.height == new.height else { return }
         if new.y < old.y && new.gap > 36 { state.scrolledAway = true }
-        if new.y > old.y && new.gap < 8 { state.scrolledAway = false }
+        if new.y > old.y && new.gap < 8 { followBottom() }
     }
 }
 
 private nonisolated struct PaperScroll: Equatable {
     let y: CGFloat
     let height: CGFloat
+    let top: CGFloat
     let inset: CGFloat
     let gap: CGFloat
 
     init(_ geometry: ScrollGeometry) {
         y = geometry.contentOffset.y
         height = geometry.contentSize.height
+        top = geometry.contentInsets.top
         inset = geometry.contentInsets.bottom
         gap = height - geometry.visibleRect.maxY + inset
     }
@@ -224,11 +263,21 @@ private nonisolated struct PaperScroll: Equatable {
 /// No observation: neither remembering the last board nor tracking a drag should invalidate all the rows.
 private final class BoardKeeper {
     private var last = HomeBoard()
+    var top: CGFloat = 1
     var bottom = true
     var phase: ScrollPhase = .idle
 
-    func board(_ live: HomeBoard, busy: Bool) -> HomeBoard {
-        if !busy { last = live }
+    func board(_ live: HomeBoard, busy: Bool, reading: Bool) -> HomeBoard {
+        guard !busy else { return last }
+        if reading {
+            // Keep the order under the finger. Apply removals and live text, defer arrivals to the bottom.
+            let current = Dictionary(live.things.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            last.things = last.things.compactMap { current[$0.id] }
+            last.asks = live.asks
+            last.going = live.going
+        } else {
+            last = live
+        }
         return last
     }
 }
@@ -236,6 +285,7 @@ private final class BoardKeeper {
 extension EnvironmentValues {
     @Entry var allBoard = HomeBoard()
     @Entry var allInset: CGFloat = 0
+    @Entry var homeGroup: Binding<DeskRow?> = .constant(nil)
     @Entry var homeMoving: Binding<Chat?> = .constant(nil)
     @Entry var homePictures: Namespace.ID? = nil
 }

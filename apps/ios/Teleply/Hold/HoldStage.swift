@@ -430,6 +430,7 @@ final class HoldStage {
     func reset() {
         permission?.cancel()
         owner = nil
+        typed = nil
         proposed = nil
         finding = nil
         note = nil

@@ -426,13 +426,79 @@ struct DeskLinkTests {
     }
 
     @Test func wordsThatWaitAreGivenOrTakenBack() async {
-        let link = await linked(DeskComputer.rec())
-        computer.answers { _, _ in DeskComputer.yes(#","rid":"r7""#) }
-        #expect(await link.queued("codex:a", "m1", now: true).rid == "r7")
-        _ = await link.queued("codex:a", "m1", now: false)
-        #expect(computer.bodies("queue").map { $0["do"].string() } == ["now", "drop"])
+        let rows = #","queue":[{"id":"m1","when":"held","can":["now","drop"]},{"id":"m2","when":"after","can":["drop"]},{"id":"m3","when":"step","can":[]}]"#
+        let link = await linked(DeskComputer.rec("running", 1, rows)), gate = Gate()
         computer.answers { _, _ in throw DeskComputer.Cut() }
         #expect(await link.queued("codex:a", "m1", now: true).text == "和电脑断开了")
+        computer.answers { _, _ in
+            await gate.wait()
+            return DeskComputer.yes(#","rid":"r7""#)
+        }
+        let give = Task { await link.queued("codex:a", "m1", now: true) }
+        #expect(await soon { computer.bodies("queue").count == 2 })
+        #expect(await link.queued("codex:a", "m1", now: false).ok == false)
+        await gate.open()
+        #expect(await give.value.rid == "r7")
+        #expect(await link.queued("codex:a", "m1", now: true).ok == false)
+        #expect(await link.queued("codex:a", "m2", now: true).ok == false)
+        #expect(await link.queued("codex:a", "m3", now: false).ok == false)
+        #expect(await link.queued("codex:a", "m2", now: false).ok)
+        #expect(computer.bodies("queue").map { $0["do"].string() } == ["now", "now", "drop"])
+    }
+
+    @Test func stopIsForOneTurnAndOnlyOnce() async {
+        let link = await linked(DeskComputer.rec()), gate = Gate()
+        computer.answers { _, _ in
+            await gate.wait()
+            return DeskComputer.yes(#","how":"step""#)
+        }
+        #expect(await link.stop("codex:a", turn: "older").ok == false)
+        let first = Task { await link.stop("codex:a", turn: "t") }
+        #expect(await soon { computer.bodies("stop").count == 1 })
+        await time.advance(4_500)
+        #expect(await link.stop("codex:a", turn: "t").ok == false)
+        let next = DeskComputer.rec("running", 2).replacingOccurrences(of: #""turn":"t""#, with: #""turn":"next""#)
+        await bring(link, "change", #"{"seq":2,"put":[\#(next)]}"#)
+        await gate.open()
+        #expect(await first.value.moment == "step")
+        #expect(link.record("codex:a")?.stopping == false)
+        #expect(await link.stop("codex:a", turn: "t").ok == false)
+        #expect(computer.bodies("stop").count == 1)
+    }
+
+    @Test func anOldApprovalCannotConfirmOrHideItsReplacement() async {
+        let approval = #"{"qid":"codex:a:q","id":"p1","kind":"approval","questions":[{"id":"q","options":[{"key":"allow","danger":true},{"key":"deny"}]}]}"#
+        let link = await linked(DeskComputer.rec("waiting", 1, #","cards":[\#(approval)]"#)), gate = Gate()
+        computer.answers { _, _ in
+            await gate.wait()
+            return DeskComputer.yes()
+        }
+        let first = Task { await link.answer("codex:a", "codex:a:q", DeskSay(option: "allow"), pendingID: "p1") }
+        #expect(await soon { computer.bodies("answer").count == 1 })
+        let newCard = approval.replacingOccurrences(of: "p1", with: "p2")
+        let next = DeskComputer.rec("waiting", 2, #","cards":[\#(newCard)]"#)
+        await bring(link, "change", #"{"seq":2,"put":[\#(next)]}"#)
+        await gate.open()
+        #expect(await first.value.ok)
+        #expect(link.record("codex:a")?.cards.first?.id == "p2")
+        #expect(await link.answer("codex:a", "codex:a:q", DeskSay(option: "allow"), pendingID: "p1").ok == false)
+        #expect(await link.answer("codex:a", "codex:a:q", DeskSay(option: "deny"), pendingID: "p2").ok)
+        #expect(computer.bodies("answer").map { $0["option_key"].string() } == ["allow", "deny"])
+        #expect(computer.bodies("answer").map { $0["pending_id"].string() } == ["p1", "p2"])
+    }
+
+    @Test func aRetryKeepsItsNumberOnlyForTheSameVersionAndAnswers() async {
+        let link = await linked(DeskComputer.asking)
+        computer.answers { _, _ in throw DeskComputer.Cut() }
+        let a = DeskSay.Said(keys: ["1", "2"]), b = DeskSay.Said(text: "备注")
+        for answer in [DeskSay(answers: ["a": a, "b": b]), DeskSay(answers: ["b": b, "a": a])] {
+            _ = await link.answer("codex:a", "codex:a:q", answer, pendingID: "p1")
+        }
+        let next = DeskComputer.asking.replacingOccurrences(of: "p1", with: "p2")
+        await bring(link, "snapshot", DeskComputer.picture([next], seq: 2))
+        _ = await link.answer("codex:a", "codex:a:q", DeskSay(answers: ["a": a, "b": b]), pendingID: "p2")
+        let ids = computer.bodies("answer").map { $0["request_id"].string() }
+        #expect(ids.count == 3 && ids[0] == ids[1] && ids[0] != ids[2])
     }
 
     @Test func whatEndsBeforeOnesEyesIsSeenAndTheComputerLearnsIt() async {
