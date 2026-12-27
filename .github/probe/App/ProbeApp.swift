@@ -102,9 +102,12 @@ nonisolated struct Box: Equatable {
 @Observable
 final class Bench {
     /// 0: as the app has it: the lower end keeps its place at the lower end. 1 and 2: the upper place is kept always; when the end has moved
-    /// away, the list goes after it, 1 by its edge, 2 by numbers.
+    /// away, the list goes after it, 1 by its edge, 2 by numbers. 3: at the lower end it sticks to the bar, but while rows change places the
+    /// upper place is kept and the list goes after its end, as in 1.
     let way = UserDefaults.standard.integer(forKey: "way")
-    var rows = (0..<24).map { "r\($0)" }
+    var rows = (0..<(UserDefaults.standard.object(forKey: "rows") == nil ? 24 : UserDefaults.standard.integer(forKey: "rows"))).map { "r\($0)" }
+    /// Way 3: rows are changing places right now.
+    var moving = false
     var open: [String: Int] = [:]
     var staysTop = false
     var scrolledAway = false
@@ -127,6 +130,7 @@ final class Bench {
 
     var anchor: UnitPoint {
         if way == 0 { return scrolledAway || staysTop ? .top : .bottom }
+        if way == 3 { return !older && (scrolledAway || staysTop || moving) ? .top : .bottom }
         return older ? .bottom : .top
     }
 
@@ -140,6 +144,8 @@ final class Bench {
             try? await Task.sleep(for: .seconds(1.4))
             count += 1
             note = "\(count)|\(name)|\(before) -> \(facts)|\(sampler.end())"
+            moving = false
+            older = false
         }
     }
 
@@ -170,6 +176,7 @@ final class Bench {
                     if tall > below && tall > above { position.scrollTo(id: id, anchor: .top) }
                 }
             } else {
+                moving = true
                 // Just as far as it needs to be seen whole, and never with its name off the screen.
                 lift = min(max(0, tall - below), max(0, above))
                 staysTop = true
@@ -190,6 +197,7 @@ final class Bench {
             } else {
                 let drop = max(0, tall - max(0, box.gap))
                 lift = 0
+                moving = true
                 staysTop = box.gap - tall >= 8
                 withAnimation(move) {
                     open[id] = nil
@@ -231,6 +239,7 @@ final class Bench {
     func scrolled(_ old: Box, _ new: Box) {
         box = new
         if old.gap >= 8 && new.gap < 8 { staysTop = false }
+        if moving, old.height != new.height { moving = false }
         guard phase == .interacting || phase == .decelerating else {
             if way > 0, old.height != new.height || old.inset != new.inset { follow(new) }
             return
@@ -308,9 +317,41 @@ struct HomePage: View {
                         bench.rows.insert(contentsOf: (0..<10).map { "o\($0)" }, at: 0)
                     }
                 }
+                button("gone") {
+                    let id = bench.middle(0.5)
+                    bench.act("gone \(id)", bench.near(id)) {
+                        bench.older = false
+                        bench.moving = true
+                        let drop = max(0, 68 - max(0, bench.box.gap))
+                        if bench.way == 2, drop > 0 { withAnimation(move) { bench.position.scrollTo(y: bench.box.top - drop) } }
+                        bench.changes += 1
+                        bench.rows.removeAll { $0 == id }
+                    }
+                }
+                button("above") {
+                    bench.act("a row above the glass goes", bench.near(bench.middle(0.5))) {
+                        bench.older = true
+                        if bench.way == 0 { bench.changes += 1 }
+                        bench.rows.removeFirst()
+                    }
+                }
+                button("both") {
+                    bench.act("older rows and a new one", bench.near(bench.middle(0.5))) {
+                        bench.older = true
+                        bench.rows.insert(contentsOf: (0..<10).map { "b\($0)" }, at: 0)
+                        bench.rows.append("bn")
+                    }
+                }
+                button("fill") {
+                    bench.act("the first rows of all", ["r0", "r20", "r23"]) {
+                        bench.older = true
+                        bench.rows = (0..<24).map { "r\($0)" }
+                    }
+                }
                 button("new") {
                     bench.act("a new row", bench.near(bench.shown.last ?? "")) {
                         bench.older = false
+                        bench.moving = true
                         bench.changes += 1
                         bench.rows.append("n\(bench.changes)")
                     }
@@ -319,6 +360,7 @@ struct HomePage: View {
                     let id = bench.middle(0.5)
                     bench.act("swap \(id)", bench.near(id)) {
                         bench.older = false
+                        bench.moving = true
                         bench.changes += 1
                         bench.rows.removeAll { $0 == id }
                         bench.rows.append(id)
@@ -337,7 +379,7 @@ struct HomePage: View {
     }
 
     private func button(_ name: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(verbatim: name).font(.system(size: 8)).frame(width: 34, height: 34).background(Color.yellow) }
+        Button(action: run) { Text(verbatim: name).font(.system(size: 7)).frame(width: 26, height: 34).background(Color.yellow) }
             .accessibilityIdentifier("do." + name)
     }
 }

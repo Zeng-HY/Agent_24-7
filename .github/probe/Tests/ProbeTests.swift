@@ -70,6 +70,25 @@ final class ProbeTests: XCTestCase {
     @MainActor func testPaths0() { paths(0) }
     @MainActor func testPaths1() { paths(1) }
     @MainActor func testPaths2() { paths(2) }
+    @MainActor func testPaths3() { paths(3) }
+
+    /// Rows that leave, rows above the glass, lists that do not fill it.
+    @MainActor private func more(_ way: Int) {
+        let end = launch(["-way", String(way)])
+        for name in ["gone", "gone", "both", "above", "gone"] { say(end, "way\(way) end", name) }
+        let middle = launch(["-way", String(way)])
+        away(middle, 260, 2)
+        for name in ["gone", "above", "above", "home"] { say(middle, "way\(way) middle", name) }
+        let short = launch(["-way", String(way), "-rows", "4"])
+        for name in ["new", "gone", "swap", "fit", "fold", "ask", "ask", "cap", "cap", "older"] { say(short, "way\(way) short", name) }
+        let empty = launch(["-way", String(way), "-rows", "0"])
+        for name in ["fill", "new"] { say(empty, "way\(way) empty", name) }
+    }
+
+    @MainActor func testMore0() { more(0) }
+    @MainActor func testMore1() { more(1) }
+    @MainActor func testMore2() { more(2) }
+    @MainActor func testMore3() { more(3) }
 
     /// Rows under the clock when no capsule stands at the top.
     @MainActor func testEdges() {
