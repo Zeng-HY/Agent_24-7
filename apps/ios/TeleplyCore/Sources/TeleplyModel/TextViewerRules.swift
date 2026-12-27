@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Stage C's rules (file-preview design §6.2, §5.4, §5.6, §5.7): when code is highlighted, the code page's address and
 /// the files it may load, the table's RFC 4180 text, a zip's listing, and a media stream's address and cookie. Pure, so

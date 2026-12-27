@@ -10,7 +10,8 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: ios-check
+  # "[core]" in the commit message: only the Linux job, without stopping the Macs of the push before it.
+  group: ios-check-${{ contains(github.event.head_commit.message, '[core]') && github.run_id || 'all' }}
   cancel-in-progress: true
 jobs:
   core:
@@ -39,6 +40,7 @@ jobs:
 
   app:
     name: The app, on the large phone and the iPad
+    if: "!contains(github.event.head_commit.message, '[core]')"
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -97,7 +99,7 @@ jobs:
 
   more:
     name: Dark, English, large text, the small phone
-    if: contains(github.event.head_commit.message, '[shots]')
+    if: contains(github.event.head_commit.message, '[shots]') && !contains(github.event.head_commit.message, '[core]')
     runs-on: macos-26
     timeout-minutes: 120
     steps:

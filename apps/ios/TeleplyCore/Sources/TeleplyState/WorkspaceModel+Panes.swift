@@ -1,5 +1,8 @@
 import Foundation
 import TeleplyModel
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Where a file's bytes stream from for the system player, and the sign-in cookie that player must send itself (§6.2).
 public struct MediaSource {
