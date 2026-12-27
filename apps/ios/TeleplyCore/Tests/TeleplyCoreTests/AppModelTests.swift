@@ -287,8 +287,11 @@ struct AppModelTests {
         // The list is read again, but its rows stay usable meanwhile (12-06: taps did nothing until it was back).
         #expect(model.listRefreshing)
         #expect(!model.listPageBusy)
+        // The page slides out meanwhile and still says which conversation it shows.
+        #expect(model.screen == .chats && model.openItem != nil)
         await model.settle()
         #expect(!model.listRefreshing && !model.busy && !model.chats.isEmpty)
+        #expect(model.openItem == nil)
     }
 
     @Test func olderMessagesComeBeforeAndSearchFindsAndJumps() async {

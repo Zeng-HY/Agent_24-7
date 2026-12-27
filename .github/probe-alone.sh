@@ -62,6 +62,10 @@ gaps 0 0 a little above the end
 quick 0 0 one after the other
 small 0 5 short list
 computer 0 0 another computer
+more 0 0 further lines
+more 520 0 further lines in the middle
+all 0 0 all and back
+begins 0 0 begun with a conversation
 glue 0 0 system
 menu 0 0 menu
 STEPS

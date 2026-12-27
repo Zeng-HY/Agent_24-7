@@ -45,9 +45,10 @@ extension AppModel {
     }
 
     /// The open conversation the way the first page knows it. Nil when none is open, and on the page of one the computer still
-    /// makes.
+    /// makes. [back] changes the screen at the tap and forgets the conversation when its page has slid out: until then that page
+    /// goes on showing the same one.
     public var openItem: DeskItem? {
-        guard screen == .reading, let chat, !isNewPage(chat.id) else { return nil }
+        guard let chat, !isNewPage(chat.id) else { return nil }
         let key = rowKey(chat)
         return row(of: key)?.items.first { $0.key == key } ?? DeskItem(key: key, title: chat.title, at: chat.updated)
     }

@@ -7,6 +7,8 @@ import TeleplyState
 struct HomeBar: View {
     let model: AppModel
     @Bindable var state: HomeState
+    /// A conversation slides over this page or away from it, or a finger draws it aside (HomeView).
+    var slides = false
     @Environment(HoldStage.self) private var stage
     @Environment(\.homeBeside) private var beside
     @Environment(\.accessibilityReduceMotion) private var still
