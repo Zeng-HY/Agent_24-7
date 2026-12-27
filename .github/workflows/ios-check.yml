@@ -249,3 +249,24 @@ jobs:
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: probe, ENDED: "${{ steps.probe.outcome }}" }
         run: bash .github/hand-over.sh
+
+  probe-15:
+    name: How a scroll view keeps its place, with plain rows
+    if: contains(github.event.head_commit.message, '[probe]')
+    runs-on: macos-15
+    timeout-minutes: 40
+    env: { SHOT_RUNTIMES: iOS-26-2, DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer, SHOT_DEVICES: "iPhone 17 Pro Max" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Measure
+        id: probe
+        shell: bash
+        env: { WHAT: probe-15 }
+        run: bash .github/probe.sh
+      - name: Hand over what probe-15 found
+        if: always() && steps.probe.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: probe-15, ENDED: "${{ steps.probe.outcome }}" }
+        run: bash .github/hand-over.sh
