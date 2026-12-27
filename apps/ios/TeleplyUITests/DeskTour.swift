@@ -208,6 +208,162 @@ final class DeskTour: XCTestCase {
         w.snap("home")
     }
 
+    // MARK: One finger does one thing (design §2.7)
+
+    /// The bar is pulled, wherever on it the finger starts: the button under it hears nothing of that.
+    @MainActor func testFingerBar() {
+        let w = launch()
+        let answer = w.element("home.answer.1200")
+        if w.hittable(answer, "home.answer.1200") {
+            w.pull(answer, dy: -52)
+            if !w.element("home.all.page").waitForExistence(timeout: 3) { XCTFail("Pulled up by an answer, the bar did not open All") }
+            w.snap("finger-bar-up")
+            if w.element("home.all.page").exists { w.tap("home.all") }
+            if !w.element("home.answer.1200").waitForExistence(timeout: 3) { XCTFail("Pulling the bar up also gave the answer") }
+        }
+        let text = w.element("home.bar.text")
+        if w.hittable(text, "home.bar.text") {
+            w.pull(text, dy: -52)
+            if !w.element("home.all.page").waitForExistence(timeout: 3) { XCTFail("Pulled up by its words, the bar did not open All") }
+            w.noKeyboard("Pulling the bar up")
+            w.pull(w.element("home.bar.text"), dy: 52)
+            if !w.element("home.question").waitForExistence(timeout: 3) { XCTFail("Pulled down, All did not go back") }
+            w.noKeyboard("Pulling All down")
+        }
+        // The question's own words, which open its conversation when they are tapped.
+        if let question = w.ready("home.question") {
+            let words = question.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+            words.press(forDuration: 0.05, thenDragTo: words.withOffset(CGVector(dx: 0, dy: 52)))
+            w.settle()
+            if !question.waitForNonExistence(timeout: 2) { XCTFail("Pulled down, the question did not fold") }
+            w.stillHome("Pulling the question down")
+            w.snap("finger-bar-down")
+        }
+    }
+
+    @MainActor func testFingerRows() {
+        let w = launch(voice: "押金那条再问细一点")
+        let row = w.element("home.thing.deepseek:rent"), away = w.element("home.away.one:deepseek:rent")
+        guard w.hittable(row, "lease") else { return }
+        w.pull(row, dx: 150)
+        w.stillHome("A swipe to the right")
+        w.pull(row, dx: -110)
+        if w.wait(away, "Put Away", timeout: 2) {
+            w.snap("finger-row-open")
+            w.pull(row, dx: 110)
+            if away.exists && away.isHittable { XCTFail("A pulled row does not go back the way it came") }
+        }
+        w.stillHome("Pulling a row back")
+        // Held and let go: said, and not opened as well.
+        row.press(forDuration: 1.6)
+        _ = w.ready("say.line", timeout: 2)
+        w.stillHome("A hold on a row")
+        w.tap("say.stop")
+        // With the keyboard up a long press puts it away, and that is all it does.
+        w.tap("home.bar.text")
+        if w.wait(w.app.keyboards.firstMatch, "keyboard"), w.hittable(row, "lease") {
+            row.press(forDuration: 0.9)
+            w.settle()
+            w.noKeyboard("A long press on a row")
+            w.stillHome("A long press that puts the keyboard away")
+            if w.element("say.line").exists { XCTFail("A long press that puts the keyboard away also spoke") }
+        }
+        w.snap("finger-rows")
+    }
+
+    @MainActor func testFingerPage() {
+        let w = launch(voice: "缺页码的那 3 条，再帮我查一遍")
+        w.tap("home.thing.obj:paper")
+        let card = w.element("page.made.0")
+        if w.hittable(card, "page.made.0") { card.press(forDuration: 1.6) }
+        _ = w.ready("say.line", timeout: 2)
+        if !w.element("page.bar").exists { XCTFail("A hold on a file also opened it") }
+        w.tap("say.stop")
+        // Far to the right while it is held, as to another assistant: the page must not go back with the finger.
+        let words = w.app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "47 条都改好了")).firstMatch
+        if w.hittable(words, "the answer") {
+            let from = words.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            w.duringHold("finger-page-slide", duration: 2.4, delay: 1.7)
+            from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 210, dy: 0)), withVelocity: .default, thenHoldForDuration: 1)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            _ = w.ready("say.line", timeout: 2)
+            if !w.element("page.title").exists { XCTFail("Sliding to an assistant also went back") }
+            w.tap("say.stop")
+        }
+        // The system's own way back is still there.
+        let edge = w.app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: w.app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        if !w.element("home.bar").waitForExistence(timeout: 3) { XCTFail("The swipe back is gone") }
+        w.stillHome("The swipe back")
+    }
+
+    /// The work under a held passage comes to its end: nothing moves, and nothing stays dark.
+    @MainActor func testFingerWork() {
+        let w = launch(voice: "缺页码的那 3 条，再帮我查一遍")
+        w.tap("home.thing.obj:paper")
+        let bar = w.element("page.bar.text")
+        if w.hittable(bar, "page.bar.text") { bar.press(forDuration: 1.6) }
+        _ = w.ready("say.line", timeout: 2)
+        guard w.ready("page.stop", timeout: 6) != nil else { return }
+        let words = w.app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "47 条都改好了")).firstMatch
+        if w.hittable(words, "the answer") {
+            w.duringHold("finger-work-early", duration: 13, delay: 1.5)
+            w.duringHold("finger-work-late", duration: 13, delay: 12)
+            words.press(forDuration: 13)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
+        _ = w.ready("say.line", timeout: 3)
+        w.tap("say.stop")
+        w.snap("finger-work-after")
+        w.tap("page.made.0")
+        if !w.element("page.bar").waitForNonExistence(timeout: 4) { XCTFail("After the hold the page no longer listens") }
+    }
+
+    /// The second of two quick taps meets something that has only just come.
+    @MainActor func testFingerTwice() {
+        let w = launch()
+        let all = w.element("home.all")
+        if w.hittable(all, "home.all") {
+            all.doubleTap()
+            w.settle()
+            if !w.element("home.all.page").exists { XCTFail("Two quick taps went to All and back") }
+            w.tap("home.all")
+        }
+        let unfold = w.element("home.unfold.obj:paper")
+        if w.hittable(unfold, "home.unfold.obj:paper") {
+            unfold.doubleTap()
+            w.settle()
+            if !w.element("home.line.claude:extension").exists { XCTFail("Two quick taps unfolded the row and folded it again") }
+            w.stillHome("Two quick taps on the number")
+        }
+        w.snap("finger-twice")
+    }
+
+    /// Every movement of the new look, one after the other, for a film of them (.github/motion.sh). Nothing is checked here.
+    @MainActor func testMotion() {
+        let w = launch()
+        w.tap("home.all")
+        w.tap("all.sort.who")
+        w.tap("all.sort.state")
+        w.tap("home.all")
+        w.tap("home.unfold.obj:paper")
+        w.tap("home.unfold.obj:paper")
+        w.tap("home.bar.text")
+        w.type("论文", in: w.element("home.field"))
+        if let list = w.ready("home") { list.swipeDown() }
+        w.settle()
+        if let list = w.ready("home") { list.swipeUp() }
+        w.tap("home.answer.1200")
+        w.putAway(shots: false)
+        w.tap("home.capsule.0")
+        _ = w.ready("page.bar")
+        // Black while it works, white when it is through.
+        Thread.sleep(forTimeInterval: 16)
+        w.tap("page.bar.text")
+        if let bar = w.app.navigationBars.buttons.allElementsBoundByIndex.first { bar.tap() }
+        w.settle()
+    }
+
     @MainActor func testPad() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "Requires a two-column iPad")
         let w = launch("pad", voice: "第四天早上改成十点再出门")
@@ -278,6 +434,24 @@ final class DeskTour: XCTestCase {
         settle()
     }
 
+    /// A quick pull that begins in the middle of [target].
+    func pull(_ target: XCUIElement, dx: CGFloat = 0, dy: CGFloat = 0) {
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)))
+        settle()
+    }
+
+    /// [what] was not meant to open anything.
+    func stillHome(_ what: String) {
+        if element("page.title").exists { XCTFail("\(what) also opened a conversation") }
+        if element("home.all.page").exists { XCTFail("\(what) also opened All") }
+        if app.sheets.firstMatch.exists || app.alerts.firstMatch.exists { XCTFail("\(what) also opened a panel") }
+    }
+
+    func noKeyboard(_ what: String) {
+        if app.keyboards.firstMatch.exists { XCTFail("\(what) left the keyboard on the screen") }
+    }
+
     func putAway(shots: Bool = true) {
         let row = element("home.thing.deepseek:rent")
         guard hittable(row, "lease") else { return }
@@ -306,7 +480,7 @@ final class DeskTour: XCTestCase {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
     }
 
-    private func duringHold(_ page: String, duration: TimeInterval, delay: TimeInterval) {
+    func duringHold(_ page: String, duration: TimeInterval, delay: TimeInterval) {
         let start = Date()
         // The timer must run during the synchronous gesture. Only the screen and attachment belong to the main actor.
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in

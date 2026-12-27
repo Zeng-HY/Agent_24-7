@@ -66,9 +66,24 @@ jobs:
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: app, ENDED: "${{ steps.build.outcome }}" }
         run: bash .github/hand-over.sh
+      - name: One finger does one thing, on the iPhone 17 Pro Max
+        id: fingers
+        if: contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
+        timeout-minutes: 30
+        shell: bash
+        env:
+          WHAT: shots-fingers
+          SHOT_DEVICES: "iPhone 17 Pro Max"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerTwice"
+        run: bash .github/walk.sh
+      - name: Hand over what the finger met
+        if: always() && steps.fingers.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-fingers, ENDED: "${{ steps.fingers.outcome }}" }
+        run: bash .github/hand-over.sh
       - name: Walk through it on the iPhone 17 Pro Max
         id: max
-        if: contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
+        if: always() && contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
         timeout-minutes: 45
         shell: bash
         env:
@@ -80,6 +95,18 @@ jobs:
         if: always() && steps.max.outcome != 'skipped'
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: shots-max, ENDED: "${{ steps.max.outcome }}" }
+        run: bash .github/hand-over.sh
+      - name: Film the movements
+        id: motion
+        if: always() && contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
+        timeout-minutes: 30
+        shell: bash
+        env: { WHAT: shots-motion }
+        run: bash .github/motion.sh
+      - name: Hand over the pictures of the film
+        if: always() && steps.motion.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-motion, ENDED: "${{ steps.motion.outcome }}" }
         run: bash .github/hand-over.sh
       - name: Walk through it on the iPad mini
         id: pad

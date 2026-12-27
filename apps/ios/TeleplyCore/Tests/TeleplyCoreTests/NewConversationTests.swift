@@ -150,7 +150,7 @@ struct NewConversationTests {
 
 extension AppModel {
     /// The sidebar read that says which apps the computer has, done.
-    func loadTreeAndSettle() async {
+    @MainActor func loadTreeAndSettle() async {
         loadTree(force: true)
         await settle()
     }
