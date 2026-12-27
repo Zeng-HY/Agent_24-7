@@ -69,7 +69,7 @@ jobs:
         env:
           WHAT: shots-fingers
           SHOT_DEVICES: "iPhone 18 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerGlide DeskTour/testFingerOld"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerBack DeskTour/testFingerGlide DeskTour/testFingerOld"
         run: bash .github/walk.sh
       - name: Hand over what the finger met
         if: always() && steps.fingers.outcome != 'skipped'
@@ -122,9 +122,9 @@ jobs:
   probe:
     name: How a scroll view keeps its place, with plain rows
     if: contains(github.event.head_commit.message, '[probe]')
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 40
-    env: { SHOT_RUNTIMES: iOS-27-0, SHOT_DEVICES: "iPhone 18 Pro Max" }
+    env: { SHOT_RUNTIMES: iOS-26-5, SHOT_DEVICES: "iPhone 17 Pro Max" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -167,7 +167,7 @@ jobs:
         env:
           WHAT: shots-fingers-26
           SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerGlide DeskTour/testFingerOld"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerBack DeskTour/testFingerGlide DeskTour/testFingerOld"
         run: bash .github/walk.sh
       - name: Hand over what the finger met
         if: always() && steps.fingers.outcome != 'skipped'

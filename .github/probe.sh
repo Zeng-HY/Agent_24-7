@@ -12,8 +12,12 @@ import json, sys
 key, name = sys.argv[1:]
 found = [d for one, all in json.load(sys.stdin)["devices"].items() for d in all if one.endswith(key) and d["name"] == name]
 print(found[0]["udid"])' "$SHOT_RUNTIMES" "$SHOT_DEVICES")
+xcrun simctl boot "$udid" 2>/dev/null || true
+xcrun simctl bootstatus "$udid" -b | tail -1
+xcrun simctl status_bar "$udid" override --time 9:41 || true
 status=0
-xcodebuild test -project .github/probe/Probe.xcodeproj -scheme Probe -destination "platform=iOS Simulator,id=$udid" \
-  -derivedDataPath "$RUNNER_TEMP/probe" -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$out/$WHAT.log" | grep -E "error:|PROBE|\*\* " || status=$?
+TEST_RUNNER_SHOTS_DIR="$out" xcodebuild test -project .github/probe/Probe.xcodeproj -scheme Probe -destination "platform=iOS Simulator,id=$udid" \
+  -derivedDataPath "$RUNNER_TEMP/probe" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+  -collect-test-diagnostics never COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$out/$WHAT.log" | grep -E "error:|PROBE|\*\* " || status=$?
 grep -E "PROBE" "$out/$WHAT.log" > "$out/$WHAT.txt" || true
 grep -q "TEST SUCCEEDED" "$out/$WHAT.log"

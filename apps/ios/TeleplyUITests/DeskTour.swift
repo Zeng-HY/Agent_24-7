@@ -420,6 +420,21 @@ final class DeskTour: XCTestCase {
         w.snap("finger-stay-after")
     }
 
+    /// Left while the list is scrolled up, the first page comes back at its lower end, with the question open again.
+    @MainActor func testFingerBack() {
+        let w = launch()
+        guard let list = w.ready("home") else { return }
+        list.swipeDown(velocity: .slow)
+        list.swipeDown(velocity: .slow)
+        if !w.element("home.question").waitForNonExistence(timeout: 2) { XCTFail("Scrolled up, the question did not fold") }
+        w.tap("home.all")
+        _ = w.ready("home.all.page")
+        w.tap("home.all")
+        if !w.element("home.question").waitForExistence(timeout: 3) { XCTFail("Back from All, the question stayed folded") }
+        if !w.element("home.thing.obj:paper").isHittable { XCTFail("Back from All, the list is not at its lower end") }
+        w.snap("finger-back")
+    }
+
     /// The finger that stops a gliding list is no hold. The machine may let the list come to rest first, so this is only looked at.
     @MainActor func testFingerGlide() {
         let w = launch(voice: "这句不该出现")

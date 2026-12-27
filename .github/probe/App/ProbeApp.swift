@@ -8,7 +8,11 @@ import UIKit
 struct ProbeApp: App {
     var body: some Scene {
         WindowGroup {
-            if UserDefaults.standard.string(forKey: "page") == "chat" { ChatPage() } else { HomePage() }
+            switch UserDefaults.standard.string(forKey: "page") {
+            case "chat": ChatPage()
+            case "dark": DarkStart()
+            default: HomePage()
+            }
         }
     }
 }
@@ -96,8 +100,10 @@ final class Bench {
     var open: [String: Int] = [:]
     var staysTop = false
     var scrolledAway = false
-    var ask = false
-    var capsules = 2
+    var ask = UserDefaults.standard.bool(forKey: "ask")
+    var capsules = UserDefaults.standard.object(forKey: "capsules") == nil ? 2 : UserDefaults.standard.integer(forKey: "capsules")
+    /// The least height of the bar at the top when no capsule stands in it.
+    let edge = CGFloat(UserDefaults.standard.integer(forKey: "edge"))
     var all = false
     var note = "0"
     var position = ScrollPosition(idType: String.self, edge: .bottom)
@@ -210,7 +216,7 @@ struct HomePage: View {
         .onScrollPhaseChange { _, next in bench.phase = next }
         .accessibilityIdentifier("list")
         .safeAreaBar(edge: .top, spacing: 0) {
-            Color.gray.opacity(0.3).frame(height: CGFloat(bench.capsules) * 56)
+            Color.gray.opacity(bench.capsules == 0 ? 0 : 0.3).frame(height: max(bench.edge, CGFloat(bench.capsules) * 56))
         }
     }
 
@@ -227,6 +233,11 @@ struct HomePage: View {
                     bench.act("swap \(id)", bench.near(middle(0.8))) { bench.rows.removeAll { $0 == id }; bench.rows.append(id) }
                 }
                 button("ask") { bench.act("ask", bench.near(middle(0.3))) { withAnimation(grow) { bench.ask.toggle() } } }
+                button("askend") {
+                    bench.act("askend", bench.near(middle(0.3))) {
+                        withAnimation(grow) { bench.ask.toggle(); bench.scrolledAway = false; bench.position.scrollTo(edge: .bottom) }
+                    }
+                }
                 button("cap") { bench.act("cap", bench.near(middle(0.6))) { withAnimation(move) { bench.capsules = bench.capsules == 2 ? 1 : 2 } } }
                 button("all") { bench.act("all", ["r12", bench.rows.last ?? ""]) { withAnimation(grow) { bench.all.toggle() } } }
             }
@@ -241,7 +252,7 @@ struct HomePage: View {
     }
 
     private func button(_ name: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(verbatim: name).font(.system(size: 9)).frame(width: 44, height: 34).background(Color.yellow) }
+        Button(action: run) { Text(verbatim: name).font(.system(size: 9)).frame(width: 40, height: 34).background(Color.yellow) }
             .accessibilityIdentifier("do." + name)
     }
 }
@@ -354,5 +365,131 @@ struct ChatPage: View {
     private func button(_ name: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) { Text(verbatim: name).font(.system(size: 9)).frame(width: 50, height: 34).background(Color.yellow) }
             .accessibilityIdentifier("do." + name)
+    }
+}
+
+// MARK: A black page over a light one, and the clock above it
+
+struct DarkStart: View {
+    @State private var path: [Int] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List(0..<30, id: \.self) { n in Text(verbatim: "light \(n)") }
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: Int.self) { _ in DarkPage() }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(0.8))
+            path = [1]
+        }
+    }
+}
+
+struct DarkPage: View {
+    private let way = UserDefaults.standard.integer(forKey: "way")
+    @State private var dark = true
+
+    var body: some View {
+        let page = ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(0..<40, id: \.self) { n in Text(verbatim: "p\(n) some words that stand there").foregroundStyle(Color.primary) }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .background(dark ? Color.black : Color.white)
+        .safeAreaBar(edge: .top) { Text(verbatim: "").frame(height: 0) }
+        .safeAreaBar(edge: .bottom) { Button { dark.toggle() } label: { Color.gray.frame(height: 60) }.accessibilityIdentifier("do.turn") }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarRole(.editor)
+        .toolbar { ToolbarItem(placement: .principal) { Text(verbatim: "way \(way)") } }
+        .environment(\.colorScheme, dark ? .dark : .light)
+        switch way {
+        case 1: page.toolbarBackgroundVisibility(dark ? .visible : .automatic, for: .navigationBar).toolbarColorScheme(dark ? .dark : nil, for: .navigationBar)
+        case 2: page.toolbarBackground(dark ? Color.black : Color.white, for: .navigationBar).toolbarBackgroundVisibility(dark ? .visible : .automatic, for: .navigationBar)
+                .toolbarColorScheme(dark ? .dark : nil, for: .navigationBar)
+        case 3, 4, 5: page.toolbarColorScheme(dark ? .dark : nil, for: .navigationBar).background { BarStyle(dark: dark, way: way) }
+        case 6: page.toolbarColorScheme(dark ? .dark : nil, for: .navigationBar).background { ClockWindow(dark: dark) }
+        case 7: page.preferredColorScheme(dark ? .dark : nil)
+        default: page.toolbarColorScheme(dark ? .dark : nil, for: .navigationBar)
+        }
+    }
+}
+
+struct BarStyle: UIViewControllerRepresentable {
+    let dark: Bool
+    let way: Int
+
+    func makeUIViewController(context: Context) -> Child { Child() }
+    func updateUIViewController(_ child: Child, context: Context) { child.set(dark, way) }
+
+    final class Child: UIViewController {
+        private var dark = false, way = 0
+
+        func set(_ dark: Bool, _ way: Int) {
+            self.dark = dark
+            self.way = way
+            apply(dark)
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            apply(dark)
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            apply(false)
+        }
+
+        private func apply(_ on: Bool) {
+            guard let nav = navigationController else { return }
+            switch way {
+            case 3: nav.navigationBar.barStyle = on ? .black : .default
+            case 4: nav.navigationBar.overrideUserInterfaceStyle = on ? .dark : .unspecified
+            default:
+                var top: UIViewController = self
+                while let next = top.parent, !(next is UINavigationController) { top = next }
+                top.overrideUserInterfaceStyle = on ? .dark : .unspecified
+            }
+            nav.setNeedsStatusBarAppearanceUpdate()
+        }
+    }
+}
+
+struct ClockWindow: UIViewRepresentable {
+    let dark: Bool
+
+    func makeUIView(context: Context) -> Post { Post() }
+    func updateUIView(_ view: Post, context: Context) { view.dark = dark; view.apply() }
+
+    final class Clock: UIViewController {
+        var light = false { didSet { setNeedsStatusBarAppearanceUpdate() } }
+        override var preferredStatusBarStyle: UIStatusBarStyle { light ? .lightContent : .default }
+    }
+
+    final class Post: UIView {
+        var dark = false
+        private var cover: UIWindow?
+        private let clock = Clock()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { cover?.isHidden = true; cover = nil } else { apply() }
+        }
+
+        func apply() {
+            if cover == nil, let scene = window?.windowScene {
+                let cover = UIWindow(windowScene: scene)
+                cover.windowLevel = .normal + 1
+                cover.isUserInteractionEnabled = false
+                cover.backgroundColor = .clear
+                clock.view.backgroundColor = .clear
+                cover.rootViewController = clock
+                cover.isHidden = false
+                self.cover = cover
+            }
+            clock.light = dark
+        }
     }
 }
