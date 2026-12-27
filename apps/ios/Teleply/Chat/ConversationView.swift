@@ -17,6 +17,7 @@ struct ConversationView: View {
     /// 对话列表收起 (11-27), kept by the window (RootView); the title bar's button toggles it.
     @Binding var listCollapsed: Bool
     @Environment(\.newLook) private var newLook
+    @Environment(\.colorScheme) private var phoneScheme
     @State private var typing = false
     @State private var dark = false
     @State private var frame = CGRect.zero
@@ -326,7 +327,7 @@ struct ConversationView: View {
         // starts beside the back button (spec 4.3) without a fixed width.
         ToolbarItem(placement: .principal) {
             if newLook {
-                PageTitle(model: model, dark: dark)
+                PageTitle(model: model, dark: $dark, phoneScheme: phoneScheme)
             } else {
                 ConversationTitle(model: model)
             }
@@ -583,13 +584,14 @@ private struct PageLook: ViewModifier {
     func body(content: Content) -> some View {
         if newLook {
             let tone = PageTone(key: model.conversation.key, works: works, scheme: scheme)
+            let pageScheme: ColorScheme = dark ? .dark : scheme
             // A conditional around the scroll view would replace it and forget where the reader was.
-            content
-                .environment(\.colorScheme, dark ? .dark : scheme)
+            statusBar(content, pageScheme)
+                .environment(\.colorScheme, pageScheme)
                 .environment(\.phoneScheme, scheme)
-                // The bar only honours the scheme while its background is visible.
-                .toolbarBackgroundVisibility(dark ? .visible : .automatic, for: .navigationBar)
-                .toolbarColorScheme(dark ? .dark : nil, for: .navigationBar)
+                // Keep the system back button on the page's scheme even at the scroll edge.
+                .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+                .toolbarColorScheme(pageScheme, for: .navigationBar)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
                 .onAppear { dark = tone.dark; visible = true }
                 .onDisappear { visible = false }
@@ -599,6 +601,20 @@ private struct PageLook: ViewModifier {
         } else {
             content
         }
+    }
+
+    @ViewBuilder
+    private func statusBar(_ content: Content, _ pageScheme: ColorScheme) -> some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            // With the home column visible the clock sits above that column.
+            content.toolbarColorScheme(homeBeside ? nil : pageScheme, for: .statusBar)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 
     private func update(_ before: PageTone, _ after: PageTone) {

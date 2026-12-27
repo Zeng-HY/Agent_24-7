@@ -5,9 +5,9 @@ import UIKit
 
 struct PageTitle: View {
     let model: AppModel
-    let dark: Bool
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.phoneScheme) private var phoneScheme
+    // The navigation bar can keep its previous traits after the page has changed colour.
+    @Binding var dark: Bool
+    let phoneScheme: ColorScheme
     @State private var showing = false
 
     var body: some View {
@@ -18,7 +18,7 @@ struct PageTitle: View {
         let name: String = names.first { !$0.isEmpty } ?? L("对话")
         let matter: String = [rec?.matter ?? "", item?.matter ?? ""].first { !$0.isEmpty } ?? ""
         let label = title(item, row, rec, name, matter)
-            .environment(\.colorScheme, dark ? .dark : scheme)
+            .environment(\.colorScheme, dark ? .dark : phoneScheme)
         if let row, row.count > 1 {
             Button { showing = true } label: { label }
                 .buttonStyle(PressScaleStyle())
