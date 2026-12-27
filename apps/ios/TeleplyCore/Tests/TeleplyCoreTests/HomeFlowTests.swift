@@ -75,6 +75,28 @@ struct HomeFlowTests {
         #expect(bodies("codex/send").count == 2)
     }
 
+    /// The page's colour, its ring and its bar go by this from the first frame on, not only once the messages are read.
+    @Test func aPageKnowsWhatItsConversationDoesBeforeItsMessagesAreRead() async throws {
+        computer.answers { route, _ in
+            guard route.hasSuffix("/api/chat") else { return DeskComputer.yes() }
+            return .json(#"{"id":"a","app":"codex","messages":[]}"#)
+        }
+        let model = try model()
+        #expect(model.openRecord == nil)
+        model.open(item)
+        for _ in 0..<5_000 where model.chat == nil { await Task.yield() }
+        #expect(model.screen == .reading && model.conversation.key == nil)
+        #expect(model.openRecord?.key == item.key && model.openRecord?.works == true)
+        await model.settle()
+        #expect(model.conversation.key == key && model.openRecord == model.desk.record(of: key))
+        // It goes with the page, not at the tap.
+        model.back()
+        #expect(model.openRecord?.works == true)
+        model.pageGone()
+        #expect(model.openRecord == nil)
+        await model.settle()
+    }
+
     @Test func answersOnlyWhileTheCardIsHere() async throws {
         let model = try model(DeskComputer.asking)
         let words = SayBox.Words(id: id, target: .answer(item, qid: "codex:a:q"), text: "yes")

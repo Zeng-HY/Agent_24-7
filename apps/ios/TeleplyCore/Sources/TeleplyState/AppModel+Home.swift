@@ -53,6 +53,10 @@ extension AppModel {
         return row(of: key)?.items.first { $0.key == key } ?? DeskItem(key: key, title: chat.title, at: chat.updated)
     }
 
+    /// What the computer says of the open conversation, from the first moment of its page on. [conversation] is bound to it only when
+    /// its messages are read: a page that waited for that would come in white and jump to black.
+    public var openRecord: DeskRecord? { openItem.flatMap { desk.record($0.key) } }
+
     /// All conversations of a row, those the row itself carries when the computer cannot be asked.
     public func conversations(of row: DeskRow) async -> [DeskItem] {
         let owner = homePlace
