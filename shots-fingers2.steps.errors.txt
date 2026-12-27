@@ -1,0 +1,2 @@
+529:** TEST EXECUTE FAILED **
+84:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:531: error: -[TeleplyUITests.DeskTour testFingerBack] : failed - Back from All, the question stayed folded
