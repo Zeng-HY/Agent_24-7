@@ -77,16 +77,19 @@ struct HomeFlowTests {
 
     /// The page's colour, its ring and its bar go by this from the first frame on, not only once the messages are read.
     @Test func aPageKnowsWhatItsConversationDoesBeforeItsMessagesAreRead() async throws {
+        let read = Mutexed(false)
         computer.answers { route, _ in
             guard route.hasSuffix("/api/chat") else { return DeskComputer.yes() }
+            while !read.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
             return .json(#"{"id":"a","app":"codex","messages":[]}"#)
         }
         let model = try model()
         #expect(model.openRecord == nil)
         model.open(item)
-        for _ in 0..<5_000 where model.chat == nil { await Task.yield() }
+        #expect(await soon { model.chat != nil })
         #expect(model.screen == .reading && model.conversation.key == nil)
         #expect(model.openRecord?.key == item.key && model.openRecord?.works == true)
+        read.withLock { $0 = true }
         await model.settle()
         #expect(model.conversation.key == key && model.openRecord == model.desk.record(of: key))
         // It goes with the page, not at the tap.
