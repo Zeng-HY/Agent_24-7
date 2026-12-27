@@ -21,12 +21,16 @@ final class TalkScript {
     var low = Low.bar
     /// Something is held: the page keeps still.
     var held = false
+    /// How the page behaves when something in it is tapped: [before] as it was thought at first; [told] it is told to stay where it lies;
+    /// [plain] it is told nothing, but it never went to its end in an animation when that lay near.
+    enum Form: String, CaseIterable { case before, told, plain }
+    @ObservationIgnored var form = Form.before
     @ObservationIgnored var facts: () -> String = { "" }
     @ObservationIgnored var whole: () -> [String] = { [] }
     /// The person drags it up by so much and lets go; takes the pill down; taps the line of a turn's steps; asks for older messages.
     @ObservationIgnored var up: (CGFloat) -> Void = { _ in }
     @ObservationIgnored var pill: () -> Void = {}
-    @ObservationIgnored var fold: (String, Bool) -> Void = { _, _ in }
+    @ObservationIgnored var fold: (String) -> Void = { _ in }
     @ObservationIgnored var expand: (String) -> Void = { _ in }
     @ObservationIgnored var older: () -> Void = {}
     @ObservationIgnored private let follower = Follower()
@@ -86,30 +90,45 @@ final class TalkScript {
             Task { await wait(0.12); low = .bar }
         }
         // The line of a turn's steps is tapped while the page lies at its end; [told]: the page is told first to stay where it lies.
-        for told in [false, true] {
-            pieces.append(Piece(id: "t\(told)", lines: 7, steps: 12))
+        for one in Form.allCases {
+            form = one
+            let id = "t-\(one)"
+            pieces.append(Piece(id: id, lines: 7, steps: 12))
             revision += 1
             await wait(0.6)
-            await step("sent before · told \(told)", 1.4) { come(1); sent += 1 }
-            let id = "t\(told)"
-            await step("its steps unfold · told \(told)", tapped: id) { fold(id, told) }
-            await step("text comes meanwhile · told \(told)", 1.2, tapped: id) { text(5) }
-            await step("its steps fold · told \(told)", tapped: id) { fold(id, told) }
-            await step("text comes again · told \(told)", 1.2) { text(5) }
+            await step("sent before · \(one)", 1.4) { come(1); sent += 1 }
+            await step("its steps unfold · \(one)", tapped: id) { fold(id) }
+            await step("text comes meanwhile · \(one)", 1.2, tapped: id) { text(5) }
+            await step("its steps fold · \(one)", tapped: id) { fold(id) }
+            await step("text comes again · \(one)", 1.2) { text(5) }
         }
         // Only one step: the end stays in sight, and the page goes on following.
         pieces.append(Piece(id: "one", lines: 5, steps: 1))
         revision += 1
         await wait(0.6)
-        await step("one single step unfolds", tapped: "one") { fold("one", true) }
+        await step("one single step unfolds", tapped: "one") { fold("one") }
         await step("text comes after the single step", 1.2) { text(5) }
-        await step("one single step folds", tapped: "one") { fold("one", true) }
+        await step("one single step folds", tapped: "one") { fold("one") }
         // 展开全文: the rest of a message is read first and comes half a second later.
         pieces.append(Piece(id: "long", lines: 8))
         revision += 1
         await wait(0.6)
         await step("a message is read whole", 1.6, tapped: "long") { expand("long") }
         await step("the pill, after the whole message", 1.6) { pill() }
+        pieces.append(Piece(id: "last", lines: 7, steps: 12))
+        revision += 1
+        await wait(0.6)
+        await step("its steps unfold, after the pill", tapped: "last") { fold("last") }
+        await step("its steps fold, after the pill", tapped: "last") { fold("last") }
+        // Sent while the end lies a little further down.
+        pieces.append(Piece(id: "again", lines: 5, steps: 1))
+        revision += 1
+        await wait(0.6)
+        fold("again")
+        await wait(0.6)
+        await step("sent with the end 28 below", 1.4) { come(1); sent += 1 }
+        await step("its steps unfold, after that", tapped: "last") { fold("last") }
+        await step("its steps fold, after that", tapped: "last") { fold("last") }
         // A turn is over: its steps fold by themselves and the answer comes.
         pieces.append(Piece(id: "turn", lines: 1, steps: 9, open: true))
         revision += 1
@@ -215,9 +234,9 @@ private struct TalkScroll: View {
             }
             talk.pill = {
                 following = true
-                withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(edge: .bottom) }
+                toEnd()
             }
-            talk.fold = { id, told in fold(id, told) }
+            talk.fold = { id in fold(id) }
             talk.expand = { id in expand(id) }
             talk.older = {
                 keepTop = talk.pieces.first?.id
@@ -228,7 +247,7 @@ private struct TalkScroll: View {
         .onChange(of: talk.revision) { follow() }
         .onChange(of: talk.sent) {
             following = true
-            withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(edge: .bottom) }
+            toEnd()
         }
         .onChange(of: talk.pieces.first?.id) { keepPlace() }
         .onChange(of: talk.held) { _, now in if !now { catchUp() } }
@@ -238,6 +257,12 @@ private struct TalkScroll: View {
         following = true
         position.scrollTo(edge: .bottom)
         Trace.add("rests at its end")
+    }
+
+    private func toEnd() {
+        // Over a few points iOS never ends the movement, and the page then keeps to its end whatever it is told.
+        if nearBottom, talk.form == .plain { return position.scrollTo(edge: .bottom) }
+        withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(edge: .bottom) }
     }
 
     private func restore() {
@@ -265,9 +290,9 @@ private struct TalkScroll: View {
     }
 
     /// What was tapped stays under the finger and makes room below it. With its end still in sight the page goes on following.
-    private func fold(_ id: String, _ told: Bool) {
+    private func fold(_ id: String) {
         guard let at = talk.pieces.firstIndex(where: { $0.id == id }) else { return }
-        stays(told)
+        stays()
         withAnimation(.easeOut(duration: 0.2)) { talk.pieces[at].open.toggle() }
         Task {
             try? await Task.sleep(for: .milliseconds(300))
@@ -276,16 +301,16 @@ private struct TalkScroll: View {
     }
 
     private func expand(_ id: String) {
-        stays(true)
+        stays()
         Task {
             try? await Task.sleep(for: .milliseconds(500))
             if let at = talk.pieces.firstIndex(where: { $0.id == id }) { talk.pieces[at].lines += 60 }
         }
     }
 
-    private func stays(_ told: Bool) {
+    private func stays() {
         following = false
-        if told { position.scrollTo(y: box.top) }
+        if talk.form == .told { position.scrollTo(y: box.top) }
     }
 }
 

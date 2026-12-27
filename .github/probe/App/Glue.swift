@@ -54,6 +54,7 @@ final class Glue {
         // Right after it was brought down two points at once.
         for start in ["edge plain short", "y plain short"] { for act in changes { await run(start, "", act) } }
         for start in ["edge short"] { for act in changes.prefix(2) { await run(start, "pin y", act) } }
+        for start in ["edge 5", "edge 12", "edge 30", "edge 60"] { await run(start, "", "top, room below") }
         // It rests somewhere else by now, and is told the same place again.
         for act in ["edge again", "y again"] { await run(act == "y again" ? "y plain" : "edge plain", "", act) }
         // Text that comes in by and by, without any movement asked for; the second time it is sent to its end every time.
@@ -75,6 +76,11 @@ final class Glue {
             case "y long": withAnimation(move) { position.scrollTo(y: end) }
             default: withAnimation(move) { position.scrollTo(edge: .bottom) }
             }
+            await wait(1)
+        case "edge 5", "edge 12", "edge 30", "edge 60":
+            position.scrollTo(y: end - CGFloat(Int(start.dropFirst(5)) ?? 0))
+            await wait(0.4)
+            withAnimation(move) { position.scrollTo(edge: .bottom) }
             await wait(1)
         case "lifted and folded":
             let id = whole()[whole().count / 2]
