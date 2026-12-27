@@ -1,0 +1,7 @@
+1881:✘ Suite HomeFlowTests failed after 5.911 seconds with 1 issue.
+1877:✘ Suite ListRevisionTests failed after 5.774 seconds with 1 issue.
+1598:✘ Test chatKeepsDraftAndUsesTheSameReceipt() failed after 3.634 seconds with 1 issue.
+1595:✘ Test chatKeepsDraftAndUsesTheSameReceipt() recorded an issue at HomeFlowTests.swift:147:9: Expectation failed: bodies("codex/send").count == 2
+1784:✘ Test missingRevisionOnOldComputerDoesNothingExtra() failed after 5.266 seconds with 1 issue.
+1762:✘ Test missingRevisionOnOldComputerDoesNothingExtra() recorded an issue at ListRevisionTests.swift:109:9: Expectation failed: await server.checks >= 3
+1888:✘ Test run with 770 tests in 93 suites failed after 6.061 seconds with 2 issues.
