@@ -13,6 +13,7 @@ struct ProbeApp: App {
             case "dark": DarkStart()
             case "final": FinalPage()
             case "glue": GluePage()
+            case "menu": MenuPage()
             default: HomePage()
             }
         }

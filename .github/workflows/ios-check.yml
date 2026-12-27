@@ -225,7 +225,7 @@ jobs:
       - name: Film the movements
         id: motion
         if: always() && steps.build.outcome == 'success'
-        timeout-minutes: 30
+        timeout-minutes: 45
         shell: bash
         env:
           WHAT: shots-motion

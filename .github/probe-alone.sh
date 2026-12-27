@@ -29,15 +29,22 @@ print(found[0]["udid"] if found else "")' "$runtime" "$SHOT_DEVICES")
   # Nothing in the loop may read the list of steps instead of the loop itself.
   while read -r suite away rows title; do
     page=final
-    if [ "$suite" = glue ]; then page=glue; fi
+    case "$suite" in glue | menu) page=$suite ;; esac
+    # The one before must be gone first, or its last word would count for this one.
+    xcrun simctl terminate "$udid" probe.teleply.Probe </dev/null >/dev/null 2>&1 || true
     rm -f "$out/done"
     SIMCTL_CHILD_SHOTS_DIR="$out" xcrun simctl launch --terminate-running-process "$udid" probe.teleply.Probe \
       -page "$page" -title "${runtime#iOS-} $title" -auto "$suite" -away "$away" -rows "$rows" </dev/null 2>&1 | tee -a "$out/$WHAT.log"
     n=0
     while [ ! -f "$out/done" ] && [ "$n" -lt 330 ]; do
       sleep 1; n=$((n + 1))
-      # It fell over: no need to wait any longer.
-      if [ $((n % 10)) -eq 0 ] && ! xcrun simctl spawn "$udid" launchctl list </dev/null 2>/dev/null | grep -q probe.teleply; then break; fi
+      # What comes to the screen can only be photographed.
+      if [ "$suite" = menu ] && [ $((n % 4)) -eq 0 ]; then xcrun simctl io "$udid" screenshot "$out/$runtime-menu-$n.png" </dev/null >/dev/null 2>&1 || true; fi
+      # It fell over: no need to wait any longer. (No grep -q behind a pipe: it ends the pipe early, and with pipefail that looks like a no.)
+      if [ $((n % 10)) -eq 0 ]; then
+        all=$(xcrun simctl spawn "$udid" launchctl list </dev/null 2>/dev/null || true)
+        if [ "${#all}" -gt 500 ] && [[ "$all" != *probe.teleply* ]]; then break; fi
+      fi
     done
     if [ ! -f "$out/done" ]; then echo "error: not done after $n s: $runtime $title" | tee -a "$out/$WHAT.log"; missed=$((missed + 1)); fi
     xcrun simctl io "$udid" screenshot "$out/$runtime-$suite-$away.png" </dev/null >/dev/null 2>&1 || true
@@ -52,8 +59,10 @@ cover 130 0 cover while held
 disc 0 0 disc
 stale 0 0 after its own glides
 gaps 0 0 a little above the end
+quick 0 0 one after the other
 small 0 5 short list
 glue 0 0 system
+menu 0 0 menu
 STEPS
   xcrun simctl shutdown "$udid" || true
 done

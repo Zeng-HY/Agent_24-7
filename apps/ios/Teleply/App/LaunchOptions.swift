@@ -65,10 +65,12 @@ enum LaunchOptions {
     /// was made of it. The website's, the App Store's and the recording's pictures keep it too until they are made anew.
     nonisolated static var oldLook: Bool { flag("-TeleplyOldLook") || siteShots || globalShots || storeShots || recordingDemo }
 
-    /// -TeleplyFakeVoice "<words>": holding something down hears these words instead of the microphone (DeskTour).
+    /// -TeleplyFakeVoice "<words>": holding something down hears these words instead of the microphone (DeskTour); "silence": it hears
+    /// nothing, and the system does not ask for the microphone.
     static var fakeVoice: String? {
         #if DEBUG
-        return UserDefaults.standard.string(forKey: "TeleplyFakeVoice").flatMap { $0.isEmpty ? nil : $0 }
+        let words = UserDefaults.standard.string(forKey: "TeleplyFakeVoice") ?? ""
+        return words.isEmpty ? nil : words == "silence" ? "" : words
         #else
         return nil
         #endif

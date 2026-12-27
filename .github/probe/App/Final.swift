@@ -118,7 +118,7 @@ private struct Bar: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: wanted, alignment: .bottom)
             .clipped()
-            Color.clear.frame(height: 72)
+            Color.clear.frame(height: 72).background(Marker(id: "foot"))
         }
         .background(Color.black)
         .background(Marker(id: "bar"))
@@ -156,9 +156,24 @@ struct FinalHome: View {
             change.animation = nil
             change.disablesAnimations = true
         }
+        .onAppear {
+            Trace.add("appears")
+            // Also when a finger only draws the conversation aside.
+            keeper.appears()
+            // A conversation may have opened with the finger still on the list.
+            keeper.phase = .idle
+            stir(0.12)
+        }
+        .onDisappear {
+            Trace.add("disappears")
+            // Nothing of it is seen any more: now everything is brought up to date.
+            keeper.disappears()
+            turns += 1
+        }
         .onChange(of: covered) {
+            guard !covered else { return }
             // The second of two quick taps on ‹ was not meant for what lies here.
-            if !covered { stage.hush() }
+            stage.hush()
             Task {
                 try? await Task.sleep(for: .milliseconds(600))
                 turns += 1
@@ -196,7 +211,7 @@ struct FinalHome: View {
         .scrollIndicators(.hidden)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .onScrollGeometryChange(for: PaperScroll.self) { PaperScroll($0) } action: { old, new in
-            Trace.add("geometry h \(Int(new.height)) top \(Int(new.top)) gap \(Int(new.gap))\(old.inset == new.inset ? "" : " bar")")
+            Trace.add("geometry h \(Int(new.height)) top \(Int(new.top)) gap \(Int(new.gap))\(old.inset == new.inset ? "" : " bar")\(cut == 0 ? "" : " cut \(Int(cut))")")
             scrolled(old, new)
         }
         .onScrollPhaseChange { _, next in
@@ -205,6 +220,7 @@ struct FinalHome: View {
             keeper.phase = next == .animating ? .idle : next
             if next == .interacting {
                 state.close()
+                if keeper.travels || keeper.next != nil { stop() }
                 (keeper.glides, keeper.works, keeper.chased) = (false, false, false)
             }
             stir(0.12)
@@ -212,20 +228,6 @@ struct FinalHome: View {
         }
         // Around the scroll view: the rows and the place of the list move as one.
         .animation(still ? nil : Look.move, value: keeper.changes)
-        .onAppear {
-            Trace.add("appears")
-            // A conversation may have opened with the finger still on the list.
-            keeper.phase = .idle
-            // A finger draws the conversation aside: this page is seen, though the other one is still open.
-            keeper.peeks = model.screen == .reading && !beside
-            stir(0.12)
-        }
-        .onDisappear {
-            Trace.add("disappears")
-            guard keeper.peeks else { return }
-            keeper.peeks = false
-            turns += 1
-        }
         .accessibilityIdentifier("list")
         .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
@@ -249,36 +251,41 @@ struct FinalHome: View {
             FinalButtons.send = { far in position.scrollTo(y: keeper.scroll.top + keeper.scroll.gap - far) }
             FinalButtons.edge = { withAnimation(Look.move) { position.scrollTo(edge: .bottom) } }
             FinalButtons.away = { keeper.away }
+            FinalButtons.grab = { stop() }
         }
     }
 
     private func papers(_ board: HomeBoard) -> some View {
         let open = keeper.open(state.open)
-        return VStack(spacing: 0) {
-            ForEach(board.things.prefix(HomeBoard.drawn).reversed()) { thing in
-                FinalRow(thing: thing, lines: open[thing.row.id]?.lines ?? 0) {
-                    if stage.tapsAllowed, Date().timeIntervalSince(state.moved) > 0.35 { state.toggle(thing.row, FinalButtons.lines) }
-                } hold: { on in
-                    if on { stage.spend() }
-                    stage.busy = on
+        return ZStack(alignment: .bottom) {
+            // Never shorter than the glass: so there always is a lower end for it to stick to.
+            Color.clear.containerRelativeFrame(.vertical)
+            VStack(spacing: 0) {
+                ForEach(board.things.prefix(HomeBoard.drawn).reversed()) { thing in
+                    FinalRow(thing: thing, lines: open[thing.row.id]?.lines ?? 0) {
+                        if stage.tapsAllowed, Date().timeIntervalSince(state.moved) > 0.35 { state.toggle(thing.row, FinalButtons.lines) }
+                    } hold: { on in
+                        if on { stage.spend() }
+                        stage.busy = on
+                    }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("home.papers")) } action: { keeper.frames[thing.id] = $0 }
+                        .transition(.opacity)
                 }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("home.papers")) } action: { keeper.frames[thing.id] = $0 }
-                    .transition(.opacity)
             }
-            Color.clear.frame(height: room)
         }
         .coordinateSpace(.named("home.papers"))
         .padding(.horizontal, 6)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
+        .padding(.bottom, -cut)
     }
 
     private func askForRows() {}
 
     /// The words in a line of an unfolded row; the line itself is at least 44 points high.
     @ScaledMetric(relativeTo: .body) private var words: CGFloat = 20
-    /// Kept free below the last row, unseen and for one frame only, before a row unfolds into it.
-    @State private var room: CGFloat = 0
+    /// So much of its lower end the scroll view is not told of while the list travels. It is drawn all the same.
+    @State private var cut: CGFloat = 0
 
     // MARK: Where the list stands
 
@@ -289,16 +296,20 @@ struct FinalHome: View {
         keeper.scroll = new
         // The bar has grown, or a capsule went: something else lies under the finger now.
         if abs(old.inset - new.inset) > 0.5 || abs(old.head - new.head) > 0.5 { state.moved = Date() }
-        if keeper.lift != nil, new.height > old.height {
-            lift()
+        if let next = keeper.next, old.height != new.height {
+            keeper.next = nil
+            next()
         } else if same, keeper.dragged || !keeper.glides || old.y - new.y > 4 && new.gap >= 8 {
             // The person moves it: with a finger, by a tap on the clock, with VoiceOver. By itself it never goes up.
+            if keeper.travels { stop() }
             keeper.glides = false
+            // Nothing comes in before it lies still.
+            keeper.works = true
             keeper.away = new.gap >= 8
             if new.y < old.y && new.gap > 36 + state.questionHeight { state.scrolledAway = true }
         } else if !keeper.dragged {
             keeper.glides = true
-            if new.gap < 8 { keeper.away = false }
+            if new.gap < 8, !keeper.travels { keeper.away = false }
         }
         stir(same ? 0.12 : 0.45)
         refresh()
@@ -312,6 +323,8 @@ struct FinalHome: View {
         if keeper.phase == .tracking { keeper.phase = .idle }
         keeper.works = true
         stir(0.45)
+        // Another one has only just been unfolded: first the scroll view hears of all that is there.
+        guard !keeper.travels else { return arrive { arrange(row, lines, open) } }
         let now = keeper.scroll
         guard lines > 0, let frame = keeper.frames[row.place] else { return glide(open) }
         let grows = CGFloat(lines) * max(44, words)
@@ -319,39 +332,57 @@ struct FinalHome: View {
         // A list that was held stops a little above its end: what waits, and the folded question, must not come in because of this.
         let all = now.gap + grows - (grows <= below ? below : keeper.away ? 10 : 0)
         let up = min(all, max(0, frame.minY - now.top))
-        // It sticks to the bar, and that alone carries it up.
-        if grows > below, !keeper.away, now.gap <= 1.5, up == all { return glide(open) }
-        keeper.away = true
-        guard up > 1, now.top >= 0 else { return glide(open) }
-        // The scroll view goes only as far as it knew before a row grew (measured). So first the room, then everything in one movement.
-        keeper.lift = Lift(top: now.top + up, open: open)
-        room = grows
+        let rest = now.gap + grows - up
+        keeper.away = rest >= 8
+        guard up > 1 else { return glide(open) }
+        travel(to: keeper.away ? rest : 0, open)
     }
 
-    private func lift() {
-        guard let lift = keeper.lift else { return }
-        keeper.lift = nil
-        keeper.glides = true
-        glide {
-            room = 0
-            lift.open()
-            if !keeper.dragged { position.scrollTo(y: lift.top) }
-        }
+    /// The list goes to its end (0), or so far above it, in one movement with [change]. There is only one way to move the rows and the place
+    /// of the list by the same clock (measured; asked for a place, the list runs ahead of its rows): at its end it sticks to that end while
+    /// it grows. So it is told that it ends where the glass ends, and then that it has grown by as much as it shall go up.
+    private func travel(to rest: CGFloat, _ change: @escaping () -> Void = {}) {
+        (keeper.works, keeper.glides, keeper.travels) = (true, true, true)
         stir(0.45)
+        let far = cut + keeper.scroll.gap
+        tell(far) {
+            if abs(far - rest) >= 8 { state.moved = Date() }
+            withAnimation(state.still ? nil : Look.move) {
+                cut = rest
+                change()
+            }
+            stir(0.45)
+        }
+    }
+
+    /// It is there. That it goes on below is only said again now; nothing is seen of it.
+    private func arrive(_ then: @escaping () -> Void = {}) {
+        keeper.travels = false
+        keeper.away = cut >= 8
+        tell(0, then)
+    }
+
+    /// The scroll view is not told of so much of the lower end; [then] as soon as it knows.
+    private func tell(_ less: CGFloat, _ then: @escaping () -> Void) {
+        guard abs(cut - less) > 0.3 else { return then() }
+        keeper.next = then
+        cut = less
+        stir(0.12)
+    }
+
+    /// The person takes hold of it on its way.
+    private func stop() {
+        let next = keeper.next
+        keeper.next = nil
+        next?()
+        (keeper.next, keeper.travels) = (nil, false)
+        cut = 0
     }
 
     /// To its lower end. Nothing comes in meanwhile.
     private func toEnd() {
         keeper.away = false
-        keeper.works = true
-        keeper.glides = true
-        if keeper.scroll.gap < 8 {
-            position.scrollTo(edge: .bottom)
-            stir(0.12)
-        } else {
-            glide { position.scrollTo(edge: .bottom) }
-            stir(0.45)
-        }
+        travel(to: 0)
     }
 
     private func glide(_ action: () -> Void) {
@@ -382,14 +413,23 @@ struct FinalHome: View {
 
     /// Nothing moves any more.
     private func landed() {
-        guard !keeper.slides, !stage.busy else { return stir(0.3) }
+        guard !keeper.slides, !keeper.peeks, !stage.busy else { return stir(0.3) }
         if keeper.fingers {
             guard !stage.touched else { return stir(0.3) }
             keeper.phase = .idle
         }
-        if keeper.lift != nil { return lift() }
+        if let next = keeper.next {
+            // Nobody said that its length has changed.
+            keeper.next = nil
+            next()
+            return stir(0.12)
+        }
+        if keeper.travels {
+            arrive()
+            return stir(0.12)
+        }
         if keeper.scroll.gap < 8 { keeper.away = false }
-        if !keeper.away, keeper.scroll.gap > 1.5, !keeper.chased {
+        if !keeper.away, keeper.scroll.gap > 0.4, !keeper.chased {
             // A finger let go of it close to its end, or what came in did not take it along. Once: this must not go on for ever.
             keeper.chased = true
             return toEnd()
@@ -421,7 +461,7 @@ struct FinalHome: View {
     /// To the lower end with the question open, as if the app had just been opened.
     private func home() {
         state.scrolledAway = false
-        room = 0
+        cut = 0
         keeper.rest()
         position.scrollTo(edge: .bottom)
         stir(0.12)
@@ -451,12 +491,6 @@ private nonisolated struct PaperScroll: Equatable {
     }
 }
 
-/// A row that is about to unfold into the room made for it: how far down the list then begins, and what draws the row unfolded.
-private struct Lift {
-    let top: CGFloat
-    let open: () -> Void
-}
-
 /// What the list of the first page shows and where it stands. No observation: neither remembering the last board nor following a drag
 /// should draw all the rows again.
 private final class BoardKeeper {
@@ -479,9 +513,12 @@ private final class BoardKeeper {
     /// It moves by itself, because rows came or went, the bar grew, or it was sent somewhere. Where it stands says nothing then about where
     /// the person wants it.
     var glides = false
-    /// A row unfolds or folds, or the list goes to its end: no other row comes or goes until that is over.
+    /// A row unfolds or folds, the list goes to its end, or it does not lie still yet: no other row comes or goes until that is over.
     var works = false
-    var lift: Lift?
+    /// It is on its way to its end or to a place above it, and is told less of its length than there is.
+    var travels = false
+    /// What follows as soon as the scroll view knows how long the list is now.
+    var next: (() -> Void)?
     /// It was sent to its end once and is not there yet.
     var chased = false
     /// From then on it lies still, if nothing else happens; [landing] waits for it.
@@ -501,7 +538,7 @@ private final class BoardKeeper {
     var holds: Bool { fingers || works || slides || peeks || (away && scroll.gap >= 8) }
 
     /// At its lower end the list sticks to the bar, but not under a finger.
-    var glued: Bool { !away && !fingers }
+    var glued: Bool { travels || !away && !fingers }
     private(set) var drawnGlued = true
     func draw() -> Bool {
         drawnGlued = glued
@@ -510,36 +547,47 @@ private final class BoardKeeper {
 
     /// As when the app has just been opened.
     func rest() {
-        (away, glides, works, chased) = (false, false, false, false)
-        lift = nil
+        (away, glides, works, chased, travels) = (false, false, false, false, false)
+        next = nil
         phase = .idle
     }
 
     // MARK: A conversation over this page
 
     enum Cover { case none, leaving, covered, back }
-    /// Since when a conversation lies over this page, and since when it goes away again.
-    private var covering: Date?
-    private var opening: Date?
+    /// A conversation is open over this page. It is still [leaving] until iOS says that nothing of this page is seen any more.
+    private var over = false
+    private var leaving = false
+    /// Since when it goes away again.
+    private var returns: Date?
+    /// Some of this page is on the glass.
+    private var seen = false
     /// A finger draws the conversation aside, and this page is seen beside it. Whether it goes away is not known yet.
-    var peeks = false
-    /// It still slides, there or back.
-    var slides: Bool { [covering, opening].contains { $0.map { Date().timeIntervalSince($0) < 0.55 } ?? false } }
+    var peeks: Bool { over && seen && !leaving }
+    /// It slides, there or back.
+    var slides: Bool { leaving || returns.map { Date().timeIntervalSince($0) < 0.55 } ?? false }
+
+    func appears() {
+        seen = true
+        // Only now it really begins to slide, however long the app needed for that.
+        if returns != nil { returns = Date() }
+    }
+
+    func disappears() { (seen, leaving) = (false, false) }
 
     /// While the other page slides nothing moves: what was new counts as read from the tap on, and its row would shrink and leave its place.
     /// Once it covers this page everything is brought up to date; at the latest right before this page is seen again.
     func cover(_ now: Bool) -> Cover {
         if now {
-            if covering == nil { (covering, opening) = (Date(), nil) }
-            return slides ? .leaving : peeks ? .back : .covered
+            if !over { (over, leaving, returns) = (true, seen, nil) }
+            return leaving ? .leaving : seen ? .back : .covered
         }
-        if covering != nil {
-            let unseen = !slides && !peeks
-            (covering, opening, peeks) = (nil, Date(), false)
-            return unseen ? .covered : .back
+        if over {
+            (over, leaving, returns) = (false, false, Date())
+            return seen ? .back : .covered
         }
-        if !slides { opening = nil }
-        return opening == nil ? .none : .back
+        if !slides { returns = nil }
+        return returns == nil ? .none : .back
     }
 
     // MARK: What is drawn
@@ -634,7 +682,7 @@ private extension BoardKeeper {
         let there = frames.filter { Markers.y($0.key) != nil }
         let whole = there.filter { $0.value.minY >= scroll.top - 1 && $0.value.maxY <= scroll.end + 1 }.sorted { $0.value.minY < $1.value.minY }.map(\.key)
         let above = there.filter { $0.value.maxY <= scroll.top - 30 }.max { $0.value.minY < $1.value.minY }?.key
-        let words = [away ? "away" : "", glides ? "glides" : "", works ? "works" : "", chased ? "chased" : "", lift == nil ? "" : "lift", fingers ? "fingers" : "",
+        let words = [away ? "away" : "", glides ? "glides" : "", works ? "works" : "", chased ? "chased" : "", travels ? "travels" : "", next == nil ? "" : "next", fingers ? "fingers" : "",
                      holds ? "held" : "", waiting ? "waiting" : ""].filter { !$0.isEmpty }.joined(separator: " ")
         return (whole, above, "gap \(Int(scroll.gap.rounded())) top \(Int(scroll.top.rounded())) h \(Int(scroll.height.rounded())) \(words)")
     }
@@ -693,6 +741,8 @@ struct FinalButtons: View {
     static var send: (CGFloat) -> Void = { _ in }
     static var edge: () -> Void = {}
     static var away: () -> Bool = { false }
+    /// As when a finger takes hold of it on its way.
+    static var grab: () -> Void = {}
     static var lines = 6
     @State private var note = "0"
     @State private var count = 0
@@ -780,11 +830,19 @@ struct FinalButtons: View {
                 await unfold(0.99, 3)
             }
         case "gaps":
-            for far in [1.0, 2, 3, 5, 7] {
+            for far in [0.34, 0.67, 1, 2, 3, 5, 7] {
                 Self.send(far)
                 await wait(0.04)
-                await step("new", 1.25, " \(Int(far)) above the end")
+                await step("new", 1.25, " \(far) above the end")
             }
+        case "quick":
+            // Another row 0.4 s after the first: no finger is heard sooner.
+            for part in [0.5, 0.99] { await two(part) }
+            // A question comes while it is on its way, and a finger takes hold of it.
+            await unfold(0.99, 13, "ask", 0.15)
+            await unfold(0.99, 13, "new", 0.15)
+            await unfold(0.99, 13, "grab", 0.1)
+            await unfold(0.5, 13, "grab", 0.2)
         case "small":
             for one in ["new", "leaves", "ask", "ask", "cap", "cap"] { await step(one) }
             for part in [0.0, 0.5, 0.99] { for lines in [3, 13] { await unfold(part, lines) } }
@@ -801,7 +859,7 @@ struct FinalButtons: View {
     }
 
     private func begin(_ id: String? = nil) {
-        follower.begin(near(id) + ["bar"])
+        follower.begin(near(id) + ["bar", "foot"])
         Trace.begin()
     }
 
@@ -851,13 +909,14 @@ struct FinalButtons: View {
         case "older": model.home.things += (0..<10).map { HomeThing("o\(serial)-\($0)") }
         case "disc": state.scrolledAway = false
         case "at its end again": Self.send(0)
+        case "grab": Self.grab()
         case "up": Self.send(200)
         default: break
         }
     }
 
     /// Unfolds the row that stands at that part of the glass, and folds it again.
-    private func unfold(_ part: Double, _ lines: Int) async {
+    private func unfold(_ part: Double, _ lines: Int, _ also: String? = nil, _ after: Double = 0) async {
         var opened = ""
         for name in ["unfold", "fold"] {
             let glass = Self.glass(), whole = glass.whole
@@ -867,8 +926,31 @@ struct FinalButtons: View {
             opened = id
             begin(id)
             state.toggle(row, lines)
+            if let also {
+                await wait(after)
+                change(also, nil, nil)
+            }
             await wait(1.3)
-            write("\(name) \(id) \(lines) lines, row \((whole.firstIndex(of: id) ?? -1) + 1) of \(whole.count)", glass.facts)
+            write("\(name) \(id) \(lines) lines, row \((whole.firstIndex(of: id) ?? -1) + 1) of \(whole.count)\(also.map { ", then " + $0 } ?? "")", glass.facts)
+            await wait(0.4)
+        }
+    }
+
+    /// Two rows one right after the other, and folded again the same way.
+    private func two(_ part: Double) async {
+        let whole = Self.glass().whole
+        guard whole.count > 2 else { return }
+        let at = max(1, min(whole.count - 1, Int(Double(whole.count) * part)))
+        let rows = [whole[at], whole[at - 1]].compactMap { id in model.home.things.first { $0.id == id }?.row }
+        for name in ["unfold", "fold"] {
+            let glass = Self.glass()
+            begin(rows[0].id)
+            for row in rows {
+                state.toggle(row, 6)
+                await wait(0.4)
+            }
+            await wait(1.2)
+            write("\(name) \(rows[0].id) and \(rows[1].id) 0.4 s later", glass.facts)
             await wait(0.4)
         }
     }

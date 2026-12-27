@@ -1,4 +1,4 @@
-// swift frames.swift <film> <folder> <pictures a second> <width>: the film's pictures that differ from the one kept before, named by their time.
+// swift frames.swift <film> <folder> <pictures a second> <width> <name>: the film's pictures that differ from the one kept before, named by their time.
 import AppKit
 import AVFoundation
 
@@ -7,6 +7,7 @@ let film = AVURLAsset(url: URL(fileURLWithPath: given[1]))
 let folder = URL(fileURLWithPath: given[2])
 let step = 1 / (Double(given[3]) ?? 5)
 let width = Double(given[4]) ?? 330
+let name = given.count > 5 ? given[5].lowercased() : "motion"
 
 let maker = AVAssetImageGenerator(asset: film)
 maker.appliesPreferredTrackTransform = true
@@ -38,7 +39,7 @@ while time < length, kept < 700 {
     guard changed > 6 else { continue }
     last = now
     let data = NSBitmapImageRep(cgImage: picture).representation(using: .jpeg, properties: [.compressionFactor: 0.6])
-    try data?.write(to: folder.appendingPathComponent(String(format: "motion-%06.1f.jpg", time)))
+    try data?.write(to: folder.appendingPathComponent(name + String(format: "-%06.1f.jpg", time)))
     kept += 1
 }
 print("\(kept) pictures from \(Int(length)) seconds")

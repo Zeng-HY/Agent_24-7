@@ -177,6 +177,17 @@ private enum PaperPictures {
     }
 }
 
+/// Drawn once into colours of its own, away from the screen, its longer side at most so many pixels. A PNG with a palette cannot be
+/// prepared by the system, and handed over as it was it came to the screen with black pieces in it (iOS 26.5, 12-28).
+nonisolated func drawnPicture(_ data: Data, upTo side: CGFloat) -> UIImage? {
+    guard let source = UIImage(data: data), source.size.width > 0, source.size.height > 0 else { return nil }
+    let part = min(1, side / max(source.size.width, source.size.height))
+    let size = CGSize(width: (source.size.width * part).rounded(), height: (source.size.height * part).rounded())
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in source.draw(in: CGRect(origin: .zero, size: size)) }
+}
+
 private struct PaperPicture: View {
     let id: String
     let key: String
@@ -200,10 +211,8 @@ private struct PaperPicture: View {
                     image = cached
                     return
                 }
-                guard let data = await picture(key, n), !Task.isCancelled, let source = UIImage(data: data) else { return }
-                // Some pictures cannot be decoded ahead, a PNG with a palette for one. They are drawn as they are.
-                let ready = await source.byPreparingForDisplay() ?? source
-                guard !Task.isCancelled else { return }
+                guard let data = await picture(key, n), !Task.isCancelled,
+                      let ready = await Task.detached(operation: { drawnPicture(data, upTo: 400) }).value, !Task.isCancelled else { return }
                 PaperPictures.keep(ready, for: id)
                 withAnimation(.easeOut(duration: 0.2)) { image = ready }
             }
