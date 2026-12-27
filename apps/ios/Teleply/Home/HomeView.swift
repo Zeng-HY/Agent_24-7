@@ -29,6 +29,53 @@ struct HomeView: View {
         let _ = turns
         let hold = !state.all && keeper.holds
         let board = keeper.board(model.home, busy: stage.busy, hold: hold)
+        return observedBoard(board, hold: hold)
+        .sheet(item: $group) { row in
+            HomeGroupSheet(model: model, id: row.id)
+                .environment(state)
+        }
+        .sheet(item: $moving) { chat in MoveToGroupSheet(model: model, chat: chat) }
+        .alert("改名", isPresented: naming, presenting: state.naming) { row in
+            TextField("名字", text: $state.name).accessibilityIdentifier("home.rename.name")
+            Button("好") {
+                let name = state.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { model.onDesk { await $0.name(row.id, name) } }
+            }
+            .accessibilityIdentifier("home.rename.ok")
+            Button("取消", role: .cancel) {}.accessibilityIdentifier("home.rename.cancel")
+        }
+    }
+
+    private func observedBoard(_ board: HomeBoard, hold: Bool) -> some View {
+        reactivePage(board, hold: hold)
+        .onChange(of: model.homePlace) { changedComputer() }
+        .onChange(of: state.typing) { _, on in if on { state.pulled = nil } }
+        .onChange(of: model.chat?.id) { state.pulled = nil }
+        .onChange(of: state.all) { _, all in
+            state.pulled = nil
+            if !all { home() }
+        }
+        .onChange(of: phase) { returned() }
+        .task(id: model.desk.on ? model.device?.id : nil) { await firstPicture() }
+        .onChange(of: model.scope) { group = nil }
+    }
+
+    private func reactivePage(_ board: HomeBoard, hold: Bool) -> some View {
+        let ids: [String] = board.going.map(\.id)
+        return homeSurface(board, hold: hold)
+        .onChange(of: keeper.changes) { state.moved = Date() }
+        .onChange(of: ids) { state.moved = Date() }
+        .onChange(of: still, initial: true) { state.still = still }
+        .onChange(of: stage.busy) { _, busy in if !busy { landed() } }
+        .onChange(of: state.scrolledAway) { _, away in
+            // The question was opened by its disc: the list goes to its lower end with it.
+            guard !away else { return }
+            keeper.away = false
+            if keeper.phase == .idle || keeper.phase == .animating { goAfter() }
+        }
+    }
+
+    private func homeSurface(_ board: HomeBoard, hold: Bool) -> some View {
         ZStack {
             if state.all {
                 AllThings(model: model, state: state)
@@ -47,40 +94,6 @@ struct HomeView: View {
         .environment(\.homeGroup, $group)
         .background(Look.desk)
         .toolbar(.hidden, for: .navigationBar)
-        .onChange(of: keeper.changes) { state.moved = Date() }
-        .onChange(of: board.going.map(\.id)) { state.moved = Date() }
-        .onChange(of: still, initial: true) { state.still = still }
-        .onChange(of: stage.busy) { _, busy in if !busy { landed() } }
-        .onChange(of: state.scrolledAway) { _, away in
-            // The question was opened by its disc: the list goes to its lower end with it.
-            guard !away else { return }
-            keeper.away = false
-            if keeper.phase == .idle || keeper.phase == .animating { goAfter() }
-        }
-        .onChange(of: model.homePlace) { changedComputer() }
-        .onChange(of: state.typing) { _, on in if on { state.pulled = nil } }
-        .onChange(of: model.chat?.id) { state.pulled = nil }
-        .onChange(of: state.all) { _, all in
-            state.pulled = nil
-            if !all { home() }
-        }
-        .onChange(of: phase) { returned() }
-        .task(id: model.desk.on ? model.device?.id : nil) { await firstPicture() }
-        .onChange(of: model.scope) { group = nil }
-        .sheet(item: $group) { row in
-            HomeGroupSheet(model: model, id: row.id)
-                .environment(state)
-        }
-        .sheet(item: $moving) { chat in MoveToGroupSheet(model: model, chat: chat) }
-        .alert("改名", isPresented: naming, presenting: state.naming) { row in
-            TextField("名字", text: $state.name).accessibilityIdentifier("home.rename.name")
-            Button("好") {
-                let name = state.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { model.onDesk { await $0.name(row.id, name) } }
-            }
-            .accessibilityIdentifier("home.rename.ok")
-            Button("取消", role: .cancel) {}.accessibilityIdentifier("home.rename.cancel")
-        }
     }
 
     private var naming: Binding<Bool> {
