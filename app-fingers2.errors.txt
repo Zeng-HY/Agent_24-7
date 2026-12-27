@@ -1,0 +1,2 @@
+4098:** TEST BUILD FAILED **
+3235:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/Teleply/Home/HomeView.swift:137:63: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
