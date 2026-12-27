@@ -25,6 +25,8 @@ final class HomeState {
     var scrolledAway = false
     /// Pulled down by hand: this very question stays folded, by its card's qid.
     var foldedByHand = ""
+    /// How much lower the bar gets when its question folds; 0 without a question. The bar writes it, the list reads it.
+    @ObservationIgnored var questionHeight: CGFloat = 0
     /// What is looked for in 全部. It is never sent to anybody, and [words] stay with the first page.
     var find = ""
 

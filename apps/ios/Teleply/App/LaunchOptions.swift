@@ -74,6 +74,10 @@ enum LaunchOptions {
         #endif
     }
 
+    /// -TeleplyUnhurried: for the simulated finger, which needs a second or two for every look at the screen: words just said can be
+    /// taken back for twelve seconds, and what the sample's computer is doing at the start takes four times as long.
+    nonisolated static var unhurried: Bool { flag("-TeleplyUnhurried") }
+
     /// -TeleplyForceNarrow: the iPad screenshot tour's narrow window, drawn as a phone-wide column on an iPad.
     static var forceNarrow: Bool { flag("-TeleplyForceNarrow") }
 
@@ -113,7 +117,7 @@ nonisolated final class DemoHolder: Sendable {
         let next = LaunchOptions.siteShots
             ? DemoWorld(site: DemoSite(english: LaunchOptions.english))
             : DemoWorld(store: LaunchOptions.globalShots ? DemoStore(english: LaunchOptions.english) : nil, testingAgent: LaunchOptions.agentsDemo, filesDemo: LaunchOptions.filesDemo,
-                        desk: LaunchOptions.oldLook ? nil : DemoDesk(english: LaunchOptions.english))
+                        desk: LaunchOptions.oldLook ? nil : DemoDesk(english: LaunchOptions.english, pace: LaunchOptions.unhurried ? 4 : 1))
         next.network = chosen.withLock { $0 }
         world.withLock { $0 = next }
         return DemoTransport(world: next)

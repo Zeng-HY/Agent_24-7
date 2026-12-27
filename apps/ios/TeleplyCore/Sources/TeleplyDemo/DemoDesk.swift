@@ -12,13 +12,14 @@ public final class DemoDesk: Sendable {
     private let wait: @Sendable (Duration) async throws -> Void
     private let offset: Int64
 
-    public init(english: Bool = false, clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1_000) },
+    /// [pace]: how many times as long as usual takes what is being done at the start.
+    public init(english: Bool = false, pace: Int64 = 1, clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1_000) },
                 wait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.english = english
         self.clock = clock
         self.wait = wait
         self.offset = DemoDeskStory.date(27, 21, 12) - clock()
-        self.state = Mutex(ComputerState(story: DemoDeskStory(english: english)))
+        self.state = Mutex(ComputerState(story: DemoDeskStory(english: english), pace: pace))
     }
 
     private func read<T: Sendable>(_ work: (inout ComputerState) -> T) -> T {
@@ -259,10 +260,14 @@ private struct ComputerState: Sendable {
     var receipts: [String: JSONValue] = [:]
     var answered: [String: JSONValue] = [:]
 
-    init(story: DemoDeskStory) {
+    init(story: DemoDeskStory, pace: Int64) {
         self.story = story
         files = story.files
         chats = Dictionary(uniqueKeysWithValues: story.chats.map { ($0.key, $0) })
+        for (key, chat) in chats where chat.state == "running" {
+            chats[key]?.due += chat.interval * (pace - 1)
+            chats[key]?.interval *= pace
+        }
     }
 
     mutating func advance(_ time: Int64) {

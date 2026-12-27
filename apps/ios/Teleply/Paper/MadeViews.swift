@@ -173,9 +173,10 @@ private struct MadePicture: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .accessibilityHidden(true)
         .task {
-            guard image == nil, let data = await picture(), !Task.isCancelled,
-                  let source = UIImage(data: data), let ready = await source.byPreparingForDisplay(),
-                  !Task.isCancelled else { return }
+            guard image == nil, let data = await picture(), !Task.isCancelled, let source = UIImage(data: data) else { return }
+            // Not every picture can be decoded ahead (a PNG with a palette).
+            let ready = await source.byPreparingForDisplay() ?? source
+            guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.2)) { image = ready }
         }
     }

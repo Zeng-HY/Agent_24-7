@@ -66,8 +66,8 @@ struct DrawerHost<Content: View>: View {
             // its gesture with it, and the drag would then never end (what left the drawer stuck in 0.3.0).
             .simultaneousGesture(swipe(width), including: enabled || chrome.drawer ? .all : .subviews)
             // Ended or taken away: taps count again a moment later.
-            .onChange(of: pull) { before, now in
-                if now == .idle, case .moving = before { chrome.pulledAt = Date() }
+            .onChange(of: pull) { _, now in
+                if now == .idle { chrome.pulledAt = Date() }
             }
             .animation(reduceMotion ? .easeOut(duration: 0.08) : .drawer(), value: chrome.drawer)
         }
@@ -104,6 +104,8 @@ struct DrawerHost<Content: View>: View {
     private func swipe(_ width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($pull) { value, pull, _ in
+                // Also a drag that is not the drawer's: its lift is no tap on the answer it began on.
+                chrome.pulledAt = Date()
                 let dx = value.translation.width
                 if pull == .idle {
                     let across = abs(dx) > abs(value.translation.height) * 1.2
@@ -114,13 +116,12 @@ struct DrawerHost<Content: View>: View {
                     pull = moving ? .moving(opening ? -width : 0) : .ignored
                 }
                 guard case .moving = pull, let opening = decided.opening else { return }
-                chrome.pulledAt = Date()
                 pull = .moving(opening ? min(0, max(-width, dx - width)) : min(0, dx))
             }
             .onEnded { value in
+                chrome.pulledAt = Date()
                 guard let opening = decided.opening else { return }
                 decided.opening = nil
-                chrome.pulledAt = Date()
                 let dx = value.translation.width
                 let flung = value.predictedEndTranslation.width
                 if opening {

@@ -57,6 +57,8 @@ public final class SayBox {
     @ObservationIgnored var keep: (Words) -> Void = { _ in }
     @ObservationIgnored var here: () -> (scope: String, device: String)? = { nil }
     @ObservationIgnored var forget: (Words) -> Void = { _ in }
+    /// Milliseconds the words can be taken back; only the simulated finger gets more than [wait] (LaunchOptions.unhurried).
+    @ObservationIgnored public var stay: Int64 = 3_000
     /// A finger lies on the glass (HoldStage.touched): it may be on its way to 不发, so the words do not go from under it.
     @ObservationIgnored public var touched: () -> Bool = { false }
     private(set) var places: [String: (scope: String, device: String)] = [:]
@@ -90,7 +92,7 @@ public final class SayBox {
         proposed = now()
         let id = newID()
         places[id] = here()
-        words = Words(id: id, target: target, text: clean, until: open ? 0 : proposed + 3_000, open: open)
+        words = Words(id: id, target: target, text: clean, until: open ? 0 : proposed + stay, open: open)
         if wait { schedule() } else { go() }
     }
 
@@ -125,7 +127,7 @@ public final class SayBox {
     public func settle() {
         guard words?.stage == .counting, words?.open == true else { return }
         words?.open = false
-        words?.until = max(now() + 1_000, proposed + 3_000)
+        words?.until = max(now() + 1_000, proposed + stay)
         schedule()
     }
 

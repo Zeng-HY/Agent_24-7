@@ -10,8 +10,9 @@ final class Chrome {
     private(set) var drawerOpenings = 0
     /// Where the source chips are on screen while they scroll sideways: a swipe there moves them, not the sidebar.
     @ObservationIgnored var noPull: CGRect = .null
-    /// When a sidebar swipe last moved or ended. The row under the finger takes the lift as a tap (the 0.4.1 tour: a swipe
-    /// right on a row opened that conversation under the sidebar), so rows and the sidebar's buttons act through [tap].
+    /// When a drag last moved or ended, the sidebar's or one it left alone. The row under the finger takes the lift as a tap (the
+    /// 0.4.1 tour: a swipe right on a row opened that conversation under the sidebar), so rows and the sidebar's buttons act
+    /// through [tap].
     @ObservationIgnored var pulledAt = Date.distantPast
 
     var tapsAllowed: Bool { Date().timeIntervalSince(pulledAt) > 0.3 }

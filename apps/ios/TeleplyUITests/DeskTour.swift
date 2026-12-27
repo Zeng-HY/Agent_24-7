@@ -4,7 +4,8 @@ import XCTest
 /// Keep the rest of a tour useful when one control is missing. Only the login, system menus and existing composer
 /// use their visible labels. The first page and the conversation use the names in design §10.
 final class DeskTour: XCTestCase {
-    @MainActor private func launch(_ variant: String = "light", voice: String? = nil) -> Walk {
+    /// [unhurried]: words just said can be taken back for twelve seconds, and what runs at the start takes four times as long.
+    @MainActor private func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false) -> Walk {
         continueAfterFailure = true
         let app = XCUIApplication()
         let english = variant == "en"
@@ -12,13 +13,14 @@ final class DeskTour: XCTestCase {
                          "-AppleLanguages", english ? "(en)" : "(zh-Hans)", "-AppleLocale", english ? "en_US" : "zh_CN",
                          "-teleply.home.sort", "state"]
         if let voice { arguments += ["-TeleplyFakeVoice", voice] }
+        if unhurried { arguments.append("-TeleplyUnhurried") }
         if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
         app.launchArguments = arguments
         app.launch()
         let walk = Walk(self, app, variant)
         walk.tapLabel(english ? "Open Sample" : "进入示例")
         let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", english ? "Home PC" : "家里的电脑")).firstMatch
-        if computer.waitForExistence(timeout: 2) { walk.tapElement(computer, "computer") }
+        if computer.exists || computer.waitForExistence(timeout: 2) { walk.tapElement(computer, "computer") }
         _ = walk.ready("home")
         _ = walk.ready("home.thing.obj:paper")
         walk.settle()
@@ -250,7 +252,7 @@ final class DeskTour: XCTestCase {
     }
 
     @MainActor func testFingerRows() {
-        let w = launch(voice: "押金那条再问细一点")
+        let w = launch(voice: "押金那条再问细一点", unhurried: true)
         let row = w.element("home.thing.deepseek:rent"), away = w.element("home.away.one:deepseek:rent")
         guard w.hittable(row, "lease") else { return }
         w.pull(row, dx: 150)
@@ -289,7 +291,7 @@ final class DeskTour: XCTestCase {
 
     /// A finger that goes sideways does not tap what it started on.
     @MainActor func testFingerSideways() {
-        let w = launch()
+        let w = launch(unhurried: true)
         let capsule = w.element("home.capsule.1")
         if w.hittable(capsule, "home.capsule.1") {
             for far in [70, -70] as [CGFloat] {
@@ -360,7 +362,7 @@ final class DeskTour: XCTestCase {
     }
 
     @MainActor func testFingerPage() {
-        let w = launch(voice: "缺页码的那 3 条，再帮我查一遍")
+        let w = launch(voice: "缺页码的那 3 条，再帮我查一遍", unhurried: true)
         w.tap("home.thing.obj:paper")
         let card = w.element("page.made.0")
         if w.hittable(card, "page.made.0") { card.press(forDuration: 1.6) }
@@ -387,12 +389,12 @@ final class DeskTour: XCTestCase {
 
     /// The work under a held passage comes to its end: nothing moves, and nothing stays dark.
     @MainActor func testFingerWork() {
-        let w = launch(voice: "缺页码的那 3 条，再帮我查一遍")
+        let w = launch(voice: "缺页码的那 3 条，再帮我查一遍", unhurried: true)
         w.tap("home.thing.obj:paper")
         let bar = w.element("page.bar.text")
         if w.hittable(bar, "page.bar.text") { bar.press(forDuration: 1.6) }
-        _ = w.ready("say.stop", timeout: 2)
-        guard w.ready("page.stop", timeout: 6) != nil else { return }
+        // It works for nine seconds from the moment the words are on their way.
+        guard w.ready("page.stop", timeout: 20) != nil else { return }
         let words = w.app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "47 条都改好了")).firstMatch
         if w.hittable(words, "the answer") {
             w.duringHold("finger-work-early", duration: 13, delay: 1.5)
@@ -442,7 +444,8 @@ final class DeskTour: XCTestCase {
         if w.wait(computer, "computer", timeout: 10) { computer.tap() }
         let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "只读问题记录")).firstMatch
         guard w.wait(row, "row", timeout: 10) else { return }
-        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        // Well above the lower edge: a drag that begins down there is the system's.
+        for _ in 0..<4 where !row.isHittable || row.frame.midY > app.frame.height * 0.75 { w.drag(from: w.at(0.5, 0.7), dy: -220) }
         w.snap("finger-old")
         w.drag(from: row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)), dx: -120)
         w.snap("finger-old-open")
@@ -595,7 +598,8 @@ final class DeskTour: XCTestCase {
     func settle() { Thread.sleep(forTimeInterval: 0.45) }
 
     func wait(_ target: XCUIElement, _ name: String, timeout: TimeInterval = 5) -> Bool {
-        guard target.waitForExistence(timeout: timeout) else {
+        // Looked at first: waiting takes a second even for what is there already.
+        guard target.exists || target.waitForExistence(timeout: timeout) else {
             XCTFail("Missing \(name)")
             return false
         }
@@ -609,7 +613,7 @@ final class DeskTour: XCTestCase {
 
     func hittable(_ target: XCUIElement, _ name: String) -> Bool {
         guard wait(target, name) else { return false }
-        guard target.wait(for: \.isHittable, toEqual: true, timeout: 3) else {
+        guard target.isHittable || target.wait(for: \.isHittable, toEqual: true, timeout: 3) else {
             XCTFail("Cannot tap \(name)")
             return false
         }

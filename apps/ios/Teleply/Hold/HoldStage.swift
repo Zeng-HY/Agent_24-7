@@ -210,6 +210,8 @@ final class HoldStage {
 
     func begin(_ target: HoldTarget, frame: CGRect, start: CGPoint) -> UUID? {
         guard !busy, held == nil, let model, model.screen == .chats || model.screen == .reading else { return nil }
+        // Whatever ends this hold, also iOS asking for the microphone with the finger still down: its lift is no tap.
+        spend()
         permission?.cancel()
         note = nil
         finding = nil
@@ -455,10 +457,11 @@ final class HoldStage {
     /// Nothing is held or pulled aside, and nothing was until this very lift. For what a movement does; a tap asks [tapsAllowed].
     var free: Bool { !busy && Date().timeIntervalSince(ended) > 0.3 }
 
-    /// The lift that ends a hold, a pull or a scroll is not a tap on what lies under it.
+    /// The lift that ends a hold, a pull or a scroll is not a tap on what lies under it. A button may hear of that lift late, near the
+    /// lower edge up to three quarters of a second on iOS 27; every new finger starts afresh, so the long wait costs nothing.
     var tapsAllowed: Bool {
         guard free, Date().timeIntervalSince(hushed) > DeskAnswers.deaf else { return false }
-        return !spent || (!touched && Date().timeIntervalSince(lifted) > 0.3)
+        return !spent || (!touched && Date().timeIntervalSince(lifted) > 1)
     }
 
     /// [action] unless the tap was the end of something else.

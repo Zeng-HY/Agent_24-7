@@ -181,13 +181,25 @@ struct DeskAnswers: View {
         let idle = card.sending.isEmpty
         ForEach(options) { option in
             let going = card.sending == option.key
+            let again = sure == option.key && idle
             Button {
                 guard Date().timeIntervalSince(max(born, moved())) > Self.deaf else { return }
                 tap { if option.danger, sure != option.key { sure = option.key } else { answer(option.key) } }()
             } label: {
                 HStack(spacing: 8) {
                     if going { DeskRing(size: 12, color: Palette.muted) }
-                    Text(verbatim: sure == option.key && idle ? LF("再点一次，%@", L(option.label)) : L(option.label))
+                    // The second tap needs longer words. They shrink into the button: were it to grow, the answers could change
+                    // from side by side to one above the other, and another one would lie under the finger.
+                    Text(verbatim: L(option.label))
+                        .opacity(again ? 0 : 1)
+                        .overlay {
+                            if again {
+                                Text(verbatim: LF("再点一次，%@", L(option.label)))
+                                    .lineLimit(2).minimumScaleFactor(0.6)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, -10).padding(.vertical, -7)
+                            }
+                        }
                 }
             }
             .buttonStyle(DeskAnswerStyle(going: going))

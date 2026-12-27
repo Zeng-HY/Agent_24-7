@@ -16,10 +16,12 @@ private func forSomeoneElse(_ model: AppModel, _ stage: HoldStage, beside: Bool)
 }
 
 /// The black bar of a conversation at rest (docs/ios-desk/design.md §7.2), in the place of the input card. [typing] true: the
-/// card stands there instead, with the keyboard. [plus]: the ＋ with its menu, drawn by the page, which has the files.
+/// card stands there instead, with the keyboard. [plus]: the ＋ with its menu, drawn by the page, which has the files. [picking]:
+/// photos or files are being chosen from it. That window belongs to the ＋ and would close with it, so the ＋ stays.
 struct PageBar<Plus: View>: View {
     let model: AppModel
     @Binding var typing: Bool
+    var picking = false
     @ViewBuilder let plus: Plus
     @Environment(HoldStage.self) private var stage
     @Environment(\.homeBeside) private var beside
@@ -131,7 +133,7 @@ struct PageBar<Plus: View>: View {
     }
 
     @ViewBuilder private func leading(_ mode: PageMode) -> some View {
-        switch mode {
+        switch picking ? PageMode.idle : mode {
         case .finished:
             PageRing(progress: 1)
                 .overlay { Image(systemName: "checkmark").scaledFont(15, .semibold) }

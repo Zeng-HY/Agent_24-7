@@ -20,6 +20,8 @@ enum Look {
     static let line = pair(0xDCDDE2, 0x3A3A3F)
     /// What lies on [desk] and is not black: a chip, the 状态 · 谁 · 项目 switch, a menu.
     static let float = pair(0xFFFFFF, 0x2C2C30)
+    /// Behind the person's own words in a conversation, whose page is white, or black in the dark look and while it works.
+    static let mine = pair(0xF1F2F4, 0x27272C)
 
     /// The black things: capsules, the bar, the card with the words.
     static let black = Color(red: 0, green: 0, blue: 0)

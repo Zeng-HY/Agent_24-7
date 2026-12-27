@@ -200,8 +200,10 @@ private struct PaperPicture: View {
                     image = cached
                     return
                 }
-                guard let data = await picture(key, n), !Task.isCancelled, let source = UIImage(data: data),
-                      let ready = await source.byPreparingForDisplay(), !Task.isCancelled else { return }
+                guard let data = await picture(key, n), !Task.isCancelled, let source = UIImage(data: data) else { return }
+                // Some pictures cannot be decoded ahead, a PNG with a palette for one. They are drawn as they are.
+                let ready = await source.byPreparingForDisplay() ?? source
+                guard !Task.isCancelled else { return }
                 PaperPictures.keep(ready, for: id)
                 withAnimation(.easeOut(duration: 0.2)) { image = ready }
             }
