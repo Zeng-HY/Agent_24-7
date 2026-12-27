@@ -12,8 +12,7 @@ internal fun characterOffsets(text: String): List<Int> {
     return generateSequence(iterator.first()) { iterator.next().takeUnless { it == BreakIterator.DONE } }.toList()
 }
 
-fun composerTrigger(text: String, cursor: Int): ComposerTrigger? {
-    val offsets = characterOffsets(text)
+fun composerTrigger(text: String, cursor: Int, offsets: List<Int> = characterOffsets(text)): ComposerTrigger? {
     if (cursor !in offsets.indices) return null
     fun space(index: Int) = text[offsets[index]].isWhitespace() || text[offsets[index]] == '\u0085'
     var start = cursor
@@ -32,22 +31,22 @@ fun composerTrigger(text: String, cursor: Int): ComposerTrigger? {
     return ComposerTrigger(kind, query, start, end)
 }
 
-fun composerMatches(rows: List<JSONObject>, query: String, limit: Int = 30): List<JSONObject> {
-    if (query.isEmpty()) return rows.take(limit)
-    val wanted = query.lowercase()
-    val (prefix, others) = rows.partition { it.string("name").lowercase().startsWith(wanted) }
-    return (prefix + others.filter { row ->
-        listOf("name", "title", "detail", "description").any { wanted in row.string(it).lowercase() }
-    }).take(limit)
+// Use the workspace command cache, including its per-conversation capability filtering.
+internal fun composerMatches(rows: List<ComposerCommand>, query: String): List<ComposerCommand> {
+    if (query.isEmpty()) return rows
+    val (prefix, others) = rows.partition { it.name.startsWith(query, ignoreCase = true) }
+    return prefix + others.filter { row ->
+        listOf(row.name, row.title, row.detail).any { it.contains(query, ignoreCase = true) }
+    }
 }
 
-fun pickCommand(text: String, trigger: ComposerTrigger, command: JSONObject): Pair<String, Int> {
+fun pickCommand(text: String, trigger: ComposerTrigger, command: ComposerCommand): Pair<String, Int> {
     val offsets = characterOffsets(text)
     val start = trigger.start.coerceIn(0, offsets.lastIndex)
     val end = trigger.end.coerceIn(start, offsets.lastIndex)
-    val words = command.string("text").ifEmpty { "/" + command.string("name") }
+    val words = command.text.ifEmpty { "/" + command.name }
     val tail = text.substring(offsets[end])
-    val space = command.string("input").isNotEmpty()
+    val space = command.input.isNotEmpty()
     val insert = words + if (space && !tail.startsWith(" ")) " " else ""
     return (text.take(offsets[start]) + insert + tail) to (start + characterOffsets(words).lastIndex + if (space) 1 else 0)
 }
@@ -58,4 +57,23 @@ fun dropTrigger(text: String, trigger: ComposerTrigger): Pair<String, Int> {
     var end = trigger.end.coerceIn(start, offsets.lastIndex)
     if (end < offsets.lastIndex && text.substring(offsets[end], offsets[end + 1]) == " ") end++
     return text.removeRange(offsets[start], offsets[end]) to start
+}
+
+internal fun ReaderState.ownsComposer(owner: ChatKey): Boolean =
+    !expired && scope == owner.scope && device?.id == owner.device &&
+        app == owner.app && chat?.id == owner.chat && owner.chat != "@new"
+
+internal suspend fun skillSuggestions(
+    owner: ChatKey, query: String, folder: String,
+    read: suspend (String, Map<String, String>) -> JSONObject,
+): List<JSONObject> {
+    val reply = read("composer/references", mapOf(
+        "app" to owner.app, "id" to owner.chat, "kind" to "skill", "query" to query,
+        "offset" to "0", "fresh" to "0", "scan_id" to "",
+        "projectless" to if (folder.isBlank()) "1" else "0", "folder" to folder,
+    ))
+    // The computer also matches translated names and descriptions. Keep its ranking and reference identity.
+    return reply.rows("items") { it }.filter {
+        it.string("kind") == "skill" && it.string("app") == owner.app && it.string("id").isNotBlank()
+    }
 }

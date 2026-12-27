@@ -39,6 +39,33 @@ class MathParserTest {
         assertFalse(boot("2").isDisabled())
     }
 
+    @Test fun webViewOnlyServesBundledMathAssetsAtTheExactOrigin() {
+        val origin = "https://math.teleply.invalid/"
+        for (path in listOf("katex/katex.min.js", "katex/katex.min.css", "katex/fonts/KaTeX_Main-Regular.woff2")) {
+            assertEquals(path, mathAssetPath(origin + path))
+        }
+        for (url in listOf(
+            "file:///android_asset/katex/katex.min.js", "content://provider/katex/katex.min.js",
+            "https://math.teleply.invalid.example/katex/katex.min.css", "https://other.invalid/katex/katex.min.js",
+            origin + "katex/fonts/../katex.min.js", origin + "katex/fonts/%2e%2e/other.woff2",
+            origin + "katex/katex.min.js?q=1", origin + "katex/fonts/test.html", origin + "viewer/code.js"
+        )) assertNull(url, mathAssetPath(url))
+    }
+
+    @Test fun completedAndCancelledRendersLeaveNoCrashMarker() {
+        val prefs = mutableMapOf<String,String?>()
+        fun boot() = MathCrashGuard(prefs::get, prefs::set, "1").also { it.initCheck() }
+        boot().apply { beginRender(); endRender() }
+        assertFalse(boot().isDisabled())
+    }
+
+    @Test fun veryLongFormulasAndCodeStayLiteral() {
+        val large = "x+".repeat(2100)
+        for (source in listOf("\\($large\\)", "$$${large}$$", "~~~sh\necho \$x$\n~~~", "foo\\(x\\)", "\\$5 and $10")) {
+            assertEquals(ExtractedMath(source, emptyList()), extractMath(source))
+        }
+    }
+
     @Test fun matchesAllSharedMathCases() {
         fun check(source: String, vararg expected: MathSlot) {
             val parsed = extractMath(source)

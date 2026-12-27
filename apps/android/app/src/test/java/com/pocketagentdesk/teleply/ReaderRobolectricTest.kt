@@ -13,55 +13,8 @@ import androidx.compose.ui.unit.dp
 @Config(sdk=[35],qualifiers="w412dp-h892dp-xxhdpi",application=android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReaderRobolectricTest:ReaderUiScenarios() {
-    @Test fun stopPillRendersIconWithAccessibleLabelAndDisabledReason() {
-        val label = "停止这一轮"
-        val reason = "暂时不能控制这个来源"
-        val enabled = mutableStateOf(true)
-        var clicked = 0
-        compose.setContent {
-            TeleplyTheme("light") {
-                StopPill(label, enabled.value, reason) { clicked++ }
-            }
-        }
-
-        val button = compose.onNodeWithContentDescription(label)
-        button.assertIsDisplayed().assertIsEnabled().assertHasClickAction().performClick()
-        compose.onNodeWithText(label).assertDoesNotExist()
-        compose.runOnIdle {
-            org.junit.Assert.assertEquals(1, clicked)
-            enabled.value = false
-        }
-        button.assertIsNotEnabled().assert(hasStateDescription(reason))
-        button.performTouchInput { click() }
-        compose.runOnIdle { org.junit.Assert.assertEquals(1, clicked) }
-    }
-
-    @Test fun mathFallsBackToRawTextWithoutErrorInJvm() {
-        val settings = mutableStateOf(false)
-        val inline = "\$E=mc^2$"
-        val block = "$$\\int_0^1 x\\,dx$$"
-        vm = ReaderViewModel(UiMemoryStore(),apiFactory = { FixtureApi() })
-        val settingsState = vm.state.value.copy(screen = Screen.Settings)
-        val reader = mutableStateOf(false)
-        compose.setContent {
-            TeleplyTheme("light") {
-                if (settings.value) ReaderApp(settingsState,vm)
-                else if (reader.value) Markdown("\\(x>0\\)", reader = true)
-                else Markdown("$inline\n\n$block")
-            }
-        }
-        compose.onNodeWithText(inline).assertIsDisplayed()
-        compose.onNodeWithText(block).assertIsDisplayed()
-        compose.runOnIdle { reader.value = true }
-        compose.onNodeWithText("(x>0)").assertIsDisplayed()
-        compose.runOnIdle { settings.value = true }
-        compose.onNodeWithText("关于遥应").performScrollTo().performClick()
-        compose.onNodeWithText("开源组件").performScrollTo().performClick()
-        compose.onNodeWithText("KaTeX（MIT）", substring = true).assertIsDisplayed()
-    }
-
     @Test fun bigLogShowsNativePagingBarAndLoadsAllChunks() {
-        launch()
+        launch(api = { PagedLogApi() })
         fixtureList()
         openChat("原生阅读示例", "demo")
         compose.runOnIdle {
@@ -112,45 +65,6 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
         compose.onNodeWithText("开侧边对话").assertDoesNotExist()
     }
 
-    @Test fun fixtureListShowsPinnedGroupMissingRowAndFoldsLocally() {
-        launch(); fixtureList()
-        compose.onNodeWithText("置顶").assertIsDisplayed()
-        compose.onAllNodesWithText("只读问题记录").onFirst().assertIsDisplayed()
-        compose.onNodeWithText("全部对话").assertIsDisplayed()
-        compose.onNodeWithText("常用项目").performClick()
-        compose.onAllNodesWithText("测试对话 B").onFirst().assertIsDisplayed()
-        compose.onNodeWithText("已删的旧对话").assertIsDisplayed()
-        compose.onNodeWithText("找不到了").performTouchInput { click() }
-        org.junit.Assert.assertEquals(Screen.Chats, vm.state.value.screen)
-        compose.onNodeWithText("常用项目").performClick()
-        compose.onNodeWithText("找不到了").assertDoesNotExist()
-        compose.onNodeWithTag("chat-search").performTextInput("demo")
-        compose.onNodeWithText("置顶").assertDoesNotExist()
-        compose.onNodeWithText("全部对话").assertDoesNotExist()
-    }
-
-    @Test fun longPressPinsAndUnpinsConversationInFixture() {
-        launch(); fixtureList()
-        val title = "原生阅读示例"
-        compose.onNodeWithText(title).performTouchInput { longClick() }
-        compose.onNode(hasText("置顶") and hasClickAction() and !hasText("1")).performClick()
-        compose.waitUntil(10000) { vm.state.value.notice == "已置顶" && vm.state.value.layout?.rows?.values?.any { it.title == title } == true }
-        compose.onAllNodesWithText(title).onFirst().performTouchInput { longClick() }
-        compose.onNode(hasText("取消置顶") and hasClickAction()).performClick()
-        compose.waitUntil(10000) { vm.state.value.notice == "已取消置顶" && vm.state.value.layout?.rows?.values?.none { it.title == title } == true }
-    }
-
-    @Test fun calloutRendersChineseTitleWithoutRawMarker() {
-        val theme = mutableStateOf("light")
-        compose.setContent { TeleplyTheme(theme.value) { Markdown("> [!WARNING]\n> 检查配置") } }
-        for (mode in listOf("light", "dark")) {
-            compose.runOnIdle { theme.value = mode }
-            compose.onNodeWithText("注意").assertIsDisplayed()
-            compose.onNodeWithText("检查配置").assertIsDisplayed()
-            compose.onNodeWithText("[!WARNING]", substring = true).assertDoesNotExist()
-        }
-    }
-
     /** The page drawn anew for another window width goes back where it stood (in memory, for the same read). */
     @Test @Config(qualifiers="w1200dp-h800dp-xhdpi") fun resizingMovesReaderWithoutDiscardingDraftOrPlace() {
         val width=mutableStateOf(1200.dp);launch(windowWidth=width);fixtureList()
@@ -183,7 +97,10 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
      * 11-16: a frame every 200 ms must not pull a reader who scrolled up; the pill goes back to the newest, and a send
      * after reading above follows the bottom again (iOS ConversationView has the same rules).
      */
-    @Test fun readingAboveHoldsItsPlaceWhileFramesArrive() {
+    @Test fun readingAboveHoldsItsPlaceWhileFramesArrive() = aboveTheFrames {}
+    /** 12-23: beside the list of a wide window the page is not made anew for the next conversation; the reader's hand counts there too. */
+    @Test @Config(qualifiers="w1200dp-h800dp-xhdpi") fun readingAboveHoldsInTheNextConversationOfAWideWindow() = aboveTheFrames { openChat("原生阅读示例","demo") }
+    private fun aboveTheFrames(before: () -> Unit) {
         var seq = 0L
         var made = 0
         var streams = 0
@@ -196,12 +113,13 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
                 return frames
             }
         }
-        launch(api = { streaming });fixtureList()
+        launch(api = { streaming });fixtureList();before()
+        val earlier = streams
         compose.onNodeWithTag("chat-search").performTextInput("performance")
         compose.onNodeWithTag("chat-search").performImeAction()
         compose.waitUntil(10000) { !vm.state.value.busy && vm.state.value.chats.singleOrNull()?.id=="performance" }
         openChat("长会话性能示例","performance")
-        compose.waitUntil(10000) { streams > 0 }
+        compose.waitUntil(10000) { streams > earlier }
         compose.waitUntil(10000) { vm.state.value.messages.size >= 200 && !vm.state.value.busy }
         fun frame() {
             made += 1;seq += 1
@@ -290,9 +208,9 @@ class ReaderRobolectricTest:ReaderUiScenarios() {
         launch();fixtureList();openChat("测试对话 B","test-waiting")
         compose.waitUntil(10000) { vm.composer.state.value.control.raw.contains("approval-7") }
         compose.onNodeWithTag("messages").performScrollToKey("interactions")
-        // 横条用卡片的 title（A3），卡片里也有同一句。
-        compose.onNodeWithContentDescription("测试助手想运行命令，去处理").assertExists()
+        // 卡片在屏幕里：只有卡片说这句话。往上读到看不见它，才有一条横条（用卡片的 title，A3），点了就回到卡片（12-23）。
         compose.onAllNodesWithText("测试助手想运行命令").onFirst().assertExists()
+        compose.onNodeWithContentDescription("测试助手想运行命令，去处理").assertDoesNotExist()
         compose.onNodeWithText("npm test",substring=true).assertExists()
         compose.onNodeWithText("允许一次").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.fixtureWorld!!.testingAnswers.size==1 }

@@ -68,8 +68,6 @@ data class TeleplyPalette(
     /** Solid fallback for glass panels, and their edge. */
     val glassSolid: Color,
     val glassEdge: Color,
-    /** Composer glass tint (spec 0.4 §2.5): heavier than menus because it is typed on. */
-    val composerTint: Color,
     /** Light fills on glass: tiles in 会话状态, the effort track in menus. */
     val glassFill: Color,
     val glassTrack: Color,
@@ -100,7 +98,7 @@ val TeleplyLightPalette = TeleplyPalette(
     // White 50% and #FAFAFA 60%: the upstream Backdrop navigation bar and dialog values.
     glassTint = Color(0x80FFFFFF), glassPanel = Color(0x99FAFAFA), stopTint = Color(0xB3FFF1F2),
     glassSolid = Color(0xFFFFFFFF), glassEdge = Color(0x38787882),
-    composerTint = Color(0x99FFFFFF), glassFill = Color(0x0A000000), glassTrack = Color(0x12000000),
+    glassFill = Color(0x0A000000), glassTrack = Color(0x12000000),
     group = Color(0xFFF4F5F7), groupPressed = Color(0xFFE8EAEE),
     scrim = Color(0x381D2330),
     bubble = Color(0xFF2563EB), onBubble = Color(0xFFFFFFFF), bubbleEdge = Color.Transparent,
@@ -124,7 +122,7 @@ val TeleplyDarkPalette = TeleplyPalette(
     // #121212 40%: the upstream Backdrop dark bar and dialog value.
     glassTint = Color(0x66121212), glassPanel = Color(0x66121212), stopTint = Color(0x66121212),
     glassSolid = Color(0xFF1E1E1E), glassEdge = Color(0x33D2D2DC),
-    composerTint = Color(0x99121212), glassFill = Color(0x14FFFFFF), glassTrack = Color(0x1FFFFFFF),
+    glassFill = Color(0x14FFFFFF), glassTrack = Color(0x1FFFFFFF),
     group = Color(0xFF1E1E1E), groupPressed = Color(0xFF292929),
     scrim = Color(0x99000000),
     bubble = Color(0xFF1E1E1E), onBubble = Color(0xFFEEEEEE), bubbleEdge = Color(0xFF333333),

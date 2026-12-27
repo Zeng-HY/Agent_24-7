@@ -156,51 +156,13 @@ fun sortsAfter(a: Chat, b: Chat, sort: String): Boolean {
     fun order(c: Chat) = if (sort == "created") c.created else c.updated
     return compareValuesBy(a, b, { -order(it) }, { it.app }, { it.id }) > 0
 }
-
-internal fun parseLayoutRevision(status: JSONObject): Long? {
-    if (!status.has("layout_revision") || status.isNull("layout_revision")) return null
-    return (status.opt("layout_revision") as? Number)?.toLong()
-}
-
-internal fun parseListRevision(status: JSONObject): Long? {
-    if (!status.has("list_revision") || status.isNull("list_revision")) return null
-    return (status.opt("list_revision") as? Number)?.toLong()
-}
-
-internal const val PROMOTION_KEEP_MS = 30_000L
-
-/** A row this phone moved to the front itself (it sent to it, or made it) before the computer's list said so.
- *  [before] is the row's `updated` as the computer last gave it (null for a conversation the list did not have);
- *  [created] is the row shown until the computer lists the new conversation. */
-internal data class ChatPromotion(val app: String, val id: String, val stamp: Long, val before: Long?, val created: Chat?, val expires: Long) {
-    val key: String get() = "$app:$id"
-}
-
-/** Whether the computer's first page already shows what the promotion stood in for. */
-internal fun promotionCaughtUp(p: ChatPromotion, page: List<Chat>): Boolean {
-    val row = page.firstOrNull { it.app == p.app && it.id == p.id } ?: return false
-    return p.before == null || row.updated > p.before
-}
-
-/** [rows] with the promoted row in front: first under 更新时间; under 创建时间 a listed row keeps its place and only
- *  a new one ([created], when [insert]) goes first. The other rows keep their order. */
-internal fun promotedRows(rows: List<Chat>, p: ChatPromotion, sort: String, insert: Boolean): List<Chat> {
-    val index = rows.indexOfFirst { it.app == p.app && it.id == p.id }
-    if (index >= 0) {
-        val row = rows[index].let { if (it.updated < p.stamp) it.copy(updated = p.stamp) else it }
-        if (sort == "created") return rows.toMutableList().also { it[index] = row }
-        return listOf(row) + rows.filterIndexed { i, _ -> i != index }
-    }
-    val made = p.created?.takeIf { insert } ?: return rows
-    return listOf(made.copy(updated = maxOf(made.updated, p.stamp))) + rows
-}
 /**
  * Fields a message keeps besides its text: a tool step's title and changes; Claude's checklist (plan: items), next-step
  * box (next: tool_id, recap, ask, actions, open) and proposed task (task: title, brief, offer); a DeepSeek subagent
  * (subagent: child, label, status); a message from another conversation (origin) and thinking text; when the record
- * wrote it (time), which ties a Claude send's pictures to it (sentPictures).
+ * wrote it (time), which ties a Claude send's pictures to it (sentPictures); a line that no person wrote (note), see [isNote].
  */
-private val MessageDetails = listOf("tool","title","changes","activity_turn","items","tool_id","recap","ask","actions","blocked","open","brief","offer","label","child","status","mode","origin","thinking","source_id","time")
+private val MessageDetails = listOf("tool","title","changes","activity_turn","items","tool_id","recap","ask","actions","blocked","open","brief","offer","label","child","status","mode","origin","thinking","note","source_id","time")
 fun parseMessage(j: JSONObject): Message {
     // 11-26 (design §8.2): the pictures this message carries itself, also when the computer is too old to send `files`.
     val images = j.optJSONArray("images")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }
@@ -228,8 +190,9 @@ fun expandLabel(message: Message) = if (message.length > 0) "展开全文（${me
 /**
  * [detail] is the computer's own words ({"error": …}), shown where a fixed sentence would say less (a file preview);
  * [draft] is the text found in Claude's box on the computer when that turned a send away (code desktop_draft).
+ * [answer] is the whole refusal as the computer wrote it.
  */
-class ServiceFailure(val status: Int, val code: String = "",val detail:String="",val notSubmitted:Boolean=false,val draft:String="", val retryAfter: Int = 0, val imageModels: org.json.JSONArray? = null) : Exception(when {
+class ServiceFailure(val status: Int, val code: String = "",val detail:String="",val notSubmitted:Boolean=false,val draft:String="", val retryAfter: Int = 0, val imageModels: org.json.JSONArray? = null, val answer: JSONObject? = null) : Exception(when {
     status == 401 -> "登录已失效，请重新登录；当前阅读位置已保留。"
     status == 409 && code == "device_offline" -> "电脑已离线，请稍后刷新电脑列表。"
     status == 403 -> "服务拒绝访问，请核对服务地址或账号权限。"

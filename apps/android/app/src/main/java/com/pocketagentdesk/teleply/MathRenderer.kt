@@ -15,11 +15,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.*
@@ -87,10 +89,20 @@ internal fun parseFormulaMeasure(evalResult: String): FormulaMeasureResult = run
 internal data class MathRenderKey(val tex: String, val display: Boolean, val fontSizeCssTenths: Int, val densityTenths: Int, val dark: Boolean)
 internal data class MathRenderedBitmap(val bitmap: Bitmap, val widthPx: Int, val heightPx: Int)
 
+private const val origin = "https://math.teleply.invalid/"
+private val asset = Regex("""katex/(?:katex\.min\.(?:js|css)|fonts/[A-Za-z0-9_-]+\.woff2)""")
+
+internal fun mathAssetPath(url: String): String? =
+    if (url.startsWith(origin)) url.removePrefix(origin).takeIf(asset::matches) else null
+
 // This process-wide WebView is always constructed with the application context.
 @SuppressLint("StaticFieldLeak")
 internal object MathRenderEngine {
-    private val cache = LruCache<MathRenderKey, MathRenderedBitmap>(64)
+    // Retain at most 64 small images, fewer for large display equations.
+    private val cache = object : LruCache<MathRenderKey, MathRenderedBitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: MathRenderKey, value: MathRenderedBitmap) =
+            maxOf(256 * 1024, value.bitmap.allocationByteCount)
+    }
     private val syntaxErrors = LruCache<MathRenderKey, Boolean>(64)
     private sealed interface CaptureResult {
         data class Rendered(val image: MathRenderedBitmap) : CaptureResult
@@ -112,18 +124,18 @@ internal object MathRenderEngine {
     private var guard: MathCrashGuard? = null
     private var web: WebView? = null
     private var loaded = CompletableDeferred<Unit>()
-    private const val origin = "https://math.teleply.invalid/"
-    private val asset = Regex("""katex/(?:katex\.min\.(?:js|css)|fonts/[A-Za-z0-9_-]+\.woff2)""")
     private const val html = """<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="katex/katex.min.css"><script src="katex/katex.min.js"></script>
 <style>*{box-sizing:border-box}body{margin:0}#box{position:absolute;left:32px;top:32px;display:inline-block;white-space:nowrap}.katex-display{display:inline-block;margin:0}#base{display:inline-block;width:0;height:0}</style>
 <span id="box"><span id="math"></span><span id="base"></span></span>
-<script>
+<script src="render.js"></script>"""
+    private const val script = """
 window.renderFormula=function(tex,display,fontSizeCss,colorHex){
  const box=document.getElementById('box'), math=document.getElementById('math');
  box.style.fontSize=fontSizeCss+'px'; box.style.color=colorHex;
  try {
-   katex.render(tex,math,{displayMode:display,throwOnError:true,trust:false});
+   katex.render(tex,math,{displayMode:display,throwOnError:true,trust:false,maxSize:100,maxExpand:1000});
  } catch (e) {
    return JSON.stringify({ok:false});
  }
@@ -151,12 +163,14 @@ window.waitFrame=function(){
  requestAnimationFrame(function(){ requestAnimationFrame(function(){ window.teleplyFrame=1; }); });
  return 1;
 };
-</script>"""
+"""
 
     private fun disable(safety: MathCrashGuard) {
         disabled = true
         safety.markRuntimeFailed()
         cache.evictAll()
+        web?.destroy()
+        web = null
     }
 
     private fun prefsGuard(ctx: Context): MathCrashGuard {
@@ -178,16 +192,21 @@ window.waitFrame=function(){
             allowFileAccess = false
             allowContentAccess = false
             domStorageEnabled = false
+            javaScriptCanOpenWindowsAutomatically = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setSupportMultipleWindows(false)
             setGeolocationEnabled(false)
             textZoom = 100
         }
         view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
             override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse {
                 val url = request.url.toString()
-                val path = url.removePrefix(origin)
                 if (url == origin+"math.html") return WebResourceResponse("text/html","utf-8",html.byteInputStream())
-                if (url.startsWith(origin) && asset.matches(path)) {
+                if (url == origin+"render.js") return WebResourceResponse("application/javascript","utf-8",script.byteInputStream())
+                val path = mathAssetPath(url)
+                if (path != null) {
                     val mime = when (path.substringAfterLast('.')) { "js" -> "application/javascript"; "css" -> "text/css"; else -> "font/woff2" }
                     val stream = runCatching { ctx.assets.open(path) }.getOrNull()
                     if (stream != null) return WebResourceResponse(mime,null,stream)
@@ -198,8 +217,6 @@ window.waitFrame=function(){
             override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
                 disable(safety)
                 ready.completeExceptionally(IllegalStateException("WebView"))
-                web = null
-                v.destroy()
                 return true
             }
         }
@@ -207,6 +224,7 @@ window.waitFrame=function(){
         view.layout(0, 0, VIEW_W, VIEW_H)
         view.loadUrl(origin+"math.html")
         ready.await()
+        check(view.eval("typeof window.katex === 'object' && typeof window.renderFormula === 'function'") == "true")
         return view
     }
 
@@ -319,7 +337,8 @@ private fun formula(slot: MathSlot, style: TextStyle): MathRenderedBitmap? {
         slot.tex, slot.display,
         fontSizeCssTenths = (style.fontSize.value * density.fontScale * 10f).roundToInt(),
         densityTenths = (density.density * 10f).roundToInt(),
-        dark = LocalTeleply.current.dark
+        // Sent messages can have a light foreground even in the light theme.
+        dark = LocalContentColor.current.luminance() > 0.5f
     )
     return key(key) { produceState<MathRenderedBitmap?>(null,key) { value = MathRenderEngine.render(context,key) }.value }
 }
@@ -331,7 +350,7 @@ internal fun MathBlockView(slot: MathSlot, style: TextStyle, modifier: Modifier 
     else Box(modifier.fillMaxWidth(),contentAlignment = Alignment.Center) {
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             with(LocalDensity.current) {
-                Image(result.bitmap.asImageBitmap(),"数学公式",Modifier.size(result.widthPx.toDp(),result.heightPx.toDp()))
+                Image(result.bitmap.asImageBitmap(),slot.raw,Modifier.size(result.widthPx.toDp(),result.heightPx.toDp()))
             }
         }
     }

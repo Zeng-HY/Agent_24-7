@@ -397,7 +397,10 @@ fun CompactContextRing(percent: Int?, compacting: Boolean, modifier: Modifier = 
     }
 }
 
-/** Stop button with a red rounded square centered on a pale red glass or solid circle. */
+/**
+ * "停止这一轮" in the title bar, only while running: its own glass capsule tinted light red, red text (web .stop-turn,
+ * spec 2.5). The solid fallback is the web's light red capsule.
+ */
 @Composable
 fun StopPill(label: String, enabled: Boolean, disabledReason: String?, onClick: () -> Unit) {
     val p = LocalTeleply.current
@@ -407,23 +410,16 @@ fun StopPill(label: String, enabled: Boolean, disabledReason: String?, onClick: 
     Box(
         Modifier
             .minimumInteractiveComponentSize()
-            .size(40.dp)
+            .heightIn(min = 40.dp)
             .then(if (liquid) Modifier else Modifier.pressScale(interaction))
             .glass(CircleShape, tint = p.stopTint, press = press, solid = p.stopBg)
             .clip(CircleShape)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics {
-                contentDescription = label
-                if (!enabled && disabledReason != null) stateDescription = disabledReason
-            },
+            .semantics { if (!enabled && disabledReason != null) stateDescription = disabledReason }
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(13.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(p.stopText.copy(alpha = if (enabled) 1f else 0.45f)),
-        )
+        Text(label, style = MaterialTheme.typography.labelMedium, color = p.stopText.copy(alpha = if (enabled) 1f else 0.45f), maxLines = 1)
     }
 }
 
@@ -440,6 +436,7 @@ fun DetailTopBar(
     backLabel: String = "返回",
     insets: Boolean = true,
     solid: Boolean = false,
+    titleLines: Int = 2,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val p = LocalTeleply.current
@@ -455,7 +452,7 @@ fun DetailTopBar(
             Text(
                 title,
                 style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
+                maxLines = titleLines,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { heading() },
@@ -629,6 +626,7 @@ fun OptionCard(
     onChange: (Boolean) -> Unit,
 ) {
     val p = LocalTeleply.current
+    val alone = detail.isNullOrBlank() && status.isNullOrBlank()  // the title alone stands in the middle of its box
     val action = if (multiple) Modifier.toggleable(selected, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
     else Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = { onChange(true) })
     Row(
@@ -640,18 +638,20 @@ fun OptionCard(
             .semantics(mergeDescendants = true) { if (description != null) contentDescription = description }
             .graphicsLayer { alpha = if (enabled || selected) 1f else 0.5f }
             .padding(12.dp),
+        verticalAlignment = if (alone) Alignment.CenterVertically else Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         val ring = if (p.dark) p.edge else Color(0xFFC9CED8)
+        val mark = if (alone) Modifier else Modifier.padding(top = 2.dp)
         if (multiple) {
             Box(
-                Modifier.padding(top = 2.dp).size(18.dp).clip(RoundedCornerShape(5.dp))
+                mark.size(18.dp).clip(RoundedCornerShape(5.dp))
                     .background(if (selected) p.accent else Color.Transparent)
                     .border(1.dp, if (selected) p.accent else ring, RoundedCornerShape(5.dp)),
                 contentAlignment = Alignment.Center,
             ) { if (selected) Icon(TeleplyIcons.Check, contentDescription = null, tint = p.onAccent, modifier = Modifier.size(14.dp)) }
         } else {
-            Box(Modifier.padding(top = 2.dp).size(18.dp).border(if (selected) 5.dp else 1.dp, if (selected) p.accent else ring, CircleShape))
+            Box(mark.size(18.dp).border(if (selected) 5.dp else 1.dp, if (selected) p.accent else ring, CircleShape))
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium, color = p.text)

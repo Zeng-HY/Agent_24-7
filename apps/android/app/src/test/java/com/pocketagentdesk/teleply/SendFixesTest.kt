@@ -21,7 +21,8 @@ private class SendStore : ReaderStore by TestStore() {
     override suspend fun begin(value: Submission) { submission(value); draft(ChatKey(value.scope, value.device, value.chat, value.app), "") }
 }
 
-private class SendApi : TestApi() {
+private class SendApi : SendApiBase()
+private open class SendApiBase : TestApi() {
     val receipts = mutableMapOf<String, JSONObject>()
     val sent = mutableListOf<JSONObject>()
     var fail: Exception? = null
@@ -51,6 +52,24 @@ private class SendApi : TestApi() {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SendFixesTest {
+    @Test fun claudeQueueAdmissionAloneCannotProveDelivery() = runTest {
+        val k = key.copy(app = "claude")
+        val store = SendStore()
+        val api = SendApi().apply { claudeDelivered = true }
+        for ((id, result) in listOf("r1" to """{"pressed":false,"offset":0}""", "r2" to """{"pressed":true,"offset":-1}""")) {
+            store.records[id] = record(id = id, key = k)
+            api.receipts[id] = JSONObject().put("request_id", id).put("state", "queued").put("result", JSONObject(result))
+        }
+        store.records["r3"] = record(id = "r3", key = k)
+        api.receipts["r3"] = missing().put("request_id", "another")
+        val c = ChatController(backgroundScope, store)
+        c.bind(k, api, true, false) {}
+        runCurrent()
+        assertEquals(3, api.receiptRequests.size)
+        assertTrue(c.state.value.submissions.all { it.label == "送达状态待确认" && !JSONObject(it.body).has(ClaudeOffset) })
+        assertTrue(api.sent.isEmpty())
+    }
+
     @Test fun lostClaudeReplyUsesOnlyTheMatchingReceiptAndChecksTheRecord() = runTest {
         for (matches in listOf(false, true)) {
             val k = key.copy(app = "claude")
@@ -228,6 +247,31 @@ class SendFixesTest {
         assertEquals("原来的内容", c.state.value.draft)
         assertEquals(RemovedLabel, store.records.getValue("r1").label)
         assertTrue(c.state.value.submissions.none { it.label != RemovedLabel })
+    }
+
+    /** The same for one the computer turned away: the words are in hand again, so nothing says 没发出去 about them any more. */
+    @Test fun restoringOneThatWasTurnedAwayTakesItsCopyToo() = runTest {
+        val store = SendStore()
+        store.records["r1"] = record(label = "未接收")
+        val c = ChatController(backgroundScope, store)
+        c.bind(key, SendApi(), true, false) {}
+        runCurrent()
+        c.restoreAndRemove(c.state.value.submissions.single())
+        runCurrent()
+        assertEquals("原来的内容", c.state.value.draft)
+        assertEquals(RemovedLabel, store.records.getValue("r1").label)
+    }
+
+    /** When the computer took it, by its own clock, is kept with the message and never sent back to it. */
+    @Test fun whenTheComputerTookItIsKept() = runTest {
+        val store = SendStore()
+        val api = object : SendApiBase() { override suspend fun command(device: String, route: String, body: JSONObject) = super.command(device, route, body).put("accepted_at", 1_800_000_000_000L) }
+        val c = ChatController(backgroundScope, store)
+        c.bind(key, api, true, false) {}
+        runCurrent()
+        c.edit("改一下"); runCurrent(); c.send(); runCurrent()
+        assertEquals(1_800_000_000_000L, JSONObject(store.records.values.single().body).optLong(AcceptedAt))
+        assertFalse(api.sent.single().has(AcceptedAt))
     }
 
     /** Design 3.1 item 7: 电脑没收到 does not trip the "same words are still pending" rule. */

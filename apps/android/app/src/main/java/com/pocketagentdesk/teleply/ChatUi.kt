@@ -53,9 +53,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -139,16 +141,38 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
     val scope = rememberCoroutineScope()
     var barHeight by remember { mutableStateOf(0.dp) }
     var inputHeight by remember { mutableStateOf(0.dp) }
-    val sheets = remember(key) { ChatSheets().apply { whole = vm::whole } }
-    val folds = remember(key) { mutableStateMapOf<String, Boolean>() }
+    val canSideChat by rememberUpdatedState(canOpenSideChat(s))
+    val sheets = remember(s.scope, key) {
+        val owner = vm.openKey(s)
+        ChatSheets(canSideChat = { canSideChat }, onSideChat = { quote ->
+            if (owner == vm.openKey(vm.state.value)) vm.openSideChat(quote)
+        }).apply { whole = vm::whole }
+    }
     val currentMessages by rememberUpdatedState(s.messages)
     val raw = remember(chat.control.raw) { runCatching { JSONObject(chat.control.raw) }.getOrDefault(JSONObject()) }
     val saved = remember(workspace.saved) { runCatching { JSONObject(workspace.saved) }.getOrDefault(JSONObject()) }
-    val cards = remember(raw, s.app, s.catalog) { pendingCards(s.app, raw, s.catalog) }
-    // 11-16: sends whose bubble the record does not show yet (the page's own 提交中 copy).
-    val outbox = remember(chat.submissions, s.messages) {
-        chat.submissions.filter { it.action == "send" && it.label == "提交中" && s.messages.none { m -> m.request == it.request } }
+    // 遥应二代: the computer's own record of this conversation; null on an older computer, and all goes the way it did.
+    val openKey = if (s.device != null && s.chat != null && !isNewPage(s.chat)) ChatKey(s.scope, s.device.id, s.chat.id, s.app) else null
+    val rec = deskRecordOf(vm, openKey)
+    val results = remember(openKey, rec, s.newer) {
+        if (s.newer || openKey == null || rec == null) emptyList()
+        else rec.targets(DeskItem(rec.key, rec.app, rec.title, rec.matter), openKey.scope, openKey.device)
     }
+    val resultAnswer = remember(s.messages, results) {
+        if (results.isEmpty()) -1 else s.messages.indexOfLast { it.role == "assistant" || it.role == "user" }
+    }
+    LaunchedEffect(results) {
+        if (restored && results.isNotEmpty() && reading.following && !list.isScrollInProgress) scrollToEnd(list)
+    }
+    val folds = remember(openKey) { vm.foldsOf(openKey) }
+    val cards = remember(raw, s.app, s.catalog, rec?.cards) { rec?.cards?.map { PendingCard(it.kind, DeskWords.question(it), it.progress, rec.cards.size) } ?: pendingCards(s.app, raw, s.catalog) }
+    // What was sent and the record does not show yet; it stays here until the record has it (Outbox.kt).
+    var beat by remember(key) { mutableIntStateOf(0) }
+    val outbox = remember(chat.submissions, s.messages, s.busy, s.older, rec?.queue, chat.control.queued, beat) {
+        val sends = if (s.busy && s.messages.isEmpty()) chat.submissions.filter { it.label == "提交中" } else chat.submissions
+        besideQueue(outboxSends(sends, s.messages, System.currentTimeMillis(), s.older), rec, chat.control.queued)
+    }
+    LaunchedEffect(key, outbox.isEmpty()) { if (outbox.isNotEmpty()) while (true) { delay(20_000); beat++ } }
     val currentOutbox by rememberUpdatedState(outbox)
     // Pictures sent with messages, as the computer kept them (state `images`; web message-projection.js decorate).
     val pictures = remember(s.messages, raw) { sentPictures(s.messages, raw.rows("images") { it }) }
@@ -159,20 +183,20 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
     val handoff = s.handoff?.takeIf { h -> h.id == s.chat?.id && h.app == s.app && s.messages.none { it.role == "user" } }
     // The rows above the messages: the history tools, and on a new conversation's page its first message.
     val lead = 1 + (if (newPage) 1 else 0) + (if (handoff != null) 1 else 0)
-    val openKey = if (s.device != null && s.chat != null) ChatKey(s.scope, s.device.id, s.chat.id, s.app) else null
     val currentKey by rememberUpdatedState(openKey)
     val currentLead by rememberUpdatedState(lead)
     val currentRevision by rememberUpdatedState(s.scrollRevision)
 
     // Reading position (B09, 11-16): following changes only with the reader's own actions, never with content height.
-    // The drag says so at once; waiting for a re-composition missed the first frames of a quick flick.
-    LaunchedEffect(list) {
+    // The drag says so at once; waiting for a re-composition missed the first frames of a quick flick. With [key]: beside the
+    // list of a wide window the page stays when another conversation is opened, and [reading] is that one's from then on.
+    LaunchedEffect(list, key) {
         list.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) { touched = true; reading = reading.dragged() }
         }
     }
     // The finger lifted (or the fling stopped): at the bottom it follows again and finishes the scroll there.
-    LaunchedEffect(list) {
+    LaunchedEffect(list, key) {
         snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
             if (!scrolling && touched) {
                 touched = false
@@ -186,7 +210,17 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
     // of a send being written, and a waiting card appearing. (Content height itself changes nothing; a page moved
     // by a search, 加载更早消息 or the list's own scroll is not followed.)
     var atEnd by remember(key) { mutableStateOf(true) }
-    LaunchedEffect(list) { snapshotFlow { !list.canScrollForward }.collect { atEnd = it } }
+    LaunchedEffect(list, key) { snapshotFlow { !list.canScrollForward }.collect { atEnd = it } }
+    // The same, but unmoved when only the room for the page changes: a larger input area or the keyboard covers the end, and
+    // the reader has gone nowhere. A mouse wheel or a screen reader does move him, and that is no drag.
+    var stands by remember(key) { mutableStateOf(true) }
+    LaunchedEffect(list, key) {
+        var room = 0 to 0
+        snapshotFlow { list.layoutInfo.let { it.viewportEndOffset to it.afterContentPadding } to !list.canScrollForward }.collect { (now, end) ->
+            if (end || now == room) stands = end
+            room = now
+        }
+    }
     LaunchedEffect(outbox.size) {
         if (restored && reading.following && outbox.isNotEmpty() && !list.isScrollInProgress) scrollToEnd(list)
     }
@@ -236,8 +270,9 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
         list.scrollToItem(index + lead, 0)
         list.scrollBy(-held.offset.toFloat())
     }
-    // The input area grows (queue, prompt bar, multi-line draft) or the keyboard opens: stay at the bottom if there.
-    LaunchedEffect(inputHeight) { if (restored && reading.following && !s.newer) scrollToEnd(list) }
+    // The input area grows (queue, prompt bar, multi-line draft) or the keyboard opens: stay at the bottom if there. The bar
+    // of a question comes because its card has left the screen: it must not pull the page back to where the reader left.
+    LaunchedEffect(inputHeight) { if (restored && reading.following && stands && !s.newer) scrollToEnd(list) }
     // Taken down with the conversation still open: where the page stood, in memory for this read only (not on the phone).
     DisposableEffect(openKey) {
         val opened = openKey
@@ -264,16 +299,25 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
     // What each timeline row needs, worked out once per change here, so that a row is drawn again only when what it
     // shows changed: a state poll or a streamed message no longer redraws every row on screen (10-27, a long DeepSeek
     // conversation on the iPhone). The few rows that act on the state (next step, task, Codex plan) read it themselves.
-    val rows = remember(s.messages) { timelineRows(s.messages) }
-    val receipts = remember(chat.submissions) { chat.submissions.filter { it.request.isNotBlank() }.associateBy({ it.request }, { it.label }) }
-    val plan = remember(raw, s.app, s.catalog) { if (s.catalog.cardLayout(s.app) == "codex.v1") codexPlan(raw) else null }
+    val rows = remember(folds, s.messages) { folds.rows(s.messages) }
+    // Its finished plan is one of the computer's own cards since 遥应二代.
+    val plan = remember(raw, s.app, s.catalog, rec == null) { if (rec == null && s.catalog.cardLayout(s.app) == "codex.v1") codexPlan(raw) else null }
+    // One progress card per turn: while it runs, that is the one above the input.
+    val shownAbove = remember(s.messages, rec?.works, rec?.plan == null) { if (rec?.works == true && rec.plan != null) planOfTurn(s.messages) else null }
+    // An older computer's running turn has its card in the conversation; only there a step is said to be under way.
+    val planNow = remember(s.messages, rec == null && chat.control.running) { if (rec == null && chat.control.running) planOfTurn(s.messages) else null }
     val planRow = remember(plan, s.messages) { plan?.let { found -> s.messages.firstOrNull { codexPlanIs(found, it) }?.id } }
     val rawState = rememberUpdatedState(raw)
     val live = remember(chatState, workspaceState, rawState) { TimelineLive(chatState, workspaceState, rawState) }
     var dropping by remember { mutableStateOf(false) }
-    val drop = attachDropModifier(vm, enabled = workspace.ready && s.catalog.info(s.app).caps.attachments) { dropping = it }
-    val running = chat.control.running
+    val drop = attachDropModifier(vm, openKey) { dropping = it }
+    val running = rec?.works ?: chat.control.running
     val asking = cards.isNotEmpty()
+    // The steps under way: read above the end of the page they do not close when the assistant is through with them.
+    val under = if (running) rows.lastOrNull { it.lastGroup }?.groupKey.orEmpty() else ""
+    SideEffect { if (under.isNotEmpty()) folds.reading(under, restored && !reading.following) }
+    val halves = remember(key) { HashMap<String, DeskHalf>() }
+    var standing by remember(key) { mutableStateOf("") }
     GlassScreen(
         Modifier.fillMaxSize().background(p.page).then(drop),
         topEdge = barHeight + 12.dp,
@@ -303,19 +347,33 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                     // Taken out here, so the row below is the same as before when none of these changed.
                     val row = rows.getOrElse(index) { TimelineRow() }
                     val busy = s.busy
-                    val receipt = receipts[message.request]
-                    val working = running && row.lastGroup
+                    val working = running && (row.lastGroup || message.id == planNow)
                     val waiting = asking && row.lastGroup
                     // 11-16: what waits is Codex's approval, not a question.
                     val approving = waiting && cards.firstOrNull()?.kind == "approval"
                     val itsPlan = plan?.takeIf { message.id == planRow }
                     val sent = pictures[message.id].orEmpty()
-                    Reading { TimelineItem(message, row, busy, receipt, working, waiting, approving, itsPlan, sent, canOpenSideChat(s), vm, folds, sheets, live) }
+                    val made = if (index == resultAnswer) rec?.made.orEmpty() else emptyList()
+                    if (message.id != shownAbove) Reading { TimelineItem(message, row, busy, working, waiting, approving, itsPlan, sent, vm, folds, sheets, live, made) }
+                }
+                itemsIndexed(results, key = { _, target -> "made:${target.item.key}:${target.file.n}" }) { _, target ->
+                    Reading { GoldFileCard(target, vm) }
                 }
                 item(key = "interactions") {
                     Reading {
                         Column(Modifier.fillMaxWidth().padding(top = if (cards.isEmpty()) 0.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            InlineCards(s.app, s.catalog, raw, saved, vm, workspace)
+                            if (rec == null) InlineCards(s.app, s.catalog, raw, saved, vm, workspace)
+                            else {
+                                if (s.catalog.cardLayout(s.app) == "codex.v1") CodexCards(remember(raw) { answeredOnly(raw) }, saved, vm, workspace)
+                                // The one on the screen stays while it stands, whatever else is asked meanwhile.
+                                val card = rec.cards.firstOrNull { it.qid == standing } ?: rec.cards.firstOrNull()
+                                SideEffect { standing = card?.qid.orEmpty() }
+                                if (card != null) key(card.qid) {
+                                    val told = remember(card.id, s.messages) { card.kind == "plan_choice" && saidAlready(card.detail, s.messages) }
+                                    DeskCardView(if (told) card.copy(detail = "") else card, rec.cards.size - 1, s.catalog.name(s.app), halves.getOrPut(card.qid) { DeskHalf(card) },
+                                        { say -> vm.onDesk { answer(rec.key, card.qid, say) } }, vm.workspace::openOnComputer)
+                                }
+                            }
                         }
                     }
                 }
@@ -323,13 +381,13 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                     Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) { PillButton("回到最新", { reading = reading.opened(true); vm.latest() }, enabled = !s.busy) }
                 }
                 if (outbox.isNotEmpty()) item(key = "outbox") {
-                    Reading { Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { outbox.forEach { UserBubble(it.text, receipt = it.label, sending = true, sendingSince = it.created, agentName = s.catalog.info(it.app).displayName()) } } }
+                    Reading { Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { outbox.forEach { key(it.request) { SentBubble(it, chat, vm, s.catalog.info(it.app).displayName()) } } } }
                 }
             }
         },
         overlay = {
             Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
-                ChatTopBar(s, vm, chat, raw, onBack, sheets)
+                ChatTopBar(s, vm, chat, raw, onBack, sheets, rec)
                 s.chat?.takeIf { it.parent.isNotBlank() && branchLabel(it.kind).isNotEmpty() }?.let { branch ->
                     CardRow("${branchLabel(branch.kind)} · 来自「${branch.parentTitle.ifBlank { branch.parent }}」›", {
                         vm.open(Chat(branch.parent, branch.parentTitle, app = branch.parentApp.ifBlank { s.app }))
@@ -339,7 +397,8 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                 ProgressLine(s.busy)
                 if (s.fixture) NoteBar("示例模式，未连接电脑", NoteTone.Info)
                 FailureNote(s, vm)
-                if (chat.connection.contains("中断") || chat.connection.contains("失效")) NoteBar(chat.connection, NoteTone.Connection)
+                if (rec != null && deskDown(vm)) NoteBar("和电脑断开了，正在重新连", NoteTone.Connection)
+                else if (chat.connection.contains("中断") || chat.connection.contains("失效")) NoteBar(chat.connection, NoteTone.Connection)
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -349,8 +408,13 @@ fun ChatScreen(s: ReaderState, vm: ReaderViewModel, onBack: (() -> Unit)?) {
                 if (reading.unseen && !reading.following) {
                     GlassPill("有新消息", { reading = reading.opened(true); if (s.newer) vm.latest() else scope.launch { scrollToEnd(list) } }, Modifier.padding(bottom = 8.dp), leading = TeleplyIcons.Down, description = "有新消息，回到底部")
                 }
-                InputArea(s, vm, chat, workspace, raw, cards) {
-                    scope.launch { list.animateScrollToItem(s.messages.size + lead) }
+                // More than half of the card is above the input, or a tall one fills the page.
+                val askSeen by remember(list) { derivedStateOf {
+                    val info = list.layoutInfo; val end = info.viewportEndOffset - info.afterContentPadding
+                    info.visibleItemsInfo.any { it.key == "interactions" && it.offset + it.size / 2 < end && it.offset + it.size > info.viewportStartOffset }
+                } }
+                InputArea(s, vm, chat, workspace, raw, cards, rec, askSeen) {
+                    scope.launch { list.animateScrollToItem(s.messages.size + lead + results.size) }
                 }
             }
             if (dropping) AttachDropHint()
@@ -406,7 +470,7 @@ private fun Reading(content: @Composable () -> Unit) {
 
 /** Sheets and pages the conversation page can open. */
 @Stable
-class ChatSheets {
+class ChatSheets(val canSideChat: () -> Boolean = { false }, val onSideChat: (String) -> Unit = {}) {
     var fork by mutableStateOf(false)
     var branches by mutableStateOf(false)
     var search by mutableStateOf(false)
@@ -423,7 +487,7 @@ class ChatSheets {
 // Title bar
 
 @Composable
-private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, onBack: (() -> Unit)?, sheets: ChatSheets) {
+private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, onBack: (() -> Unit)?, sheets: ChatSheets, rec: DeskRecord? = null) {
     val p = LocalTeleply.current
     val menus = LocalMenuHost.current
     val more = remember { MenuAnchor() }
@@ -438,7 +502,7 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
     ) {
         if (onBack != null) TeleplyIconButton(TeleplyIcons.Back, "返回", onBack)
         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-            Text(s.chat?.title ?: "对话", style = MaterialTheme.typography.chatTitle, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+            Text(rec?.title?.ifBlank { null } ?: s.chat?.title ?: "对话", style = MaterialTheme.typography.chatTitle, color = p.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
         // A new conversation's page has nothing to stop and no menu yet (web .new-provisional).
@@ -451,7 +515,7 @@ private fun ChatTopBar(s: ReaderState, vm: ReaderViewModel, chat: ComposerState,
         val canStop = s.catalog.capsAt(s.app, raw).stop && chat.control.running &&
             (!usesDesktopStop || stopToken.isNotBlank()) &&
             (layout != "codex.v1" || (chat.control.turn.isNotBlank() && !compacting))
-        if (canStop) {
+        if (canStop && rec == null) {          // with the computer's own record, 停下 is on the card of the running turn
             val activeTurn = chat.control.turn
             StopPill("停止这一轮", enabled = chat.control.available && !chat.submitting, disabledReason = "暂时不能控制这个来源") {
                 if (usesDesktopStop) vm.workspace.action("claude/choose", JSONObject().put("token", stopToken), local = claudePress("stop"))
@@ -476,7 +540,7 @@ private fun MenuScope.ChatMenu(s: ReaderState, vm: ReaderViewModel, chat: Compos
     if (s.catalog.can(s.app) { it.open }) MenuRow("电脑上打开", { vm.workspace.openOnComputer() }, icon = TeleplyIcons.Open)
     if (s.catalog.capsAt(s.app, JSONObject(chat.control.raw)).fork && s.chat?.kind != "subagent")
         MenuRow("从这里另开对话", { sheets.fork = true }, icon = TeleplyIcons.Open)
-    if (canOpenSideChat(s)) MenuRow("开侧边对话", { vm.openSideChat() }, icon = TeleplyIcons.Chat)
+    if (sheets.canSideChat()) MenuRow("开侧边对话", { sheets.onSideChat("") }, icon = TeleplyIcons.Chat)
     s.chat?.let { chat ->
         val count = chat.branches.size + (if (chat.parent.isNotBlank()) 1 else 0)
         if (count > 0) MenuRow("查看相关对话（$count）", { sheets.branches = true }, icon = TeleplyIcons.Info)
@@ -535,16 +599,20 @@ fun runtimeOf(s: ReaderState, raw: JSONObject): JSONObject? {
 // ---------------------------------------------------------------------------------------------
 // Timeline
 
-private fun isProcess(m: Message) = m.role == "tool" || m.role == "assistant" && m.phase in setOf("commentary", "thinking") && !m.kind.contains("question") && !m.kind.contains("approval")
+/** What a program put into the conversation, not the person: a background command is through, a helper has reported (chats.py machine_note). */
+internal fun isNote(m: Message) = m.role == "event" && "\"note\"" in m.details && runCatching { JSONObject(m.details).optBoolean("note") }.getOrDefault(false)
+/** What stands in the one line about how it got there, until that is unfolded. */
+private fun isProcess(m: Message) = m.role == "tool" || isNote(m) || m.role == "assistant" && m.phase in setOf("commentary", "thinking") && !m.kind.contains("question") && !m.kind.contains("approval")
 
 /**
  * What a timeline row takes from the rows around it, worked out once per page ([timelineRows]) instead of by each row
  * on every redraw: the role before it, and for a process step its run of steps ([groupKey] the run's fold, [first]
- * carries the header, [steps] in all) and whether the run is the last thing after the latest message of yours.
+ * carries the header, [steps] in all, without the lines of [isNote]) and whether the run is the last thing after the latest message of yours.
  */
 data class TimelineRow(val previousRole: String = "", val groupKey: String = "", val first: Boolean = false, val steps: Int = 0, val lastGroup: Boolean = false)
 
-fun timelineRows(messages: List<Message>): List<TimelineRow> {
+/** [runs]: step → the name its run was first seen with (StepFolds). */
+fun timelineRows(messages: List<Message>, runs: Map<String, String> = emptyMap()): List<TimelineRow> {
     val lastUser = messages.indexOfLast { it.role == "user" }
     // Whether only process steps and events come after each row.
     val quietAfter = BooleanArray(messages.size)
@@ -557,7 +625,9 @@ fun timelineRows(messages: List<Message>): List<TimelineRow> {
         var end = start
         while (end < messages.lastIndex && isProcess(messages[end + 1])) end++
         val last = start > lastUser && quietAfter[end]
-        for (i in start..end) rows += TimelineRow(messages.getOrNull(i - 1)?.role.orEmpty(), messages[start].id, i == start, end - start + 1, last)
+        val run = (start..end).firstNotNullOfOrNull { i -> runs[messages[i].id] ?: messages[i].aliases.firstNotNullOfOrNull(runs::get) } ?: messages[start].id
+        val steps = (start..end).count { !isNote(messages[it]) }
+        for (i in start..end) rows += TimelineRow(messages.getOrNull(i - 1)?.role.orEmpty(), run, i == start, steps, last)
         start = end + 1
     }
     return rows
@@ -568,13 +638,13 @@ fun timelineRows(messages: List<Message>): List<TimelineRow> {
 private class TimelineLive(val chat: State<ComposerState>, val workspace: State<WorkspaceState>, val raw: State<JSONObject>)
 
 /**
- * One row of the timeline, given only what it shows, so that it is drawn again only when that changed: [receipt] of a
- * message of yours, [working] and [waiting] for the last run of steps, [plan] when it is Codex's plan, [pictures] sent
+ * One row of the timeline, given only what it shows, so that it is drawn again only when that changed: [working] and
+ * [waiting] for the last run of steps, [plan] when it is Codex's plan, [pictures] sent
  * with a message of yours, as the computer kept them.
  */
 @Composable
-private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, receipt: String?, working: Boolean, waiting: Boolean, approving: Boolean, plan: JSONObject?, pictures: List<SentPicture>,
-                         canSideChat: Boolean, vm: ReaderViewModel, folds: MutableMap<String, Boolean>, sheets: ChatSheets, live: TimelineLive) {
+private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, working: Boolean, waiting: Boolean, approving: Boolean, plan: JSONObject?, pictures: List<SentPicture>,
+                         vm: ReaderViewModel, folds: StepFolds, sheets: ChatSheets, live: TimelineLive, made: List<DeskMade>) {
     val p = LocalTeleply.current
     when {
         message.role == "user" -> {
@@ -582,11 +652,12 @@ private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, rece
             val caches = remember(context) { context.cacheDir }
             Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.End) {
                 OriginLabel(message, Modifier.padding(end = 4.dp))
-                UserBubble(message.text, receipt = receipt, menus = LocalMenuHost.current, sheets = sheets, pictures = pictures, message = message,
-                    canSideChat = canSideChat, onSideChat = vm::openSideChat, expand = { vm.expand(message) }, busy = busy) { picture, whole -> vm.workspace.sentPicture(caches, picture, whole) }
+                // The record has it, so it has arrived: nothing needs to be said below it.
+                UserBubble(message.text, menus = LocalMenuHost.current, sheets = sheets, pictures = pictures, message = message,
+                    expand = { vm.expand(message) }, busy = busy) { picture, whole -> vm.workspace.sentPicture(caches, picture, whole) }
             }
         }
-        message.role == "plan" -> ChecklistCard(message)
+        message.role == "plan" -> ChecklistCard(message, working)
         message.role == "next" -> NextStepCard(message, vm, live.workspace.value)
         message.role == "task" -> TaskCard(message, live.raw.value, vm, live.workspace.value)
         message.role == "subagent" -> SubagentCard(message)
@@ -595,18 +666,18 @@ private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, rece
             // A run of process steps shares one fold; the first step carries the header.
             val groupKey = row.groupKey
             // Running groups start open, finished ones folded; the reader's own choice wins (design language §8).
-            val open = folds[groupKey] ?: working
+            val open = folds.open(groupKey, working)
             Column(Modifier.fillMaxWidth().padding(top = if (row.first) 16.dp else 0.dp)) {
                 if (row.first) {
                     Row(
-                        Modifier.clip(RoundedCornerShape(8.dp)).clickable { folds[groupKey] = !open }
+                        Modifier.clip(RoundedCornerShape(8.dp)).clickable { folds.turn(groupKey, !open) }
                             .semantics { stateDescription = if (open) "已展开" else "已收起" }
                             .heightIn(min = 36.dp).padding(end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(if (open) TeleplyIcons.ChevronDown else TeleplyIcons.ChevronRight, contentDescription = null, tint = p.muted, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text((if (approving) "需要你批准" else if (waiting) "需要你回答" else if (working) "正在处理" else "处理过程") + " · ${row.steps} 步", style = MaterialTheme.typography.process, color = if (waiting) p.askGo else p.muted)
+                        Text((if (approving) "需要你批准" else if (waiting) "需要你回答" else if (working) "正在处理" else "处理过程") + if (row.steps > 0) " · ${row.steps} 步" else "", style = MaterialTheme.typography.process, color = if (waiting) p.askGo else p.muted)
                     }
                 }
                 if (open) {
@@ -628,7 +699,7 @@ private fun TimelineItem(message: Message, row: TimelineRow, busy: Boolean, rece
         }
         else -> {
             val menus = LocalMenuHost.current
-            AnswerBlock(message, busy, canSideChat, vm, menus, sheets, top = if (row.previousRole == "user") 20.dp else 16.dp)
+            AnswerBlock(message, busy, vm, menus, sheets, top = if (row.previousRole == "user") 20.dp else 16.dp, made = made)
         }
     }
 }
@@ -670,7 +741,6 @@ private class Anchor { var coordinates: LayoutCoordinates? = null }
 fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, menus: MenuHostState? = null, sheets: ChatSheets? = null,
                pictures: List<SentPicture> = emptyList(), message: Message? = null, expand: (() -> Unit)? = null, busy: Boolean = false,
                sendingSince: Long? = null, agentName: String = "",
-               canSideChat: Boolean = false, onSideChat: (String) -> Unit = {},
                load: suspend (SentPicture, Boolean) -> String? = { _, _ -> null }) {
     val p = LocalTeleply.current
     val haptic = LocalHapticFeedback.current
@@ -681,7 +751,7 @@ fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, 
         val coords = holder.coordinates
         if (coords != null && menus != null && sheets != null) {
             val point = at?.let { coords.localToRoot(it) } ?: coords.boundsInRoot().center
-            menus.show(MenuRequest(Rect(point, point), MenuPlacement.AtPoint, "消息菜单", width = 220.dp) { MessageMenu(sheets, shown, canSideChat, onSideChat) })
+            menus.show(MenuRequest(Rect(point, point), MenuPlacement.AtPoint, "消息菜单", width = 220.dp) { MessageMenu(sheets, shown) })
         }
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -706,15 +776,42 @@ fun UserBubble(text: String, receipt: String? = null, sending: Boolean = false, 
                 }
             }
         }
-        val receiptText = if (sending && receipt == "提交中" && sendingSince != null) {
-            val now by produceState(initialValue = System.currentTimeMillis(), sendingSince) {
-                while (true) { value = System.currentTimeMillis(); delay(1000) }
+        val receiptText = if (sending && receipt != null) {
+            val since = sendingSince ?: 0; val counts = receipt == "提交中" && since > 0
+            val now by produceState(initialValue = System.currentTimeMillis(), since, counts) {
+                while (counts) { value = System.currentTimeMillis(); delay(1000) }
             }
-            val seconds = sendingSeconds(sendingSince, now)
-            if (seconds < 2) "正在交给 ${agentName}…" else "正在交给 ${agentName}… ${seconds} 秒"
+            sendWords(receipt, agentName, if (counts) sendingSeconds(since, now) else 0)
         } else receipt
         if (receiptText != null) Text(receiptText, style = MaterialTheme.typography.bodySmall, color = if (receipt == "送达状态待确认" || receipt == MissingLabel) p.amber else p.muted, modifier = Modifier.padding(top = 4.dp, end = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }
+}
+
+/**
+ * What was sent from here and the record does not show yet, and below it where it stands: the one place that says so. When
+ * nobody knows whether the computer got it, what can be done about that is there too; nothing is sent again by itself.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SentBubble(record: Submission, chat: ComposerState, vm: ReaderViewModel, assistant: String) {
+    val p = LocalTeleply.current; val doubt = record.label == "送达状态待确认"; val free = chat.draft.isBlank()
+    // The computer answered that it does not know: an older computer, or one that cannot read its own list.
+    val unknown = remember(record.body) { runCatching { JSONObject(record.body).optBoolean(ReceiptUnknownKey) }.getOrDefault(false) }
+    var confirming by remember(record.request) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().testTag("sent:${record.request}"), horizontalAlignment = Alignment.End) {
+        UserBubble(record.text, receipt = record.label, sending = true, sendingSince = record.created, agentName = assistant)
+        if (!doubt) return@Column
+        val note = if (chat.checked == record.request && chat.checkNote.isNotBlank()) chat.checkNote else if (unknown) "电脑查不到这条的记录，可能没收到。" else ""
+        if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.padding(top = 2.dp, end = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End)) {
+            val checking = chat.checking == record.request
+            PillButton(if (checking) "核对中…" else "核对", { vm.composer.check(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && !checking, description = "核对电脑收到这条没有")
+            if (unknown) PillButton("恢复草稿", { vm.composer.restoreAndRemove(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = free && !chat.submitting)
+            PillButton("移除", { confirming = true }, style = PillStyle.Text, minHeight = 36.dp, description = "移除这条待确认的记录")
+        }
+        if (unknown && !free) Text("输入框里有字，先清空才能恢复", style = MaterialTheme.typography.bodySmall, color = p.muted, modifier = Modifier.padding(end = 4.dp))
+    }
+    if (confirming) RemovePendingDialog(onConfirm = { confirming = false; vm.composer.dismiss(record) }, onDismiss = { confirming = false })
 }
 
 /** A button inside the user's bubble (web .bub.user .message-actions button): 12sp words on a light capsule, 44dp tall. */
@@ -776,7 +873,7 @@ private fun SentPictureTile(picture: SentPicture, load: suspend (SentPicture, Bo
  * whole page state, so it is not drawn again each time another message streams in (10-27).
  */
 @Composable
-private fun AnswerBlock(message: Message, busy: Boolean, canSideChat: Boolean, vm: ReaderViewModel, menus: MenuHostState?, sheets: ChatSheets, top: androidx.compose.ui.unit.Dp) {
+private fun AnswerBlock(message: Message, busy: Boolean, vm: ReaderViewModel, menus: MenuHostState?, sheets: ChatSheets, top: androidx.compose.ui.unit.Dp, made: List<DeskMade>) {
     val p = LocalTeleply.current
     val haptic = LocalHapticFeedback.current
     val holder = remember { Anchor() }
@@ -784,7 +881,7 @@ private fun AnswerBlock(message: Message, busy: Boolean, canSideChat: Boolean, v
         val coords = holder.coordinates
         if (coords != null && menus != null) {
             val point = at?.let { coords.localToRoot(it) } ?: coords.boundsInRoot().topCenter
-            menus.show(MenuRequest(Rect(point, point), MenuPlacement.AtPoint, "消息菜单", width = 220.dp) { MessageMenu(sheets, message, canSideChat, vm::openSideChat) })
+            menus.show(MenuRequest(Rect(point, point), MenuPlacement.AtPoint, "消息菜单", width = 220.dp) { MessageMenu(sheets, message) })
         }
     }
     // The press handler lives as long as the message's id: it opens the menu on the message as it is now, not as it was
@@ -802,7 +899,7 @@ private fun AnswerBlock(message: Message, busy: Boolean, canSideChat: Boolean, v
         CompositionLocalProvider(LocalAnswerPicture provides { picture -> vm.workspace.openPictures(pictures, pictures.indexOfFirst { it.id == picture.id }) }) {
             Markdown(message.text, Modifier.fillMaxWidth(), files = message.files, notes = message.fileNotes)
             // The files this answer names that are not drawn where it put them (§6.1): a card each, at most 8.
-            AnswerFileStrip(message)
+            AnswerFileStrip(message, made)
         }
         // A conversation the reply made (web remote.html renderAssistantText): a button each under the text.
         remember(message.text) { createdThreads(message.text) }.forEach { thread ->
@@ -817,21 +914,19 @@ private fun AnswerBlock(message: Message, busy: Boolean, canSideChat: Boolean, v
 /**
  * The files an answer names, under its words (§6.1): those it did not draw in place, from link, citation, presented or
  * tool, by `id` deduplicated. Image and SVG cards show a small thumb; the rest a type mark, the name and the size,
- * with 已更新 / 已删除 when the computer says so. At most 8; 还有 N 个 shows the rest.
+ * with 已更新 / 已删除 when the computer says so. At most [FileStripMax]; 还有 N 个 shows the rest.
  */
 @Composable
-private fun AnswerFileStrip(message: Message) {
+private fun AnswerFileStrip(message: Message, made: List<DeskMade>) {
     val p = LocalTeleply.current
     val drawn = remember(message.text, message.files) { drawnPictureIds(message) }
-    val all = remember(message, drawn) { stripFiles(message, drawn) }
+    val all = remember(message, drawn, made) { stripFiles(message, drawn).withoutMade(made) }
     if (all.isEmpty()) return
     var expanded by remember(message.id) { mutableStateOf(false) }
     val shown = if (expanded) all else all.take(FileStripMax)
     val extra = stripExtra(all)
     Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        shown.chunked(4).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { file -> FileStripCard(file) } }
-        }
+        shown.forEach { FileStripRow(it) }
         if (extra > 0 && !expanded) {
             Text("还有 $extra 个", style = MaterialTheme.typography.note, color = p.accent,
                 modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button) { expanded = true }.padding(vertical = 4.dp, horizontal = 2.dp))
@@ -840,24 +935,25 @@ private fun AnswerFileStrip(message: Message) {
 }
 
 @Composable
-private fun FileStripCard(file: FileRef) {
+private fun FileStripRow(file: FileRef) {
     val p = LocalTeleply.current
     val uri = LocalUriHandler.current
     val opener = LocalAnswerPicture.current
     val mark = when (file.state) { "updated" -> " · 已更新"; "missing" -> " · 已删除"; else -> "" }
-    Column(
-        Modifier.width(74.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { if (file.picture && opener != null) opener(file) else uri.openUri(itemLink(file)) }
-            .semantics { contentDescription = "打开 ${file.name.ifBlank { "文件" }}" }.padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp)).background(p.panel)
+            .clickable(role = Role.Button) { if (file.picture && opener != null) opener(file) else uri.openUri(itemLink(file)) }
+            .semantics { contentDescription = "打开 ${file.name.ifBlank { "文件" }}" }.padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(p.panel), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
             if (file.picture) FileStripThumb(file)
-            else FileTypeIcon(file.name, 34.dp)
+            else FileTypeIcon(file.name, 30.dp)
         }
-        Text(file.name.ifBlank { "文件" }, style = MaterialTheme.typography.labelSmall, color = p.text, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 3.dp))
-        if (file.size > 0 || mark.isNotBlank()) {
-            Text(fileSize(file.size) + mark, style = MaterialTheme.typography.labelSmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The name whole, on as many lines as it needs: two files of a job often differ only in their last words.
+        Column(Modifier.weight(1f)) {
+            Text(file.name.ifBlank { "文件" }, style = MaterialTheme.typography.bodyMedium, color = p.text)
+            if (file.size > 0 || mark.isNotBlank()) Text((if (file.size > 0) fileSize(file.size) else "") + (if (file.size > 0) mark else mark.removePrefix(" · ")), style = MaterialTheme.typography.labelSmall, color = p.muted)
         }
     }
 }
@@ -893,14 +989,14 @@ private fun ThreadLink(enabled: Boolean, onClick: () -> Unit) {
 
 /** 复制 · 选择文字 · 分享 (web message menu, static/reading-ui.js): a message the page cut short is read whole first. */
 @Composable
-private fun MenuScope.MessageMenu(sheets: ChatSheets, message: Message, canSideChat: Boolean, onSideChat: (String) -> Unit) {
+private fun MenuScope.MessageMenu(sheets: ChatSheets, message: Message) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     // Copied and shared as shown: without Codex's own notes (tidyAnswer, 10-27).
     MenuRow("复制", { sheets.whole(message) { clipboard.setText(AnnotatedString(tidyAnswer(it.text))) } }, icon = TeleplyIcons.Copy)
     MenuRow("选择文字", { sheets.whole(message) { sheets.select = it.copy(text = tidyAnswer(it.text)) } }, icon = TeleplyIcons.Text)
     MenuRow("分享", { sheets.whole(message) { shareText(context, tidyAnswer(it.text)) } }, icon = TeleplyIcons.Share)
-    if (canSideChat) MenuRow("侧边提问", { sheets.whole(message) { onSideChat(tidyAnswer(it.text)) } }, icon = TeleplyIcons.Chat)
+    if (sheets.canSideChat()) MenuRow("侧边提问", { sheets.whole(message) { sheets.onSideChat(tidyAnswer(it.text)) } }, icon = TeleplyIcons.Chat)
 }
 
 private fun shareText(context: Context, text: String) {
@@ -1029,6 +1125,14 @@ private fun CardStatus(text: String) {
 
 private fun pendingRoute(saved: JSONObject, route: String) = saved.optJSONObject("pending_action")?.takeIf { it.string("route") == route }
 
+/** A completed answer belongs only to the question and revision that were displayed. */
+internal fun answerSent(saved: JSONObject, route: String, card: JSONObject): Boolean {
+    val pending = pendingRoute(saved, route) ?: return false
+    val body = pending.optJSONObject("body") ?: return false
+    return pending.string("status") == "done" && card.string("id").isNotBlank() &&
+        body.string("question_id") == card.string("id") && body.string("answer_revision") == card.string("answer_revision")
+}
+
 @Composable
 private fun CodexCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewModel, ws: WorkspaceState) {
     val p = LocalTeleply.current
@@ -1054,7 +1158,7 @@ private fun CodexCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewModel, 
         }
         val identity = "answers:${card.string("id")}:${card.string("answer_revision")}"
         val answers = runCatching { JSONObject(saved.string(identity)) }.getOrDefault(JSONObject())
-        val sent = pendingRoute(saved, "codex/answer")?.optJSONObject("body")?.string("question_id") == card.string("id")
+        val sent = answerSent(saved, "codex/answer", card)
         QuestionCard {
             CardTitle("Codex 想问你")
             if (card.string("kind") == "async" && card.string("detail").isNotBlank()) {
@@ -1085,7 +1189,7 @@ private fun CodexCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewModel, 
                     enabled = !ws.busy,
                 )
             }
-            if (sent && saved.optJSONObject("pending_action")?.string("status") == "done") CardStatus("答案已提交，等 Codex 接着做")
+            if (sent) CardStatus("答案已提交，等 Codex 接着做")
             ws.error?.let { Text(it, style = MaterialTheme.typography.note, color = p.error) }
             PillButton(
                 "提交回答",
@@ -1112,7 +1216,7 @@ private fun CodexApprovalCard(card: JSONObject, saved: JSONObject, vm: ReaderVie
     val file = card.string("approval_type") == "file"
     val answerable = card.optBoolean("answerable")
     val cardID = card.string("id")
-    val sent = pendingRoute(saved, "codex/answer")?.let { it.optJSONObject("body")?.string("question_id") == cardID && it.string("status") == "done" } == true
+    val sent = answerSent(saved, "codex/answer", card)
     val send: (String) -> Unit = { decision ->
         c.action("codex/answer", JSONObject().put("question_id", cardID).put("answer_revision", card.string("answer_revision"))
             .put("answers", JSONObject().put("decision", JSONArray(listOf(decision)))), card)
@@ -1181,8 +1285,7 @@ private fun GenericCard(app: String, catalog: AgentCatalogSnapshot, raw: JSONObj
         .orEmpty()
     fun put(id: String, labels: List<String>) { answers = JSONObject(answers.toString()).put(id, JSONArray(labels)) }
     fun answered(q: JSONObject) = picked(q.string("id")).isNotEmpty()
-    val sent = pendingRoute(JSONObject(ws.saved), "generic/answer")
-        ?.let { it.optJSONObject("body")?.string("question_id") == cardID && it.string("status") == "done" } == true
+    val sent = answerSent(JSONObject(ws.saved), "generic/answer", card)
     val send: () -> Unit = {
         val body = JSONObject().put("question_id", cardID).put("answers", JSONObject(answers.toString()))
         if (card.string("answer_revision").isNotBlank()) body.put("answer_revision", card.string("answer_revision"))
@@ -1384,7 +1487,7 @@ private fun DeepSeekCards(raw: JSONObject, saved: JSONObject, vm: ReaderViewMode
 @Composable
 private fun ChatSheetsHost(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, raw: JSONObject, sheets: ChatSheets) {
     val sideChat by vm.sideChat.collectAsStateWithLifecycle()
-    if (sideChat.open) SideChatSheet(s, vm, sideChat)
+    if (sideChat.open && sideChat.owner == vm.openKey(s)) SideChatSheet(s, vm, sideChat)
     if (sheets.branches) TeleplySheet("相关对话", { sheets.branches = false }) {
         s.chat?.takeIf { it.parent.isNotBlank() }?.let { child ->
             CardRow("回到主对话", { sheets.branches = false; vm.open(Chat(child.parent, child.parentTitle, app = child.parentApp.ifBlank { s.app })) }, detail = child.parentTitle)

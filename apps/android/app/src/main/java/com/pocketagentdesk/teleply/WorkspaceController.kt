@@ -12,23 +12,6 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ComposerLists(
-    val key: ChatKey? = null,
-    val commands: List<JSONObject>? = null,
-    val skills: List<JSONObject>? = null,
-    val skillQuery: String = "",
-    val busy: Set<TriggerKind> = emptySet(),
-    val failed: String? = null,
-)
-
-data class TextChunk(val index: Int, val text: String, val startLine: Int)
-
-data class TextPagingState(
-    val active: Boolean = false, val sessionId: Int = 0, val chunks: List<TextChunk> = emptyList(),
-    val nextOffset: Long? = null, val loadedBytes: Long = 0L, val totalSize: Long = 0L, val totalLines: Int = 0,
-    val loadingMore: Boolean = false, val error: String? = null, val errorStatus: Int? = null,
-)
-
 /** One message takes this many files sent up from the phone (web files-ui.js MAX_PHONE). */
 const val PHONE_FILES = 10
 /** The photo picker lets this many be chosen at once; the room left decides how many go. */
@@ -63,9 +46,11 @@ data class WorkspaceState(val key:ChatKey?=null,val ready:Boolean=false,val pane
                           /** 核对上次操作 reading the computer: the button waits; nothing else does. */
                           val checking:Boolean=false,
                           /** A file being turned into PDF on the computer (PowerPoint, the old .doc and .ppt), and why there is no preview ([previewNote]). */
-                          val converting:Boolean=false,val previewNote:String="", val textPaging: TextPagingState = TextPagingState(),
+                          val converting:Boolean=false,val previewNote:String="",
                           /** Slash commands from GET /api/composer/commands?app=...&id=... for the current conversation. */
-                          val commands:List<ComposerCommand> = emptyList(),val commandsLoaded:Boolean=false) {
+                          val commands:List<ComposerCommand> = emptyList(),val commandsLoaded:Boolean=false,
+                          /** Local to this binding. Returning to the composer keeps it, changing computers clears it. */
+                          val newPlan:NewChatPlan?=null, val textPaging:TextPagingState=TextPagingState()) {
     /** One Claude button at a time: its click waits for the computer's window. */
     val pressing:Boolean get() = cards.values.any { it.startsWith("pressing:") }
 }
@@ -119,68 +104,6 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private var api:ReadApi?=null;private var key:ChatKey?=null;private var fixture=false
     /** Where this phone keeps answer thumbs and originals (§7); set by the app, absent in tests. */
     var mediaDir:java.io.File?=null
-    private val suggestionState = MutableStateFlow(ComposerLists())
-    val suggestions = suggestionState.asStateFlow()
-    private val suggestionReads = mutableMapOf<TriggerKind, Job>()
-
-    fun suggest(trigger: ComposerTrigger?) {
-        val k = key ?: return
-        val service = api ?: return
-        if (trigger == null || !state.value.ready || k.chat == "@new") return
-        if (suggestions.value.key != k) {
-            suggestionReads.values.forEach { it.cancel() }
-            suggestionReads.clear()
-            suggestionState.value = ComposerLists(key = k)
-        }
-        val kind = trigger.kind
-        val lists = suggestions.value
-        val command = kind == TriggerKind.Command
-        val params = mutableMapOf("app" to k.app, "id" to k.chat)
-        val route = if (command) {
-            if (lists.commands != null || kind in lists.busy) return
-            "composer/commands"
-        } else {
-            if (k.app == "deepseek") return
-            suggestionReads[kind]?.cancel()
-            if (lists.skills != null && lists.skillQuery == trigger.query) {
-                suggestionState.update { it.copy(busy = it.busy - kind) }
-                return
-            }
-            val folder = saved(k).string("folder")
-            params += mapOf("kind" to "skill", "query" to trigger.query, "offset" to "0",
-                "fresh" to "0", "scan_id" to "", "projectless" to if (folder.isEmpty()) "1" else "0", "folder" to folder)
-            "composer/references"
-        }
-        suggestionState.update { it.copy(busy = it.busy + kind, failed = null) }
-        suggestionReads[kind] = launchSafe {
-            val rows = try {
-                service.detail(k.device, route, params).rows("items") { it }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-            currentCoroutineContext().ensureActive()
-            if (suggestions.value.key != k) return@launchSafe
-            suggestionState.update {
-                val done = it.copy(busy = it.busy - kind)
-                when {
-                    rows == null -> done.copy(failed = if (command) "读不到命令列表，请稍后再输入 / 试一次。" else "读不到技能列表，请稍后再输入 $ 试一次。")
-                    command -> done.copy(commands = rows)
-                    else -> done.copy(skills = rows, skillQuery = trigger.query)
-                }
-            }
-        }
-    }
-
-    private var chunkJob: Job? = null
-    private var textPagingSession = 0
-
-    private fun cancelChunkRead() {
-        chunkJob?.cancel()
-        chunkJob = null
-    }
-
     private var saveJob:Job?=null
     private var generation=0;private var read:Job?=null;private var choiceRead:Job?=null;private var commandRead:Job?=null
     private val commandCache=mutableMapOf<ChatKey,List<ComposerCommand>>()
@@ -221,7 +144,6 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     private fun update(k:ChatKey,f:(WorkspaceState)->WorkspaceState) { if(valid(k)) mutable.update(f) }
     fun bind(next:ChatKey?,service:ReadApi?,synthetic:Boolean) {
         if(key==next && api===service) return
-        cancelChunkRead()
         read?.cancel();choiceRead?.cancel();commandRead?.cancel();newReads.values.forEach { it.cancel() };newReads.clear();jobs.forEach { it.cancel() };jobs.clear();val g=++generation
         key=next;api=service;fixture=synthetic;mutable.value=WorkspaceState(key=next,newData=next?.let { lists[it]?.toString() } ?: "{}",commands=next?.let { commandCache[it] }.orEmpty(),commandsLoaded=next!=null && next in commandCache)
         if(next==null) return
@@ -266,9 +188,8 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         launchSafe { try { mutex.withLock { if(synthetic) demo[k]=j.toString() else store.detail(k,"workspace",j.toString()) } } catch(_:Exception) { update(k) { it.copy(ready=false,error="交互草稿保存失败") } } }
     }
     /** A file page keeps the file's text in [WorkspaceState.result]: it goes with the page, not into the status line. */
-    fun close() { cancelChunkRead();saveJob?.cancel();read?.cancel();generation++;mutable.update { it.copy(textPaging=TextPagingState(),pane=null,data="{}",preview=null,previewFile=null,busy=false,error=null,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") } }
+    fun close() { saveJob?.cancel();read?.cancel();generation++;mutable.update { it.copy(textPaging=TextPagingState(),pane=null,data="{}",preview=null,previewFile=null,busy=false,error=null,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") } }
     fun panel(name:String) {
-        cancelChunkRead()
         saveJob?.cancel();read?.cancel();generation++
         mutable.update { it.copy(textPaging=TextPagingState(),pane=name,data="{}",busy=false,error=null,preview=null,previewFile=null,newNote=if(name=="new") null else it.newNote,result=if(it.pane=="file") "" else it.result,converting=false,previewNote="") }
         if(name=="new") openNew() else refresh(name)
@@ -526,27 +447,33 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     }
     /** Several at once (12-15): the pickers' multi-select and files dragged in from another app. Each goes the way
      *  importUri goes; what does not fit is left out and the status line says how many. */
-    fun importUris(context: Context, picks: List<Pair<Uri, Boolean>>) {
-        val k = key ?: return
-        if (!state.value.ready || picks.isEmpty()) return
+    fun importUris(context: Context, picks: List<Pair<Uri, Boolean>>): List<Job> {
+        val k = key ?: return emptyList()
+        if (!state.value.ready || picks.isEmpty()) return emptyList()
         val uploads = saved(k).rows("uploads") { it }
         val plan = pickPlan(picks, uploads.count { it.optBoolean("image") }, uploads.count { !it.optBoolean("image") }, catalog().params(k.app).maxImages)
-        plan.take.forEach { (uri, image) -> importUri(context, uri, image) }
         plan.note?.let { note -> update(k) { it.copy(error = note) } }
+        return plan.take.mapNotNull { (uri, image) -> importUri(context, uri, image) }
     }
 
-    fun importUri(context:Context,uri:Uri,image:Boolean) {
-        val k=key ?: return;val service=api ?: return;val synthetic=fixture
-        if(!state.value.ready) return
+    fun importUri(context:Context,uri:Uri,image:Boolean): Job? {
+        val k=key ?: return null;val service=api ?: return null;val synthetic=fixture
+        if(!state.value.ready) return null
         val local=UUID.randomUUID().toString()
         val job=launchSafe {
             var file=java.io.File.createTempFile("selected-",".upload",context.cacheDir)
             try {
-                var name=withContext(Dispatchers.IO) { context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "文件" }
+                // Reserve the slot before asynchronous provider queries can reorder picks or let a second batch overfill it.
                 val params=catalog().params(k.app)
                 val before=saved(k);val uploads=before.rows("uploads") { it }
                 require(!image || uploads.count { it.optBoolean("image") }<params.maxImages) { "最多${params.maxImages}张图片" }
-                persist(k,before.put("uploads",JSONArray(uploads+JSONObject().put("local",local).put("name",name).put("image",image).put("status","uploading"))),synthetic)
+                require(image || uploads.count { !it.optBoolean("image") }<PHONE_FILES) { "最多从手机传 $PHONE_FILES 个文件" }
+                persist(k,before.put("uploads",JSONArray(uploads+JSONObject().put("local",local).put("name","文件").put("image",image).put("status","uploading"))),synthetic)
+                var name=withContext(Dispatchers.IO) { context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "文件" }
+                val current=saved(k)
+                val pending=current.rows("uploads") { it }.firstOrNull { it.string("local")==local } ?: return@launchSafe
+                pending.put("name",name)
+                persist(k,current,synthetic)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         file.outputStream().use { out -> val buffer=ByteArray(65536);var count=0L
@@ -571,6 +498,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
             catch(e:Exception) { if(valid(k)) { val j=saved(k);j.rows("uploads") { it }.firstOrNull { it.string("local")==local }?.put("status","failed")?.put("error",e.message ?: "上传失败");persist(k,j,synthetic);update(k) { it.copy(error=e.message) } } }
             finally { file.delete() }
         };jobs+=job;uploadJobs[local]=job
+        return job
     }
     fun removeUpload(local:String) {
         uploadJobs.remove(local)?.cancel()
@@ -584,12 +512,31 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         val id=service.detail(k.device,"chat/new/draft",body=JSONObject()).getString("request_id")
         require(Regex("[a-f0-9]{32}").matches(id));persist(k,saved(k).put("new_id",id));id
     }
+    internal fun editPlan(owner: ChatKey, plan: NewChatPlan) {
+        update(owner) { if (it.ready && !it.busy && it.pane == "new") it.copy(newPlan = plan) else it }
+    }
+
+    internal fun confirmPlan(owner: ChatKey, goal: String, plan: NewChatPlan, zh: Boolean, available: () -> List<String>?) {
+        if (!valid(owner) || state.value.pane != "new" || state.value.newPlan != plan) return
+        create { original, catalog ->
+            val apps = available()
+            require(original == goal && goal.isNotBlank() && state.value.newPlan == plan &&
+                catalog.info(owner.app).caps.new && (apps == null || owner.app in apps) &&
+                plan.valid(apps.orEmpty().filter { catalog.info(it).caps.new })) {
+                if (zh) "目标或可用助手已变化，请重新确认" else "The goal or available assistants changed. Review the plan again."
+            }
+            plan.message(original, owner.app, catalog, zh)
+        }
+    }
+
     /**
      * 创建并发送 (0.8, web new-chat-ui.js send, 10-16): the draft becomes a job of its own and the sheet starts afresh at
      * once, keeping the source, project and picks; the job is sent and followed outside the sheet, so nothing here waits
      * on the computer but the draft's request id (asked for when the sheet opened).
      */
-    fun create() {
+    fun create() = create { original, _ -> original.trim() }
+
+    private fun create(firstMessage: (String, AgentCatalogSnapshot) -> String) {
         val k=key ?: return;val service=api ?: return
         if(!state.value.ready || k.chat!="@new" || !active.add(k)) return
         update(k) { it.copy(busy=true,error=null) }
@@ -598,7 +545,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 val rid=ensureNewId(k,service);val j=saved(k);require(valid(k)) { "来源已切换，未提交" }
                 val snap=catalog();val caps=snap.info(k.app).caps
                 val extras=if (snap.allowsNewAttachments(k.app)) sendExtras() else JSONObject()
-                val text=j.string("first_message").trim()
+                val text=firstMessage(j.string("first_message"),snap)
                 val references=extras.optJSONArray("references") ?: JSONArray()
                 val images=if (!snap.allowsNewAttachments(k.app)) emptyList() else j.rows("uploads") { it }.filter { it.optBoolean("image") }.mapNotNull { it.optJSONObject("meta") }
                 require(text.isNotBlank() || images.isNotEmpty() || references.length()>0) { "请输入首条消息" }
@@ -616,6 +563,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                 // The sheet starts afresh: same source, project and picks; the words, files and request id go with the job.
                 j.rows("uploads") { it }.forEach { dropPhotoPreview(it.string("preview")) }
                 persist(k,JSONObject(j.toString()).apply { listOf("new_id","first_message","uploads","references").forEach { remove(it) } })
+                update(k) { it.copy(newPlan=null) }
                 created(job)
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { update(k) { it.copy(error="还没发出，草稿还在："+(e.message ?: "请稍后再试")) } }
@@ -629,6 +577,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
     fun restoreNew(job:NewJob) {
         val k=key ?: return
         if(k.chat!="@new" || k.app!=job.app) return
+        update(k) { it.copy(newPlan=null) }
         launchSafe {
             saved(k).rows("uploads") { it }.forEach { dropPhotoPreview(it.string("preview")) }
             val j=saved(k).put("first_message",job.text).put("folder",job.folder).put("projectless",if(job.projectless) "1" else "")
@@ -866,17 +815,31 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
      * save or share, found by its path among the files the computer lists for this conversation (the files its
      * answers name). One that is not listed says why; it used to read （链接未开放）.
      */
-    fun openLinkedFile(path:String) {
+    fun openLinkedFile(path:String) = openListedFile(path, null)
+
+    internal fun openMade(owner: ChatKey, made: DeskMade, current: () -> Boolean) {
+        if (!valid(owner) || !state.value.ready || !current()) return
+        if (made.more) panel("files") else openListedFile(made.path, current)
+    }
+
+    private fun openListedFile(path: String, madeCurrent: (() -> Boolean)?) {
         val k=key ?: return;val service=api ?: return
+        val page = generation
         update(k) { it.copy(error=null) }
         linkRead?.cancel()
         linkRead=launchSafe {
             try {
                 val listed=service.detail(k.device,"chat/files",mapOf("app" to k.app,"id" to k.chat))
-                if(!valid(k)) return@launchSafe
+                if(!valid(k) || page != generation) return@launchSafe
+                if (madeCurrent != null && !madeCurrent()) {
+                    update(k) { it.copy(error="成果已变化，请重新选择") }
+                    return@launchSafe
+                }
                 listing=k to listed
                 val items=listed.rows("items") { it }
-                val match=items.find { normalizePath(it.string("path"))==normalizePath(path) } ?: items.find { looseFilePath(it.string("path"))==looseFilePath(path) }
+                // Only Markdown links can have lost an escape. A desk path must match a listed file unambiguously.
+                val match = if (madeCurrent != null) listedMadeFile(items, path)
+                    else items.find { normalizePath(it.string("path"))==normalizePath(path) } ?: items.find { looseFilePath(it.string("path"))==looseFilePath(path) }
                 when {
                     match==null || match.string("id").isBlank() -> update(k) { it.copy(error="这个文件不在电脑列出的对话文件里，现在打不开；电脑端更新后再试") }
                     match.string("state")=="missing" -> update(k) { it.copy(error="文件已移动或删除") }
@@ -884,7 +847,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                     else -> file(JSONObject(match.toString()).put("linked",true))
                 }
             } catch(e:CancellationException) { throw e }
-            catch(e:Exception) { if(valid(k)) update(k) { it.copy(error=e.message ?: "没读到电脑上的对话文件，请稍后再试") } }
+            catch(e:Exception) { if(valid(k) && page == generation) update(k) { it.copy(error=e.message ?: "没读到电脑上的对话文件，请稍后再试") } }
         }
     }
     /**
@@ -1002,19 +965,6 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         try { context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(Uri.parse(uri),shareMime(name)).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION),"打开已保存的文件")) }
         catch(_:Exception) { key?.let { k -> update(k) { it.copy(transfer="文件已保存，手机上暂时没有可用的打开应用") } } }
     }
-    /**
-     * A file's page: its words, its picture or PDF drawn here. A Word or Excel file is drawn here from the file itself
-     * (user 10-28: "Word 和 Excel 在手机上直接显示"; [phoneOffice], "preview": "phone"). A CSV or TSV is drawn as a table
-     * from the file itself too, whatever kind the computer gives it (11-16), its bytes read here as UTF-8 or GB18030
-     * ([decodeCsvText]) because the computer's text preview knows only UTF-8 and UTF-16. PowerPoint, the old .doc and
-     * .ppt show as the PDF the computer's Office makes when it offers one ("preview": "pdf" in the list or meta, 10-27;
-     * kept as "pdf": true). 保存到手机, 系统分享 and 用其他应用打开 take the file itself, and work while the PDF is made.
-     *
-     * 11-26: a Word or Excel file is no longer read whole into the page's state. Its kept copy on this phone is what the
-     * page streams from ([WorkspaceState.previewFile]); only a plain JVM without a cache still gets bytes. A file whose
-     * body is too big (or that is too big itself) is shown as the computer's PDF when it offers one (1.0.11 kept), and
-     * only without it as the failure page, which can still offer the answer's same-named PDF.
-     */
     fun loadNextTextChunk() {
         val k = key ?: return
         val service = api ?: return
@@ -1024,20 +974,25 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
         if (cur.pane != "file" || !tp.active || tp.loadingMore || tp.loadedBytes >= TextChunkSoftLimit) return
         val fileId = runCatching { JSONObject(cur.data).string("id") }.getOrDefault("")
         if (fileId.isBlank()) return
-        val g = generation
-        fun current() = g == generation && key == k && state.value.textPaging.sessionId == tp.sessionId
+        fun current() = generation == tp.sessionId && valid(k) && state.value.pane == "file"
         update(k) { it.copy(textPaging = tp.copy(loadingMore = true, error = null, errorStatus = null)) }
-        chunkJob = launchSafe {
+        // Continue the same pane read. close, panel, file and bind cancel it and change generation.
+        read = launchSafe {
             try {
                 val reply = service.detail(k.device, "file/text", mapOf("app" to k.app, "id" to k.chat, "file" to fileId, "offset" to offset.toString()))
                 if (!current()) return@launchSafe
-                val text = reply.string("text")
-                val lines = reply.optInt("lines").takeIf { it > 0 } ?: countTextLines(text)
                 val next = parseNextOffset(reply)
+                if (reply.optLong("offset", offset) != offset || (next != null && next <= offset)) {
+                    throw ServiceFailure(400)
+                }
+                val text = reply.getString("text")
+                val lines = reply.optInt("lines").takeIf { it > 0 } ?: countTextLines(text)
+                val continued = !tp.chunks.last().text.endsWith("\n")
+                val startLine = if (continued) tp.totalLines else tp.totalLines + 1
                 val total = reply.optLong("total_size").takeIf { it > 0 } ?: tp.totalSize
-                val chunk = TextChunk(tp.chunks.size, text, tp.totalLines + 1)
+                val chunk = TextChunk(tp.chunks.size, text, startLine)
                 update(k) { it.copy(textPaging = tp.copy(chunks = tp.chunks + chunk, nextOffset = next,
-                    loadedBytes = next ?: maxOf(tp.loadedBytes, total), totalSize = total, totalLines = tp.totalLines + lines,
+                    loadedBytes = next ?: maxOf(tp.loadedBytes, total), totalSize = total, totalLines = startLine - 1 + lines,
                     loadingMore = false, error = null, errorStatus = null)) }
             } catch (e: CancellationException) {
                 throw e
@@ -1053,11 +1008,23 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
 
     fun reloadCurrentFile() {
         val cur = state.value
-        if (cur.pane == "file" && cur.data.isNotBlank()) file(JSONObject(cur.data))
+        if (cur.pane == "file" && cur.textPaging.active) file(JSONObject(cur.data))
     }
 
+    /**
+     * A file's page: its words, its picture or PDF drawn here. A Word or Excel file is drawn here from the file itself
+     * (user 10-28: "Word 和 Excel 在手机上直接显示"; [phoneOffice], "preview": "phone"). A CSV or TSV is drawn as a table
+     * from the file itself too, whatever kind the computer gives it (11-16), its bytes read here as UTF-8 or GB18030
+     * ([decodeCsvText]) because the computer's text preview knows only UTF-8 and UTF-16. PowerPoint, the old .doc and
+     * .ppt show as the PDF the computer's Office makes when it offers one ("preview": "pdf" in the list or meta, 10-27;
+     * kept as "pdf": true). 保存到手机, 系统分享 and 用其他应用打开 take the file itself, and work while the PDF is made.
+     *
+     * 11-26: a Word or Excel file is no longer read whole into the page's state. Its kept copy on this phone is what the
+     * page streams from ([WorkspaceState.previewFile]); only a plain JVM without a cache still gets bytes. A file whose
+     * body is too big (or that is too big itself) is shown as the computer's PDF when it offers one (1.0.11 kept), and
+     * only without it as the failure page, which can still offer the answer's same-named PDF.
+     */
     fun file(file:JSONObject) {
-        cancelChunkRead()
         val k=key ?: return;val service=api ?: return;saveJob?.cancel();read?.cancel();val g=++generation
         update(k) { it.copy(textPaging=TextPagingState(),pane="file",busy=true,data=file.toString(),error=null,preview=null,previewFile=null,result="",transfer="",savedUri=null,savingFile=false,converting=false,previewNote="") }
         read=launchSafe { try {
@@ -1131,7 +1098,7 @@ class WorkspaceController(private val scope:CoroutineScope,private val store:Rea
                         text=reply.string("text")
                         if (data.string("view") in setOf("code", "text")) {
                             parseNextOffset(reply)?.let { next ->
-                                paging = TextPagingState(active = true, sessionId = ++textPagingSession,
+                                paging = TextPagingState(active = true, sessionId = g,
                                     chunks = listOf(TextChunk(0, text, 1)), nextOffset = next, loadedBytes = next,
                                     totalSize = reply.optLong("total_size").takeIf { it > 0 } ?: size,
                                     totalLines = reply.optInt("lines").takeIf { it > 0 } ?: countTextLines(text))

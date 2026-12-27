@@ -67,6 +67,7 @@ interface ReadApi {
     suspend fun sentPicture(device:String,id:String,small:Boolean,output:java.io.OutputStream) { error("下载不可用") }
     /** A file's thumbnail for an answer or its file strip (GET /api/file/thumb, file-preview design §5.3). */
     suspend fun thumb(device:String,chat:String,file:String,width:Int,version:String):ByteArray = error("缩略图不可用")
+    suspend fun madeThumb(device: String, key: String, n: Int): ByteArray = error("缩略图不可用")
     /** A same-folder resource a Markdown or HTML file names (GET /api/file/resource, §5.6). */
     suspend fun fileResource(device:String,chat:String,file:String,path:String):ByteArray = throw ServiceFailure(404,detail="这台电脑还不能给附属文件")
     /** A zip's listing (GET /api/file/zip, §5.7). */
@@ -76,10 +77,17 @@ interface ReadApi {
     /** A Word, Excel or PowerPoint file as the computer's Office turns it into PDF (GET /api/file/pdf, 10-27), at most [limit] bytes. */
     suspend fun filePdf(device:String,chat:String,file:String,limit:Long):ByteArray = throw ServiceFailure(404,detail="这里不能把文件转成 PDF")
     fun events(device: String, chat: String): kotlinx.coroutines.flow.Flow<LiveFrame> = kotlinx.coroutines.flow.emptyFlow()
-    /** [fresh]: read the desktop now; otherwise the computer may answer from its read of the last 4 s (web state polls). */
+    /**
+     * 遥应二代: what is going on on the computer (GET /api/desk/feed), pushed by it. The first frame is the whole picture; [again]
+     * says that an earlier one is still on the screen. A computer without it answers 404 ([DeskLink] then leaves it at that).
+     */
+    fun deskFeed(device: String, rows: Int, again: Boolean): kotlinx.coroutines.flow.Flow<DeskFrame> = kotlinx.coroutines.flow.flow { throw ServiceFailure(404, detail = MissingRoute) }
+    /** One request to /api/desk/[route]. A refusal is an answer, with the computer's reason; only a lost connection throws. */
+    suspend fun desk(device: String, route: String, query: Map<String, String?> = emptyMap(), body: JSONObject? = null): DeskReply = DeskReply(404, JSONObject().put("error", MissingRoute))
     suspend fun createSideChat(device: String, body: JSONObject): JSONObject =
         throw ServiceFailure(404, detail = "这台电脑的遥应版本还不支持开侧边对话，请先更新电脑端")
 
+    /** [fresh]: read the desktop now; otherwise the computer may answer from its read of the last 4 s (web state polls). */
     suspend fun fork(device: String, app: String, body: JSONObject): JSONObject = throw IllegalArgumentException("电脑端版本较旧，暂不支持分叉对话")
     suspend fun control(device: String, chat: String, fresh: Boolean = true): Control = Control()
     suspend fun command(device: String, route: String, body: JSONObject): JSONObject = error("当前来源不支持操作")
@@ -182,7 +190,7 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
                         if (!r.isSuccessful) {
                             if (r.code == 401) vault.write(key, null)
                             val error=runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
-                            throw ServiceFailure(r.code,error.string("code"),error.string("error"),error.optBoolean("not_submitted"),error.string("draft"), r.header("Retry-After")?.toIntOrNull()?.coerceIn(0, 900) ?: 0, imageModels = error.optJSONArray("image_models"))
+                            throw ServiceFailure(r.code,error.string("code"),error.string("error"),error.optBoolean("not_submitted"),error.string("draft"), r.header("Retry-After")?.toIntOrNull()?.coerceIn(0, 900) ?: 0, imageModels = error.optJSONArray("image_models"), answer = error)
                         }
                         if (path !in setOf("/account/logout", "/account/password", "/account/delete")) {
                             val cookie = Cookie.parseAll(root, r.headers).firstOrNull { it.name == "__Host-ar_account" && it.secure && it.httpOnly && it.hostOnly && it.path == "/" && it.value.isNotBlank() && it.expiresAt > System.currentTimeMillis() }
@@ -242,7 +250,7 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
     }
     override suspend fun agents(device: String): List<AgentInfo>? = agentsWithFlags(device)?.agents
     /** `remote.py` lines 712 & 896 return `404 {"error":"没有这个地址"}` for any unknown route (GET/POST). */
-    private fun isMissingRoute404(e: ServiceFailure): Boolean = e.status == 404 && e.detail == "没有这个地址"
+    private fun isMissingRoute404(e: ServiceFailure): Boolean = e.status == 404 && e.detail == MissingRoute
 
     /**
      * Tries the unified `/api/agents/<id>/...` route first; goes directly to [legacy] when [catalog] already knows
@@ -333,9 +341,11 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         /** Fields of DeepSeek's state that change on every read while it works and that the phone does not show. */
         val DeepSeekUnshown=listOf("seq","subagents","inbox")
         val DetailRoutes=setOf("console/layout","agent/choices","agent/choose","chat/new/options","chat/folders","chat/new/draft","chat/new","chat/new/state","chat/new/retry","chat/new/references","composer/references","composer/commands","files/places","files/list","files/image","files/remove","codex/remove-attachment","codex/attachments","chat/files","chat/diff","file/text","file/meta","file/zip","deepseek/models","deepseek/permissions","deepseek/model","deepseek/permission","deepseek/answer","deepseek/approval","claude/catalog","claude/setting","claude/choose","claude/menu","claude/close-menu","chat/projects","chat/open","chat/resolve",
-            "claude/next","claude/task","chat/check","chat/archive","chat/rename","chat/unarchive","chat/delete","chat/archived","chats/unlink","settings/delegation","chats/children","notify","notify/ntfy","notify/automations","notify/test","voice/status","voice/terms","voice/terms/entry","voice/terms/remove","voice/terms/learn","voice/tidy","status","usage","usage/codex-reset")
+            "claude/next","claude/task","chat/check","chat/archive","chat/unarchive","chat/delete","chat/archived","chats/unlink","settings/delegation","chats/children","notify","notify/ntfy","notify/automations","notify/test","voice/status","voice/terms","voice/terms/entry","voice/terms/remove","voice/terms/learn","voice/tidy","status","usage","usage/codex-reset")
+        val DeskRoutes = setOf("answer", "seen", "look", "warm", "choices", "set", "stop", "queue", "find", "thing", "pin", "name", "hide")
+        val DeskSlow = mapOf("answer" to 65L, "set" to 65L, "stop" to 45L, "queue" to 65L, "choices" to 30L)
         /** Seconds the computer may take: Claude's buttons wait for its window (web 65 s), archiving for its records. */
-        val SlowRoutes=mapOf("claude/next" to 65L,"claude/task" to 65L,"chat/archive" to 65L,"chat/rename" to 65L,"chat/unarchive" to 95L,"chat/delete" to 125L,"chat/archived" to 25L,"notify" to 35L,"notify/ntfy" to 35L,"notify/automations" to 35L,"notify/test" to 35L,"voice/tidy" to 65L,"status" to 10L,"usage" to 45L,"usage/codex-reset" to 75L)
+        val SlowRoutes=mapOf("claude/next" to 65L,"claude/task" to 65L,"chat/archive" to 65L,"chat/unarchive" to 95L,"chat/delete" to 125L,"chat/archived" to 25L,"notify" to 35L,"notify/ntfy" to 35L,"notify/automations" to 35L,"notify/test" to 35L,"voice/tidy" to 65L,"status" to 10L,"usage" to 45L,"usage/codex-reset" to 75L)
     }
     override suspend fun upload(device:String,chat:String,name:String,bytes:ByteArray,image:Boolean,draft:Boolean):JSONObject {
         checkUploadSize(bytes.size.toLong(), image)
@@ -373,6 +383,11 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
             .addQueryParameter("w","$width").apply { if(version.isNotBlank()) addQueryParameter("v",version) }
             .withProtocolQuery().build()
         return fetch(url,ThumbLimit,client)
+    }
+    override suspend fun madeThumb(device: String, key: String, n: Int): ByteArray {
+        val url = root.newBuilder().encodedPath(devicePath(device, "/api/desk/made"))
+            .addQueryParameter("key", key).addQueryParameter("n", n.toString()).withProtocolQuery().build()
+        return fetch(url, ThumbLimit, client)
     }
     /** §5.6: the file's own folder, checked by the computer; the same cookie and protocol as every request. */
     override suspend fun fileResource(device:String,chat:String,file:String,path:String):ByteArray {
@@ -497,11 +512,6 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
     override suspend fun search(device: String, chat: String, query: String, cursor: String?) = request(devicePath(device,"/api/chat/search"), mapOf("app" to app, "id" to chat, "query" to query, "cursor" to cursor)).let { j ->
         Page(j.rows("items") { Message(it.getString("id"), it.string("role"), it.string("snippet")) }, j.string("next_cursor").ifBlank { null }, j.optBoolean("has_more"))
     }
-    /**
-     * The conversation's state. DeepSeek's carries its record's sequence number, its subagents' times and its raw inbox:
-     * they change on every read while it works and the phone shows none of them (it uses `queued`). Left out, a poll
-     * that finds nothing new is the same state, and the page is not drawn again (10-27, every 2.5 s).
-     */
     override suspend fun createSideChat(device: String, body: JSONObject): JSONObject {
         val json = body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         val once = object : RequestBody() {
@@ -513,6 +523,11 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
         return request(devicePath(device, "/api/console/sidechat/create"), stream = once, timeout = 100)
     }
 
+    /**
+     * The conversation's state. DeepSeek's carries its record's sequence number, its subagents' times and its raw inbox:
+     * they change on every read while it works and the phone shows none of them (it uses `queued`). Left out, a poll
+     * that finds nothing new is the same state, and the page is not drawn again (10-27, every 2.5 s).
+     */
     override suspend fun fork(device: String, app: String, body: JSONObject): JSONObject {
         require(isValidAgentId(app)) { "来源应用无效" }
         return try {
@@ -559,12 +574,13 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
                 }) {
                     request(devicePath(device, "/api/deepseek/$legacyAction"), body = outgoing)
                 }
-                if (route == "send" && result.optBoolean("accepted")) result.put("delivery_state", if (outgoing.string("intent") == "queue") "queued" else "accepted")
+                if (route == "send" && result.optBoolean("accepted")) result.put("delivery_state", if (outgoing.string("intent") in setOf("queue", "after_turn")) "queued" else "accepted")
                 result
             }
             "claude" -> when (route) {
                 "send" -> {
-                    val unifiedBody = JSONObject(body.toString()).put("intent", "send").apply { remove("expected_turn") }
+                    // Offered only where the computer keeps words until the turn is over (遥应二代).
+                    val unifiedBody = JSONObject(body.toString()).put("intent", if (body.string("intent") == "after_turn") "after_turn" else "send").apply { remove("expected_turn") }
                     withLegacyFallback(device, true, {
                         request(devicePath(device, "/api/agents/claude/send"), body = unifiedBody)
                     }) {
@@ -624,6 +640,32 @@ class RelayApi(origin: String, private val vault: CookieVault, baseClient: OkHtt
             response.put("request_id", request)
         }
         return response
+    }
+    /** [DeskSlow]: an answer goes through Claude's own window, a switch waits until the assistant says it has it. */
+    override suspend fun desk(device: String, route: String, query: Map<String, String?>, body: JSONObject?): DeskReply {
+        require(route in DeskRoutes)
+        return try { DeskReply(200, request(devicePath(device, "/api/desk/$route"), query, body, timeout = DeskSlow[route] ?: 0L)) }
+        catch (e: ServiceFailure) { DeskReply(e.status, e.answer ?: JSONObject().put("error", e.detail)) }
+    }
+    override fun deskFeed(device: String, rows: Int, again: Boolean) = kotlinx.coroutines.flow.callbackFlow {
+        val url = root.newBuilder().encodedPath(devicePath(device, "/api/desk/feed")).addQueryParameter("rows", "$rows").addQueryParameter("client", "phone")
+            .apply { if (again) addQueryParameter("again", "1") }.build()
+        val request = Request.Builder().url(url).header("Accept", "text/event-stream").withProtocolHeaders()
+        vault.read(key)?.let { Cookie.parse(root, it)?.takeIf { c -> c.expiresAt > System.currentTimeMillis() }?.let { c -> request.header("Cookie", "${c.name}=${c.value}") } }
+        // The computer says something every five seconds at least: twelve seconds of silence are a broken line.
+        val streamClient = client.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+        val source = okhttp3.sse.EventSources.createFactory(streamClient).newEventSource(request.build(), object : okhttp3.sse.EventSourceListener() {
+            override fun onEvent(eventSource: okhttp3.sse.EventSource, id: String?, type: String?, data: String) {
+                try { require(data.length <= 8 * 1024 * 1024); if (!trySend(DeskFrame(type.orEmpty(), JSONObject(data))).isSuccess) close(IOException("实时缓冲已满")) }
+                catch (e: Exception) { close(e); eventSource.cancel() }
+            }
+            override fun onClosed(eventSource: okhttp3.sse.EventSource) { close(IOException("实时连接已关闭")) }
+            override fun onFailure(eventSource: okhttp3.sse.EventSource, t: Throwable?, response: Response?) {
+                if (response?.code == 401) vault.write(key, null)
+                close(response?.takeIf { !it.isSuccessful }?.let { ServiceFailure(it.code) } ?: t ?: IOException("实时连接中断"))
+            }
+        })
+        awaitClose { source.cancel() }
     }
     override fun events(device: String, chat: String) = kotlinx.coroutines.flow.callbackFlow {
         val reducer=StreamReducer(chat,app,catalog.forDevice(device).cardLayout(app)=="codex.v1")

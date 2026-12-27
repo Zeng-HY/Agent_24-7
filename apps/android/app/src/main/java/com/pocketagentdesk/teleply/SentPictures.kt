@@ -76,10 +76,10 @@ private val PictureMarks = Regex("""^(\[图片\]\s*)+""")
 fun picturedWords(text: String): String? = PictureMarks.find(text)?.let { text.substring(it.range.last + 1) }
 
 /** Text without any whitespace, as the web compares a send with its message (codex-ui.js normalize). */
-private fun squeezed(text: String) = text.filterNot { it.isWhitespace() }
+internal fun squeezed(text: String) = text.filterNot { it.isWhitespace() }
 
 /** When the record wrote a message (its `time`, ISO 8601), in seconds since 1970 as the computer counts a send's. */
-private fun writtenAt(message: Message): Double? {
+internal fun writtenAt(message: Message): Double? {
     val time = runCatching { JSONObject(message.details).string("time") }.getOrDefault("")
     if (time.isBlank()) return null
     return runCatching { java.time.OffsetDateTime.parse(time).toInstant() }.getOrNull()?.let { it.epochSecond + it.nano / 1e9 }

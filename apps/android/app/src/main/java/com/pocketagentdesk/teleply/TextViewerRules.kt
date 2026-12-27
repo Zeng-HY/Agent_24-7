@@ -72,7 +72,15 @@ fun playable(name: String): String? = when (name.substringAfterLast('.', "").low
     else -> null
 }
 
-const val TextChunkSoftLimit = 10L * 1024 * 1024
+data class TextChunk(val index: Int, val text: String, val startLine: Int)
+
+data class TextPagingState(
+    val active: Boolean = false, val sessionId: Int = 0, val chunks: List<TextChunk> = emptyList(),
+    val nextOffset: Long? = null, val loadedBytes: Long = 0L, val totalSize: Long = 0L, val totalLines: Int = 0,
+    val loadingMore: Boolean = false, val error: String? = null, val errorStatus: Int? = null,
+)
+
+internal const val TextChunkSoftLimit = 10L * 1024 * 1024
 
 internal fun parseNextOffset(reply: org.json.JSONObject): Long? {
     if (!reply.has("next_offset") || reply.isNull("next_offset")) return null
@@ -80,7 +88,7 @@ internal fun parseNextOffset(reply: org.json.JSONObject): Long? {
 }
 
 internal fun countTextLines(text: String): Int =
-    if (text.isEmpty()) 0 else text.removeSuffix("\n").count { it == '\n' } + 1
+    if (text.isEmpty()) 0 else text.count { it == '\n' } + if (text.endsWith("\n")) 0 else 1
 
 internal fun formatLoadedProgress(loadedBytes: Long, totalBytes: Long) =
     "已加载 ${mb(loadedBytes)} MB，共 ${mb(maxOf(loadedBytes, totalBytes))} MB"
@@ -89,15 +97,12 @@ internal enum class TextPagingBarMode { Hidden, LoadMore, Loading, Complete, Lim
 
 internal data class TextPagingBarModel(val mode: TextPagingBarMode, val text: String = "", val button: String? = null, val buttonEnabled: Boolean = false)
 
-internal fun textPagingBarModel(active: Boolean, nextOffset: Long?, loadedBytes: Long, totalSize: Long,
-                                loadingMore: Boolean, error: String?, errorStatus: Int?) = when {
+internal fun TextPagingState.barModel() = when {
     !active -> TextPagingBarModel(TextPagingBarMode.Hidden)
-    loadingMore -> TextPagingBarModel(TextPagingBarMode.Loading, "正在加载下一段…", "正在加载下一段…")
+    loadingMore -> TextPagingBarModel(TextPagingBarMode.Loading, "正在加载下一段…")
     errorStatus == 400 -> TextPagingBarModel(TextPagingBarMode.Error400, "这个位置读不了，请从头重新打开文件", "从头打开", true)
     !error.isNullOrBlank() -> TextPagingBarModel(TextPagingBarMode.ErrorRetry, error, "再试一次", true)
     nextOffset == null -> TextPagingBarModel(TextPagingBarMode.Complete, "已加载全部内容")
     loadedBytes >= TextChunkSoftLimit -> TextPagingBarModel(TextPagingBarMode.LimitReached, "已加载 10 MB，后面的内容请保存文件后查看")
     else -> TextPagingBarModel(TextPagingBarMode.LoadMore, formatLoadedProgress(loadedBytes, totalSize), "加载下一段", true)
 }
-
-internal fun TextPagingState.barModel() = textPagingBarModel(active, nextOffset, loadedBytes, totalSize, loadingMore, error, errorStatus)

@@ -73,35 +73,39 @@ private fun TimelineCard(modifier: Modifier = Modifier, content: @Composable Col
     )
 }
 
-/** Claude's checklist (update_plan / TodoWrite): 进度 done / all, a ring per step, filled for the one under way, ticked when done. */
+/**
+ * A turn's progress card (Claude's checklist, Codex's update_plan …): how many steps are done and which one it is at, and every
+ * step with its mark; one that was left out or went wrong says so. [working]: that turn is under way.
+ */
 @Composable
-fun ChecklistCard(message: Message) {
+fun ChecklistCard(message: Message, working: Boolean = false) {
     val p = LocalTeleply.current
     val items = details(message).rows("items") { it }
     if (items.isEmpty()) return
-    val done = items.count { it.string("status") == "completed" }
-    TimelineCard(Modifier.semantics(mergeDescendants = true) { contentDescription = "计划进度 $done / ${items.size}：" + items.joinToString("；") { it.string("text") + "，" + stepState(it.string("status")) } }) {
-        Text("进度 $done / ${items.size}", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, modifier = Modifier.padding(bottom = 4.dp))
+    val count = stepCount(items.map { it.string("status") }); val said = count.words(working)
+    val word = { status: String -> stepWord(status, working) }
+    TimelineCard(Modifier.semantics(mergeDescendants = true) { contentDescription = "计划，一共 ${count.total} 步，$said：" + items.joinToString("；") { it.string("text") + "，" + word(it.string("status")) } }) {
+        Text("共 ${count.total} 步 · $said", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, modifier = Modifier.padding(bottom = 4.dp))
         items.forEach { item ->
-            val status = item.string("status")
+            val status = item.string("status"); val here = working && status == "in_progress"
             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
-                StepMark(status, Modifier.padding(top = 3.dp))
+                StepMark(status, working, Modifier.padding(top = 3.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
                     item.string("text"),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 21.sp, fontWeight = if (status == "in_progress") FontWeight.SemiBold else FontWeight.Normal),
-                    color = if (status == "completed") p.muted else p.text,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 21.sp, fontWeight = if (here) FontWeight.SemiBold else FontWeight.Normal),
+                    color = if (status == "completed" || status == "skipped") p.muted else p.text,
+                    modifier = Modifier.weight(1f),
                 )
+                if (status == "skipped" || status == "failed" || status == "in_progress" && !here) Text(word(status), style = MaterialTheme.typography.bodySmall, color = if (status == "failed") p.error else p.muted, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
             }
         }
     }
 }
 
-private fun stepState(status: String) = when (status) { "completed" -> "已完成"; "in_progress" -> "进行中"; else -> "待做" }
-
-/** 16dp: a dashed ring to do, a ring with a dot under way, a green disc with a tick done (web .plan-mark). */
+/** 16dp: a dashed ring to do, a ring with a dot under way (grey: the turn was over before it was done), a green disc with a tick done (web .plan-mark), a grey disc with a dash left out, a red one with a cross gone wrong. */
 @Composable
-private fun StepMark(status: String, modifier: Modifier = Modifier) {
+private fun StepMark(status: String, working: Boolean, modifier: Modifier = Modifier) {
     val p = LocalTeleply.current
     val todo = if (p.dark) p.edge else Color(0xFFB4BCCB)
     Canvas(modifier.size(16.dp)) {
@@ -118,8 +122,19 @@ private fun StepMark(status: String, modifier: Modifier = Modifier) {
                 drawPath(path, Color.White, style = Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
             }
             "in_progress" -> {
-                drawCircle(p.accent, r - 0.75.dp.toPx(), style = Stroke(1.5.dp.toPx()))
-                drawCircle(p.accent, r - 3.dp.toPx())
+                val ink = if (working) p.accent else p.muted
+                drawCircle(ink, r - 0.75.dp.toPx(), style = Stroke(1.5.dp.toPx()))
+                drawCircle(ink, r - (if (working) 3.dp else 5.dp).toPx())
+            }
+            "skipped" -> {
+                drawCircle(p.muted, r)
+                drawLine(Color.White, androidx.compose.ui.geometry.Offset(size.width * 0.30f, r), androidx.compose.ui.geometry.Offset(size.width * 0.70f, r), 1.8.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+            "failed" -> {
+                drawCircle(p.error, r)
+                val (a, b) = size.width * 0.34f to size.width * 0.66f
+                drawLine(Color.White, androidx.compose.ui.geometry.Offset(a, a), androidx.compose.ui.geometry.Offset(b, b), 1.8.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(Color.White, androidx.compose.ui.geometry.Offset(b, a), androidx.compose.ui.geometry.Offset(a, b), 1.8.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
             }
             else -> drawCircle(todo, r - 0.75.dp.toPx(), style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.5.dp.toPx(), 2.dp.toPx()))))
         }

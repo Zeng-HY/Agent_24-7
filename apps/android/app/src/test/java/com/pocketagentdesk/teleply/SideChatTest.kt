@@ -16,16 +16,18 @@ class SideChatTest {
 
     @Test fun canOpenSideChatRequiresRealChatAndLayoutRevision() {
         val parent = Chat("parent", "标题")
-        val s = ReaderState(device = Computer("pc", "电脑", true), chat = parent, layoutRevision = 1)
+        val s = ReaderState(device = Computer("pc", "电脑", true), chat = parent, layoutDevice = "pc", layoutRevision = 1)
         assertTrue(canOpenSideChat(s))
         for (blocked in listOf(s.copy(device = null), s.copy(chat = null), s.copy(expired = true), s.copy(layoutRevision = null),
-            s.copy(chat = parent.copy(id = "")), s.copy(chat = parent.copy(id = "new:abc")), s.copy(chat = parent.copy(group = true))))
+            s.copy(layoutDevice = "other"), s.copy(sources = SourceInfo("pc", emptyList())),
+            s.copy(chat = parent.copy(readable = false)), s.copy(chat = parent.copy(id = "")), s.copy(chat = parent.copy(id = "new:abc")), s.copy(chat = parent.copy(group = true))))
             assertFalse(canOpenSideChat(blocked))
     }
 
     @Test fun truncateSideChatQuoteCapsAtFourThousandWithEllipsis() {
         val max = "文".repeat(4000)
         assertEquals(max, truncateSideChatQuote(max))
+        assertEquals(max.dropLast(1) + "…", truncateSideChatQuote(max.dropLast(1) + "😀"))
         assertEquals(max + "…", truncateSideChatQuote(max + "字"))
     }
 
@@ -38,10 +40,14 @@ class SideChatTest {
         assertNotEquals(id, tracker.copy(forceNewAfter400 = true).nextRequestId("a","b","c").first)
     }
 
-    private fun TestScope.reader(response: (JSONObject) -> JSONObject): ReaderViewModel {
+    private fun TestScope.reader(response: suspend (JSONObject) -> JSONObject): ReaderViewModel {
         val api = object : TestApi() {
             override suspend fun detail(device: String, route: String, query: Map<String,String?>, body: JSONObject?) =
-                if (route == "console/layout") JSONObject("""{"rows":{},"revision":1}""") else JSONObject()
+                when (route) {
+                    "console/layout" -> JSONObject("""{"rows":{},"revision":1}""")
+                    "chat/projects" -> JSONObject("""{"apps":[{"app":"codex"},{"app":"claude"}]}""")
+                    else -> JSONObject()
+                }
             override suspend fun createSideChat(device: String, body: JSONObject) = response(body)
         }
         val vm = ReaderViewModel(TestStore()) { api }
@@ -107,6 +113,57 @@ class SideChatTest {
             assertEquals(2, ids.toSet().size)
             assertEquals("这台电脑的遥应版本还不支持开侧边对话，请先更新电脑端", vm.sideChat.value.error)
         }
+    }
+
+    @Test fun fullQuoteGoesToChosenAgentOnlyOnceAndKeepsParentIdentity() = runTest(dispatcher) {
+        val calls = mutableListOf<JSONObject>()
+        val vm = reader {
+            calls += it
+            JSONObject("""{"ok":true,"id":"child","app":"claude"}""")
+        }
+        vm.closeSideChat()
+        vm.whole(Message("m2", "assistant", "cut", truncated = true)) { vm.openSideChat(tidyAnswer(it.text)) }
+        advanceUntilIdle()
+        assertEquals("full", vm.sideChat.value.quote)
+        vm.updateSideChatApp("claude")
+        vm.updateSideChatQuestion(" 别的问题 ")
+        vm.submitSideChat()
+        vm.submitSideChat()
+        advanceUntilIdle()
+        val body = calls.single()
+        assertEquals("claude", body.getString("app"))
+        assertEquals("full", body.getString("quote"))
+        assertEquals("别的问题", body.getString("text"))
+        assertEquals("parent", body.getJSONObject("parent").getString("id"))
+        assertEquals("codex", body.getJSONObject("parent").getString("app"))
+        val child = requireNotNull(vm.state.value.chat)
+        assertEquals("claude", vm.state.value.app)
+        assertEquals("codex", child.parentApp)
+        assertEquals("parent", child.parent)
+        assertEquals("side_chat", child.kind)
+    }
+
+    @Test fun leavingParentIgnoresLateCreation() = runTest(dispatcher) {
+        val answer = kotlinx.coroutines.CompletableDeferred<JSONObject>()
+        val vm = reader { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { answer.await() } }
+        vm.submitSideChat()
+        runCurrent()
+        vm.open(Chat("other", "另一条"))
+        runCurrent()
+        answer.complete(JSONObject("""{"ok":true,"id":"late"}"""))
+        advanceUntilIdle()
+        assertFalse(vm.sideChat.value.open)
+        assertEquals("other", vm.state.value.chat?.id)
+        assertFalse(vm.state.value.chats.any { it.id == "late" })
+    }
+
+    @Test fun expiredSessionClosesSheetAndRequiresLogin() = runTest(dispatcher) {
+        val vm = reader { throw ServiceFailure(401) }
+        vm.submitSideChat()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.expired)
+        assertEquals(Screen.Login, vm.state.value.screen)
+        assertFalse(vm.sideChat.value.open)
     }
 
     @Test fun fixtureSideChatIdempotencyMatchesContract() {

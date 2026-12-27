@@ -71,6 +71,32 @@ class PushProtocolTest {
         assertEquals(3L, model.lastSeq)
     }
 
+    @Test fun aConversationHasOneEntryInTheShade() {
+        fun said(kind: String, seq: Int, chat: String) = PushProtocol.parse("""{"type":"notice","seq":$seq,"boot":"1a2b3c4d","device":"$device","app":"codex","chat":"$chat","kind":"$kind","title":"搬家","body":"在等你","loud":true}""")!!
+        val working = PushProtocol.parse(conversation(1, "working"))!! as PushMessage.Conversation
+        val key = working.conversation.key; val chat = working.conversation.chat; val app = working.conversation.app
+        val asks = (said("waiting", 3, chat) as PushMessage.Notice).let { it.copy(notice = it.notice.copy(app = app, key = key)) }
+        var model = PushModel().apply(working, now).apply(PushProtocol.parse(conversation(2, "waiting"))!!, now)
+        assertEquals("the card says it until the notice is there", 1, model.liveCards(now).cards.size)
+        model = model.apply(asks, now)
+        assertEquals(setOf(key), model.asked)
+        assertTrue("the notice with the question stands: no second entry", model.liveCards(now, standing = setOf(key)).cards.isEmpty())
+        assertEquals("swiped away: the quiet card still says it", 1, model.liveCards(now, standing = emptySet()).cards.size)
+        // Answered on the computer: the notice goes, the quiet card is back.
+        val on = PushProtocol.parse(conversation(4, "working"))!!
+        val after = model.apply(on, now)
+        assertEquals(setOf(key), after.settledSince(model, on))
+        assertEquals(1, after.liveCards(now, standing = emptySet()).cards.size)
+        // Over instead: the new notice takes the place of the old one by itself, nothing has to be taken away.
+        val done = asks.copy(seq = 5, notice = asks.notice.copy(kind = "done"))
+        val over = model.apply(done, now)
+        assertTrue(over.asked.isEmpty())
+        assertTrue(over.settledSince(model, done).isEmpty())
+        // The connection was away meanwhile: what the new picture does not call waiting any more is settled.
+        val hello = PushProtocol.parse("""{"type":"hello","seq":9,"boot":"1a2b3c4d","computers":[],"conversations":[]}""")!!
+        assertEquals(setOf(key), model.apply(hello, now).settledSince(model, hello))
+    }
+
     @Test fun aNewRelayBootStartsFromItsOwnSeq() {
         val first = PushModel().apply(PushProtocol.parse(conversation(500, "working"))!!, now)
         assertEquals(500L, first.lastSeq)

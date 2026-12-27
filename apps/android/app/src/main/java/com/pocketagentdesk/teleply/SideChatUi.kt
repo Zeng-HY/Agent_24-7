@@ -9,9 +9,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import org.json.JSONObject
 
-internal fun canOpenSideChat(s: ReaderState): Boolean = s.device != null && s.chat != null && !isNewPage(s.chat) && s.chat.id.isNotBlank() && !s.chat.group && s.layoutRevision != null && !s.expired
+internal fun canOpenSideChat(s: ReaderState): Boolean =
+    s.device != null && s.layoutDevice == s.device.id && s.layoutRevision != null && !s.expired &&
+        s.chat != null && !isNewPage(s.chat) && s.chat.id.isNotBlank() && !s.chat.group &&
+        s.chat.readable != false && sideChatApps(s).isNotEmpty()
 
-internal fun truncateSideChatQuote(text: String, maxChars: Int = 4000): String = if (text.length > maxChars) text.take(maxChars) + "…" else text
+internal fun truncateSideChatQuote(text: String, maxChars: Int = 4000): String = if (text.length <= maxChars) text
+    else text.take(if (maxChars > 0 && text[maxChars - 1].isHighSurrogate()) maxChars - 1 else maxChars) + "…"
 
 internal fun newSideChatRequestId(): String = java.util.UUID.randomUUID().toString().replace("-", "").lowercase(java.util.Locale.ROOT)
 
@@ -38,9 +42,16 @@ internal fun buildSideChatRequestBody(
     .put("settings", JSONObject())
     .put("request_id", requestId)
 
-internal data class SideChatState(val open: Boolean = false, val targetApp: String = "", val question: String = "", val quote: String = "", val submitting: Boolean = false, val locked: Boolean = false, val error: String? = null, val tracker: SideChatRequestTracker = SideChatRequestTracker())
+internal data class SideChatState(
+    val owner: ChatKey? = null, val targetApp: String = "", val question: String = "", val quote: String = "",
+    val submitting: Boolean = false, val locked: Boolean = false, val error: String? = null,
+    val tracker: SideChatRequestTracker = SideChatRequestTracker(),
+) {
+    val open get() = owner != null
+}
 
-internal fun sideChatApps(s: ReaderState): List<String> = s.newableApps()?.takeIf { it.isNotEmpty() } ?: listOf(s.app)
+internal fun sideChatApps(s: ReaderState): List<String> =
+    s.newableApps() ?: listOf(s.app).filter { s.catalog.can(it) { caps -> caps.new } }
 
 internal fun defaultSideChatApp(s: ReaderState): String {
     val apps = sideChatApps(s)
@@ -48,13 +59,14 @@ internal fun defaultSideChatApp(s: ReaderState): String {
 }
 
 @Composable
-internal fun SideChatSheet(s: ReaderState, vm: ReaderViewModel, state: SideChatState, modifier: Modifier = Modifier) {
+internal fun SideChatSheet(s: ReaderState, vm: ReaderViewModel, state: SideChatState) {
     val p = LocalTeleply.current
     val editable = !state.submitting && !state.locked
     TeleplySheet("开侧边对话", { if (!state.submitting) vm.closeSideChat() }) {
-        Text("用哪个助手", modifier = modifier, style = MaterialTheme.typography.note, color = p.muted)
         val apps = sideChatApps(s)
-        if (apps.size > 1) {
+        if (apps.isEmpty()) {
+            Text("这台电脑没有可新建对话的助手", color = p.muted)
+        } else if (apps.size > 1 || state.targetApp !in apps) {
             SegmentedChoice(apps.map { it to sourceName(it, s.catalog) }, state.targetApp,
                 { if (editable) vm.updateSideChatApp(it) }, Modifier.graphicsLayer { alpha = if (editable) 1f else 0.5f })
         } else {
@@ -80,7 +92,8 @@ internal fun SideChatSheet(s: ReaderState, vm: ReaderViewModel, state: SideChatS
                     state.locked -> "再试一次"
                     else -> "开始提问"
                 }
-                PillButton(label, { vm.submitSideChat() }, enabled = !state.submitting && (state.locked || state.question.isNotBlank()), style = PillStyle.Primary)
+                PillButton(label, { vm.submitSideChat() }, enabled = !state.submitting && state.question.isNotBlank() &&
+                    state.targetApp in apps && canOpenSideChat(s), style = PillStyle.Primary)
             }
         }
         state.error?.let { Text(it, style = MaterialTheme.typography.note, color = p.error) }

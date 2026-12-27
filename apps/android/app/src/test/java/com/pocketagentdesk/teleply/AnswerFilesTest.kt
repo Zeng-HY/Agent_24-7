@@ -171,7 +171,7 @@ class AnswerFilesTest {
         assertFalse(localWebLink("http://localhost.example.invalid"))
     }
 
-    @Test fun theStripLeavesOutWhatIsDrawnOrWrittenAsAPathAndKeepsEight() {
+    @Test fun theStripLeavesOutWhatIsDrawnOrWrittenAsAPathAndKeepsFive() {
         val drawn = setOf("pic")
         val many = (1..12).map { ref("f$it", view = "code", via = listOf("presented")) }
         val message = Message("m", "assistant", "t", files = many + listOf(
@@ -183,7 +183,7 @@ class AnswerFilesTest {
         ))
         val strip = stripFiles(message, drawn)
         assertEquals(listOf("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "dup"), strip.map { it.id })
-        assertEquals(5, stripExtra(strip))
+        assertEquals(8, stripExtra(strip))
         assertEquals(0, stripExtra(strip.take(FileStripMax)))
         // An older computer has no strip, and an answer without one has none either.
         assertTrue(stripFiles(Message("o", "assistant", "t")).isEmpty())

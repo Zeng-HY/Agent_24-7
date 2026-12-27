@@ -6,6 +6,19 @@ import org.junit.Test
 
 /** Pure logic behind the conversation page: ask bar, chip labels, list times and labels (spec 4.1, 4.3). */
 class ChatUiLogicTest {
+    @Test fun completedAnswerDoesNotCarryOverToAnotherPromptOrRevision() {
+        for (route in listOf("codex/answer", "generic/answer")) {
+            val action = JSONObject("""{"status":"done","body":{"question_id":"q1","answer_revision":"v1"}}""").put("route", route)
+            val saved = JSONObject().put("pending_action", action)
+            val card = JSONObject("""{"id":"q1","answer_revision":"v1"}""")
+            assertTrue(answerSent(saved, route, card))
+            assertFalse(answerSent(saved, route, card.put("id", "q2")))
+            assertFalse(answerSent(saved, route, card.put("id", "q1").put("answer_revision", "v2")))
+            action.put("status", "unknown")
+            assertFalse(answerSent(saved, route, card.put("answer_revision", "v1")))
+        }
+    }
+
     @Test fun askBarFollowsEachSource() {
         val codex=pendingCards("codex",JSONObject("""{"questions":[{"status":"pending","questions":[{"question":"选哪个？"}]},{"status":"answered","questions":[{"question":"旧问题"}]}]}"""))
         assertEquals(listOf("选哪个？"),codex.map { it.summary })

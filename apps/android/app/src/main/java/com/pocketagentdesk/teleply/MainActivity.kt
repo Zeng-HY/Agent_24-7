@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
                 // background check with it.
                 @Suppress("UNCHECKED_CAST") override fun <T:ViewModel> create(modelClass:Class<T>):T = (ReaderViewModel(store,prepare={ withContext(Dispatchers.IO) { chooseFirstSite(store,android.os.LocaleList.getDefault()[0]?.language.orEmpty());moveService(store,vault) { from,to -> graph.watch.moved(from,to);graph.push.moved(from,to) }
                     clearOldSends(SettingsStore(graph),graph.database.positions())
-                } },accountDeleted={ graph.watch.disable() }) { origin -> RelayApi(origin,vault) }).also { it.pushSignedOut={ graph.push.signedOut() } } as T
+                } },accountDeleted={ graph.watch.disable() }) { origin -> RelayApi(origin,vault) }).also { it.pushSignedOut={ graph.push.signedOut() };it.desk.past=graph.push::past } as T
             })
             val state by vm.state.collectAsStateWithLifecycle()
             // The app keeps answer thumbs and originals under its cache (§7); clearing on sign-out uses the same place.
@@ -187,7 +187,9 @@ private fun copyCrash(context: android.content.Context, report: ExitReport) {
         fun syncLifecycle() {
             val active=owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
             vm.live(active)
-            graph?.watch?.foreground=if(active && s.screen==Screen.Reading && s.device!=null && s.chat!=null) ChatKey(s.scope,s.device.id,s.chat.id,s.app) else null
+            val reading=if(active && s.screen==Screen.Reading && s.device!=null && s.chat!=null) ChatKey(s.scope,s.device.id,s.chat.id,s.app) else null
+            graph?.watch?.foreground=reading
+            if(reading!=null) graph?.push?.reading(reading)
         }
         val observer=LifecycleEventObserver { _,event ->
             if(event==Lifecycle.Event.ON_STOP) Diagnostics.background()
@@ -602,7 +604,7 @@ private fun themeLabel(theme: String) = when (theme) {
     if (usage) UsageSheet(vm) { usage = false }
     if (deleting) DeleteAccountSheet(s, vm) { deleting = false }
     if (licences) TeleplySheet("开源组件", { licences = false }) {
-        Text("液态玻璃移植自 Kyant0/AndroidLiquidGlass（Backdrop，Apache-2.0）；CommonMark Java 0.24.0（BSD-2-Clause）；KaTeX（MIT）；AndroidX、Kotlin、OkHttp（Apache-2.0）；Word 和 Excel 文件用 docx-preview 0.4.1（Apache-2.0）、JSZip 3.10.2（MIT）、SheetJS 社区版 0.20.3（Apache-2.0）在手机上显示；Claude、DeepSeek 图形来自 Simple Icons（CC0），Codex 图形来自 SVG Logos（CC0）；这些标志归各自公司所有。", style = MaterialTheme.typography.bodyMedium, color = LocalTeleply.current.text)
+        Text("液态玻璃移植自 Kyant0/AndroidLiquidGlass（Backdrop，Apache-2.0）；CommonMark Java 0.24.0（BSD-2-Clause）；AndroidX、Kotlin、OkHttp（Apache-2.0）；Word 和 Excel 文件用 docx-preview 0.4.1（Apache-2.0）、JSZip 3.10.2（MIT）、SheetJS 社区版 0.20.3（Apache-2.0）在手机上显示；Claude、DeepSeek 图形来自 Simple Icons（CC0），Codex 图形来自 SVG Logos（CC0）；这些标志归各自公司所有。", style = MaterialTheme.typography.bodyMedium, color = LocalTeleply.current.text)
     }
 }
 

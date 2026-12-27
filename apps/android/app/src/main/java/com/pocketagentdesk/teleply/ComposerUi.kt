@@ -1,6 +1,10 @@
 package com.pocketagentdesk.teleply
 
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Process
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -98,8 +102,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -112,12 +119,12 @@ private fun json(value: String) = runCatching { JSONObject(value) }.getOrDefault
 private fun check(on: Boolean) = if (on) MenuTrailing.Checked else MenuTrailing.None
 
 /**
- * The input area (spec 4.3, top to bottom): question bar, queue tray, pending check, the input card.
- * Since 0.4 it has no background of its own: messages slide under the glass card, and the page's bottom scroll edge
+ * The input area (spec 4.3, top to bottom): question bar, queue tray, what was not sent, the input card.
+ * Since 0.4 it has no background of its own: messages pass behind the card, and the page's bottom scroll edge
  * keeps it calm. Solid mode keeps the web's opaque .cv-bottom with its soft fade.
  */
 @Composable
-fun InputArea(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: WorkspaceState, raw: JSONObject, cards: List<PendingCard>, onAsk: () -> Unit) {
+fun InputArea(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: WorkspaceState, raw: JSONObject, cards: List<PendingCard>, rec: DeskRecord? = null, askSeen: Boolean = false, onAsk: () -> Unit) {
     val p = LocalTeleply.current
     val solid = LocalGlassMode.current == GlassMode.Solid
     Column(Modifier.fillMaxWidth()) {
@@ -131,92 +138,75 @@ fun InputArea(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: Work
             val saved = remember(ws.saved) { json(ws.saved) }
             // Only the bars above the card animate their height: the animation clips, and would cut the card's shadow.
             Column(Modifier.fillMaxWidth().animateContentSize()) {
-                AskBar(s, cards, saved, chat, vm, onAsk)
-                QueueTray(s.app, s.catalog, chat, raw, vm, ws)
-                // 11-27 S5/S2: a steer waiting for the current step, with 结束这条命令 when it can be ended.
-                SteerWaitBar(s, chat, raw, vm)
-                val last = chat.submissions.firstOrNull { it.label != RemovedLabel }
-                if (last != null && last.action == "send" && last.label == "未接收") RejectedBar(last, chat, vm)
-                SendStateBar(last, chat, vm)
+                if (rec != null) DeskAbove(rec, s, vm, chat, raw, askSeen, onAsk)
+                else {
+                    // Its card is on the screen: said there, and not a second time here.
+                    if (!askSeen || cards.isEmpty()) AskBar(s, cards, raw, saved, chat, vm, onAsk)
+                    QueueTray(s.app, s.catalog, chat, raw, vm, ws)
+                    // 11-27 S5/S2: a steer waiting for the current step, with 结束这条命令 when it can be ended.
+                    SteerWaitBar(s, chat, raw, vm)
+                }
+                // What never reached the computer; where any other message stands is said under its own bubble (ChatUi.kt).
+                // 遥应二代: what the computer keeps itself stands above with its two buttons, not as a failure here.
+                unsent(chat.submissions, System.currentTimeMillis()).filter { !keptThere(it, rec) }.take(2).forEach { androidx.compose.runtime.key(it.request) { UnsentBar(it, chat, vm) } }
+                CommandBar(chat.submissions.firstOrNull { it.label != RemovedLabel }, chat, vm)
             }
-            ComposerCard(s, vm, chat, ws, raw, saved)
+            ComposerCard(s, vm, chat, ws, raw, saved, rec)
         }
     }
 }
 
 /**
- * A message the computer turned away (web: the outbox card's 没发出去 ›): why, and what can be done. Claude's box on the
- * computer holding other text offers to send again replacing exactly that text; 恢复草稿 puts the message back in the
- * box; 移除 takes the record away. Nothing is sent again by itself.
+ * A message that never reached the assistant (web: the outbox card's 没发出去 ›): which one, by its first words, why, and what
+ * can be done. Turned away by the computer (未接收): Claude's box there holding other text offers to send again replacing exactly
+ * that text. Never got there (电脑没收到): 重发 with the same request. 恢复草稿 puts it back in the box; 移除 takes the record
+ * away. Nothing is sent again by itself.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun RejectedBar(record: Submission, chat: ComposerState, vm: ReaderViewModel) {
+private fun UnsentBar(record: Submission, chat: ComposerState, vm: ReaderViewModel) {
     val p = LocalTeleply.current
     val body = remember(record.body) { json(record.body) }
-    val draft = body.string(DesktopDraftKey)
-    val reason = body.string(SendErrorKey)
-    val imageModel = if (body.optString(SendCodeKey) == "image_unsupported") body.optJSONArray(ImageModelsKey)?.optJSONObject(0) else null
-    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(TeleplyShape.Tray).background(p.stopBg).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)) {
-        Text("上一条没发出去" + if (reason.isNotBlank()) "：$reason" else "", style = MaterialTheme.typography.note, color = p.stopText, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    val missing = record.label == MissingLabel; val free = chat.draft.isBlank(); val able = !chat.submitting && chat.control.available
+    val draft = if (missing) "" else body.string(DesktopDraftKey)
+    val imageModel = if (!missing && body.optString(SendCodeKey) == "image_unsupported") body.optJSONArray(ImageModelsKey)?.optJSONObject(0) else null
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("unsent").clip(TeleplyShape.Tray).background(p.stopBg).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)) {
+        Text(unsentWords(record), style = MaterialTheme.typography.note, color = p.stopText, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             if (imageModel != null) {
                 val modelName = imageModel.optString("name")
-                PillButton("换成 $modelName 再发", { vm.composer.resendWithModel(record, imageModel.optString("provider"), imageModel.optString("model")) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && chat.control.available)
+                PillButton("换成 $modelName 再发", { vm.composer.resendWithModel(record, imageModel.optString("provider"), imageModel.optString("model")) }, style = PillStyle.Text, minHeight = 36.dp, enabled = able)
             }
             if (draft.isNotBlank()) {
                 val shown = if (draft.length > 8) draft.take(8) + "…" else draft
-                PillButton("换掉电脑上的「$shown」再发", { vm.composer.resendReplacing(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && chat.control.available, description = "换掉电脑上 Claude 输入框里的「$draft」，再发这条消息")
+                PillButton("换掉电脑上的「$shown」再发", { vm.composer.resendReplacing(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = able, description = "换掉电脑上 Claude 输入框里的「$draft」，再发这条消息")
             }
-            if (chat.draft.isBlank()) PillButton("恢复草稿", { vm.composer.restore(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting)
+            if (missing) PillButton("重发", { vm.composer.resend(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = able, description = "用原来的请求编号和原来的内容再发一次")
+            PillButton("恢复草稿", { vm.composer.restoreAndRemove(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = free && !chat.submitting)
             PillButton("移除", { vm.composer.dismiss(record) }, style = PillStyle.Text, minHeight = 36.dp, description = "移除这条没发出去的记录")
         }
+        // The button stays visible when the box has words; this says why it cannot be used (11-26).
+        if (!free) Text("输入框里有字，先清空才能恢复", style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
     }
 }
 
-/**
- * The bar above the input card for a send still to be settled (11-26, design 3.1): 电脑没收到 with 重发 / 恢复草稿 /
- * 移除, or 送达状态待确认 with 核对 / 移除 (and 恢复草稿 when the computer could not say whether it got it). Every 核对
- * leaves one line for a few seconds; 移除 on 待确认 asks first, because the computer may have the message after all.
- */
+/** A command (压缩, 目标 …) whose result nobody knows yet: it has no bubble, so this is its place, with 核对 and 移除. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun SendStateBar(record: Submission?, chat: ComposerState, vm: ReaderViewModel) {
+private fun CommandBar(record: Submission?, chat: ComposerState, vm: ReaderViewModel) {
     val p = LocalTeleply.current
-    if (record == null || record.label !in listOf("送达状态待确认", MissingLabel)) return
-    val isCommand = record.action == "command"
-    val missing = record.label == MissingLabel && !isCommand
+    if (record == null || record.action != "command" || record.label !in listOf("送达状态待确认", MissingLabel)) return
     val checking = chat.checking == record.request
-    val body = remember(record.body) { json(record.body) }
-    // The computer answered unknown without missing: an older computer, or one that cannot read its record.
-    val unknown = !isCommand && !missing && body.optBoolean(ReceiptUnknownKey)
-    val canRestore = !isCommand && chat.draft.isBlank()
     var confirming by remember(record.request) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(TeleplyShape.Tray).background(if (missing) p.stopBg else p.noteBg).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(TeleplyShape.Tray).background(p.noteBg).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)) {
         Text(
-            when {
-                isCommand -> "上一条命令结果待确认：${record.text}"
-                missing -> "电脑没收到这条消息，可以重发。"
-                else -> "上一条送达状态待确认"
-            },
-            style = MaterialTheme.typography.note, color = if (missing) p.stopText else p.noteText, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            "上一条命令结果待确认：${record.text}",
+            style = MaterialTheme.typography.note, color = p.noteText, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
-        if (unknown) Text("电脑查不到这条的记录，可能没收到。", style = MaterialTheme.typography.note, color = p.noteText, modifier = Modifier.padding(top = 2.dp))
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (missing) {
-                PillButton("重发", { vm.composer.resend(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && chat.control.available, description = "用原来的请求编号和原来的内容再发一次")
-                PillButton("恢复草稿", { vm.composer.restoreAndRemove(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = canRestore && !chat.submitting)
-                PillButton("移除", { vm.composer.dismiss(record) }, style = PillStyle.Text, minHeight = 36.dp, description = "移除这条电脑没收到的记录")
-            } else {
-                PillButton(if (checking) "核对中…" else if (isCommand) "核对命令状态" else "核对待发送消息", { vm.composer.check(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && !checking)
-                if (unknown) PillButton("恢复草稿", { vm.composer.restoreAndRemove(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = canRestore && !chat.submitting)
-                PillButton("移除", { confirming = true }, style = PillStyle.Text, minHeight = 36.dp, description = "移除这条待确认的记录")
-            }
-        }
-        // The button stays visible when the box has words; this says why it cannot be used (11-26).
-        if (!isCommand && !canRestore && (missing || unknown)) {
-            Text("输入框里有字，先清空才能恢复", style = MaterialTheme.typography.note, color = p.muted, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+            PillButton(if (checking) "核对中…" else "核对命令状态", { vm.composer.check(record) }, style = PillStyle.Text, minHeight = 36.dp, enabled = !chat.submitting && !checking)
+            PillButton("移除", { confirming = true }, style = PillStyle.Text, minHeight = 36.dp, description = "移除这条待确认的记录")
         }
     }
     if (confirming) RemovePendingDialog(onConfirm = { confirming = false; vm.composer.dismiss(record) }, onDismiss = { confirming = false })
@@ -240,16 +230,16 @@ internal fun RemovePendingDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
  * A tap scrolls to the first open card in the timeline. After Codex got an answer: "答案已提交，等 Codex 接着做".
  */
 @Composable
-private fun AskBar(s: ReaderState, cards: List<PendingCard>, saved: JSONObject, chat: ComposerState, vm: ReaderViewModel, onAsk: () -> Unit) {
+private fun AskBar(s: ReaderState, cards: List<PendingCard>, raw: JSONObject, saved: JSONObject, chat: ComposerState, vm: ReaderViewModel, onAsk: () -> Unit) {
     val p = LocalTeleply.current
-    val retry = cards.isEmpty() && retryQuestionRead(s, chat.control)
-    val first = cards.firstOrNull() ?: if (retry) PendingCard("refresh", "Antigravity · 问题") else return
+    val first = cards.firstOrNull() ?: if (retryQuestionRead(s, chat.control)) PendingCard("refresh", "Antigravity · 问题") else return
     if (first.kind == "approval") GuideTip("approval", "看清助手要做的事，再点批准。")
     val layout = s.catalog.cardLayout(s.app)
-    val codexSent = layout == "codex.v1" && saved.optJSONObject("pending_action")?.let { it.string("route") == "codex/answer" && it.string("status") == "done" } == true
+    val codexSent = layout == "codex.v1" && raw.rows("questions") { it }.firstOrNull { it.string("status") == "pending" }
+        ?.let { answerSent(saved, "codex/answer", it) } == true
     val (summary, go, action) = when {
+        first.kind == "refresh" -> Triple(first.summary, "刷新 ›", { vm.composer.refreshControl() })
         codexSent -> Triple("答案已提交，等 Codex 接着做", "刷新 ›", { vm.composer.refreshControl() })
-        retry -> Triple(first.summary, "刷新 ›", { vm.composer.refreshControl() })
         layout == "deepseek.v1" -> Triple(first.summary + if (first.count > 1) "（共 ${first.count} 项）" else "", "去处理 ›", onAsk)
         layout == "claude.v1" -> Triple(first.summary + if (first.progress.isNotBlank()) "（${first.progress}）" else "", "去选择 ›", onAsk)
         first.kind == "approval" -> Triple(first.summary, "去处理 ›", onAsk)
@@ -301,7 +291,7 @@ private fun QueueTray(app: String, catalog: AgentCatalogSnapshot, chat: Composer
                         { if (layout == "claude.v1") vm.workspace.action("claude/choose", JSONObject().put("token", row.token), local = claudePress("steer", row.id)) else vm.composer.promote(row.id) },
                         style = PillStyle.Text,
                         minHeight = 36.dp,
-                        enabled = running && !chat.submitting && !ws.busy && (layout != "claude.v1" || row.token.isNotBlank()),
+                        enabled = running && !chat.submitting && !ws.busy,
                         description = "立即补充：${row.text}",
                     )
                 }
@@ -344,8 +334,9 @@ internal fun statusLineText(chatError: String?, wsError: String?, paneOpen: Bool
 
 /**
  * The status line at the top of the input card (spec 0.4 §4.3): an error, a model switch result, a voice note, why the
- * computer cannot take the next message ([away], with 电脑上打开) or the last receipt (B03). Takes no room when there is
- * nothing to say. A source action whose result is unknown offers 核对.
+ * computer cannot take the next message ([away], with 电脑上打开) or how another press went (停止, 取消排队). Where a message
+ * stands is said under its bubble, not here. Takes no room when there is nothing to say. A source action whose result is
+ * unknown offers 核对.
  */
 @Composable
 private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObject, local: String, vm: ReaderViewModel, away: String?, pill: VoicePill? = null, canOpen: Boolean = true, capsNote: String? = null, catalog: AgentCatalogSnapshot = LocalAgentCatalog.current) {
@@ -355,17 +346,16 @@ private fun StatusLine(chat: ComposerState, ws: WorkspaceState, saved: JSONObjec
         return
     }
     val latest = chat.submissions.firstOrNull { it.label != RemovedLabel }
-    val receipt = latest?.label?.takeIf { it != "未接收" }
+    val receipt = latest?.takeIf { it.action != "send" }?.label?.takeIf { it != "未接收" }
+    val checkNote = chat.checkNote.takeIf { note -> note.isNotBlank() && chat.submissions.none { it.request == chat.checked && it.action == "send" } }
     val unknown = saved.optJSONObject("pending_action")?.string("status") == "unknown"
     val commandNotice = chat.commandNotice.ifBlank { null }
-    val rawText = statusLineText(chat.error, ws.error, ws.pane != null, local, ws.result, unknown, away, receipt, capsNote, chat.checkNote.ifBlank { null }, commandNotice)
-    val text = if (rawText == "提交中" && latest != null && latest.label == "提交中") {
+    val rawText = statusLineText(chat.error, ws.error, ws.pane != null, local, ws.result, unknown, away, receipt, capsNote, checkNote, commandNotice)
+    val text = if (rawText == "提交中" && latest != null) {
         val now by produceState(initialValue = System.currentTimeMillis(), latest.created) {
             while (true) { value = System.currentTimeMillis(); delay(1000) }
         }
-        val seconds = sendingSeconds(latest.created, now)
-        val agentName = catalog.info(latest.app).displayName()
-        if (seconds < 2) "正在交给 ${agentName}…" else "正在交给 ${agentName}… ${seconds} 秒"
+        sendWords(rawText, catalog.info(latest.app).displayName(), sendingSeconds(latest.created, now))
     } else rawText
     val isCommandError = commandNotice != null && rawText == commandNotice && chat.commandNoticeFailed
     val color = if (chat.error != null || ws.error != null && ws.pane == null || isCommandError) p.error else p.muted
@@ -445,54 +435,27 @@ private fun SteerWaitBar(s:ReaderState,chat:ComposerState,raw:JSONObject,vm:Read
     )
 }
 
-@Composable
-private fun SuggestionPanel(lists: ComposerLists, trigger: ComposerTrigger, onPick: (JSONObject) -> Unit) {
-    val p = LocalTeleply.current
-    val command = trigger.kind == TriggerKind.Command
-    val all = composerMatches((if (command) lists.commands else lists.skills).orEmpty(), trigger.query, 100)
-    val rows = all.take(5)
-    Column(Modifier.fillMaxWidth().background(p.panel, RoundedCornerShape(18.dp))
-        .semantics { contentDescription = if (command) "可用的命令" else "可用的技能" }.padding(vertical = 4.dp)) {
-        rows.forEach { row ->
-            Column(Modifier.fillMaxWidth().clickable { onPick(row) }.heightIn(min = 44.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val typed = if (command) row.string("text").ifEmpty { "/" + row.string("name") } else "$" + row.string("name")
-                    Text(typed, color = p.text, fontFamily = FontFamily.Monospace, maxLines = 1)
-                    if (row.string("title").isNotEmpty()) Text(row.string("title"), color = p.text, maxLines = 1)
-                    if (row.string("input").isNotEmpty()) Text(row.string("input"), color = p.muted, maxLines = 1)
-                }
-                val detail = row.string("detail").ifEmpty { row.string("description") }
-                if (detail.isNotEmpty()) Text(detail, color = p.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2)
-            }
-        }
-        if (rows.isEmpty() || all.size > rows.size) {
-            val note = when {
-                all.size > rows.size -> "还有 ${all.size - rows.size} 个，接着输入可以筛选"
-                trigger.kind in lists.busy -> "正在读取…"
-                lists.failed != null -> lists.failed
-                !command -> "没有找到匹配的技能"
-                lists.commands?.isEmpty() == true -> "这个对话没有能从手机用的命令"
-                else -> "没有找到匹配的命令"
-            }
-            Text(note, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = p.muted, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
 /**
- * The input card (spec 0.4 §4.3): glass, 26dp corners, no coloured edge. Status line on top, attachments, the text,
- * then ＋, the model and mode chips, voice and send. Solid mode is the web card: white (dark #1E1E1E with a #767676
- * edge), its shadow deepening on focus.
+ * The input card is never seen through: until 12-23 it was glass, and the conversation's words showed behind the ones being
+ * written. White (dark #1E1E1E with a #767676 edge), as on the web; its shadow deepens on focus ([lift]). What stands around it
+ * may still be glass.
  */
 @Composable
-private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: WorkspaceState, raw: JSONObject, saved: JSONObject) {
+internal fun Modifier.composerSurface(lift: Float): Modifier {
+    val p = LocalTeleply.current; val shape = TeleplyShape.Composer
+    return softShadow(shape, p, TeleplyShadow.ComposerNear, TeleplyShadow.composerFar(lift)).clip(shape).background(p.card).then(if (p.dark) Modifier.border(1.dp, p.edge, shape) else Modifier)
+}
+
+/** The input card (spec 0.4 §4.3), 26dp corners: status line on top, attachments, the text, then ＋, the model and mode chips, voice and send. */
+@Composable
+private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerState, ws: WorkspaceState, raw: JSONObject, saved: JSONObject, rec: DeskRecord? = null) {
     val p = LocalTeleply.current
     val controller = vm.composer
     val menus = LocalMenuHost.current
     val plus = remember { MenuAnchor() }
     val modelAnchor = remember { MenuAnchor() }
     val modeAnchor = remember { MenuAnchor() }
+    val permitAnchor = remember { MenuAnchor() }
     val sendAnchor = remember { MenuAnchor() }
     var note by remember(chat.key) { mutableStateOf("") }
     var confirm by remember(ws.key) { mutableStateOf<JSONObject?>(null) }
@@ -519,8 +482,6 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     // 此刻能力（第二批设计 A1）：发送方式、排队、插话、模型与模式按钮、「引用技能」都按最近一次控制态判断。
     val live = s.catalog.capsAt(s.app, raw)
     val layout = info.ui.cardLayout
-    var picked by remember(chat.key) { mutableStateOf<String?>(null) }
-    val offsets = remember(input.text) { characterOffsets(input.text) }
     val codexCaps = remember(layout, raw, saved, ws.commands, live, s.app) {
         if (layout == "codex.v1") resolveCodexMobileCaps(raw, saved, ws.commands, live, hasCapsNow(raw)) else null
     }
@@ -532,25 +493,46 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     var confirmCompactClearDraft by remember(chat.key) { mutableStateOf<Boolean?>(null) }
     var showGoalDialog by remember(chat.key) { mutableStateOf(false) }
     var showSlashMenu by remember(chat.key) { mutableStateOf(false) }
-    val slashQuery = if (focused && chat.ready && ws.ready && ws.key == chat.key && !newPage && !voice.active && input.text != picked && input.selection.collapsed && input.selection.start == input.text.length) slashTriggerQuery(input.text) else null
-    val slashAvailable = !newPage && !voice.active && live.sendModes.isNotEmpty() && (live.slashCommands || codexCaps?.effectiveCommands?.isNotEmpty() == true)
-    val slashItems = remember(slashQuery, showSlashMenu, ws.commands, codexCaps, slashAvailable) {
-        if (!slashAvailable || (!showSlashMenu && (codexCaps == null || slashQuery == null))) emptyList()
-        else filterSlashCommands(ws.commands, slashQuery.orEmpty(), codexCaps)
-    }
+    val owner = chat.key?.takeIf { chat.ready && ws.ready && ws.key == it && s.ownsComposer(it) }
+    var dismissed by remember(chat.key) { mutableStateOf<String?>(null) }
+    val canSuggest = owner != null && !newPage && !voice.active && live.sendModes.isNotEmpty()
+    val typing = canSuggest && focused && input.text != dismissed && input.selection.collapsed
+    val slashAvailable = canSuggest && (live.slashCommands || codexCaps?.effectiveCommands?.isNotEmpty() == true)
+    val slashQuery = if (typing && input.selection.start == input.text.length) slashTriggerQuery(input.text) else null
     val allSlashItems = remember(ws.commands, codexCaps, slashAvailable) {
         if (!slashAvailable) emptyList() else filterSlashCommands(ws.commands, "", codexCaps)
     }
-    val trigger = if (!showSlashMenu && focused && chat.ready && ws.ready && chat.key == ws.key && !newPage && !voice.active &&
-        input.text != picked && input.selection.collapsed) {
-        composerTrigger(input.text, offsets.binarySearch(input.selection.start))?.takeIf {
-            if (it.kind == TriggerKind.Command) slashAvailable && (codexCaps == null || slashQuery == null) else skillsAvailable(live, layout)
+    // Keep Codex's native actions for a bare command. Completion inside a draft must preserve its arguments.
+    val trigger = remember(typing, showSlashMenu, input.text, input.selection, slashQuery, codexCaps != null) {
+        if (!typing || showSlashMenu || (codexCaps != null && slashQuery != null) ||
+            ('/' !in input.text && '$' !in input.text)) null
+        else {
+            val offsets = characterOffsets(input.text)
+            composerTrigger(input.text, offsets.binarySearch(input.selection.start), offsets)
         }
-    } else null
-    LaunchedEffect(chat.key, trigger) { vm.workspace.suggest(trigger) }
+    }
+    val command = trigger?.takeIf { it.kind == TriggerKind.Command && slashAvailable }
+    val skill = trigger?.takeIf { it.kind == TriggerKind.Skill && skillsAvailable(live, layout) }
+    val slashItems = when {
+        !slashAvailable -> emptyList()
+        command != null -> composerMatches(allSlashItems, command.query)
+        showSlashMenu || slashQuery != null -> filterSlashCommands(ws.commands, slashQuery.orEmpty(), codexCaps)
+        else -> emptyList()
+    }
+    fun stillEditing() = owner != null && vm.state.value.ownsComposer(owner) &&
+        vm.workspace.state.value.key == owner && vm.composer.state.value.key == owner &&
+        vm.composer.state.value.draft == input.text
+    fun applySuggestion(change: Pair<String, Int>) {
+        val (text, cursor) = change
+        input = TextFieldValue(text, TextRange(characterOffsets(text).getOrNull(cursor) ?: text.length))
+        controller.edit(text)
+        dismissed = text
+    }
     // 11-27 S1: while the assistant works, a tap steers and a long press offers 排队 (when it offers both).
-    val plan = composerSendPlan(chat.control.running, live.sendModes, live.queue && chat.control.queueAvailable)
-    val sendAllowed = when (plan.run) {
+    // 遥应二代: the computer keeps words until the turn is over for every assistant.
+    val plan = if (rec != null) composerSendPlan(rec.works, if (live.sendModes.isEmpty()) emptyList() else DeskSendModes, true)
+    else composerSendPlan(chat.control.running, live.sendModes, live.queue && chat.control.queueAvailable)
+    val sendAllowed = if (rec != null) live.sendModes.isNotEmpty() else when (plan.run) {
         SendRun.Queue -> true
         SendRun.Steer -> "steer" in live.sendModes || "send" in live.sendModes
         SendRun.Send -> "send" in live.sendModes
@@ -565,7 +547,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
         else -> null
     }
     // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
-    val reachable = chat.control.available || sendsWhileAway(s.app, s.catalog)
+    val reachable = chat.control.available || rec != null || sendsWhileAway(s.app, s.catalog)
     val canSend = chat.ready && !checkingBranch && sendAllowed && reachable && !chat.submitting && input.composition == null && (chat.draft.isNotBlank() || hasExtras) && chat.draft.trim().length <= info.params.maxText
     val applyCodexPlan: (Boolean) -> Unit = { clearInput ->
         val current = raw.optJSONObject("settings") ?: JSONObject()
@@ -664,15 +646,6 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
         }
     }
     val narrow = LocalConfiguration.current.screenWidthDp < 370
-    val shape = TeleplyShape.Composer
-    val surface = if (LocalGlassMode.current == GlassMode.Solid) {
-        Modifier.softShadow(shape, p, TeleplyShadow.ComposerNear, TeleplyShadow.composerFar(lift))
-            .clip(shape)
-            .background(p.card)
-            .then(if (p.dark) Modifier.border(1.dp, p.edge, shape) else Modifier)
-    } else {
-        Modifier.glass(shape, GlassSize.Card).clip(shape)
-    }
     val maxField = (LocalConfiguration.current.screenHeightDp * 0.3f).dp
     val codexChosen = if (codexCaps != null) (saved.optJSONObject("settings") ?: raw.optJSONObject("settings") ?: JSONObject()) else null
     val placeholder = when {
@@ -684,24 +657,31 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     }
     Column(Modifier.fillMaxWidth()) {
         if (slashItems.isNotEmpty()) {
-            SlashCommandTray(slashItems, onPick = pickSlash, onDismiss = { picked = input.text; showSlashMenu = false })
+            SlashCommandTray(slashItems, onPick = { cmd ->
+                if (command == null) pickSlash(cmd)
+                else if (stillEditing()) {
+                    applySuggestion(pickCommand(input.text, command, cmd))
+                }
+            }, onDismiss = { dismissed = input.text; showSlashMenu = false })
+        } else if (command != null && ws.commandsLoaded) {
+            SuggestionNote(if (allSlashItems.isEmpty()) "这个对话没有可用的命令" else "没有找到匹配的命令")
+        } else if (skill != null && owner != null) {
+            val folder = saved.string("folder")
+            androidx.compose.runtime.key(owner, skill.query, folder) {
+                SkillTray(vm, owner, skill.query, folder, onDismiss = { dismissed = input.text }) { row ->
+                    if (stillEditing()) {
+                        vm.workspace.addReference(row)
+                        applySuggestion(dropTrigger(input.text, skill))
+                    }
+                }
+            }
         }
-        Column(Modifier.fillMaxWidth().then(surface).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp)) {
+        Column(Modifier.fillMaxWidth().testTag("composer-card").composerSurface(lift).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp)) {
             GuideTip("voice", "按住麦克风说话，松手后文字会放进输入框。")
-            StatusLine(chat, ws, saved, note, vm, awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote, catalog = s.catalog)
+            StatusLine(chat, ws, saved, note, vm, if (rec != null) null else awayReason(s.app, raw, s.catalog), voice.pill, canOpen = caps.open, capsNote = sendNote, catalog = s.catalog)
             if (!voice.active) Attachments(saved, vm, app = s.app, raw = raw, ws = ws)
             if (!voice.active && !newPage && codexCaps != null) {
                 CodexActiveStrip(chat, raw, saved, codexCaps, vm, onOpenModePanel = openCodexModePanel)
-            }
-            if (trigger != null) {
-                val lists by vm.workspace.suggestions.collectAsStateWithLifecycle()
-                SuggestionPanel(if (lists.key == chat.key) lists else ComposerLists(), trigger) { row ->
-                    val (text, cursor) = if (trigger.kind == TriggerKind.Command) pickCommand(input.text, trigger, row)
-                        else dropTrigger(input.text, trigger).also { vm.workspace.addReference(row) }
-                    input = TextFieldValue(text, TextRange(characterOffsets(text).getOrNull(cursor) ?: text.length))
-                    controller.edit(text)
-                    picked = text
-                }
             }
             // While recording, the card shows what is heard in place of the text box (web: the box becomes the recorder).
             if (voice.active) VoiceLive(voice, Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
@@ -709,7 +689,13 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
                 if (input.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = p.muted)
                 BasicTextField(
                     input,
-                    { if (it.text != picked) picked = null; input = it; controller.edit(it.text); if (showSlashMenu && !it.text.startsWith("/")) showSlashMenu = false },
+                    {
+                        if (it.text != dismissed) dismissed = null
+                        input = it
+                        controller.edit(it.text)
+                        if (rec != null && it.text.isNotBlank()) vm.desk.warm(rec.key)
+                        if (showSlashMenu && !it.text.startsWith("/")) showSlashMenu = false
+                    },
                     Modifier.fillMaxWidth().heightIn(min = 24.dp, max = maxField).testTag("composer").focusRequester(requester)
                         .semantics { contentDescription = "输入消息" }
                         .onPreviewKeyEvent { event ->
@@ -738,7 +724,21 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
                         }, modifier = Modifier.menuAnchor(plus), style = IconButtonStyle.Plain, tint = p.muted, enabled = ws.ready)
                     }
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (!info.legacy) {
+                        if (rec != null && rec.pick("model") != null) {
+                            // 遥应二代: what counts now, the same words as on the computer; a tap there or here counts at once.
+                            val model = deskModelWords(rec, saved)
+                            ComposerChip(model, {
+                                vm.desk.askChoices(rec.key)
+                                menus?.show(MenuRequest(modelAnchor.bounds, MenuPlacement.BelowStart, "模型", width = 300.dp, maxHeight = 480.dp) { DeskModelMenu(vm, rec.key) })
+                            }, narrow, description = "模型：$model", modifier = Modifier.menuAnchor(modelAnchor), enabled = !readOnly)
+                            rec.pick("permission")?.let { mode ->
+                                ComposerChip(mode.label, {
+                                    vm.desk.askChoices(rec.key)
+                                    menus?.show(MenuRequest(permitAnchor.bounds, MenuPlacement.BelowStart, "哪些事要先问我", width = 300.dp) { DeskPermissionMenu(vm, rec.key) })
+                                }, narrow, selected = mode.value == "plan", description = "哪些事要先问我：${mode.label}", modifier = Modifier.menuAnchor(permitAnchor), enabled = !readOnly)
+                            }
+                            if (codexCaps?.hasModePanel == true) CodexGearButton(codexChosen ?: JSONObject(), codexCaps, narrow, openCodexModePanel, Modifier.menuAnchor(modeAnchor), !ws.busy)
+                        } else if (!info.legacy) {
                             val kinds = live.settings.filter { it == "model" || it == "permission" }
                             LaunchedEffect(ws.key, ws.ready, kinds) {
                                 if (ws.ready && ws.key == chat.key && kinds.isNotEmpty()) vm.workspace.loadAgentChoices()
@@ -750,9 +750,7 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
                                 val label = choice.string("current_label").ifBlank { title }
                                 val anchor = if (kind == "model") modelAnchor else modeAnchor
                                 ComposerChip(label, {
-                                    val modelList = kind == "model" && hasDetectedModelChoice(choice)
-                                    menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, title, width = 300.dp,
-                                        scrolls = !modelList, maxHeight = if (modelList) 480.dp else androidx.compose.ui.unit.Dp.Unspecified) {
+                                    menus?.show(MenuRequest(anchor.bounds, MenuPlacement.BelowStart, title, width = 300.dp) {
                                         AgentChoiceMenu(kind, choice, vm.workspace) { confirm = it }
                                     })
                                 }, narrow, description = "$title：$label", modifier = Modifier.menuAnchor(anchor), enabled = !readOnly && !ws.busy)
@@ -847,46 +845,8 @@ private fun ComposerCard(s: ReaderState, vm: ReaderViewModel, chat: ComposerStat
     }
 }
 
-internal data class AgentModelOption(val id: String, val label: String, val pickEffort: String?, val selected: Boolean)
-internal data class AgentModelMenuState(
-    val inheritChecked: Boolean, val models: List<AgentModelOption>,
-    val activeModelId: String, val efforts: List<Pair<String, String>>, val selectedEffort: String?,
-)
-
-internal fun hasDetectedModelChoice(choice: JSONObject): Boolean = choice.has("detected") || choice.has("overridden")
-
-internal fun agentModelMenuState(choice: JSONObject): AgentModelMenuState {
-    val current = choice.string("current")
-    val inherited = !choice.optBoolean("overridden", current.isNotBlank()) && current.isBlank()
-    val options = choice.rows("options") { it }
-    val activeId = current.ifBlank { choice.string("detected") }
-    val activeObj = options.find { it.string("id") == activeId }
-    val activeEffort = choice.string(if (current.isBlank()) "detected_effort" else "effort").ifBlank { null }
-    val efforts = activeObj?.rows("efforts") { it.string("id") to it.string("label").ifBlank { it.string("id") } }.orEmpty()
-    val models = options.map { option ->
-        val id = option.string("id")
-        val supported = option.rows("efforts") { it.string("id") }
-        val pickEffort = activeEffort?.takeIf { it in supported } ?: option.string("default_effort").ifBlank { null }
-        AgentModelOption(id, option.string("label").ifBlank { id }, pickEffort, !inherited && current == id)
-    }
-    val selectedEffort = activeEffort ?: activeObj?.string("default_effort")?.ifBlank { null }
-    return AgentModelMenuState(inherited, models, activeObj?.string("id").orEmpty(), efforts, selectedEffort)
-}
-
 @Composable
 private fun MenuScope.AgentChoiceMenu(kind: String, choice: JSONObject, controller: WorkspaceController, confirm: (JSONObject) -> Unit) {
-    if (kind == "model" && hasDetectedModelChoice(choice)) {
-        val menu = agentModelMenuState(choice)
-        ChoiceList(menu.efforts, menu.selectedEffort, true, { level ->
-            if (menu.activeModelId.isNotBlank()) controller.chooseAgentSetting(kind, menu.activeModelId, level)
-        }) {
-            MenuRow("跟电脑设置", { controller.chooseAgentSetting(kind, "") },
-                trailing = if (menu.inheritChecked) MenuTrailing.Checked else MenuTrailing.None)
-            for (model in menu.models) MenuRow(model.label, { controller.chooseAgentSetting(kind, model.id, model.pickEffort) },
-                trailing = if (model.selected) MenuTrailing.Checked else MenuTrailing.None)
-        }
-        return
-    }
     val current = choice.string("current")
     // A conversation with its own model or permission can go back to the computer's setting (value "", as iOS and web).
     if (current.isNotBlank()) MenuRow("跟电脑设置", { controller.chooseAgentSetting(kind, "") })
@@ -1263,46 +1223,75 @@ private fun MenuScope.ModeMenu(vm: ReaderViewModel, onConfirm: (JSONObject) -> U
 /** Pictures a drop sends the photo way (the iPhone's list); any other file goes up as a file. */
 internal val DroppedPhotoTypes = setOf("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/gif")
 
-/**
- * Which dropped items 遥应 reads: only another app's content (content://). A file:// path, or a content address of
- * 遥应's own providers, would be read with 遥应's own rights instead of the sender's, so a drag could hand over
- * 遥应's private files.
- */
+// An authority is a provider name, optionally qualified by Android's numeric user ID.
+// Reject escaped or ambiguous authorities before Android decodes them (including %2e and %40).
+private val externalProvider = Regex("(?:[0-9]+@)?([A-Za-z0-9_][A-Za-z0-9_.-]*)")
+
 internal fun droppedUris(uris: List<String>, ownPackage: String): List<String> = uris.filter { raw ->
-    val authority = raw.substringAfter("://", "").substringBefore('/').substringAfterLast('@')
-    raw.startsWith("content://", ignoreCase = true) && authority.isNotEmpty() &&
-        authority != ownPackage && !authority.startsWith("$ownPackage.")
+    if (!raw.startsWith("content://", ignoreCase = true)) return@filter false
+    val authority = raw.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
+    val provider = externalProvider.matchEntire(authority)?.groupValues?.get(1) ?: return@filter false
+    !provider.equals(ownPackage, ignoreCase = true) && !provider.startsWith("$ownPackage.", ignoreCase = true)
 }
 
-/**
- * Files dragged in from another app (12-15: split screen, a tablet or foldable, a phone maker's cross-app drag) go
- * to the open conversation's draft the way 手机文件 and 手机照片 go. A drag with no file in it (text) is left alone.
- */
+// Both pickers and drops are external input. Require an explicit read grant before even asking for the MIME type.
+internal fun <T> grantedAttachments(items: List<T>, hasGrant: (T) -> Boolean): List<T> =
+    items.filter { runCatching { hasGrant(it) }.getOrDefault(false) }
+
+private fun Context.readableAttachments(external: List<String>): List<Uri> =
+    grantedAttachments(external.map { Uri.parse(it).normalizeScheme() }) { uri ->
+        checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+internal fun canAttachPhoneFiles(owner: ChatKey?, ws: WorkspaceState, chat: ComposerState,
+                                catalog: AgentCatalogSnapshot, sideChat: Boolean): Boolean {
+    if (owner == null || owner != ws.key || !ws.ready) return false
+    if (owner.chat == "@new") return ws.pane == "new" && !ws.busy &&
+        catalog.allowsNewAttachments(owner.app) && catalog.info(owner.app).caps.attachments
+    if (owner != chat.key || owner.chat.startsWith("new:")) return false
+    val control = json(chat.control.raw)
+    if (sideChat && control.length() == 0) return false
+    val live = catalog.capsAt(owner.app, control)
+    return live.attachments && live.sendModes.isNotEmpty()
+}
+
+private fun ReaderViewModel.canAttach(owner: ChatKey?): Boolean =
+    canAttachPhoneFiles(owner, workspace.state.value, composer.state.value, state.value.catalog, state.value.chat?.kind == "side_chat")
+
+/** Bind the drag to the draft that accepted it, even if the conversation changes before release. */
 @Composable
-fun attachDropModifier(vm: ReaderViewModel, enabled: Boolean, onHover: (Boolean) -> Unit): Modifier {
+fun attachDropModifier(vm: ReaderViewModel, owner: ChatKey?, onHover: (Boolean) -> Unit): Modifier {
     val context = LocalContext.current
     val activity = LocalActivity.current
-    val allowed by rememberUpdatedState(enabled)
     val hover by rememberUpdatedState(onHover)
-    val target = remember(vm, activity) {
+    val target = remember(vm, activity, context) {
         object : DragAndDropTarget {
+            var destination: ChatKey? = null
             override fun onEntered(event: DragAndDropEvent) { hover(true) }
             override fun onExited(event: DragAndDropEvent) { hover(false) }
-            override fun onEnded(event: DragAndDropEvent) { hover(false) }
+            override fun onEnded(event: DragAndDropEvent) { destination = null; hover(false) }
             override fun onDrop(event: DragAndDropEvent): Boolean {
                 hover(false)
+                if (!vm.canAttach(destination)) return false
                 val drag = event.toAndroidDragEvent()
                 val clip = drag.clipData ?: return false
-                val uris = droppedUris((0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri?.toString() }, context.packageName)
-                    .map { Uri.parse(it) }
-                if (uris.isEmpty() || !allowed) return false
-                activity?.requestDragAndDropPermissions(drag)  // read access to the other app's files, until this activity ends
-                vm.workspace.importUris(context, uris.map { it to (runCatching { context.contentResolver.getType(it) }.getOrNull() in DroppedPhotoTypes) })
-                return true
+                val items = droppedUris((0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri?.toString() }, context.packageName)
+                if (items.isEmpty()) return false
+                val grant = runCatching { activity?.requestDragAndDropPermissions(drag) }.getOrNull() ?: return false
+                val picks = context.readableAttachments(items).map { uri ->
+                    uri to (runCatching { context.contentResolver.getType(uri) }.getOrNull() in DroppedPhotoTypes)
+                }
+                val jobs = vm.workspace.importUris(context, picks)
+                vm.viewModelScope.launch { jobs.joinAll() }.invokeOnCompletion { grant.release() }
+                return jobs.isNotEmpty()
             }
         }
     }
-    return Modifier.dragAndDropTarget(shouldStartDragAndDrop = { allowed }, target = target)
+    return Modifier.dragAndDropTarget(shouldStartDragAndDrop = {
+        target.destination = owner
+        activity != null && vm.canAttach(owner)
+    }, target = target)
 }
 
 /** Over the conversation while files are dragged over it (12-15). */
@@ -1331,12 +1320,18 @@ fun rememberAttachPickers(vm: ReaderViewModel, onNote: (String) -> Unit): Attach
     val context = LocalContext.current
     var pickerKey by remember { mutableStateOf<ChatKey?>(null) }
     var shot by rememberSaveable { mutableStateOf<Uri?>(null) }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PICK_MOST)) { uris -> if (uris.isNotEmpty() && vm.workspace.state.value.key == pickerKey) vm.workspace.importUris(context, uris.map { it to true }) }
-    val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty() && vm.workspace.state.value.key == pickerKey) vm.workspace.importUris(context, uris.map { it to false }) }
+    fun picked(uris: List<Uri>, image: Boolean) {
+        if (!vm.canAttach(pickerKey)) return
+        val items = droppedUris(uris.map { it.toString() }, context.packageName)
+        vm.workspace.importUris(context, context.readableAttachments(items).map { it to image })
+    }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PICK_MOST)) { picked(it, true) }
+    val document = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked(it, false) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val uri = shot
         shot = null
-        if (ok && uri != null && vm.workspace.state.value.key == pickerKey) vm.workspace.importUri(context, uri, true)
+        // The URI here came from captureUri, never from the camera's result intent.
+        if (ok && uri != null && vm.canAttach(pickerKey)) vm.workspace.importUri(context, uri, true)
     }
     return remember(vm, photo, document, camera) {
         AttachPickers(
@@ -1360,10 +1355,11 @@ fun MenuScope.AttachMenu(app: String, ready: Boolean, pickers: AttachPickers, vm
     val raw = runCatching { JSONObject(vm.composer.state.value.control.raw) }.getOrDefault(JSONObject())
     val live = catalog.capsAt(app, raw)
     if (caps.attachments) {
+        val phoneReady = ready && vm.canAttach(vm.workspace.state.value.key)
         GuideTip("image", "点手机照片就能加图片。")
-        MenuRow("拍照", pickers::camera, icon = TeleplyIcons.Camera, enabled = ready)
-        MenuRow("手机照片", pickers::photo, icon = TeleplyIcons.Image, enabled = ready)
-        MenuRow("手机文件", pickers::file, icon = TeleplyIcons.File, enabled = ready)
+        MenuRow("拍照", pickers::camera, icon = TeleplyIcons.Camera, enabled = phoneReady)
+        MenuRow("手机照片", pickers::photo, icon = TeleplyIcons.Image, enabled = phoneReady)
+        MenuRow("手机文件", pickers::file, icon = TeleplyIcons.File, enabled = phoneReady)
         MenuRow("从电脑选择文件", { vm.workspace.panel("remote") }, icon = TeleplyIcons.Window, enabled = ready)
         MenuRow("引用对话", { vm.workspace.panel("chat") }, icon = TeleplyIcons.Chat, enabled = ready)
     }
@@ -1425,14 +1421,15 @@ private fun Tile(icon: androidx.compose.ui.graphics.vector.ImageVector, name: St
     val p = LocalTeleply.current
     val thumbnail by produceState<ImageBitmap?>(null, preview) { value = preview?.let { withContext(Dispatchers.IO) { photoThumbnail(it, 160)?.asImageBitmap() } } }
     val picture = thumbnail
-    Row(Modifier.widthIn(max = 200.dp).clip(TeleplyShape.Thumb).background(if (failed) p.stopBg else p.panel).padding(start = if (picture != null) 4.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.widthIn(max = 280.dp).clip(TeleplyShape.Thumb).background(if (failed) p.stopBg else p.panel).padding(start = if (picture != null) 4.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (picture != null && preview != null) {
             Image(picture, contentDescription = "放大看 $name", contentScale = ContentScale.Crop,
                 modifier = Modifier.padding(vertical = 4.dp).size(40.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { onLook(preview) })
         } else if (fileMark != null) FileTypeIcon(fileMark, 18.dp)
         else Icon(icon, contentDescription = null, tint = if (failed) p.error else p.muted, modifier = Modifier.size(16.dp))
         if (picture == null || status != null) Column(Modifier.weight(1f, fill = false).padding(start = 6.dp, top = 6.dp, bottom = 6.dp)) {
-            if (picture == null) Text(name, style = MaterialTheme.typography.bodySmall, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // The whole name: two files of a job often differ only in their last words.
+            if (picture == null) Text(name, style = MaterialTheme.typography.bodySmall, color = p.text)
             if (status != null) Text(status, style = MaterialTheme.typography.labelSmall, color = if (failed) p.error else p.muted)
         }
         TeleplyIconButton(TeleplyIcons.Close, removeLabel, onRemove, style = IconButtonStyle.Plain, tint = p.muted)
@@ -1663,15 +1660,53 @@ private fun CodexActiveStrip(
     }
 }
 
-/**
- * Compact command suggestion tray shown above the composer card when typing `/` or opened from `＋`.
- */
 @Composable
-private fun SlashCommandTray(
-    items: List<ComposerCommand>,
-    onPick: (ComposerCommand) -> Unit,
-    onDismiss: () -> Unit,
+private fun SuggestionNote(text: String) {
+    Text(text, Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.bodySmall, color = LocalTeleply.current.muted)
+}
+
+@Composable
+private fun SkillTray(
+    vm: ReaderViewModel, owner: ChatKey, query: String, folder: String,
+    onDismiss: () -> Unit, onPick: (JSONObject) -> Unit,
 ) {
+    val p = LocalTeleply.current
+    var rows by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(owner, query, folder) {
+        if (!vm.state.value.ownsComposer(owner)) return@LaunchedEffect
+        try {
+            rows = skillSuggestions(owner, query, folder) { route, params -> vm.deviceCall(route, params) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    SuggestionTray("技能", onDismiss) {
+        when {
+            failed -> SuggestionNote("读不到技能列表，请稍后再试")
+            rows == null -> SuggestionNote("正在读取…")
+            rows.isNullOrEmpty() -> SuggestionNote("没有找到匹配的技能")
+        }
+        rows.orEmpty().forEach { row ->
+            Column(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { onPick(row) }
+                .padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Text("$" + row.string("name"), style = MaterialTheme.typography.labelLarge, color = p.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val detail = row.string("description").ifBlank { row.string("title") }
+                if (detail.isNotBlank() && detail != row.string("name")) {
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = p.muted,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionTray(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val p = LocalTeleply.current
     val shape = TeleplyShape.Tray
     Column(
@@ -1689,9 +1724,24 @@ private fun SlashCommandTray(
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("命令", style = MaterialTheme.typography.labelMedium, color = p.muted, modifier = Modifier.weight(1f))
-            TeleplyIconButton(TeleplyIcons.Close, "关闭命令菜单", onDismiss, style = IconButtonStyle.Plain, tint = p.muted)
+            Text(title, style = MaterialTheme.typography.labelMedium, color = p.muted, modifier = Modifier.weight(1f))
+            TeleplyIconButton(TeleplyIcons.Close, "关闭${title}菜单", onDismiss, style = IconButtonStyle.Plain, tint = p.muted)
         }
+        content()
+    }
+}
+
+/**
+ * Compact command suggestion tray shown above the composer card when typing `/` or opened from `＋`.
+ */
+@Composable
+private fun SlashCommandTray(
+    items: List<ComposerCommand>,
+    onPick: (ComposerCommand) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalTeleply.current
+    SuggestionTray("命令", onDismiss) {
         items.forEach { cmd ->
             Row(
                 Modifier

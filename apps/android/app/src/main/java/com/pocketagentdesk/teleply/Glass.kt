@@ -119,9 +119,9 @@ fun rememberGlassMode(): GlassMode {
 
 /**
  * Small: buttons, capsules and pills (upstream LiquidButton). Large: menus, 会话状态 and the new-conversation sheet
- * (upstream DialogContent). Card: the composer (spec 0.4), the large recipe with the small tier's angled rim.
+ * (upstream DialogContent). The input card is no glass since 12-23: see composerSurface.
  */
-enum class GlassSize { Small, Large, Card }
+enum class GlassSize { Small, Large }
 
 private val SmallEffects: BackdropEffectScope.() -> Unit = {
     vibrancy()
@@ -137,15 +137,6 @@ private val LargeDarkEffects: BackdropEffectScope.() -> Unit = {
     colorControls(saturation = 1.5f)
     blur(8f.dp.toPx())
     lens(24f.dp.toPx(), 48f.dp.toPx(), depthEffect = true)
-}
-/**
- * The composer (spec 0.4): lighter than the large tier, no brightening and half its blur, so what slides behind it
- * still shows as soft shapes; the 60% tint keeps the typed text readable.
- */
-private val CardEffects: BackdropEffectScope.() -> Unit = {
-    vibrancy()
-    blur(8f.dp.toPx())
-    lens(20f.dp.toPx(), 40f.dp.toPx(), depthEffect = true)
 }
 private val DefaultRim = { Highlight.Default }
 private val PlainRim = { Highlight.Plain }
@@ -224,12 +215,10 @@ fun Modifier.glass(
     val fill = when {
         tint.isSpecified -> tint
         size == GlassSize.Small -> p.glassTint
-        size == GlassSize.Card -> p.composerTint
         else -> p.glassPanel
     }
     val effects = when {
         size == GlassSize.Small -> SmallEffects
-        size == GlassSize.Card -> CardEffects
         p.dark -> LargeDarkEffects
         else -> LargeLightEffects
     }

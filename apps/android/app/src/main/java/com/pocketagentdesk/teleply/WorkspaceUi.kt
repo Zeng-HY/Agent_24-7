@@ -161,13 +161,33 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
     LaunchedEffect(folders,ready) { if(ready && folder.isBlank() && !projectless && folders.isNotEmpty()) c.chooseFolder(folders.first().string("path"),false) }
     val extras=j.rows("uploads") { it }.size+j.rows("references") { it }.size
     val uploading=j.rows("uploads") { it }.any { it.string("status")!="ready" }
-    val canCreate=ready && !s.busy && (j.string("first_message").isNotBlank() || extras>0) && !uploading && (caps.newProjectless || folder.isNotBlank())
+    val goal=j.string("first_message")
+    val canCreate=ready && !s.busy && (goal.isNotBlank() || extras>0) && !uploading && (caps.newProjectless || folder.isNotBlank())
+    val zh=LocalConfiguration.current.locales[0].language=="zh"
+    val owner=s.key
+    var planning by remember(owner) { mutableStateOf(false) }
+    val reader by vm.state.collectAsStateWithLifecycle()
+    val available=reader.newableApps()
+    val canPlan=canCreate && goal.isNotBlank() && caps.new && (available==null || app in available)
+    val plan=s.newPlan
+    if(planning && ready && owner!=null && plan!=null) {
+        NewPlanPage(goal,app,catalog,available.orEmpty(),plan,zh,extras,s.busy,s.error,canPlan,
+            onEdit={ c.editPlan(owner,it) },onBack={ planning=false },onConfirm={
+                if(!fixture) rememberFolder(context,app,folder)
+                c.confirmPlan(owner,goal,plan,zh) { vm.state.value.newableApps() }
+            })
+    }
     // Files dragged in from another app join the first message, as they join a conversation's draft (12-15); only where
     // ＋ offers 手机文件.
     var dropping by remember { mutableStateOf(false) }
-    val drop=attachDropModifier(vm,enabled=ready && catalog.allowsNewAttachments(app) && caps.attachments) { dropping=it }
+    val drop=attachDropModifier(vm,s.key.takeIf { ready }) { dropping=it }
     Box(Modifier.fillMaxWidth().then(drop)) {
-        NewComposer(vm,app,catalog,j,ready,s.busy,pickers,canCreate) { if(!fixture) rememberFolder(context,app,folder);c.create() }
+        NewComposer(vm,app,catalog,j,ready,s.busy,pickers,canCreate,canPlan,zh,onPlan={
+            if(owner!=null) {
+                c.editPlan(owner,plan ?: NewChatPlan.suggestions(zh))
+                planning=true
+            }
+        }) { if(!fixture) rememberFolder(context,app,folder);c.create() }
         if(dropping) AttachDropHint()
     }
     if(note.isNotBlank()) Text(note,style=MaterialTheme.typography.note,color=p.muted)
@@ -211,7 +231,7 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
 }
 
 /** The first message (web .new-composer): attachment tiles, the text, then ＋ and the round 创建并发送 button. */
-@Composable private fun NewComposer(vm:ReaderViewModel,app:String,catalog:AgentCatalogSnapshot,j:JSONObject,ready:Boolean,busy:Boolean,pickers:AttachPickers,canCreate:Boolean,onCreate:()->Unit) {
+@Composable private fun NewComposer(vm:ReaderViewModel,app:String,catalog:AgentCatalogSnapshot,j:JSONObject,ready:Boolean,busy:Boolean,pickers:AttachPickers,canCreate:Boolean,canPlan:Boolean,zh:Boolean,onPlan:()->Unit,onCreate:()->Unit) {
     val p=LocalTeleply.current;val menus=LocalMenuHost.current;val plus=remember { MenuAnchor() }
     val caps=catalog.info(app).caps
     val shape=RoundedCornerShape(20.dp)
@@ -245,7 +265,10 @@ private fun JSONObject.json(name:String)=optJSONObject(name) ?: JSONObject()
                     menus?.show(MenuRequest(plus.bounds,MenuPlacement.BelowStart,"添加附件或引用",width=240.dp) { AttachMenu(app,ready,pickers,vm,catalog) })
                 },modifier=Modifier.menuAnchor(plus),style=IconButtonStyle.Plain,tint=p.muted,enabled=ready)
             }
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd) {
+                if(caps.new) PillButton(if(zh) "先策划" else "Plan first",onPlan,Modifier.testTag("new-plan"),enabled=canPlan)
+            }
+            Spacer(Modifier.width(6.dp))
             SendButton("创建并发送",canCreate,busy,onCreate)
         }
     }
@@ -504,7 +527,7 @@ private fun recentFirst(context:Context,app:String,folders:List<JSONObject>):Lis
     val officeFailed=shown=="failed" && phoneOffice(name)!=null && sheet==null && !asSource
     val shownPicture=kind=="image" && (keptFile!=null || bytes!=null)
     val shownPdf=(kind=="pdf" || shown=="pdf") && (keptFile!=null || bytes!=null)
-    val codeView=data.string("view") in setOf("code","text") && s.result.isNotBlank()
+    val codeView=s.textPaging.active || (data.string("view") in setOf("code","text") && s.result.isNotBlank())
     val mediaView=data.string("view") in setOf("audio","video")
     val archiveView=data.string("view")=="archive" && zipFile(name)
     val preview = filePreviewBranch(
@@ -540,7 +563,7 @@ private fun recentFirst(context:Context,app:String,folders:List<JSONObject>):Lis
                             Spacer(Modifier.width(8.dp))
                             Text("正在用电脑上的 Office 转成 PDF…",style=MaterialTheme.typography.note,color=p.muted)
                         }
-                        FilePreviewBranch.Code -> CodeView(s.result,data,p.dark,Modifier.fillMaxSize(), paging = s.textPaging)
+                        FilePreviewBranch.Code -> CodeView(s.textPaging.chunks.firstOrNull()?.text ?: s.result,data,p.dark,Modifier.fillMaxSize(), paging = s.textPaging)
                         FilePreviewBranch.Media -> MediaPage(vm,data)
                         FilePreviewBranch.Archive -> ZipPage(data)
                         FilePreviewBranch.OfficeFailed -> OfficeFailedPage(data,s,{ pdf -> c.file(pdf) },{ c.shareFile(context,JSONObject(s.data),true) },{ pickerKey=k;saving=JSONObject(s.data);save.launch(name) },ready && !s.savingFile)
@@ -629,7 +652,6 @@ fun fileSize(bytes:Long):String = when {
     }
 }
 
-/** At the bottom: a save under way with 取消保存, how it went with 打开已保存的文件, and what went wrong. */
 @Composable private fun TextPagingBar(state: TextPagingState, onMore: () -> Unit, onReload: () -> Unit) {
     val model = state.barModel()
     if (model.mode == TextPagingBarMode.Hidden) return
@@ -645,6 +667,7 @@ fun fileSize(bytes:Long):String = when {
     }
 }
 
+/** At the bottom: a save under way with 取消保存, how it went with 打开已保存的文件, and what went wrong. */
 @Composable private fun FileStatus(s:WorkspaceState,c:WorkspaceController,context:Context,data:JSONObject,modifier:Modifier=Modifier) {
     val p=LocalTeleply.current
     val saved=s.transfer.takeIf { s.savingFile || s.savedUri!=null || it.startsWith("保存失败") || it.startsWith("已取消保存") }

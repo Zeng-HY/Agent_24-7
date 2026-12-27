@@ -452,7 +452,7 @@ abstract class ReaderUiScenarios {
         compose.onNodeWithTag("composer").performTextInput("测试电脑草稿")
         compose.onNodeWithContentDescription("发送").performClick()
         compose.waitUntil(10000) { vm.composer.state.value.submissions.firstOrNull()?.label=="未接收" }
-        compose.onNodeWithText("上一条没发出去",substring=true).assertExists()
+        compose.onNodeWithText("上一条「测试电脑草稿」没发出去",substring=true).assertExists()
         compose.onNodeWithText("恢复草稿").assertExists()
         compose.onNodeWithContentDescription("换掉电脑上 Claude 输入框里的「e」，再发这条消息").performClick()
         compose.waitUntil(15000) { vm.composer.state.value.submissions.firstOrNull { it.label!=RemovedLabel }?.label=="已送达" }
@@ -461,12 +461,12 @@ abstract class ReaderUiScenarios {
             org.junit.Assert.assertEquals("e",org.json.JSONObject(sent.body).string("replace_draft"))
             org.junit.Assert.assertEquals("测试电脑草稿",sent.text)
         }
-        compose.onNodeWithText("上一条没发出去",substring=true).assertDoesNotExist()
+        compose.onNodeWithText("没发出去",substring=true).assertDoesNotExist()
     }
     @Test fun claudeNextStepAndTaskButtonsPressOnTheComputer() {
         launch();fixtureList();openChat("Claude 下一步示例","claude-next")
         compose.onNodeWithText("来自其他对话").assertExists()
-        compose.onNodeWithContentDescription("计划进度 2 / 4",substring=true).assertExists()
+        compose.onNodeWithContentDescription("计划，一共 4 步，做完 2 步",substring=true).assertExists()
         compose.onNodeWithText("接着改说明文档").performScrollTo().performClick()
         compose.waitUntil(10000) { vm.workspace.state.value.cards["next:wrap-1"]?.startsWith("done:")==true }
         compose.onNodeWithText("本地示例：已在电脑上点了「接着改说明文档」").assertExists()
@@ -697,6 +697,21 @@ abstract class ReaderUiScenarios {
             compose.waitUntil(10000) { vm.state.value.screen==Screen.Chats && !vm.state.value.busy }
         }
     }
+    /** 12-23: a question is said once. Its card on the screen: no bar. Read higher up: one bar, which moves nothing and leads back. */
+    @Test fun theBarOfAQuestionComesWhenItsCardIsOutOfSightAndMovesNothing() {
+        launch();fixtureList();openChat("原生阅读示例","demo")
+        compose.waitUntil(10000) { vm.composer.state.value.control.questions }
+        val bar=hasContentDescription("，去选择",substring=true)
+        compose.onNodeWithTag("messages").performScrollToKey("interactions");compose.waitForIdle()
+        compose.onNode(bar).assertDoesNotExist()
+        compose.onNodeWithTag("messages").performScrollToIndex(0)
+        compose.waitUntil(10000) { compose.onAllNodes(bar).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        compose.onNodeWithText("请展示原生 Markdown 阅读。").assertIsDisplayed()
+        compose.onNode(bar).assertIsDisplayed().performClick()
+        compose.waitUntil(10000) { compose.onAllNodes(bar).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("请展示原生 Markdown 阅读。").assertDoesNotExist()
+    }
     /** 加载更早消息 (web scroll-anchor.js): the message at the top stays where it was; the older ones come in above it. */
     @Test fun olderMessagesComeInAboveWithoutMovingThePage() {
         launch();fixtureList();openChat("原生阅读示例","demo")
@@ -750,7 +765,12 @@ abstract class ReaderUiScenarios {
         compose.waitUntil(10000) { vm.composer.state.value.ready && vm.composer.state.value.draft=="本地中文草稿" && vm.composer.state.value.control.available }
         compose.onNodeWithContentDescription("发送").performClick()
         compose.waitUntil(10000) { vm.composer.state.value.submissions.firstOrNull()?.label=="已接收" }
-        compose.onNodeWithText("已接收").assertExists()
+        // Where it stands is said under its own bubble, and nowhere else (12-23).
+        val sent=hasAnyAncestor(hasTestTag("sent:"+vm.composer.state.value.submissions.first().request))
+        compose.onNode(hasText("本地中文草稿") and sent).assertExists()
+        compose.onNode(hasText("电脑收到了") and sent).assertExists()
+        compose.onAllNodesWithText("电脑收到了").assertCountEquals(1)
+        compose.onNodeWithText("已接收").assertDoesNotExist()
         compose.onNodeWithTag("composer").assertTextContains("")
         compose.onNodeWithText("批准",substring=false).assertDoesNotExist()
     }
@@ -804,9 +824,16 @@ abstract class ReaderUiScenarios {
             }
         }
     }
-    /** A row of the list, scrolled into view first: the list composes only the rows on screen. */
+    /**
+     * A row of the list, scrolled into view first: the list composes only the rows on screen. The bar floats over the
+     * top of the list, and a row scrolled up to the list's edge sits under it, where a tap lands on the bar: such a
+     * row is brought down below the bar.
+     */
     protected fun listRow(text:String):SemanticsNodeInteraction {
-        compose.onNodeWithTag("chat-list").performScrollToNode(hasText(text))
+        val list=compose.onNodeWithTag("chat-list")
+        list.performScrollToNode(hasText(text))
+        val under=compose.onNodeWithTag("list-bar").fetchSemanticsNode().boundsInRoot.bottom-compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
+        if(under>0f) list.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f,-under-1f) }
         return compose.onNodeWithText(text)
     }
     protected fun openChat(title:String,id:String) {

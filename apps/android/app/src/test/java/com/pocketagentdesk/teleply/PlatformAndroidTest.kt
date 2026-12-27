@@ -44,6 +44,16 @@ class PlatformAndroidTest {
         store.prefs=store.prefs.copy(scope="other");assertNull(manager.resolve(token));manager.checkOnce();assertNull(manager.state.value)
         assertTrue(context.getSystemService(JobScheduler::class.java).allPendingJobs.isEmpty())
     }
+    /** 12-23: answered or looked at on the computer (DeskLink.past): the notice leaves the shade, the others and their count stay right. */
+    @Test fun aNoticeThatIsOldNewsLeavesTheShade() {
+        val computer="a".repeat(32);val shade=PushNotifier(context);val push=PushController(context,{ error("nobody is asked") },"1.0")
+        fun tags()=context.getSystemService(NotificationManager::class.java).activeNotifications.map { it.tag }.toSet()
+        listOf("codex" to "a","codex" to "b","claude" to "a").forEach { (app,chat) -> shade.showNotice(PushNotice(computer,app,chat,"done","一件事","Codex","好了",true)) }
+        assertEquals(setOf("$computer|codex|a","$computer|codex|b","$computer|claude|a","summary:$computer"),tags())
+        push.past("b".repeat(32),setOf("codex:a"));assertEquals("another computer's",4,tags().size)
+        push.past(computer,setOf("codex:a","codex:never"));assertEquals(setOf("$computer|codex|b","$computer|claude|a","summary:$computer"),tags())
+        push.past(computer,setOf("claude:a"));assertEquals("one needs no summary",setOf("$computer|codex|b"),tags())
+    }
     /** 10-31: the conversation checked on the old default goes along to the domain (moveService), its token too. */
     @Test fun aWatchOnTheOldDefaultMovesWithTheService()=runBlocking {
         val api=object:TestApi() { override suspend fun control(device:String,chat:String,fresh:Boolean)=Control(true,true,"turn") }

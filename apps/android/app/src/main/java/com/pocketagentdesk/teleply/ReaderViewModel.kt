@@ -22,6 +22,7 @@ interface ReaderStore {
     suspend fun submissions(key:ChatKey):List<Submission> = emptyList()
     suspend fun submission(value:Submission) {}
     suspend fun begin(value:Submission) { submission(value); if(value.action=="send") draft(ChatKey(value.scope,value.device,value.chat,value.app),"") }
+    suspend fun listGroup(value:String) {}
     suspend fun groupDelegated(enabled:Boolean) {}
     suspend fun preferences(): Preferences
     suspend fun setOrigin(origin: String)
@@ -48,6 +49,7 @@ class NativeReaderStore(private val settings: SettingsStore, private val dao: Re
     override suspend fun submissions(key:ChatKey)=dao.submissions(key.scope,key.device,key.chat,key.app)
     override suspend fun submission(value:Submission)=dao.submission(value)
     override suspend fun begin(value:Submission)=dao.begin(value)
+    override suspend fun listGroup(value:String) = settings.listGroup(value)
     override suspend fun groupDelegated(enabled:Boolean) = settings.groupDelegated(enabled)
     override suspend fun preferences() = settings.flow.first()
     override suspend fun setOrigin(origin: String) = settings.origin(origin)
@@ -68,7 +70,6 @@ enum class EmailSignup { Unknown, Open, Closed }
 /** How long an answer to [EmailSignup] stands: 登录 asks again once the last successful read is older than this (11-29). */
 const val EmailSignupFreshMillis = 10 * 60 * 1000L
 data class ReaderState(
-    val layout: ConsoleLayout? = null, val layoutRevision: Long? = null,
     val screen: Screen = Screen.Launch, val settingsReturn: Screen = Screen.Service,
     /** Where 更改服务地址 goes back to; whether the server lets people register and reset passwords by email. */
     val serviceReturn: Screen = Screen.Login, val emailSignup: EmailSignup = EmailSignup.Unknown,
@@ -92,7 +93,9 @@ data class ReaderState(
      */
     val anchor: ReadingPosition? = null, val scrollRevision: Int = 0, val fixture: Boolean = false,
     /** Web list display (spec 4.1): source "all" or one app; sort updated / created; status all / running / waiting / done; group none / project / app. */
-    val listSource: String = "all", val listSort: String = "updated", val listStatus: String = "all", val listGroup: String = "none",
+    val listSource: String = "all", val listSort: String = "updated", val listStatus: String = "all", val listGroup: String = "mine",
+    val layout: ConsoleLayout? = null, val layoutRevision: Long? = null, val layoutDevice: String = "", val layoutRows: Map<String,Chat> = emptyMap(),
+    val layoutError: String? = null, val layoutBusy: Boolean = false,
     /** The list read again after 返回 (12-06): it shows the progress line but leaves rows and chips usable (see [listLocked]). */
     val listRefreshing: Boolean = false,
     /** Page meta of the open conversation (title, folder, status, runtime) for the context ring and 会话状态. */
@@ -135,6 +138,9 @@ val SourceOrder: List<String> get() = AgentCatalogSnapshot.Builtin.order
 /** The list's rows and chips wait for an action under way, except the read again after 返回 (12-06). */
 val ReaderState.listLocked: Boolean get() = busy && !listRefreshing
 
+/** The list as the computer has it: no other grouping, order, filter or search is on. */
+fun ReaderState.showsDesk(): Boolean = listGroup == "mine" && listSort == "updated" && listSource == "all" && listStatus == "all" && query.isBlank()
+
 /** What the computer in use offers; null while not known (never another computer's list). */
 fun ReaderState.knownApps(): List<String>? = sources.apps?.takeIf { device != null && sources.device == device.id }
 
@@ -176,6 +182,8 @@ fun chatKey(chat: Chat) = chat.app + ":" + chat.id
 /** [text] is the first message carried over when the source is switched inside the sheet ([switching]: keep it open). */
 data class NewTarget(val app:String,val folder:String,val projectless:Boolean,val text:String="",val switching:Boolean=false,val restore:NewJob?=null)
 /** 中国大陆 ([TeleplySite.China]): the service built in, its domain since 10-31 (deploy/relay); an empty saved address means it. */
+/** The longest a message waits for a model or permission chosen just before it (遥应二代). */
+private const val SettleMs = 20_000L
 const val DefaultOrigin = "https://app.pocketagentdesk.com"
 /** 海外 ([TeleplySite.Global], 12-07): the second Teleply service, in Tokyo, with accounts of its own. */
 const val GlobalOrigin = "https://global.pocketagentdesk.com"
@@ -196,8 +204,21 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     internal val fixtureWorld get() = (api as? FixtureApi)?.world
     internal val agentCatalog = AgentCatalog()
     val composer=ChatController(viewModelScope,store)
+    internal val goldSpeak = GoldSpeak(this, viewModelScope)
     val workspace=WorkspaceController(viewModelScope,store)
     val jobs=NewChatJobs(viewModelScope,store)
+    /** 遥应二代: what is going on on the computer, pushed by it; an older computer has none of it ([DeskState.on]). */
+    val desk=DeskLink(viewModelScope)
+    /** Does something there; when it did not work, one line says why. */
+    fun onDesk(work:suspend DeskLink.() -> DeskOutcome) { viewModelScope.launch { desk.work().let { if(!it.ok && it.text.isNotEmpty()) notice(it.text) } } }
+    /** Words taken back stand in the input again, with their files when they came from this phone, or below what is written there; 不要了 throws them away. */
+    internal fun takenBack(key:String,q:DeskQueued,sent:Submission?) {
+        val c=composer.state.value
+        if(q.moment=="held" || c.key?.let { "${it.app}:${it.chat}" }!=key) notice(if(q.moment=="held") "不发了" else "撤回了")
+        else if(c.draft.isNotBlank()) composer.replaceDraft(c.draft.trimEnd()+"\n"+q.text)
+        else if(sent!=null) composer.restore(sent) else composer.replaceDraft(q.text)
+        sent?.let(composer::dismiss)
+    }
     /** Where this phone keeps answer thumbs and originals (§7): set by the app; null in tests, which clear nothing. */
     var mediaDir:java.io.File?=null
     /** The whole reason of a grey note tapped in an answer (§6.4), shown over the page until 知道了. */
@@ -217,15 +238,13 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             val raw = runCatching { JSONObject(composer.state.value.control.raw) }.getOrNull()
             if (raw != null) workspace.prefetchClaudeCatalog(k, raw.optJSONObject("settings")?.optString("model").orEmpty(), raw.optBoolean("catalog_quiet"))
         }
-        composer.accepted = { k -> onChatActivity(k.device, k.app, k.chat) }
-        jobs.accepted = { job ->
-            val pending = job.pendingJson()
-            val app = pending.string("app").ifBlank { job.app }
-            val row = Chat(job.createdId, pending.string("title").ifBlank { job.text }, pending.string("folder").ifBlank { job.folder },
-                status = "running", app = app, created = job.created)
-            state.value.device?.let { onChatActivity(it.id, app, row.id, row) }
-        }
         composer.onCompactionEnded={ k -> refreshRuntimeMeta(k) }
+        composer.deskRecord={ k -> desk.state.value.recordOf(k) }
+        composer.settled={ k -> withTimeoutOrNull(SettleMs) { desk.settled("${k.app}:${k.chat}") } }
+        // A turn began, waits or is over: what only the old state knows (a goal, the context) is read again too.
+        viewModelScope.launch {
+            desk.state.map { d -> d.record(d.open)?.let { listOf(it.key,it.turn,it.state) } }.distinctUntilChanged().drop(1).collect { if(it!=null) composer.refreshControl(fresh=false) }
+        }
         workspace.created={ job -> jobCreated(job) }
         workspace.adopted={ job -> jobs.adopt(job) }
         jobs.settle={ job -> if(isNewPage(state.value.chat) && state.value.chat?.id==job.preview) finishJob(job) }
@@ -243,14 +262,13 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     fun openNotification(target:WatchTarget) { pendingNotification=target;operation { g ->
         val s=state.value;val key=target.key
         require(sameService(s.origin,target.origin) && s.scope==key.scope && s.account!=null) { "通知登录范围已变化，请重新选择会话" }
-        resetLayout()
         api?.close();api=apiFactory(s.origin).forSource(key.app)
         val service=requireNotNull(api);val account=service.account()
         val device=account.devices.firstOrNull { it.id==key.device && it.connectable } ?: error("通知对应电脑不可用")
         currentCoroutineContext().ensureActive()
         store.source(key.app)
         val known=if(s.sources.device==device.id) s.sources.apps else cachedSources(s.scope,device.id)
-        commit(g) { ReaderState(rememberedLogin=s.rememberedLogin,groupDelegated=s.groupDelegated, origin=s.origin,scope=s.scope,app=key.app,account=account,device=device,screen=Screen.Chats,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,busy=true,
+        commit(g) { ReaderState(rememberedLogin=s.rememberedLogin,listGroup=s.listGroup, groupDelegated=s.groupDelegated, origin=s.origin,scope=s.scope,app=key.app,account=account,device=device,screen=Screen.Chats,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,busy=true,
             sources=SourceInfo(device.id,known,loading=true,cached=known!=null),catalog=agentCatalog.forDevice(device.id)) }
         service.select(device.id)
         loadCatalog(device.id)
@@ -266,6 +284,9 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         jobs.bind(s.scope,if(s.expired) null else s.device?.id,api,s.fixture)
         jobs.foreground(foreground)
         jobs.onScreen=if(newPage && s.screen==Screen.Reading) s.chat?.id else null
+        val linked=s.device?.id.takeIf { !s.expired }
+        desk.bind(linked,api,foreground,if(linked==null) "" else "${s.origin} ${s.scope} $linked")
+        desk.look(if(key!=null && !newPage) chatKey(Chat(key.chat,"",app=key.app)) else "")
         pollList(foreground && s.screen==Screen.Chats && s.device!=null && !s.expired)
         pollDevices(foreground && s.screen==Screen.Devices && s.account!=null && !s.fixture)
         // The live connection stays while the page reads (older messages, a search): it used to drop on every progress
@@ -301,87 +322,25 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     /** Messages that 展开全文 made whole, by id, in the conversation [wholeIn]: a later read keeps them whole. */
     private var wholeMessages=emptyMap<String,Message>()
     private var wholeIn:ChatKey?=null
-    private fun openKey(s:ReaderState)=if(s.device!=null && s.chat!=null) ChatKey(s.scope,s.device.id,s.chat.id,s.app) else null
+    internal fun openKey(s:ReaderState)=if(s.device!=null && s.chat!=null) ChatKey(s.scope,s.device.id,s.chat.id,s.app) else null
     /** What the computer sent for the open conversation, with what 展开全文 made whole kept whole (web reading-ui.js merge). */
     private fun kept(s:ReaderState,messages:List<Message>)=if(wholeIn!=null && openKey(s)==wholeIn) keepWhole(messages,wholeMessages) else messages
     private suspend fun persistSelection(scope:String,device:String,chat:String,title:String) {
         if(!state.value.fixture) store.selection(scope,device,chat,title)
     }
-    private var bumpRefreshJob: Job? = null
-    private var promotionDevice = ""
-    private var mergeAsked = 0L
-    private var mergeApplied = 0L
-    private val promotions = mutableMapOf<String, ChatPromotion>()
-    private var layoutJob: Job? = null
-    private var layoutMutationJob: Job? = null
-    private var layoutAsked = 0L
-    private var layoutApplied = 0L
-    private var layoutDevice = ""
-
-    private fun resetLayout() {
-        layoutJob?.cancel()
-        layoutJob = null
-        layoutMutationJob?.cancel()
-        layoutMutationJob = null
-        layoutApplied = ++layoutAsked
-        layoutDevice = ""
-    }
-
-    private fun loadLayout(deviceId: String, force: Boolean = false) {
-        if (state.value.device?.id != deviceId || state.value.expired || (!force && layoutDevice == deviceId)) return
-        val service = api ?: return
-        layoutDevice = deviceId
-        val serial = ++layoutAsked
-        layoutJob = viewModelScope.launch {
-            val raw = try { service.detail(deviceId, "console/layout", mapOf("rows" to "1")) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { return@launch }
-            val parsed = parseConsoleLayout(raw)
-            mutable.update { now ->
-                if (now.device?.id != deviceId || now.expired || serial < layoutApplied) now
-                else {
-                    layoutApplied = serial
-                    now.copy(layout = parsed, layoutRevision = now.layoutRevision ?: parsed?.revision)
-                }
-            }
-        }
-    }
-
-    fun setPinned(chat: Chat, pinned: Boolean) {
-        val s = state.value
-        val device = s.device ?: return
-        val service = api ?: return
-        if (s.expired || chat.app.isBlank() || chat.id.isBlank()) return
-        val body = if (pinned) pinRequestBody(chat) else unpinRequestBody(chat)
-        val fallback = if (pinned) "没置顶成功，请再试一次" else "没取消置顶成功，请再试一次"
-        layoutMutationJob?.cancel()
-        layoutMutationJob = viewModelScope.launch {
-            val result = try { service.detail(device.id, "console/layout", body = body) }
-                catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    currentCoroutineContext().ensureActive()
-                    if (state.value.device?.id != device.id || state.value.expired) return@launch
-                    if (e is ServiceFailure && e.status == 401) operation { throw e }
-                    else notice((e as? ServiceFailure)?.detail.orEmpty().ifBlank { fallback })
-                    return@launch
-                }
-            currentCoroutineContext().ensureActive()
-            if (state.value.device?.id != device.id || state.value.expired) return@launch
-            val parsed = parseConsoleLayout(result)
-            if (parsed == null) loadLayout(device.id, force = true)
-            else {
-                layoutApplied = ++layoutAsked
-                mutable.update { it.copy(layout = parsed, layoutRevision = parsed.revision) }
-            }
-            notice(if (pinned) "已置顶" else "已取消置顶")
-        }
-    }
-
     private val sideChatState = MutableStateFlow(SideChatState())
     internal val sideChat = sideChatState.asStateFlow()
     private var sideChatJob: Job? = null
 
-    init { launch() }
+    init {
+        launch()
+        viewModelScope.launch {
+            state.map { if (it.screen == Screen.Reading && !it.expired) openKey(it) else null }
+                .distinctUntilChanged().collect { key ->
+                    if (sideChat.value.owner != key && sideChat.value.open) resetSideChat()
+                }
+        }
+    }
 
     private fun resetSideChat() {
         sideChatJob?.cancel()
@@ -391,9 +350,9 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
 
     fun openSideChat(quote: String = "") {
         val s = state.value
-        if (!canOpenSideChat(s)) return
+        if (s.screen != Screen.Reading || !canOpenSideChat(s) || sideChat.value.submitting) return
         sideChatJob?.cancel()
-        sideChatState.value = SideChatState(open = true, targetApp = defaultSideChatApp(s), quote = truncateSideChatQuote(quote))
+        sideChatState.value = SideChatState(owner = openKey(s), targetApp = defaultSideChatApp(s), quote = truncateSideChatQuote(quote))
     }
 
     fun closeSideChat() {
@@ -402,7 +361,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
 
     private fun editSideChat(edit: (SideChatState) -> SideChatState) {
         val cur = sideChatState.value
-        if (!cur.submitting && !cur.locked) sideChatState.value = edit(cur).copy(error = null)
+        if (cur.open && !cur.submitting && !cur.locked) sideChatState.value = edit(cur).copy(error = null)
     }
 
     fun updateSideChatApp(app: String) = editSideChat { it.copy(targetApp = app) }
@@ -417,29 +376,41 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val service = api ?: return
         val text = cur.question.trim()
         if (!cur.open || cur.submitting || !canOpenSideChat(s) || text.isEmpty()) return
+        if (s.screen != Screen.Reading || cur.owner != openKey(s) || cur.targetApp !in sideChatApps(s)) return
         val (id, tracker) = cur.tracker.nextRequestId(cur.targetApp, text, cur.quote, generateId)
         val meta = runCatching { JSONObject(s.runtime) }.getOrDefault(JSONObject())
         val folder = parent.folder.ifBlank { meta.string("folder") }
         val body = buildSideChatRequestBody(s.app, parent.id, parent.title, meta.string("cwd"), folder, cur.targetApp, text, cur.quote, id)
         val submitted = cur.copy(submitting = true, error = null, tracker = tracker)
         sideChatState.value = submitted
+        fun currentParent(): Boolean {
+            val now = state.value
+            return now.screen == Screen.Reading && !now.expired && cur.owner == openKey(now) && api === service
+        }
         sideChatJob = viewModelScope.launch {
             try {
                 val result = service.createSideChat(device.id, body)
                 currentCoroutineContext().ensureActive()
+                if (!currentParent()) return@launch
                 val childId = result.string("id")
                 if (!result.optBoolean("ok") || childId.isBlank()) throw ServiceFailure(400, detail = result.string("error"))
                 val app = result.string("app").ifBlank { cur.targetApp }
+                check(app == cur.targetApp && !(app == s.app && childId == parent.id))
                 val title = result.string("title").ifBlank { text.replace(Regex("\\s+"), " ").trim().take(50) }
                 val child = Chat(childId, title, folder = result.string("folder").ifBlank { folder }, status = "running",
                     app = app, parent = parent.id, parentTitle = parent.title, parentApp = s.app, kind = result.string("kind").ifBlank { "side_chat" })
                 sideChatState.value = SideChatState()
-                onChatActivity(device.id, app, childId, child)
+                // The desk owns its feed. Only the unfiltered conversation list needs a local row.
+                mutable.update { now ->
+                    if (!now.showsDesk() || now.groupDelegated || chatKey(child) in now.hidden) now
+                    else now.copy(chats = listOf(child) + now.chats.filterNot { chatKey(it) == chatKey(child) })
+                }
                 operation { g -> useSource(app); readChat(g, child) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
+                if (!currentParent()) return@launch
                 val failed = submitted.copy(submitting = false)
                 sideChatState.value = when ((e as? ServiceFailure)?.status) {
                     401 -> {
@@ -454,6 +425,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             }
         }
     }
+
     /** Starts as the app opens: the saved service, or the default one, with the mark shown meanwhile (web booting). */
     private fun launch() = operation { g ->
         // A move that fails (the phone's storage) is tried again at the next start; the app starts all the same.
@@ -472,7 +444,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val p = store.preferences(); pendingRestore = p
         val origin = p.origin.ifBlank { defaultOrigin }
         val remembered = if (origin.isNotBlank()) store.remembered(origin) else ""
-        commit(g) { ReaderState(rememberedLogin=remembered,groupDelegated=p.groupDelegated, app=p.app, origin=origin, scope=p.scope, theme=p.theme, dynamic=p.dynamic, screen=if(origin.isBlank()) Screen.Service else if(stayOnLogin) Screen.Login else Screen.Launch, busy=true) }
+        commit(g) { ReaderState(rememberedLogin=remembered,listGroup=validListGroup(p.listGroup), groupDelegated=p.groupDelegated, app=p.app, origin=origin, scope=p.scope, theme=p.theme, dynamic=p.dynamic, screen=if(origin.isBlank()) Screen.Service else if(stayOnLogin) Screen.Login else Screen.Launch, busy=true) }
         if (origin.isNotBlank()) { api?.close(); api = apiFactory(origin).forSource(p.app); restore(g) }
     }
     private fun commit(g: Int, update: (ReaderState) -> ReaderState) { if (g == generation) mutable.update(update) }
@@ -510,10 +482,6 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
      * it is online, the only computer when there is one, otherwise 我的电脑. A server out of reach leaves 登录 with why.
      */
     private suspend fun restore(g: Int) {
-        resetSideChat()
-        lastListRevision = null; lastListRevisionDevice = ""
-        promotions.clear()
-        resetLayout()
         val service = requireNotNull(api)
         val config = try { service.accountConfig() } catch (e: CancellationException) { throw e } catch (e: Exception) {
             // Out of reach: the computer is still to be checked, and what registrations are is not known (not 没开: 11-29).
@@ -634,13 +602,9 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     }
     /** What 退出登录 leaves: 登录 on the same service, nothing of the account or of where it was; [note] under the form. */
     private suspend fun signedOut(g:Int,s:ReaderState,note:String?=null) {
-        resetSideChat()
-        lastListRevision = null; lastListRevisionDevice = ""
-        promotions.clear()
-        resetLayout()
         mediaDir?.let { AnswerCaches.clearAll(it) }
         persistSelection(s.scope,"","","")
-        commit(g) { ReaderState(rememberedLogin=s.rememberedLogin, groupDelegated=s.groupDelegated, app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailSignup=s.emailSignup,fixture=s.fixture,accountNote=note) }
+        commit(g) { ReaderState(rememberedLogin=s.rememberedLogin, listGroup=s.listGroup, groupDelegated=s.groupDelegated, app=s.app,origin=s.origin,screen=Screen.Login,theme=s.theme,dynamic=s.dynamic,serverVersion=s.serverVersion,emailSignup=s.emailSignup,fixture=s.fixture,accountNote=note) }
     }
     /** 重命名 a computer (web device menu); the list is read again. */
     fun renameDevice(device: Computer, label: String) = operation { g ->
@@ -657,12 +621,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         // This computer's cache goes with it (§7).
         mediaDir?.let { AnswerCaches.clearComputer(it, device.id) }
         val account = service.account()
-        commit(g) {
-            if (it.device?.id == device.id) {
-                resetLayout()
-                it.copy(account=account, device=null, chats=emptyList(), layout=null, layoutRevision=null)
-            } else it.copy(account=account)
-        }
+        commit(g) { it.copy(account=account,device=if(it.device?.id==device.id) null else it.device,chats=if(it.device?.id==device.id) emptyList() else it.chats) }
     }
     // --- 我的电脑 is read again every 15 s while it is shown (web account page), quietly.
     private var devicePoll: Job? = null
@@ -772,7 +731,7 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                 if(previous.chat!=null) readChat(g,previous.chat) else loadChats(g)
             }
         } else {
-            commit(g) { ReaderState(rememberedLogin=previous.rememberedLogin, groupDelegated=previous.groupDelegated, app=previous.app,origin=previous.origin,scope=scope,account=account,screen=Screen.Devices,theme=previous.theme,dynamic=previous.dynamic,serverVersion=previous.serverVersion,emailSignup=previous.emailSignup,busy=true,fixture=previous.fixture) }
+            commit(g) { ReaderState(rememberedLogin=previous.rememberedLogin, listGroup=previous.listGroup, groupDelegated=previous.groupDelegated, app=previous.app,origin=previous.origin,scope=scope,account=account,screen=Screen.Devices,theme=previous.theme,dynamic=previous.dynamic,serverVersion=previous.serverVersion,emailSignup=previous.emailSignup,busy=true,fixture=previous.fixture) }
         }
         persistSelection(scope,if(sameOwner) previous.device!!.id else "",if(sameOwner) previous.chat?.id.orEmpty() else "",if(sameOwner) previous.chat?.title.orEmpty() else "")
         val destination=pendingNotification
@@ -782,18 +741,13 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         commit(g) { it.copy(screen=Screen.Devices) }
         val account = requireNotNull(api).account()
         commit(g) { s ->
-            if(s.device!=null && account.devices.none { it.id==s.device.id }) {
-                resetLayout()
-                s.copy(account=account,device=null,chat=null,messages=emptyList(),chats=emptyList(),anchor=null,layout=null,layoutRevision=null)
-            }
+            if(s.device!=null && account.devices.none { it.id==s.device.id }) s.copy(account=account,device=null,chat=null,messages=emptyList(),chats=emptyList(),anchor=null)
             else s.copy(account=account)
         }
     }
     fun select(device: Computer) = operation { g ->
         resetSideChat()
-        lastListRevision = null; lastListRevisionDevice = ""
-        promotions.clear()
-        resetLayout()
+        layoutReadAt = 0L
         pendingNotification=null
         require(device.connectable) { "电脑已离线，请稍后刷新。" }
         val s=state.value
@@ -809,8 +763,8 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
             else -> fittedListSource(s.listSource,known,multi)
         }
         // Drop old displayed content before selecting, even if the new selection fails.
-        commit(g) { it.copy(layout=null,layoutRevision=null,device=null,chat=null,messages=emptyList(),chats=emptyList(),hits=emptyList(),anchor=null,query="",cursor=null,listCursor=null,older=false,listMore=false,tree="{}",treeError=null,runtime="{}",
-            delegationInfer=null,delegationInferBusy=false,moreKids=emptyMap(),
+        commit(g) { it.copy(device=null,chat=null,messages=emptyList(),chats=emptyList(),hits=emptyList(),anchor=null,query="",cursor=null,listCursor=null,older=false,listMore=false,tree="{}",treeError=null,runtime="{}",
+            layoutRevision=null, layoutError=null, layoutBusy=false, delegationInfer=null,delegationInferBusy=false,moreKids=emptyMap(),
             listSource=filter,sources=SourceInfo(device.id,known,loading=true,cached=known!=null && !same),catalog=agentCatalog.forDevice(device.id)) }
         settingsRequest++
         treeRevision++
@@ -828,7 +782,6 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val page = requireNotNull(api).chatList(device.id,s.listSource,s.query,if(more) s.listCursor else null,s.listSort,s.listStatus,s.groupDelegated)
         // Rows of another filter (it changed while they came, e.g. the computer turned out not to have that app) stay out.
         commit(g) { if(it.device?.id!=device.id || it.listSource!=s.listSource) it else it.copy(chats=(if(more) (it.chats+page.items).distinctBy { c -> chatKey(c) } else page.items).filter { c -> chatKey(c) !in it.hidden },listCursor=page.cursor,listMore=page.hasMore,moreKids=if(more) it.moreKids else emptyMap()) }
-        if (!more) loadLayout(device.id)
     }
     // --- What the computer has (0.9.1): this phone's copy first, then the computer's answer (the sidebar tree, loadTree).
     private fun sourcesKey(scope:String,device:String)=ChatKey(scope,device,"@sources","codex")
@@ -889,6 +842,29 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
     }
 
+    private var openingMade: Job? = null
+    internal fun openMade(target: GoldFileTarget) {
+        val s = state.value
+        val owner = target.owner
+        if (s.expired || s.scope != owner.scope || s.device?.id != owner.device || !target.current(desk.state.value)) {
+            notice("成果已变化，请重新选择")
+            return
+        }
+        openingMade?.cancel()
+        if (s.screen != Screen.Reading || openKey(s) != owner) open(target.item.chat(desk.state.value.record(target.item.key)))
+        val page = generation
+        openingMade = viewModelScope.launch {
+            val ready = withTimeoutOrNull(5_000) { workspace.state.first { it.key == owner && it.ready } }
+            val now = state.value
+            if (generation != page || now.expired || now.screen != Screen.Reading || openKey(now) != owner) return@launch
+            when {
+                ready == null -> notice("文件还没准备好，请再点一次")
+                !target.current(desk.state.value) -> notice("成果已变化，请重新选择")
+                workspace.state.value.pane == null -> workspace.openMade(owner, target.file) { target.current(desk.state.value) }
+            }
+        }
+    }
+
     fun open(chat: Chat) = operation { g ->
         pendingNotification=null
         // Opened from the list: a job that made it is done with (web route).
@@ -935,6 +911,10 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         val sourceChanged=source!=s.listSource
         val reload=sourceChanged || sort!=s.listSort || status!=s.listStatus
         commit(g) { it.copy(listSource=source,listSort=sort,listStatus=status,listGroup=group,chats=if(reload) emptyList() else it.chats,listCursor=if(reload) null else it.listCursor,listMore=if(reload) false else it.listMore) }
+        if (group != s.listGroup) {
+            if (!s.fixture) store.listGroup(group)
+            if (group == "mine") refreshLayout(true)
+        }
         if(sourceChanged && remember && !s.fixture && s.scope.isNotBlank() && s.device!=null) {
             try { store.detail(sourcesKey(s.scope,s.device.id),"listSource",source) } catch(e:CancellationException) { throw e } catch(_:Exception) { }
         }
@@ -1036,24 +1016,96 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
     }
 
     // --- The list is read again every 10 s while it is in front (web loadConvs): rows merge, nothing is reset.
-    private var listPoll:Job?=null
-    private var statusPoll: Job? = null
-    private var lastListRevision: Long? = null
-    private var lastListRevisionDevice: String = ""
-    private fun pollList(on:Boolean) {
-        if (!on) {
-            listPoll?.cancel(); listPoll = null
-            statusPoll?.cancel(); statusPoll = null
-            return
-        }
-        if (listPoll?.isActive != true) listPoll=viewModelScope.launch { while(isActive) { delay(10_000);refreshList() } }
-        if (statusPoll?.isActive != true) {
-            statusPoll = viewModelScope.launch {
-                while (isActive) {
-                    val asked = checkListRevision()
-                    delay(if (asked) 3_000 else 1_000)
-                }
+    private var layoutReadAt = 0L
+    private var layoutReadSerial = 0L
+    private fun layoutReason(e: Exception) =
+        if (e is ServiceFailure && (e.status == 404 || e.detail == "没有这个接口")) "电脑上的遥应版本太旧，更新电脑端后才能用分组"
+        else e.message ?: "连不上电脑"
+
+    private suspend fun readLayout(device: String) {
+        val revision = ++layoutReadSerial
+        val withRows = state.value.listGroup == "mine"
+        val result = requireNotNull(api).detail(device, "console/layout", if (withRows) mapOf("rows" to "1") else emptyMap(), null)
+        if (state.value.device?.id != device || revision != layoutReadSerial) return
+        mutable.update { it.copy(layout=parseConsoleLayout(result), layoutDevice=device, layoutError=null,
+            layoutRevision=(result.opt("revision") as? Number)?.toLong(),
+            layoutRows=if (withRows) parseLayoutRows(result) else if (it.layoutDevice == device) it.layoutRows else emptyMap()) }
+        layoutReadAt = System.nanoTime() / 1_000_000
+    }
+    fun refreshLayout(force: Boolean = false) {
+        val s = state.value
+        val device = s.device?.id ?: return
+        if (s.expired || s.layoutBusy || (!force && s.layoutDevice == device && System.nanoTime() / 1_000_000-layoutReadAt < 30_000)) return
+        viewModelScope.launch {
+            try { readLayout(device) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                mutable.update { if (it.device?.id == device && it.layoutDevice != device) it.copy(layoutError=layoutReason(e)) else it }
             }
+        }
+    }
+    private suspend fun postLayout(device: String, body: JSONObject): JSONObject {
+        val result = requireNotNull(api).detail(device, "console/layout", emptyMap(), body)
+        if (state.value.device?.id != device) throw CancellationException()
+        layoutReadSerial++
+        mutable.update { it.copy(layout=parseConsoleLayout(result), layoutDevice=device, layoutError=null,
+            layoutRevision=if (it.layoutDevice == device) it.layoutRevision else null) }
+        return result
+    }
+    private fun layoutAction(body: JSONObject?, done: String, after: (suspend (JSONObject) -> Unit)? = null) {
+        val s = state.value
+        val device = s.device?.id ?: return
+        if (s.layoutBusy || s.expired) return
+        mutable.update { it.copy(layoutBusy=true) }
+        viewModelScope.launch {
+            try {
+                if (s.layoutDevice != device) {
+                    try { readLayout(device) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        if (state.value.device?.id == device) mutable.update { it.copy(layoutError=layoutReason(e)) }
+                        throw IllegalStateException(layoutReason(e))
+                    }
+                }
+                if (state.value.device?.id != device) return@launch
+                val result = if (body == null) JSONObject() else postLayout(device,body)
+                after?.invoke(result)
+                if (body != null) notice(done)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                if (state.value.device?.id == device) notice("没改成：" + (e.message ?: "电脑没有回应"))
+                return@launch
+            } finally {
+                if (state.value.device?.id == device) mutable.update { it.copy(layoutBusy=false) }
+            }
+            if (body != null && state.value.listGroup == "mine") refreshLayout(true)
+        }
+    }
+    fun chooseLayoutGroup(open: () -> Unit) = layoutAction(null,"") { open() }
+    private fun moveBody(chat: Chat, target: String) = JSONObject().put("action","move_item").put("key",chatKey(chat)).put("target_kind",target)
+    private fun Chat.movable() = !group && kind.isEmpty()
+    fun pin(chat: Chat) { if (chat.movable()) layoutAction(moveBody(chat,"pinned").put("meta",layoutMeta(chat)), "已置顶") }
+    fun unpin(chat: Chat) { if (chat.movable()) layoutAction(JSONObject().put("action","unpin_item").put("key",chatKey(chat)), "已取消置顶") }
+    private fun groupBody(chat: Chat, id: String) = moveBody(chat,"group").put("target_id",id).put("meta",layoutMeta(chat))
+    fun moveToGroup(chat: Chat, group: LayoutGroup) { if (chat.movable()) layoutAction(groupBody(chat,group.id), "已移到分组") }
+    fun removeFromGroup(chat: Chat) { if (chat.movable()) layoutAction(moveBody(chat,"ungrouped"), "已移出分组") }
+    fun createGroup(name: String, moving: Chat? = null) {
+        val clean = name.trim().take(60)
+        if (clean.isEmpty() || moving?.movable() == false) return
+        val device = state.value.device?.id ?: return
+        layoutAction(JSONObject().put("action","create_group").put("name",clean), if (moving == null) "已新建分组" else "已移到分组") {
+            if (moving != null) postLayout(device,groupBody(moving,it.getString("created_group_id").also { id -> require(id.isNotBlank()) }))
+        }
+    }
+    fun renameGroup(group: LayoutGroup, name: String) {
+        val clean = name.trim().take(60)
+        if (clean.isNotEmpty()) layoutAction(JSONObject().put("action","rename_group").put("group_id",group.id).put("name",clean),"已改名")
+    }
+    fun deleteGroup(group: LayoutGroup) = layoutAction(JSONObject().put("action","delete_group").put("group_id",group.id),"已删除分组")
+
+    private var listPoll:Job?=null
+    private fun pollList(on:Boolean) {
+        if(!on) { listPoll?.cancel();listPoll=null;return }
+        if(listPoll?.isActive==true) return
+        listPoll=viewModelScope.launch {
+            refreshLayout(state.value.layoutDevice != state.value.device?.id)
+            // The computer pushes its list itself: the old one is then read only for what hangs under the rows.
+            while(isActive) { delay(if(desk.state.value.on && state.value.showsDesk()) 60_000 else 10_000); refreshList(); refreshLayout() }
         }
     }
     private suspend fun refreshList() {
@@ -1061,44 +1113,14 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         if(s.busy || s.screen!=Screen.Chats || s.expired) return
         try { mergeFirstPage() } catch(e:CancellationException) { throw e } catch(_:Exception) { }
     }
-    private suspend fun checkListRevision(): Boolean {
-        val s = state.value
-        val device = s.device ?: return true
-        val service = api ?: return true
-        if (s.screen != Screen.Chats || s.expired) return true
-        if (s.busy) return false
-        val result = try { service.detail(device.id, "status", mapOf("list" to "1")) }
-            catch (e: CancellationException) { throw e } catch (_: Exception) { return true }
-        val after = state.value
-        if (after.device?.id != device.id || after.screen != Screen.Chats || after.expired) return true
-        val layoutRev = parseLayoutRevision(result)
-        if (after.layoutRevision != layoutRev) mutable.update {
-            if (it.device?.id == device.id && !it.expired) it.copy(layoutRevision = layoutRev) else it
-        }
-        if (layoutRev != null && state.value.layout?.revision != layoutRev) loadLayout(device.id, force = true)
-        val rev = parseListRevision(result) ?: return true
-        if (lastListRevisionDevice != device.id) {
-            lastListRevisionDevice = device.id
-            lastListRevision = null
-        }
-        val previous = lastListRevision
-        if (previous == null) { lastListRevision = rev; return true }
-        if (rev == previous) return true
-        try { mergeFirstPage() } catch (e: CancellationException) { throw e } catch (_: Exception) { return true }
-        if (state.value.device?.id == device.id && lastListRevisionDevice == device.id) lastListRevision = rev
-        return true
-    }
-
     /** The list's first page again, merged into what shows (web loadList): its rows first, the others kept below. */
     private suspend fun mergeFirstPage(g:Int?=null) {
         val s=state.value;val device=s.device ?: return;val service=api ?: return
         val revision=treeRevision
-        val serial = ++mergeAsked
         val page=service.chatList(device.id,s.listSource,s.query,null,s.listSort,s.listStatus,s.groupDelegated)
         val merge:(ReaderState)->ReaderState={ now ->
-            if(revision!=treeRevision || now.groupDelegated!=s.groupDelegated || now.device?.id!=device.id || listOf(now.listSource,now.query,now.listSort,now.listStatus)!=listOf(s.listSource,s.query,s.listSort,s.listStatus) || serial < mergeApplied) now
+            if(revision!=treeRevision || now.groupDelegated!=s.groupDelegated || now.device?.id!=device.id || listOf(now.listSource,now.query,now.listSort,now.listStatus)!=listOf(s.listSource,s.query,s.listSort,s.listStatus)) now
             else {
-                mergeApplied = serial
                 // Pages read past the first stay as they were, with where the next one starts. 11-02: in a list of one state the
                 // first page speaks for every row up to its last. One of those it leaves out has left that state (运行中: it
                 // ended). Kept, nothing would read it again: it said 运行中, its timer ticking, hours after the turn ended.
@@ -1106,92 +1128,20 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
                 val end=page.items.lastOrNull()?.takeIf { page.hasMore }
                 val kept=now.chats.filter { chatKey(it) !in fresh && ((now.listStatus=="all" && !s.groupDelegated) || (end!=null && sortsAfter(it,end,now.listSort))) }
                 val beyond=kept.isNotEmpty()
-                now.copy(chats=withPromotions((page.items+kept).filter { chatKey(it) !in now.hidden }, page.items, now),listCursor=if(beyond) now.listCursor else page.cursor,listMore=if(beyond) now.listMore else page.hasMore)
+                now.copy(chats=(page.items+kept).filter { chatKey(it) !in now.hidden },listCursor=if(beyond) now.listCursor else page.cursor,listMore=if(beyond) now.listMore else page.hasMore)
             }
         }
         if(g!=null) commit(g,merge) else mutable.update(merge)
-        loadLayout(device.id)
-    }
-
-    private fun refreshListSoon() {
-        if (state.value.device == null || state.value.expired) return
-        bumpRefreshJob?.cancel()
-        bumpRefreshJob = viewModelScope.launch {
-            try { mergeFirstPage() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
-        }
-    }
-
-    private fun fitsList(s: ReaderState, row: Chat): Boolean =
-        chatKey(row) !in s.hidden && s.query.isBlank() && (s.listSource == "all" || row.app in listSourceIDs(s.listSource)) &&
-            (s.listStatus == "all" || s.listStatus == row.status)
-
-    /** Rows this phone moved to the front stay there through a read of the first page until that page shows the change
-     *  itself, for 30 s at most: the computer's list can be seconds behind a send, and a new conversation is not in it at first. */
-    private fun withPromotions(rows: List<Chat>, page: List<Chat>, s: ReaderState): List<Chat> {
-        if (promotions.isEmpty()) return rows
-        if (promotionDevice != s.device?.id) { promotions.clear(); return rows }
-        val at = now()
-        var out = rows
-        for (p in promotions.values.sortedBy { it.stamp }) {
-            if (at >= p.expires || p.key in s.hidden || promotionCaughtUp(p, page)) { promotions.remove(p.key); continue }
-            out = promotedRows(out, p, s.listSort, p.created?.let { fitsList(s, it) } ?: false)
-        }
-        return out
-    }
-
-    internal fun onChatActivity(deviceId: String, app: String, chatId: String, fallback: Chat? = null) {
-        val current = state.value
-        if (current.device?.id != deviceId || app.isBlank() || chatId.isBlank()) return
-        if (promotionDevice != deviceId) { promotions.clear(); promotionDevice = deviceId }
-        val at = now()
-        val stamp = maxOf(at, (current.chats.maxOfOrNull { it.updated } ?: 0L) + 1)
-        val listed = current.chats.firstOrNull { it.app == app && it.id == chatId }
-        val earlier = promotions["$app:$chatId"]
-        val made = earlier?.created ?: fallback?.takeIf { listed == null }?.let { it.copy(created = it.created.takeIf { c -> c > 0 } ?: at) }
-        if (listed == null && made == null) return
-        val promotion = ChatPromotion(app, chatId, stamp, if (earlier != null) earlier.before else listed?.updated, made, at + PROMOTION_KEEP_MS)
-        promotions[promotion.key] = promotion
-        mutable.update { s -> s.copy(chats = promotedRows(s.chats, promotion, s.listSort, made?.let { fitsList(s, it) } ?: false)) }
-        if (lastListRevisionDevice == deviceId && lastListRevision != null) refreshListSoon()
     }
 
     // --- 左滑归档 and 撤销 (web archive-ui.js): the archive is made on the computer; the row leaves the list at once.
     private val archiving = mutableMapOf<String,Deferred<Boolean>>()
     private var undoSerial = 0L
-    fun rename(chat: Chat, title: String) {
-        val name = title.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
-        if (name.isEmpty() || name.codePointCount(0, name.length) > 80) {
-            notice("名字要 1 到 80 个字")
-            return
-        }
-        val s = state.value
-        if (chat.group || chat.kind.isNotBlank() || !s.catalog.can(chat.app) { it.rename }) return
-        val device = s.device ?: return
-        val service = api ?: return
-        viewModelScope.launch {
-            try {
-                service.detail(device.id, "chat/rename", body = org.json.JSONObject().put("app", chat.app).put("id", chat.id).put("title", name))
-                if (state.value.device?.id != device.id || state.value.scope != s.scope || state.value.origin != s.origin) return@launch
-                mutable.update { state ->
-                    state.copy(chats = state.chats.map { if (chatKey(it) == chatKey(chat)) it.copy(title = name) else it })
-                }
-                notice("已改名")
-                loadTree(true)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                notice("没改名：" + (e.message ?: "电脑没有回应"))
-            }
-        }
-    }
-
     fun archive(chat:Chat) {
         val s=state.value;val device=s.device ?: return;val service=api ?: return
         if(chat.group || chat.kind.isNotBlank() || !s.catalog.can(chat.app) { it.archive }) return
         if(chat.status=="running") { notice("这个对话正在运行，先停止这一轮再归档");return }
-        val key=chatKey(chat)
-        promotions.remove(key)
-        val index=s.chats.indexOfFirst { chatKey(it)==key }.coerceAtLeast(0);val serial=++undoSerial
+        val key=chatKey(chat);val index=s.chats.indexOfFirst { chatKey(it)==key }.coerceAtLeast(0);val serial=++undoSerial
         mutable.update { it.copy(hidden=it.hidden+key,chats=it.chats.filter { c -> chatKey(c)!=key },undo=ArchiveUndo(chat,index,s.catalog.cardLayout(chat.app)=="claude.v1",serial)) }
         val job=viewModelScope.async {
             try {
@@ -1387,6 +1337,8 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
      */
     private suspend fun readChat(g: Int, chat: Chat) {
         val s = state.value; val device = requireNotNull(s.device)
+        // Restoring a conversation or opening a notification can skip the list's layout read.
+        if (s.layoutDevice != device.id || s.layoutRevision == null) refreshLayout()
         commit(g) { it.copy(screen=Screen.Reading,chat=chat,messages=if(it.chat?.id==chat.id) it.messages else emptyList(),cursor=if(it.chat?.id==chat.id) it.cursor else null,older=it.chat?.id==chat.id && it.older,newer=it.chat?.id==chat.id && it.newer,hits=emptyList(),searched=false,searchQuery="",handoff=it.handoff?.takeIf { h -> h.id==chat.id && h.app==chat.app }) }
         val page = requireNotNull(api).history(device.id,chat.id)
         currentCoroutineContext().ensureActive()
@@ -1452,6 +1404,9 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
      * opening goes back to it (user 10-27).
      */
     fun keepPlace(value: ReadingPlace) { place = value }
+    /** Which steps stand open, for the conversations looked at last; in memory only. */
+    private val folds = object : LinkedHashMap<ChatKey, StepFolds>(16, 0.75f, true) { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ChatKey, StepFolds>) = size > 40 }
+    fun foldsOf(key: ChatKey?): StepFolds = (if (key == null) StepFolds() else folds.getOrPut(key) { StepFolds() }).apply { arrive() }
     /** The place kept for [key] in the read numbered [revision]; null once the conversation was opened or read again. */
     fun placeFor(key: ChatKey, revision: Int): ReadingPlace? = place?.takeIf { it.key==key && it.revision==revision }
 
@@ -1527,14 +1482,10 @@ class ReaderViewModel(private val store: ReaderStore, private val defaultOrigin:
         }
     }
     fun fixture() {
-        resetSideChat()
-        lastListRevision = null; lastListRevisionDevice = ""
-        promotions.clear()
-        resetLayout()
         api?.close(); work?.cancel(); catalogJob?.cancel(); signupJob?.cancel(); signupSerial++; agentCatalog.clear(); generation++
         // 11-16: a test may hand in a demo that also streams frames; the app's own is the fixed one.
         api=fixtureApi()
-        mutable.value=ReaderState(groupDelegated=state.value.groupDelegated,screen=Screen.Login,origin="fixture://local",scope="fixture",theme=state.value.theme,dynamic=state.value.dynamic,fixture=true)
+        mutable.value=ReaderState(listGroup=state.value.listGroup, groupDelegated=state.value.groupDelegated,screen=Screen.Login,origin="fixture://local",scope="fixture",theme=state.value.theme,dynamic=state.value.dynamic,fixture=true)
     }
     override fun onCleared() { api?.close() }
 }

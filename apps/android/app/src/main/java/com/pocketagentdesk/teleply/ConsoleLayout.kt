@@ -1,83 +1,65 @@
 package com.pocketagentdesk.teleply
 
-import androidx.compose.ui.graphics.Color
 import org.json.JSONObject
 
-data class LayoutGroup(val id: String, val name: String, val color: String = "blue", val items: List<String> = emptyList(), val sort: String = "manual", val collapsed: Boolean = false)
-data class LayoutMeta(val app: String, val id: String, val title: String)
-data class ConsoleLayout(val revision: Long, val pinned: List<String>, val pinnedSort: String, val pinnedCollapsed: Boolean, val groups: List<LayoutGroup>, val metaCache: Map<String, LayoutMeta>, val rows: Map<String, Chat>)
-sealed class LayoutRow {
-    data class Live(val key: String, val chat: Chat) : LayoutRow()
-    data class Missing(val key: String, val app: String, val title: String) : LayoutRow()
-}
-data class LayoutSection(val id: String, val title: String, val color: String?, val isPinned: Boolean, val defaultCollapsed: Boolean, val items: List<LayoutRow>)
+data class LayoutGroup(val id: String, val name: String, val items: List<String>, val sort: String)
+data class ConsoleLayout(val pinned: List<String> = emptyList(), val pinnedSort: String = "manual",
+    val groups: List<LayoutGroup> = emptyList(), val chainLatest: Map<String,String> = emptyMap())
 
-private fun JSONObject.itemKeys(field: String): List<String> {
+private fun JSONObject.values(field: String): List<Any> {
     val array = optJSONArray(field) ?: return emptyList()
-    return (0 until array.length()).mapNotNull { array.opt(it) as? String }.filter(String::isNotBlank).distinct()
+    return List(array.length()) { array.get(it) }
 }
+private fun JSONObject.keysIn(field: String) = values(field).filterIsInstance<String>()
+private fun JSONObject.sortMode(field: String) = if (opt(field) == "updated") "updated" else "manual"
 
-private fun <T> JSONObject.objects(parse: (String, JSONObject) -> T?): Map<String, T> = buildMap {
-    for (key in keys()) {
-        val obj = optJSONObject(key) ?: continue
-        parse(key, obj)?.let { put(key, it) }
+fun parseConsoleLayout(json: JSONObject): ConsoleLayout {
+    val groups = json.values("groups").filterIsInstance<JSONObject>().mapNotNull {
+        val id = it.opt("id") as? String ?: return@mapNotNull null
+        if (id.isBlank()) null else LayoutGroup(id, it.opt("name") as? String ?: "", it.keysIn("items"), it.sortMode("sort"))
     }
-}
-
-internal fun parseConsoleLayout(json: JSONObject): ConsoleLayout? {
-    val rows = json.optJSONObject("rows") ?: return null
-    val revision = (json.opt("revision") as? Number)?.toLong() ?: return null
-    val groups = json.rows("groups") { g ->
-        LayoutGroup(g.string("id"), g.string("name").trim().ifBlank { "未命名分组" }, g.string("color").ifBlank { "blue" },
-            g.itemKeys("items"), g.string("sort").ifBlank { "manual" }, g.optBoolean("collapsed"))
-    }.filter { it.id.isNotBlank() }
-    val meta = json.optJSONObject("meta_cache")?.objects { _, o -> LayoutMeta(o.string("app"), o.string("id"), o.string("title").trim()) }.orEmpty()
-    return ConsoleLayout(revision, json.itemKeys("pinned"), json.string("pinned_sort").ifBlank { "manual" },
-        json.optBoolean("pinned_collapsed"), groups, meta, rows.objects { key, obj ->
-            runCatching { parseChat(obj) }.getOrNull()?.let { if (it.app.isBlank() && ':' in key) it.copy(app = key.substringBefore(':')) else it }
-        })
-}
-
-internal fun buildLayoutSections(layout: ConsoleLayout?, query: String, listStatus: String, listSource: String, hidden: Set<String> = emptySet()): List<LayoutSection> {
-    if (layout == null || query.isNotBlank() || listStatus != "all") return emptyList()
-    val allowed = if (listSource == "all") null else listSourceIDs(listSource).toSet()
-    fun resolve(key: String): LayoutRow? {
-        layout.rows[key]?.let { chat ->
-            return if (key in hidden || (allowed != null && chat.app !in allowed)) null else LayoutRow.Live(key, chat)
+    val latest = buildMap {
+        for (chain in json.values("chains").filterIsInstance<JSONObject>()) {
+            val end = chain.opt("latest") as? String ?: continue
+            for (key in chain.keysIn("keys")) if (!containsKey(key)) put(key, end)
         }
-        val meta = layout.metaCache[key]
-        val app = meta?.app.orEmpty().ifBlank { key.substringBefore(':', "") }
-        if (allowed != null && app !in allowed) return null
-        return LayoutRow.Missing(key, app, meta?.title.orEmpty().trim().ifBlank { key.substringAfter(':') })
     }
-    fun items(keys: List<String>, sort: String): List<LayoutRow> {
-        val resolved = keys.mapNotNull(::resolve)
-        return if (sort == "updated") resolved.sortedByDescending { (it as? LayoutRow.Live)?.chat?.updated ?: 0L } else resolved
+    return ConsoleLayout(json.keysIn("pinned"), json.sortMode("pinned_sort"), groups, latest)
+}
+
+fun parseLayoutRows(json: JSONObject): Map<String,Chat> = buildMap {
+    val rows = json.optJSONObject("rows") ?: return@buildMap
+    for (key in rows.keys()) {
+        val row = rows.optJSONObject(key) ?: continue
+        try { put(key, parseChat(row)) } catch (_: org.json.JSONException) { }
     }
+}
+fun ConsoleLayout.groupOf(key: String) = groups.firstOrNull { key in it.items }
+fun ConsoleLayout.isPinned(key: String) = key in pinned
+fun ConsoleLayout.placed() = (pinned + groups.flatMap { it.items }).toSet()
+fun layoutStatusMatches(filter: String, status: String) = filter == "all" || filter == status
+data class MineSection(val id: String, val title: String, val rows: List<Chat>, val group: LayoutGroup?)
+fun mineSections(chats: List<Chat>, layout: ConsoleLayout, rows: Map<String,Chat>, hidden: Set<String>, source: String, status: String, more: Boolean): List<MineSection> {
+    val loaded = chats.associateBy(::chatKey)
+    val sources = listSourceIDs(source)
+    fun sectionRows(keys: List<String>, sort: String): List<Chat> {
+        val visible = keys.filterNot(hidden::contains).mapNotNull { loaded[it] ?: rows[it] }.filter {
+            (sources.isEmpty() || it.app in sources) && layoutStatusMatches(status, it.status)
+        }
+        return if (sort == "updated") visible.sortedByDescending { it.updated } else visible
+    }
+    val placed = layout.placed()
     return buildList {
-        add(LayoutSection("__pinned__", "置顶", null, true, layout.pinnedCollapsed, items(layout.pinned, layout.pinnedSort)))
-        for (g in layout.groups) add(LayoutSection(g.id, g.name.trim().ifBlank { "未命名分组" }, g.color, false, g.collapsed, items(g.items, g.sort)))
-    }.filter { it.items.isNotEmpty() }
+        val pins = sectionRows(layout.pinned, layout.pinnedSort)
+        if (pins.isNotEmpty()) add(MineSection("__pinned__", "置顶", pins, null))
+        for (group in layout.groups) add(MineSection(group.id, group.name, sectionRows(group.items, group.sort), group))
+        val other = chats.filter { val key = chatKey(it)
+            key !in hidden && key !in placed && layout.chainLatest[key] !in placed }
+        if (other.isNotEmpty() || more) add(MineSection("__other__", "其他对话", other, null))
+    }
 }
-
-internal fun layoutFoldKey(deviceId: String, sectionId: String) = "layout_fold:$deviceId:$sectionId"
-internal fun isLayoutSectionCollapsed(overrides: Map<String, Boolean>, deviceId: String, section: LayoutSection) =
-    overrides[layoutFoldKey(deviceId, section.id)] ?: section.defaultCollapsed
-
-internal fun pinRequestBody(chat: Chat): JSONObject {
-    val meta = JSONObject().put("app", chat.app).put("id", chat.id).put("title", chat.title.ifBlank { "新对话" })
-        .apply { if (chat.folder.isNotBlank()) put("folder", chat.folder) }
-    return JSONObject().put("action", "move_item").put("key", chatKey(chat))
-        .put("target_kind", "pinned").put("index", 0).put("meta", meta)
+val ListGroups = listOf("mine" to "我的分组", "none" to "不分组", "project" to "按项目", "app" to "按来源应用")
+fun validListGroup(value: String) = if (ListGroups.any { it.first == value }) value else "mine"
+fun layoutMeta(chat: Chat) = JSONObject().put("app",chat.app).put("id",chat.id).put("title",chat.title).apply {
+    if (chat.folder.isNotBlank()) put("folder",chat.folder)
 }
-internal fun unpinRequestBody(chat: Chat): JSONObject =
-    JSONObject().put("action", "unpin_item").put("key", chatKey(chat))
-
-internal fun layoutGroupColor(name: String?) = Color(when (name) {
-    "slate" -> 0xFF64748B
-    "green" -> 0xFF10B981
-    "amber" -> 0xFFF59E0B
-    "coral" -> 0xFFEF4444
-    "purple" -> 0xFF8B5CF6
-    else -> 0xFF3B82F6
-})

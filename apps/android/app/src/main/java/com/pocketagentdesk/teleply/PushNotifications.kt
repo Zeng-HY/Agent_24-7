@@ -83,11 +83,26 @@ class PushNotifier(private val context: Context) {
             .setWhen(System.currentTimeMillis())
         if (!notice.loud) builder.setSilent(true)
         notify(notice.key, NoticeId, builder.build())
-        if (notice.group.isNotBlank()) {
-            // Count what is still in the shade, not what this process remembers: a notice the user swiped away is gone.
-            val count = pushGroupNoticeCount(activeNotifications(), notice.group)
-            if (count >= 2) showGroupSummary(notice.group, count) else cancelGroupSummary(notice.group)
-        }
+        summary(notice.group)
+    }
+
+    private fun summary(group: String) {
+        if (group.isBlank()) return
+        // Count what is still in the shade, not what this process remembers: a notice the user swiped away is gone.
+        val count = pushGroupNoticeCount(activeNotifications(), group)
+        if (count >= 2) showGroupSummary(group, count) else cancelGroupSummary(group)
+    }
+
+    /** Of these conversations the ones whose notice still stands in the shade: not tapped, not swiped away. */
+    fun standing(keys: Set<String>): Set<String> = if (keys.isEmpty()) emptySet() else runCatching {
+        context.getSystemService(NotificationManager::class.java).activeNotifications.filter { it.id == NoticeId && it.tag in keys }.map { it.tag }.toSet()
+    }.getOrDefault(emptySet())
+
+    /** What these notices said is over or was seen: they go, here as everywhere. */
+    fun takeBack(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        keys.forEach { manager.cancel(it, NoticeId) }
+        keys.map { it.substringBefore('|') }.distinct().forEach(::summary)
     }
 
     fun showTest(notice: PushNotice) {

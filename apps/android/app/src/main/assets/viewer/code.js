@@ -1,5 +1,5 @@
 /* The code page of the file preview (file-preview design §6.2, last paragraph). It runs with no network and no bridge
-   to the app: this file only draws the text handed to it by the app's own request to /text. It is plain DOM and works
+   to the app: this file only draws the text handed to it by the app's own requests to /text and /chunk. It is plain DOM and works
    the same in the app's WebView and in a browser. */
 (function () {
   "use strict";
@@ -25,9 +25,6 @@
   var text = "";
   var lines = [];
   var lineEls = [];
-  var initialReady = false;
-  var pendingQueue = [];
-  var appendChain = Promise.resolve();
   var jumped = false;
 
   function escapeHtml(value) {
@@ -115,22 +112,17 @@
 
   function renderPlainChunk(chunkText, startLine) {
     if (!chunkText.length) return;
-    if (text.length && !text.endsWith("\n")) text += "\n";
+    // A single long line can span multiple byte ranges. Keep copy and find faithful to the file.
+    var continued = text.length && !text.endsWith("\n");
     text += chunkText;
     var visibleText = chunkText.endsWith("\n") ? chunkText.slice(0, -1) : chunkText;
-    appendRows(visibleText.split("\n").map(escapeHtml), startLine, false);
-  }
-
-  window.appendChunk = function (n, startLine) {
-    if (!initialReady) {
-      pendingQueue.push([n, startLine]);
-      return;
+    var rows = visibleText.split("\n");
+    if (continued) {
+      lineEls[lineEls.length - 1].lastChild.appendChild(document.createTextNode(rows.shift()));
+      startLine++;
     }
-    appendChain = appendChain.then(function () {
-      return fetch("/chunk?n=" + n).then(function (response) { return response.text(); })
-        .then(function (value) { renderPlainChunk(value, startLine); });
-    });
-  };
+    appendRows(rows.map(escapeHtml), startLine, false);
+  }
 
   function jumpTo(line) {
     if (!(line > 0) || !lineEls.length) return;
@@ -184,15 +176,29 @@
   document.getElementById("prev").addEventListener("click", function () { find(true); });
   document.getElementById("copy").addEventListener("click", copyAll);
 
-  fetch("/text").then(function (response) { return response.text(); }).then(function (value) {
-    text = value;
-    render();
-    initialReady = true;
-    pendingQueue.forEach(function (args) { window.appendChunk(args[0], args[1]); });
-    pendingQueue = [];
-    jumpWhenVisible();
-  }).catch(function () {
+  function readText(url) {
+    return fetch(url).then(function (response) {
+      if (!response.ok) throw new Error("preview unavailable");
+      return response.text();
+    });
+  }
+
+  function readFailed() {
     banner.className = "show";
     banner.textContent = "文件内容没有读到";
+  }
+
+  // onPageFinished can fire before /text resolves. Serialize all chunks behind the initial render.
+  var appendChain = readText("/text").then(function (value) {
+    text = value;
+    render();
+    jumpWhenVisible();
   });
+  appendChain.catch(readFailed);
+  window.appendChunk = function (n, startLine) {
+    appendChain = appendChain.then(function () {
+      return readText("/chunk?n=" + n);
+    }).then(function (value) { renderPlainChunk(value, startLine); });
+    appendChain.catch(readFailed);
+  };
 })();

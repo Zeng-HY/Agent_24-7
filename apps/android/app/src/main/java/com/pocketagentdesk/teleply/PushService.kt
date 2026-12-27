@@ -182,25 +182,31 @@ class PushService : Service() {
     private fun handle(text: String) {
         val message = PushProtocol.parse(text) ?: return
         val now = System.currentTimeMillis()
+        val before = model
         model = model.apply(message, now)
+        notifier.takeBack(model.settledSince(before, message))
         channel.advanceSince(PushSince(message.boot, message.seq))
         when (message) {
             is PushMessage.Hello -> {
-                notifier.showCards(model.liveCards(now))
+                cards(now)
                 scheduleOfflineSweep()
                 receiving()
             }
             is PushMessage.Conversation -> {
-                notifier.showCards(model.liveCards(now))
+                cards(now)
                 scheduleOfflineSweep()
                 receiving()
             }
             is PushMessage.Computer -> {
-                notifier.showCards(model.liveCards(now))
+                cards(now)
                 scheduleOfflineSweep()
                 receiving()
             }
-            is PushMessage.Notice -> notifier.showNotice(message.notice)
+            is PushMessage.Notice -> {
+                notifier.showNotice(message.notice)
+                // One entry per conversation: its quiet card makes room for the question and comes back after the answer.
+                notifier.showCards(model.liveCards(now, standing = notifier.standing(model.asked) + model.asked.intersect(setOf(message.notice.key))))
+            }
             is PushMessage.Test -> notifier.showTest(pushTestNotice(message))
             is PushMessage.Unknown -> Unit
         }
@@ -219,10 +225,12 @@ class PushService : Service() {
         if (next == null) return
         offlineSweep = scope.launch {
             delay(next - now)
-            notifier.showCards(model.liveCards(System.currentTimeMillis()))
+            cards(System.currentTimeMillis())
             scheduleOfflineSweep()
         }
     }
+
+    private fun cards(now: Long) = notifier.showCards(model.liveCards(now, standing = notifier.standing(model.asked)))
 
     private fun receiving() {
         if (PushRuntime.status.value.phase == PushPhase.Receiving && PushRuntime.status.value.online == model.onlineCount() && PushRuntime.status.value.computers == model.computerCount()) return
@@ -360,6 +368,14 @@ class PushController(private val context: Context, apiFactory: (String) -> ReadA
     fun moved(from: String, to: String) {
         channel.moved(from, to)
         if (channel.enabled.value) runCatching { PushService.start(context, to) }
+    }
+
+    /** This conversation is open in the app: what its notice said has been seen. */
+    fun reading(key: ChatKey) { runCatching { PushNotifier(context).takeBack(setOf("${key.device}|${key.app}|${key.chat}")) } }
+
+    /** These conversations of [device] ("codex:…") go on, or were looked at on the computer: their notices are old news. */
+    fun past(device: String, keys: Set<String>) {
+        runCatching { PushNotifier(context).run { takeBack(standing(keys.mapTo(HashSet()) { device + "|" + it.replaceFirst(':', '|') })) } }
     }
 
     /** The app came to the front: if the switch is on, the service should be running (it is idempotent). */

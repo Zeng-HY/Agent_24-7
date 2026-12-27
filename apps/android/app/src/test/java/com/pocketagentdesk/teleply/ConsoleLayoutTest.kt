@@ -1,157 +1,106 @@
 package com.pocketagentdesk.teleply
 
-import kotlinx.coroutines.*
-import kotlinx.coroutines.test.*
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import org.junit.Rule
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
-import org.junit.*
 import org.junit.Assert.*
+import org.junit.Test
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ConsoleLayoutTest {
-    private val dispatcher = StandardTestDispatcher()
-    @Before fun setup() { Dispatchers.setMain(dispatcher) }
-    @After fun cleanup() { Dispatchers.resetMain() }
+    private fun chat(id: String, app: String = "codex", status: String = "idle", updated: Long = 0) =
+        Chat(id,id,app=app,status=status,updated=updated)
+    private val a = chat("a",status="running")
+    private val b = chat("b","claude")
+    private val c = chat("c",updated=2)
+    private val d = chat("d",updated=3)
+    private fun group(vararg chats: Chat, sort: String = "manual") = LayoutGroup("g1","g1",chats.map(::chatKey),sort)
+    private fun sections(layout: ConsoleLayout, chats: List<Chat> = listOf(a,b,c,d), rows: Map<String,Chat> = emptyMap(),
+                         source: String = "all", status: String = "all", more: Boolean = false) =
+        mineSections(chats,layout,rows,emptySet(),source,status,more)
 
-    private fun sample() = JSONObject("""{
-        "revision":1,"rows":{"codex:a":{"id":"a","updated":1},"testing:b":{"id":"b","updated":2}},
-        "pinned":["codex:a","","testing:b","codex:a","codex:c","codex:d"],
-        "meta_cache":{"codex:c":{"title":"旧记录"}},"groups":[{"id":"g","items":["testing:b"]}]
-    }""")
-
-    @Test fun parseConsoleLayoutReturnsNullWithoutRowsOrRevision() {
-        for (key in listOf("rows", "revision")) assertNull(parseConsoleLayout(sample().apply { remove(key) }))
-        val layout = parseConsoleLayout(sample())!!
-        assertEquals("未命名分组", layout.groups.single().name)
-        assertEquals("codex", layout.rows.getValue("codex:a").app)
-        assertEquals(4, layout.pinned.size)
+    @Test fun parsesGroupsAndFirstChainWithManualFallback() {
+        val layout = parseConsoleLayout(JSONObject("""{"pinned":["a"],"pinned_sort":"updated","groups":[{"id":"g1","name":"a","sort":"updated","items":["b"]},{"id":"g2","name":"b","sort":"x"}],"chains":[{"keys":["codex:a","claude:b"],"latest":"claude:b"},{"keys":["codex:a"],"latest":"x"}]}"""))
+        assertEquals(listOf("a"),layout.pinned)
+        assertEquals("updated",layout.pinnedSort)
+        assertEquals(listOf(LayoutGroup("g1","a",listOf("b"),"updated"),LayoutGroup("g2","b",emptyList(),"manual")),layout.groups)
+        assertEquals(mapOf("codex:a" to "claude:b","claude:b" to "claude:b"),layout.chainLatest)
+        assertTrue(parseConsoleLayout(JSONObject()).chainLatest.isEmpty())
     }
-
-    @Test fun parseLayoutRevisionHandlesNumberNullAndMissing() {
-        val status = JSONObject()
-        assertNull(parseLayoutRevision(status))
-        for (value in listOf(JSONObject.NULL, "3")) assertNull(parseLayoutRevision(status.put("layout_revision", value)))
-        assertEquals(3L, parseLayoutRevision(status.put("layout_revision", 3)))
+    @Test fun ordersSectionsAndSkipsMissingKeys() {
+        val parts = sections(ConsoleLayout(listOf(chatKey(a)),groups=listOf(group(b,chat("x")))))
+        assertEquals(listOf("__pinned__","g1","__other__"),parts.map { it.id })
+        assertEquals(listOf(listOf(a),listOf(b),listOf(c,d)),parts.map { it.rows })
     }
-
-    @Test fun buildLayoutSectionsRespectsManualAndUpdatedSort() {
-        val layout = parseConsoleLayout(sample())!!
-        fun rows(sort: String) = buildLayoutSections(layout.copy(pinnedSort = sort), "", "all", "all").first().items
-        assertEquals("a", (rows("manual").first() as LayoutRow.Live).chat.id)
-        val updated = rows("updated")
-        assertEquals(listOf("b", "a"), updated.filterIsInstance<LayoutRow.Live>().map { it.chat.id })
-        assertEquals(listOf("旧记录", "d"), updated.takeLast(2).map { (it as LayoutRow.Missing).title })
+    @Test fun supplementsMissingPageRowAndSkipsMalformedRow() {
+        val rows = parseLayoutRows(JSONObject("""{"rows":{"codex:y":{"id":"y","app":"codex","title":"y"},"bad":{}}}"""))
+        assertEquals(setOf("codex:y"),rows.keys)
+        val y = rows.getValue("codex:y")
+        assertEquals(listOf(y),sections(ConsoleLayout(groups=listOf(group(y))),rows=rows).first().rows)
     }
-
-    @Test fun buildLayoutSectionsHidesOnSearchOrStatusAndFiltersByApp() {
-        val layout = parseConsoleLayout(sample())
-        assertTrue(buildLayoutSections(layout, "a", "all", "all").isEmpty())
-        assertTrue(buildLayoutSections(layout, "", "running", "all").isEmpty())
-        val section = buildLayoutSections(layout, "", "all", "codex", setOf("codex:a")).single()
-        assertTrue(section.isPinned)
-        assertEquals(listOf("codex:c", "codex:d"), section.items.map { (it as LayoutRow.Missing).key })
+    @Test fun hidesChainOnlyWhenLatestPlaced() {
+        val layout = ConsoleLayout(groups=listOf(group(b)),chainLatest=mapOf(chatKey(c) to chatKey(b)))
+        assertFalse(c in sections(layout).last().rows)
+        assertTrue(c in sections(layout.copy(groups=emptyList())).last().rows)
     }
-
-    @Test fun foldOverrideBeatsServerDefaultPerDevice() {
-        val section = LayoutSection("g", "G", null, false, true, emptyList())
-        val local = mapOf(layoutFoldKey("a", "g") to false)
-        assertTrue(isLayoutSectionCollapsed(emptyMap(), "a", section))
-        assertFalse(isLayoutSectionCollapsed(local, "a", section))
-        assertTrue(isLayoutSectionCollapsed(local, "b", section))
+    @Test fun filtersPlacedRowsWithoutLeakingThemToOther() {
+        val parts = sections(ConsoleLayout(listOf(chatKey(a)),groups=listOf(group(b))),source="codex",status="idle")
+        assertEquals(listOf("g1","__other__"),parts.map { it.id })
+        assertTrue(parts.first().rows.isEmpty())
+        assertEquals(listOf(c,d),parts.last().rows)
     }
-
-    @Test fun pinAndUnpinRequestBodiesMatchContract() {
-        val chat = Chat("a", "", app = "codex", folder = "demo")
-        val body = pinRequestBody(chat)
-        assertEquals("move_item", body.getString("action"))
-        assertEquals("codex:a", body.getString("key"))
-        assertEquals("pinned", body.getString("target_kind"))
-        assertEquals(0, body.getInt("index"))
-        val meta = body.getJSONObject("meta")
-        assertEquals(listOf("codex","a","新对话","demo"), listOf("app","id","title","folder").map(meta::getString))
-        assertFalse(pinRequestBody(chat.copy(folder = "")).getJSONObject("meta").has("folder"))
-        val unpin = unpinRequestBody(chat)
-        assertEquals("unpin_item", unpin.getString("action"))
-        assertEquals("codex:a", unpin.getString("key"))
-        assertEquals(2, unpin.length())
+    @Test fun sortsByUpdatedOrStoredOrder() {
+        fun ordered(sort: String) = sections(ConsoleLayout(groups=listOf(group(c,d,sort=sort)))).first().rows
+        assertEquals(listOf(d,c),ordered("updated"))
+        assertEquals(listOf(c,d),ordered("manual"))
     }
-
-    private inner class LayoutApi : TestApi() {
-        var reads = 0
-        var post = sample().put("revision", 2)
-        var failure: Exception? = null
-        var readFailure = false
-        var hold: CompletableDeferred<Unit>? = null
-        override suspend fun detail(device: String, route: String, query: Map<String, String?>, body: JSONObject?): JSONObject {
-            if (route != "console/layout") return JSONObject()
-            failure?.let { throw it }
-            if (body != null) return post
-            if (readFailure) throw ServiceFailure(503)
-            val revision = ++reads
-            hold?.await()
-            return sample().put("revision", revision)
-        }
+    @Test fun keepsEmptyGroupAndMoreDestination() {
+        val layout = ConsoleLayout(groups=listOf(group()))
+        assertEquals(listOf("g1"),sections(layout,emptyList()).map { it.id })
+        assertEquals(listOf("g1","__other__"),sections(layout,emptyList(),more=true).map { it.id })
     }
-
-    private fun TestScope.connected(api: LayoutApi): ReaderViewModel {
-        val vm = ReaderViewModel(TestStore()) { api }
-        advanceUntilIdle()
-        vm.connect("https://example.invalid"); advanceUntilIdle()
-        vm.login("fixture", "test"); advanceUntilIdle()
-        vm.select(api.a); runCurrent()
-        return vm
+    @Test fun displayOptionsAndUnknownPreference() {
+        assertEquals("project",validListGroup("project"))
+        assertEquals("mine",validListGroup("x"))
+        assertEquals(listOf("mine","none","project","app"),ListGroups.map { it.first })
     }
-
-    @Test fun pinUsesResponseRowsOrReloadsAndShowsErrorOnFailure() = runTest(dispatcher) {
-        val api = LayoutApi()
-        val vm = connected(api)
-        val chat = Chat("a", "A", app = "codex")
-        vm.setPinned(chat, true); runCurrent()
-        assertEquals(1, api.reads)
-        assertEquals(2L, vm.state.value.layout?.revision)
-        assertEquals("已置顶", vm.state.value.notice)
-        api.post = JSONObject()
-        vm.setPinned(chat, false); runCurrent()
-        assertEquals(2, api.reads)
-        assertEquals("已取消置顶", vm.state.value.notice)
-        for ((pin, detail, expected) in listOf(Triple(true, "电脑拒绝", "电脑拒绝"),
-            Triple(true, "", "没置顶成功，请再试一次"), Triple(false, "", "没取消置顶成功，请再试一次"))) {
-            api.failure = ServiceFailure(400, detail = detail)
-            vm.setPinned(chat, pin); runCurrent()
-            assertEquals(expected, vm.state.value.notice)
-        }
+    @Test fun fixturePinCreateAndMissingDelete() = runBlocking {
+        val api = FixtureApi()
+        suspend fun write(body: JSONObject) = api.detail("a","console/layout",emptyMap(),body)
+        val key = chatKey(api.world.firstPage()[1])
+        val pinned = parseConsoleLayout(write(JSONObject().put("action","move_item").put("target_kind","pinned").put("key",key)))
+        assertTrue(pinned.isPinned(key))
+        assertFalse(key in pinned.groups.single().items)
+        val created = write(JSONObject().put("action","create_group").put("name","a"))
+        assertEquals(created.getString("created_group_id"),parseConsoleLayout(created).groups.first().id)
+        try { write(JSONObject().put("action","delete_group").put("group_id","x")); fail() }
+        catch (e: ServiceFailure) { assertEquals("找不到这个分组",e.detail) }
     }
+}
 
-    @Test fun olderLayoutResponseArrivingLateIsDroppedAndResetClearsState() = runTest(dispatcher) {
-        val api = LayoutApi()
-        val gate = CompletableDeferred<Unit>()
-        api.hold = gate
-        val vm = connected(api)
-        val chat = Chat("a", "A", app = "codex")
-        api.post = JSONObject()
-        api.hold = null
-        vm.setPinned(chat, false); runCurrent()
-        gate.complete(Unit); runCurrent()
-        assertEquals(2L, vm.state.value.layout?.revision)
-        api.readFailure = true
-        vm.setPinned(chat, false); runCurrent()
-        assertEquals(2L, vm.state.value.layout?.revision)
-        assertEquals("已取消置顶", vm.state.value.notice)
-        vm.notice(null)
-        vm.select(api.b); advanceUntilIdle()
-        fun cleared() {
-            assertNull(vm.state.value.layout)
-            assertNull(vm.state.value.layoutRevision)
-        }
-        cleared()
-        assertNull(vm.state.value.notice)
-        api.readFailure = false
-        vm.select(api.a); advanceUntilIdle()
-        assertNotNull(vm.state.value.layout)
-        vm.logout(); advanceUntilIdle()
-        cleared()
-        vm.login("fixture", "test"); advanceUntilIdle()
-        vm.select(api.a); advanceUntilIdle()
-        assertNotNull(vm.state.value.layout)
-        vm.fixture(); cleared()
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[35],qualifiers="w412dp-h892dp-xxhdpi",application=android.app.Application::class)
+class ConsoleLayoutMenuTest {
+    @get:Rule val compose = createComposeRule()
+    @Test fun longPressDemoGroupMemberShowsThreeActions() {
+        val vm = ReaderViewModel(UiMemoryStore(),apiFactory={ FixtureApi() })
+        compose.setContent { TeleplyTheme("light") { ReaderApp(vm.state.collectAsState().value,vm) } }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("开发者选项").performScrollTo().performClick()
+        compose.onNodeWithText("本地示例").performScrollTo().performClick()
+        compose.onNodeWithText("进入示例").performClick()
+        compose.onNodeWithText("测试电脑 A").performClick()
+        compose.waitUntil(10000) { vm.state.value.layout?.groups?.isNotEmpty() == true }
+        val state = vm.state.value
+        val key = state.layout!!.groups.first().items.single()
+        val title = state.chats.first { chatKey(it) == key }.title
+        compose.onNodeWithTag("chat-list").performScrollToNode(hasText(title))
+        compose.onNodeWithText(title).performTouchInput { longClick() }
+        for (label in listOf("置顶","移到分组…","移出分组")) compose.onNodeWithText(label).assertIsDisplayed()
     }
 }

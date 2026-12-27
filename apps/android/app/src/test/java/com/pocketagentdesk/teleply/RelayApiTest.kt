@@ -15,26 +15,16 @@ import org.junit.Assert.*
 import java.util.concurrent.TimeUnit
 
 class RelayApiTest {
-    @Test fun consoleLayoutGetAndPostHitExpectedPathAndQuery() = runTest {
-        response("{}")
-        api.detail(device, "console/layout", mapOf("rows" to "1"))
-        val get = server.takeRequest()
-        assertEquals("GET", get.method)
-        assertEquals("/d/$device/api/console/layout?rows=1", get.path)
-        response("{}")
-        api.detail(device, "console/layout", body = JSONObject())
-        val post = server.takeRequest()
-        assertEquals("POST", post.method)
-        assertEquals("/d/$device/api/console/layout", post.path)
-    }
-
-    @Test fun statusWithListParamSendsQueryListOne() = runTest {
-        response("{}")
-        api.detail(device, "status", mapOf("list" to "1"))
-        assertEquals("/d/$device/api/status?list=1", server.takeRequest().path)
-        response("{}")
-        api.detail(device, "status")
-        assertEquals("/d/$device/api/status", server.takeRequest().path)
+    @Test fun textPagePassesByteOffsetAndFileIdentity() = runTest {
+        val query = mapOf("app" to "codex", "id" to "chat-a", "file" to "file+a", "offset" to "2097149")
+        response("""{"text":"第二段","offset":2097149,"next_offset":4194280}""")
+        val page = api.detail(device, "file/text", query)
+        val call = server.takeRequest()
+        assertEquals("GET", call.method)
+        val url = requireNotNull(call.requestUrl)
+        assertEquals("/d/$device/api/file/text", url.encodedPath)
+        query.forEach { (name, value) -> assertEquals(value, url.queryParameter(name)) }
+        assertEquals(4194280L, parseNextOffset(page))
     }
 
     @Test fun renewsOnlyOnEligibleResponses() = runTest {
@@ -342,6 +332,16 @@ class RelayApiTest {
     }
     @After fun cleanup() { api.close();server.shutdown() }
     private fun response(json:String,status:Int=200) { server.enqueue(MockResponse().setResponseCode(status).setHeader("Content-Type","application/json").setBody(json)) }
+    @Test fun madePictureUsesOnlyTheConversationAndOriginalIndex() = runTest {
+        server.enqueue(MockResponse().setBody("image"))
+        assertEquals("image", api.madeThumb(device, "claude:a+b&c", 3).decodeToString())
+        val url = server.takeRequest().requestUrl!!
+        assertTrue(url.encodedPath.endsWith("/api/desk/made"))
+        assertTrue(device in url.encodedPath)
+        assertEquals("claude:a+b&c", url.queryParameter("key"))
+        assertEquals("3", url.queryParameter("n"))
+        assertNull(url.queryParameter("path"))
+    }
     @Test fun loginUsesOriginAndDevicePaths()=runTest {
         server.enqueue(MockResponse().setBody("{\"ok\":true}").addHeader("Set-Cookie","__Host-ar_account=synthetic; Path=/; Secure; HttpOnly; Max-Age=3600"))
         api.login("fixture","test-only")

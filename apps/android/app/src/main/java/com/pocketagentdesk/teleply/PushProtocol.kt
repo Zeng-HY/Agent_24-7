@@ -116,6 +116,8 @@ data class PushModel(
     val computers: Map<String, PushComputer> = emptyMap(),
     val chats: Map<String, PushChat> = emptyMap(),
     val offlineAt: Map<String, Long> = emptyMap(),
+    /** The conversations whose last notice says that they wait for you ([PushChat.key]). */
+    val asked: Set<String> = emptySet(),
 ) {
     fun onlineCount(): Int = computers.values.count { it.online }
 
@@ -135,11 +137,12 @@ data class PushModel(
                 computers = message.computers.associateBy { it.device },
                 chats = message.conversations.filter { it.state != "gone" }.associateBy { it.key },
                 offlineAt = offlineMarks(message.computers, now),
+                asked = message.conversations.filter { it.state == "waiting" }.map { it.key }.toSet().let(asked::intersect),
             )
             is PushMessage.Conversation -> {
                 val chat = message.conversation
                 val chats = if (chat.state == "gone") this.chats - chat.key else this.chats + (chat.key to chat)
-                copy(boot = message.boot, lastSeq = seq(), chats = chats)
+                copy(boot = message.boot, lastSeq = seq(), chats = chats, asked = if (chat.state == "waiting") asked else asked - chat.key)
             }
             is PushMessage.Computer -> {
                 val computer = message.computer
@@ -152,7 +155,8 @@ data class PushModel(
                     offlineAt = offlineAt,
                 )
             }
-            is PushMessage.Notice -> copy(boot = message.boot, lastSeq = seq())
+            is PushMessage.Notice -> copy(boot = message.boot, lastSeq = seq(),
+                asked = if (message.notice.kind == "waiting") asked + message.notice.key else asked - message.notice.key)
             is PushMessage.Test -> copy(boot = message.boot, lastSeq = seq())
             is PushMessage.Unknown -> copy(boot = message.boot, lastSeq = seq())
         }
@@ -165,10 +169,11 @@ data class PushModel(
     /**
      * The lock-screen cards (design-2 §3.4): one per working or waiting conversation, the newest three, the rest counted.
      * A conversation on an offline computer says 电脑离线 and is dropped after 30 minutes; done, failed and gone have no
-     * card (they are ordinary notices instead).
+     * card (they are ordinary notices instead). [standing]: the conversations whose question stands in the shade as a
+     * notice: a conversation has one entry there, not two, and it is the one that says what it wants.
      */
-    fun liveCards(now: Long, limit: Int = 3): PushLiveCards {
-        val live = chats.values.filter { it.state == "working" || it.state == "waiting" }
+    fun liveCards(now: Long, limit: Int = 3, standing: Set<String> = emptySet()): PushLiveCards {
+        val live = chats.values.filter { it.state == "working" || it.state == "waiting" && it.key !in standing }
             .sortedWith(compareByDescending<PushChat> { it.since ?: 0L }.thenByDescending { it.turn ?: 0L }.thenByDescending { it.ended ?: 0L })
         val shown = mutableListOf<PushLiveCard>()
         var overflow = 0
@@ -193,6 +198,9 @@ data class PushModel(
         return PushLiveCards(shown, overflow)
     }
 }
+
+/** Asked before [message] and not any more: answered here or on the computer, or over. Its notice goes; a new notice takes its place by itself. */
+fun PushModel.settledSince(before: PushModel, message: PushMessage): Set<String> = if (message is PushMessage.Notice) emptySet() else before.asked - asked
 
 /** One lock-screen card as the notifier draws it (design-2 §3.4.2). */
 data class PushLiveCard(val device: String, val app: String, val chat: String, val title: String, val body: String, val subText: String, val startedAt: Long, val key: String)

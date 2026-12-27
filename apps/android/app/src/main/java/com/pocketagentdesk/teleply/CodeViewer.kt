@@ -38,8 +38,8 @@ fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: M
     val lang = codeLanguage(file.string("lang"), file.string("name"))
     val line = file.optInt("line")
     val total = file.optLong("total_size")
-    val shown = remember(text) { text.toByteArray().size.toLong() }
-    val truncated = file.optBoolean("truncated")
+    val truncated = !paging.active && file.optBoolean("truncated")
+    val shown = remember(text, truncated) { if (truncated) text.toByteArray().size.toLong() else 0L }
     val query = buildString {
         append("dark=").append(if (dark) "1" else "0")
         append("&lang=").append(java.net.URLEncoder.encode(lang, "UTF-8"))
@@ -50,8 +50,7 @@ fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: M
             append("&total=").append(if (total > 0) total else shown)
         }
     }
-    val viewerKey = if (paging.active) "${file.string("id")}:${file.string("v")}:${paging.sessionId}:$dark" else "$text:$dark"
-    key(viewerKey) {
+    key(file.string("id"), paging.sessionId, text, dark) {
         val latestChunks = remember { java.util.concurrent.atomic.AtomicReference(paging.chunks) }
         latestChunks.set(paging.chunks)
         var pageLoaded by remember { mutableStateOf(false) }
@@ -107,8 +106,8 @@ fun CodeView(text: String, file: org.json.JSONObject, dark: Boolean, modifier: M
                             return when (val path = url.path.orEmpty().removePrefix("/")) {
                                 "text" -> WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)))
                                 "chunk" -> {
-                                    val index = url.getQueryParameter("n")?.toIntOrNull()
-                                    val chunk = latestChunks.get().firstOrNull { it.index == index } ?: return notFound()
+                                    val index = url.getQueryParameter("n")?.toIntOrNull() ?: return notFound()
+                                    val chunk = latestChunks.get().getOrNull(index) ?: return notFound()
                                     WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(chunk.text.toByteArray(Charsets.UTF_8)))
                                 }
                                 "code.html" -> asset(view, "viewer/code.html", "text/html")

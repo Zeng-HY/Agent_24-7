@@ -236,7 +236,7 @@ private fun TreeChat(chat: Chat, place: String, current: Boolean, modifier: Modi
                 Spacer(Modifier.width(6.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(chat.title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = if (current) p.onSelected else p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(chat.title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = if (current) p.onSelected else p.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (place.isNotBlank()) Text(place, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val ago = agoLabel(chat.updated)

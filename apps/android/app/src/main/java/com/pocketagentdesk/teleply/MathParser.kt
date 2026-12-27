@@ -7,8 +7,10 @@ internal sealed class MathSegment {
     data class Formula(val slot: MathSlot) : MathSegment()
 }
 
-internal const val MATH_TOKEN_PREFIX = "TPMATHSLOT"
-private val MATH_TOKEN_RE = Regex("""TPMATHSLOT(\d+)END""")
+// A literal marker in a message or link must never pick up another formula's raw text.
+// Keep the prefix stable for the lifetime of the in-memory Markdown cache.
+internal val MATH_TOKEN_PREFIX = "TPMATHSLOT" + java.util.UUID.randomUUID().toString().replace("-", "") + "X"
+private val MATH_TOKEN_RE = Regex("""$MATH_TOKEN_PREFIX(\d+)END""")
 private val LINE_PREFIX = Regex("""^[ \t]*(?:>[ \t]?)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?""")
 private val QUOTE_PREFIX = Regex("""^[ \t]*(?:>[ \t]?)+""")
 private val openFence = Regex("""(`{3,}|~{3,})(.*)""")
@@ -94,7 +96,7 @@ internal fun extractMath(src: String): ExtractedMath {
         }
         if (src.startsWith("\\(", i) && !asciiWord(prev) && prev != '_' && prev != '\\') {
             val close = src.indexOf("\\)", i+2)
-            if (close in i+2 until lineEnd(i)) {
+            if (close in i+2 until lineEnd(i) && close - i - 2 <= 4000) {
                 val tex = src.substring(i+2, close).trim()
                 if (mathLike(tex)) { put(close+2, tex, false, false); continue }
             }

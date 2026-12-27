@@ -95,7 +95,7 @@ fun pictureWidth(bubblePx: Float): Int = if (bubblePx <= 640f) 640 else 1280
 val FileStripVias = setOf("link", "citation", "presented", "tool")
 
 /** At most this many file cards in one answer's strip; more say 还有 N 个. */
-const val FileStripMax = 8
+const val FileStripMax = 5
 
 /**
  * The files under an answer (§6.1, second point): those from link, citation, presented or tool, by `id` deduplicated in

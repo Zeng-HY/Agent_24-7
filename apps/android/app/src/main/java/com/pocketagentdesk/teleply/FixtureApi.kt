@@ -41,6 +41,7 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
     private fun lost() { if (world.network == FixtureNetwork.LostReply) throw java.io.IOException("本地示例：电脑做了，回复在路上丢了") }
 
     private fun reply(device: String, route: String, query: Map<String, String?>, body: JSONObject?): JSONObject = when (route) {
+        "console/layout" -> world.layoutReply(query,body)
         "agent/choices" -> world.agentChoices(query["id"].orEmpty())
         "agent/choose" -> world.choose(requireNotNull(body))
         "chat/new/options" -> if (query["app"] == "testing") world.newOptions() else JSONObject("""{"models":[{"id":"fixture-model","label":"测试模型","efforts":[{"id":"medium","label":"中"}]}]}""")
@@ -54,8 +55,8 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "files/places" -> JSONObject("""{"items":[{"name":"固定目录","path":"D:/fixture","kind":"conversation"}]}""")
         "files/list" -> JSONObject("""{"path":"D:/fixture","items":[{"kind":"file","app":"pc","id":"fixture-file-ref","download_id":"fixture-download","name":"遥应下载测试-${System.currentTimeMillis()}.txt","path":"D:/fixture/测试.txt"}]}""")
         "chat/files" -> JSONObject().put("items", JSONArray(FixtureWorld.FILES))
-        "file/meta" -> if (query["file"] == "fp-biglog") JSONObject("""{"kind":"text","name":"big.log","state":"current","size":5242880,"v":"biglog-v1"}""") else previewMeta(query["file"].orEmpty()) ?: if(query["file"]=="fixture-download") JSONObject().put("kind","download").put("size","固定测试内容".toByteArray().size).put("state","current") else FixtureWorld.FILES.find { it.string("id") == query["file"] }?.let { JSONObject().put("kind", it.string("kind")).put("name", it.string("name")).put("state", "current").put("size", it.optLong("size")).apply { if (it.has("preview")) put("preview", it.string("preview")) } } ?: JSONObject("""{"kind":"text","name":"安全预览.html","state":"current","size":60}""")
-        "file/text" -> if (query["file"] == "fp-biglog") world.bigLogChunk(query["offset"]) else JSONObject().put("text", FixtureWorld.previewText(query["file"].orEmpty()) ?: if (query["file"] == "fixture-md") FixtureWorld.MARKDOWN_FILE else FixtureWorld.HTML_FILE)
+        "file/meta" -> previewMeta(query["file"].orEmpty()) ?: if(query["file"]=="fixture-download") JSONObject().put("kind","download").put("size","固定测试内容".toByteArray().size).put("state","current") else FixtureWorld.FILES.find { it.string("id") == query["file"] }?.let { JSONObject().put("kind", it.string("kind")).put("name", it.string("name")).put("state", "current").put("size", it.optLong("size")).apply { if (it.has("preview")) put("preview", it.string("preview")) } } ?: JSONObject("""{"kind":"text","name":"安全预览.html","state":"current","size":60}""")
+        "file/text" -> JSONObject().put("text", FixtureWorld.previewText(query["file"].orEmpty()) ?: if (query["file"] == "fixture-md") FixtureWorld.MARKDOWN_FILE else FixtureWorld.HTML_FILE)
         "file/zip" -> fixtureZipListing()
         "chat/diff" -> JSONObject("""{"ref":"fixture-diff","path":"测试.txt","hunks":["@@ -1 +1 @@\n-旧内容\n+新内容"],"next":null}""")
         "chat/projects" -> world.tree(query["more"], device)
@@ -65,7 +66,6 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "settings/delegation" -> world.delegationSettings(device,body)
         "chats/unlink" -> world.unlink(device,requireNotNull(body))
         "chats/children" -> world.children(device,query["id"].orEmpty(), query["offset"]?.toIntOrNull() ?: 0, query["group_delegated"] == "1")
-        "chat/rename" -> world.rename(body?.string("app").orEmpty(), body?.string("id").orEmpty(), body?.string("title").orEmpty())
         "chat/archive" -> world.archive(body?.string("app").orEmpty(), body?.string("id").orEmpty())
         "chat/unarchive" -> world.unarchive(body?.string("app").orEmpty(), body?.string("id").orEmpty())
         "chat/archived" -> world.archived()
@@ -90,8 +90,7 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         "voice/status" -> JSONObject().put("local", JSONObject().put("ready", true)).put("cloud", JSONObject().put("ready", true))
         "voice/terms", "voice/terms/entry", "voice/terms/remove", "voice/terms/learn" -> world.dictionary.reply(route, body)
         "voice/tidy" -> JSONObject().put("text", FixtureWorld.TIDIED).put("fixes", JSONArray())
-        "console/layout" -> if (body == null) world.consoleLayout(device, query["rows"] == "1") else world.applyConsoleLayout(body)
-        "status" -> JSONObject().put("ok", true).put("ui_version", "fixture").put("list_revision", world.listRevision).put("layout_revision", world.layoutRevision)
+        "status" -> JSONObject().put("ok", true).put("ui_version", "fixture")
         else -> JSONObject()
     }
 
@@ -214,19 +213,17 @@ class FixtureApi(private val source: String = "codex", val world: FixtureWorld =
         if (query == "expired") throw ServiceFailure(401)
         // 文件预览示例 is an older row (page 2) so that the demo's first page keeps the rows other examples count on;
         // searching for it finds it on the first page.
-        val previewMoved = sort == "updated" && world.sentAt(world.previewChat) != null
         val rows = when {
-            cursor != null -> if (previewMoved) emptyList() else listOf(world.previewChat)
-            query.isNotBlank() || previewMoved -> world.firstPage() + world.previewChat
+            cursor != null -> listOf(FixtureWorld.PREVIEW_CHAT)
+            query.isNotBlank() -> world.firstPage() + FixtureWorld.PREVIEW_CHAT
             else -> world.firstPage()
         }
         val has = world.appsOf(device)
         val visible = if(groupDelegated) world.grouped(device,rows.filter { it.app in has },app) else rows
         val shown = visible.filter { it.app in has && (app == "all" || it.app in listSourceIDs(app)) && (query.isBlank() || it.title.contains(query) || it.folder.contains(query)) && statusMatches(it.status, status) }
         // The second page is the one finished row above: a list of another state has none.
-        val more = !previewMoved && cursor == null && query.isBlank() && statusMatches("idle", status)
-        val ordered = if (sort == "updated") shown.sortedByDescending { world.sentAt(it) ?: 0L } else shown
-        return Page(ordered.map { it.copy(created = it.updated, updated = world.sentAt(it) ?: it.updated) }, if (more) "page2" else null, more)
+        val more = cursor == null && query.isBlank() && statusMatches("idle", status)
+        return Page(shown.map { it.copy(created = it.updated) }, if (more) "page2" else null, more)
     }
 
     private fun statusMatches(value: String, filter: String) = when (filter) {
@@ -270,58 +267,12 @@ enum class FixtureNetwork(val label: String, val delay: Long) { Instant("立即"
 
 /** Shared state of the demo across sources: answered cards, queue, receipts, archive, notifications and voice. */
 class FixtureWorld {
-    fun bigLogChunk(rawOffset: String?): JSONObject {
-        val offset = (rawOffset ?: "0").toLongOrNull()
-        val (text, next) = when (offset) {
-            0L -> "log 1\nlog 2\n" to 2_097_152L
-            2_097_152L -> "log 3\nlog 4\n" to 4_194_304L
-            4_194_304L -> "log 5\nlog 6" to null
-            else -> throw ServiceFailure(400, detail = "这个位置读不了，请从头重新打开文件")
-        }
-        return JSONObject().put("text", text).put("offset", offset).put("next_offset", next ?: JSONObject.NULL)
-            .put("total_size", 5_242_880L).put("lines", 2).put("truncated", next != null)
+    private val layout by lazy { FixtureLayout(firstPage()) }
+    var layoutRevision: Long? = 1
+    fun layoutReply(query: Map<String,String?>, body: JSONObject?) = layout.reply(query,body).apply {
+        layoutRevision?.let { put("revision", it) }
     }
 
-    var layoutRevision: Long? = 1L
-    private val pinned = mutableListOf("codex:question")
-    private val groupItems = mutableListOf("testing:test-waiting", "codex:missing-demo")
-    private val layoutMeta = JSONObject().put("codex:missing-demo", JSONObject()
-        .put("app", "codex").put("id", "missing-demo").put("title", "已删的旧对话"))
-
-    fun consoleLayout(device: String, withRows: Boolean): JSONObject {
-        val group = JSONObject().put("id", "grp_demo").put("name", "常用项目").put("color", "blue")
-            .put("items", JSONArray(groupItems)).put("sort", "manual").put("collapsed", true)
-        return JSONObject().put("pinned", JSONArray(pinned)).put("pinned_sort", "manual").put("pinned_collapsed", false)
-            .put("groups", JSONArray().put(group)).put("meta_cache", layoutMeta).apply {
-                if (withRows && layoutRevision != null) {
-                    val rows = JSONObject()
-                    for (chat in firstPage() + previewChat) {
-                        val key = chatKey(chat)
-                        if (chat.app in appsOf(device) && (key in pinned || key in groupItems)) rows.put(key, item(chat).put("kind", chat.kind))
-                    }
-                    put("rows", rows).put("revision", layoutRevision)
-                }
-            }
-    }
-
-    fun applyConsoleLayout(body: JSONObject): JSONObject {
-        val key = body.getString("key")
-        when (body.getString("action")) {
-            "move_item" -> {
-                require(body.string("target_kind") == "pinned")
-                groupItems.remove(key)
-                pinned.remove(key)
-                pinned.add(0, key)
-                body.optJSONObject("meta")?.let { layoutMeta.put(key, it) }
-            }
-            "unpin_item" -> pinned.remove(key)
-            else -> throw ServiceFailure(400)
-        }
-        layoutRevision = (layoutRevision ?: 0L) + 1
-        return consoleLayout("", false)
-    }
-
-    var listRevision: Long? = null
     var choices404 = false
     private val choicesByChat = mutableMapOf<String, JSONObject>()
 
@@ -347,11 +298,6 @@ class FixtureWorld {
         val kind = body.getString("kind")
         val entry = choices.getJSONObject(kind)
         val value = body.getString("value")
-        if (value.isEmpty()) {
-            entry.put("current", "").put("effort", "").put("current_label", if (kind == "model") "电脑模型" else "电脑权限")
-            if (entry.has("overridden")) entry.put("overridden", false)
-            return JSONObject().put("ok", true).put("choices", choices)
-        }
         val option = entry.rows("options") { it }.firstOrNull { it.string(if (kind == "model") "id" else "value") == value }
             ?: throw ServiceFailure(400)
         if (option.optBoolean("confirm") && !body.optBoolean("confirmed")) throw ServiceFailure(400)
@@ -374,7 +320,7 @@ class FixtureWorld {
     fun agentsOf(device: String): List<AgentInfo>? {
         if (legacyAgents404) return null
         val has = appsOf(device).toSet()
-        return (AgentCatalogSnapshot.BuiltinAgents + TESTING_AGENT).filter { it.id in has }.map { it.copy(caps = it.caps.copy(rename = it.id in setOf("codex", "deepseek"), fork = it.id in setOf("codex", "claude"))) }
+        return (AgentCatalogSnapshot.BuiltinAgents + TESTING_AGENT).filter { it.id in has }.map { it.copy(caps = it.caps.copy(fork = it.id in setOf("codex", "claude"))) }
     }
     /** Signed in to the demo service (登录 with anything, 进入示例); its computers can be renamed or removed. */
     var signedIn = false
@@ -467,8 +413,6 @@ class FixtureWorld {
         child(row).put("ok", true).put("prompt_sent", prompt.isNotBlank())
     }
 
-    private val sendTimes = mutableMapOf<String, Long>()
-    fun sentAt(row: Chat) = sendTimes[chatKey(row)]
     private val created = mutableListOf<Pair<Chat, String>>()
     private val queues = mutableMapOf<String, MutableMap<String, Queued>>()
     private var codexAnswered = false
@@ -528,7 +472,7 @@ class FixtureWorld {
         if (nested.isEmpty()) return row
         return row.copy(branches = nested, branchCount = nested.size, children = row.children + nested, childCount = row.childCount + nested.size)
     }
-    fun firstPage() = (created.map { it.first }.reversed() + all()).map(::withRenamedTitle).map(::attachBranches).filter { "${it.app}:${it.id}" !in archivedKeys && "${it.app}:${it.id}" !in deleted }
+    fun firstPage() = (created.map { it.first }.reversed() + all()).map(::attachBranches).filter { "${it.app}:${it.id}" !in archivedKeys && "${it.app}:${it.id}" !in deleted }
 
     fun control(app: String, chat: String, fresh: Boolean): Control {
         stateReads += Triple(app, chat, fresh)
@@ -760,7 +704,7 @@ class FixtureWorld {
         }
         val rid = body.string(if (route == "stop") "operation_id" else "request_id")
         val queue = queues.getOrPut(app) { linkedMapOf() }
-        if (app == "claude" && route == "send") return claudeSend(body).also { sendTimes[app + ":" + body.string("id")] = System.currentTimeMillis() }
+        if (app == "claude" && route == "send") return claudeSend(body)
         if (app == "codex" && route == "send") {
             val text = body.string("text").trim()
             if (text == "/compact" || text in setOf("/goal status", "/goal pause", "/goal resume", "/goal clear")) {
@@ -790,7 +734,6 @@ class FixtureWorld {
                 "accepted"
             }
         }
-        if (route == "send") sendTimes[app + ":" + body.string("id")] = System.currentTimeMillis()
         val result = JSONObject().put("request_id", rid).put("accepted", true).put("delivery_state", state).put("server_ms", 20)
         receipts[rid] = JSONObject().put("request_id", rid).put("state", state).put("result", result)
         return result
@@ -947,18 +890,6 @@ class FixtureWorld {
     private fun child(c: Chat): JSONObject = JSONObject().put("app", c.app).put("id", c.id).put("title", c.title).put("updated", c.updated).put("status", c.status).put("kind", c.kind).put("parent", c.parent)
         .put("parent_title",c.parentTitle).put("parent_app",c.parentApp).put("readable",c.readable).put("child_count",c.childCount)
         .put("children",JSONArray(c.children.map { child(it) }))
-
-    private val renamed = mutableMapOf<Pair<String, String>, String>()
-
-    val previewChat: Chat get() = withRenamedTitle(PREVIEW_CHAT)
-
-    private fun withRenamedTitle(row: Chat) = renamed[row.app to row.id]?.let { row.copy(title = it) } ?: row
-
-    fun rename(app: String, id: String, title: String): JSONObject {
-        if ((firstPage() + previewChat).none { it.app == app && it.id == id }) throw ServiceFailure(404)
-        renamed[app to id] = title
-        return JSONObject().put("ok", true).put("app", app).put("id", id).put("title", title).put("via", "fixture")
-    }
 
     fun archive(app: String, id: String): JSONObject {
         val row = all().find { it.app == app && it.id == id } ?: throw ServiceFailure(404)
@@ -1477,4 +1408,48 @@ private fun makeBigWord(): ByteArray {
         put("word/document.xml", xml.toString())
     }
     return out.toByteArray()
+}
+
+private class FixtureLayout(page: List<Chat>) {
+    private val initial = page.take(2)
+    private val pinned = mutableListOf(chatKey(initial[0]))
+    private val groups = mutableListOf(LayoutGroup("grp_demo","示例分组",listOf(chatKey(initial[1])),"manual"))
+    private var serial = 0
+    private fun groupIndex(id: String): Int = groups.indexOfFirst { it.id == id }.also {
+        if (it < 0) throw ServiceFailure(400, detail="找不到这个分组")
+    }
+    fun reply(query: Map<String,String?>, body: JSONObject?): JSONObject {
+        var created: String? = null
+        if (body != null) {
+            val key = body.optString("key")
+            when (body.optString("action")) {
+                "unpin_item" -> pinned.remove(key)
+                "move_item" -> {
+                    val target = body.getString("target_kind")
+                    val index = if (target == "group") groupIndex(body.optString("target_id")) else -1
+                    pinned.remove(key)
+                    for (i in groups.indices) groups[i] = groups[i].copy(items=groups[i].items - key)
+                    if (target == "pinned") pinned.add(key)
+                    if (index >= 0) groups[index] = groups[index].copy(items=groups[index].items + key)
+                }
+                "create_group" -> {
+                    created = "grp_fx${++serial}"
+                    groups.add(0, LayoutGroup(created,body.getString("name"),emptyList(),"manual"))
+                }
+                "rename_group" -> {
+                    val index = groupIndex(body.optString("group_id"))
+                    groups[index] = groups[index].copy(name=body.getString("name"))
+                }
+                "delete_group" -> groups.removeAt(groupIndex(body.optString("group_id")))
+                else -> throw ServiceFailure(400, detail="不支持的布局操作")
+            }
+        }
+        return JSONObject().put("pinned",JSONArray(pinned)).put("pinned_sort","manual").put("chains",JSONArray())
+            .put("groups",JSONArray(groups.map { JSONObject().put("id",it.id).put("name",it.name).put("items",JSONArray(it.items)).put("sort",it.sort) })).apply {
+                if (created != null) put("created_group_id",created)
+                if (body == null && query["rows"] == "1") put("rows",JSONObject().apply {
+                    for (c in initial) put(chatKey(c),layoutMeta(c).put("folder",c.folder).put("preview",c.preview).put("status",c.status).put("updated",c.updated))
+                })
+            }
+    }
 }

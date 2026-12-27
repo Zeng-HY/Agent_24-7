@@ -45,10 +45,14 @@ internal const val SendErrorKey="_send_error"
 internal const val ReceiptUnknownKey="_receipt_unknown"
 internal const val SendCodeKey="_send_code"
 internal const val ImageModelsKey="_image_models"
-private val LocalKeys=listOf(ClaudeOffset,ClaudeCheckText,DesktopDraftKey,SendErrorKey,ReceiptUnknownKey,SendCodeKey,ImageModelsKey)
+private val LocalKeys=listOf(AcceptedAt,ClaudeOffset,ClaudeCheckText,DesktopDraftKey,SendErrorKey,ReceiptUnknownKey,SendCodeKey,ImageModelsKey)
 /** Labels of sends still to be settled, and of a send taken off the list by the user. */
 private val Unsettled=listOf("提交中","送达状态待确认","已接收","已排队",MissingLabel)
 const val RemovedLabel="已移除"
+/** How often the old state is read while the computer pushes its own record of the conversation (遥应二代). */
+private const val DeskPollMs=10_000L
+/** The computer keeps these words itself and shows them where they wait: nothing to give back to the input (遥应二代). */
+internal val KeptThere=setOf("stopped_unread","native_unconfirmed")
 
 class ChatController(private val scope:CoroutineScope,private val persistent:ReaderStore) {
     /** Active computer's assistant catalog (plan §6.1), wired from ReaderViewModel. */
@@ -62,7 +66,10 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
     var pollPaused:()->Boolean = { false }
     /** The conversation's state was read from the computer (entering, a poll, after a send, an action's reply). */
     var seen:(ChatKey)->Unit = {}
-    var accepted: (ChatKey) -> Unit = {}
+    /** 遥应二代: the computer's own record of this conversation; null when it has none, or is an older one. */
+    var deskRecord:(ChatKey)->DeskRecord? = { null }
+    /** Waits until a model or permission just chosen has arrived, so that it counts for the message going out now. */
+    var settled:suspend (ChatKey)->Unit = {}
     /** Called when Codex finishes compacting (compacting true -> false), so page runtime metadata can refresh. */
     var onCompactionEnded:(ChatKey)->Unit = {}
     private fun isClaudeLayout(app:String)=catalog().cardLayout(app)=="claude.v1"
@@ -161,12 +168,13 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                             val every=catalog().params(next.app).refreshMs
                             val polling=if(!isCodexLayout(next.app) && !synthetic) launch {
                                 while(isActive) {
-                                    delay(every)
+                                    // The computer pushes what counts itself (遥应二代); this read then only fills in the rest.
+                                    delay(if(deskRecord(next)!=null) maxOf(every,DeskPollMs) else every)
                                     if(pollPaused()) continue
                                     val fresh=service.control(next.device,next.chat,fresh=false)
                                     // The same state as before changes nothing on the page (StateFlow keeps an equal value).
                                     if(t==token) { applyControl(next,fresh);seen(next) }
-                                    // Claude has no receipts: its queued and unconfirmed sends are looked for in its record (web pollReceipts).
+                                    // Confirm queued and unconfirmed Claude sends against its transcript.
                                     if(isClaudeLayout(next.app)) claudePending(next).forEach { runCatching { reconcile(it,service,synthetic) } }
                                 }
                             } else null
@@ -265,7 +273,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
      */
     private suspend fun pollWaitingSteer(k:ChatKey,service:ReadApi,synthetic:Boolean) {
         if(!foreground || key!=k) return
-        val record=waitingSteer(state.value.submissions,state.value.control.running) ?: return
+        val record=waitingSteer(state.value.submissions,deskRecord(k)?.works ?: state.value.control.running) ?: return
         if(isClaudeLayout(record.app)) return
         val since=state.value.steerSince[record.request] ?: record.created
         if(System.currentTimeMillis()-since>=15*60_000) return
@@ -351,13 +359,13 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         }
     }
     /**
-     * 恢复草稿 for a send the computer never got (design 3.1 item 2): the words and attachments go back into the box and
-     * the copy goes away, so sending them again is a new request. The 未接收 bar keeps its own 恢复草稿 as it was.
+     * 恢复草稿 for a send the computer never got (design 3.1 item 2) or turned away: the words and attachments go back into the
+     * box and the copy goes away, so sending them again is a new request and nothing says 没发出去 about words he has in hand.
      */
     fun restoreAndRemove(record:Submission) {
         val k=key ?: return
         if(record.action!="send" || k!=ChatKey(record.scope,record.device,record.chat,record.app) || state.value.draft.isNotBlank()) return
-        if(record.label !in listOf(MissingLabel,"送达状态待确认")) return
+        if(record.label !in listOf(MissingLabel,"送达状态待确认","未接收")) return
         restore(record)
         if(state.value.draft.isNotBlank()) dismiss(record)
     }
@@ -433,7 +441,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         val caps=catalog().capsAt(k.app,controlRaw)
         if("send" !in caps.sendModes) return false
         if(!foreground || !s.ready || !s.control.available) return false
-        if(s.control.running || isCompacting(controlRaw)) {
+        if(s.control.running || deskRecord(k)?.works == true || isCompacting(controlRaw)) {
             update(k) { it.copy(commandNotice="请等当前轮次结束后再执行命令。",commandNoticeFailed=true) }
             return false
         }
@@ -477,7 +485,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         val fullText="/goal $clean"
         if("send" !in caps.sendModes || fullText.length>info.params.maxText) return false
         if(!foreground || !s.ready || !s.control.available) return false
-        if(s.control.running || isCompacting(controlRaw)) {
+        if(s.control.running || deskRecord(k)?.works == true || isCompacting(controlRaw)) {
             update(k) { it.copy(commandNotice="请等当前轮次结束后再设定目标。",commandNoticeFailed=true) }
             return false
         }
@@ -531,10 +539,11 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         if(!synthetic) writes.withLock { persistent.draft(to,next);persistent.draft(from,"") }
     }
     /** Re-reads the source state once, e.g. after a question card was answered or Codex's "刷新 ›". */
-    fun refreshControl() {
+    fun refreshControl(fresh:Boolean=true) {
         val k=key ?: return;val service=api ?: return;val t=token
+        if(!foreground) return
         scope.launch {
-            try { val fresh=service.control(k.device,k.chat);if(t==token) { applyControl(k,fresh);seen(k) } }
+            try { val now=service.control(k.device,k.chat,fresh=fresh);if(t==token) { applyControl(k,now);seen(k) } }
             catch(e:CancellationException) { throw e } catch(_:Exception) { }
         }
     }
@@ -577,12 +586,16 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         val controlRaw=runCatching { JSONObject(s.control.raw) }.getOrDefault(JSONObject())
         val caps=snap.capsAt(k.app,controlRaw)
         if (action == "send" && caps.sendModes.isEmpty()) return
+        // 遥应二代: the computer's own record says whether it works, and it takes words whatever window is open there.
+        val rec=if(action=="send" && !planned) deskRecord(k) else null
+        val running=rec?.works ?: s.control.running
+        val turn=s.control.turn
         // A2：控制态里有 capabilities_now 时计划模式看此刻 settings 里有没有 mode，老电脑保持 Codex 布局的旧规则。
         val canPlan=if(hasCapsNow(controlRaw)) "mode" in caps.settings else isCodexLayout(k.app)
         // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
-        val reachable=s.control.available || action=="send" && !planned && !promote && sendsWhileAway(k.app,snap)
+        val reachable=s.control.available || rec!=null || action=="send" && !planned && !promote && sendsWhileAway(k.app,snap)
         if(!foreground || !s.ready || !reachable || !inFlight.add(k)) return
-        val canSendNow=if(queue) ("queue" in caps.sendModes && caps.queue && s.control.queueAvailable) else if(s.control.running) ("steer" in caps.sendModes || "send" in caps.sendModes) else ("send" in caps.sendModes)
+        val canSendNow=if(rec!=null) true else if(queue) ("queue" in caps.sendModes && caps.queue && s.control.queueAvailable) else if(s.control.running) ("steer" in caps.sendModes || "send" in caps.sendModes) else ("send" in caps.sendModes)
         val invalidStop=action=="stop" && (!caps.stop || !s.control.running || (isCodexLayout(k.app) && (s.control.turn.isBlank() || isCompacting(controlRaw))) || (expectedTurn.isNotBlank() && expectedTurn!=s.control.turn))
         if(action=="send" && !planned && (!canSendNow || (s.draft.isBlank() && !hasExtras) || s.draft.trim().length>info.params.maxText) || invalidStop || promote && (!s.control.running || (!caps.steer && "steer" !in caps.sendModes)) || planned && (!canPlan || s.control.running)) { inFlight.remove(k);return }
         // 11-16: the page follows the bottom again as soon as you send (the bubble comes once its copy is written).
@@ -599,7 +612,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                 val settings=codexSelectDefaultMode(bound.optJSONObject("settings") ?: current,current,models)
                 body.put("request_id",rid).put("text","请执行这份计划。").put("intent","auto").put("plan_id",plan).put("attachments",org.json.JSONArray())
                     .put("settings",settings).put("expected_settings",bound.optJSONObject("expected_settings") ?: current)
-            } else { body.put("request_id",rid).put("text",s.draft.trim()).put("intent",if(queue) "queue" else if(s.control.running) "steer" else "auto");if(s.control.running) body.put("expected_turn",s.control.turn) }
+            } else { body.put("request_id",rid).put("text",s.draft.trim()).put("intent",if(queue) (if(rec!=null) "after_turn" else "queue") else if(running) "steer" else "auto");if(running && rec==null) body.put("expected_turn",turn) }  // the record's name for a turn is the screen's, not the assistant's
             "stop" -> body.put("operation_id",rid).put("turn_id",s.control.turn)
             "queue-action" -> { body.put("request_id",rid).put("message_id",message).put("action",if(promote) "promote" else "cancel");if(promote) body.put("expected_turn",s.control.turn) }
         }
@@ -613,7 +626,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
             }
         }
         val text=when { planned -> "执行计划";action=="send" -> s.draft;action=="stop" -> "停止当前轮次";promote -> "立即补充";else -> "取消排队" }
-        val record=Submission(rid,k.scope,k.device,app=k.app,chat=k.chat,text=text,action=action,turn=s.control.turn,body=body.toString())
+        val record=Submission(rid,k.scope,k.device,app=k.app,chat=k.chat,text=text,action=action,turn=turn,body=body.toString())
         val synthetic=fixture
         // The draft version and the binding are taken now: edits made while the request starts are newer than it.
         val binding=token;val version=draftVersions[k] ?: 0
@@ -649,6 +662,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                 it.copy(draft=if(clear) "" else it.draft,draftReset=it.draftReset+if(clear) 1 else 0,submissions=listOf(record)+it.submissions)
             }
             val apiRoute=if(action=="command") "send" else action
+            if(action=="send") settled(k)
             val clock=TimeSource.Monotonic.markNow()
             val result=service.command(k.device,apiRoute,body)
             val roundtrip=clock.elapsedNow().inWholeMilliseconds
@@ -664,6 +678,8 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
             // 11-27 S3: a send or 立即补充 is timed here, where the network really is. 重发 counts too, for the next one.
             if(action=="send" || action=="queue-action" && body.string("action")=="promote") rememberTiming(k,record.request,roundtrip,result)
             val commandReply=action=="command" || result.string("intent")=="command"
+            // The computer's own clock: by it the message is found again in the conversation's record (Outbox.kt).
+            val taken=JSONObject(record.body).apply { if(result.optLong("accepted_at")>0) put(AcceptedAt,result.optLong("accepted_at")) }
             if(commandReply) {
                 val accepted=result.optBoolean("accepted",result.optBoolean("ok",true))
                 val note=result.string("text").ifBlank { if(accepted) "命令已执行" else "命令未执行" }
@@ -671,16 +687,14 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                 if(binding==token) update(k) { it.copy(commandNotice=note,commandNoticeFailed=!accepted,commandNoticeId=record.request) }
             } else if(action=="send" && isClaudeLayout(k.app) && result.optBoolean("pressed")) {
                 // The computer pressed Enter in Claude's box. Whether Claude read it is then looked for in its record (web chat/check).
-                val pressed=record.copy(label="已接收",body=JSONObject(record.body).put(ClaudeOffset,result.optLong("offset")).put(ClaudeCheckText,result.string("check_text").ifBlank { body.string("text") }).toString())
+                val pressed=record.copy(label="已接收",body=taken.put(ClaudeOffset,result.optLong("offset")).put(ClaudeCheckText,result.string("check_text").ifBlank { body.string("text") }).toString())
                 save(pressed,synthetic)
-                accepted(k)
                 markSteerAccepted(k,pressed)
                 scope.launch { confirmClaude(pressed,service,synthetic) }
             } else {
                 val label=if(action=="stop" && result.optBoolean("ended")) "该轮已结束" else receiptLabel(result.string("delivery_state").ifBlank { if(result.optBoolean("accepted")) "accepted" else "unknown" },result,action)
-                val saved=record.copy(label=label)
+                val saved=record.copy(label=label,body=if(action=="send") taken.toString() else record.body)
                 save(saved,synthetic)
-                if (action == "send" && label in setOf("已接收", "已排队", "已送达")) accepted(k)
                 // 11-27 S5: the waiting line's seconds start when the computer's answer says it took the steer.
                 markSteerAccepted(k,saved)
             }
@@ -731,8 +745,19 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
         if(k!=ChatKey(record.scope,record.device,record.chat,record.app) || record.label!="已接收" || !isSteerSend(record)) return
         val raw=runCatching { JSONObject(state.value.control.raw) }.getOrDefault(JSONObject())
         if(!canKillCommand(raw) || state.value.killBusy) return
+        endCommand(k,service,record.turn,record.request)
+    }
+    /** The same for words the computer keeps itself (遥应二代), wherever they were written. */
+    fun killCommand(rec:DeskRecord, expectedTurn:String = state.value.control.turn) {
+        val k=key ?: return;val service=api ?: return
+        val current = deskRecord(k) ?: return
+        if (!foreground || current.turn != rec.turn || !current.works || current.stopping || expectedTurn != state.value.control.turn) return
+        if(rec.key!="${k.app}:${k.chat}" || state.value.killBusy || !canKillCommand(runCatching { JSONObject(state.value.control.raw) }.getOrDefault(JSONObject()))) return
+        endCommand(k,service,state.value.control.turn,"")
+    }
+    private fun endCommand(k:ChatKey,service:ReadApi,turn:String,request:String) {
         val body=JSONObject().put("id",k.chat)
-        if(record.turn.isNotBlank()) body.put("turn_id",record.turn)
+        if(turn.isNotBlank()) body.put("turn_id",turn)
         val binding=token
         update(k) { it.copy(killBusy=true,killNote="",killFailed=false) }
         scope.launch {
@@ -741,7 +766,7 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
                 val result=service.command(k.device,"kill-command",body)
                 val roundtrip=clock.elapsedNow().inWholeMilliseconds
                 if(!result.optBoolean("ok",true)) throw ServiceFailure(409,detail=result.string("text").ifBlank { "电脑没能结束这条命令" })
-                rememberTiming(k,record.request,roundtrip,result)
+                if(request.isNotEmpty()) rememberTiming(k,request,roundtrip,result)
                 if(binding==token) update(k) { it.copy(killNote="已结束命令，正在插话…",killFailed=false) }
                 // The command is gone now: read the state again so the button goes with it.
                 val control=runCatching { service.control(k.device,k.chat) }.getOrNull()
@@ -806,7 +831,8 @@ class ChatController(private val scope:CoroutineScope,private val persistent:Rea
             val receipt=try { service.receipt(record.device,record.chat,record.request) }
                 catch(e:CancellationException) { throw e }
                 catch(_:Exception) { null }
-            if(receipt!=null && receipt.string("state")=="unknown" && receipt.optBoolean("missing")) {
+            if(receipt!=null && receipt.string("state")=="unknown" && receipt.optBoolean("missing") &&
+                receipt.string("request_id").let { it.isBlank() || it==record.request }) {
                 val body=JSONObject(record.body).apply { remove(ReceiptUnknownKey) }
                 save(record.copy(label=MissingLabel,body=body.toString()),synthetic)
                 return if(report) checkResultText("unknown",true,MissingLabel) else null

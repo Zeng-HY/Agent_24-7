@@ -136,7 +136,7 @@ fun ZipPage(data: JSONObject) {
         LazyColumn(Modifier.fillMaxSize()) {
             items(rows) { entry ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(entry.string("name"), style = MaterialTheme.typography.bodyMedium, color = p.text, modifier = Modifier.weight(1f), maxLines = 2)
+                    Text(entry.string("name"), style = MaterialTheme.typography.bodyMedium, color = p.text, modifier = Modifier.weight(1f))
                     if (!entry.optBoolean("dir")) Text(fileSize(entry.optLong("size")), style = MaterialTheme.typography.note, color = p.muted)
                 }
             }

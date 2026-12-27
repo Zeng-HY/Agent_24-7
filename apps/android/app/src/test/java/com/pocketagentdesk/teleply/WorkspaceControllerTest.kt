@@ -91,6 +91,66 @@ class WorkspaceControllerTest {
         assertEquals(emptyList<String>(), droppedUris(emptyList(), own))
     }
 
+    @Test fun dropRejectsDisguisedPrivateProvidersBeforeReading() {
+        val own = "com.pocketagentdesk.teleply"
+        val upper = own.uppercase()
+        val external = "content://10@other.documents/document/a%2Fb"
+        assertEquals(listOf(external), droppedUris(listOf(
+            "content://$own.files?name=x", "content://$own#fragment",
+            "content://10@$own.files/private", "content://$upper.files/private",
+            "content://$own%2efiles/private", "content://10%40$own.files/private",
+            "content://$own.files\\@other/path", "content://$own.files@other/path",
+            "content://?query", "android.resource://$own/raw/data", external,
+        ), own))
+    }
+
+    @Test fun missingOrFailedGrantsDoNotAuthorizeOtherItemsInTheBatch() {
+        val granted = grantedAttachments(listOf("first", "denied", "failed", "last")) {
+            if (it == "failed") throw SecurityException()
+            it != "denied"
+        }
+        assertEquals(listOf("first", "last"), granted)
+    }
+
+    @Test fun attachmentRequiresTheSameWritableConversationAtDropOrPickerReturn() {
+        val owner = ChatKey("scope", "pc", "chat")
+        val ws = WorkspaceState(key = owner, ready = true)
+        val chat = ComposerState(key = owner)
+        fun allowed(state: WorkspaceState = ws, input: ComposerState = chat, side: Boolean = false) =
+            canAttachPhoneFiles(owner, state, input, AgentCatalogSnapshot.Builtin, side)
+        assertTrue(allowed())
+        assertFalse(allowed(ws.copy(ready = false)))
+        assertFalse(allowed(ws.copy(key = owner.copy(device = "another"))))
+        assertFalse(allowed(input = chat.copy(key = owner.copy(chat = "another"))))
+        assertFalse(allowed(side = true))
+        for (caps in listOf("""{"attachments":false}""", """{"send_modes":[]}""")) {
+            assertFalse(allowed(input = chat.copy(control = Control(raw = """{"capabilities_now":$caps}"""))))
+        }
+        val waiting = owner.copy(chat = "new:pending")
+        assertFalse(canAttachPhoneFiles(waiting, ws.copy(key = waiting), chat.copy(key = waiting), AgentCatalogSnapshot.Builtin, false))
+    }
+
+    @Test fun firstMessageRequiresBothNewAndPhoneAttachmentCapabilities() {
+        val owner = ChatKey("scope", "pc", "@new")
+        val ws = WorkspaceState(key = owner, ready = true, pane = "new")
+        fun allowed(state: WorkspaceState = ws, catalog: AgentCatalogSnapshot = AgentCatalogSnapshot.Builtin) =
+            canAttachPhoneFiles(owner, state, ComposerState(), catalog, false)
+        assertTrue(allowed())
+        assertFalse(allowed(ws.copy(pane = null)))
+        assertFalse(allowed(ws.copy(busy = true)))
+        fun manifest(files: Boolean, first: Boolean) = AgentCatalogSnapshot(listOf(AgentInfo(owner.app,
+            caps = AgentCapabilities(attachments = files, newAttachments = first))))
+        assertTrue(allowed(catalog = manifest(true, true)))
+        assertFalse(allowed(catalog = manifest(true, false)))
+        assertFalse(allowed(catalog = manifest(false, true)))
+    }
+
+    @Test fun fullDraftSkipsBothKindsWithoutReplacingExistingAttachments() {
+        val plan = pickPlan(listOf("a" to false, "b" to true), images = 6, files = PHONE_FILES, maxImages = 5)
+        assertTrue(plan.take.isEmpty())
+        assertEquals("这条消息最多 5 张图片，另外 1 张没加；这条消息最多从手机传 10 个文件，另外 1 个没加", plan.note)
+    }
+
     /** 10-27: a Claude press whose reply was lost. 核对上次操作 reads Claude again and settles it with what it found; nothing is pressed again. */
     @Test fun aLostClaudePressIsCheckedAndSettledWithoutPressingAgain()=runTest {
         val claude=key.copy(app="claude");val api=ClaudePressApi();val shown=mutableListOf<JSONObject>()
