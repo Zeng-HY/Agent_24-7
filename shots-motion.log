@@ -1,0 +1,250 @@
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild test-without-building -xctestrun apps/ios/build/dd/Build/Products/Teleply_iphonesimulator26.5-arm64.xctestrun -destination "platform=iOS Simulator,id=5BE88E82-DDE6-4997-8300-42700B0FD914" -parallel-testing-enabled NO "-only-testing:TeleplyUITests/DeskTour/testMotion"
+
+2026-12-27 17:08:01.697 xcodebuild[14276:45219] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+2026-12-27 17:08:01.764 xcodebuild[14276:45219] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:iOS Simulator, arch:arm64, id:5BE88E82-DDE6-4997-8300-42700B0FD914, OS:26.5, name:iPhone 17 Pro Max }
+{ platform:iOS Simulator, arch:x86_64, id:5BE88E82-DDE6-4997-8300-42700B0FD914, OS:26.5, name:iPhone 17 Pro Max }
+2026-12-27 17:08:09.808 xcodebuild[14276:45219] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+2026-12-27 17:08:37.932814+0000 TeleplyUITests-Runner[15554:48373] [Default] Running tests...
+objc[15554]: Class UIAccessibilityLoaderWebShared is implemented in both /Library/Developer/CoreSimulator/Volumes/iOS_23F77/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebCore.axbundle/WebCore (0x1083d8310) and /Library/Developer/CoreSimulator/Volumes/iOS_23F77/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebKit.axbundle/WebKit (0x10888c398). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'Selected tests' started at 2026-12-27 17:08:45.456.
+Test Suite 'TeleplyUITests.xctest' started at 2026-12-27 17:08:45.457.
+Test Suite 'DeskTour' started at 2026-12-27 17:08:45.457.
+Test Case '-[TeleplyUITests.DeskTour testMotion]' started.
+    t =     0.00s Start Test at 2026-12-27 17:08:45.459
+    t =     0.15s Set Up
+    t =     0.16s Open com.pocketagentdesk.teleply
+    t =     0.16s     Launch com.pocketagentdesk.teleply
+2026-12-27 17:08:46.672 xcodebuild[14276:45219] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:08:46.672 xcodebuild[14276:45219] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =     8.30s         Setting up automation session
+    t =    12.66s         Wait for com.pocketagentdesk.teleply to idle
+    t =    15.48s Checking existence of `"进入示例" Button`
+    t =    18.95s Checking existence of `"进入示例" Button`
+    t =    19.51s Find the "进入示例" Button
+    t =    21.45s Tap "进入示例" Button
+    t =    21.46s     Wait for com.pocketagentdesk.teleply to idle
+    t =    21.47s     Find the "进入示例" Button
+    t =    21.67s     Check for interrupting elements affecting "进入示例" Button
+    t =    21.79s     Synthesize event
+    t =    22.25s     Wait for com.pocketagentdesk.teleply to idle
+    t =    23.20s Checking existence of `"home" Any`
+    t =    24.31s Checking existence of `Button (First Match)`
+    t =    24.69s Checking existence of `Button (First Match)`
+    t =    25.14s Find the Button (First Match)
+    t =    26.35s Tap "连接家里的电脑" Button
+    t =    26.35s     Wait for com.pocketagentdesk.teleply to idle
+    t =    26.54s     Find the "连接家里的电脑" Button
+    t =    27.59s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =    27.91s     Synthesize event
+    t =    28.42s     Wait for com.pocketagentdesk.teleply to idle
+    t =    29.57s Checking existence of `"home" Any`
+    t =    31.93s Checking existence of `"home.thing.obj:paper" Any`
+    t =    33.72s Checking existence of `"home.all" Any`
+    t =    37.78s Find the "home.all" Any
+    t =    41.11s Tap "home.all" Button
+    t =    41.11s     Wait for com.pocketagentdesk.teleply to idle
+    t =    47.84s     Find the "home.all" Button
+    t =    48.34s     Check for interrupting elements affecting "home.all" Button
+    t =    48.52s     Synthesize event
+    t =    48.86s     Wait for com.pocketagentdesk.teleply to idle
+    t =    49.56s Checking existence of `"all.sort.who" Any`
+    t =    49.99s Find the "all.sort.who" Any
+    t =    50.43s Tap "all.sort.who" Button
+    t =    50.43s     Wait for com.pocketagentdesk.teleply to idle
+    t =    50.48s     Find the "all.sort.who" Button
+    t =    50.72s     Check for interrupting elements affecting "all.sort.who" Button
+    t =    51.24s     Synthesize event
+    t =    51.72s     Wait for com.pocketagentdesk.teleply to idle
+    t =    52.29s Checking existence of `"all.sort.state" Any`
+    t =    52.42s Find the "all.sort.state" Any
+    t =    52.82s Tap "all.sort.state" Button
+    t =    52.82s     Wait for com.pocketagentdesk.teleply to idle
+    t =    52.83s     Find the "all.sort.state" Button
+    t =    52.95s     Check for interrupting elements affecting "all.sort.state" Button
+    t =    53.59s     Synthesize event
+    t =    54.00s     Wait for com.pocketagentdesk.teleply to idle
+    t =    54.50s Checking existence of `"home.all" Any`
+    t =    54.80s Find the "home.all" Any
+    t =    55.03s Tap "home.all" Button
+    t =    55.03s     Wait for com.pocketagentdesk.teleply to idle
+    t =    55.07s     Find the "home.all" Button
+    t =    55.40s     Check for interrupting elements affecting "home.all" Button
+    t =    56.16s     Synthesize event
+    t =    56.65s     Wait for com.pocketagentdesk.teleply to idle
+    t =    57.31s Checking existence of `"home.unfold.obj:paper" Any`
+    t =    58.41s Find the "home.unfold.obj:paper" Any
+    t =    59.40s Tap "home.unfold.obj:paper" Button
+    t =    59.40s     Wait for com.pocketagentdesk.teleply to idle
+    t =    59.49s     Find the "home.unfold.obj:paper" Button
+    t =    60.66s     Check for interrupting elements affecting "home.unfold.obj:paper" Button
+    t =    61.38s     Synthesize event
+    t =    61.77s     Wait for com.pocketagentdesk.teleply to idle
+    t =    62.30s Checking existence of `"home.unfold.obj:paper" Any`
+    t =    62.84s Find the "home.unfold.obj:paper" Any
+    t =    63.24s Tap "home.unfold.obj:paper" Button
+    t =    63.24s     Wait for com.pocketagentdesk.teleply to idle
+    t =    63.28s     Find the "home.unfold.obj:paper" Button
+    t =    63.62s     Check for interrupting elements affecting "home.unfold.obj:paper" Button
+    t =    64.52s     Synthesize event
+    t =    65.21s     Wait for com.pocketagentdesk.teleply to idle
+    t =    65.68s Checking existence of `"home.bar.text" Any`
+    t =    66.23s Find the "home.bar.text" Any
+    t =    66.68s Tap "home.bar.text" Button
+    t =    66.68s     Wait for com.pocketagentdesk.teleply to idle
+    t =    66.77s     Find the "home.bar.text" Button
+    t =    67.68s     Check for interrupting elements affecting "home.bar.text" Button
+    t =    69.08s     Synthesize event
+    t =    69.47s     Wait for com.pocketagentdesk.teleply to idle
+    t =    73.10s Checking existence of `"home.field" Any`
+    t =    87.57s Find the "home.field" Any
+    t =    89.30s Tap "home.field" TextField
+    t =    89.30s     Wait for com.pocketagentdesk.teleply to idle
+    t =    89.31s     Find the "home.field" TextField
+    t =    90.41s     Check for interrupting elements affecting "home.field" TextField
+    t =    90.74s     Synthesize event
+    t =    91.07s     Wait for com.pocketagentdesk.teleply to idle
+    t =    91.09s Checking existence of `"Continue" Button`
+    t =    91.24s Find the "Continue" Button
+    t =    91.63s Tap "Continue" Button
+    t =    91.64s     Wait for com.pocketagentdesk.teleply to idle
+    t =    95.41s     Find the "Continue" Button
+    t =    95.63s     Check for interrupting elements affecting "Continue" Button
+    t =    96.03s     Synthesize event
+    t =    96.37s     Wait for com.pocketagentdesk.teleply to idle
+    t =    96.37s Type '论文' into "home.field" TextField
+    t =    96.37s     Wait for com.pocketagentdesk.teleply to idle
+    t =    96.38s     Find the "home.field" TextField
+    t =    97.67s     Check for interrupting elements affecting "home.field" TextField
+    t =    97.98s     Synthesize event
+    t =    98.22s     Wait for com.pocketagentdesk.teleply to idle
+    t =    99.30s Checking existence of `"home" Any`
+    t =   100.43s Swipe down "home" Any
+    t =   100.44s     Wait for com.pocketagentdesk.teleply to idle
+    t =   106.23s     Find the "home" Any
+    t =   107.53s     Check for interrupting elements affecting "home" ScrollView
+    t =   107.79s     Synthesize event
+    t =   108.37s     Wait for com.pocketagentdesk.teleply to idle
+    t =   108.84s Checking existence of `"home" Any`
+    t =   109.90s Swipe up "home" Any
+    t =   109.90s     Wait for com.pocketagentdesk.teleply to idle
+    t =   109.91s     Find the "home" Any
+    t =   110.47s     Check for interrupting elements affecting "home" ScrollView
+    t =   110.69s     Synthesize event
+    t =   111.23s     Wait for com.pocketagentdesk.teleply to idle
+    t =   111.72s Checking existence of `"home.answer.1200" Any`
+    t =   115.97s Waiting 5.0s for "home.answer.1200" Any to exist
+    t =   117.01s     Checking `Expect predicate `existsNoRetry == 1` for object "home.answer.1200" Any`
+    t =   117.01s         Checking existence of `"home.answer.1200" Any`
+    t =   117.97s         Capturing element debug description
+    t =   118.99s     Checking `Expect predicate `existsNoRetry == 1` for object "home.answer.1200" Any`
+    t =   118.99s         Checking existence of `"home.answer.1200" Any`
+    t =   120.11s         Capturing element debug description
+    t =   120.97s     Checking `Expect predicate `existsNoRetry == 1` for object "home.answer.1200" Any`
+    t =   120.97s         Checking existence of `"home.answer.1200" Any`
+    t =   121.26s         Capturing element debug description
+    t =   121.26s     Checking existence of `"home.answer.1200" Any`
+    t =   122.52s Collecting debug information to assist test failure triage
+    t =   122.53s     Requesting snapshot of accessibility hierarchy for app with pid 15949
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing home.answer.1200
+    t =   123.18s Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   123.76s Waiting 5.0s for "home.thing.deepseek:rent" Any to exist
+    t =   124.78s     Checking `Expect predicate `existsNoRetry == 1` for object "home.thing.deepseek:rent" Any`
+    t =   124.78s         Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   125.21s         Capturing element debug description
+    t =   125.86s     Checking `Expect predicate `existsNoRetry == 1` for object "home.thing.deepseek:rent" Any`
+    t =   125.90s         Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   127.83s         Capturing element debug description
+    t =   128.76s     Checking `Expect predicate `existsNoRetry == 1` for object "home.thing.deepseek:rent" Any`
+    t =   128.76s         Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   129.07s         Capturing element debug description
+    t =   129.08s     Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   129.96s Collecting debug information to assist test failure triage
+    t =   129.96s     Requesting snapshot of accessibility hierarchy for app with pid 15949
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing home.thing.deepseek:rent
+    t =   130.09s Checking existence of `"home.capsule.0" Any`
+    t =   130.52s Waiting 5.0s for "home.capsule.0" Any to exist
+    t =   131.59s     Checking `Expect predicate `existsNoRetry == 1` for object "home.capsule.0" Any`
+    t =   131.59s         Checking existence of `"home.capsule.0" Any`
+    t =   131.92s         Capturing element debug description
+    t =   132.57s     Checking `Expect predicate `existsNoRetry == 1` for object "home.capsule.0" Any`
+    t =   132.57s         Checking existence of `"home.capsule.0" Any`
+    t =   132.94s         Capturing element debug description
+    t =   133.53s     Checking `Expect predicate `existsNoRetry == 1` for object "home.capsule.0" Any`
+    t =   133.53s         Checking existence of `"home.capsule.0" Any`
+    t =   134.10s         Capturing element debug description
+    t =   134.53s     Checking `Expect predicate `existsNoRetry == 1` for object "home.capsule.0" Any`
+    t =   134.53s         Checking existence of `"home.capsule.0" Any`
+    t =   135.30s         Capturing element debug description
+    t =   135.53s     Checking `Expect predicate `existsNoRetry == 1` for object "home.capsule.0" Any`
+    t =   135.53s         Checking existence of `"home.capsule.0" Any`
+    t =   135.83s         Capturing element debug description
+    t =   135.83s     Checking existence of `"home.capsule.0" Any`
+    t =   136.56s Collecting debug information to assist test failure triage
+    t =   136.56s     Requesting snapshot of accessibility hierarchy for app with pid 15949
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing home.capsule.0
+    t =   136.65s Checking existence of `"page.bar" Any`
+    t =   137.15s Waiting 5.0s for "page.bar" Any to exist
+    t =   138.18s     Checking `Expect predicate `existsNoRetry == 1` for object "page.bar" Any`
+    t =   138.18s         Checking existence of `"page.bar" Any`
+    t =   138.73s         Capturing element debug description
+    t =   139.15s     Checking `Expect predicate `existsNoRetry == 1` for object "page.bar" Any`
+    t =   139.15s         Checking existence of `"page.bar" Any`
+    t =   139.58s         Capturing element debug description
+    t =   140.19s     Checking `Expect predicate `existsNoRetry == 1` for object "page.bar" Any`
+    t =   140.19s         Checking existence of `"page.bar" Any`
+    t =   140.66s         Capturing element debug description
+    t =   141.16s     Checking `Expect predicate `existsNoRetry == 1` for object "page.bar" Any`
+    t =   141.16s         Checking existence of `"page.bar" Any`
+    t =   141.49s         Capturing element debug description
+    t =   142.15s     Checking existence of `"page.bar" Any`
+    t =   148.25s Collecting debug information to assist test failure triage
+    t =   148.25s     Requesting snapshot of accessibility hierarchy for app with pid 15949
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing page.bar
+    t =   164.49s Checking existence of `"page.bar.text" Any`
+    t =   195.68s Checking existence of `"page.bar.text" Any` (retry 1)
+    t =   215.92s Waiting 5.0s for "page.bar.text" Any to exist
+    t =   216.96s     Checking `Expect predicate `existsNoRetry == 1` for object "page.bar.text" Any`
+    t =   216.96s         Checking existence of `"page.bar.text" Any`
+    t =   218.20s         Capturing element debug description
+    t =   218.93s     Checking `Expect predicate `existsNoRetry == 1` for object "page.bar.text" Any`
+    t =   218.93s         Checking existence of `"page.bar.text" Any`
+    t =   220.02s         Capturing element debug description
+    t =   220.93s     Checking `Expect predicate `existsNoRetry == 1` for object "page.bar.text" Any`
+    t =   220.93s         Checking existence of `"page.bar.text" Any`
+    t =   221.23s         Capturing element debug description
+    t =   221.23s     Checking existence of `"page.bar.text" Any`
+    t =   222.00s Collecting debug information to assist test failure triage
+    t =   222.00s     Requesting snapshot of accessibility hierarchy for app with pid 15949
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing page.bar.text
+    t =   222.13s Get all elements bound by index for: Descendants matching type Button
+    t =   222.65s Tear Down
+Test Case '-[TeleplyUITests.DeskTour testMotion]' failed (223.474 seconds).
+Test Suite 'DeskTour' failed at 2026-12-27 17:12:28.934.
+	 Executed 1 test, with 5 failures (0 unexpected) in 223.474 (223.477) seconds
+Test Suite 'TeleplyUITests.xctest' failed at 2026-12-27 17:12:28.935.
+	 Executed 1 test, with 5 failures (0 unexpected) in 223.474 (223.478) seconds
+Test Suite 'Selected tests' failed at 2026-12-27 17:12:28.935.
+	 Executed 1 test, with 5 failures (0 unexpected) in 223.474 (223.480) seconds
+2026-12-27 17:13:10.661 xcodebuild[14276:45219] [MT] IDETestOperationsObserverDebug: 300.792 elapsed -- Testing started completed.
+2026-12-27 17:13:10.662 xcodebuild[14276:45219] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-27 17:13:10.662 xcodebuild[14276:45219] [MT] IDETestOperationsObserverDebug: 300.792 sec, +300.792 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/Library/Developer/Xcode/DerivedData/Teleply-dwrvdddcvbgazdfzgeedquqbtxuu/Logs/Test/Test-Teleply-2026.12.27_17-08-01-+0000.xcresult
+
+Failing tests:
+	DeskTour.testMotion()
+	DeskTour.testMotion()
+	DeskTour.testMotion()
+	DeskTour.testMotion()
+	DeskTour.testMotion()
+
+** TEST EXECUTE FAILED **
+
+Testing started
+IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver
+218 pictures from 321 seconds

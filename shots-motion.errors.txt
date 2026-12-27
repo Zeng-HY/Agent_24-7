@@ -1,0 +1,6 @@
+246:** TEST EXECUTE FAILED **
+152:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing home.answer.1200
+188:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing home.capsule.0
+167:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing home.thing.deepseek:rent
+206:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing page.bar
+222:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testMotion] : failed - Missing page.bar.text
