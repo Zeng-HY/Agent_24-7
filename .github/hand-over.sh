@@ -15,4 +15,4 @@ git init -q .
 git checkout -q -b results
 git add -A
 git -c user.name="iPhone check" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "$WHAT $ENDED ${GITHUB_SHA:0:8}"
-git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ios-desk-results-${WHAT}"
+git push -q "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ios-gold27-results-${GITHUB_SHA:0:8}-${WHAT}"

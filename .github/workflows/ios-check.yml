@@ -1,21 +1,21 @@
 # Compiles the native iPhone app (apps/ios), runs its tests and draws its pages on GitHub's own machines, which cost nothing for a
-# public repository. Only a push to ios-desk-check starts it, and it never signs, uploads or publishes an app. What it found goes to
-# branches named ios-desk-results-*, so that it can be read with git alone.
+# public repository. Only a push to ios-gold27-check starts it, and it never signs, uploads or publishes an app. What it found goes to
+# branches named ios-gold27-results-*, so that it can be read with git alone.
 # Macs are scarce at GitHub: a job that gets none within 15 minutes is dropped. xcode-27 has what the TestFlight build uses, but its
 # iOS 27 simulators hang as soon as a test touches them, even with a page of plain rows (12-27): it only compiles. All walks are iOS 26's,
 # on the Intel Macs: free for public repositories like the others, and with a queue of their own.
 # Marks in the commit message: none: the core and the compiler. "[fingers]": also the simulated finger. "[shots]": the finger and all
 # pictures. "[core]": only the Linux job. "[probe]": only the page of plain rows.
-name: iPhone check
+name: Teleply iOS gold check
 on:
   push:
-    branches: [ios-desk-check]
+    branches: [ios-gold27-check]
 permissions:
   contents: write
 concurrency:
   # "[core]" and "[probe]" do not stop the Macs of the push before them.
-  group: ios-check-${{ (contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[probe]')) && github.run_id || 'all' }}
-  cancel-in-progress: true
+  group: ios-gold27-check-${{ github.sha }}
+  cancel-in-progress: false
 jobs:
   core:
     name: TeleplyCore and its tests (Linux)
