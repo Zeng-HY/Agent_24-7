@@ -1,0 +1,5 @@
+185:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=556::    testFingerFolder, failed - The menu of folders closed by itself
+186:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=558::    testFingerFolder, failed - Choosing a folder closed the text box
+188:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=609::    testFingerPage, failed - The swipe back is gone
+192:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=868::    testFingerSideways, failed - Cannot tap home.line.claude:paper
+189:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=911::    testFingerPage, failed - The swipe back also opened a conversation
