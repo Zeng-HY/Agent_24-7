@@ -1,0 +1,272 @@
+import Foundation
+import Testing
+@testable import TeleplyModel
+@testable import TeleplyState
+
+// DeskComputer already understands desk paths. Give it the entire original device path for the other routes.
+private struct HomeTransport: RelayStreamingTransport {
+    let computer: DeskComputer
+
+    func send(_ request: RelayRequest) async throws -> RelayResponse {
+        if request.url.path.contains("/api/desk/") { return try await computer.send(request) }
+        var parts = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
+        parts?.path = "/api/desk" + request.url.path
+        guard let url = parts?.url else { throw DeskComputer.Cut() }
+        var copy = request
+        copy.url = url
+        return try await computer.send(copy)
+    }
+
+    func stream(_ request: RelayRequest) async throws -> RelayStream { try await computer.stream(request) }
+}
+
+@MainActor
+struct HomeFlowTests {
+    let computer = DeskComputer()
+    let time = HandPacer()
+    let store = LocalStore(folder: temporaryFolder())
+    let pc = String(repeating: "a", count: 32)
+    let id = String(repeating: "c", count: 32)
+    let item = DeskItem(key: "codex:a", title: "Draft")
+    let suite = UUID().uuidString
+
+    private var key: ChatKey { ChatKey(scope: "scope", device: pc, app: "codex", chat: "a") }
+    private func bodies(_ route: String) -> [JSONValue] {
+        if route.hasPrefix("desk/") { return computer.bodies(String(route.dropFirst(5))) }
+        return computer.bodies("d/" + pc + "/api/" + route)
+    }
+
+    private func model(_ record: String = DeskComputer.rec()) throws -> AppModel {
+        let transport = HomeTransport(computer: computer), clock = time
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let services = AppServices(store: store, vault: MemoryCookieVault(), transport: transport, demo: { transport },
+                                   pacer: clock, now: { clock.now })
+        let model = AppModel(services: services, groupingDefaults: defaults)
+        model.scope = key.scope
+        model.device = Computer(id: pc, label: "Desk", connectable: true)
+        model.screen = .chats
+        model.foreground = false
+        model.agentsFor = pc
+        model.agentsAsking = true
+        model.sources = SourceInfo(device: pc, apps: ["codex", "claude", "deepseek"])
+        model.live()
+        model.desk.take(DeskFrame(name: "snapshot", data: jsonValue(DeskComputer.picture([record]))), pc)
+        return model
+    }
+
+    @Test func chatKeepsDraftAndUsesTheSameReceipt() async throws {
+        computer.answers { route, body in
+            guard route.hasSuffix("/codex/send") else { return DeskComputer.yes() }
+            return DeskComputer.yes(#","request_id":"\#(body["request_id"].string())","accepted":true"#)
+        }
+        let model = try model()
+        await store.setDraft(key, "half")
+        let words = SayBox.Words(id: id, target: .chat(item, quote: "part"), text: "continue")
+        #expect(await model.deliver(words) == nil)
+        let body = try #require(bodies("codex/send").first)
+        #expect(body["id"].string() == "a" && body["request_id"].string() == id)
+        #expect(body["intent"].string() == "steer" && body["text"].string() == "> part\n\ncontinue")
+        #expect(body["attachments"] == [] && body["references"] == [] && body.has("client_sent_ms"))
+        #expect(model.chat == nil && model.conversation.key == nil)
+        #expect(await store.draft(key) == "half")
+        #expect(await model.deliver(words) == nil)
+        let saved = await store.submissions(key)
+        #expect(saved.map(\.request) == [id])
+        #expect(bodies("codex/send").count == 2)
+    }
+
+    @Test func answersOnlyWhileTheCardIsHere() async throws {
+        let model = try model(DeskComputer.asking)
+        let words = SayBox.Words(id: id, target: .answer(item, qid: "codex:a:q"), text: "yes")
+        #expect(await model.deliver(words) == nil)
+        let body = try #require(bodies("desk/answer").first)
+        #expect(body["key"].string() == item.key && body["qid"].string() == "codex:a:q")
+        #expect(body["pending_id"].string() == "p1" && body["text"].string() == "yes")
+        #expect(await model.deliver(words) != nil)
+        #expect(bodies("desk/answer").count == 1 && model.chat == nil)
+    }
+
+    @Test func newJobAndItsFolder() async throws {
+        let model = try model()
+        defer { model.groupingDefaults.removePersistentDomain(forName: suite) }
+        computer.answers { _, _ in DeskComputer.yes(#","state":"creating""#) }
+        let target = SayTarget.fresh(app: "claude", folder: "samples/notes", projectless: false)
+        #expect(await model.deliver(SayBox.Words(id: id, target: target, text: "start")) == nil)
+        #expect(model.home.going.last?.job?.label == "notes")
+        await model.jobs.settle()
+        let body = try #require(bodies("chat/new").first)
+        #expect(body["request_id"].string() == id && body["text"].string() == "start")
+        #expect(body["app"].string() == "claude" && body["folder"].string() == "samples/notes")
+        #expect(body["attachments"] == [] && body["references"] == [])
+        #expect(!body.has("settings") && !body.has("permission") && model.chat == nil)
+        #expect(model.freshTarget() == target && model.freshApps.first == "claude")
+        for n in 1...7 { model.rememberFresh(app: "claude", folder: "samples/\(n)", projectless: false) }
+        model.rememberFresh(app: "claude", folder: "samples/4", projectless: false)
+        #expect(model.freshFolders("claude").map { $0.name } == ["4", "7", "6", "5", "3", "2"])
+        let missing = SayTarget.fresh(app: "deepseek", folder: "", projectless: false)
+        #expect(await model.deliver(SayBox.Words(id: "missing", target: missing, text: "wait")) != nil)
+        #expect(bodies("chat/new").count == 1)
+    }
+
+    @Test func handKeepsTheParentClosed() async throws {
+        computer.answers { route, _ in
+            if route == "said" { return DeskComputer.yes(#","text":"Full answer""#) }
+            return DeskComputer.yes(#","id":"child","app":"claude""#)
+        }
+        let model = try model(DeskComputer.rec("done", 1, #","cwd":"samples","latest":"short""#))
+        let words = SayBox.Words(id: id, target: .hand(item, to: "claude", quote: ""), text: "review")
+        #expect(await model.deliver(words) == nil)
+        #expect(bodies("desk/said").first?["key"].string() == item.key)
+        let body = try #require(bodies("console/sidechat/create").first)
+        #expect(body["parent"]["id"].string() == "a" && body["parent"]["cwd"].string() == "samples")
+        #expect(body["app"].string() == "claude" && body["request_id"].string() == id)
+        #expect(body["quote"].string() == "Full answer" && body["text"].string() == "review")
+        #expect(model.chats.contains { $0.id == "child" && $0.parent == "a" })
+        #expect(model.screen == .chats && model.chat == nil)
+    }
+
+    @Test func switchKeepsWordsOnTheOldComputer() async throws {
+        let model = try model()
+        await store.setDraft(key, "half")
+        model.sayBox.propose(.chat(item, quote: ""), "more", open: false)
+        model.device = nil
+        model.live()
+        await time.advance(3_000)
+        #expect(await store.draft(key) == "half\n\nmore")
+        #expect(bodies("codex/send").isEmpty && model.drafts.isEmpty)
+    }
+
+    @Test func backgroundAndUnknownReceipt() async throws {
+        let model = try model(DeskComputer.rec("idle"))
+        model.sayBox.propose(.chat(item, quote: ""), "go", open: false)
+        model.setForeground(false)
+        #expect(await soon {
+            if case .failed = model.sayBox.words?.stage { return true }
+            return false
+        })
+        let request = try #require(model.sayBox.words?.id)
+        #expect(isValidSideChatRequestID(request))
+        #expect(bodies("codex/send").first?["intent"].string() == "auto")
+        computer.answers { _, _ in DeskComputer.yes(#","request_id":"\#(request)","accepted":true"#) }
+        model.sayBox.retry()
+        #expect(await soon { model.sayBox.sent?.id == request })
+        let records = await store.submissions(key)
+        #expect(records.map(\.request) == [request])
+        #expect(bodies("codex/send").map { $0["request_id"].string() } == [request, request])
+    }
+
+    @Test func newDraftKeepsTheExistingWorkspace() async throws {
+        let model = try model()
+        let start = ChatKey(scope: key.scope, device: pc, app: "claude", chat: "@new")
+        let saved: JSONValue = ["first_message": "before", "folder": "samples"]
+        await store.setDetail(scope: start.scope, device: pc, app: start.app, chat: start.chat, kind: "workspace", value: jsonText(saved))
+        model.sayBox.propose(.hand(item, to: "claude", quote: ""), "after", open: false)
+        model.device = nil
+        model.live()
+        #expect(await soon { model.workspace.cache[start] != nil })
+        await model.workspace.writing?.value
+        let raw = await store.detail(scope: start.scope, device: pc, app: start.app, chat: start.chat, kind: "workspace")
+        let restored = jsonValue(raw ?? "")
+        #expect(restored["first_message"].string() == "before\n\nafter" && restored["folder"].string() == "samples")
+        #expect(bodies("console/sidechat/create").isEmpty)
+    }
+
+    @Test func anotherSendWaitsForItsTurn() async throws {
+        let model = try model()
+        model.conversation.inFlight.insert(key)
+        let words = SayBox.Words(id: id, target: .chat(item, quote: ""), text: "next")
+        let waiting = Task { await model.deliver(words) }
+        #expect(await soon { time.wakes(in: 100) })
+        await time.advance(100)
+        #expect(bodies("codex/send").isEmpty)
+        model.conversation.inFlight.remove(key)
+        computer.answers { _, body in DeskComputer.yes(#","request_id":"\#(body["request_id"].string())","accepted":true"#) }
+        await time.advance(100)
+        let problem = await waiting.value
+        #expect(problem == nil && bodies("codex/send").count == 1)
+    }
+
+    @Test func hideUndoAndRefusal() async throws {
+        let model = try model(DeskComputer.rec("done"))
+        let row = try #require(model.home.things.first?.row)
+        model.putAway(row)
+        #expect(model.home.things.isEmpty && model.justPutAway?.id == row.id)
+        #expect(await soon { bodies("desk/hide").count == 1 })
+        model.putBack()
+        #expect(await soon { bodies("desk/hide").count == 2 })
+        #expect(bodies("desk/hide").map { $0["on"].bool() } == [true, false])
+        #expect(model.home.things.count == 1 && model.justPutAway == nil)
+        computer.answers { _, _ in DeskComputer.no(400, "No") }
+        model.putAway(row)
+        #expect(await soon { model.notice != nil })
+        #expect(model.home.things.count == 1 && model.justPutAway == nil)
+    }
+
+    @Test func takingAFailureDismissesItsCopy() async throws {
+        computer.answers { _, _ in .json(#"{"not_submitted":true,"error":"refused"}"#, status: 400) }
+        let model = try model()
+        model.sayBox.propose(.chat(item, quote: ""), "try", open: false, wait: false)
+        #expect(await soon {
+            if case .failed = model.sayBox.words?.stage { return true }
+            return false
+        })
+        let taken = try #require(model.sayBox.take())
+        await calm()
+        let saved = await store.submissions(key)
+        #expect(saved.first?.request == taken.id && saved.first?.label == removedLabel)
+    }
+
+    @Test func aDisplacedFailureLeavesOneCopy() async throws {
+        computer.answers { _, _ in .json(#"{"not_submitted":true,"error":"refused"}"#, status: 400) }
+        let model = try model()
+        let target = SayTarget.chat(item, quote: "")
+        model.sayBox.propose(target, "try", open: false, wait: false)
+        #expect(await soon {
+            if case .failed = model.sayBox.words?.stage { return true }
+            return false
+        })
+        let request = try #require(model.sayBox.words?.id)
+        model.sayBox.propose(target, "next", open: false, wait: true)
+        #expect(await soon { model.drafts[item.key] == "try" })
+        await calm()
+        #expect(await store.draft(key) == "try")
+        let saved = await store.submissions(key)
+        #expect(saved.count == 1 && saved.first?.request == request && saved.first?.label == removedLabel)
+        #expect(model.sayBox.words?.text == "next" && model.sayBox.words?.stage == .counting)
+    }
+
+    @Test func anUncertainOneStaysWhereItIs() async throws {
+        computer.answers { _, _ in DeskComputer.yes() }
+        let model = try model()
+        let target = SayTarget.chat(item, quote: "")
+        model.sayBox.propose(target, "try", open: false, wait: false)
+        #expect(await soon {
+            if case .failed = model.sayBox.words?.stage { return true }
+            return false
+        })
+        let request = try #require(model.sayBox.words?.id)
+        let before = await store.submissions(key)
+        #expect(before.first?.request == request && before.first?.label == unknownReceiptLabel)
+        model.sayBox.propose(target, "next", open: false, wait: true)
+        await calm()
+        #expect(await store.draft(key) == "")
+        #expect(model.drafts[item.key] == nil)
+        let after = await store.submissions(key)
+        #expect(after == before)
+        #expect(model.sayBox.words?.text == "next" && model.sayBox.words?.stage == .counting)
+    }
+
+    @Test func takingBackTwiceKeepsTheSecondFourSeconds() async throws {
+        let model = try model(DeskComputer.rec("done"))
+        let row = try #require(model.home.things.first?.row)
+        model.putAway(row)
+        await time.advance(2_000)
+        model.putBack()
+        #expect(model.justPutAway == nil)
+        model.putAway(row)
+        await time.advance(2_500)
+        #expect(model.justPutAway == row)
+        await time.advance(1_500)
+        #expect(model.justPutAway == nil)
+    }
+}

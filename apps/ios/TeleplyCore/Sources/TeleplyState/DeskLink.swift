@@ -21,6 +21,8 @@ public final class DeskLink {
     public private(set) var open = ""
     public private(set) var menus: [String: DeskChoices] = [:]
 
+    /// Something of what the first page draws changed.
+    @ObservationIgnored var drawn: () -> Void = {}
     /// The open conversation's turn began, waits or is over.
     @ObservationIgnored var turned: () -> Void = {}
     /// These conversations go on, or are over and were looked at: whatever a notice said of them is old news.
@@ -191,6 +193,7 @@ public final class DeskLink {
                 forget(target)
                 open = looking
                 offered = false
+                drawn()
                 lateTimer?.cancel()
                 downTimer?.cancel()
                 downTimer = nil
@@ -236,6 +239,7 @@ public final class DeskLink {
             downTimer = nil
             if down { down = false }
         }
+        let changed = next != book
         book = next
         if after != clicks { clicks = after }
         lateTimer?.cancel()
@@ -250,6 +254,7 @@ public final class DeskLink {
             if run != book.run { follow() }
         }
         if let after = turnNow, let before, after.key == before.key, after != before { turned() }
+        if changed { drawn() }
     }
 
     private struct Turn: Equatable { var key: String, turn: String, state: String }

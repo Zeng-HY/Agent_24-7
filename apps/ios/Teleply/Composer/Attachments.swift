@@ -105,6 +105,7 @@ struct AttachButton: View {
     let app: String
     let enabled: Bool
     var onNew = false
+    var onBlack = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var photosShown = false
     @State private var filesShown = false
@@ -140,11 +141,19 @@ struct AttachButton: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Palette.muted)
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
+                    if onBlack {
+                        Image(systemName: "plus")
+                            .scaledFont(19)
+                            .foregroundStyle(Look.onBlack)
+                            .frame(width: 54, height: Look.barRow)
+                            .contentShape(Rectangle())
+                    } else {
+                        Image(systemName: "plus")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                    }
                 }
                 .menuOrder(.fixed)
                 .disabled(!enabled)

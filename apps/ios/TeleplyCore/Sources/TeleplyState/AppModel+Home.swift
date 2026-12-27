@@ -26,12 +26,22 @@ extension AppModel {
 
     /// Each conversation's project, by its key, from the projects the computer lists (`tree`). Empty until they were read
     /// ([loadProjects]).
-    public var projectNames: [String: String] { [:] }
-    public func loadProjects() { loadTree(force: false) }
+    public var projectNames: [String: String] {
+        var names = chatsByKey.mapValues(\.folder).filter { !$0.value.isEmpty }
+        for (key, rec) in desk.book.live where !rec.folder.isEmpty { names[key] = rec.folder }
+        return names
+    }
+
+    public func loadProjects() {
+        refreshLayout()
+        loadTree()
+    }
 
     /// The row a conversation stands in, when it is among those the computer sent.
     public func row(of key: String) -> DeskRow? {
-        desk.book.list.first { row in row.items.contains { $0.key == key } }
+        let book = desk.on ? desk.book : shelf.book
+        if let row = book.list.first(where: { row in row.items.contains { $0.key == key } }) { return row }
+        return placeOf[key].flatMap { book.rows[$0] }
     }
 
     /// The open conversation the way the first page knows it. Nil when none is open, and on the page of one the computer still
@@ -43,20 +53,76 @@ extension AppModel {
     }
 
     /// All conversations of a row, those the row itself carries when the computer cannot be asked.
-    public func conversations(of row: DeskRow) async -> [DeskItem] { row.items }
+    public func conversations(of row: DeskRow) async -> [DeskItem] {
+        let owner = homePlace
+        let items = await desk.thing(row.id) ?? row.items
+        guard owner == homePlace else { return [] }
+        for item in items { placeOf[item.key] = row.id }
+        return items
+    }
+
+    private var homePlace: ChatKey? {
+        device.map { ChatKey(scope: scope, device: $0.id, app: "@desk", chat: "all") }
+    }
 
     // MARK: What it does
 
     /// 收起来: the whole row goes at once and can come back for four seconds ([putBack]). A computer that refuses brings it back
     /// with the reason in `notice`.
-    public func putAway(_ row: DeskRow) {}
+    public func putAway(_ row: DeskRow) {
+        putAwayTimer?.cancel()
+        let owner = homePlace
+        awayRows.insert(row.id)
+        putAwayNow = row
+        putAwayTimer = Task { [weak self, pacer = services.pacer] in
+            do { try await pacer.wait(.seconds(4)) } catch { return }
+            guard !Task.isCancelled, let self, owner == self.homePlace, self.putAwayNow == row else { return }
+            self.putAwayNow = nil
+        }
+        Task {
+            guard owner == homePlace else { return }
+            let result = await desk.hide(row.id, true)
+            guard !result.ok, owner == homePlace else { return }
+            awayRows.remove(row.id)
+            if putAwayNow == row { putAwayNow = nil }
+            notice = result.text
+        }
+    }
 
     /// The row put away a moment ago, for the bar's 撤回; nil after four seconds.
     public var justPutAway: DeskRow? { putAwayNow }
-    public func putBack() {}
+    public func putBack() {
+        putAwayTimer?.cancel()
+        guard let row = putAwayNow else { return }
+        let owner = homePlace
+        awayRows.remove(row.id)
+        putAwayNow = nil
+        Task {
+            guard owner == homePlace else { return }
+            let result = await desk.hide(row.id, false)
+            if !result.ok, owner == homePlace { notice = result.text }
+        }
+    }
 
     /// Opens a made file: its conversation, and the file over it.
-    public func openMade(_ made: HomeMade) {}
+    public func openMade(_ made: HomeMade) {
+        guard let device else { return }
+        let target = ChatKey(scope: scope, device: device.id, app: made.item.app, chat: made.item.chat)
+        open(made.item)
+        let generation = sideBySide ? readingGeneration : pageGeneration
+        let end = services.now() + 5_000
+        Task {
+            while current(generation), services.now() <= end {
+                if workspace.key == target, workspace.ready {
+                    workspace.openLinkedFile(made.file.path)
+                    return
+                }
+                let left = end - services.now()
+                guard left > 0 else { return }
+                do { try await services.pacer.wait(.milliseconds(min(left, 50))) } catch { return }
+            }
+        }
+    }
 
     /// Opens a conversation of the first page; one the computer is still making opens its own page.
     public func open(_ going: HomeGoing) {
@@ -73,24 +139,230 @@ extension AppModel {
 
     /// Where a new thing goes when nobody says otherwise: the assistant this phone began something with last on this computer
     /// and the folder it used last for it. [app]: that assistant. Nil while the computer's assistants are not known.
-    public func freshTarget(app: String? = nil) -> SayTarget? { nil }
+    public func freshTarget(app: String? = nil) -> SayTarget? {
+        let apps = sideChatApps
+        guard let first = apps.first else { return nil }
+        let recent = freshSettings
+        let wanted = app ?? recent["app"].string()
+        let target = apps.contains(wanted) ? wanted : first
+        let allowed = catalog.caps(target).newProjectless
+        let previous = fixture ? nil : groupingDefaults.stringArray(forKey: "teleply.new.folders." + target)?.first
+        let folder = recent["folders"][target].array.first?.string() ?? previous ?? ""
+        let loose = allowed && (recent["projectless"][target].bool() || folder.isEmpty)
+        return .fresh(app: target, folder: loose ? "" : folder, projectless: loose)
+    }
+
+    private var freshKey: String { "teleply.fresh." + (device?.id ?? "") }
+
+    private var freshSettings: JSONValue {
+        guard let owner = homePlace else { return [:] }
+        if fixture { return workspace.demo[owner] ?? [:] }
+        guard let saved = groupingDefaults.dictionary(forKey: freshKey) else { return [:] }
+        let folders = saved["folders"] as? [String: [String]] ?? [:]
+        let loose = saved["projectless"] as? [String: Bool] ?? [:]
+        return ["app": .string(saved["app"] as? String ?? ""),
+                "folders": .object(folders.mapValues { .array($0.map(JSONValue.string)) }),
+                "projectless": .object(loose.mapValues(JSONValue.bool))]
+    }
 
     /// The assistants a new conversation can begin with, the one used last first.
-    public var freshApps: [String] { knownApps ?? [] }
+    public var freshApps: [String] {
+        let last = freshSettings["app"].string()
+        let apps = sideChatApps
+        return apps.contains(last) ? [last] + apps.filter { $0 != last } : apps
+    }
 
     /// The folders this phone used last for [app] on this computer, the newest first, at most six.
-    public func freshFolders(_ app: String) -> [(path: String, name: String)] { [] }
+    public func freshFolders(_ app: String) -> [(path: String, name: String)] {
+        freshSettings["folders"][app].array.prefix(6).map { ($0.string(), lastPathPart($0.string())) }
+    }
 
     /// Remembers what a new conversation was begun with.
-    public func rememberFresh(app: String, folder: String, projectless: Bool) {}
+    public func rememberFresh(app: String, folder: String, projectless: Bool) {
+        guard let owner = homePlace else { return }
+        let previous = freshSettings
+        var folders = previous["folders"].object
+        var loose = previous["projectless"].object
+        if !folder.isEmpty && !projectless {
+            let rest = previous["folders"][app].array.filter { $0.string() != folder }
+            folders[app] = .array([.string(folder)] + Array(rest.prefix(5)))
+        }
+        loose[app] = .bool(projectless)
+        if fixture {
+            workspace.demo[owner] = ["app": .string(app), "folders": .object(folders), "projectless": .object(loose)]
+        } else {
+            let saved: [String: Any] = ["app": app, "folders": folders.mapValues { $0.array.map { $0.string() } },
+                                        "projectless": loose.mapValues { $0.bool() }]
+            groupingDefaults.set(saved, forKey: freshKey)
+        }
+    }
 
     /// The assistants the conversation of [item] can be handed to: those the computer has, without its own.
-    public func others(than item: DeskItem) -> [String] { [] }
+    public func others(than item: DeskItem) -> [String] { sideChatApps.filter { $0 != item.app } }
 
     /// Gives [words] to the computer without opening anything: nil when it took them, else why not. SayBox calls it.
-    func deliver(_ words: SayBox.Words) async -> String? { nil }
+    func deliver(_ words: SayBox.Words) async -> String? {
+        let changed = Labels.pick("电脑换了，没有发出去", english: "The computer changed; not sent")
+        guard let owner = homePlace, !expired, !owner.scope.isEmpty else { return changed }
+        if let from = sayBox.places[words.id], from.scope != owner.scope || from.device != owner.device { return changed }
+        let text = words.text
+        switch words.target {
+        case .chat(let item, let quote):
+            let key = ChatKey(scope: owner.scope, device: owner.device, app: item.app, chat: item.chat)
+            return await conversation.say(key, text: quoted(quote) + text, request: words.id, record: desk.record(item.key))
+        case .answer(let item, let qid):
+            guard desk.record(item.key)?.cards.contains(where: { $0.qid == qid }) == true else {
+                return Labels.pick("问题已经不在了，没有发", english: "The question is gone; not sent")
+            }
+            let outcome = await desk.answer(item.key, qid, DeskSay(text: text))
+            return outcome.ok ? nil : outcome.text
+        case .fresh(let app, let folder, let projectless):
+            let loose = catalog.caps(app).newProjectless && (folder.isEmpty || projectless)
+            guard !folder.isEmpty || loose else {
+                return String(format: Labels.pick("%@ 要先选一个项目", english: "%@ needs a project first"), catalog.name(app))
+            }
+            let path = loose ? "" : folder
+            var body: [String: JSONValue] = ["request_id": .string(words.id), "app": .string(app), "folder": .string(path),
+                                              "text": .string(text), "attachments": [], "references": []]
+            if loose { body["projectless"] = true }
+            let progress = Labels.pick("正在创建对话…", english: "Creating conversation…")
+            let job = NewJob(request: words.id, app: app, folder: path, projectless: loose, label: lastPathPart(path), text: text,
+                             body: .object(body), pending: ["state": "creating", "message": .string(progress)], created: services.now())
+            jobs.submit(job)
+            rememberFresh(app: app, folder: path, projectless: loose)
+            return nil
+        case .hand(let item, let target, let quote):
+            var passage = quote
+            if passage.isEmpty { passage = await desk.said(item.key) ?? "" }
+            guard !Task.isCancelled, homePlace == owner, !expired else { return changed }
+            let record = desk.record(item.key)
+            if passage.isEmpty { passage = record?.latest ?? "" }
+            let source = chat(of: item)
+            let body = sideChatRequestBody(parent: source, parentCwd: record?.cwd ?? "", app: target, text: text,
+                                           quote: String(passage.prefix(sideChatQuoteLimit)), requestID: words.id)
+            do {
+                let result = try await client.createSideChat(device: owner.device, body: body)
+                // The old computer has already accepted the request. Never insert its child into another list.
+                guard homePlace == owner else { return nil }
+                _ = try addSideChat(result, source: source, targetApp: target, text: text, device: owner.device)
+                return nil
+            } catch let failure as SideChatFailure {
+                return failure.message
+            } catch {
+                return SideChatFailure.classify(error).message
+            }
+        }
+    }
+
+    private func addSideChat(_ result: JSONValue, source: Chat, targetApp: String, text: String, device: String) throws -> Chat {
+        let childID = result["id"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !childID.isEmpty else { throw SideChatFailure(kind: .badRequest, message: "没建成，请改一下再试") }
+        let rawTitle = result["title"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackTitle = oneLine(text, limit: 50)
+        var child = Chat(id: childID, title: rawTitle.isEmpty ? (fallbackTitle.isEmpty ? "侧边对话" : fallbackTitle) : rawTitle)
+        child.app = result["app"].string().isEmpty ? targetApp : result["app"].string()
+        child.folder = result["folder"].string().isEmpty ? source.folder : result["folder"].string()
+        child.kind = result["kind"].string().isEmpty ? "side_chat" : result["kind"].string()
+        child.parent = result["parent"].string().isEmpty ? source.id : result["parent"].string()
+        child.parentApp = result["parent_app"].string().isEmpty ? source.app : result["parent_app"].string()
+        child.parentTitle = source.title
+        child.status = "running"
+        promoteChat(device: device, app: child.app, chat: child.id, createdRow: child)
+        return child
+    }
+
+    public func createSideChat(app targetApp: String, text: String, quote: String, requestID: String) async throws {
+        let invalid = SideChatFailure(kind: .badRequest, message: "没建成，请改一下再试")
+        guard let device, let source = chat, canOpenSideChat else { throw invalid }
+        let origin = ChatKey(scope: scope, device: device.id, app: app, chat: source.id)
+        let body = sideChatRequestBody(parent: source, parentCwd: pageMeta["cwd"].string(), app: targetApp,
+                                       text: text, quote: quote, requestID: requestID)
+        let result: JSONValue
+        do {
+            result = try await client.createSideChat(device: device.id, body: body)
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw SideChatFailure.classify(error)
+        }
+        let child = try addSideChat(result, source: source, targetApp: targetApp, text: text, device: device.id)
+        guard conversation.key == origin, chat?.id == source.id, screen == .reading, self.device?.id == device.id else { return }
+        loadTree(force: true)
+        operation(.reading) { [weak self] g in
+            guard let self else { return }
+            await self.useSource(child.app)
+            try await self.readChat(g, child)
+            guard self.current(g) else { return }
+            self.live()
+        }
+    }
+
+    func copy(of words: SayBox.Words, in key: ChatKey) async -> Submission? {
+        if let record = conversation.submissions.first(where: { $0.request == words.id && $0.key == key }) { return record }
+        if let record = conversation.demo[words.id], record.request == words.id, record.key == key { return record }
+        let saved = await services.store.submissions(key)
+        return saved.first { $0.request == words.id && $0.key == key }
+    }
 
     /// Words that were taken back or did not go out stand in the box of the conversation they were for, after what is written
     /// there already; those for a new thing in the box of 新建对话.
-    public func keepAsDraft(_ words: SayBox.Words) {}
+    public func keepAsDraft(_ words: SayBox.Words) {
+        guard let place = sayBox.places[words.id] ?? sayBox.here() else { return }
+        let synthetic = place.scope == "fixture" || (fixture && place.scope == scope)
+        let chat: String
+        switch words.target {
+        case .chat(let item, _), .answer(let item, _): chat = item.chat
+        case .fresh, .hand: chat = "@new"
+        }
+        let key = ChatKey(scope: place.scope, device: place.device, app: words.target.app, chat: chat)
+        func appended(to draft: String) -> String {
+            let before = draft.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            return before.isEmpty ? words.text : before + "\n\n" + words.text
+        }
+        if chat == "@new" {
+            Task {
+                var stored = workspace.demo[key] ?? [:]
+                if !synthetic, workspace.cache[key] == nil {
+                    let text = await services.store.detail(scope: key.scope, device: key.device, app: key.app, chat: key.chat, kind: "workspace")
+                    stored = text.map(jsonValue) ?? [:]
+                }
+                if workspace.key == key, !workspace.ready { await workspace.read?.value }
+                var next = (workspace.cache[key] ?? stored).object
+                next["first_message"] = .string(appended(to: next["first_message"]?.string() ?? ""))
+                workspace.modes[key] = synthetic
+                await workspace.persist(key, .object(next))
+            }
+        } else if case .answer = words.target, conversation.key == key, conversation.ready {
+            conversation.replaceDraft(appended(to: conversation.draft))
+            noteDraft(key, conversation.draft)
+        } else {
+            Task {
+                // A message with an uncertain receipt must remain recoverable only from its original submission.
+                var refused: Submission?
+                if case .chat = words.target, let record = await copy(of: words, in: key) {
+                    guard labelled(record, "未接收") else { return }
+                    refused = record
+                }
+                let stored = synthetic || (conversation.key == key && conversation.ready) ? "" : await services.store.draft(key)
+                if conversation.key == key, conversation.ready {
+                    conversation.replaceDraft(appended(to: conversation.draft))
+                    noteDraft(key, conversation.draft)
+                } else {
+                    let next = appended(to: conversation.memory[key] ?? stored)
+                    conversation.memory[key] = next
+                    conversation.draftVersions[key, default: 0] += 1
+                    if !synthetic { await services.store.setDraft(key, next) }
+                    noteDraft(key, next)
+                }
+                guard var refused else { return }
+                if conversation.synthetic == synthetic {
+                    conversation.dismiss(refused)
+                } else {
+                    // A switch to or from the demo changed where dismiss would save the old receipt.
+                    refused.label = removedLabel
+                    await conversation.save(refused, synthetic)
+                }
+            }
+        }
+    }
 }

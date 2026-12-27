@@ -37,7 +37,7 @@ public final class SayBox {
         }
     }
 
-    /// What got through a moment ago, for the bar's one line. Gone after four seconds.
+    /// What got through a moment ago, for the bar's one line. Gone after two seconds.
     public struct Sent: Sendable, Equatable, Identifiable {
         public let id: String
         public var target: SayTarget
@@ -55,6 +55,14 @@ public final class SayBox {
     @ObservationIgnored var deliver: (Words) async -> String? = { _ in nil }
     /// Puts words that cannot stay here into the box of the conversation they were for (AppModel.keepAsDraft).
     @ObservationIgnored var keep: (Words) -> Void = { _ in }
+    @ObservationIgnored var here: () -> (scope: String, device: String)? = { nil }
+    @ObservationIgnored var forget: (Words) -> Void = { _ in }
+    private(set) var places: [String: (scope: String, device: String)] = [:]
+    @ObservationIgnored private var proposed: Int64 = 0
+    @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private var expiry: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var deliveries: [String: Task<Void, Never>] = [:]
     @ObservationIgnored let pacer: any Pacer
     @ObservationIgnored let now: @Sendable () -> Int64
     @ObservationIgnored let newID: @Sendable () -> String
@@ -67,27 +75,125 @@ public final class SayBox {
 
     /// The finger was lifted, or the send button tapped. [open]: the words may still get better ([improve], [settle]).
     /// [wait] false: typed words, sent with a tap of their own, go at once.
-    public func propose(_ target: SayTarget, _ text: String, open: Bool, wait: Bool = true) {}
+    public func propose(_ target: SayTarget, _ text: String, open: Bool, wait: Bool = true) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if let old = words {
+            switch old.stage {
+            case .counting: go()
+            case .failed: keep(old); places[old.id] = nil
+            case .going: break
+            }
+        }
+        proposed = now()
+        let id = newID()
+        places[id] = here()
+        words = Words(id: id, target: target, text: clean, until: open ? 0 : proposed + 3_000, open: open)
+        if wait { schedule() } else { go() }
+    }
+
+    private func schedule() {
+        timer?.cancel()
+        guard let current = words else { return }
+        let deadline = current.open ? proposed + 12_000 : current.until
+        timer = Task { [weak self, pacer, now] in
+            let left = deadline - now()
+            if left > 0 {
+                do { try await pacer.wait(.milliseconds(left)) } catch { return }
+            }
+            guard !Task.isCancelled, let self, self.words?.id == current.id else { return }
+            if current.open { self.settle() } else { self.go() }
+        }
+    }
 
     /// A better transcript of the same words. They stand at least [again] longer.
-    public func improve(_ text: String) {}
+    public func improve(_ text: String) {
+        guard words?.stage == .counting, words?.open == true else { return }
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty { words?.text = clean }
+    }
 
     /// Nothing gets better any more.
-    public func settle() {}
+    public func settle() {
+        guard words?.stage == .counting, words?.open == true else { return }
+        words?.open = false
+        words?.until = max(now() + 1_000, proposed + 3_000)
+        schedule()
+    }
 
     /// Another assistant or folder while the three seconds run.
-    public func aim(_ target: SayTarget) {}
+    public func aim(_ target: SayTarget) {
+        if words?.stage == .counting { words?.target = target }
+    }
 
     /// 不发, or 改一下: the words are taken out and given back, and nothing goes out. Nil once they are on their way.
     @discardableResult
-    public func take() -> Words? { nil }
+    public func take() -> Words? {
+        guard let current = words, current.stage != .going else { return nil }
+        timer?.cancel()
+        if case .failed = current.stage { forget(current) }
+        words = nil
+        places[current.id] = nil
+        return current
+    }
 
     /// Now: a tap on the words, or the app leaves the front.
-    public func go() {}
+    public func go() {
+        guard var current = words, current.stage != .going else { return }
+        timer?.cancel()
+        current.stage = .going
+        current.open = false
+        words = current
+        let generation = generation
+        deliveries[current.id] = Task { [self] in
+            defer { deliveries[current.id] = nil }
+            let origin = places[current.id], present = here()
+            let reason: String?
+            if origin?.scope != present?.scope || origin?.device != present?.device || generation != self.generation {
+                reason = Labels.pick("电脑换了，没有发出去", english: "The computer changed; not sent")
+            } else {
+                reason = await deliver(current)
+            }
+            if let reason {
+                current.stage = .failed(reason)
+                if words?.id == current.id {
+                    words = current
+                    return
+                }
+                keep(current)
+            } else {
+                if words?.id == current.id { words = nil }
+                if generation == self.generation { acknowledge(current) }
+            }
+            places[current.id] = nil
+        }
+    }
+
+    private func acknowledge(_ current: Words) {
+        sent = Sent(id: current.id, target: current.target)
+        expiry?.cancel()
+        expiry = Task { [weak self, pacer] in
+            do { try await pacer.wait(.seconds(2)) } catch { return }
+            if !Task.isCancelled, self?.sent?.id == current.id { self?.sent = nil }
+        }
+    }
 
     /// 再试: the same request once more.
-    public func retry() {}
+    public func retry() {
+        if case .failed = words?.stage { go() }
+    }
 
     /// Another computer or account: nothing of the old one goes out any more; what stood here is kept as a draft.
-    func clear() {}
+    func clear() {
+        generation += 1
+        for delivery in deliveries.values { delivery.cancel() }
+        timer?.cancel()
+        expiry?.cancel()
+        if let current = words, current.stage != .going {
+            keep(current)
+            places[current.id] = nil
+        }
+        words = nil
+        sent = nil
+    }
 }

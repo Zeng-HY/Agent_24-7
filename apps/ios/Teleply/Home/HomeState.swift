@@ -49,6 +49,8 @@ final class HomeState {
 
     /// The rows unfolded in place: at first the conversations the row itself carries, then all of them.
     private(set) var open: [String: [DeskItem]] = [:]
+    var naming: DeskRow?
+    var name = ""
     /// The row that is pulled aside.
     var pulled: String?
     /// When what stands on the page last changed its place; what only just came does not listen to a tap for 0.35 s.
@@ -66,16 +68,17 @@ final class HomeState {
         }
     }
 
-    /// Another computer: everything as at the start, but for the way 全部 is sorted.
+    /// Keep unfinished words visible for a new task. Their original conversation belongs to the other computer.
     func clear() {
         all = false
         typing = false
-        words = ""
         find = ""
         aim = nil
         asking = nil
         scrolledAway = false
         foldedByHand = ""
+        naming = nil
+        name = ""
         open = [:]
         pulled = nil
     }

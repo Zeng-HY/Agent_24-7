@@ -177,6 +177,8 @@ struct MessageActions {
     var busy: Bool
     var canSideChat = false
     var sideChat: (String) -> Void = { _ in }
+    var say: (Message, Passage) -> SayTarget? = { _, _ in nil }
+    var made = false
 }
 
 /// One message in the timeline (spec 4.3; Android TimelineItem). Equatable, used with .equatable(): a redraw of the
@@ -196,6 +198,7 @@ struct TimelineItem: View, Equatable {
     /// so such an item is drawn again with [actions] as they are now.
     var busy = false
     var canSideChat = false
+    var strip = true
     var fold: (String, Bool) -> Void = { _, _ in }
     let actions: MessageActions
 
@@ -203,6 +206,7 @@ struct TimelineItem: View, Equatable {
     nonisolated static func == (lhs: TimelineItem, rhs: TimelineItem) -> Bool {
         lhs.message == rhs.message && lhs.role == rhs.role && lhs.raw == rhs.raw
             && lhs.pictures == rhs.pictures && lhs.open == rhs.open && lhs.busy == rhs.busy && lhs.canSideChat == rhs.canSideChat
+            && lhs.strip == rhs.strip
     }
 
     var body: some View {
@@ -262,7 +266,7 @@ struct TimelineItem: View, Equatable {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 12)
         case .answer(let afterUser):
-            AnswerBlock(message: message, actions: actions)
+            AnswerBlock(message: message, actions: actions, strip: strip)
                 .padding(.top, afterUser ? 20 : 16)
         }
     }
@@ -373,6 +377,7 @@ struct UserBubble: View {
     let actions: MessageActions
     /// Pictures sent with it, from the computer's copies (web codex-ui.js renderImages).
     var pictures: [SentPicture] = []
+    @Environment(\.newLook) private var newLook
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -385,7 +390,7 @@ struct UserBubble: View {
         // suffix (11-26: a message may carry its own pictures too, handoff §3.2).
         let words = pictures.isEmpty ? message.text : wordsWithoutPictureMarks(message.text)
         return TrailingFraction(fraction: 0.88) {
-            VStack(alignment: .leading, spacing: 8) {
+            let content = VStack(alignment: .leading, spacing: 8) {
                 if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     MarkdownView(source: words,
                                  look: MarkdownLook(link: dark ? Palette.accent : .white, code: dark ? Palette.codeFill : .white.opacity(0.18), onBubble: true),
@@ -416,8 +421,16 @@ struct UserBubble: View {
             .padding(.vertical, 10)
             .background(Palette.bubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Palette.bubbleEdge, lineWidth: 1))
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .contextMenu { MessageMenu(message: message, actions: actions, shown: { $0 }) }
+            if newLook {
+                content.holdToSay { _ in
+                    HoldTarget(id: message.id + "|me", what: nil, name: String(words.prefix(20)),
+                               actions: actions.held(message), radius: 20)
+                }
+            } else {
+                content
+                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .contextMenu { MessageMenu(message: message, actions: actions, shown: { $0 }) }
+            }
         }
     }
 }
@@ -569,6 +582,18 @@ private struct SentPictureTile: View {
 private struct AnswerBlock: View {
     let message: Message
     let actions: MessageActions
+    let strip: Bool
+    @Environment(\.newLook) private var newLook
+    @State private var passages = Passages()
+    @State private var width: CGFloat = 0
+
+    private func target(_ point: CGPoint) -> HoldTarget? {
+        guard let passage = passages.at(point.y) else { return nil }
+        let part = CGRect(x: -6, y: passage.top - 4, width: width + 12, height: passage.height + 8)
+        return HoldTarget(id: message.id + "|" + passage.place, what: actions.say(message, passage),
+                          name: String(passage.text.prefix(20)), actions: actions.held(message, passage: passage),
+                          part: part, radius: 8)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -580,23 +605,33 @@ private struct AnswerBlock: View {
                 actions.pictures(pictures, index)
                 return true
             }
-            MarkdownView(source: message.text, files: message.files, notes: message.fileNotes,
-                         thumb: actions.thumb, openPicture: openPicture)
-                .contentShape(Rectangle())
-                .contextMenu {
-                    // Copied and shared as shown, without Codex's own notes.
-                    MessageMenu(message: message, actions: actions, shown: { MarkdownReader.tidy($0) })
-                } preview: {
-                    MarkdownView(source: message.text)
-                        .foregroundStyle(Palette.ink)
-                        .padding(16)
-                        .frame(width: 320, alignment: .topLeading)
-                        .frame(maxHeight: 360, alignment: .top)
-                        .clipped()
-                        .background(Palette.page)
-                }
+            if newLook {
+                MarkdownView(source: message.text, files: message.files, notes: message.fileNotes,
+                             thumb: actions.thumb, openPicture: openPicture, passages: passages)
+                    .contentShape(Rectangle())
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                    .holdToSay { point in target(point) }
+            } else {
+                MarkdownView(source: message.text, files: message.files, notes: message.fileNotes,
+                             thumb: actions.thumb, openPicture: openPicture)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        // Copied and shared as shown, without Codex's own notes.
+                        MessageMenu(message: message, actions: actions, shown: { MarkdownReader.tidy($0) })
+                    } preview: {
+                        MarkdownView(source: message.text)
+                            .foregroundStyle(Palette.ink)
+                            .padding(16)
+                            .frame(width: 320, alignment: .topLeading)
+                            .frame(maxHeight: 360, alignment: .top)
+                            .clipped()
+                            .background(Palette.page)
+                    }
+            }
             // The files this answer names that are not drawn where it put them (§6.1): a line each, at most five.
-            AnswerFileStrip(message: message, thumb: actions.thumb, openPicture: openPicture) { actions.files($0) }
+            if strip {
+                AnswerFileStrip(message: message, thumb: actions.thumb, openPicture: openPicture) { actions.files($0) }
+            }
             // A conversation the reply made (web remote.html renderAssistantText): a button each under the text.
             ForEach(Array(MarkdownReader.createdThreads(message.text).enumerated()), id: \.offset) { _, thread in
                 if thread.ready {
@@ -630,6 +665,28 @@ private struct AnswerBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private extension MessageActions {
+    /// Only the passage is already complete. Whole answers lose the assistant's private notes, as in the old menu.
+    func held(_ message: Message, passage: Passage? = nil) -> [HoldAction] {
+        var menu: [HoldAction] = []
+        if let passage {
+            menu.append(HoldAction(id: "copy", title: L("拷贝这段"), symbol: "doc.on.doc") {
+                UIPasteboard.general.string = passage.text
+            })
+        }
+        menu.append(HoldAction(id: "copyAll", title: L("拷贝整条"), symbol: "doc.on.clipboard") {
+            whole(message) { UIPasteboard.general.string = passage == nil ? $0.text : MarkdownReader.tidy($0.text) }
+        })
+        menu.append(HoldAction(id: "select", title: L("选几个字"), symbol: "selection.pin.in.out") {
+            select(message)
+        })
+        menu.append(HoldAction(id: "share", title: L("分享"), symbol: "square.and.arrow.up") {
+            whole(message) { share(passage == nil ? $0.text : MarkdownReader.tidy($0.text)) }
+        })
+        return menu
     }
 }
 

@@ -82,6 +82,7 @@ jobs:
         env:
           SHOT_DEVICES: ${{ matrix.device }}
           SHOT_ONLY: ${{ matrix.only }}
+          CHECKED_ELSEWHERE: "1"  # the job "core" does it
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/results"

@@ -217,21 +217,97 @@ public func homeBoard(_ book: DeskBook, record: (String) -> DeskRecord?, hidden:
                       jobs: [NewJob] = []) -> HomeBoard {
     var board = HomeBoard()
     board.more = book.more
-    for row in book.list.compactMap({ $0.without(hidden) }) where !away.contains(row.id) {
-        let look = DeskWords.look(row, record)
-        let name = row.name.isEmpty ? look.top.title : row.name
-        let calm = row.items.filter { record($0.key)?.active != true }
+    var present = Set<String>()
+    var children: [String: Int] = [:]
+    for original in book.list {
+        present.formUnion(original.items.map(\.key))
+        guard !away.contains(original.id), let row = original.without(hidden) else { continue }
+        let items = Dictionary(row.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        var records: [String: DeskRecord] = [:]
+        for item in row.items { records[item.key] = record(item.key) }
+        var calm: [DeskItem] = []
         for item in row.items {
-            guard let rec = record(item.key) else { continue }
-            if rec.state == "waiting" { board.asks.append(HomeAsk(row: row, item: item, record: rec, name: name)) }
-            if rec.state == "running" { board.going.append(HomeGoing(id: item.key, app: item.app, name: name, line: DeskWords.line(rec, item), row: row, item: item)) }
+            guard let rec = records[item.key], rec.active else {
+                calm.append(item)
+                continue
+            }
+            let name = row.name.isEmpty ? item.title : row.name
+            if rec.state == "waiting" {
+                board.asks.append(HomeAsk(row: row, item: item, record: rec, name: name))
+                continue
+            }
+            let root = ancestor(of: item, in: items) { records[$0.key]?.active == true }
+            if root.key != item.key {
+                if records[root.key]?.state == "running" { children[root.key, default: 0] += 1 }
+                continue
+            }
+            board.going.append(HomeGoing(id: item.key, app: item.app, name: name, line: DeskWords.line(rec, item),
+                                         done: rec.plan?.done ?? 0, total: rec.plan?.total ?? 0, started: rec.started, row: row, item: item))
         }
-        if let top = calm.first {
-            let rec = record(top.key)
-            board.things.append(HomeThing(row: row, top: top, record: rec, name: name, line: DeskWords.line(rec, top), fresh: DeskWords.kind(rec) == .new, at: row.at))
+        let fresh = calm.filter { DeskWords.kind(records[$0.key]) == .new }.sorted {
+            (records[$0.key]?.ended ?? 0) > (records[$1.key]?.ended ?? 0)
+        }
+        guard let top = fresh.first ?? calm.max(by: { $0.at < $1.at }) else { continue }
+        let rec = records[top.key]
+        let name = row.name.isEmpty ? top.title : row.name
+        let detail = DeskWords.line(rec, top)
+        let matter = row.count > 1 && top.matter != name ? top.matter : ""
+        let line = matter.isEmpty || detail.isEmpty ? matter + detail : matter + DeskWords.colon + detail
+        var made: [HomeMade] = []
+        for item in fresh {
+            for file in records[item.key]?.made ?? [] where !file.rest { made.append(HomeMade(item: item, file: file)) }
+        }
+        board.things.append(HomeThing(row: row, top: top, record: rec, name: name, line: line, fresh: !fresh.isEmpty,
+                                      at: fresh.isEmpty ? row.at : (rec?.ended ?? 0), busy: row.items.count - calm.count, made: made))
+    }
+    func since(_ ask: HomeAsk) -> Int64 {
+        let time = ask.record.cards.first?.since ?? 0
+        return time == 0 ? ask.record.started : time
+    }
+    board.asks.sort { since($0) < since($1) }
+    board.going.sort {
+        if $0.started == $1.started { return $0.id < $1.id }
+        return $0.started != 0 && ($1.started == 0 || $0.started < $1.started)
+    }
+    let names = Dictionary(grouping: board.going, by: \.name)
+    for i in board.going.indices {
+        let capsule = board.going[i]
+        board.going[i].others = children[capsule.id] ?? 0
+        if let item = capsule.item, (names[capsule.name]?.count ?? 0) > 1 {
+            board.going[i].name = item.matter.isEmpty ? item.title : item.matter
         }
     }
+    for job in jobs.sorted(by: { $0.created < $1.created }) {
+        if !job.createdID.isEmpty {
+            let app = job.pending["app"].string()
+            let key = (app.isEmpty ? job.app : app) + ":" + job.createdID
+            if present.contains(key) || book.live[key] != nil || record(key) != nil { continue }
+        }
+        let title = oneLine(job.text, limit: 20)
+        let name = title.isEmpty ? Labels.pick("新的一件", english: "Something new") : title
+        board.going.append(HomeGoing(id: job.preview, app: job.app, name: name, job: job))
+    }
+    // A stable sort preserves the computer's pin order and breaks ties in its favour.
+    board.things.sort {
+        if $0.fresh != $1.fresh { return $0.fresh }
+        if !$0.fresh {
+            if $0.pinned != $1.pinned { return $0.pinned }
+            if $0.pinned { return false }
+        }
+        return $0.at > $1.at
+    }
     return board
+}
+
+private func ancestor(of item: DeskItem, in items: [String: DeskItem], matching: (DeskItem) -> Bool) -> DeskItem {
+    var root = item, current = item
+    var seen: Set<String> = [item.key]
+    while let parent = items[current.parent] {
+        guard seen.insert(parent.key).inserted else { return item }
+        if matching(parent) { root = parent }
+        current = parent
+    }
+    return root
 }
 
 // MARK: The conversations of one thing
@@ -252,7 +328,16 @@ public struct ThingEntry: Sendable, Equatable, Identifiable {
 /// the computer listed, or the row's own first eight; what came to the row since stands with them. One whose parent is not here
 /// stands by itself.
 public func thingEntries(_ row: DeskRow, _ all: [DeskItem], hidden: Set<String> = []) -> [ThingEntry] {
-    unfolded(row, all, hidden).map { ThingEntry(item: $0) }
+    let ordered = unfolded(row, all, hidden)
+    let items = Dictionary(uniqueKeysWithValues: ordered.map { ($0.key, $0) })
+    var roots: [DeskItem] = []
+    var children: [String: [ThingEntry]] = [:]
+    for item in ordered {
+        let root = ancestor(of: item, in: items) { _ in true }
+        if root.key == item.key { roots.append(item) }
+        else { children[root.key, default: []].append(ThingEntry(item: item, depth: 1)) }
+    }
+    return roots.flatMap { [ThingEntry(item: $0)] + (children[$0.key] ?? []) }
 }
 
 // MARK: 全部
@@ -323,7 +408,46 @@ public struct HomeGroup: Sendable, Equatable, Identifiable {
 /// name. project: one for each project, the one with the newest thing first, and `loose` last. [projects]: a conversation's
 /// project by its key.
 public func homeGroups(_ board: HomeBoard, by sort: HomeSort, projects: [String: String] = [:]) -> [HomeGroup] {
-    [HomeGroup(kind: .before, tiles: board.things.map(HomeTile.init(thing:)))].filter { !$0.tiles.isEmpty }
+    let asks = board.asks.map(HomeTile.init(ask:))
+    let going = board.going.map(HomeTile.init(going:))
+    let things = board.things.map(HomeTile.init(thing:))
+    let tiles = asks + going + things
+    switch sort {
+    case .state:
+        return [
+            HomeGroup(kind: .asks, title: Labels.pick("等你定", english: "Your call"), tiles: asks),
+            HomeGroup(kind: .going, title: Labels.pick("在做", english: "Working"), tiles: going),
+            HomeGroup(kind: .fresh, title: Labels.pick("刚做完", english: "Just done"), tiles: things.filter { $0.thing?.fresh == true }),
+            HomeGroup(kind: .pinned, title: Labels.pick("置顶的", english: "Pinned"), tiles: things.filter { $0.thing?.fresh == false && $0.thing?.pinned == true }),
+            HomeGroup(kind: .before, title: Labels.pick("以前的", english: "Earlier"), tiles: things.filter { $0.thing?.fresh == false && $0.thing?.pinned == false })
+        ].filter { !$0.tiles.isEmpty }
+    case .who:
+        return Dictionary(grouping: tiles, by: \.app).map { HomeGroup(kind: .who, app: $0.key, tiles: $0.value) }
+            .sorted { $0.tiles.count == $1.tiles.count ? $0.app < $1.app : $0.tiles.count > $1.tiles.count }
+    case .project:
+        var groups = Dictionary(grouping: tiles) { tile -> String in
+            if let item = tile.item {
+                if let name = projects[item.key], !name.isEmpty { return name }
+                return tile.ask?.record.folder ?? tile.thing?.record?.folder ?? ""
+            }
+            return tile.going?.job?.label ?? ""
+        }
+        let loose = groups.removeValue(forKey: "")
+        var newest: [String: Int64] = [:]
+        for (name, group) in groups {
+            newest[name] = group.map { tile -> Int64 in
+                if let thing = tile.thing { return thing.at }
+                return tile.item?.at ?? tile.going?.job?.created ?? 0
+            }.max()
+        }
+        let names = groups.keys.sorted { a, b in
+            let left = newest[a] ?? 0, right = newest[b] ?? 0
+            return left == right ? a < b : left > right
+        }
+        var result = names.map { HomeGroup(kind: .project, title: $0, tiles: groups[$0] ?? []) }
+        if let loose { result.append(HomeGroup(kind: .loose, tiles: loose)) }
+        return result
+    }
 }
 
 // MARK: The face of a paper
@@ -332,8 +456,9 @@ public func homeGroups(_ board: HomeBoard, by sort: HomeSort, projects: [String:
 public enum PaperFace: Sendable, Equatable, Codable {
     /// A drawing of that kind of file (DeskMade.kind).
     case file(kind: String)
-    /// The picture it made, small: the conversation's key and the file's number.
-    case picture(key: String, n: Int)
+    /// The picture it made, small: the conversation's key, the file's number, and when that turn was over (the computer's clock):
+    /// the next turn counts its files from the start again.
+    case picture(key: String, n: Int, at: Int64)
     /// A number out of the answer and what it counts: 3 处, 63 GB.
     case number(value: String, unit: String)
     /// The first character of its name.
@@ -344,7 +469,13 @@ public enum PaperFace: Sendable, Equatable, Codable {
 /// its answer begins with ([paperNumber]), else what this phone remembers of it ([kept]), else its first character. A record
 /// that runs or waits says nothing new: then it is [kept] or the character.
 public func paperFace(name: String, item: DeskItem, record: DeskRecord?, kept: PaperFace? = nil) -> PaperFace {
-    kept ?? .letter(paperLetter(name))
+    if let record, !record.active {
+        if let file = record.made.first(where: { $0.open && !$0.rest }) {
+            return file.kind == "picture" ? .picture(key: item.key, n: file.n, at: record.ended) : .file(kind: file.kind)
+        }
+        if let number = paperNumber(record.latest) { return .number(value: number.value, unit: number.unit) }
+    }
+    return kept ?? .letter(paperLetter(name))
 }
 
 /// The first character of a name that says something: no quote, bracket, space or punctuation; a Latin letter large. "·" for a
@@ -356,7 +487,44 @@ public func paperLetter(_ name: String) -> String {
 
 /// The one number an answer is about, with its unit, out of its first sentence: "有 3 处要问房东" → 3 处, "一共 4,318 元" → 4,318 元,
 /// "63 GB" → 63 GB. Nil when none is sure: dates, times, versions, ordinals (第 3 章), step counts (2/5), several equal numbers.
-public func paperNumber(_ sentence: String) -> (value: String, unit: String)? { nil }
+public func paperNumber(_ sentence: String) -> (value: String, unit: String)? {
+    var first = ""
+    for c in sentence.prefix(60) {
+        if c.isNewline || "。！？!?".contains(c) || (c == " " && first.last == ".") { break }
+        first.append(c)
+    }
+    guard let pattern = paperCount else { return nil }
+    let text = first as NSString
+    var found: [(value: String, unit: String)] = []
+    var totals: [(value: String, unit: String)] = []
+    for match in pattern.matches(in: first, range: NSMakeRange(0, text.length)) {
+        let value = text.substring(with: match.range(at: 1))
+        let unit = text.substring(with: match.range(at: 2))
+        let before = text.substring(to: match.range.location)
+        let after = text.substring(from: NSMaxRange(match.range))
+        if value.count == 4 && unit == "年" { continue } // A calendar year stays a date even with Labels.english.
+        if before.range(of: paperPrefix, options: .regularExpression) != nil { continue }
+        if after.range(of: paperSuffix, options: .regularExpression) != nil { continue }
+        found.append((value, unit))
+        if before.range(of: paperTotal, options: .regularExpression) != nil { totals.append((value, unit)) }
+    }
+    let choices = found.count == 1 ? found : totals
+    guard choices.count == 1, choices[0].value.count <= 5 else { return nil }
+    return choices[0]
+}
+
+// The unit belongs to the answer, even when the phone uses another language.
+private let englishRange = #"(?i:to)"#
+private let englishTotal = #"(?i:\btotal)"#
+private let paperPrefix = #"(?:[第./:#-]|\d\s*(?:[点时到至~–—]|"# + englishRange + #"))\s*$|[a-zA-Z]$|\d,?$"#
+private let paperSuffix = #"^\s*(?:[-/:]|\.\d|(?:[到至~–—]|"# + englishRange + #")\s*\d)"#
+private let paperTotal = #"(?:共|合计|总计|"# + englishTotal + #")\s*$"#
+
+private let paperCount: NSRegularExpression? = {
+    let english = #"files?|pages?|items?|errors?|tests?|lines?|words?|places?|photos?|rows?|people|person|days?|weeks?|hours?|minutes?"#
+    let units = #"小时|分钟|公里|千米|厘米|公斤|千克|[处个条份页张句件项封篇段行章次人家台本部套组类种天周秒年元块万亿样道笔场分倍度米斤克%℃]|(?:GB|MB|KB|TB|km|cm|kg|m|g|"# + english + #")(?![a-zA-Z])"#
+    return try? NSRegularExpression(pattern: #"([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?) ?("# + units + ")")
+}()
 
 /// One of eight quiet paper colours for a thing without a file, always the same for the same name.
 public func paperTint(_ name: String) -> Int {

@@ -14220,6 +14220,206 @@
           }
         }
       }
+    },
+    "电脑换了，没有发出去": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer changed; not sent"
+          }
+        }
+      }
+    },
+    "问题已经不在了，没有发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The question is gone; not sent"
+          }
+        }
+      }
+    },
+    "%@ 要先选一个项目": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ needs a project first"
+          }
+        }
+      }
+    },
+    "上一句还没发完，稍后再试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still sending the last message. Try again shortly."
+          }
+        }
+      }
+    },
+    "不知道电脑收到没有，再试一次不会重复": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sure the computer got it; trying again won’t send it twice"
+          }
+        }
+      }
+    },
+    "[草稿]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Draft]"
+          }
+        }
+      }
+    },
+    "没有收起来的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing put away"
+          }
+        }
+      }
+    },
+    "没有自动任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No automatic tasks"
+          }
+        }
+      }
+    },
+    "没做成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed"
+          }
+        }
+      }
+    },
+    "网页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web page"
+          }
+        }
+      }
+    },
+    "%@，等你回答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is waiting for your answer"
+          }
+        }
+      }
+    },
+    "%@，做完了，还没看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is done and unread"
+          }
+        }
+      }
+    },
+    "交给 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hand off to %@"
+          }
+        }
+      }
+    },
+    "3 秒后发出去": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending in 3 seconds"
+          }
+        }
+      }
+    },
+    "回去": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go Back"
+          }
+        }
+      }
+    },
+    "清空": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        }
+      }
+    },
+    "更多…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More…"
+          }
+        }
+      }
+    },
+    "%@ 在做": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is working"
+          }
+        }
+      }
+    },
+    "正在停下": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping"
+          }
+        }
+      }
+    },
+    "选项目": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a Project"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

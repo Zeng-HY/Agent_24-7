@@ -16,6 +16,10 @@ struct ConversationView: View {
     let wide: Bool
     /// 对话列表收起 (11-27), kept by the window (RootView); the title bar's button toggles it.
     @Binding var listCollapsed: Bool
+    @Environment(\.newLook) private var newLook
+    @State private var typing = false
+    @State private var dark = false
+    @State private var frame = CGRect.zero
     @State private var position = ScrollPosition(idType: String.self)
     /// 11-16: following new output, and whether it is unseen while reading above (Android ReadingFollow).
     @State private var reading = ReadingFollow()
@@ -66,7 +70,9 @@ struct ConversationView: View {
         let under: String = timeline.under, aside: Bool = !reading.following
         let firstAsk: String? = rec?.cards.first?.qid ?? timeline.cards.first?.id
         let askPlace: String = rec == nil ? "interactions" : "desk-card"
-        let saysNotice: Bool = rec != nil && (!wide || column.collapsed)
+        let saysNotice: Bool = !newLook && rec != nil && (!wide || column.collapsed)
+        let madeItem: DeskItem? = newLook && rec?.works == false && rec?.made.isEmpty == false ? model.openItem : nil
+        let lastAnswer: String? = madeItem == nil ? nil : lastAnswerID(timeline.roles)
         // The steps of the turn that runs stand above the input; in the conversation they come when it is over.
         let above: String? = rec.flatMap { $0.works && $0.plan != nil ? planOfTurn(model.messages) : nil }
         let busy = model.busy
@@ -76,7 +82,9 @@ struct ConversationView: View {
                                      thumb: { await model.workspace.answerThumb($0, width: $1) },
                                      pictures: { model.workspace.openPictures($0, index: $1) },
                                      whole: { model.whole($0, $1) }, share: { sharing = $0 }, busy: busy,
-                                     canSideChat: model.canOpenSideChat, sideChat: { sideChatLaunch = SideChatLaunch(quote: $0) })
+                                     canSideChat: model.canOpenSideChat, sideChat: { sideChatLaunch = SideChatLaunch(quote: $0) },
+                                     say: { _, passage in model.openItem.map { .chat($0, quote: passage.text) } },
+                                     made: madeItem != nil)
         // Sends still on their way that the record does not show yet (Android outbox). 0.6.5: a send taken by the
         // computer (已接收 etc.) stays here until the record has it, so it no longer disappears for 88 seconds while
         // Codex compacts a long conversation. While the page is still being read, only what goes out now is known to be missing.
@@ -99,10 +107,14 @@ struct ConversationView: View {
                         TimelineItem(model: model, message: message, role: role, raw: role.readsState ? control.raw : [:],
                                      pictures: timeline.pictures[message.id] ?? [],
                                      open: role.isOpen(folds), busy: role.waitsWhileBusy(message) && busy,
-                                     canSideChat: actions.canSideChat,
+                                     canSideChat: actions.canSideChat, strip: !actions.made || message.id != lastAnswer,
                                      fold: { key, open in folds.turn(key, open: open) }, actions: actions)
                             .equatable()
                     }
+                }
+                if let madeItem, let rec {
+                    PageMade(model: model, item: madeItem, files: rec.made)
+                        .id("made|" + String(rec.ended))
                 }
                 // Questions and approvals where the source asked: at the end of its turn (spec 4.3).
                 if !cards.isEmpty {
@@ -213,7 +225,7 @@ struct ConversationView: View {
                         .padding(.bottom, model.notice == nil ? 0 : 10)
                 }
                 newMessagesPill
-                InputArea(model: model, seen: nearBottom) {
+                InputArea(model: model, seen: nearBottom, typing: $typing) {
                     withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(id: askPlace, anchor: .top) }
                     cardFocused = true
                 }
@@ -236,6 +248,7 @@ struct ConversationView: View {
             probe("sent↓")
         }
         .onChange(of: model.messages.first?.id) { keepPlace() }
+        .modifier(PageLook(model: model, works: works, typing: $typing, dark: $dark, frame: $frame))
         .sheet(item: $sideChatLaunch) { SideChatSheet(model: model, initialQuote: $0.quote) }
         .sheet(item: $selecting) { message in SelectTextSheet(text: MarkdownReader.tidy(message.text)) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
@@ -312,7 +325,11 @@ struct ConversationView: View {
         // The middle of the bar takes what the back button and the right side leave; the title sits left in it, so it
         // starts beside the back button (spec 4.3) without a fixed width.
         ToolbarItem(placement: .principal) {
-            ConversationTitle(model: model)
+            if newLook {
+                PageTitle(model: model, dark: dark)
+            } else {
+                ConversationTitle(model: model)
+            }
         }
         .sharedBackgroundVisibility(.hidden)
         // A new conversation's page has nothing to stop and no menu yet (web .new-provisional).
@@ -345,7 +362,7 @@ struct ConversationView: View {
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
         ToolbarItem(placement: .topBarTrailing) {
-            ConversationMenu(model: model)
+            ConversationMenu(model: model, dark: dark)
         }
     }
 
@@ -386,6 +403,13 @@ struct ConversationView: View {
     }
 
     // MARK: Messages
+
+    private func lastAnswerID(_ roles: [TimelineRole]) -> String? {
+        for index in roles.indices.reversed() {
+            if case .answer = roles[index] { return model.messages[index].id }
+        }
+        return nil
+    }
 
     @ViewBuilder
     private var historyTools: some View {
@@ -535,6 +559,79 @@ struct ConversationView: View {
     }
 }
 
+/// Compare the conversation and the work together. Switching between two pages is never a turn finishing.
+private nonisolated struct PageTone: Equatable {
+    let key: ChatKey?
+    let works: Bool
+    let scheme: ColorScheme
+    var dark: Bool { scheme == .light && works }
+}
+
+private struct PageLook: ViewModifier {
+    let model: AppModel
+    let works: Bool
+    @Binding var typing: Bool
+    @Binding var dark: Bool
+    @Binding var frame: CGRect
+    @Environment(\.newLook) private var newLook
+    @Environment(\.homeBeside) private var homeBeside
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
+    @Environment(HoldStage.self) private var stage: HoldStage?
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        if newLook {
+            let tone = PageTone(key: model.conversation.key, works: works, scheme: scheme)
+            // A conditional around the scroll view would replace it and forget where the reader was.
+            content
+                .environment(\.colorScheme, dark ? .dark : scheme)
+                .environment(\.phoneScheme, scheme)
+                // The bar only honours the scheme while its background is visible.
+                .toolbarBackgroundVisibility(dark ? .visible : .automatic, for: .navigationBar)
+                .toolbarColorScheme(dark ? .dark : nil, for: .navigationBar)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+                .onAppear { dark = tone.dark; visible = true }
+                .onDisappear { visible = false }
+                .onChange(of: tone, initial: true) { before, after in update(before, after) }
+                .onChange(of: stage?.typed?.id, initial: true) { takeWords() }
+                .onChange(of: model.conversation.ready) { takeWords() }
+        } else {
+            content
+        }
+    }
+
+    private func update(_ before: PageTone, _ after: PageTone) {
+        if before.key != after.key { typing = false }
+        guard before.key == after.key, before.works != after.works, before.scheme == after.scheme,
+              dark != after.dark, visible, phase == .active, model.screen == .reading,
+              model.workspace.pane == nil, model.workspace.picker == nil else {
+            dark = after.dark
+            return
+        }
+        PaperFall.run(frame, wipe: !after.works) { dark = after.dark }
+    }
+
+    private func takeWords() {
+        guard let stage, let typed = stage.typed else { return }
+        guard typed.goOn(model.openItem) else {
+            if !homeBeside { typing = false }
+            return
+        }
+        // replaceDraft ignores edits until the computer's draft has been read.
+        let chat: ChatModel = model.conversation
+        guard chat.ready else { return }
+        let quote: String
+        if case .chat(_, let passage)? = typed.target { quote = passage } else { quote = "" }
+        let old: String = chat.draft
+        let gap: String = old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\n"
+        chat.replaceDraft(old + gap + quoted(quote) + typed.text)
+        typing = true
+        chat.focusInput(hint: "")
+        stage.typed = nil
+    }
+}
+
 /// 11-17 scroll probe: the scroll view's offset, content height, container height, insets and visible rect, in points.
 private struct ProbeGeometry: Equatable {
     var offset = 0, size = 0, box = 0, top = 0, bottom = 0, seenTop = 0, seenBottom = 0
@@ -545,6 +642,8 @@ private struct ProbeGeometry: Equatable {
 /// messages (the ⋯ of a long DeepSeek conversation answered slowly, 10-27).
 private struct ConversationMenu: View {
     let model: AppModel
+    var dark = false
+    @Environment(\.colorScheme) private var scheme
     @State private var forkShown = false
     @State private var sideChatShown = false
     @State private var branchesShown = false
@@ -612,6 +711,7 @@ private struct ConversationMenu: View {
             }
             .accessibilityLabel(Text("对话菜单"))
         }
+        .environment(\.colorScheme, dark ? .dark : scheme)
         .sheet(isPresented: $sideChatShown) { SideChatSheet(model: model, initialQuote: "") }
         .sheet(isPresented: $forkShown) { ForkQuestionSheet(model: model) }
         .sheet(isPresented: $branchesShown) {

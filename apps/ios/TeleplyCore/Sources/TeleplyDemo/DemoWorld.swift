@@ -137,6 +137,12 @@ public final class DemoWorld: Sendable {
         self.desk = desk
         if store?.recording != nil { state.withLock { $0.signedIn = true } }
         if let devices = store?.computers ?? site?.computers { state.withLock { $0.devices = devices } }
+        if let desk {
+            state.withLock {
+                $0.devices = [Computer(id: DemoData.computerA, label: desk.english ? "Home PC" : "家里的电脑", connectable: true),
+                              Computer(id: DemoData.offline, label: desk.english ? "Office PC" : "办公室的电脑", connectable: false)]
+            }
+        }
     }
 
     public var network: DemoNetwork {
@@ -151,6 +157,7 @@ public final class DemoWorld: Sendable {
     /// The desktop apps each demo computer has; 测试电脑 B has no Claude, like a tester's (Android 0.9.1). 测试电脑 A
     /// also has the fake testing helper when this demo was opened with it (handoff 3.7); otherwise exactly as before.
     func apps(of device: String) -> [String] {
+        if desk != nil { return DemoDesk.apps }
         if let store { return store.apps }
         if site != nil { return ["deepseek"] }
         var apps = device == DemoData.computerB ? ["codex", "deepseek"] : DemoData.builtinApps

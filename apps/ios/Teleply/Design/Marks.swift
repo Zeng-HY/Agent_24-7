@@ -34,6 +34,7 @@ struct SourceMark: View {
         case "codex": return "CodexMark"
         case "claude": return "ClaudeMark"
         case "deepseek": return "DeepSeekMark"
+        case "antigravity": return "AntigravityMark"
         default: return nil
         }
     }

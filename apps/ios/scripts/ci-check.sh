@@ -23,7 +23,10 @@ cd "$IOS_DIR"
 mkdir -p build
 # Every Chinese string in the app and the widget must have an English entry (or a reason in
 # scripts/strings-allowlist.txt); it fails the build here, before the slow compile.
-python3 scripts/check-strings.py
+# CHECKED_ELSEWHERE=1: another job of the same run looks at the strings and runs the core tests, so that a failure there
+# costs no pictures.
+CHECKED_ELSEWHERE="${CHECKED_ELSEWHERE:-}"
+[ -n "$CHECKED_ELSEWHERE" ] || python3 scripts/check-strings.py
 generate_project
 # The widget extension cannot read the app's Assets.xcassets, so its copies of the marks and colours must stay
 # identical to the app's (handoff 5.4); editing one side only fails here instead of drifting silently.
@@ -36,7 +39,7 @@ compare_island_assets() {
   done
 }
 compare_island_assets
-swift test --package-path TeleplyCore
+[ -n "$CHECKED_ELSEWHERE" ] || swift test --package-path TeleplyCore
 
 # The build machine is an M2, so the simulator builds are arm64 only; both architectures doubled the compile.
 if [ "$MODE" = compile ]; then

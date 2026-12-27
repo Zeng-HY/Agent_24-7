@@ -31,7 +31,9 @@ enum Look {
     /// Black on a dark page needs an edge to be seen; on a light one it has none.
     static let blackEdge = dynamic(.clear, UIColor(white: 1, alpha: 0.2))
 
+    /// The ring of what waits for the person. As the colour of words on a light ground it is too faint: [askInk].
     static let ask = solid(0xFF8F35)
+    static let askInk = pair(0xAD4F08, 0xFF8F35)
     static let fresh = pair(0x2C6BD3, 0x82B2FF)
     /// A dangerous answer on black.
     static let danger = solid(0xFF8A80)
@@ -102,4 +104,14 @@ extension EnvironmentValues {
     /// The first page stands beside the open conversation (iPad). Then its bar speaks for everything but that conversation, and
     /// the bar of the conversation only for this one.
     @Entry var homeBeside = false
+    /// The phone's own light or dark, on a page that is black while it works (design.md §7.3); nil: the page looks like the rest.
+    /// What opens over such a page keeps it ([View.phoneLook]).
+    @Entry var phoneScheme: ColorScheme? = nil
+}
+
+extension View {
+    /// Around the content of a sheet or a popover that opens over a black page. [scheme]: `phoneScheme`, read where it opens.
+    func phoneLook(_ scheme: ColorScheme?) -> some View {
+        transformEnvironment(\.colorScheme) { current in if let scheme { current = scheme } }
+    }
 }

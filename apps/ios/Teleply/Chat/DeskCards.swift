@@ -11,6 +11,7 @@ import TeleplyState
 
 /// The question that waits or the turn that runs, and under it the words the assistant has not read yet.
 struct DeskAbove: View {
+    @Environment(\.newLook) private var newLook
     let model: AppModel
     let rec: DeskRecord
     /// The waiting card is on the screen: the question is said there and nowhere else, and here stands how far the turn is.
@@ -21,7 +22,7 @@ struct DeskAbove: View {
     var body: some View {
         if rec.state == "waiting", !(seen && !rec.cards.isEmpty) {
             DeskAsk(model: model, rec: rec, onAsk: onAsk)
-        } else if rec.works {
+        } else if !newLook, rec.works {
             DeskPill(model: model, rec: rec)
         }
         DeskWaiting(model: model, rec: rec)
@@ -52,6 +53,7 @@ private struct DeskStop: View {
 
 /// Something waits for an answer, and its card is not on the screen: a tap goes there. The square ends the turn instead.
 private struct DeskAsk: View {
+    @Environment(\.newLook) private var newLook
     let model: AppModel
     let rec: DeskRecord
     let onAsk: () -> Void
@@ -86,7 +88,7 @@ private struct DeskAsk: View {
                 .accessibilityElement(children: .combine)
             }
             .buttonStyle(PressScaleStyle())
-            if rec.canStop, !rec.stopping { DeskStop(model: model, key: rec.key, ink: Palette.noteInk) }
+            if !newLook, rec.canStop, !rec.stopping { DeskStop(model: model, key: rec.key, ink: Palette.noteInk) }
         }
         .background(Palette.noteFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .task(id: rec.key + (rec.cards.isEmpty ? "|" + rec.turn : "")) {

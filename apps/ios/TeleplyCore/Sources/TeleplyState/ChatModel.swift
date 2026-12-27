@@ -995,10 +995,74 @@ public final class ChatModel {
         return now["send_modes"].array.map { $0.string() }
     }
 
+    /// The bar has its own text and request number. The open page's draft and attachments never travel with it.
+    func say(_ key: ChatKey, text: String, request: String, record: DeskRecord?) async -> String? {
+        let changed = Labels.pick("电脑换了，没有发出去", english: "The computer changed; not sent")
+        let generation = clientGeneration
+        let deadline = now() + 20_000
+        while inFlight.contains(key) {
+            let left = deadline - now()
+            guard left > 0 else { return Labels.pick("上一句还没发完，稍后再试", english: "Still sending the last message. Try again shortly.") }
+            do { try await pacer.wait(.milliseconds(min(left, 100))) } catch { return changed }
+        }
+        guard !Task.isCancelled, generation == clientGeneration, let client else { return changed }
+        inFlight.insert(key)
+        if self.key == key { submitting = true }
+        let legacy = catalog.isLegacy(key.app)
+        let steer = record?.works == true && (legacy || catalog.caps(key.app).sendModes.contains("steer"))
+        let intent = steer ? "steer" : (legacy ? "auto" : "send")
+        let binding = token, version = draftVersions[key] ?? 0
+        let synthetic = synthetic
+        let give = backgroundTime { [weak self] in self?.sends[request]?.cancel() }
+        let result: Submission = await withCheckedContinuation { reply in
+            sends[request] = Task { [self] in
+                let previous: Submission?
+                if synthetic {
+                    previous = demo[request]
+                } else {
+                    let saved = await store?.submissions(key) ?? []
+                    previous = saved.first { $0.request == request } ?? submissions.first { $0.request == request }
+                }
+                // A retry keeps even the original intent and timestamp. Receipt notes belong only on this phone.
+                let body: JSONValue
+                var copy: Submission
+                if let previous, previous.key == key, previous.action == "send", previous.text == text {
+                    var fields = jsonValue(previous.body).object
+                    for note in SendNote.all { fields[note] = nil }
+                    body = .object(fields)
+                    copy = previous
+                    copy.body = jsonText(body)
+                    copy.label = "提交中"
+                } else {
+                    let stamp = now()
+                    body = ["id": .string(key.chat), "request_id": .string(request), "text": .string(text),
+                            "intent": .string(intent), "attachments": [], "references": [], "client_sent_ms": .number(Double(stamp))]
+                    copy = Submission(request: request, key: key, text: text, action: "send", turn: record?.turn ?? "",
+                                      body: jsonText(body), created: stamp)
+                }
+                let outcome = await dispatch(key, client, "send", body, copy, synthetic: synthetic, binding: binding,
+                                             version: version, clearDraft: false, extra: nil)
+                sends[request] = nil
+                give()
+                reply.resume(returning: outcome)
+            }
+        }
+        if labelled(result, "未接收") {
+            let reason = jsonValue(result.body)[SendNote.sendError].string()
+            return reason.isEmpty ? Labels.pick("没发出去", english: "Not Sent") : reason
+        }
+        if labelled(result, unknownReceiptLabel) {
+            return Labels.pick("不知道电脑收到没有，再试一次不会重复", english: "Not sure the computer got it; trying again won’t send it twice")
+        }
+        return nil
+    }
+
     /// Keeps the copy first, then posts once; never posts again by itself (B03, B04). Cut off (no background time
     /// left), the send becomes 送达状态待确认.
+    @discardableResult
     func dispatch(_ key: ChatKey, _ client: RelayClient, _ action: String, _ body: JSONValue, _ record: Submission, synthetic: Bool,
-                  binding: Int, version: Int, clearDraft: Bool, extra: JSONValue?, corrections: [VoiceCorrection] = []) async {
+                  binding: Int, version: Int, clearDraft: Bool, extra: JSONValue?, corrections: [VoiceCorrection] = []) async -> Submission {
+        var outcome = record
         var began = false
         defer {
             inFlight.remove(key)
@@ -1050,7 +1114,7 @@ public final class ChatModel {
                 let extra = timingWords(timing)
                 timed("消息提交", elapsed, extra.isEmpty ? speedOutcome(result) : speedOutcome(result) + " · " + extra)
             }
-            try await applyReply(result, record, action: action, key: key, client: client, synthetic: synthetic)
+            outcome = try await applyReply(result, record, action: action, key: key, client: client, synthetic: synthetic)
             if !corrections.isEmpty, result["ok"].bool(or: true) {
                 Task {
                     for pair in corrections {
@@ -1095,6 +1159,7 @@ public final class ChatModel {
                     }
                 }
                 await save(kept, synthetic)
+                outcome = kept
             } else if self.key == key {
                 self.error = "无法保存提交快照，尚未发送。"
                 if action == "command", body["text"].string() == "/compact", self.compactStatus == .requesting {
@@ -1102,12 +1167,14 @@ public final class ChatModel {
                 }
             }
         }
+        return outcome
     }
 
     /// What the computer's answer to a send, stop or queue move means for the copy it was sent from: its label and the
     /// notes the page and Outbox read (11-01, 11-26). Shared by a first send and 重发 so both follow one set of rules.
+    @discardableResult
     func applyReply(_ result: JSONValue, _ record: Submission, action: String, key: ChatKey, client: RelayClient,
-                    synthetic: Bool) async throws {
+                    synthetic: Bool) async throws -> Submission {
         if action != "stop", key.app == "codex", result["request_id"].string() != record.request {
             throw ReadFailure("回执身份不匹配")
         }
@@ -1124,7 +1191,7 @@ public final class ChatModel {
             pressed.body = jsonText(.object(notes))
             await save(pressed, synthetic)
             Task { [weak self] in await self?.confirmClaude(pressed, client, synthetic) }
-            return
+            return pressed
         }
         var done = record
         var notes = jsonValue(record.body).object
@@ -1163,6 +1230,7 @@ public final class ChatModel {
         }
         if changed { done.body = jsonText(.object(notes)) }
         await save(done, synthetic)
+        return done
     }
 
     /// Looks for a Claude send in its record for about 25 s, as the web does after Enter: read, queued, or still

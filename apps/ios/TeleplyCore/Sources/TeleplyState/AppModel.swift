@@ -171,7 +171,10 @@ public final class AppModel {
     public internal(set) var undo: ArchiveUndo?
     /// The row just put away and those the computer has not taken off its page yet (AppModel+Home).
     var putAwayNow: DeskRow?
+    @ObservationIgnored var putAwayTimer: Task<Void, Never>?
     var awayRows: Set<String> = []
+    var placeOf: [String: String] = [:]
+    @ObservationIgnored private var homeOwner: ChatKey?
     @ObservationIgnored let groupingDefaults: UserDefaults
     public internal(set) var groupDelegated: Bool
     public internal(set) var delegationInfer: Bool?
@@ -364,13 +367,31 @@ public final class AppModel {
         jobs = NewChatJobs(pacer: services.pacer, store: services.store, now: services.now)
         let desk = DeskLink(pacer: services.pacer, now: services.now, newID: services.newID)
         self.desk = desk
-        sayBox = SayBox(pacer: services.pacer, now: services.now, newID: services.newID)
+        sayBox = SayBox(pacer: services.pacer, now: services.now, newID: { services.newID().replacingOccurrences(of: "-", with: "") })
         shelf = PaperShelf(store: services.store, pacer: services.pacer, now: services.now)
         conversation.deskRecord = { desk.record(of: $0) }
         conversation.settled = { await desk.settled($0.app + ":" + $0.chat) }
         // A turn began, waits or is over: what only the old state knows (a goal, the context) is read again too.
         desk.turned = { conversation.refreshControl(fresh: false) }
         desk.past = { [weak self] in self?.noticesPast($0) }
+        desk.drawn = { [weak self] in
+            guard let self else { return }
+            let desk = self.desk
+            self.shelf.note(desk.book, offered: desk.offered, record: { desk.record($0) })
+            if !self.awayRows.isEmpty { self.awayRows.formIntersection(desk.book.order) }
+        }
+        sayBox.here = { [weak self] in
+            guard let self, let device = self.device, !self.scope.isEmpty else { return nil }
+            return (self.scope, device.id)
+        }
+        sayBox.forget = { [weak self] words in
+            guard let self, case .chat(let item, _) = words.target, let place = self.sayBox.places[words.id] else { return }
+            let key = ChatKey(scope: place.scope, device: place.device, app: item.app, chat: item.chat)
+            Task {
+                guard let record = await self.copy(of: words, in: key), labelled(record, "未接收", unknownReceiptLabel) else { return }
+                self.conversation.dismiss(record)
+            }
+        }
         sayBox.deliver = { [weak self] words in await self?.deliver(words) }
         sayBox.keep = { [weak self] words in self?.keepAsDraft(words) }
         conversation.canLearnVoice = { [weak self] key in
@@ -1016,6 +1037,7 @@ public final class AppModel {
 
     /// The app came to the front or went to the background (not a brief pull of Control Center).
     public func setForeground(_ active: Bool) {
+        if !active, sayBox.words?.stage == .counting { sayBox.go() }
         if active { recording?.resume() } else { recording?.background() }
         if active && !foreground {
             willComeToFront()
@@ -1038,6 +1060,16 @@ public final class AppModel {
     /// the workspace holds the new conversation's draft ("@new"). A new conversation's page has no state yet:
     /// drafts only.
     public func live() {
+        let owner = device.map { ChatKey(scope: scope, device: $0.id, app: "@desk", chat: "all") }
+        if owner != homeOwner {
+            sayBox.clear()
+            awayRows = []
+            putAwayTimer?.cancel()
+            putAwayNow = nil
+            placeOf = [:]
+            homeOwner = owner
+        }
+        shelf.bind(scope: scope, device: device?.id ?? "", store: !fixture)
         syncCatalog()
         var key: ChatKey?
         if screen == .reading, !expired, let device, let chat { key = ChatKey(scope: scope, device: device.id, app: app, chat: chat.id) }

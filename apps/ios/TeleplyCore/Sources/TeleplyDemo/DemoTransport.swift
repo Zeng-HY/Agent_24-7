@@ -62,7 +62,9 @@ public struct DemoTransport: RelayFileTransport {
         if network.delay > .zero { try await Task.sleep(for: network.delay) }
         let path = request.url.path
         let file = path.hasSuffix("/api/codex/image") ? "fixture-png" : Self.query(request.url)["file"] ?? ""
+        let sample = path.hasPrefix("/d/" + DemoData.computerA + "/") ? world.desk?.file(file) : nil
         let bytes: Data = switch file {
+        case _ where sample != nil: sample ?? Data()
         case "fixture-png": Data(base64Encoded: DemoData.png) ?? Data()
         case "fixture-docx", "fixture-report", "fixture-office-mid": DemoData.docx
         case "store-md" where world.store != nil: Data((world.store?.fileText ?? "").utf8)
@@ -227,6 +229,8 @@ public struct DemoTransport: RelayFileTransport {
     // MARK: A demo computer
 
     func computer(_ device: String, _ route: String, _ query: [String: String], _ method: HTTPMethod = .get, _ body: JSONValue = [:]) -> RelayResponse {
+        if let desk = world.desk, device == DemoData.computerA, method == .get, route != "/api/chat",
+           let answer = desk.get(route, query) { return answer }
         // The fake testing helper's own addresses, only when the demo was opened with it (handoff 3.7).
         if route.hasPrefix("/api/agents/testing/"), world.testingAgent {
             return agentRoute(route, query, method, body)
@@ -243,6 +247,7 @@ public struct DemoTransport: RelayFileTransport {
         case "/api/chats":
             return chats(device: device, app: app, query: query)
         case "/api/chat":
+            if world.desk != nil, device != DemoData.computerA { return originalHistory(app: app, chat: chat, before: query["before"]) }
             return history(app: app, chat: chat, before: query["before"])
         case "/api/chat/message":
             return Self.json(["id": .string(query["message"] ?? ""), "role": "assistant", "text": .string(DemoData.example)])
@@ -393,6 +398,7 @@ public struct DemoTransport: RelayFileTransport {
 
     /// The POST routes of a demo computer: sending, receipts' counterpart, Claude's desktop and the settings.
     func action(_ route: String, _ body: JSONValue, device: String) -> RelayResponse? {
+        if let desk = world.desk, device == DemoData.computerA, let response = desk.post(route, body) { return response }
         let reply: (status: Int, reply: JSONValue)
         switch route {
         case "/api/console/sidechat/create": reply = world.createSideChat(device: device, body: body)
@@ -580,6 +586,15 @@ public struct DemoTransport: RelayFileTransport {
     }
 
     func history(app: String, chat: String, before: String?) -> RelayResponse {
+        if let desk = world.desk {
+            var query = ["app": app, "id": chat]
+            query["before"] = before
+            if let answer = desk.get("/api/chat", query) { return answer }
+        }
+        return originalHistory(app: app, chat: chat, before: before)
+    }
+
+    private func originalHistory(app: String, chat: String, before: String?) -> RelayResponse {
         let rows = world.firstPage()
         let row = rows.first { $0["id"].string() == chat && $0["app"].string() == app }
         let title = row?["title"].string() ?? "固定对话"
@@ -620,6 +635,10 @@ public struct DemoTransport: RelayFileTransport {
 /// and never asks for this stream. Tests that want reconnect behaviour use their own transports.
 extension DemoTransport: RelayStreamingTransport {
     public func stream(_ request: RelayRequest) async throws -> RelayStream {
-        RelayStream(status: 200, chunks: AsyncThrowingStream { _ in })
+        if let desk = world.desk, request.url.path == "/d/" + DemoData.computerA + "/api/desk/feed" {
+            let rows = Int(Self.query(request.url)["rows"] ?? "") ?? 60
+            return RelayStream(status: 200, chunks: desk.feed(rows: rows))
+        }
+        return RelayStream(status: 200, chunks: AsyncThrowingStream { _ in })
     }
 }

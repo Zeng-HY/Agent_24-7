@@ -86,6 +86,7 @@ extension AppModel {
     }
 
     func jobCreated(_ job: NewJob) {
+        rememberFresh(app: job.app, folder: job.folder, projectless: job.projectless)
         workspace.close()
         jobs.submit(job)
         openPreview(job)

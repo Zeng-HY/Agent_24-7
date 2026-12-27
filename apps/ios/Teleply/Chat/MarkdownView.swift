@@ -81,13 +81,16 @@ struct MarkdownView: View {
     var resources = false
     var resource: ((String) async -> Data?)? = nil
     var math = true
+    var passages: Passages? = nil
 
     var body: some View {
         let blocks = MarkdownCache.blocks(source, files: files, notes: notes, resources: resources, math: math)
-        VStack(alignment: .leading, spacing: 12) {
+        passages?.blocks = blocks
+        return VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 MarkdownBlockView(block: block, first: index == 0, look: look, files: files, notes: notes,
-                                  thumb: thumb, openPicture: openPicture, resource: resource)
+                                  thumb: thumb, openPicture: openPicture, resource: resource, passages: passages, index: index)
+                    .passageHeight(passages, index)
             }
         }
         .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
@@ -158,6 +161,24 @@ private struct InlineRunsText: View {
     }
 }
 
+private extension View {
+    /// A file, a bubble and nested blocks have no passage of their own.
+    @ViewBuilder
+    func passageHeight(_ passages: Passages?, _ index: Int, part: Int? = nil) -> some View {
+        if let passages {
+            onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if let part {
+                    passages.parts[index, default: [:]][part] = height
+                } else {
+                    passages.heights[index] = height
+                }
+            }
+        } else {
+            self
+        }
+    }
+}
+
 private struct MarkdownBlockView: View {
     let block: MarkdownBlock
     let first: Bool
@@ -167,6 +188,9 @@ private struct MarkdownBlockView: View {
     let thumb: ((FileRef, Int) async -> Data?)?
     let openPicture: ((FileRef) -> Bool)?
     let resource: ((String) async -> Data?)?
+
+    var passages: Passages? = nil
+    var index = 0
 
     var body: some View {
         switch block {
@@ -233,10 +257,11 @@ private struct MarkdownBlockView: View {
                             }
                         }
                     }
+                    .passageHeight(passages, self.index, part: index)
                 }
             }
         case .table(let header, let rows):
-            MarkdownTable(header: header, rows: rows)
+            MarkdownTable(header: header, rows: rows, passages: passages, index: index)
         case .rule:
             Rectangle().fill(Palette.line).frame(height: 1)
         case .html(let raw):
@@ -252,14 +277,16 @@ private struct MarkdownBlockView: View {
 private struct MarkdownTable: View {
     let header: [String]
     let rows: [[String]]
+    var passages: Passages? = nil
+    var index = 0
     @ScaledMetric(relativeTo: .subheadline) private var cell: CGFloat = 200
 
     var body: some View {
         ScrollView(.horizontal) {
             VStack(alignment: .leading, spacing: 0) {
-                row(header, head: true)
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, values in
-                    row(values, head: false)
+                row(header, head: true).passageHeight(passages, index, part: 0)
+                ForEach(Array(rows.enumerated()), id: \.offset) { n, values in
+                    row(values, head: false).passageHeight(passages, index, part: n + 1)
                 }
             }
         }

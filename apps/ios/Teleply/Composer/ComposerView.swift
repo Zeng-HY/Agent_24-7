@@ -10,6 +10,13 @@ struct InputArea: View {
     let model: AppModel
     /// The end of the conversation is on the screen, and with it a waiting card.
     var seen = false
+    var typing: Binding<Bool> = .constant(true)
+    @State private var keys = false
+    /// A draft can stay open for reading while the keyboard is down. Let the bar give it back that way.
+    @State private var quiet = false
+    @Environment(\.newLook) private var newLook
+    @Environment(\.homeBeside) private var homeBeside
+    @Environment(HoldStage.self) private var stage: HoldStage?
     /// The question bar's tap: to the first card in the timeline.
     var onAsk: () -> Void = {}
 
@@ -19,25 +26,93 @@ struct InputArea: View {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         // Words the computer keeps until the assistant takes them are not a send that failed: they stand in [DeskAbove].
         let lost = unsent(chat.submissions, now: now).filter { !keptThere($0, rec, now: now) }
-        VStack(spacing: 8) {
-            if let rec {
-                DeskAbove(model: model, rec: rec, seen: seen, onAsk: onAsk)
-            } else {
-                // Its card is on the screen: said there, and not a second time here.
-                if !seen { AskBar(model: model, onAsk: onAsk) }
-                QueueTray(model: model)
-                // 11-27 (design §4.2): what an interjection the computer took is waiting for, and the button that ends just
-                // the command so it goes in as soon as it stops (§4.3).
-                SteerWaitBar(model: model)
+        if newLook, let stage {
+            VStack(spacing: 8) {
+                Group {
+                    if let rec {
+                        DeskAbove(model: model, rec: rec, seen: seen, onAsk: onAsk)
+                    } else {
+                        if !seen { AskBar(model: model, onAsk: onAsk) }
+                        QueueTray(model: model)
+                        SteerWaitBar(model: model)
+                    }
+                    ForEach(lost.prefix(2)) { UnsentBar(model: model, record: $0) }
+                }
+                .padding(.horizontal, Look.side)
+                pageInput(chat, stage)
             }
-            // Where any other message stands is said under its own bubble (SentBubble).
-            ForEach(lost.prefix(2)) { UnsentBar(model: model, record: $0) }
-            ComposerCard(model: model)
+            .frame(maxWidth: 820)
+            .animation(.easeOut(duration: 0.2), value: chat.submissions.first?.label)
+        } else {
+            VStack(spacing: 8) {
+                if let rec {
+                    DeskAbove(model: model, rec: rec, seen: seen, onAsk: onAsk)
+                } else {
+                    // Its card is on the screen: said there, and not a second time here.
+                    if !seen { AskBar(model: model, onAsk: onAsk) }
+                    QueueTray(model: model)
+                    // 11-27 (design §4.2): what an interjection the computer took is waiting for, and the button that ends just
+                    // the command so it goes in as soon as it stops (§4.3).
+                    SteerWaitBar(model: model)
+                }
+                // Where any other message stands is said under its own bubble (SentBubble).
+                ForEach(lost.prefix(2)) { UnsentBar(model: model, record: $0) }
+                ComposerCard(model: model)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            .frame(maxWidth: 820)
+            .animation(.easeOut(duration: 0.2), value: chat.submissions.first?.label)
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
-        .frame(maxWidth: 820)
-        .animation(.easeOut(duration: 0.2), value: chat.submissions.first?.label)
+    }
+
+    private func pageInput(_ chat: ChatModel, _ stage: HoldStage) -> some View {
+        let app: String = chat.key?.app ?? model.app
+        let speaks: Bool = pageBarSpeaks(model, stage, beside: homeBeside)
+        let card: Bool = (typing.wrappedValue && !speaks)
+            || isNewPage(model.chat?.id) || !model.offersSend(app)
+        let saved: JSONValue = model.workspace.saved
+        let files = PageAttachments(key: model.workspace.key, ready: model.workspace.ready,
+                                    uploads: saved["uploads"].array.count, references: saved["references"].array.count)
+        return ZStack(alignment: .bottom) {
+            if card {
+                ComposerCard(model: model, focus: typing.wrappedValue && !quiet,
+                             rested: { typing.wrappedValue = false }, keys: { keys = $0 })
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+            } else {
+                PageBar(model: model, typing: typing) {
+                    AttachButton(model: model, app: app, enabled: model.workspace.ready, onBlack: true)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: card)
+        .onChange(of: files) { old, next in
+            // Restoring another conversation's saved attachments is not a tap on the plus.
+            if old.key == next.key, next.key == chat.key, old.ready, next.ready,
+               next.uploads > old.uploads || next.references > old.references {
+                typing.wrappedValue = true
+            }
+        }
+        .onChange(of: speaks) { _, now in
+            if now { quiet = typing.wrappedValue && !keys }
+        }
+        .onChange(of: typing.wrappedValue) { _, now in
+            if !now { quiet = false }
+        }
+        .onChange(of: chat.focus) {
+            quiet = false
+            typing.wrappedValue = true
+        }
+    }
+
+    private nonisolated struct PageAttachments: Equatable {
+        let key: ChatKey?
+        let ready: Bool
+        let uploads: Int
+        let references: Int
     }
 }
 
@@ -258,6 +333,11 @@ private struct ComposerGround: ViewModifier {
 /// the source runs, send queues (发送并排队, B05).
 struct ComposerCard: View {
     let model: AppModel
+    var focus = false
+    var rested: (() -> Void)? = nil
+    var keys: ((Bool) -> Void)? = nil
+    @Environment(\.phoneScheme) private var phoneScheme
+    @State private var restTask: Task<Void, Never>?
     @State private var text = ""
     /// Where the cursor is, so voice's words go there.
     @State private var selection: TextSelection?
@@ -375,6 +455,17 @@ struct ComposerCard: View {
             compactFromBox = false
             goalSheetKey = nil
         }
+        .onChange(of: chat.ready, initial: true) {
+            if focus, chat.ready { focused = true }
+        }
+        .onChange(of: focused) {
+            scheduleRest()
+            keys?(focused)
+        }
+        .onChange(of: focus) { _, now in
+            if now, chat.ready { focused = true }
+        }
+        .onDisappear { restTask?.cancel() }
         .onChange(of: chat.focus) { focused = true }
         // A file or 本轮差异 goes over the page: the keyboard goes first, or it comes back over the card on return
         // (0.4.0 screenshots: the card stayed under the keyboard).
@@ -412,7 +503,27 @@ struct ComposerCard: View {
         .sheet(isPresented: goalSheetShown) {
             if let targetKey = goalSheetKey {
                 CodexGoalSheet(model: model, targetKey: targetKey)
+                    .phoneLook(phoneScheme)
             }
+        }
+    }
+
+    /// A brief loss of focus while a menu opens should leave the text field in place.
+    private func scheduleRest() {
+        guard let rested else { return }
+        restTask?.cancel()
+        guard !focused else { return }
+        let key: ChatKey? = model.conversation.key
+        restTask = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, model.conversation.key == key, !focused, !voice.active,
+                  text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  model.conversation.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  confirming == nil, !actionsShown, confirmingCompactKey == nil, goalSheetKey == nil,
+                  model.workspace.picker == nil else { return }
+            let saved: JSONValue = model.workspace.saved
+            guard saved["uploads"].array.isEmpty, saved["references"].array.isEmpty else { return }
+            rested()
         }
     }
 
@@ -630,6 +741,7 @@ struct ComposerCard: View {
                     goalSheetKey = targetKey
                 }
             )
+            .phoneLook(phoneScheme)
             .presentationCompactAdaptation(typeSize.isAccessibilitySize ? PresentationAdaptation.sheet : .popover)
         }
     }
