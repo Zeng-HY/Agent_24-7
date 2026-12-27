@@ -220,7 +220,6 @@ struct FinalHome: View {
             keeper.phase = next == .animating ? .idle : next
             if next == .interacting {
                 state.close()
-                if keeper.travels || keeper.next != nil { stop() }
                 (keeper.glides, keeper.works, keeper.chased) = (false, false, false)
             }
             stir(0.12)
@@ -246,7 +245,7 @@ struct FinalHome: View {
             .animation(still ? nil : Look.move, value: hold)
         }
         .onChange(of: board.things.count, initial: true) {
-            FinalButtons.glass = { [keeper] in keeper.seen }
+            FinalButtons.glass = { [keeper] in keeper.rowsSeen }
             // As if a finger had taken it there.
             FinalButtons.send = { far in position.scrollTo(y: keeper.scroll.top + keeper.scroll.gap - far) }
             FinalButtons.edge = { withAnimation(Look.move) { position.scrollTo(edge: .bottom) } }
@@ -300,16 +299,18 @@ struct FinalHome: View {
             keeper.next = nil
             next()
         } else if same, keeper.dragged || !keeper.glides || old.y - new.y > 4 && new.gap >= 8 {
-            // The person moves it: with a finger, by a tap on the clock, with VoiceOver. By itself it never goes up.
+            // The person moves it: with a finger, by a tap on the clock, with VoiceOver. By itself it never goes up. On its way the scroll
+            // view takes for the end what is none.
+            let gap = cut + new.gap
             if keeper.travels { stop() }
             keeper.glides = false
             // Nothing comes in before it lies still.
             keeper.works = true
-            keeper.away = new.gap >= 8
-            if new.y < old.y && new.gap > 36 + state.questionHeight { state.scrolledAway = true }
+            keeper.away = gap >= 8
+            if new.y < old.y && gap > 36 + state.questionHeight { state.scrolledAway = true }
         } else if !keeper.dragged {
             keeper.glides = true
-            if new.gap < 8, !keeper.travels { keeper.away = false }
+            if new.gap < 8 { keeper.away = false }
         }
         stir(same ? 0.12 : 0.45)
         refresh()
@@ -319,8 +320,6 @@ struct FinalHome: View {
     /// all of it would be seen the list goes up with it, but its name never leaves the glass; and if it grows by more than all that lies
     /// below it, the list goes to its end.
     private func arrange(_ row: DeskRow, _ lines: Int, _ open: @escaping () -> Void) {
-        // The finger of this tap is gone, even if nobody has said so yet.
-        if keeper.phase == .tracking { keeper.phase = .idle }
         keeper.works = true
         stir(0.45)
         // Another one has only just been unfolded: first the scroll view hears of all that is there.
@@ -351,6 +350,7 @@ struct FinalHome: View {
                 cut = rest
                 change()
             }
+            keeper.undrawn = true
             stir(0.45)
         }
     }
@@ -401,7 +401,7 @@ struct FinalHome: View {
                 let due = keeper.calm
                 try? await Task.sleep(until: due, clock: .continuous)
                 // It woke much too late: the whole app stood still, and any glide with it.
-                if late < 3, due.duration(to: ContinuousClock.now) > .milliseconds(80) {
+                if late < 3, due.duration(to: ContinuousClock.now) > .milliseconds(40) {
                     late += 1
                     keeper.calm = max(keeper.calm, ContinuousClock.now.advanced(by: .milliseconds(120)))
                 }
@@ -425,7 +425,8 @@ struct FinalHome: View {
             return stir(0.12)
         }
         if keeper.travels {
-            arrive()
+            // The app may have stood still before anything of the way was drawn.
+            if !keeper.undrawn { arrive() }
             return stir(0.12)
         }
         if keeper.scroll.gap < 8 { keeper.away = false }
@@ -519,6 +520,8 @@ private final class BoardKeeper {
     var travels = false
     /// What follows as soon as the scroll view knows how long the list is now.
     var next: (() -> Void)?
+    /// Where it is to go has not been drawn yet.
+    var undrawn = false
     /// It was sent to its end once and is not there yet.
     var chased = false
     /// From then on it lies still, if nothing else happens; [landing] waits for it.
@@ -541,8 +544,8 @@ private final class BoardKeeper {
     var glued: Bool { travels || !away && !fingers }
     private(set) var drawnGlued = true
     func draw() -> Bool {
-        drawnGlued = glued
-        return glued
+        (drawnGlued, undrawn) = (glued, false)
+        return drawnGlued
     }
 
     /// As when the app has just been opened.
@@ -678,7 +681,7 @@ private extension HomeBoard {
 
 private extension BoardKeeper {
     /// The rows that stand whole on the glass, from the top, and the one right above it. Rows that are gone leave a frame behind.
-    var seen: (whole: [String], above: String?, facts: String) {
+    var rowsSeen: (whole: [String], above: String?, facts: String) {
         let there = frames.filter { Markers.y($0.key) != nil }
         let whole = there.filter { $0.value.minY >= scroll.top - 1 && $0.value.maxY <= scroll.end + 1 }.sorted { $0.value.minY < $1.value.minY }.map(\.key)
         let above = there.filter { $0.value.maxY <= scroll.top - 30 }.max { $0.value.minY < $1.value.minY }?.key
