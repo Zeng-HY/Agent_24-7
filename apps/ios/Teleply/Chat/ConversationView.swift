@@ -644,6 +644,7 @@ private struct ConversationMenu: View {
     let model: AppModel
     var dark = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.phoneScheme) private var phoneScheme
     @State private var forkShown = false
     @State private var sideChatShown = false
     @State private var branchesShown = false
@@ -746,6 +747,8 @@ private struct ConversationMenu: View {
         .sheet(isPresented: $pendingShown) { PendingSheet(model: model) }
         .sheet(isPresented: $promptsShown) { PromptLibrarySheet(model: model) }
         .sheet(isPresented: $usageShown) { NavigationStack { UsageView(model: model) } }
+        // The title bar of a black page is dark all around; what opens from here is not part of it.
+        .phoneLook(phoneScheme)
     }
 
     /// The folder the conversation runs in, grey at the menu's bottom (the web has it after the first two rows).

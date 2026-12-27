@@ -8,6 +8,7 @@ struct BlackBar<Top: View, Row: View>: View {
     @ViewBuilder let top: Top
     @ViewBuilder let row: Row
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(BarButtons.self) private var buttons: BarButtons?
     @State private var room = BarRoom()
     @State private var rowHeight = Look.barRow
     @State private var wanted: CGFloat = 0
@@ -23,6 +24,7 @@ struct BlackBar<Top: View, Row: View>: View {
             row
                 .frame(maxWidth: .infinity, minHeight: Look.barRow)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("black.bar")).minY } action: { buttons?.row = $0 }
                 .layoutPriority(1)
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
@@ -46,6 +48,7 @@ struct BlackBar<Top: View, Row: View>: View {
     private var panel: some View {
         ScrollView {
             VStack(spacing: 0) { top }
+                .environment(\.barPanel, true)
                 .frame(maxWidth: .infinity)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wanted = $0 }
         }
@@ -58,14 +61,26 @@ struct BlackBar<Top: View, Row: View>: View {
 
 /// Where the buttons of a bar stand, in the bar's own space ("black.bar"). Nothing is drawn from it, so nothing is observed.
 @Observable final class BarButtons {
-    @ObservationIgnored private var frames: [UUID: CGRect] = [:]
-    func stand(_ id: UUID, _ frame: CGRect?) { frames[id] = frame }
-    func hit(_ point: CGPoint) -> Bool { frames.values.contains { $0.contains(point) } }
+    private struct Place {
+        let frame: CGRect
+        let panel: Bool
+    }
+
+    @ObservationIgnored private var places: [UUID: Place] = [:]
+    /// Where the bottom row begins. A button that has scrolled out of the panel above still has a place, behind the row.
+    @ObservationIgnored var row: CGFloat = 0
+
+    func stand(_ id: UUID, _ frame: CGRect?, panel: Bool) { places[id] = frame.map { Place(frame: $0, panel: panel) } }
+    func hit(_ point: CGPoint) -> Bool {
+        places.values.contains { $0.panel == (point.y < row) && $0.frame.contains(point) }
+    }
 }
 
 extension EnvironmentValues {
     /// Words of the bar that can be held although a tap does something too: the middle of the row, the question, what was just said.
     @Entry var barWords = false
+    /// Above the bottom row, in the part that can scroll.
+    @Entry var barPanel = false
 }
 
 extension View {
@@ -76,14 +91,15 @@ extension View {
 private struct BarButtonPlace: ViewModifier {
     @Environment(BarButtons.self) private var buttons: BarButtons?
     @Environment(\.barWords) private var words
+    @Environment(\.barPanel) private var panel
     @State private var id = UUID()
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("black.bar")) } action: {
-                buttons?.stand(id, words ? nil : $0)
+                buttons?.stand(id, words ? nil : $0, panel: panel)
             }
-            .onDisappear { buttons?.stand(id, nil) }
+            .onDisappear { buttons?.stand(id, nil, panel: panel) }
     }
 }
 

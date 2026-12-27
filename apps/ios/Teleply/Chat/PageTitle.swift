@@ -7,6 +7,7 @@ struct PageTitle: View {
     let model: AppModel
     let dark: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.phoneScheme) private var phoneScheme
     @State private var showing = false
 
     var body: some View {
@@ -28,6 +29,7 @@ struct PageTitle: View {
                         .presentationBackground(Look.float)
                         .presentationCompactAdaptation(.popover)
                 }
+                .phoneLook(phoneScheme)
         } else {
             label.accessibilityIdentifier("page.title")
         }
