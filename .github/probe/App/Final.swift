@@ -333,8 +333,9 @@ struct FinalHome: View {
             next()
         } else if keeper.undrawn, !keeper.dragged {
             // What was decided a moment ago is not drawn yet: this is a last word about how it was before (measured on iOS 26.2).
-        } else if same, keeper.dragged || !keeper.glides || old.y - new.y > 4 && gap >= 8 {
-            // The person moves it: with a finger, by a tap on the clock, with VoiceOver. By itself it never goes up.
+        } else if same, keeper.dragged || !keeper.glides || old.y - new.y > 4 && new.height - new.end >= 8 {
+            // The person moves it: with a finger, by a tap on the clock, with VoiceOver. By itself it goes up only from below the end that the
+            // scroll view knows of.
             if keeper.travels { stop() }
             keeper.glides = false
             // Nothing comes in before it lies still.
@@ -359,16 +360,18 @@ struct FinalHome: View {
         // Another one has only just been unfolded: first the scroll view hears of all that is there.
         guard !keeper.travels else { return arrive { arrange(row, lines, open) } }
         guard lines > 0, let frame = keeper.frames[row.place] else { return glide(open) }
-        let gap = keeper.gap
+        let gap = keeper.gap, glass = keeper.scroll.end - keeper.scroll.top
         let grows = CGFloat(lines) * max(44, words)
         let below = keeper.whole - frame.maxY
         // A list that was held stops a little above its end: what waits, and the folded question, must not come in because of this.
         let all = gap + grows - (grows <= below ? below : keeper.away ? 10 : 0)
-        let up = min(all, max(0, frame.minY - keeper.scroll.top))
-        let rest = gap + grows - up
+        let up = max(0, min(all, frame.minY - keeper.scroll.top))
+        // Nothing stays empty above the rows while some of them lie below.
+        let rest = max(0, min(gap + grows - up, keeper.rows + grows - glass))
         keeper.away = rest >= 8
         keeper.undrawn = true
-        guard up > 1 else { return glide(open) }
+        // Rows that are shorter than the ground stand at its lower end and grow upwards into it: they can only be held by that end.
+        guard up > 1 || keeper.whole - keeper.rows > 1 else { return glide(open) }
         travel(to: keeper.away ? rest : 0, open)
     }
 
@@ -983,6 +986,18 @@ struct FinalButtons: View {
             await wait(1.2)
             write("that finger is lifted", "")
             await step("ask")
+        case "old":
+            // The question comes, and right away the list is drawn up a little: the papers are still as high as the glass was before.
+            change("ask", nil, nil)
+            await wait(0.3)
+            Self.send(20)
+            await wait(1.2)
+            for part in [0.0, 0.5, 0.99] { for lines in [2, 6] { await unfold(part, lines) } }
+            await step("ask")
+            // At its end, before the papers have followed.
+            change("ask", nil, nil)
+            await wait(0.4)
+            await unfold(0.5, 3)
         default: await step(name)
         }
     }

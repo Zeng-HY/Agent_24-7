@@ -33,8 +33,19 @@ print(found[0]["udid"] if found else "")' "$runtime" "$SHOT_DEVICES")
     # The one before must be gone first, or its last word would count for this one.
     xcrun simctl terminate "$udid" probe.teleply.Probe </dev/null >/dev/null 2>&1 || true
     rm -f "$out/done"
-    SIMCTL_CHILD_SHOTS_DIR="$out" xcrun simctl launch --terminate-running-process "$udid" probe.teleply.Probe \
-      -page "$page" -title "${runtime#iOS-} $title" -auto "$suite" -away "$away" -rows "$rows" </dev/null 2>&1 | tee -a "$out/$WHAT.log"
+    # Now and then the simulator's home screen falls over, and nothing can be opened any more: then it is started anew.
+    for try in 1 2 3; do
+      if SIMCTL_CHILD_SHOTS_DIR="$out" xcrun simctl launch --terminate-running-process "$udid" probe.teleply.Probe \
+        -page "$page" -title "${runtime#iOS-} $title" -auto "$suite" -away "$away" -rows "$rows" </dev/null >"$out/launch" 2>&1; then
+        cat "$out/launch" >>"$out/$WHAT.log"
+        break
+      fi
+      cat "$out/launch" >>"$out/$WHAT.log"
+      xcrun simctl shutdown "$udid" </dev/null >/dev/null 2>&1 || true
+      xcrun simctl boot "$udid" </dev/null >/dev/null 2>&1 || true
+      xcrun simctl bootstatus "$udid" -b </dev/null | tail -1
+      sleep 20
+    done
     n=0
     while [ ! -f "$out/done" ] && [ "$n" -lt 330 ]; do
       sleep 1; n=$((n + 1))
@@ -61,6 +72,7 @@ stale 0 0 after its own glides
 gaps 0 0 a little above the end
 quick 0 0 one after the other
 small 0 5 short list
+old 0 9 short list on old ground
 computer 0 0 another computer
 more 0 0 further lines
 more 520 0 further lines in the middle
@@ -71,5 +83,5 @@ menu 0 0 menu
 STEPS
   xcrun simctl shutdown "$udid" || true
 done
-rm -f "$out/done"
+rm -f "$out/done" "$out/launch"
 [ "$missed" -eq 0 ] && [ -s "$out/final.txt" ]
