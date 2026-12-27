@@ -172,6 +172,8 @@ public final class AppModel {
     /// The row just put away and those the computer has not taken off its page yet (AppModel+Home).
     var putAwayNow: DeskRow?
     @ObservationIgnored var putAwayTimer: Task<Void, Never>?
+    /// How long a row put away can be taken back. Longer where a slow machine moves the finger (-TeleplyUnhurried).
+    @ObservationIgnored public var putAwayStays = Duration.seconds(4)
     var awayRows: Set<String> = []
     var placeOf: [String: String] = [:]
     @ObservationIgnored private var homeOwner: ChatKey?
@@ -1072,23 +1074,31 @@ public final class AppModel {
         shelf.bind(scope: scope, device: device?.id ?? "", store: !fixture)
         syncCatalog()
         var key: ChatKey?
-        if screen == .reading, !expired, let device, let chat { key = ChatKey(scope: scope, device: device.id, app: app, chat: chat.id) }
+        let reads = screen == .reading
+        if reads, !expired, let device, let chat { key = ChatKey(scope: scope, device: device.id, app: app, chat: chat.id) }
+        // The page that slides out goes on showing its conversation, with its state, its draft and its files, until it is gone.
+        else if leaving != nil, screen == .chats, !expired, let left = conversation.key, left.scope == scope, left.device == device?.id { key = left }
         let newPage = isNewPage(key?.chat)
         pollList(foreground && listShown && device != nil && !expired)
         pollListRevision(foreground && listShown && device != nil && !expired)
         pollDevices(foreground && screen == .devices && account != nil && !fixture)
-        conversation.bind(key, client: client, clientGeneration: clientGeneration, active: foreground && !newPage, synthetic: fixture) { [weak self] frame, key in
-            self?.apply(frame, for: key)
-        }
-        let draft = device.flatMap { device in expired ? nil : ChatKey(scope: scope, device: device.id, app: app, chat: key?.chat ?? "@new") }
-        workspace.bind(draft, client: client, clientGeneration: clientGeneration, synthetic: fixture)
+        write(to: key)
         jobs.bind(scope: scope, device: expired ? nil : device?.id, client: client, synthetic: fixture)
         jobs.setForeground(foreground)
-        jobs.onScreen = newPage ? key?.chat : nil
+        jobs.onScreen = reads && newPage ? key?.chat : nil
         let linked = expired || fixture && !demoHome ? nil : device?.id
         desk.bind(device: linked, client: client, foreground: foreground, place: linked.map { [origin.header, scope, $0].joined(separator: " ") } ?? "")
-        desk.look(key.map { newPage || linked == nil ? "" : $0.app + ":" + $0.chat } ?? "")
-        if foreground, !newPage, let key { noticesPast([key.app + ":" + key.chat]) }
+        desk.look(key.map { !reads || newPage || linked == nil ? "" : $0.app + ":" + $0.chat } ?? "")
+        if reads, foreground, !newPage, let key { noticesPast([key.app + ":" + key.chat]) }
+    }
+
+    /// The conversation that what is written goes to, with its live connection; nil: none, and the workspace holds the draft of a new one.
+    func write(to key: ChatKey?) {
+        conversation.bind(key, client: client, clientGeneration: clientGeneration, active: foreground && !isNewPage(key?.chat), synthetic: fixture) { [weak self] frame, key in
+            self?.apply(frame, for: key)
+        }
+        let draft = device.flatMap { device in expired ? nil : ChatKey(scope: scope, device: device.id, app: key?.app ?? app, chat: key?.chat ?? "@new") }
+        workspace.bind(draft, client: client, clientGeneration: clientGeneration, synthetic: fixture)
     }
 
     /// The window grew into two columns (the list beside the conversation) or came back to one page. The layout is
@@ -1208,13 +1218,16 @@ public final class AppModel {
             screen = .chats
             listJustRead = true
             if sideBySide { cancelReadingWork() }
-            live()
+            // Its row in the list says 草稿 at once.
+            if let key = conversation.key, let words = conversation.memory[key] { noteDraft(key, words) }
             leaving?.cancel()
             leaving = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(450))
-                guard let self, !Task.isCancelled, self.screen != .reading else { return }
-                self.clearReading()
+                // The page itself says when nothing of it is seen any more. This is for a page that never says so.
+                try? await Task.sleep(for: .milliseconds(1_500))
+                guard !Task.isCancelled else { return }
+                self?.pageGone()
             }
+            live()
             operation(sideBySide ? .list : .page) { [weak self] g in
                 guard let self else { return }
                 defer { if self.current(g) { self.listRefreshing = false } }
@@ -1230,6 +1243,16 @@ public final class AppModel {
         default:
             break
         }
+    }
+
+    /// Nothing of the page that slid out is seen any more, or its place is wanted at once: only now it is emptied.
+    public func pageGone() {
+        guard let task = leaving else { return }
+        leaving = nil
+        task.cancel()
+        guard screen != .reading else { return }
+        clearReading()
+        live()
     }
 
     /// 测一下连接 (开发者选项 → 诊断测速): one status read of the computer in use, as the web words the outcome. Its

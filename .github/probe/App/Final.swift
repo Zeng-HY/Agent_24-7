@@ -98,6 +98,9 @@ struct FinalPage: View {
             FinalHome(model: model, state: state, stage: stage)
                 .navigationDestination(isPresented: Binding(get: { model.screen == .reading }, set: { if !$0 { model.screen = .list } })) {
                     Color.white.overlay { Text(verbatim: "a conversation") }.navigationBarBackButtonHidden(false)
+                        .background(Marker(id: "that page"))
+                        .onAppear { Trace.add("that page appears") }
+                        .onDisappear { Trace.add("that page has gone") }
                 }
         }
         .background { FingerWatch(stage: stage) }
@@ -184,6 +187,7 @@ struct FinalHome: View {
             Trace.add("disappears")
             // Nothing of it is seen any more: now everything is brought up to date.
             keeper.disappears()
+            state.close()
             turns += 1
         }
         .onChange(of: covered) {
@@ -191,12 +195,15 @@ struct FinalHome: View {
             // The second of two quick taps on ‹ was not meant for what lies here.
             stage.hush()
             Task {
-                var asked = ContinuousClock.now
+                var asked = ContinuousClock.now, late = 0
                 repeat {
                     try? await Task.sleep(for: .milliseconds(100))
                     // The app stood still: only now does the other page begin to slide. iOS says so too, but not when that page was turned
                     // back before it quite covered this one.
-                    if asked.duration(to: ContinuousClock.now) > .milliseconds(150) { keeper.begins() }
+                    if late < 3, asked.duration(to: ContinuousClock.now) > .milliseconds(150) {
+                        late += 1
+                        keeper.begins()
+                    }
                     asked = ContinuousClock.now
                 } while keeper.slides
                 // First the bar says what it has to say, then what waited comes in.
@@ -208,11 +215,21 @@ struct FinalHome: View {
         .onChange(of: keeper.changes) { state.moved = Date() }
         .onChange(of: board.going) { state.moved = Date() }
         .onChange(of: still, initial: true) { state.still = still }
-        .onChange(of: stage.busy) { _, busy in if !busy { stir(0.12) } }
+        .onChange(of: stage.busy) { _, busy in
+            // After a hold the bar goes first, then what waited comes in. Said when it begins: the page is drawn before this is asked.
+            keeper.works = true
+            stir(busy ? 0.3 : 0.2)
+        }
         .onChange(of: state.scrolledAway) { _, folded in
             Trace.add(folded ? "the question folds" : "the question opens")
+            guard !folded else { return }
+            if keeper.phase == .decelerating {
+                // It still glides on from a flick and would fold the question again. Held where it is, it stands still.
+                position.scrollTo(y: keeper.scroll.top)
+                keeper.phase = .idle
+            }
             // The question was opened by its disc: the list goes to its lower end with it. [home] has sent it there already.
-            if !folded, keeper.away || keeper.travels, keeper.gap >= 8, !keeper.fingers { toEnd() }
+            if keeper.away || keeper.travels, keeper.gap >= 8, !keeper.fingers { toEnd() }
         }
         .onChange(of: state.all) { _, all in
             state.close()
@@ -238,11 +255,19 @@ struct FinalHome: View {
         }
         .onScrollPhaseChange { _, next in
             Trace.add("phase \(next)")
+            if next == .decelerating, FinalButtons.disc {
+                FinalButtons.disc = false
+                Task {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    Trace.add("the disc is tapped, folded \(state.scrolledAway)")
+                    state.scrolledAway = false
+                }
+            }
             // What iOS calls animating is a movement of the list's own.
             keeper.phase = next == .animating ? .idle : next
             if next == .interacting {
                 state.close()
-                (keeper.glides, keeper.works, keeper.chased) = (false, false, false)
+                (keeper.glides, keeper.works, keeper.tries) = (false, false, 0)
             }
             stir(0.12)
             refresh()
@@ -333,7 +358,7 @@ struct FinalHome: View {
         // The bar has grown, or a capsule went: something else lies under the finger now.
         if abs(old.inset - new.inset) > 0.5 || abs(old.head - new.head) > 0.5 { state.moved = Date() }
         let gap = keeper.gap
-        if let next = keeper.next, abs(new.height + cut - keeper.whole) < 1 {
+        if let next = keeper.next, abs(new.height + cut - keeper.whole) < 0.5 {
             // Now the scroll view knows how much there is.
             keeper.next = nil
             next()
@@ -406,7 +431,21 @@ struct FinalHome: View {
     private func arrive(_ then: @escaping () -> Void = {}) {
         keeper.travels = false
         keeper.away = cut >= 8
+        if keeper.away { scrollOnce() }
         tell(0, then)
+    }
+
+    /// Until a list has been scrolled for the first time, iOS 27 keeps it at its end, whatever it is told about growing (measured; iOS 26
+    /// does not). So it is scrolled once by the app, to the place where it lies.
+    private func scrollOnce() {
+        guard !keeper.scrolledOnce else { return }
+        keeper.scrolledOnce = true
+        position.scrollTo(y: keeper.scroll.top)
+    }
+
+    /// To its end at once, over a point or two. In two ways by turns: the same word twice may not be heard.
+    private func closeGap() {
+        if position.edge == nil { position.scrollTo(edge: .bottom) } else { position.scrollTo(y: keeper.scroll.top + keeper.gap) }
     }
 
     /// The scroll view is not told of so much of the lower end; [then] as soon as it knows.
@@ -491,13 +530,16 @@ struct FinalHome: View {
         let glass = (keeper.scroll.end - keeper.scroll.top).rounded(.down)
         // Where all the rows fit the glass there is nothing to look for further up: that list is never held.
         if keeper.gap < 8 || keeper.rows <= glass { keeper.away = false }
-        if !keeper.away, keeper.gap > 0.4, !keeper.chased {
-            // A finger let go of it close to its end, or what came in did not take it along. Once: this must not go on for ever.
-            keeper.chased = true
-            return toEnd()
+        if !keeper.away, keeper.gap > 0.5, keeper.tries < 2 {
+            // A finger let go of it close to its end, or what came in did not take it along. Twice at most: this must not go on for ever.
+            keeper.tries += 1
+            guard keeper.gap < 2.5 else { return toEnd() }
+            // iOS 27 ends every glide a point or two too early (measured), and the list no longer sticks to an end it does not touch.
+            closeGap()
+            return stir(0.12)
         }
         keeper.away = keeper.gap >= 8
-        keeper.chased = false
+        keeper.tries = 0
         keeper.glides = false
         keeper.works = false
         if !keeper.away, state.scrolledAway {
@@ -508,6 +550,7 @@ struct FinalHome: View {
         }
         // Nothing is seen of it: the rows stand at the lower end of the ground, and the list lies there, or the rows are higher than it.
         if keeper.gap < 8 || keeper.whole > ground, ground != glass { ground = glass }
+        if keeper.whole >= glass { scrollOnce() }
         askForRows()
         refresh()
     }
@@ -585,8 +628,10 @@ private final class BoardKeeper {
     var next: (() -> Void)?
     /// Where it is to go has not been drawn yet.
     var undrawn = false
-    /// It was sent to its end once and is not there yet.
-    var chased = false
+    /// How often it was sent to its end and did not get there.
+    var tries = 0
+    /// It has been scrolled for the first time.
+    var scrolledOnce = false
     /// From then on it lies still, if nothing else happens; [landing] waits for it.
     var calm = ContinuousClock.now
     var landing: Task<Void, Never>?
@@ -628,7 +673,7 @@ private final class BoardKeeper {
 
     /// As when the app has just been opened.
     func rest() {
-        (away, glides, works, chased, travels, undrawn) = (false, true, false, false, false, false)
+        (away, glides, works, travels, undrawn, scrolledOnce, tries) = (false, true, false, false, false, false, 0)
         next = nil
         phase = .idle
     }
@@ -766,7 +811,7 @@ private extension BoardKeeper {
         let whole_ = self.whole
         let whole = there.filter { $0.value.minY >= scroll.top - 1 && $0.value.maxY <= scroll.end + 1 }.sorted { $0.value.minY < $1.value.minY }.map(\.key)
         let above = there.filter { $0.value.maxY <= scroll.top - 30 }.max { $0.value.minY < $1.value.minY }?.key
-        let words = [away ? "away" : "", glides ? "glides" : "", works ? "works" : "", chased ? "chased" : "", travels ? "travels" : "", next == nil ? "" : "next", fingers ? "fingers" : "",
+        let words = [away ? "away" : "", glides ? "glides" : "", works ? "works" : "", tries > 0 ? "tries \(tries)" : "", travels ? "travels" : "", next == nil ? "" : "next", fingers ? "fingers" : "",
                      holds ? "held" : "", waiting ? "waiting" : ""].filter { !$0.isEmpty }.joined(separator: " ")
         return (whole, above, "gap \(Int(gap.rounded())) top \(Int(scroll.top.rounded())) end \(Int(scroll.end.rounded())) of \(Int(whole_.rounded())) rows \(Int(rows.rounded())) \(words)")
     }
@@ -839,6 +884,8 @@ struct FinalButtons: View {
     static var more: (DeskRow, Int, @escaping () -> Void) -> Void = { _, _, _ in }
     static var mine: [String: (Int) -> Void] = [:]
     static var lines = 6
+    /// The page itself taps the disc 0.2 s after a finger let the list glide on.
+    static var disc = false
     @State private var note = "0"
     @State private var count = 0
     @State private var serial = 0
@@ -849,7 +896,7 @@ struct FinalButtons: View {
         VStack(spacing: 0) {
             Text(verbatim: note).font(.system(size: 5)).foregroundStyle(Color.white).lineLimit(1).accessibilityIdentifier("note")
             HStack(spacing: 4) {
-                ForEach(["watch", "stop", "later", "rows", "tall", "talk"], id: \.self) { button($0) }
+                ForEach(["watch", "stop", "later", "rows", "tall", "talk", "ask", "disc"], id: \.self) { button($0) }
             }
         }
         .task { await alone() }
@@ -870,13 +917,15 @@ struct FinalButtons: View {
                     change("new", nil, nil)
                 case "rows": for _ in 0..<5 { await wait(0.8); change("new", nil, nil) }
                 case "tall": Self.lines = 13
+                case "ask": change("ask", nil, nil)
+                case "disc": Self.disc = true
                 case "talk": model.screen = .reading
                 default: break
                 }
                 note = "end \(count)"
             }
         } label: {
-            Text(verbatim: name).font(.system(size: 9)).frame(width: 44, height: 34).background(Color.yellow)
+            Text(verbatim: name).font(.system(size: 9)).frame(width: 38, height: 34).background(Color.yellow)
         }
         .accessibilityIdentifier("do." + name)
     }

@@ -27,6 +27,8 @@ extension AppModel {
     /// in an app it has. Nothing waits here: the sheet opens with what this phone has.
     public func startNew(app wanted: String? = nil, folder: String = "", projectless: Bool = false, text: String = "",
                          switching: Bool = false, restore: NewJob? = nil) {
+        // The conversation left a moment ago still has the workspace while its page slides out.
+        pageGone()
         let asked = wanted ?? app
         let target = newApp(asked)
         let fromReading = screen == .reading

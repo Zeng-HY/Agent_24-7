@@ -75,8 +75,8 @@ extension AppModel {
         let owner = homePlace
         awayRows.insert(row.id)
         putAwayNow = row
-        putAwayTimer = Task { [weak self, pacer = services.pacer] in
-            do { try await pacer.wait(.seconds(4)) } catch { return }
+        putAwayTimer = Task { [weak self, pacer = services.pacer, stays = putAwayStays] in
+            do { try await pacer.wait(stays) } catch { return }
             guard !Task.isCancelled, let self, owner == self.homePlace, self.putAwayNow == row else { return }
             self.putAwayNow = nil
         }

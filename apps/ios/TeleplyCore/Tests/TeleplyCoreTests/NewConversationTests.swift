@@ -83,6 +83,16 @@ struct NewConversationTests {
         #expect(newJobDock(model.dockJobs[0]).hasPrefix("Codex · "))
     }
 
+    /// ✎ right after ‹: the page that still slides out must not keep the workspace from the sheet.
+    @Test func theSheetOpensRightAfterGoingBack() async throws {
+        let model = await demoList()
+        model.open(try #require(model.chats.first))
+        await model.settle()
+        model.back()
+        await openSheet(model, app: "codex")
+        #expect(model.workspace.pane == "new" && model.workspace.key?.chat == "@new" && model.conversation.key == nil)
+    }
+
     @Test func aFirstMessageThatDidNotGoOutCanComeBackToTheSheet() async {
         let model = await demoList()
         await openSheet(model, app: "codex")

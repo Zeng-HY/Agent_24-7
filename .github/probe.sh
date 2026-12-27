@@ -19,8 +19,19 @@ status=0
 # PROBE_ONLY: the names of the tests that are wanted; nothing: all of them.
 only=()
 for name in $PROBE_ONLY; do only+=("-only-testing:ProbeTests/ProbeTests/$name"); done
-TEST_RUNNER_SHOTS_DIR="$out" xcodebuild test -project .github/probe/Probe.xcodeproj -scheme Probe -destination "platform=iOS Simulator,id=$udid" \
-  -derivedDataPath "$RUNNER_TEMP/probe" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
-  -collect-test-diagnostics never ${only[@]+"${only[@]}"} COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$out/$WHAT.log" | grep -E "error:|PROBE|\*\* " || status=$?
+# Now and then the simulator's own services do not come up, and no test begins at all: then it is started anew.
+for try in 1 2 3; do
+  TEST_RUNNER_SHOTS_DIR="$out" xcodebuild test -project .github/probe/Probe.xcodeproj -scheme Probe -destination "platform=iOS Simulator,id=$udid" \
+    -derivedDataPath "$RUNNER_TEMP/probe" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+    -collect-test-diagnostics never ${only[@]+"${only[@]}"} COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$out/$WHAT.log" | grep -E "error:|PROBE|\*\* " || status=$?
+  grep -qE "failed to initialize for UI testing|Timed out waiting for AX" "$out/$WHAT.log" || break
+  echo "the simulator did not come up, try $try"
+  # The first time it may only have been too busy with itself.
+  if [ "$try" = 1 ]; then sleep 60; continue; fi
+  xcrun simctl shutdown "$udid" || true
+  xcrun simctl boot "$udid" || true
+  xcrun simctl bootstatus "$udid" -b | tail -1
+  sleep 60
+done
 grep -E "PROBE" "$out/$WHAT.log" > "$out/$WHAT.txt" || true
 grep -q "TEST SUCCEEDED" "$out/$WHAT.log"

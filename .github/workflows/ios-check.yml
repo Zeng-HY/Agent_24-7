@@ -316,7 +316,7 @@ jobs:
     if: contains(github.event.head_commit.message, '[probe]')
     runs-on: macos-26-intel
     timeout-minutes: 40
-    env: { SHOT_RUNTIMES: iOS-26-5, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalFinger testFinalTap testFinalHold testFinalClock testFinalPeek" }
+    env: { SHOT_RUNTIMES: iOS-26-5, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalFinger testFinalTap testFinalDisc testFinalHold testFinalClock testFinalPeek" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -337,7 +337,7 @@ jobs:
     if: contains(github.event.head_commit.message, '[probe]')
     runs-on: macos-15-intel
     timeout-minutes: 40
-    env: { SHOT_RUNTIMES: iOS-26-2, DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalFinger testFinalTap testFinalHold testFinalClock testFinalPeek" }
+    env: { SHOT_RUNTIMES: iOS-26-2, DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalFinger testFinalTap testFinalDisc testFinalHold testFinalClock testFinalPeek" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

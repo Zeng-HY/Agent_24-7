@@ -294,6 +294,48 @@ struct AppModelTests {
         #expect(model.openItem == nil)
     }
 
+    /// The page that slides out still shows its conversation. Let go at the tap, its ring, its files and its draft would be gone while
+    /// all of the page is still seen.
+    @Test func thePageThatSlidesOutKeepsItsConversationUntilItIsGone() async throws {
+        let model = makeApp()
+        await signedInOnA(model)
+        let chat = try #require(model.chats.first)
+        model.open(chat)
+        await model.settle()
+        let key = try #require(model.conversation.key)
+        model.back()
+        #expect(model.screen == .chats && model.conversation.key == key && model.workspace.key == key && !model.messages.isEmpty)
+        model.pageGone()
+        #expect(model.conversation.key == nil && model.workspace.key?.chat == "@new" && model.chat == nil && model.messages.isEmpty)
+        // An open page says so too when a file covers it: it keeps everything.
+        model.open(chat)
+        await model.settle()
+        model.pageGone()
+        #expect(model.conversation.key == key && model.chat?.id == chat.id)
+    }
+
+    /// Words written on a page while it is still read must never go to the conversation before it.
+    @Test func aPageThatOpensLetsGoOfTheConversationBeforeIt() async throws {
+        let model = makeApp()
+        await signedInOnA(model)
+        let first = try #require(model.chats.first), second = try #require(model.chats.first { $0.id != first.id })
+        model.open(first)
+        await model.settle()
+        let key = try #require(model.conversation.key)
+        // Opened while the first one still slides out, then the first again straight from the second.
+        model.back()
+        model.open(second)
+        for _ in 0..<5_000 where model.chat?.id != second.id { await Task.yield() }
+        #expect(model.screen == .reading && model.conversation.key != key && model.workspace.key != key)
+        await model.settle()
+        #expect(model.conversation.key?.chat == second.id && model.chat?.id == second.id)
+        model.open(first)
+        for _ in 0..<5_000 where model.chat?.id != first.id { await Task.yield() }
+        #expect(model.conversation.key?.chat != second.id)
+        await model.settle()
+        #expect(model.conversation.key == key)
+    }
+
     @Test func olderMessagesComeBeforeAndSearchFindsAndJumps() async {
         let model = makeApp()
         await signedInOnA(model)

@@ -300,6 +300,7 @@ private struct WorkspaceView: View {
             ConversationView(model: model, wide: wide, listCollapsed: $listCollapsed)
                 // Two columns have no page to go back to: another row on the left replaces this one.
                 .navigationBarBackButtonHidden(wide)
+                .onDisappear { model.pageGone() }
         case .detail:
             DetailPage(model: model)
         }

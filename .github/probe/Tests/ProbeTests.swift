@@ -165,6 +165,21 @@ final class ProbeTests: XCTestCase {
         shot("final-tap")
     }
 
+    /// The list is flicked up, the question folds, and its disc is tapped while the list still glides: the question opens and stays open.
+    @MainActor func testFinalDisc() {
+        let app = final("disc in a flick")
+        press(app, "ask")
+        Thread.sleep(forTimeInterval: 1.2)
+        for n in 0..<3 {
+            press(app, "disc")
+            press(app, "watch")
+            app.swipeDown(velocity: n == 0 ? .default : .fast)
+            Thread.sleep(forTimeInterval: 2.5)
+            press(app, "stop")
+            shot("final-disc-\(n)")
+        }
+    }
+
     /// Something is held while the question and a new row come; then the same a little above the end.
     @MainActor func testFinalHold() {
         for far in [CGFloat(0), 90] {

@@ -51,18 +51,27 @@ final class Glue {
         for start in ["fresh", "gap 100", "gap 500"] { for act in ["id lift", "room lift"] { await run(start, "", act) } }
         for act in ["edge with the bar", "edge, then the bar", "the bar, then edge"] { await run("gap 300", "", act) }
         for act in ["edge", "edge plain", "y"] { await run("gap 5", "", act) }
+        // Right after it was brought down two points at once.
+        for start in ["edge plain short", "y plain short"] { for act in changes { await run(start, "", act) } }
+        for start in ["edge short"] { for act in changes.prefix(2) { await run(start, "pin y", act) } }
+        // It rests somewhere else by now, and is told the same place again.
+        for act in ["edge again", "y again"] { await run(act == "y again" ? "y plain" : "edge plain", "", act) }
+        // Text that comes in by and by, without any movement asked for; the second time it is sent to its end every time.
+        for act in ["bottom, it grows by and by", "bottom, by and by, and the word edge"] { for start in ["fresh", "edge plain"] { await run(start, "", act) } }
+        // Two glides, each told its end afterwards.
+        await run("fresh", "", "bottom, two rows, both corrected")
         Notes.done()
     }
 
     private func prepare(_ start: String) async {
         let end = box.top + box.gap
         switch start {
-        case "edge long", "edge short", "edge plain", "y long", "y plain":
-            position.scrollTo(y: end - (start == "edge short" ? 2 : 300))
+        case "edge long", "edge short", "edge plain", "y long", "y plain", "edge plain short", "y plain short":
+            position.scrollTo(y: end - (start.hasSuffix("short") ? 2 : 300))
             await wait(0.3)
             switch start {
-            case "edge plain": position.scrollTo(edge: .bottom)
-            case "y plain": position.scrollTo(y: end)
+            case "edge plain", "edge plain short": position.scrollTo(edge: .bottom)
+            case "y plain", "y plain short": position.scrollTo(y: end)
             case "y long": withAnimation(move) { position.scrollTo(y: end) }
             default: withAnimation(move) { position.scrollTo(edge: .bottom) }
             }
@@ -165,6 +174,33 @@ final class Glue {
         case "edge": withAnimation(move) { position.scrollTo(edge: .bottom) }
         case "edge plain": position.scrollTo(edge: .bottom)
         case "y": withAnimation(move) { position.scrollTo(y: box.top + box.gap) }
+        case "edge again":
+            top = true
+            room = 264
+            Task { await wait(0.5); Trace.add("again"); position.scrollTo(edge: .bottom) }
+        case "y again":
+            let before = box.top
+            grows(middle, 3)
+            Task { await wait(0.5); Trace.add("again"); position.scrollTo(y: before) }
+        case "bottom, it grows by and by", "bottom, by and by, and the word edge":
+            Task {
+                for _ in 0..<10 {
+                    grows(last, (rows.first { $0.id == last }?.lines ?? 0) + 1)
+                    if act.hasSuffix("edge") { position.scrollTo(edge: .bottom) }
+                    await wait(0.09)
+                }
+            }
+        case "bottom, two rows, both corrected":
+            Task {
+                for n in 0..<2 {
+                    rows.insert(Row(id: "n\(n)"), at: 0)
+                    changes += 1
+                    await wait(0.45)
+                    Trace.add("corrected")
+                    if position.edge == nil { position.scrollTo(edge: .bottom) } else { position.scrollTo(y: box.top + box.gap) }
+                    await wait(0.1)
+                }
+            }
         default: break
         }
     }

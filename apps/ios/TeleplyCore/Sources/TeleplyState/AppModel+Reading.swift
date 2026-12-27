@@ -130,6 +130,9 @@ extension AppModel {
     /// The conversation's latest page, shown from the bottom (no [anchor]).
     func readChat(_ g: Int, _ chat: Chat, forkNote: String? = nil) async throws {
         guard let device else { return }
+        // Nothing of the conversation before it may stand on this page while it is read: words written now would still go to that one.
+        // The page of a new one stays: what is being written there goes along to the conversation the computer has made (finishJob).
+        if let key = conversation.key, key.chat != chat.id || key.app != app, !(isNewPage(key.chat) && handoff?.id == chat.id) { write(to: nil) }
         let same = self.chat?.id == chat.id
         screen = .reading
         self.chat = chat

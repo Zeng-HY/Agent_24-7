@@ -4,7 +4,7 @@ import XCTest
 /// Keep the rest of a tour useful when one control is missing. Only the login, system menus and existing composer
 /// use their visible labels. The first page and the conversation use the names in design §10.
 final class DeskTour: XCTestCase {
-    /// [unhurried]: words just said can be taken back for twelve seconds, and what runs at the start takes four times as long.
+    /// [unhurried]: words just said and a row put away can be taken back for twelve seconds, and what runs takes four times as long.
     @MainActor private func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false) -> Walk {
         continueAfterFailure = true
         let app = XCUIApplication()

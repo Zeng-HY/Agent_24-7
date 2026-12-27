@@ -17,7 +17,10 @@ struct HoldLayer: View {
                 stage.model = model
                 stage.background = scenePhase == .background
                 model.sayBox.touched = { [weak stage] in stage?.touched == true }
-                if LaunchOptions.unhurried { model.sayBox.stay = 12_000 }
+                if LaunchOptions.unhurried {
+                    model.sayBox.stay = 12_000
+                    model.putAwayStays = .seconds(12)
+                }
             }
             .onDisappear {
                 stage.reset()
