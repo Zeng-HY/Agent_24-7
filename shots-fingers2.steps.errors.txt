@@ -1,0 +1,4 @@
+546:** TEST EXECUTE FAILED **
+335:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:472: error: -[TeleplyUITests.DeskTour testFingerTwice] : failed - Two quick taps went to All and back
+89:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:531: error: -[TeleplyUITests.DeskTour testFingerBack] : failed - Back from All, the question stayed folded
+358:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:603: error: -[TeleplyUITests.DeskTour testFingerTwice] : failed - Missing home.unfold.obj:paper

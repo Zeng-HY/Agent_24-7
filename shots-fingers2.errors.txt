@@ -1,0 +1,3 @@
+986:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=472::    testFingerTwice, failed - Two quick taps went to All and back
+982:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=531::    testFingerBack, failed - Back from All, the question stayed folded
+987:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=603::    testFingerTwice, failed - Missing home.unfold.obj:paper
