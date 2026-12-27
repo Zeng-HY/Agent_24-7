@@ -290,7 +290,7 @@ private struct ComputerState: Sendable {
         let pinned = pins.contains(id)
         let cap = ordered.contains { !$0.parent.isEmpty } ? 20 : 8
         let apps = Set(ordered.map(\.app)).sorted()
-        return ["id": .string(id), "kind": .string(id == "obj:paper" ? "object" : "one"), "name": .string(name),
+        return ["id": .string(id), "kind": .string(id.hasPrefix("obj:") ? "object" : "one"), "name": .string(name),
                 "pinned": .bool(pinned), "rank": .number(waiting ? 0 : pinned ? 1 : 2), "at": .number(Double(ordered.first?.at ?? 0)),
                 "count": .number(Double(ordered.count)), "apps": .array(apps.map(JSONValue.string)),
                 "items": .array(ordered.prefix(all ? ordered.count : cap).map(\.item))]

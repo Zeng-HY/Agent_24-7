@@ -130,6 +130,40 @@ struct DemoDeskStory: Sendable {
             word("表姐婚礼，帮我写段致辞", "Write a toast for my cousin’s wedding."), word("写好了，两分钟，念出来刚好。", "Your toast is ready. It takes two minutes to read aloud."),
             word("两分钟，念出来刚好。", "Just right at two minutes."), file: "toast")
 
+        // One thing with more conversations than a phone shows at once, and all four assistants at work on it.
+        let moving = word("搬家", "Moving")
+        func move(_ id: String, _ app: String, _ matter: String, _ day: Int, _ hour: Int, _ prompt: String, _ answer: String) {
+            add(id, app, family, moving, matter, day, hour, 10, prompt, answer, row: "obj:move")
+        }
+        move("list", "codex", word("搬家清单", "Checklist"), 11, 20,
+             word("列一张搬家清单，按日子排", "Make a moving checklist by date."), word("36 件事，从提前两周排到搬完第二天。", "36 things to do, from two weeks before to the day after."))
+        move("keys", "claude", word("退房交接", "Move-out inspection"), 11, 12,
+             word("退房那天要跟房东查哪些东西", "What should I check with the landlord on move-out day?"), word("列了 9 样。先拍照，再交钥匙。", "Nine things to check. Take photos before you hand over the keys."))
+        move("movers", "deepseek", word("比三家搬家公司", "Compare movers"), 10, 21,
+             word("三家搬家公司的报价帮我比一下", "Compare these three moving quotes."), word("第二家最划算，楼梯费已经算在里面。", "The second quote is the best deal, with stairs included."))
+        move("net", "claude", word("宽带移机", "Internet transfer"), 10, 12,
+             word("宽带怎么搬到新家", "How do I move my internet service?"), word("提前三天预约，路由器自己带走。", "Book it three days ahead and bring your own router."))
+        move("bills", "codex", word("水电燃气过户", "Utilities"), 9, 21,
+             word("水电燃气要怎么过户", "How do I transfer the utilities?"), word("三样都能在手机上办，要用新合同。", "You can do all three on your phone with the new lease."))
+        move("sofa", "deepseek", word("旧沙发", "Old sofa"), 9, 12,
+             word("旧沙发卖掉还是扔掉", "Should I sell the old sofa or throw it out?"), word("二手大约能卖 300，先挂一周试试。", "It could sell for about ¥300. Try listing it for a week."))
+        move("fridge", "claude", word("冰箱怎么搬", "Moving the fridge"), 8, 21,
+             word("冰箱搬之前要做什么", "What do I do with the fridge before the move?"), word("提前一天断电，到了先放两小时再插。", "Unplug it the day before. Let it stand for two hours before plugging it in."))
+        move("books", "deepseek", word("书怎么装箱", "Packing books"), 8, 12,
+             word("三百本书怎么装箱", "How should I pack 300 books?"), word("用小箱子，一箱不超过 15 公斤。", "Use small boxes and keep each under 15 kg."))
+        move("rooms", "antigravity", word("新家摆放", "Furniture layout"), 7, 21,
+             word("按这张户型图，看看原来的家具放不放得下", "Will my furniture fit this floor plan?"), word("书架放得下，卧室的柜子要换一个。", "The bookcase fits. You’ll need a smaller wardrobe."))
+        move("leave", "claude", word("请假", "Day off"), 7, 12,
+             word("写一条请假的消息，周五搬家", "Write a message asking for Friday off to move."), word("写好了，两句话。", "Done in two sentences."))
+        move("address", "codex", word("改收货地址", "Change of address"), 6, 21,
+             word("搬家以后哪些地方要改地址", "Where do I need to update my address?"), word("一共 11 处，银行卡排第一。", "11 places, starting with your bank."))
+        move("note", "claude", word("跟邻居打招呼", "Note to neighbors"), 6, 12,
+             word("写两句贴在电梯里，周五会有点吵", "Write a short elevator note saying Friday will be noisy."), word("写好了，留了填时间和电话的地方。", "Done. I left space for the time and your phone number."))
+        move("budget", "deepseek", word("要花多少钱", "Budget"), 5, 21,
+             word("搬一次家大概要花多少钱", "How much will the move cost?"), word("大概 2,600，押金不算在里面。", "About ¥2,600, not counting the deposit."))
+        move("outlets", "antigravity", word("新家插座图", "Outlet map"), 5, 12,
+             word("把新家的插座位置画成一张图", "Draw a map of the outlets in the new place."), word("画好了，厨房还差一个。", "The map is ready. The kitchen is one outlet short."))
+
         add("backup", "codex", family, word("相册备份", "Photo backup"), word("每日备份", "Daily backup"), 27, 20, 50,
             word("备份新照片", "Back up new photos"), word("备份了 8 张。", "Backed up 8 photos."), program: true)
         add("digest", "claude", school, word("阅读摘记", "Reading notes"), word("今天的笔记", "Today’s notes"), 27, 18, 0,

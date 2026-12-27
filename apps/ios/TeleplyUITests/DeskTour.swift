@@ -384,6 +384,31 @@ final class DeskTour: XCTestCase {
         w.snap("finger-twice")
     }
 
+    /// A thing with more conversations than fit: when it unfolds, its own name is still on the screen.
+    @MainActor func testFingerUnfold() {
+        let w = launch()
+        guard let list = w.ready("home") else { return }
+        let name = w.element("home.thing.obj:move"), count = w.element("home.unfold.obj:move")
+        for _ in 0..<6 where !count.isHittable { list.swipeDown(velocity: .slow) }
+        guard w.hittable(count, "home.unfold.obj:move") else { return }
+        w.snap("finger-unfold-before")
+        count.tap()
+        // The computer sends the rest of them a moment later, and the row grows once more.
+        Thread.sleep(forTimeInterval: 2.5)
+        w.snap("finger-unfold")
+        if !name.isHittable { XCTFail("Unfolding pushed its own name off the screen") }
+        w.stillHome("Unfolding")
+    }
+
+    /// The finger that stops a gliding list is no hold. The machine may let the list come to rest first, so this is only looked at.
+    @MainActor func testFingerGlide() {
+        let w = launch(voice: "这句不该出现")
+        guard let list = w.ready("home") else { return }
+        list.swipeDown(velocity: .fast)
+        list.press(forDuration: 0.9)
+        w.snap("finger-glide")
+    }
+
     /// Every movement of the new look, one after the other, for a film of them (.github/motion.sh). Nothing is checked here.
     @MainActor func testMotion() {
         let w = launch()

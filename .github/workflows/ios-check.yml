@@ -68,7 +68,7 @@ jobs:
         env:
           WHAT: shots-fingers
           SHOT_DEVICES: "iPhone 18 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerOld"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerGlide DeskTour/testFingerOld"
         run: bash .github/walk.sh
       - name: Hand over what the finger met
         if: always() && steps.fingers.outcome != 'skipped'
@@ -145,7 +145,7 @@ jobs:
         env:
           WHAT: shots-fingers-26
           SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerOld"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerGlide DeskTour/testFingerOld"
         run: bash .github/walk.sh
       - name: Hand over what the finger met
         if: always() && steps.fingers.outcome != 'skipped'

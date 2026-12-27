@@ -38,6 +38,16 @@ private func reply(_ card: DeskCard, _ key: String, _ option: String) -> JSONVal
                                         "request_id": "00000000000000000000000000000001"]))
 }
 
+/// The first Chinese character or full-width mark. The Mac's own "Han" counts the middle dot of an English line as well.
+private func chinese(_ text: String) -> Unicode.Scalar? {
+    text.unicodeScalars.first { scalar in
+        switch scalar.value {
+        case 0x3000...0x303F, 0x3400...0x9FFF, 0xFF01...0xFF5E: true
+        default: false
+        }
+    }
+}
+
 struct DemoDeskTests {
     @Test func quarterlyReviewIsNotAWordDocument() throws {
         let zipHeader: [UInt8] = [0x50, 0x4B]
@@ -60,8 +70,8 @@ struct DemoDeskTests {
         let limited = try frame(await small.next())
         #expect(limited.data["rows"].array.count == 1)
         #expect(limited.data["more"].bool())
-        #expect(first.data["live"].array.count == 18)
-        #expect(first.data["rows"].array.count == 16)
+        #expect(first.data["live"].array.count == 32)
+        #expect(first.data["rows"].array.count == 17)
         #expect(!first.data["more"].bool())
         for raw in first.data["live"].array {
             let record = try #require(DeskRecord(json: raw))
@@ -71,17 +81,19 @@ struct DemoDeskTests {
         }
         for raw in first.data["rows"].array {
             let row = try #require(DeskRow(json: raw))
-            #expect(row.count == row.items.count)
+            #expect(row.items.count == min(row.count, 8))
             #expect(!row.apps.isEmpty)
         }
         let book = DeskBook().take(first, own: 0)
-        #expect(book.list.count == 16)
+        #expect(book.list.count == 17)
         #expect(book.live.values.filter { !$0.seen }.map(\.id) == ["paper"])
         #expect(book.live.values.filter { $0.state == "waiting" }.count == 2)
         #expect(book.live.values.filter { $0.state == "running" }.count == 2)
         #expect(book.live["codex:cust"]?.plan?.count.at == 2)
         #expect(book.live["antigravity:ppt"]?.plan?.count.at == 4)
         #expect(book.rows["obj:paper"]?.count == 3)
+        #expect(book.rows["obj:move"]?.count == 14)
+        #expect(book.rows["obj:move"]?.apps.count == 4)
         #expect(book.rows["one:deepseek:rent"]?.pinned == true)
         #expect(book.live["claude:paper"]?.made.first?.name == "第三章 参考文献.docx")
         let beat = try frame(await stream.next())
@@ -188,7 +200,7 @@ struct DemoDeskTests {
         let id = accepted["id"].string()
         let first = try await snapshot(desk)
         #expect(first.live["codex:" + id]?.state == "running")
-        #expect(first.list.count == 17)
+        #expect(first.list.count == 18)
         time.move(9)
         let done = try await snapshot(desk)
         #expect(done.live["codex:" + id]?.latest == "好了，先做了一版。")
@@ -210,7 +222,7 @@ struct DemoDeskTests {
             let transport = DemoTransport(world: DemoWorld(desk: desk))
             func check(_ value: JSONValue) throws {
                 let text = String(decoding: try value.encoded(), as: UTF8.self)
-                if english { #expect(text.range(of: #"\p{Han}"#, options: .regularExpression) == nil) }
+                if english { #expect(chinese(text) == nil) }
             }
             for _ in 0..<2 {
                 var stream = desk.feed(rows: 40).makeAsyncIterator()
@@ -274,7 +286,7 @@ struct DemoDeskTests {
             var iterator = desk.feed(rows: 40).makeAsyncIterator()
             let event = try frame(await iterator.next())
             let text = String(decoding: try event.data.encoded(), as: UTF8.self)
-            #expect(text.range(of: #"\p{Han}"#, options: .regularExpression) == nil)
+            #expect(chinese(text) == nil)
             time.move(3)
         }
         let end = try await snapshot(desk)
