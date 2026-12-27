@@ -1,0 +1,95 @@
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild test-without-building -xctestrun build/dd/Build/Products/Teleply_iphonesimulator26.5-arm64.xctestrun -destination id=ED1E37F8-36C5-4898-8ABF-EE702F531759 "-only-testing:TeleplyUITests/DeskTour/testPad" -collect-test-diagnostics never -resultBundlePath "build/shots-iOS-26-5-iPad-mini-(A17-Pro).xcresult"
+
+2026-12-27 17:31:44.624 xcodebuild[55584:163947] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+Writing result bundle at path:
+	/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/build/shots-iOS-26-5-iPad-mini-(A17-Pro).xcresult
+
+2026-12-27 17:31:44.656 xcodebuild[55584:163947] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:iOS Simulator, arch:arm64, id:ED1E37F8-36C5-4898-8ABF-EE702F531759, OS:26.5, name:iPad mini (A17 Pro) }
+{ platform:iOS Simulator, arch:x86_64, id:ED1E37F8-36C5-4898-8ABF-EE702F531759, OS:26.5, name:iPad mini (A17 Pro) }
+2026-12-27 17:31:49.080 xcodebuild[55584:163947] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+2026-12-27 17:32:15.555640+0000 TeleplyUITests-Runner[56755:166994] [Default] Running tests...
+2026-12-27 17:32:15.776555+0000 TeleplyUITests-Runner[56755:166994] [UIKit App Config] Update the Info.plist: Launch screens will soon be required.
+2026-12-27 17:32:15.793018+0000 TeleplyUITests-Runner[56755:167418] [General] Failed to send CA Event for app launch measurements for ca_event_type: 0 event_name: com.apple.app_launch_measurement.FirstFramePresentationMetric
+2026-12-27 17:32:15.843765+0000 TeleplyUITests-Runner[56755:167422] [General] Failed to send CA Event for app launch measurements for ca_event_type: 1 event_name: com.apple.app_launch_measurement.ExtendedLaunchMetrics
+objc[56755]: Class UIAccessibilityLoaderWebShared is implemented in both /Library/Developer/CoreSimulator/Volumes/iOS_23F77/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebCore.axbundle/WebCore (0x1063b4310) and /Library/Developer/CoreSimulator/Volumes/iOS_23F77/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebKit.axbundle/WebKit (0x106318398). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'Selected tests' started at 2026-12-27 17:32:24.849.
+Test Suite 'TeleplyUITests.xctest' started at 2026-12-27 17:32:24.851.
+Test Suite 'DeskTour' started at 2026-12-27 17:32:24.851.
+Test Case '-[TeleplyUITests.DeskTour testPad]' started.
+    t =     0.00s Start Test at 2026-12-27 17:32:24.853
+    t =     1.76s Set Up
+    t =     1.77s Open com.pocketagentdesk.teleply
+    t =     1.77s     Launch com.pocketagentdesk.teleply
+2026-12-27 17:32:28.019 xcodebuild[55584:163947] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:32:28.019 xcodebuild[55584:163947] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =    11.53s         Setting up automation session
+    t =    13.88s         Wait for com.pocketagentdesk.teleply to idle
+    t =    16.45s Checking existence of `"进入示例" Button`
+    t =    16.76s Checking existence of `"进入示例" Button`
+    t =    16.94s Find the "进入示例" Button
+    t =    17.07s Tap "进入示例" Button
+    t =    17.07s     Wait for com.pocketagentdesk.teleply to idle
+    t =    17.08s     Find the "进入示例" Button
+    t =    17.12s     Check for interrupting elements affecting "进入示例" Button
+    t =    17.22s         Wait for com.apple.springboard to idle
+    t =    17.43s     Synthesize event
+    t =    17.87s     Wait for com.pocketagentdesk.teleply to idle
+    t =    18.68s Checking existence of `"home" Any`
+    t =    18.94s Checking existence of `Button (First Match)`
+    t =    19.00s Checking existence of `Button (First Match)`
+    t =    19.09s Find the Button (First Match)
+    t =    19.19s Tap "连接家里的电脑" Button
+    t =    19.19s     Wait for com.pocketagentdesk.teleply to idle
+    t =    19.19s     Find the "连接家里的电脑" Button
+    t =    19.24s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =    19.31s         Wait for com.apple.springboard to idle
+    t =    19.34s     Synthesize event
+    t =    19.65s     Wait for com.pocketagentdesk.teleply to idle
+    t =    20.67s Checking existence of `"home" Any`
+    t =    22.12s Checking existence of `"home.thing.obj:paper" Any`
+    t =    23.26s Added attachment named 'desk-pad-columns-pad-iOS26.5'
+    t =    23.26s Checking existence of `"home.thing.obj:paper" Any`
+    t =    23.86s Find the "home.thing.obj:paper" Any
+    t =    25.15s Tap "home.thing.obj:paper" Button
+    t =    25.15s     Wait for com.pocketagentdesk.teleply to idle
+    t =    25.15s     Find the "home.thing.obj:paper" Button
+    t =    26.38s     Check for interrupting elements affecting "home.thing.obj:paper" Button
+    t =    27.06s         Wait for com.apple.springboard to idle
+    t =    27.32s     Synthesize event
+    t =    27.71s     Wait for com.pocketagentdesk.teleply to idle
+    t =    29.48s Checking existence of `"page.title" Any`
+    t =    32.59s Added attachment named 'desk-pad-reading-pad-iOS26.5'
+    t =    32.61s Checking existence of `"home.thing.deepseek:rent" Any`
+    t =    34.16s Find the "home.thing.deepseek:rent" Any
+    t =    35.18s Press "home.thing.deepseek:rent" Button for 2.5 seconds
+    t =    35.18s     Wait for com.pocketagentdesk.teleply to idle
+    t =    35.22s     Find the "home.thing.deepseek:rent" Button
+    t =    35.58s     Check for interrupting elements affecting "home.thing.deepseek:rent" Button
+    t =    35.87s         Wait for com.apple.springboard to idle
+    t =    35.94s     Synthesize event
+    t =    36.68s         Added attachment named 'desk-pad-hold-pad-iOS26.5'
+    t =    38.69s     Wait for com.pocketagentdesk.teleply to idle
+    t =    39.05s Checking existence of `"say.stop" Any`
+    t =    39.66s Added attachment named 'desk-pad-speaking-pad-iOS26.5'
+    t =    39.67s Tear Down
+Test Case '-[TeleplyUITests.DeskTour testPad]' passed (40.185 seconds).
+Test Suite 'DeskTour' passed at 2026-12-27 17:33:05.040.
+	 Executed 1 test, with 0 failures (0 unexpected) in 40.185 (40.189) seconds
+Test Suite 'TeleplyUITests.xctest' passed at 2026-12-27 17:33:05.042.
+	 Executed 1 test, with 0 failures (0 unexpected) in 40.185 (40.191) seconds
+Test Suite 'Selected tests' passed at 2026-12-27 17:33:05.044.
+	 Executed 1 test, with 0 failures (0 unexpected) in 40.185 (40.194) seconds
+2026-12-27 17:33:06.679 xcodebuild[55584:163947] [MT] IDETestOperationsObserverDebug: 77.590 elapsed -- Testing started completed.
+2026-12-27 17:33:06.679 xcodebuild[55584:163947] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-27 17:33:06.679 xcodebuild[55584:163947] [MT] IDETestOperationsObserverDebug: 77.591 sec, +77.591 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/build/shots-iOS-26-5-iPad-mini-(A17-Pro).xcresult
+
+** TEST EXECUTE SUCCEEDED **
+
+Testing started
