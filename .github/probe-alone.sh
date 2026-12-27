@@ -61,6 +61,7 @@ stale 0 0 after its own glides
 gaps 0 0 a little above the end
 quick 0 0 one after the other
 small 0 5 short list
+computer 0 0 another computer
 glue 0 0 system
 menu 0 0 menu
 STEPS

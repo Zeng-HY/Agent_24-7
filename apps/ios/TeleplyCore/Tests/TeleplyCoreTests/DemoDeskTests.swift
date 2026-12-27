@@ -55,10 +55,14 @@ struct DemoDeskTests {
             let desk = DemoDesk(english: english)
             let deck = try #require(desk.file("ppt"))
             #expect(deck.starts(with: zipHeader))
-            for id in ["paper", "revised", "trip", "cv", "toast"] {
+            var papers = Set<Data>()
+            for id in ["paper", "revised", "trip", "trip-both", "cv", "toast", "cust", "bill"] {
                 let document = try #require(desk.file(id))
-                #expect(deck != document)
+                #expect(document.starts(with: zipHeader) && deck != document)
+                papers.insert(document)
             }
+            // Every name opens a paper of its own.
+            #expect(papers.count == 8)
         }
     }
 

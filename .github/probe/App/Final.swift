@@ -125,6 +125,8 @@ private struct Bar: View {
         .clipShape(RoundedRectangle(cornerRadius: 28))
         .padding(.horizontal, 14)
         .onChange(of: model.home.asks, initial: true) { state.questionHeight = model.home.asks > 0 ? 188 : 0 }
+        .onAppear { Trace.add("bar appears") }
+        .onDisappear { Trace.add("bar disappears") }
     }
 }
 
@@ -245,12 +247,17 @@ struct FinalHome: View {
             .animation(still ? nil : Look.move, value: hold)
         }
         .onChange(of: board.things.count, initial: true) {
-            FinalButtons.glass = { [keeper] in keeper.rowsSeen }
+            FinalButtons.glass = { keeper.rowsSeen }
             // As if a finger had taken it there.
             FinalButtons.send = { far in position.scrollTo(y: keeper.scroll.top + keeper.scroll.gap - far) }
             FinalButtons.edge = { withAnimation(Look.move) { position.scrollTo(edge: .bottom) } }
             FinalButtons.away = { keeper.away }
             FinalButtons.grab = { stop() }
+            FinalButtons.computer = {
+                keeper.landing?.cancel()
+                keeper = BoardKeeper(after: keeper)
+                home()
+            }
         }
     }
 
@@ -406,6 +413,8 @@ struct FinalHome: View {
                     keeper.calm = max(keeper.calm, ContinuousClock.now.advanced(by: .milliseconds(120)))
                 }
             }
+            // Another computer has another keeper, and that one waits for itself.
+            guard !Task.isCancelled else { return }
             keeper.landing = nil
             landed()
         }
@@ -546,6 +555,12 @@ private final class BoardKeeper {
     func draw() -> Bool {
         (drawnGlued, undrawn) = (glued, false)
         return drawnGlued
+    }
+
+    /// [old] was for another computer. That this page is seen, and how high its capsules are, is only said again when it changes.
+    init(after old: BoardKeeper? = nil) {
+        guard let old else { return }
+        (header, seen, over) = (old.header, old.seen, old.over)
     }
 
     /// As when the app has just been opened.
@@ -746,6 +761,7 @@ struct FinalButtons: View {
     static var away: () -> Bool = { false }
     /// As when a finger takes hold of it on its way.
     static var grab: () -> Void = {}
+    static var computer: () -> Void = {}
     static var lines = 6
     @State private var note = "0"
     @State private var count = 0
@@ -846,6 +862,13 @@ struct FinalButtons: View {
             await unfold(0.99, 13, "new", 0.15)
             await unfold(0.99, 13, "grab", 0.1)
             await unfold(0.5, 13, "grab", 0.2)
+        case "computer":
+            // Another computer while the list is on its way; then what a page over it does right afterwards.
+            await unfold(0.99, 13, "computer", 0.1)
+            await wait(0.6)
+            await unfold(0.99, 3)
+            await step("computer")
+            await cover()
         case "small":
             for one in ["new", "leaves", "ask", "ask", "cap", "cap"] { await step(one) }
             for part in [0.0, 0.5, 0.99] { for lines in [3, 13] { await unfold(part, lines) } }
@@ -913,6 +936,12 @@ struct FinalButtons: View {
         case "disc": state.scrolledAway = false
         case "at its end again": Self.send(0)
         case "grab": Self.grab()
+        case "computer":
+            serial += 1
+            state.open = [:]
+            state.scrolledAway = false
+            model.home.things = (0..<14).map { HomeThing("c\(serial)-\($0)") }
+            Self.computer()
         case "up": Self.send(200)
         default: break
         }

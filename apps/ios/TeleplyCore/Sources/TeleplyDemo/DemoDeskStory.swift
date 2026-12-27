@@ -205,7 +205,7 @@ struct DemoDeskStory: Sendable {
             }
             return DemoDeskTurn([word("两处都排进去", "Fit in both stops"), word("重算路上时间", "Check travel times"), word("更新行程表", "Update the itinerary")],
                 word("两处都排进去了，早出发一小时。", "Both fit if you leave an hour earlier."),
-                word("两处都排进去了：早上 8 点出发去奈良，下午 4 点到大阪城，晚上 8 点回酒店。这一天会比较累。", "Leave for Nara at 8 am, reach Osaka Castle by 4 pm and get back to the hotel at 8 pm. It’ll be a long day."), file: "trip")
+                word("两处都排进去了：早上 8 点出发去奈良，下午 4 点到大阪城，晚上 8 点回酒店。这一天会比较累。", "Leave for Nara at 8 am, reach Osaka Castle by 4 pm and get back to the hotel at 8 pm. It’ll be a long day."), file: "trip-both")
         }
         let budget = choice == "1000" ? "1,000" : choice == "1200" ? "1,200" : "1,500"
         let steps = [word("按新预算再找", "Check prices again"), word("去掉她用不上的", "Keep the practical gifts"), word("排个先后", "Rank the shortlist")]

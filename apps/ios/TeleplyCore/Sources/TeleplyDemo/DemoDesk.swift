@@ -79,8 +79,6 @@ private struct ResultFile: Sendable {
 
 private extension DemoDeskStory {
     var files: [String: ResultFile] {
-        let docx = english ? DemoDeskPictures.documentEN : DemoData.docx
-        let xlsx = english ? DemoDeskPictures.workbookEN : (Data(base64Encoded: DemoData.xlsx, options: .ignoreUnknownCharacters) ?? Data())
         let html = """
         <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>body{margin:8%;font:18px system-ui;color:#272543}h1{padding:1em;background:#6957d8;color:white;border-radius:16px}</style>
@@ -92,14 +90,16 @@ private extension DemoDeskStory {
         func add(_ id: String, _ name: String, _ kind: String, _ data: Data) {
             files[id] = ResultFile(id: id, name: name, kind: kind, bytes: data)
         }
-        let references = word("第三章 参考文献.docx", "Chapter 3 References.docx")
-        add("paper", references, "word", english ? DemoDeskPictures.referencesEN : DemoDeskPictures.referencesZH)
-        add("revised", references, "word", english ? DemoDeskPictures.revisedEN : DemoDeskPictures.revisedZH)
-        add("trip", word("日本七天.docx", "Seven days in Japan.docx"), "word", docx)
-        add("cv", word("简历.docx", "Resume.docx"), "word", docx)
-        add("toast", word("婚礼致辞.docx", "Wedding toast.docx"), "word", docx)
-        add("cust", word("客户表 按城市.xlsx", "Customers by city.xlsx"), "excel", xlsx)
-        add("bill", word("报销单.xlsx", "Expenses.xlsx"), "excel", xlsx)
+        typealias Papers = DemoDeskPapers
+        let references = word("第三章 参考文献.docx", "Chapter 3 References.docx"), trip = word("日本七天.docx", "Seven days in Japan.docx")
+        add("paper", references, "word", english ? Papers.referencesEN : Papers.referencesZH)
+        add("revised", references, "word", english ? Papers.revisedEN : Papers.revisedZH)
+        add("trip", trip, "word", english ? Papers.tripEN : Papers.tripZH)
+        add("trip-both", trip, "word", english ? Papers.tripBothEN : Papers.tripBothZH)
+        add("cv", word("简历.docx", "Resume.docx"), "word", english ? Papers.cvEN : Papers.cvZH)
+        add("toast", word("婚礼致辞.docx", "Wedding toast.docx"), "word", english ? Papers.toastEN : Papers.toastZH)
+        add("cust", word("客户表 按城市.xlsx", "Customers by city.xlsx"), "excel", english ? Papers.customersEN : Papers.customersZH)
+        add("bill", word("报销单.xlsx", "Expenses.xlsx"), "excel", english ? Papers.expensesEN : Papers.expensesZH)
         add("ppt", word("季度汇报.pptx", "Quarterly review.pptx"), "ppt", english ? DemoDeskPictures.deckEN : DemoDeskPictures.deckZH)
         add("web", word("个人主页.html", "Portfolio.html"), "web", Data(html.utf8))
         add("menu", word("菜单.png", "Menu.png"), "picture", DemoDeskPictures.menu)
