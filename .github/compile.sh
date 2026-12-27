@@ -11,7 +11,7 @@ cd "$IOS_DIR"
 build() {
   xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
-    COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 2>&1 | tee "$out/$1.log" | grep -E "error:|\*\* |^Testing" || true
+    COMPILER_INDEX_STORE_ENABLE=NO ARCHS="$(uname -m)" 2>&1 | tee "$out/$1.log" | grep -E "error:|\*\* |^Testing" || true
   grep -q "TEST BUILD SUCCEEDED" "$out/$1.log"
 }
 if build "$WHAT"; then exit 0; fi

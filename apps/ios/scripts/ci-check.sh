@@ -41,11 +41,12 @@ compare_island_assets() {
 compare_island_assets
 [ -n "$CHECKED_ELSEWHERE" ] || swift test --package-path TeleplyCore
 
-# The build machine is an M2, so the simulator builds are arm64 only; both architectures doubled the compile.
+# The simulator runs what the machine itself is (Codemagic's is an M2, some of GitHub's free ones are Intel); both architectures
+# doubled the compile.
 if [ "$MODE" = compile ]; then
   xcodebuild build -project Teleply.xcodeproj -scheme Teleply -configuration Debug \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
-    COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 | xcbeautify
+    COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ARCHS="$(uname -m)" | xcbeautify
   exit 0
 fi
 
@@ -159,7 +160,7 @@ PY
 
 xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
-  COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 | xcbeautify
+  COMPILER_INDEX_STORE_ENABLE=NO ARCHS="$(uname -m)" | xcbeautify
 XCTESTRUN=$(ls build/dd/Build/Products/*.xctestrun | head -n 1)
 
 # Each language owns its recorder and finishes it before shutting down the device.
