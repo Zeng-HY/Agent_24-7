@@ -1,0 +1,13 @@
+667:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=339::    testFingerCard, failed - Left empty, the card stayed
+677:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=415::    testFingerStay, failed - Something came to its end and moved the list under the eyes by -48.0
+670:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=489::    testFingerOld, failed - Missing Archive
+671:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=489::    testFingerPage, failed - Missing say.line
+672:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=489::    testFingerPage, failed - Missing say.stop
+680:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=489::    testFingerWork, failed - Missing say.line
+682:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=489::    testFingerWork, failed - Missing say.stop
+666:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=530::    testFingerBar, Failed to get matching snapshot: No matches found for first query match sequence: `Descendants matching type Any` -> `Elements matching predicate '"home.bar.text" IN identifiers'`, given input App element pid: 11458
+676:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=530::    testFingerRows, Failed to get matching snapshot: No matches found for first query match sequence: `Descendants matching type Any` -> `Elements matching predicate '"home.thing.deepseek:rent" IN identifiers'`, given input App element pid: 19770
+675:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=536::    testFingerRows, failed - A swipe to the right also opened a conversation
+665:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=542::    testFingerBar, failed - Pulling the bar up left the keyboard on the screen
+668:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=542::    testFingerCard, failed - Leaving the card left the keyboard on the screen
+655:** TEST EXECUTE FAILED **
