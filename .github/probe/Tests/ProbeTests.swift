@@ -119,7 +119,7 @@ final class ProbeTests: XCTestCase {
     @MainActor func testFinger4() { finger(4) }
     @MainActor func testFinger5() { finger(5) }
 
-    // MARK: The list as it goes into the app
+    // MARK: The list as it goes into the app, under a finger. Everything else it plays by itself (probe-alone.sh).
 
     @MainActor private func final(_ title: String) -> XCUIApplication {
         continueAfterFailure = true
@@ -132,58 +132,81 @@ final class ProbeTests: XCTestCase {
         return app
     }
 
-    /// Starts one of its series and waits until it is over.
-    @MainActor private func play(_ app: XCUIApplication, _ name: String, _ seconds: TimeInterval = 90) {
-        app.buttons["do." + name].tap()
-        Thread.sleep(forTimeInterval: 0.6)
-        let note = app.staticTexts["note"], end = Date().addingTimeInterval(seconds)
-        while !note.label.hasPrefix("end"), Date() < end { Thread.sleep(forTimeInterval: 0.5) }
-        XCTAssert(note.label.hasPrefix("end"), "\(name) did not come to its end")
-    }
-
-    @MainActor func testFinalLive() { play(final("live"), "live") }
-
-    @MainActor func testFinalHeld() {
-        let app = final("held")
-        away(app, 260, 2)
-        play(app, "held")
-        shot("final-held")
-        // Back to its end by hand: what waited comes in.
-        for _ in 0..<4 { app.swipeUp(velocity: .fast) }
-        Thread.sleep(forTimeInterval: 1.5)
-        play(app, "rest")
-        shot("final-end")
-    }
-
-    @MainActor func testFinalUnfold() { play(final("unfold at the end"), "unfold") }
-    @MainActor func testFinalUnfoldNear() {
-        let app = final("unfold near the end")
-        away(app, 74)
-        play(app, "unfold")
-    }
-    @MainActor func testFinalUnfoldMiddle() {
-        let app = final("unfold in the middle")
-        away(app, 260, 2)
-        play(app, "unfold")
-    }
-
-    @MainActor func testFinalCover() { play(final("cover at the end"), "cover") }
-    @MainActor func testFinalCoverHeld() {
-        let app = final("cover while held")
-        away(app, 130)
-        play(app, "cover")
-    }
+    @MainActor private func press(_ app: XCUIApplication, _ name: String) { app.buttons["do." + name].tap() }
 
     /// The question and a new row come while a finger holds the list a little above its end, and at its end.
     @MainActor func testFinalFinger() {
         for far in [CGFloat(0), 24, 90, 300] {
             let app = final("finger \(Int(far))")
-            app.buttons["do.later"].tap()
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            press(app, "watch")
+            press(app, "later")
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: far + 12)), withVelocity: .slow, thenHoldForDuration: 5.5)
             Thread.sleep(forTimeInterval: 1.5)
-            play(app, "rest")
+            press(app, "stop")
             shot("final-finger-\(Int(far))")
+        }
+    }
+
+    /// A row is unfolded and folded with real taps, and then one while the list still glides from a flick: that one only stops it.
+    @MainActor func testFinalTap() {
+        let app = final("tap")
+        for id in ["r5", "r5", "r0", "r0", "r8", "r8"] {
+            press(app, "watch")
+            app.buttons["fold." + id].tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            press(app, "stop")
+        }
+        press(app, "watch")
+        app.swipeDown(velocity: .fast)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45)).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        press(app, "stop")
+        shot("final-tap")
+    }
+
+    /// Something is held while the question and a new row come; then the same a little above the end.
+    @MainActor func testFinalHold() {
+        for far in [CGFloat(0), 90] {
+            let app = final("hold \(Int(far))")
+            if far > 0 { away(app, far) }
+            press(app, "watch")
+            press(app, "later")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).press(forDuration: 5.5)
+            Thread.sleep(forTimeInterval: 2)
+            press(app, "stop")
+            shot("final-hold-\(Int(far))")
+        }
+    }
+
+    /// A tap on the clock takes the list to its beginning. There it stays, whatever comes.
+    @MainActor func testFinalClock() {
+        let app = final("clock")
+        press(app, "watch")
+        XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.firstMatch.tap()
+        Thread.sleep(forTimeInterval: 2)
+        shot("final-clock")
+        press(app, "rows")
+        Thread.sleep(forTimeInterval: 5)
+        press(app, "stop")
+        for _ in 0..<5 { app.swipeUp(velocity: .fast) }
+        Thread.sleep(forTimeInterval: 2)
+        shot("final-clock-end")
+    }
+
+    /// The conversation is drawn aside slowly while rows come: given up once, then for good.
+    @MainActor func testFinalPeek() {
+        let app = final("peek")
+        press(app, "talk")
+        Thread.sleep(forTimeInterval: 1.5)
+        for far in [CGFloat(90), 330] {
+            press(app, "watch")
+            press(app, "rows")
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.4)).withOffset(CGVector(dx: 2, dy: 0))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: far, dy: 0)), withVelocity: XCUIGestureVelocity(rawValue: 60), thenHoldForDuration: 1.2)
+            Thread.sleep(forTimeInterval: 3)
+            press(app, "stop")
+            shot("final-peek-\(Int(far))")
         }
     }
 

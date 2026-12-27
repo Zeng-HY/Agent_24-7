@@ -268,11 +268,11 @@ jobs:
         run: bash .github/hand-over.sh
 
   probe:
-    name: How a scroll view keeps its place, with plain rows
+    name: The real list code with plain rows, frame by frame
     if: contains(github.event.head_commit.message, '[probe]')
     runs-on: macos-26-intel
-    timeout-minutes: 40
-    env: { SHOT_RUNTIMES: iOS-26-5, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalLive testFinalHeld testFinalUnfold testFinalUnfoldNear testFinalUnfoldMiddle testFinalCover testFinalCoverHeld testFinalFinger" }
+    timeout-minutes: 50
+    env: { SHOT_RUNTIMES: iOS-26-5, SHOT_DEVICES: "iPhone 17 Pro Max" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -280,8 +280,9 @@ jobs:
       - name: Measure
         id: probe
         shell: bash
+        timeout-minutes: 42
         env: { WHAT: probe }
-        run: bash .github/probe.sh
+        run: bash .github/probe-alone.sh
       - name: Hand over what probe found
         if: always() && steps.probe.outcome != 'skipped'
         shell: bash
@@ -289,11 +290,11 @@ jobs:
         run: bash .github/hand-over.sh
 
   probe-15:
-    name: How a scroll view keeps its place, with plain rows
+    name: The real list code with plain rows, frame by frame
     if: contains(github.event.head_commit.message, '[probe]')
     runs-on: macos-15-intel
-    timeout-minutes: 40
-    env: { SHOT_RUNTIMES: iOS-26-2, DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalLive testFinalHeld testFinalUnfold testFinalUnfoldNear testFinalUnfoldMiddle testFinalCover testFinalCoverHeld testFinalFinger" }
+    timeout-minutes: 50
+    env: { SHOT_RUNTIMES: iOS-26-2, DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer, SHOT_DEVICES: "iPhone 17 Pro Max" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -301,19 +302,62 @@ jobs:
       - name: Measure
         id: probe
         shell: bash
+        timeout-minutes: 42
         env: { WHAT: probe-15 }
-        run: bash .github/probe.sh
+        run: bash .github/probe-alone.sh
       - name: Hand over what probe-15 found
         if: always() && steps.probe.outcome != 'skipped'
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: probe-15, ENDED: "${{ steps.probe.outcome }}" }
         run: bash .github/hand-over.sh
 
+  touched:
+    name: The real list code under a finger
+    if: contains(github.event.head_commit.message, '[probe]')
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    env: { SHOT_RUNTIMES: iOS-26-5, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalFinger testFinalTap testFinalHold testFinalClock testFinalPeek" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Measure
+        id: probe
+        shell: bash
+        env: { WHAT: touched }
+        run: bash .github/probe.sh
+      - name: Hand over what touched found
+        if: always() && steps.probe.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: touched, ENDED: "${{ steps.probe.outcome }}" }
+        run: bash .github/hand-over.sh
+
+  touched-15:
+    name: The real list code under a finger
+    if: contains(github.event.head_commit.message, '[probe]')
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env: { SHOT_RUNTIMES: iOS-26-2, DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalFinger testFinalTap testFinalHold testFinalClock testFinalPeek" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Measure
+        id: probe
+        shell: bash
+        env: { WHAT: touched-15 }
+        run: bash .github/probe.sh
+      - name: Hand over what touched-15 found
+        if: always() && steps.probe.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: touched-15, ENDED: "${{ steps.probe.outcome }}" }
+        run: bash .github/hand-over.sh
+
   probe-27:
-    name: The real list code on iOS 27, without a test
+    name: The real list code with plain rows, frame by frame
     if: contains(github.event.head_commit.message, '[probe]') || contains(github.event.head_commit.message, '[27]')
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 50
     env: { SHOT_RUNTIMES: "iOS-27-2 iOS-27-0", SHOT_DEVICES: "iPhone 18 Pro Max" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -322,9 +366,9 @@ jobs:
       - name: Measure
         id: probe
         shell: bash
-        timeout-minutes: 35
+        timeout-minutes: 42
         env: { WHAT: probe-27 }
-        run: bash .github/probe27.sh
+        run: bash .github/probe-alone.sh
       - name: Hand over what probe-27 found
         if: always() && steps.probe.outcome != 'skipped'
         shell: bash

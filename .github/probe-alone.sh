@@ -1,6 +1,7 @@
 #!/bin/bash
-# The page with the real list code on iOS 27, whose simulators hang as soon as a test touches them: nobody touches this one. The page plays
-# its steps by itself (-auto) and writes them down as in probe.sh.
+# The page with the real list code plays its steps by itself (-auto) and writes down where every row stood in every frame; the page "glue" asks
+# what a scroll view does by itself. Nobody touches it: a test that looks at the page stops it for half a second at a time, and the
+# simulators of iOS 27 hang as soon as one does.
 set -eo pipefail
 out="$RUNNER_TEMP/results/$WHAT"
 mkdir -p "$out"
@@ -19,27 +20,40 @@ import json, sys
 key, name = sys.argv[1:]
 found = [d for one, all in json.load(sys.stdin)["devices"].items() for d in all if one.endswith(key) and d["name"] == name]
 print(found[0]["udid"] if found else "")' "$runtime" "$SHOT_DEVICES")
-  if [ -z "$udid" ]; then echo "no $SHOT_DEVICES on $runtime" | tee -a "$out/$WHAT.log"; continue; fi
+  if [ -z "$udid" ]; then echo "no $SHOT_DEVICES on $runtime" | tee -a "$out/$WHAT.log"; missed=$((missed + 1)); continue; fi
   xcrun simctl boot "$udid" 2>/dev/null || true
   xcrun simctl bootstatus "$udid" -b | tail -1
+  # A simulator that has just started is busy with itself for a while.
+  sleep 20
   xcrun simctl install "$udid" "$app"
   # Nothing in the loop may read the list of steps instead of the loop itself.
-  while read -r suite away title; do
+  while read -r suite away rows title; do
+    page=final
+    if [ "$suite" = glue ]; then page=glue; fi
     rm -f "$out/done"
     SIMCTL_CHILD_SHOTS_DIR="$out" xcrun simctl launch --terminate-running-process "$udid" probe.teleply.Probe \
-      -page final -title "${runtime#iOS-} $title" -auto "$suite" -away "$away" </dev/null 2>&1 | tee -a "$out/$WHAT.log"
+      -page "$page" -title "${runtime#iOS-} $title" -auto "$suite" -away "$away" -rows "$rows" </dev/null 2>&1 | tee -a "$out/$WHAT.log"
     n=0
-    while [ ! -f "$out/done" ] && [ "$n" -lt 100 ]; do sleep 1; n=$((n + 1)); done
+    while [ ! -f "$out/done" ] && [ "$n" -lt 330 ]; do
+      sleep 1; n=$((n + 1))
+      # It fell over: no need to wait any longer.
+      if [ $((n % 10)) -eq 0 ] && ! xcrun simctl spawn "$udid" launchctl list </dev/null 2>/dev/null | grep -q probe.teleply; then break; fi
+    done
     if [ ! -f "$out/done" ]; then echo "error: not done after $n s: $runtime $title" | tee -a "$out/$WHAT.log"; missed=$((missed + 1)); fi
     xcrun simctl io "$udid" screenshot "$out/$runtime-$suite-$away.png" </dev/null >/dev/null 2>&1 || true
   done <<'STEPS'
-live 0 live
-held 520 held
-unfold 0 unfold at the end
-unfold 74 unfold near the end
-unfold 520 unfold in the middle
-cover 0 cover at the end
-cover 130 cover while held
+live 0 0 live
+held 520 0 held
+unfold 0 0 unfold at the end
+unfold 74 0 unfold near the end
+unfold 520 0 unfold in the middle
+cover 0 0 cover at the end
+cover 130 0 cover while held
+disc 0 0 disc
+stale 0 0 after its own glides
+gaps 0 0 a little above the end
+small 0 5 short list
+glue 0 0 system
 STEPS
   xcrun simctl shutdown "$udid" || true
 done

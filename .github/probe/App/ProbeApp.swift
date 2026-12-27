@@ -12,6 +12,7 @@ struct ProbeApp: App {
             case "chat": ChatPage()
             case "dark": DarkStart()
             case "final": FinalPage()
+            case "glue": GluePage()
             default: HomePage()
             }
         }
