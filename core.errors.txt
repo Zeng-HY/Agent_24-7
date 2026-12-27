@@ -1,0 +1,6 @@
+109:    [0;36m|[0;0m                                                      `- [1;31merror: [1;39mexpected ',' separator[0;0m
+117:    [0;36m|[0;0m         `- [1;31merror: [1;39mcannot convert value of type '()' to expected argument type 'Comment?'[0;0m
+105:/home/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyCore/Tests/TeleplyCoreTests/HomeTests.swift:36:54: [1;31merror: [1;39mexpected ',' separator[0;0m
+113:/home/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyCore/Tests/TeleplyCoreTests/HomeTests.swift:37:9: [1;31merror: [1;39mcannot convert value of type '()' to expected argument type 'Comment?'[0;0m
+123:error: Build failed
+103:error: SwiftCompile normal x86_64 /home/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyCore/Tests/TeleplyCoreTests/HomeTests.swift failed with a nonzero exit code. Command line:     cd /home/runner/work/Agent_24-7/Agent_24-7/apps/ios
