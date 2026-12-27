@@ -2,7 +2,8 @@
 # public repository. Only a push to ios-desk-check starts it, and it never signs, uploads or publishes an app. What it found goes to
 # branches named ios-desk-results-*, so that it can be read with git alone.
 # Macs are scarce at GitHub: a job that gets none within 15 minutes is dropped. So the core is tested on Linux, and only two Macs are
-# asked for; each one compiles the app itself, walks through it on one phone after another, and hands over after every one.
+# asked for, of two kinds that wait in lines of their own: xcode-27 compiles with what the TestFlight build uses and walks through
+# iOS 27, macos-26 does it for iOS 26. Each one compiles the app itself and hands over after every walk.
 name: iPhone check
 on:
   push:
@@ -39,10 +40,11 @@ jobs:
         run: bash .github/hand-over.sh
 
   app:
-    name: The app, on the large phone and the iPad
+    name: iOS 27, the large phone and the iPad
     if: "!contains(github.event.head_commit.message, '[core]')"
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 120
+    env: { SHOT_RUNTIMES: iOS-27-0 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -66,29 +68,29 @@ jobs:
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: app, ENDED: "${{ steps.build.outcome }}" }
         run: bash .github/hand-over.sh
-      - name: One finger does one thing, on the iPhone 17 Pro Max
+      - name: One finger does one thing, on the iPhone 18 Pro Max
         id: fingers
         if: contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
         timeout-minutes: 30
         shell: bash
         env:
           WHAT: shots-fingers
-          SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerTwice"
+          SHOT_DEVICES: "iPhone 18 Pro Max"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerOld"
         run: bash .github/walk.sh
       - name: Hand over what the finger met
         if: always() && steps.fingers.outcome != 'skipped'
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: shots-fingers, ENDED: "${{ steps.fingers.outcome }}" }
         run: bash .github/hand-over.sh
-      - name: Walk through it on the iPhone 17 Pro Max
+      - name: Walk through it on the iPhone 18 Pro Max
         id: max
         if: always() && contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
         timeout-minutes: 45
         shell: bash
         env:
           WHAT: shots-max
-          SHOT_DEVICES: "iPhone 17 Pro Max"
+          SHOT_DEVICES: "iPhone 18 Pro Max"
           SHOT_ONLY: "DeskTour/testHome DeskTour/testBar DeskTour/testHold DeskTour/testPage DeskTour/testAll"
         run: bash .github/walk.sh
       - name: Hand over the large phone's pictures
@@ -101,7 +103,7 @@ jobs:
         if: always() && contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
         timeout-minutes: 30
         shell: bash
-        env: { WHAT: shots-motion }
+        env: { WHAT: shots-motion, SHOT_DEVICES: "iPhone 18 Pro Max" }
         run: bash .github/motion.sh
       - name: Hand over the pictures of the film
         if: always() && steps.motion.outcome != 'skipped'
@@ -125,16 +127,32 @@ jobs:
         run: bash .github/hand-over.sh
 
   more:
-    name: Dark, English, large text, the small phone
+    name: iOS 26, dark, English, large text, the small phone
     if: contains(github.event.head_commit.message, '[shots]') && !contains(github.event.head_commit.message, '[core]')
     runs-on: macos-26
     timeout-minutes: 120
+    env: { SHOT_RUNTIMES: iOS-26-5 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: One finger does one thing, on the iPhone 17 Pro Max
+        id: fingers
+        timeout-minutes: 45
+        shell: bash
+        env:
+          WHAT: shots-fingers-26
+          SHOT_DEVICES: "iPhone 17 Pro Max"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerOld"
+        run: bash .github/walk.sh
+      - name: Hand over what the finger met
+        if: always()
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-fingers-26, ENDED: "${{ steps.fingers.outcome }}" }
+        run: bash .github/hand-over.sh
       - name: Walk through it on the iPhone 17
         id: looks
+        if: always()
         timeout-minutes: 60
         shell: bash
         env:

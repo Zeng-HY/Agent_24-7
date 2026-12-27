@@ -7,8 +7,9 @@ mkdir -p "$results"
 xcrun simctl shutdown all 2>/dev/null || true
 udid=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
-found = [(key, d) for key, all in json.load(sys.stdin)["devices"].items() for d in all if d["name"] == "iPhone 17 Pro Max" and "iOS-26" in key]
-print(sorted(found, key=lambda x: x[0])[-1][1]["udid"])')
+key, name = sys.argv[1:]
+found = [d for one, all in json.load(sys.stdin)["devices"].items() for d in all if one.endswith(key) and d["name"] == name]
+print(found[0]["udid"])' "$SHOT_RUNTIMES" "$SHOT_DEVICES")
 xcrun simctl bootstatus "$udid" -b
 # What the Simulator app does for Debug, Slow Animations.
 xcrun simctl spawn "$udid" notifyutil -s com.apple.UIKit.SimulatorSlowMotionAnimationState 1 || true

@@ -319,6 +319,51 @@ final class DeskTour: XCTestCase {
         if !w.element("page.bar").waitForNonExistence(timeout: 4) { XCTFail("After the hold the page no longer listens") }
     }
 
+    /// Opening a menu of the input card is not leaving the card; leaving it empty brings the bar back.
+    @MainActor func testFingerCard() {
+        let w = launch()
+        w.tap("home.thing.obj:paper")
+        w.tap("page.bar.text")
+        guard w.wait(w.app.keyboards.firstMatch, "keyboard") else { return }
+        let menu = w.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "模型")).firstMatch
+        if w.hittable(menu, "model") {
+            menu.tap()
+            Thread.sleep(forTimeInterval: 1.2)
+            w.snap("finger-card-menu")
+            let other = w.app.buttons["Opus"].firstMatch
+            if other.exists { other.tap() } else { XCTFail("The menu closed by itself") }
+            Thread.sleep(forTimeInterval: 0.8)
+            if !menu.exists { XCTFail("Choosing in a menu closed the card") }
+        }
+        w.app.scrollViews.firstMatch.swipeDown()
+        if !w.element("page.bar.text").waitForExistence(timeout: 3) { XCTFail("Left empty, the card stayed") }
+        w.noKeyboard("Leaving the card")
+        w.snap("finger-card-after")
+    }
+
+    /// The list as it was before (开发者选项, 用旧界面): the finger that puts a row back must not pull the sidebar out with it.
+    @MainActor func testFingerOld() {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchArguments = ["-TeleplyDemo", "-TeleplyOldLook", "-TeleplyAppearance", "light", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let w = Walk(self, app, "old")
+        w.tapLabel("进入示例")
+        let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "测试电脑 A")).firstMatch
+        if w.wait(computer, "computer", timeout: 10) { computer.tap() }
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "只读问题记录")).firstMatch
+        guard w.wait(row, "row", timeout: 10) else { return }
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        w.pull(row, dx: -140)
+        let archive = app.buttons["归档"].firstMatch
+        guard w.wait(archive, "Archive", timeout: 3) else { return }
+        w.snap("finger-old-open")
+        w.pull(row, dx: 160)
+        if app.staticTexts["电脑遥控"].waitForExistence(timeout: 1.5) { XCTFail("Putting a row back also pulled the sidebar out") }
+        if archive.exists && archive.isHittable { XCTFail("The row did not go back") }
+        w.snap("finger-old-closed")
+    }
+
     /// The second of two quick taps meets something that has only just come.
     @MainActor func testFingerTwice() {
         let w = launch()
