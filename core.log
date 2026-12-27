@@ -1,0 +1,1905 @@
+Swift version 6.4.3 (swift-6.4.3-RELEASE)
+Target: x86_64-unknown-linux-gnu
+check-strings: 1454 Chinese string literal(s), all covered (5 allowlisted).
+Fetching https://github.com/swiftlang/swift-markdown.git
+[1/7918] Fetching swift-markdown
+Fetched https://github.com/swiftlang/swift-markdown.git (1.00s)
+Fetching https://github.com/swiftlang/swift-cmark.git
+[1/18741] Fetching swift-cmark
+Fetched https://github.com/swiftlang/swift-cmark.git (1.34s)
+Creating working copy for https://github.com/swiftlang/swift-cmark.git
+Working copy of https://github.com/swiftlang/swift-cmark.git resolved at 08ddb528923cc1a6527e02b7a1aee9e516ca749a
+Creating working copy for https://github.com/swiftlang/swift-markdown.git
+Working copy of https://github.com/swiftlang/swift-markdown.git resolved at 25cb61d3482054b09ae76ca4f281b1bfe7fe5a43
+Building for debugging...
+[Computing dependencies]
+[Provisioning 13 / 18]
+[Pre-planning 1 / 420]
+[Planning deferred tasks]
+[65 / 152] cmark-gfm-extensions
+[73 / 152] cmark-gfm
+[77 / 152] cmark-gfm
+[84 / 152] cmark-gfm
+[90 / 152] cmark-gfm
+[97 / 154] TeleplyIsland
+[104 / 164] TeleplyIsland
+[104 / 164] Markdown
+[115 / 164] TeleplyIsland-product
+[117 / 164] Markdown
+[118 / 164] Markdown-product
+[120 / 165] TeleplyIsland
+[122 / 166] TeleplyModel
+[124 / 171] TeleplyModel
+[125 / 171] TeleplyModel
+[126 / 171] TeleplyModel
+[127 / 171] TeleplyModel
+[128 / 172] TeleplyModel
+[135 / 172]
+[140 / 178] TeleplyDemo
+[141 / 178] TeleplyIsland-product
+[143 / 178] TeleplyDemo
+[151 / 184] TeleplyState
+[152 / 184] TeleplyState
+[152 / 185] TeleplyDemo
+[154 / 186] TeleplyState
+[155 / 186] TeleplyState
+[162 / 186] TeleplyState-product
+[165 / 187] Markdown
+[167 / 192] TeleplyCoreTests-product
+[168 / 192] TeleplyCoreTests-product
+/home/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyCore/Sources/TeleplyState/ChatModel.swift:294:21: [1;33mwarning: [1;39mresult of 'try?' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m292 |[0;0m                 // Recovery reads receipts only; nothing is sent again.
+ [0;36m293 |[0;0m                 for record in submissions where unsettled(record) || record.action == "stop" {
+ [0;36m294 |[0;0m                     [4;39mtry? await reconcile(record, client)[0;0m
+     [0;36m|[0;0m                     `- [1;33mwarning: [1;39mresult of 'try?' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m295 |[0;0m                 }
+ [0;36m296 |[0;0m                 guard t == token else { return }
+
+/home/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyCore/Sources/TeleplyState/ChatModel.swift:357:17: [1;33mwarning: [1;39mresult of 'try?' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m355 |[0;0m             delay = min(delay * 2, .seconds(15))
+ [0;36m356 |[0;0m             for record in submissions where unsettled(record) {
+ [0;36m357 |[0;0m                 [4;39mtry? await reconcile(record, client)[0;0m
+     [0;36m|[0;0m                 `- [1;33mwarning: [1;39mresult of 'try?' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m358 |[0;0m             }
+ [0;36m359 |[0;0m         }
+
+/home/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyCore/Sources/TeleplyState/ChatModel.swift:390:21: [1;33mwarning: [1;39mresult of 'try?' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m388 |[0;0m                     where record.action == "stop" && (record.label.contains("等待") || labelled(record, "停止请求已接收，等待轮次确认"))
+ [0;36m389 |[0;0m                     || labelled(record, "已排队") && !incoming.queued.contains(where: { $0.id == record.request }) {
+ [0;36m390 |[0;0m                     [4;39mtry? await reconcile(record, client)[0;0m
+     [0;36m|[0;0m                     `- [1;33mwarning: [1;39mresult of 'try?' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m391 |[0;0m                 }
+ [0;36m392 |[0;0m             }
+
+/home/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyCore/Sources/TeleplyState/ChatModel.swift:424:52: [1;33mwarning: [1;39mresult of 'try?' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m422 |[0;0m             // Claude keeps no receipts: its queued and unconfirmed sends are looked for in its record (web pollReceipts).
+ [0;36m423 |[0;0m             if key.app == "claude" {
+ [0;36m424 |[0;0m                 for record in claudePending(key) { [4;39mtry? await reconcile(record, client)[0;0m }
+     [0;36m|[0;0m                                                    `- [1;33mwarning: [1;39mresult of 'try?' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m425 |[0;0m             }
+ [0;36m426 |[0;0m         }
+
+/home/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyCore/Sources/TeleplyState/ChatModel.swift:1190:28: [1;33mwarning: [1;39mwill never be executed[0;0m
+[0;36m1159 |[0;0m             }
+[0;36m1160 |[0;0m         } catch {
+[0;36m1161 |[0;0m             if began {
+     [0;36m|[0;0m                `- [1;39mnote: [1;39mcondition always evaluates to true[0;0m
+[0;36m1162 |[0;0m                 let failure = error as? ServiceFailure
+[0;36m1163 |[0;0m                 var kept = record
+     [0;36m:[0;0m
+[0;36m1188 |[0;0m                 await save(kept, synthetic)
+[0;36m1189 |[0;0m                 outcome = kept
+[0;36m1190 |[0;0m             } else if self.key == key {
+     [0;36m|[0;0m                            `- [1;33mwa[169 / 192] TeleplyCoreTests-product
+rning: [1;39mwill never be executed[0;0m
+[0;36m1191 |[0;0m                 self.error = "无法保存提交快照，尚未发送。"
+[0;36m1192 |[0;0m                 if action == "command", body["text"].string() == "/compact", self.compactStatus == .requesting {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[170 / 193] TeleplyState
+/home/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyCore/Tests/TeleplyCoreTests/PaperShelfTests.swift:84:42: [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'DeskRow(json: ["id": .string(id), "items": .array(items)])' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m82 |[0;0m             let items: [JSONValue] = (0..<4).map { ["key": .string("codex:\(id)-\($0)")] }
+ [0;36m83 |[0;0m             book.order.append(id)
+ [0;36m84 |[0;0m             book.rows[id] = try #require([4;39mDeskRow(json: ["id": .string(id), "items": .array(items)])[0;0m)
+    [0;36m|[0;0m                                          `- [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'DeskRow(json: ["id": .string(id), "items": .array(items)])' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m85 |[0;0m         }
+ [0;36m86 |[0;0m         memory.note(book, offered: true) { key in
+[173 / 193] TeleplyCoreTests-product
+[176 / 193] TeleplyState
+[177 / 193] TeleplyModel
+[179 / 193] TeleplyDemo
+[180 / 193] TeleplyDemo-product
+[182 / 193] TeleplyCoreTests-product
+[185 / 194] TeleplyCoreTests-product
+[186 / 194] TeleplyCoreTests-product
+[188 / 195] TeleplyCoreTests-test-runner
+[194 / 197] TeleplyCoreTests-test-runner
+[195 / 198] TeleplyCoreTests-test-runner
+[198 / 198] TeleplyCoreTests-test-runner
+Build complete! (98.99 secs)
+Test Suite 'All tests' started at 2026-12-27 16:15:15.303
+Test Suite 'Debug-linux-x86_64.xctest' started at 2026-12-27 16:15:15.324
+Test Suite 'Debug-linux-x86_64.xctest' passed at 2026-12-27 16:15:15.324
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+Test Suite 'All tests' passed at 2026-12-27 16:15:15.324
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.4.3 (ba0861fb203553c)
+↳ Target Platform: x86_64-unknown-linux-gnu
+◇ Suite SendRecoveryTests started.
+◇ Suite DraftMarkTests started.
+◇ Suite AgentHandshakeTests started.
+◇ Suite FilePreviewRulesTests started.
+◇ Suite ComposerAwayTests started.
+◇ Suite FreshConnectionsTests started.
+◇ Suite VoiceDictionaryTests started.
+◇ Suite PendingChoiceTests started.
+◇ Suite MarkdownReaderTests started.
+◇ Suite ReviewPromptTests started.
+◇ Suite PushNoticeTests started.
+◇ Suite HomeFlowTests started.
+◇ Suite DeskTests started.
+◇ Suite IslandTests started.
+◇ Suite OutboxTests started.
+◇ Suite RecordingDemoTests started.
+◇ Suite SayBoxTests started.
+◇ Suite ListSourcesTests started.
+◇ Suite ListColumnTests started.
+◇ Suite MovedDictationTests started.
+◇ Suite AppModelTests started.
+◇ Suite VoiceTextTests started.
+◇ Suite ChatPromotionTests started.
+◇ Suite SentPicturesTests started.
+◇ Suite AgentModelChoiceTests started.
+◇ Suite SendingSecondsTests started.
+◇ Suite SignupFlagTests started.
+◇ Suite DeskLinkTests started.
+◇ Suite ListRevisionTests started.
+◇ Suite StepFoldsTests started.
+◇ Suite LabelsTests started.
+◇ Suite AnswerFilesTests started.
+◇ Suite VoiceGainTests started.
+◇ Suite IslandFlowTests started.
+◇ Suite HomeTests started.
+◇ Suite SendUXStateTests started.
+◇ Suite SteerSpeedTests started.
+◇ Suite NewConversationTests started.
+◇ Suite AgentUnifiedFlowTests started.
+◇ Suite TextViewerRulesTests started.
+◇ Suite AgentCatalogTests started.
+◇ Suite ComposerSuggestionTests started.
+◇ Suite DeskPageTests started.
+◇ Suite SessionCookieTests started.
+◇ Suite ArchiveTests started.
+◇ Suite DelegationTests started.
+◇ Suite MathParserTests started.
+◇ Suite PushFlowTests started.
+◇ Suite DemoServiceTests started.
+◇ Suite SendingTests started.
+◇ Suite CloudVoiceTests started.
+◇ Suite PaperShelfTests started.
+◇ Suite HeardStretchesTests started.
+◇ Suite CodexMobileActionsTests started.
+◇ Suite SideChatForkTests started.
+◇ Suite PushRequestTests started.
+◇ Suite SideBySideTests started.
+◇ Suite DeskSendTests started.
+◇ Suite AddressMoveTests started.
+◇ Suite AttachmentTests started.
+◇ Suite AccountFlowTests started.
+◇ Suite ConsoleLayoutTests started.
+◇ Suite AgentUnifiedTests started.
+◇ Suite SiteTests started.
+◇ Suite ChatCoreTests started.
+◇ Suite SideChatCreateTests started.
+◇ Suite DemoDeskTests started.
+◇ Suite ReadingFollowTests started.
+◇ Suite ServiceOriginTests started.
+◇ Suite FileCacheTests started.
+◇ Suite RenameTests started.
+◇ Suite UsageTests started.
+◇ Suite EnglishWordsTests started.
+◇ Suite ChatModelTests started.
+◇ Suite RelayClientTests started.
+◇ Suite PhoneRecognitionTests started.
+◇ Suite LocalStoreTests started.
+◇ Suite RelayReadTests started.
+◇ Suite ServerSentEventTests started.
+◇ Suite VoiceEditTests started.
+◇ Suite SendPromoteTests started.
+◇ Suite NewChatPlanTests started.
+◇ Suite FileChunkPagingTests started.
+◇ Suite VoiceAndNotifyTests started.
+◇ Suite AnsweringTests started.
+◇ Suite VoiceRouteTests started.
+◇ Suite AccountRequestTests started.
+◇ Suite AgentCatalogRetryTests started.
+◇ Suite DroppedTests started.
+◇ Suite JSONValueTests started.
+◇ Suite ServiceFailureImageModelsTests started.
+◇ Suite PendingCardTests started.
+◇ Suite ViewerRulesTests started.
+◇ Test introductionOnlyOnFirstSignedOutLaunch() started.
+◇ Test leavingDemoOpensTheRealLogin() started.
+◇ Test bindingAndFirstConnection() started.
+◇ Test notificationOnlyBeforeSystemQuestion() started.
+◇ Test resendingGoesOutUnderTheSameRequestIdAndContent() started.
+◇ Test theClientTagNamesTheAppVersion() started.
+◇ Test theDemosManifestListIsTheThreeUnlessTheTestingHelperIsOn() started.
+◇ Test aMissingReceiptMeansTheComputerNeverGotTheSend() started.
+◇ Test whatIsNotSettledYetIsLookedAtAgain() started.
+◇ Test aComputerStillSettlingTheOldRequestPutsTheResendBackToWaiting() started.
+◇ Test thePlainDemoCatalogIsTheThreeFromTheComputer() started.
+◇ Test aNewAssistantsConversationOpensAndReads() started.
+◇ Test theDemoHasAFileThePhoneCannotShow() started.
+◇ Test claudeRecoversTheCheckBoundaryOnlyFromItsOwnReceipt() started.
+◇ Test aClaudeSendTheComputerNeverGotIsMissingAndCanGoAgain() started.
+◇ Test anOldComputerThatCannotTellLeavesTheCopyAndSaysSo() started.
+◇ Test theOtherExtensionsOfARowKeepItsMark() started.
+◇ Test theCheckLineFollowsTheReceiptItself() started.
+◇ Test aDocumentIsNotAnErrorPage() started.
+◇ Test theSameDocumentsPDFIsFoundInAnyCaseAndWithAnyNumberOfDots() started.
+◇ Test restoringTheDraftTakesTheCopyOffTheList() started.
+◇ Test everyRowOfTheTableHasItsMark() started.
+◇ Test theSystemsOwnErrorPageIsAFailure() started.
+◇ Test anOlderComputerKeepsTheThreeBuiltinsAndTheListStillLoads() started.
+◇ Test anUnknownAssistantsRowDoesNotFailTheWholePage() started.
+◇ Test everyRequestCarriesProtocolTwoAndTheAppTag() started.
+◇ Test claudesMessageGoesWhileTheComputerShowsAnotherConversation() started.
+◇ Test aManifestListOutOfReachKeepsTheThreeAndDoesNotFailThePage() started.
+◇ Test theModelChipOpensTheConversationOnlyWhenItIsAway() started.
+◇ Test codexWaitsUntilItIsOpenOnTheComputer() started.
+◇ Test claudeEffortLevelsGoByTheChipsWords() started.
+◇ Test theCatalogComesFromTheComputerWithTheFakeTestingHelper() started.
+◇ Test theComputersReasonComesBeforeAnOlderResult() started.
+◇ Test conversationFlushesBeforeReconnecting() started.
+◇ Test offlineFailuresAreSpaced() started.
+◇ Test claudeChipsUseTheRecordedNamesWhenTheDesktopShowsNone() started.
+◇ Test oneTimeoutRetiresOnlyTheRequestPool() started.
+◇ Test streamFailureRetiresPoolBeforeReachingReader() started.
+◇ Test requestFromBeforeForegroundCannotFlushAgain() started.
+◇ Test finishedAndCancelledStreamsKeepTheirPool() started.
+◇ Test readsFixesOnComputerRepliesAndBothCloudResults() started.
+◇ Test answersCancellationAndUploadsKeepThePool() started.
+◇ Test failureClassificationAndCodes() started.
+◇ Test selectsOnlySpellingsWithContextAndRecentCorrectionsFirst() started.
+◇ Test legacyStartKeepsRawLinesButPhoneHintsUseOnlySpellings() started.
+◇ Test theStoreFindsOnlyThisComputersDrafts() started.
+◇ Test startKeepsRelatedThenLearnedThenOtherEntriesAndTheCountLimits() started.
+◇ Test aDraftShowsAsOneShortLine() started.
+◇ Test aBoxClearedByHandLosesItsMark() started.
+◇ Test wordsLeftInTheBoxShowOnTheRowUntilSent() started.
+◇ Test validatesSpellingRenameAndOptionalFieldLimits() started.
+◇ Test aTightBudgetKeepsTheContextWordThenTheLearnedWord() started.
+◇ Test concurrentTimeoutsRetireOnePoolAndPreserveTheError() started.
+◇ Test countsTheWholeEncodedFrameIncludingEscapesAndCommas() started.
+◇ Test parsesV2AndRecognisesBothKindsOfOlderReply() started.
+◇ Test anOldUnconfirmedChoiceWithoutATimeGoesAtTheNextStateRead() started.
+◇ Test theCheckSaysSoWhenClaudeNoLongerWaits() started.
+◇ Test aStateReadAfterTwoMinutesSettlesItWithNoTap() started.
+◇ Test aLostChoiceKeepsItsTimeAndTheCheckSaysClaudeStillWaits() started.
+◇ Test otherSourcesWaitForTheCheckAsBefore() started.
+◇ Test inlineLooksAndOnlyWebLinksOpen() started.
+◇ Test withoutAVersionItNeverAsks() started.
+◇ Test tableCellsLoseTheirMarks() started.
+◇ Test theCountOutlivesARestart() started.
+◇ Test threeSuccessesAskOnceAVersion() started.
+◇ Test codexCitationsBecomeNothingOrAFileLink() started.
+◇ Test calloutRecognizesAllFiveKindsCaseInsensitively() started.
+◇ Test calloutKeepsPictureInFirstParagraph() started.
+◇ Test filesOnTheComputerOpenTheirPage() started.
+◇ Test calloutWithoutBodyHasNoChildren() started.
+◇ Test readsTheBlocksAndroidDraws() started.
+◇ Test inFrontTheBannerShowsQuietlyAndNeverForTheConversationOnScreen() started.
+◇ Test aNoticeCarriesTheCategoryWhoseSummaryCountsTheStack() started.
+◇ Test plainAndUnknownQuotesStayPlainQuotes() started.
+◇ Test takingBackTwiceKeepsTheSecondFourSeconds() started.
+◇ Test aConversationCodexMadeIsAButtonNotALine() started.
+◇ Test hideUndoAndRefusal() started.
+◇ Test editedOriginalReplaysIntentAndTimestampWhenReceiptIsUnavailable() started.
+◇ Test homeDraftNeverTravelsWithAChangedRecipient() started.
+◇ Test madeWaitCannotFollowAnotherComputer() started.
+◇ Test choicesAreRead() started.
+◇ Test theWordsAreThoseOfTheComputer() started.
+◇ Test restrictedMadeOnlyListsConversationFiles() started.
+◇ Test aRowSaysWhatIsMostUrgentAndNamesTwoMore() started.
+◇ Test anUncertainOneStaysWhereItIs() started.
+◇ Test backgroundAndUnknownReceipt() started.
+◇ Test whatWasTappedShowsAtOnceAndGoesWhenTheRecordSaysIt() started.
+◇ Test afterARestartTheOpenConversationKeepsItsButtonsUntilItIsReadAgain() started.
+◇ Test repliesOfEveryKind() started.
+◇ Test brokenPiecesAreLeftOut() started.
+◇ Test chatKeepsDraftAndUsesTheSameReceipt() started.
+◇ Test onlyNewerRecordsAreTakenAndASnapshotReplacesAll() started.
+◇ Test takingAFailureDismissesItsCopy() started.
+◇ Test stepsAreCountedAsTheyAre() started.
+◇ Test aQuestionThatWasLeftOverSaysThatTheWorkIsDone() started.
+◇ Test newDraftKeepsTheExistingWorkspace() started.
+◇ Test aWholeRecordedAfternoonIsRead() started.
+◇ Test aRefusalIsAnAnswerAndAnOlderComputerSaysSo() started.
+◇ Test newJobAndItsFolder() started.
+◇ Test anotherModelKeepsWhatItAlsoHas() started.
+◇ Test madeTimeoutAndRetryUseTheSelectedSource(wide:) started.
+◇ Test whatIsBeingAskedIsSaidWithoutTheCommand() started.
+◇ Test handKeepsTheParentClosed() started.
+◇ Test howLongItTookIsSaidInMinutesAndSeconds() started.
+◇ Test oneTapAnswersOnlyWhatOneTapCanAnswer() started.
+◇ Test theSampleHasOneOfEachStateAndOnlyTheAllowedFields() started.
+◇ Test aLabelInEnglishIsTheSameLabel() started.
+◇ Test deepSeeksSixFractionalDigitsDoNotLeaveASecondCopy() started.
+◇ Test theRegistrationCarriesTheIdsAndTheStateOnly() started.
+◇ Test aDisplacedFailureLeavesOneCopy() started.
+◇ Test aQuestionAndWordsThatWaitAreReadWithEverythingAnAnswerNeeds() started.
+◇ Test answersOnlyWhileTheCardIsHere() started.
+◇ Test anotherSendWaitsForItsTurn() started.
+◇ Test switchKeepsWordsOnTheOldComputer() started.
+◇ Test theStepNamesAndTheLiveLines() started.
+◇ Test theCompactSidesArePinnedSoTheTimerCannotStretchTheIsland() started.
+◇ Test severalConversationsAreCountedAndOneIsStillItself() started.
+◇ Test lostReplyChecksReceiptBeforeRetry(edit:) started.
+◇ Test oneSentenceForVoiceOver() started.
+◇ Test theSameWordsSentTwiceEachTakeTheirOwnRecord() started.
+◇ Test handReplaysFrozenParentAndQuote(edit:) started.
+◇ Test aPictureMessageThreeSecondsAfterEnterMatchesThoughThePhoneClockIsFast() started.
+◇ Test theRecordsOwnRequestReplacesItAndNothingDuplicates() started.
+◇ Test aRemovedSendIsNeverDrawn() started.
+◇ Test aStateThisBuildDoesNotKnowStillDecodesAsWorking() started.
+◇ Test eachStateSaysTheSameShortWordsAsTheNotifications() started.
+◇ Test tappingTheIslandOpensThatConversationAndNothingElse() started.
+◇ Test aQueuedSendStaysHoweverFarThePageHasMoved() started.
+◇ Test aSendOfAnotherSourceGoesByTheComputersTime() started.
+◇ Test theSystemIsToldWhatMattersMost() started.
+◇ Test howLongItTookEndsAtTheRecordsEnd() started.
+◇ Test aWorkingIslandThatHeardNothingForAQuarterHourIsSaidToBeOld() started.
+◇ Test aDeliveredSendAgedOverAMinuteIsLeftToTheRecord() started.
+◇ Test theQuotaComesBackInACountdown() started.
+◇ Test theLongPressListDecodesWithModelTitleAndTime() started.
+◇ Test theWordsTheComputerWroteAreWhatMatches() started.
+◇ Test aRowStillInThePageIsMatchedAsBefore() started.
+◇ Test restartingReplacesOnlyOwnedCard() started.
+◇ Test declineClosesCard() started.
+◇ Test timingAndAlerts() started.
+◇ Test claudeMatchesByTheRecordsPositionNotTheClock() started.
+◇ Test entryVisibility() started.
+◇ Test aSendIsGivenUpOnlyWhenALaterMessageExists() started.
+◇ Test aSendWithAPictureMatchesTheWordsAfterTheMark() started.
+◇ Test theLiveStreamAlsoSaysProtocolTwo() started.
+◇ Test anOlderComputerThatSaysNeitherGetsTwoMinutes() started.
+◇ Test givingUpUsesTheComputersTimeToo() started.
+◇ Test displacedFailureAndSwitch() started.
+◇ Test transcriptionAndPatience() started.
+◇ Test wordsThatWaitAboveTheInputAreNotABubbleToo() started.
+◇ Test replacementAndTake() started.
+◇ Test aLostOneIsNamedByItsFirstWordsAndGoesWhenItIsSaidAgain() started.
+◇ Test aDifferentComputerNeverReceivesTheWords() started.
+◇ Test anOlderComputerLeavesTwoMinutesForThePhonesClock() started.
+◇ Test whateverIsSaidAboutItTheMessageStaysUntilTheRecordHasIt() started.
+◇ Test countdownAndAcknowledgement() started.
+◇ Test failureAndRetry() started.
+◇ Test aSendJustAfterThePagesFirstRowWaitsForItsOwnRow() started.
+◇ Test whereAMessageStandsInPlainWords() started.
+◇ Test aTakenSendStaysUntilTheRecordHasIt() started.
+◇ Test claudeAndDeepSeekMatchByWordsAndTime() started.
+◇ Test wordsTheComputerSentAgainItselfAreFoundByWhatTheySay() started.
+◇ Test aSendThePageHasMovedPastLeavesTheBottom() started.
+◇ Test deepSeeksPictureCountDoesNotLeaveASecondCopy() started.
+◇ Test theListAndItsButtonFollowTheWindowTheSettingAndThePage() started.
+◇ Test aKeptFoldComesBackWithTheNextConversation() started.
+◇ Test validListSources() started.
+◇ Test aPhoneOrANarrowWindowIsNeverFolded() started.
+◇ Test aWideWindowWithNoConversationNeverHidesTheList() started.
+◇ Test toggleAddsAndRemoves() started.
+◇ Test claudeCatalogIsPrefetchedOnceWhenQuiet() started.
+◇ Test everyKnownAppIsAll() started.
+◇ Test toggleFromAllPicksOne() started.
+◇ Test listSourceIsRememberedPerComputer() started.
+◇ Test orderFollowsTheComputer() started.
+◇ Test wordsFoundTwiceOrNotAtAllAreLeftAlone() started.
+◇ Test chatListAcceptsEverySelectedApp() started.
+◇ Test wordsAreSwappedInPlaceWhenTheyHaveNotMoved() started.
+◇ Test wordsAreFoundAgainAfterTextIsAddedBeforeThem() started.
+◇ Test fitKeepsKnownAndTrimsForOldComputers() started.
+◇ Test agentsFlagReachesTheSnapshot() started.
+◇ Test singleChoiceOnOldComputers() started.
+◇ Test tidyingSwapsOnlyWordsStillThereAsTheyWere() started.
+◇ Test decibelRangeAndDisplayLevel() started.
+◇ Test shortProTranscript() started.
+◇ Test audioIsLittleEndianPCMInAWaveFile() started.
+◇ Test wordsGoWhereTheCursorWasWithTheRightGap() started.
+◇ Test theListIsReadAtOnceWhenItComesBackToTheFront() started.
+◇ Test goingBackFromAConversationReadsTheListAgain() started.
+◇ Test theFirstLaunchAsksToSignIn() started.
+◇ Test theLiveConnectionReadsStateFreshOnEntering() started.
+◇ Test leavingTheDemoStartsOnTheSavedService() started.
+◇ Test aSnapshotThatSharesARowMergesAndLeavesPagingAlone() started.
+◇ Test goingBackKeepsTheListUsableWhileItIsReadAgain() started.
+◇ Test relaunchingReturnsToTheSameConversation() started.
+◇ Test promotedRowsKeepsPlaceUnderCreatedSort() started.
+◇ Test onlyAMessageWithTheMarkAndTheSameWordsTakesPictures() started.
+◇ Test promotionCaughtUpNeedsANewerRowOrTheNewRow() started.
+◇ Test promotedRowsInsertsNewRowOnlyWhenAllowed() started.
+◇ Test aRowPushedOffTheFirstPageStays() started.
+◇ Test olderMessagesComeBeforeAndSearchFindsAndJumps() started.
+◇ Test promotedRowsMovesOnlyThatRowUnderUpdatedSort() started.
+◇ Test codexSendsGoByTheRequestIdOnTheirMessage() started.
+◇ Test aMessageCarriesItsOwnPicturesAfterTheRecordsAndOnlyOnce() started.
+◇ Test aMessageOfPicturesAloneHasNoWordsLeft() started.
+◇ Test theWholeListKeepsThePagesReadPastTheFirst() started.
+◇ Test pollsThatBringNothingNewLeaveThePagesAlone() started.
+◇ Test claudeSendsGoByTheirWordsAndTimeNewestFirst() started.
+◇ Test deepSeeksPictureCountSuffixStillTakesItsPictures() started.
+◇ Test aLiveFrameDoesNotGlueTheNewestRowsUnderAHistoryPage() started.
+◇ Test theWordsWaitForAFingerOnTheGlass() started.
+◇ Test theDemoSavesNothingAndHasNoLiveStream() started.
+◇ Test overriddenModelUsesCurrentAndEffort() started.
+◇ Test emptyDetectedEffortFallsBackToDefaultEffort() started.
+◇ Test aRowThatLeftItsStateGoesEvenWithLaterPagesRead() started.
+◇ Test unoverriddenAntigravityUsesDetectedModelAndEffort() started.
+◇ Test onlyTheDemosEndedListHasASecondPage() started.
+◇ Test oldComputerWithoutDetectedOrOverriddenKeepsLegacyBehavior() started.
+◇ Test foregroundRenewalPrecedesNotificationRequests() started.
+◇ Test signingInListsTheComputersAndEnteringOneShowsItsList() started.
+◇ Test anExpiredSignInKeepsThePlaceUntilTheSameAccountComesBack() started.
+◇ Test anOfflineComputerIsRefusedWithItsReason() started.
+◇ Test computesWholeElapsedSecondsAndClampsNegativeToZero() started.
+◇ Test everyOpeningReadsTheLatestPageFromTheBottom() started.
+◇ Test theIslandsListOpensOnTheRunningRowsAlone() started.
+◇ Test foregroundFlushesAllPoolsBeforeTheListRead() started.
+◇ Test aComputerWithoutClaudeDropsAClaudeFilter() started.
+◇ Test foregroundRenewalRunsOncePerReturn() started.
+◇ Test aLongMessageCopiesWholeAndStaysWholeOnceOpened() started.
+◇ Test sortedByCreationThatOrderDecidesWhatStays() started.
+◇ Test aRowThatEndedLeavesAListOfOneStateAndStaysInTheWholeList() started.
+◇ Test aSnapshotWithNoSharedRowBecomesThePageWithItsPaging() started.
+◇ Test theLoginPageAsksAgainAndShowsTheLinks() started.
+◇ Test rowsArePinnedNamedAndUnfolded() started.
+◇ Test rowsPastTheFirstPageGoOnceTheListFitsOnIt() started.
+◇ Test aChoiceShowsAtTheTapAndIsTakenBackWithTheReason() started.
+◇ Test thePagesReadPastTheFirstStayInAListOfOneState() started.
+◇ Test aQuietReadThatSucceedsClearsTheOfflineLineAndKeepsLoginsWords() started.
+◇ Test anOlderComputerIsAskedOnceAndAgainWhenTheAppComesBack() started.
+◇ Test behindOtherAppsNothingIsAskedAndTheLastPictureStays() started.
+◇ Test aChoiceThatHangsDoesNotHoldAMessageForEver() started.
+◇ Test openingAConversationReadsItAndRemembersThePlace() started.
+◇ Test anotherAddressDropsTheOldAnswerAndItsLateOne() started.
+◇ Test wordsThatWaitAreGivenOrTakenBack() started.
+◇ Test aLostAnswerKeepsItsNumberAndAChangedCardIsShown() started.
+◇ Test stoppingShowsAtTheTap() started.
+◇ Test aFailedReadKeepsTheKnownAnswerAndSaysNothing() started.
+◇ Test onlyOneReadIsUnderWayAtATime() started.
+◇ Test stopsPollingOffListOrInBackground() started.
+◇ Test whatLoginShowsUnderItsButton() started.
+◇ Test moreRowsAreAskedForOnce() started.
+◇ Test firstAskComesAtOnce() started.
+◇ Test theLocalDemoNeverAsks() started.
+◇ Test aRetryKeepsItsNumberOnlyForTheSameVersionAndAnswers() started.
+◇ Test revisionChangeRefreshesListImmediately() started.
+◇ Test whatEndsBeforeOnesEyesIsSeenAndTheComputerLearnsIt() started.
+◇ Test missingRevisionOnOldComputerDoesNothingExtra() started.
+◇ Test anAnswerIsGoneAtTheTapAndStaysAway() started.
+◇ Test aSlowFirstAnswerLetsTheOldWayStepIn() started.
+◇ Test aFailedFirstReadOffersRecheckInsteadOfClosed() started.
+◇ Test heldListWaitsOneSecondAndDoesNotAsk() started.
+◇ Test theRelaysNoClosesRegistrationAndTenMinutesAskAgain() started.
+◇ Test stopIsForOneTurnAndOnlyOnce() started.
+◇ Test aFailedSignInAsksAgainWhileNothingIsKnown() started.
+◇ Test anOldApprovalCannotConfirmOrHideItsReplacement() started.
+◇ Test choicesComeFromMemoryAndAreAskedForAgain() started.
+◇ Test ofQuickTapsTheLastCountsAndAMessageWaitsForThem() started.
+◇ Test onlyTheAnsweredVersionStaysHiddenAfterReconnecting() started.
+◇ Test aBrokenLineComesBackByItselfAndIsMentionedOnlyWhenItLasts() started.
+◇ Test whichNoticesAreOldNews() started.
+◇ Test twoRunsAreTwo() started.
+◇ Test whatAProgramPutInBelongsToTheSteps() started.
+◇ Test openedAgainOnlyWhatWasUnfoldedByHandStands() started.
+◇ Test aStepIsKnownByItsOtherNameToo() started.
+◇ Test whatWasFoldedOrUnfoldedStaysWhenEarlierMessagesCome() started.
+◇ Test aRunUnderWayIsOpenAndFoldsWhenItIsOver() started.
+◇ Test agoReadsLikeTheWeb() started.
+◇ Test whatIsBeingReadDoesNotCloseWhenTheTurnIsOver() started.
+◇ Test tenThousandsAndStates() started.
+◇ Test silenceAndIntegerLimits() started.
+◇ Test aLineThatFellSilentIsGivenUp() started.
+◇ Test aNewComputerSaysSoWithFilesEvenAnEmptyList() started.
+◇ Test eachConversationHasItsOwnAndTheLastFortyAreKept() started.
+◇ Test aShortClickDoesNotHoldBackTheClip() started.
+◇ Test aLongerLoudPartLimitsGain() started.
+◇ Test whatWasUnfoldedStaysWhenTheFirstStepLeavesThePage() started.
+◇ Test speechLevelsWithPauses() started.
+◇ Test pastTheLimitTheLeastRecentlyUsedThumbsGo() started.
+◇ Test theThumbWidthFollowsTheBubbleInPixels() started.
+◇ Test theStripLeavesOutWhatIsDrawnOrWrittenAsAPathAndKeepsFive() started.
+◇ Test aNewComputerOpensTheFileEntryAndSaysWhyALinkCannotBeGiven() started.
+◇ Test aThumbIsKeptByComputerFileVersionAndWidth() started.
+◇ Test wordsOfACodeOrPathFileBecomeALinkUnlessTheyAlreadyAreOne() started.
+◇ Test aParagraphWithAPictureSplitsIntoWordsPictureWords() started.
+◇ Test anOlderComputerStillSaysWhenAFileLikeLinkCannotOpen() started.
+◇ Test aLinkFindsItsFileByPathAndAPictureOnlyWhenItCanBeDrawn() started.
+◇ Test theEntryAndTheReasonTravelInTheLinksThemselves() started.
+◇ Test turningTheSwitchOffEndsEveryIsland() started.
+◇ Test notEverythingIsALinkAndALocalAddressSaysSo() started.
+◇ Test launchRegistersThePushToStartToken() started.
+◇ Test theIslandRequestsCarryTheIdsAndTheStateOnly() started.
+◇ Test aRemoteStartedIslandIsPickedUpAndItsTokenRegistered() started.
+◇ Test theFilePreviewDemoIsListedOnlyWithItsSwitchAndParsesLikeANewComputer() started.
+◇ Test theReasonIsFoundByItsDecodedHrefAndSaysWhatTheDesignSays() started.
+◇ Test aComputerKeepsOneIslandAndAStartFromAfarReplacesALeftOverOne() started.
+◇ Test childrenAndWaits() started.
+◇ Test theDemoStartsAnIslandOnThisPhoneOnly() started.
+◇ Test aConversationStartedFromThePhonesNewChatSheetGetsItsIslandToo() started.
+◇ Test anIslandFinishedLongAgoIsEndedWhenTheAppComesBack() started.
+◇ Test deepSeekListsAreReadOncePerDay() started.
+◇ Test groupsUseTheirOwnMembersAndChildTargets() started.
+◇ Test counts() started.
+◇ Test withLiveActivitiesOffTheDemoSaysWhereToTurnThemOn() started.
+◇ Test refusedPicturesKeepTheirCodeAndModels() started.
+◇ Test startOrderAndNames() started.
+◇ Test papersAndGroups() started.
+◇ Test theRelayTestStartsTheIslandRegistersItsTokenAndAsksTheRelay() started.
+◇ Test loadedChildrenBeyondSummaryRespectVisibility() started.
+◇ Test tappingTheIslandOpensOnlyItsOwnAddress() started.
+◇ Test thePerConversationIslandsOf062AreEndedWhen063Starts() started.
+◇ Test mixedRowKeepsEveryQuestionAndChangesPositionOnlyOnce() started.
+◇ Test anIslandDismissedOnTheLockScreenIsUnregistered() started.
+◇ Test withoutAComputerTheRelayTestSaysWhatToDo() started.
+◇ Test severalSendsOnOneComputerShareItsIsland() started.
+◇ Test unfoldingAndCreation() started.
+◇ Test aSendTheComputerTookStartsItsIslandAndRegistersTheToken() started.
+◇ Test filesKeepTheirSourceAfterReading() started.
+◇ Test aNewAssistantsIslandRowCarriesItsOwnNameColourAndMark() started.
+◇ Test deepseekNeedsAWorkspaceAndAComputerWithoutClaudeStartsElsewhere() started.
+◇ Test theNextSendCarriesTheLastRequestsNumbers() started.
+◇ Test oneModeOnlyIsWhatTheKeyDoes() started.
+◇ Test withoutTheHelperItsAddressesAreNotThere() started.
+◇ Test continuingSendsTheSameRequestWhichIsMadeOnce() started.
+◇ Test endingTheCommandEndsOnlyThatCommandAndSaysSo() started.
+◇ Test theWaitingLineIsOnlyForAnInterjectionTheComputerTook() started.
+◇ Test newCodexCapabilitiesNowHidesModeChipWhileOldComputerKeepsIt() started.
+◇ Test aPictureGoesToItsOwnUploadAddress() started.
+◇ Test theSheetReadsTheModelsAndPermissionsAsItOpens() started.
+◇ Test aSendGoesToItsOwnAddressAndItsReceiptIsRead() started.
+◇ Test aWaitingInterjectionIsDeliveredByTheReceiptWatch() started.
+◇ Test theDemoEndsItsOneCommandAndTheTurnGoesOn() started.
+◇ Test missingChoicesLeavesBothMenusHidden() started.
+◇ Test aFirstMessageBecomesAJobItsPageThenTheConversation() started.
+◇ Test aTapWhileRunningSteersAndAHoldQueues() started.
+◇ Test aResendKeepsTheFirstRequestsNumbers() started.
+◇ Test theCodeLanguageComesFromTheComputerOrTheEnding() started.
+◇ Test theSheetKeepsTheProjectAndPicksButNotTheWordsOrTheRequest() started.
+◇ Test aFirstMessageThatDidNotGoOutCanComeBackToTheSheet() started.
+◇ Test modeChipRemembersLastLiveAnswer() started.
+◇ Test theCodePageMayOnlyLoadItsOwnFilesAndTheText() started.
+◇ Test csvQuotesCommasAndNewlinesFollowRFC4180() started.
+◇ Test aSendModeComesFromTheConversationState() started.
+◇ Test twoModelsKeepTheirOwnCatalogsAndFlows() started.
+◇ Test aNewAssistantsButtonsFollowItsState() started.
+◇ Test theDemoHasACommandItMayEndOnlyBehindItsSwitch() started.
+◇ Test theRoundTripAndTheNetworkAreWorkedOut() started.
+◇ Test itsStateAndItsCardComeFromItsOwnAddress() started.
+◇ Test theWaitingLineCountsFromTheAnswerAndGoesWithTheTurn() started.
+◇ Test aTableStopsAtFiveThousandRows() started.
+◇ Test stopGoesToItsOwnAddress() started.
+◇ Test agentMenusApplyToTheCurrentConversation() started.
+◇ Test aPageResourceGoesTheNewWayOnlyForANewerComputer() started.
+◇ Test itsNewConversationUsesItsOwnThreeSteps() started.
+◇ Test aZipListsFoldersFirstThenByPath() started.
+◇ Test theKillButtonOnlyShowsWhileACommandMayBeEnded() started.
+◇ Test legacyAssistantsRespectExplicitReadOnlyState() started.
+◇ Test aMediaAddressCarriesTheProtocolAndTheCookieTheRelaySet() started.
+◇ Test theCodePageAddressCarriesDarkLanguageLineAndTheCut() started.
+◇ Test idsAreCheckedLikeTheComputerChecksThem() started.
+◇ Test theThreeAreAlwaysThereEvenWhenTheComputerOmitsThem() started.
+◇ Test theThreeKeepTheAppsOwnNameColourAndMark() started.
+◇ Test aCommandTheSourceRanDoesNotWaitInTheTimeline() started.
+◇ Test theListsAreReadForTheConversationInUse() started.
+◇ Test aBrokenEntryIsDroppedAlone() started.
+◇ Test anUpdateCarriesThePagesRuntime() started.
+◇ Test aColourThatIsNotOneFallsBackToNeutralGrey() started.
+◇ Test aCompactionIsReadFromTheState() started.
+◇ Test namesThatStartWithTheWordsComeFirst() started.
+◇ Test anUnknownAssistantIsDrawnGenericallyAndOnlyRead() started.
+◇ Test slashOnlyOpensTheMessageAndDollarAnyWord() started.
+◇ Test aPickedCommandFillsTheBoxAndOneThatTakesWordsLeavesASpace() started.
+◇ Test theRunningTurnInOneLine() started.
+◇ Test oneShortQuestionIsAnsweredWithATap() started.
+◇ Test refusesAnythingElse(_:) started.
+◇ Test aManifestIsReadWhole() started.
+◇ Test aPickedSkillLeavesTheBox() started.
+◇ Test theTreesAppsKeepEveryLegalIdInCatalogOrder() started.
+◇ Test findsItAmongJoinedCookiesWithCommaDates() started.
+◇ Test theVaultKeepsOneEntryPerAddress() started.
+◇ Test anApprovalAndAPlanSayWhatItIsAboutOnce() started.
+◇ Test aRefusedKillShowsTheComputersReason() started.
+◇ Test keepsOnlyTheRelaysOwnSignIn() started.
+◇ Test aCardWithSeveralQuestionsIsAnsweredTogether() started.
+◇ Test oneCatalogPerComputerAndOnlyItsOwnVersionAsksAgain() started.
+◇ Test aNameInOneLanguageOnlyShowsInBoth() started.
+◇ Test theBarSaysTheQuestionWhileItsCardIsOutOfSight() started.
+◇ Test theListIsDrawnLineByLineInTheOrderOfTheComputer() started.
+◇ Test childrenGroupsAndTheEndHaveLinesOfTheirOwn() started.
+◇ Test aConversationOfTheListIsTheOneTheAppKnows() started.
+◇ Test theOldStateKeepsOnlyWhatTheRecordDoesNotSay() started.
+◇ Test claudeWaitsForItsDesktopBeforeUndoIsOffered() started.
+◇ Test thePlanOfTheTurnAndAPlanAlreadySaid() started.
+◇ Test whatTheComputerKeepsIsNoFailureAndNotShownTwice() started.
+◇ Test aRowLeavesAtOnceAndUndoBringsItBack() started.
+◇ Test codexArchivesCanBeDeletedAfterConfirmingOthersOnlyRestored() started.
+◇ Test aRunningConversationIsNotArchived() started.
+◇ Test indentStopsAtThreeWhileDeeperRowsStillExpand() started.
+◇ Test preferenceSettingsAndUnlinkRoundTrip() started.
+◇ Test destinationsRespectAssistantAndImmediateParent() started.
+◇ Test groupedPollRemovesFormerTopLevelChildAndKeepsLaterPage() started.
+◇ Test nestedFieldsRequireAnExplicitBoolean() started.
+◇ Test sharedMathCasesMatchWebRules() started.
+◇ Test mathPreservesRawTextForPlainAndSkipsFileTextLinking() started.
+◇ Test noTokenFromIOSIsSaid() started.
+◇ Test theNoticeOfTheConversationOnTheScreenGoes() started.
+◇ Test mathDisabledLeavesRawText() started.
+◇ Test aTappedNotificationOpensItsConversationOnItsComputer() started.
+◇ Test failedSyncKeepsIntentAndRetriesAfterCooldown() started.
+◇ Test turnedOnTheSystemAsksAndTheServiceKeepsThePhoneUntilTurnedOff() started.
+◇ Test refusedInTheSystemItStaysOffAndSaysWhere() started.
+◇ Test signedOutTheTapWaitsForTheSignIn() started.
+◇ Test aServiceWithoutAKeySaysSo() started.
+◇ Test anotherAccountsComputerOrAnOfflineOneIsSaidAndNothingOpens() started.
+◇ Test aTokenAtLaunchIsKeptForTheAccountWhileWanted() started.
+◇ Test oneTappedWhileTheAppOpensWaitsForTheLaunch() started.
+◇ Test aTappedNotificationOfANewAssistantOpensItsConversation() started.
+◇ Test claudeListsShowAsKeptAndOnlyRefreshReadsTheDesktop() started.
+◇ Test signingOutForgetsThePhoneAndSigningInAgainDoesNotBringItBack() started.
+◇ Test codexSendsQueuesWhileRunningAndHandsTheQueuedOneOver() started.
+◇ Test signsInWithAnythingAndListsThreeComputers() started.
+◇ Test codexSettingsBindToTheNextMessageOnly() started.
+◇ Test listPagesAndSpecialInputs() started.
+◇ Test aDeepSeekPermissionIsPostedAndRecordedAsDone() started.
+◇ Test aClaudeBoxHoldingOtherTextTurnsTheSendAwayUntilReplaced() started.
+◇ Test computerBHasNoClaudeAnywhere() started.
+◇ Test storeFileAndAssistantDirectory(english:) started.
+◇ Test theWebsitesDemoHasDeepSeekAlone(english:) started.
+◇ Test claudeIsCheckedInItsRecordAfterEnter() started.
+◇ Test storeConversations(english:) started.
+◇ Test stateReadsAreRecordedWithFreshness() started.
+◇ Test aBrokenDemoNetworkFailsComputerCallsOnly() started.
+◇ Test phoneWordsKeepQuietTail() started.
+◇ Test historyCarriesMetaAndTheLongConversation() started.
+◇ Test resumeFrame() started.
+◇ Test pauseAndTail() started.
+◇ Test readyOffersResume() started.
+◇ Test faintSoundStillDropped() started.
+◇ Test writesAreSpacedAndSwitchesFlush() started.
+◇ Test phoneWordsKeepQuietSegments() started.
+◇ Test messagesAndPass() started.
+◇ Test demoRemembersOnlyItsFirstRowsAndFaces() started.
+◇ Test reconnectDelays() started.
+◇ Test shortAndForced() started.
+◇ Test oldFeedAndRecovery() started.
+◇ Test quietMicrophonePauses() started.
+◇ Test enablingVoiceRenewsPassAndWarmsHost() started.
+◇ Test warmupIsLimitedPerHost() started.
+◇ Test locallyAnsweredPlanCanSupplyAFace() started.
+◇ Test noisyRoom() started.
+◇ Test rapidSwitchThenColdStart() started.
+◇ Test seenThenGoneAndFeedRestart() started.
+◇ Test aNewStretchMayStartWithTheSameWords() started.
+◇ Test wordsHeardAgainAreTakenBackNotDoubled() started.
+◇ Test hundredProgressFrames() started.
+◇ Test quietMicrophone() started.
+◇ Test steadyBackgroundOnly() started.
+◇ Test silenceAndSpeechWindowBoundary() started.
+◇ Test wordsBeforeAPauseStayWhenTheRecogniserStartsAfresh() started.
+◇ Test theMenusSayFromWhenAChoiceCounts() started.
+◇ Test phoneWordsRespectForcedCut() started.
+◇ Test stretchesJoinLikeTheComputersRecogniser() started.
+◇ Test revisionsReplaceOnlyTheirOwnStretch() started.
+◇ Test immediateQuietVoice() started.
+◇ Test aFreshStartIsSeenWithoutTheClosingMarkToo() started.
+◇ Test releaseDeadline() started.
+◇ Test phoneRecognizerFollowsProLanguage() started.
+◇ Test copySupportsBothChineseAndEnglish() started.
+◇ Test eligibilityAndFallback() started.
+◇ Test quietRoom() started.
+◇ Test softSpeechKept() started.
+◇ Test intentStartWithCommandKeepsOutboxBubbleWhileIntentCommandDoesNot() started.
+◇ Test slashCommandInterceptionDistinguishesModesStandaloneCommandsAndRealTasks() started.
+◇ Test parsesMobileActionsAndSeparatesCapabilityManagedFromTurnManaged() started.
+◇ Test unconfirmedStandaloneCommandNeverAutoResendsAndRefusesWhileRunning() started.
+◇ Test standaloneCompactPreservesDraftAttachmentsSettingsAndTracksNativeNoticeLifecycle() started.
+◇ Test mergesGoalAndPersistentOnlyWhenModelAndCommandsBothSupportPersistent() started.
+◇ Test sendGoalStartsRealTurnKeepingMainDraftAndStopRequiresActiveTurnID() started.
+◇ Test planPersistentAndManagedTransitionsAreMutuallyExclusiveAndReturnValidDefaultEffort() started.
+◇ Test oldComputerWithoutMobileActionsUsesComposerCommandsAndCapabilitiesNow() started.
+◇ Test goalControlsGateOnIdleAndGoalState() started.
+◇ Test manifestAndReadOnlyOverride() started.
+◇ Test claudeSideChatRejectsSendWhileAway() started.
+◇ Test onlyMetadataSurvives() started.
+◇ Test explicitFalseForkStillReadsUnifiedClaudeState() started.
+◇ Test theForegroundSummaryIsReadAsAnIslandState() started.
+◇ Test theTokenTravelsInPostBodiesNeverInAnAddress() started.
+◇ Test aNotificationNamesAComputerAnAppAndAConversationOnly() started.
+◇ Test openForkAndRecoverPrompt(partial:) started.
+◇ Test aNoticeOfANewAssistantKeepsItsNameColourAndMark() started.
+◇ Test twoColumnsAreOnlyTheWideWindowsChoice() started.
+◇ Test aNarrowWindowsSearchStillCancelsTheConversationRead() started.
+◇ Test theListKeepsBeingReadBesideAnOpenConversation() started.
+◇ Test aSearchOnTheLeftDoesNotCancelTheConversationOnTheRight() started.
+◇ Test aNarrowWindowDoesNotReadTheListBesideAConversation() started.
+◇ Test onceMovedTheIPSetByHandStays() started.
+◇ Test anotherServiceAndItsSignInAreLeftAsTheyAre() started.
+◇ Test wordsReachTheTurnThatRunsWhateverTheOldStateSays() started.
+◇ Test claudesWordsForAfterTheTurnGoWhereTheComputerKeepsThem() started.
+◇ Test theCommandThatRunsIsEndedByTheAssistantsOwnNumber() started.
+◇ Test wordsToSomethingFinishedThatStillAsksBeginANewTurn() started.
+◇ Test aLockedKeychainLeavesTheMoveForTheNextLaunch() started.
+◇ Test aPhoneOnTheIPMovesToTheDomainSignedInAndWhereItWas() started.
+◇ Test aMessageWaitsForTheModelChosenJustBefore() started.
+◇ Test wordsTakenBackStandInTheBoxAgain() started.
+◇ Test nothingSavedMeantTheIPAndMovesToo() started.
+◇ Test aSignInTheDomainHasAlreadyIsKept() started.
+◇ Test deletingTheAccountAsksForThePasswordThenSignsOutHere() started.
+◇ Test aFileTooBigForThePhoneIsRefusedBeforeItComes() started.
+◇ Test aFilePageHasItsTextOrACopyAndTheDiffIsTheRecords() started.
+◇ Test resendCountsDownWhileTheRelaySaysToWait() started.
+◇ Test anOlderComputerIsSpokenToAsBefore() started.
+◇ Test aWrongCodeIsSaidAndClearedForTheNextTry() started.
+◇ Test aSignInThatRanOutMeanwhileGoesToLogin() started.
+◇ Test referencesArePickedOverTheConversationAndGoWithTheSend() started.
+◇ Test whatAPageShowsByItself() started.
+◇ Test aForgottenPasswordIsResetWithTheCodeAndSaysSo() started.
+◇ Test anOfficeFileShowsAsItselfAndNeverAsksForAPDF() started.
+◇ Test anotherFormClearsWhatWasSaidAndTheCode() started.
+◇ Test signingUpTakesTheMailedCodeAndSignsIn() started.
+◇ Test theFormsCheckFirstAndSpendNoMail() started.
+◇ Test anOfficeFileBetween20And30MBIsFetchedToShow() started.
+◇ Test signingOutKeepsTheRecordsAndLeavesTheIslands() started.
+◇ Test atMostFivePictures() started.
+◇ Test anHTMLPageGetsOnlyTheListedFileBesideIt() started.
+◇ Test aPageResourceUsesTheFileRouteOrFallsBackToTheList() started.
+◇ Test anOfficeFileOver30MBWaitsToBeAskedFor() started.
+◇ Test aPreviewThatDoesNotLoadLeavesTheFileToSave() started.
+◇ Test forkRequest() started.
+◇ Test pathsCompareAsTheWebDoes() started.
+◇ Test savedGroupModeDefaultsToMine() started.
+◇ Test pinnedGroupedAndRemainingKeepOrderAndSkipMissingKeys() started.
+◇ Test aPictureAndAFileGoUpThenWithTheSendAndLeaveTheCard() started.
+◇ Test aFileOverTheRelaysLimitIsRefusedWithWhyAndCanBeRemoved() started.
+◇ Test aComputerFileOpensItsPageToSaveThenGoesBackToItsFolder() started.
+◇ Test aDeepSeekResultIsListedForItsMessageAndDownloadsWhole() started.
+◇ Test parseSortAndChainDefaults() started.
+◇ Test emptyGroupFoldsAndNewGroupPrecedesPagination() started.
+◇ Test demoPinThenCreateAndMoveThenDeleteMissingGroup() started.
+◇ Test aDownloadCanBeCancelled() started.
+◇ Test supplementalRowsFillGapsAndHonorSourceAndStatus() started.
+◇ Test aPhoneThatRanTheAppBeforeStaysWhereItWas() started.
+◇ Test updatedSortChangesManualOrder() started.
+◇ Test aStateCarriesItsCapabilitiesNowAndTheComputersReasons() started.
+◇ Test antigravityToolIsARefreshHintAndOnlyPendingStateMakesAnAnswerableCard() started.
+◇ Test aFileLinkInAnAnswerOpensThePageOfTheListedFileOnly() started.
+◇ Test theThreeKeepTheirOwnUploadAddresses() started.
+◇ Test aNewPhoneInAnotherLanguageStartsOnGlobal() started.
+◇ Test anAddressSetByHandTriesOnlyItself() started.
+◇ Test theTwoSitesAndTheirAddresses() started.
+◇ Test whatCountsAsAWrongAccountOrPassword() started.
+◇ Test aSiteThatDoesNotAnswerKeepsTheOneInUse() started.
+◇ Test anAssistantsIdIsCheckedBeforeItsAddressIsBuilt() started.
+◇ Test aNewAssistantsCardsBecomeTheQuestionBarAndTheTimeline() started.
+◇ Test aLockedKeychainLeavesTheChoiceForTheNextLaunch() started.
+◇ Test actionsGoToItsOwnAddresses() started.
+◇ Test theChoiceIsMadeOnce() started.
+◇ Test openAndTheThreeNewConversationStepsUseItsOwnAddresses() started.
+◇ Test switchingSiteStartsOverWithNothingOfTheOldPlace() started.
+◇ Test registrationAndResetGoToTheSiteInUse() started.
+◇ Test capabilitiesNowOnlyNarrowsTheManifest() started.
+◇ Test aKeptSignInWithoutAPlaceIsAnEarlierInstall() started.
+◇ Test aReceiptAtItsOwnAddressIsReadAsDelivered() started.
+◇ Test onlyAWrongAccountOrPasswordLooksElsewhere() started.
+◇ Test eachSiteFillsInItsOwnRememberedEmail() started.
+◇ Test modeButtonFollowsCapabilitiesNow() started.
+◇ Test aBadLoginOnBothSitesSaysOnlyTheFirst() started.
+◇ Test aPlaceMovedAsideStillCountsAsSaved() started.
+◇ Test anAccountOnChinaMainlandIsFoundFromGlobal() started.
+◇ Test theStateIsReadAtItsOwnAddressWithinTheTimeoutItsManifestAsksFor() started.
+◇ Test aPictureGoesUpToItsOwnAddressAndTheManifestsLimitsAreKept() started.
+◇ Test aNewPhoneTakesItsSiteFromItsFirstLanguage() started.
+◇ Test anOtherSiteThatFailsLeavesOnlyTheFirstSitesError() started.
+◇ Test theThreeKeepTheirOwnActionAddressesAndBodies() started.
+◇ Test anAccountOnGlobalIsFoundFromChinaMainland() started.
+◇ Test theThreeKeepTheirOwnStateAddressAndTimeouts() started.
+◇ Test controlReadsTurnsQueueAndQuestions() started.
+◇ Test oneTryOnTheOtherSitePerTap() started.
+◇ Test withoutALanguageNothingIsChosen() started.
+◇ Test sequenceRestartsOnlyWithASnapshotAndDropsRepeats() started.
+◇ Test aNewPhoneInChineseStartsOnChinaMainland() started.
+◇ Test aPendingCodexApprovalIsWaiting() started.
+◇ Test aSignedInSwitchSignsOutFirst() started.
+◇ Test rejectsAnotherConversationAndAMissingSnapshot() started.
+◇ Test reconnectCannotRegressATerminalTurnButANewTurnCanRun() started.
+◇ Test sideChatQuoteTruncatesOver4000WithEllipsis() started.
+◇ Test createSideChat504ClassifiesAsInProgress() started.
+◇ Test demoSideChatIdempotencyAndConflict() started.
+◇ Test aCommittedAliasReplacesTheLiveMessageAndSourceOrderWins() started.
+◇ Test theSkillsListFollowsTheManifestOrTheOldRule() started.
+◇ Test mergeKeepsServerOrderAndNeverMergesByText() started.
+◇ Test sideChatDraftRequestIDLifecycle() started.
+◇ Test createSideChatTimeoutAndNetworkClassifyAsNoReply() started.
+◇ Test canOpenSideChatRequiresRealChatAndLayoutRevision() started.
+◇ Test unknownAndQueuedAreNotDelivery() started.
+◇ Test createSideChatSuccessOpensAndPromotesNewChat() started.
+◇ Test answeredCodexCardsDoNotWaitForTheUser() started.
+◇ Test everyAssistantSendsAndReportsBack() started.
+◇ Test answersAndRetries() started.
+◇ Test aMessageOpenedWholeStaysWholeUntilItGrows() started.
+◇ Test rowEditsAndQueue() started.
+◇ Test quarterlyReviewIsNotAWordDocument() started.
+◇ Test createAndHandOff() started.
+◇ Test onlyTheNewComputerStreams() started.
+◇ Test createSideChat400And404Classification() started.
+◇ Test aDragStopsFollowingAndNewFramesOnlyMarkUnseen() started.
+◇ Test bothLanguagesAndFiles() started.
+◇ Test firstPageAndChanges() started.
+◇ Test hideAndRestore() started.
+◇ Test stoppingNearTheBottomFollowsAgainAndFarFromItDoesNot() started.
+◇ Test openingAndSendingFollowWhileAHistoryPageDoesNot() started.
+◇ Test rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test followUpAndApproval() started.
+◇ Test contentGrowingOrShrinkingDoesNotChangeTheHabit() started.
+◇ Test encodesQueryValuesLikeOkHttp() started.
+◇ Test theDefaultIsTheDomainAndTheIPIsItsFormerAddress() started.
+◇ Test acceptsHTTPSRootsTheWayOkHttpWritesThem() started.
+◇ Test aKeptFileIsByComputerAndVersionUnderItsOwnExtension() started.
+◇ Test anOlderComputerVersionsBySizeAndTimeAndKeepsNothingWithoutThem() started.
+◇ Test clearingOneComputerLeavesTheOthersAndTheThumbsUntouched() started.
+◇ Test aVersionNamesTheKeptFileAndKeepsItsExtension() started.
+◇ Test pastTheLimitTheLeastRecentlyUsedGo() started.
+◇ Test normalizesAndChecksTitleLength() started.
+◇ Test onlyAnEnabledRowPostsItsName() started.
+◇ Test renameNeedsAnAdvertisedCapability() started.
+◇ Test theConfirmationInEnglish() started.
+◇ Test aLimitNearlyGoneGetsNoWarning() started.
+◇ Test theWholeAnswerIsRead() started.
+◇ Test theExpiryAndTheSourceInEnglish() started.
+◇ Test withoutOneCreditPickedOnlyTheFirstLineAndTheWarning() started.
+◇ Test aNewAssistantsUsageInEnglish() started.
+◇ Test todayTomorrowAnotherDayOrAlreadyGone() started.
+◇ Test onlyTheCodesThatSayNothingWasUsedDropTheId() started.
+◇ Test whereTheNumbersCameFrom() started.
+◇ Test theIslandTimesInEnglish() started.
+◇ Test theRequestIdStaysUntilAFinalAnswer() started.
+◇ Test theTimeLeftIsSaidInTheLongestUnitThatFits() started.
+◇ Test theSteerAndCheckLinesInEnglish() started.
+◇ Test whyAFileCannotBeOpenedInEnglish() started.
+◇ Test theRecordsCarryNoResetCreditsAndSayWhyTheyAreOld() started.
+◇ Test theConfirmationSaysWhatItUsesAndWarnsWhileThereIsRoom() started.
+◇ Test theTimeLeftInEnglishIsTheLongestUnitThatFits() started.
+◇ Test aTimedOutSendIsOnlyCheckedAfterARestartAndKeepsItsCopy() started.
+◇ Test claudePollsEveryFiveSecondsWithoutFreshReads() started.
+◇ Test newAssistantsComeInTheCatalogsOrderAndSayWhyTheyCannotBeRead() started.
+◇ Test aSendCountsOnceSoThePageFollows() started.
+◇ Test claudeWordsThePhoneCannotReadAreShownWhole() started.
+◇ Test aDoubleTapSendsOnceAndALateReceiptKeepsTheNewDraft() started.
+◇ Test aComputerWithoutAnAppSaysSo() started.
+◇ Test theComputersTimeOfAcceptingIsKeptOnTheSend() started.
+◇ Test aCreditWithoutATitleIsCalledAUsageReset() started.
+◇ Test theResetDayAndTimeInEnglish() started.
+◇ Test deepseekPollsEveryTwoAndAHalfSeconds() started.
+◇ Test newAssistantsCarryTheirOwnWindowsAndLabelFallback() started.
+◇ Test switchingIdentityKeepsALateReceiptAndTheDraftApart() started.
+◇ Test inTheBackgroundNothingIsSentAndTheDraftIsKept() started.
+◇ Test noPollWhileATapWaitsOnTheComputer() started.
+◇ Test failureMessagesMatchAndroid() started.
+◇ Test getAsksForJSONWithoutOriginOrBody() started.
+◇ Test accountEditsSendExpectedFields() started.
+◇ Test failuresKeepTheComputersWords() started.
+◇ Test ordinaryResponseRenewsTheCookie() started.
+◇ Test postCarriesTheExactOrigin() started.
+◇ Test refusesOversizedOrUnreadableAnswers() started.
+◇ Test cumulativeRecognitionAfterResuming() started.
+◇ Test recognitionRestartLimits() started.
+◇ Test revisionDuringSilence() started.
+◇ Test numericEndStatsFitServerLog() started.
+◇ Test pausesAreIndependentOfTapSizeAndVolume() started.
+◇ Test longReplacementAfterResuming() started.
+◇ Test shortPrefixCannotReclaimLongerStretch() started.
+◇ Test malformedJSONFailsWithoutTheBody() started.
+◇ Test silenceAndBriefGapsDoNotSplitSpeech() started.
+◇ Test selectRefusesAnotherComputersPathAndNamesOffline() started.
+◇ Test searchPagesWithinOneComputer() started.
+◇ Test newTaskCannotReclaimOldWords() started.
+◇ Test aLoginAnswerWithoutTheSignInFails() started.
+◇ Test aRedirectIsAFailureNotAFollow() started.
+◇ Test aFullMessageMustBeTheOneAskedFor() started.
+◇ Test anInvalidComputerIdNeverMakesARequest() started.
+◇ Test historyCarriesTheRuntimeAsPageMetaAndKeepsIdentity() started.
+◇ Test theUsageRouteReadsLiveAndResetsOnceConfirmed() started.
+◇ Test readsTheComputersFramesAndSkipsTheHeartbeat() started.
+◇ Test lineAndParagraphSeparatorsStayInsideTheData() started.
+◇ Test loginKeepsTheCookieAndSendsOnlyItsNameAndValue() started.
+◇ Test theLiveStreamUsesTheComputersPathAndChecksFrames() started.
+◇ Test aCRLFSplitAcrossChunksEndsOneLine() started.
+◇ Test mixedListKeepsEachRowsSourceAndAcceptsAnyLegalOne() started.
+◇ Test stateAsksFreshOnlyWhenToldAndDeepSeekCanQueue() started.
+◇ Test recordsAreKeptApartBySignInComputerSourceAndConversation() started.
+◇ Test accountListsComputersAndTreeNamesItsApps() started.
+◇ Test severalDataLinesJoinWithNewlines() started.
+◇ Test remembersThePlaceAndAnotherServiceStartsFresh() started.
+◇ Test anUnreadableFileIsMovedAsideNotOverwritten() started.
+◇ Test theMoveToTheDomainKeepsThePlace() started.
+◇ Test forgettingASignInTakesAllItsRecordsAndNoneOfAnothers() started.
+◇ Test capsOneSendAcrossMultipleRecordingsAndNeverIncludesTheDraft() started.
+◇ Test expiryForgetsOnlyThisServicesSignIn() started.
+◇ Test ignoresRewritePunctuationSpacesAndDeletedDictation() started.
+◇ Test followsEditsOutsideTheSpanAndAbandonsAmbiguousBoundaries() started.
+◇ Test failedSendDoesNotMoveConversation() started.
+◇ Test acceptedNewChatPromotesBothLegacyAndGenericAgents() started.
+◇ Test learnsOneOrTwoShortReplacements() started.
+◇ Test olderFirstPageArrivingLateIsDropped() started.
+◇ Test newConversationStaysFirstUntilListed() started.
+◇ Test barReviewAndCancelNeverSubmitAndDirectStillUsesOnlyTheGoal() started.
+◇ Test oneConfirmedJobKeepsTheRequestAndAllExtrasEvenAfterAFailedPreflight() started.
+◇ Test changingComputerDropsTheReviewAndRejectsOldConfirmation() started.
+◇ Test editsAreLocalAndFollowTheStepWhenMoved() started.
+◇ Test retryAcceptedAtOnceFiresAcceptedOnce() started.
+◇ Test promotionsDoNotFollowToAnotherComputer() started.
+◇ Test sendingOnOldComputerMovesRowWithoutReload() started.
+◇ Test archivingAPromotedRowForgetsIt() started.
+◇ Test staleFirstPageKeepsPromotedRowFirst() started.
+◇ Test expiredPromotionIsForgotten() started.
+◇ Test codePageURLAndChunkIndexRules() started.
+◇ Test oldComputerWithoutNextOffsetHidesBar() started.
+◇ Test textChunkBarStateCoversEveryState() started.
+◇ Test concurrentClickIgnoredAndLeavingFileDropsLateChunk() started.
+◇ Test stopsAtTenMegabyteCap() started.
+◇ Test loadsThreeChunkDemoFileToCompletion() started.
+◇ Test invalidOffset400SetsInvalidOffsetAndReloadResets() started.
+◇ Test sendingMovesConversationToTopAndRefreshesList() started.
+◇ Test demoFormWritesRawEditsAndSuggestionsShareOneDictionary() started.
+◇ Test theVoiceDictionaryIsKeptOnTheComputer() started.
+◇ Test aComputerThatOnlyTranscribesComesAfterThePhonesWords() started.
+◇ Test theComputersRecogniserHearsPiecesThenTheSentenceAndTidies() started.
+◇ Test sendingAnEditedDictationLearnsTheUsersChangeAfterTheAutomaticSwap() started.
+◇ Test theComputersOwnRecogniserKeepsTheComputerFlow() started.
+◇ Test aTaskCardIsDealtWithOnceAndTheComputerSaysSo() started.
+◇ Test aSentPictureShowsInItsMessageAndOpensWhole() started.
+◇ Test answersCannotChangeWhileAnActionIsWithTheComputer() started.
+◇ Test aCodexPlanIsCarriedOutInNormalModeAndStopsBeingReady() started.
+◇ Test aConversationCodexMadeOpensFromItsButton() started.
+◇ Test aDeepSeekApprovalIsDecidedAndTheCardGoes() started.
+◇ Test aDeletionTheRelayRefusesKeepsTheSignIn() started.
+◇ Test theRelaysOwnChecksComeFirst() started.
+◇ Test aNextStepButtonIsPressedOnceAndALatePressIsRefused() started.
+◇ Test aBodyTheRelayWouldRefuseIsNotSent() started.
+◇ Test aCodexAnswerIsKeptWhileChosenThenSubmittedOnce() started.
+◇ Test claudeChoicesAreTappedOnTheComputerAndMoveTheQuestionOn() started.
+◇ Test eachFormPostsStringsWithTheOriginOfTheAddressItGoesTo() started.
+◇ Test aRefusalKeepsTheRelaysWordsAndALimitItsWait() started.
+◇ Test theRelaysWaitIsReadFromItsWords() started.
+◇ Test aListTakenForAnOlderComputersIsAskedForAgainAtOnceWhenTheAppComesBack() started.
+◇ Test nothingIsAskedForInTheBackground() started.
+◇ Test anOlderComputerIsAskedAtMostOnceEveryThirtySeconds() started.
+◇ Test aCompleteListIsNotAskedForAgain() started.
+◇ Test aListThatNeverArrivedIsAskedForAgainAndTheNewAssistantCanSend() started.
+◇ Test aListWithoutAnAssistantTheComputerListsIsAskedForAgain() started.
+◇ Test fileSelection() started.
+◇ Test anAskStillUnderWayIsNotCutShortByTheNext() started.
+◇ Test readsMissingAndNullAsDefaults() started.
+◇ Test barkIsSavedTriedAndTurnedOff() started.
+◇ Test parsesImageModelsWhenRefusedAndDefaultsToNullOtherwise() started.
+◇ Test keepsMillisecondTimes() started.
+◇ Test fileNamesAndLimit() started.
+◇ Test codexListsItsPendingCardsOnly() started.
+◇ Test aBareNilInATernaryIsJSONNullSoEventsWithoutARequestAreDropped() started.
+◇ Test writesWholeNumbersAsIntegers() started.
+◇ Test claudeHasItsPromptWithProgressOrElseItsPlanOptions() started.
+◇ Test aTickedClaudeOptionIsMarkedOnceAndOtherIsAPart() started.
+◇ Test deepseekPutsApprovalsFirstAndCountsEveryItemOnce() started.
+◇ Test aSmallPictureStartsAt1280AndABigOrMovingOneAt2048() started.
+◇ Test aFileThePageCannotShowSaysWhy() started.
+◇ Test aPinchStaysBetweenOneAndEight() started.
+◇ Test aPdfPinchStaysBetweenFitAndThreeTimes() started.
+◇ Test theOriginalOpensUpToThirtyMegabytes() started.
+◇ Test aDecodedPictureHalvesUntilItFitsTheEdge() started.
+◇ Test codexApprovalsAreTheirOwnPendingCard() started.
+◇ Test case passing 1 argument wide → false to madeTimeoutAndRetryUseTheSelectedSource(wide:) started.
+◇ Test case passing 1 argument wide → true to madeTimeoutAndRetryUseTheSelectedSource(wide:) started.
+◇ Test case passing 1 argument edit → false to lostReplyChecksReceiptBeforeRetry(edit:) started.
+◇ Test case passing 1 argument edit → true to lostReplyChecksReceiptBeforeRetry(edit:) started.
+◇ Test case passing 1 argument edit → false to handReplaysFrozenParentAndQuote(edit:) started.
+◇ Test case passing 1 argument edit → true to handReplaysFrozenParentAndQuote(edit:) started.
+◇ Test case passing 1 argument header → "__Host-ar_account=x; Path=/; HttpOnly" to refusesAnythingElse(_:) started.
+◇ Test case passing 1 argument header → "__Host-ar_account=x; Path=/; Secure" to refusesAnythingElse(_:) started.
+◇ Test case passing 1 argument header → "__Host-ar_account=x; Path=/; Secure; HttpOnly; Domain=example.com" to refusesAnythingElse(_:) started.
+◇ Test case passing 1 argument header → "__Host-ar_account=x; Path=/d; Secure; HttpOnly" to refusesAnythingElse(_:) started.
+◇ Test case passing 1 argument header → "__Host-ar_account=x; Secure; HttpOnly" to refusesAnythingElse(_:) started.
+◇ Test case passing 1 argument header → "other=x; Path=/; Secure; HttpOnly" to refusesAnythingElse(_:) started.
+◇ Test case passing 1 argument header → "__Host-ar_account=x; Path=/; Secure; HttpOnly; Max-Age=0" to refusesAnythingElse(_:) started.
+◇ Test case passing 1 argument english → false to storeFileAndAssistantDirectory(english:) started.
+◇ Test case passing 1 argument english → false to theWebsitesDemoHasDeepSeekAlone(english:) started.
+◇ Test case passing 1 argument english → true to storeFileAndAssistantDirectory(english:) started.
+◇ Test case passing 1 argument english → true to theWebsitesDemoHasDeepSeekAlone(english:) started.
+◇ Test case passing 1 argument english → false to storeConversations(english:) started.
+◇ Test case passing 1 argument english → true to storeConversations(english:) started.
+◇ Test case passing 1 argument partial → false to openForkAndRecoverPrompt(partial:) started.
+◇ Test case passing 1 argument partial → true to openForkAndRecoverPrompt(partial:) started.
+✔ Test introductionOnlyOnFirstSignedOutLaunch() passed after 0.446 seconds.
+◇ Test case passing 1 argument text → "http://8.166.15.235" to rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test case passing 1 argument text → "https://user@example.com" to rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test case passing 1 argument text → "https://user:pw@example.com" to rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test case passing 1 argument text → "https://example.com/path" to rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test case passing 1 argument text → "https://example.com/?q=1" to rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test case passing 1 argument text → "https://example.com/#top" to rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test case passing 1 argument text → "example.com" to rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test case passing 1 argument text → "https://" to rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test case passing 1 argument text → "" to rejectsAnythingButAnHTTPSRoot(_:) started.
+◇ Test case passing 1 argument text → "http://app.pocketagentdesk.com" to rejectsAnythingButAnHTTPSRoot(_:) started.
+✔ Test bindingAndFirstConnection() passed after 1.538 seconds.
+✔ Test notificationOnlyBeforeSystemQuestion() passed after 1.550 seconds.
+✔ Test theOtherExtensionsOfARowKeepItsMark() passed after 1.556 seconds.
+✔ Test aDocumentIsNotAnErrorPage() passed after 1.556 seconds.
+✔ Test theSystemsOwnErrorPageIsAFailure() passed after 1.556 seconds.
+✔ Test everyRowOfTheTableHasItsMark() passed after 1.556 seconds.
+✔ Test theSameDocumentsPDFIsFoundInAnyCaseAndWithAnyNumberOfDots() passed after 1.556 seconds.
+✔ Test theDemoHasAFileThePhoneCannotShow() passed after 1.565 seconds.
+✔ Test readsFixesOnComputerRepliesAndBothCloudResults() passed after 1.567 seconds.
+✔ Test answersCancellationAndUploadsKeepThePool() passed after 1.569 seconds.
+✔ Test oneTimeoutRetiresOnlyTheRequestPool() passed after 1.569 seconds.
+✔ Test offlineFailuresAreSpaced() passed after 1.569 seconds.
+✔ Test failureClassificationAndCodes() passed after 1.569 seconds.
+✔ Test validatesSpellingRenameAndOptionalFieldLimits() passed after 1.569 seconds.
+✔ Test selectsOnlySpellingsWithContextAndRecentCorrectionsFirst() passed after 1.569 seconds.
+✔ Test legacyStartKeepsRawLinesButPhoneHintsUseOnlySpellings() passed after 1.570 seconds.
+✔ Test aTightBudgetKeepsTheContextWordThenTheLearnedWord() passed after 1.570 seconds.
+✔ Test parsesV2AndRecognisesBothKindsOfOlderReply() passed after 1.570 seconds.
+✔ Test tableCellsLoseTheirMarks() passed after 1.571 seconds.
+✔ Test inlineLooksAndOnlyWebLinksOpen() passed after 1.572 seconds.
+✔ Test codexCitationsBecomeNothingOrAFileLink() passed after 1.571 seconds.
+✔ Test filesOnTheComputerOpenTheirPage() passed after 1.571 seconds.
+✔ Test calloutRecognizesAllFiveKindsCaseInsensitively() passed after 1.572 seconds.
+✔ Test calloutWithoutBodyHasNoChildren() passed after 1.572 seconds.
+✔ Test calloutKeepsPictureInFirstParagraph() passed after 1.572 seconds.
+✔ Test inFrontTheBannerShowsQuietlyAndNeverForTheConversationOnScreen() passed after 1.572 seconds.
+✔ Test aNoticeCarriesTheCategoryWhoseSummaryCountsTheStack() passed after 1.572 seconds.
+✔ Test readsTheBlocksAndroidDraws() passed after 1.572 seconds.
+✔ Test plainAndUnknownQuotesStayPlainQuotes() passed after 1.572 seconds.
+✔ Test aConversationCodexMadeIsAButtonNotALine() passed after 1.572 seconds.
+✔ Test theWordsAreThoseOfTheComputer() passed after 1.573 seconds.
+✔ Test aRowSaysWhatIsMostUrgentAndNamesTwoMore() passed after 1.573 seconds.
+✔ Test whatWasTappedShowsAtOnceAndGoesWhenTheRecordSaysIt() passed after 1.573 seconds.
+✔ Test repliesOfEveryKind() passed after 1.573 seconds.
+✔ Test afterARestartTheOpenConversationKeepsItsButtonsUntilItIsReadAgain() passed after 1.573 seconds.
+✔ Test brokenPiecesAreLeftOut() passed after 1.573 seconds.
+✔ Test onlyNewerRecordsAreTakenAndASnapshotReplacesAll() passed after 1.574 seconds.
+✔ Test aQuestionThatWasLeftOverSaysThatTheWorkIsDone() passed after 1.574 seconds.
+✔ Test stepsAreCountedAsTheyAre() passed after 1.574 seconds.
+✔ Test choicesAreRead() passed after 1.576 seconds.
+✔ Test aWholeRecordedAfternoonIsRead() passed after 1.576 seconds.
+✔ Test anotherModelKeepsWhatItAlsoHas() passed after 1.576 seconds.
+✔ Test whatIsBeingAskedIsSaidWithoutTheCommand() passed after 1.576 seconds.
+✔ Test howLongItTookIsSaidInMinutesAndSeconds() passed after 1.576 seconds.
+✔ Test oneTapAnswersOnlyWhatOneTapCanAnswer() passed after 1.576 seconds.
+✔ Test theSampleHasOneOfEachStateAndOnlyTheAllowedFields() passed after 1.576 seconds.
+✔ Test aLabelInEnglishIsTheSameLabel() passed after 1.576 seconds.
+✔ Test theRegistrationCarriesTheIdsAndTheStateOnly() passed after 1.576 seconds.
+✔ Test aQuestionAndWordsThatWaitAreReadWithEverythingAnAnswerNeeds() passed after 1.576 seconds.
+✔ Test theStepNamesAndTheLiveLines() passed after 1.576 seconds.
+✔ Test theCompactSidesArePinnedSoTheTimerCannotStretchTheIsland() passed after 1.576 seconds.
+✔ Test severalConversationsAreCountedAndOneIsStillItself() passed after 1.576 seconds.
+✔ Test oneSentenceForVoiceOver() passed after 1.576 seconds.
+✔ Test deepSeeksSixFractionalDigitsDoNotLeaveASecondCopy() passed after 1.590 seconds.
+✔ Test aPictureMessageThreeSecondsAfterEnterMatchesThoughThePhoneClockIsFast() passed after 1.590 seconds.
+✔ Test theRecordsOwnRequestReplacesItAndNothingDuplicates() passed after 1.590 seconds.
+✔ Test aRemovedSendIsNeverDrawn() passed after 1.590 seconds.
+✔ Test aStateThisBuildDoesNotKnowStillDecodesAsWorking() passed after 1.590 seconds.
+✔ Test eachStateSaysTheSameShortWordsAsTheNotifications() passed after 1.590 seconds.
+✔ Test tappingTheIslandOpensThatConversationAndNothingElse() passed after 1.590 seconds.
+✔ Test aQueuedSendStaysHoweverFarThePageHasMoved() passed after 1.590 seconds.
+✔ Test theSameWordsSentTwiceEachTakeTheirOwnRecord() passed after 1.591 seconds.
+✔ Test theSystemIsToldWhatMattersMost() passed after 1.591 seconds.
+✔ Test howLongItTookEndsAtTheRecordsEnd() passed after 1.591 seconds.
+✔ Test aWorkingIslandThatHeardNothingForAQuarterHourIsSaidToBeOld() passed after 1.591 seconds.
+✔ Test aDeliveredSendAgedOverAMinuteIsLeftToTheRecord() passed after 1.591 seconds.
+✔ Test theQuotaComesBackInACountdown() passed after 1.591 seconds.
+✔ Test theLongPressListDecodesWithModelTitleAndTime() passed after 1.591 seconds.
+✔ Test countsTheWholeEncodedFrameIncludingEscapesAndCommas() passed after 1.593 seconds.
+✔ Test aRowStillInThePageIsMatchedAsBefore() passed after 1.591 seconds.
+✔ Test claudeMatchesByTheRecordsPositionNotTheClock() passed after 1.591 seconds.
+✔ Test aSendIsGivenUpOnlyWhenALaterMessageExists() passed after 1.592 seconds.
+✔ Test aSendWithAPictureMatchesTheWordsAfterTheMark() passed after 1.593 seconds.
+✔ Test anOlderComputerThatSaysNeitherGetsTwoMinutes() passed after 1.592 seconds.
+✔ Test aSendOfAnotherSourceGoesByTheComputersTime() passed after 1.593 seconds.
+✔ Test wordsThatWaitAboveTheInputAreNotABubbleToo() passed after 1.593 seconds.
+✔ Test givingUpUsesTheComputersTimeToo() passed after 1.593 seconds.
+✔ Test theWordsTheComputerWroteAreWhatMatches() passed after 1.593 seconds.
+✔ Test aLostOneIsNamedByItsFirstWordsAndGoesWhenItIsSaidAgain() passed after 1.593 seconds.
+✔ Test aSendJustAfterThePagesFirstRowWaitsForItsOwnRow() passed after 1.593 seconds.
+✔ Test whereAMessageStandsInPlainWords() passed after 1.593 seconds.
+✔ Test whateverIsSaidAboutItTheMessageStaysUntilTheRecordHasIt() passed after 1.593 seconds.
+✔ Test anOlderComputerLeavesTwoMinutesForThePhonesClock() passed after 1.594 seconds.
+✔ Test aTakenSendStaysUntilTheRecordHasIt() passed after 1.594 seconds.
+✔ Test aSendThePageHasMovedPastLeavesTheBottom() passed after 1.594 seconds.
+✔ Test claudeAndDeepSeekMatchByWordsAndTime() passed after 1.594 seconds.
+✔ Test validListSources() passed after 1.594 seconds.
+✔ Test toggleAddsAndRemoves() passed after 1.594 seconds.
+✔ Test everyKnownAppIsAll() passed after 1.594 seconds.
+✔ Test toggleFromAllPicksOne() passed after 1.594 seconds.
+✔ Test orderFollowsTheComputer() passed after 1.594 seconds.
+✔ Test wordsFoundTwiceOrNotAtAllAreLeftAlone() passed after 1.594 seconds.
+✔ Test deepSeeksPictureCountDoesNotLeaveASecondCopy() passed after 1.594 seconds.
+✔ Test wordsAreSwappedInPlaceWhenTheyHaveNotMoved() passed after 1.594 seconds.
+✔ Test wordsAreFoundAgainAfterTextIsAddedBeforeThem() passed after 1.594 seconds.
+✔ Test fitKeepsKnownAndTrimsForOldComputers() passed after 1.594 seconds.
+✔ Test wordsTheComputerSentAgainItselfAreFoundByWhatTheySay() passed after 1.594 seconds.
+✔ Test singleChoiceOnOldComputers() passed after 1.594 seconds.
+✔ Test tidyingSwapsOnlyWordsStillThereAsTheyWere() passed after 1.594 seconds.
+✔ Test decibelRangeAndDisplayLevel() passed after 1.594 seconds.
+✔ Test chatListAcceptsEverySelectedApp() passed after 1.594 seconds.
+✔ Test shortProTranscript() passed after 1.594 seconds.
+✔ Test audioIsLittleEndianPCMInAWaveFile() passed after 1.594 seconds.
+✔ Test wordsGoWhereTheCursorWasWithTheRightGap() passed after 1.594 seconds.
+✔ Test agentsFlagReachesTheSnapshot() passed after 1.594 seconds.
+✔ Test promotedRowsInsertsNewRowOnlyWhenAllowed() passed after 1.594 seconds.
+✔ Test onlyAMessageWithTheMarkAndTheSameWordsTakesPictures() passed after 1.594 seconds.
+✔ Test promotionCaughtUpNeedsANewerRowOrTheNewRow() passed after 1.594 seconds.
+✔ Test promotedRowsKeepsPlaceUnderCreatedSort() passed after 1.594 seconds.
+✔ Test promotedRowsMovesOnlyThatRowUnderUpdatedSort() passed after 1.594 seconds.
+✔ Test codexSendsGoByTheRequestIdOnTheirMessage() passed after 1.594 seconds.
+✔ Test aMessageCarriesItsOwnPicturesAfterTheRecordsAndOnlyOnce() passed after 1.594 seconds.
+✔ Test aMessageOfPicturesAloneHasNoWordsLeft() passed after 1.594 seconds.
+✔ Test overriddenModelUsesCurrentAndEffort() passed after 1.595 seconds.
+✔ Test emptyDetectedEffortFallsBackToDefaultEffort() passed after 1.595 seconds.
+✔ Test unoverriddenAntigravityUsesDetectedModelAndEffort() passed after 1.595 seconds.
+✔ Test oldComputerWithoutDetectedOrOverriddenKeepsLegacyBehavior() passed after 1.595 seconds.
+✔ Test computesWholeElapsedSecondsAndClampsNegativeToZero() passed after 1.595 seconds.
+✔ Test deepSeeksPictureCountSuffixStillTakesItsPictures() passed after 1.595 seconds.
+✔ Test agoReadsLikeTheWeb() passed after 1.594 seconds.
+✔ Test aNewComputerSaysSoWithFilesEvenAnEmptyList() passed after 1.594 seconds.
+✔ Test claudeSendsGoByTheirWordsAndTimeNewestFirst() passed after 1.596 seconds.
+✔ Test silenceAndIntegerLimits() passed after 1.595 seconds.
+✔ Test startKeepsRelatedThenLearnedThenOtherEntriesAndTheCountLimits() passed after 1.600 seconds.
+✔ Test aLongerLoudPartLimitsGain() passed after 1.595 seconds.
+✔ Test theThumbWidthFollowsTheBubbleInPixels() passed after 1.595 seconds.
+✔ Test theStripLeavesOutWhatIsDrawnOrWrittenAsAPathAndKeepsFive() passed after 1.595 seconds.
+✔ Test aShortClickDoesNotHoldBackTheClip() passed after 1.595 seconds.
+✔ Test aNewComputerOpensTheFileEntryAndSaysWhyALinkCannotBeGiven() passed after 1.595 seconds.
+✔ Test speechLevelsWithPauses() passed after 1.595 seconds.
+✔ Test wordsOfACodeOrPathFileBecomeALinkUnlessTheyAlreadyAreOne() passed after 1.595 seconds.
+✔ Test aParagraphWithAPictureSplitsIntoWordsPictureWords() passed after 1.595 seconds.
+✔ Test anOlderComputerStillSaysWhenAFileLikeLinkCannotOpen() passed after 1.595 seconds.
+✔ Test aLinkFindsItsFileByPathAndAPictureOnlyWhenItCanBeDrawn() passed after 1.595 seconds.
+✔ Test notEverythingIsALinkAndALocalAddressSaysSo() passed after 1.595 seconds.
+✔ Test theEntryAndTheReasonTravelInTheLinksThemselves() passed after 1.595 seconds.
+✔ Test theReasonIsFoundByItsDecodedHrefAndSaysWhatTheDesignSays() passed after 1.595 seconds.
+✔ Test tenThousandsAndStates() passed after 1.596 seconds.
+✔ Test pastTheLimitTheLeastRecentlyUsedThumbsGo() passed after 1.596 seconds.
+✔ Test groupsUseTheirOwnMembersAndChildTargets() passed after 1.596 seconds.
+✔ Test startOrderAndNames() passed after 1.596 seconds.
+✔ Test aThumbIsKeptByComputerFileVersionAndWidth() passed after 1.596 seconds.
+✔ Test loadedChildrenBeyondSummaryRespectVisibility() passed after 1.596 seconds.
+✔ Test counts() passed after 1.596 seconds.
+✔ Test mixedRowKeepsEveryQuestionAndChangesPositionOnlyOnce() passed after 1.596 seconds.
+✔ Test unfoldingAndCreation() passed after 1.596 seconds.
+✔ Test filesKeepTheirSourceAfterReading() passed after 1.596 seconds.
+✔ Test papersAndGroups() passed after 1.597 seconds.
+✔ Test childrenAndWaits() passed after 1.598 seconds.
+✔ Test csvQuotesCommasAndNewlinesFollowRFC4180() passed after 1.597 seconds.
+✔ Test aPageResourceGoesTheNewWayOnlyForANewerComputer() passed after 1.601 seconds.
+✔ Test theCodePageMayOnlyLoadItsOwnFilesAndTheText() passed after 1.602 seconds.
+✔ Test aZipListsFoldersFirstThenByPath() passed after 1.601 seconds.
+✔ Test aMediaAddressCarriesTheProtocolAndTheCookieTheRelaySet() passed after 1.601 seconds.
+✔ Test theCodePageAddressCarriesDarkLanguageLineAndTheCut() passed after 1.601 seconds.
+✔ Test idsAreCheckedLikeTheComputerChecksThem() passed after 1.601 seconds.
+✔ Test theCodeLanguageComesFromTheComputerOrTheEnding() passed after 1.602 seconds.
+✔ Test theThreeKeepTheAppsOwnNameColourAndMark() passed after 1.601 seconds.
+✔ Test theThreeAreAlwaysThereEvenWhenTheComputerOmitsThem() passed after 1.604 seconds.
+✔ Test aColourThatIsNotOneFallsBackToNeutralGrey() passed after 1.604 seconds.
+✔ Test anUnknownAssistantIsDrawnGenericallyAndOnlyRead() passed after 1.604 seconds.
+✔ Test theRunningTurnInOneLine() passed after 1.604 seconds.
+✔ Test oneShortQuestionIsAnsweredWithATap() passed after 1.604 seconds.
+✔ Test aBrokenEntryIsDroppedAlone() passed after 1.604 seconds.
+✔ Test refusesAnythingElse(_:) with 7 test cases passed after 1.604 seconds.
+✔ Test aManifestIsReadWhole() passed after 1.604 seconds.
+✔ Test findsItAmongJoinedCookiesWithCommaDates() passed after 1.604 seconds.
+✔ Test theVaultKeepsOneEntryPerAddress() passed after 1.604 seconds.
+✔ Test anApprovalAndAPlanSayWhatItIsAboutOnce() passed after 1.604 seconds.
+✔ Test keepsOnlyTheRelaysOwnSignIn() passed after 1.605 seconds.
+✔ Test aCardWithSeveralQuestionsIsAnsweredTogether() passed after 1.605 seconds.
+✔ Test theTreesAppsKeepEveryLegalIdInCatalogOrder() passed after 1.605 seconds.
+✔ Test oneCatalogPerComputerAndOnlyItsOwnVersionAsksAgain() passed after 1.605 seconds.
+✔ Test aNameInOneLanguageOnlyShowsInBoth() passed after 1.605 seconds.
+✔ Test theBarSaysTheQuestionWhileItsCardIsOutOfSight() passed after 1.605 seconds.
+✔ Test aConversationOfTheListIsTheOneTheAppKnows() passed after 1.605 seconds.
+✔ Test aTableStopsAtFiveThousandRows() passed after 1.606 seconds.
+✔ Test childrenGroupsAndTheEndHaveLinesOfTheirOwn() passed after 1.605 seconds.
+✔ Test theListIsDrawnLineByLineInTheOrderOfTheComputer() passed after 1.605 seconds.
+✔ Test theOldStateKeepsOnlyWhatTheRecordDoesNotSay() passed after 1.605 seconds.
+✔ Test thePlanOfTheTurnAndAPlanAlreadySaid() passed after 1.605 seconds.
+✔ Test destinationsRespectAssistantAndImmediateParent() passed after 1.605 seconds.
+✔ Test indentStopsAtThreeWhileDeeperRowsStillExpand() passed after 1.605 seconds.
+✔ Test nestedFieldsRequireAnExplicitBoolean() passed after 1.605 seconds.
+✔ Test mathDisabledLeavesRawText() passed after 1.605 seconds.
+✔ Test mathPreservesRawTextForPlainAndSkipsFileTextLinking() passed after 1.607 seconds.
+✔ Test signsInWithAnythingAndListsThreeComputers() passed after 1.607 seconds.
+✔ Test theFilePreviewDemoIsListedOnlyWithItsSwitchAndParsesLikeANewComputer() passed after 1.611 seconds.
+✔ Test sharedMathCasesMatchWebRules() passed after 1.608 seconds.
+✔ Test listPagesAndSpecialInputs() passed after 1.608 seconds.
+✔ Test storeFileAndAssistantDirectory(english:) with 2 test cases passed after 1.608 seconds.
+✔ Test computerBHasNoClaudeAnywhere() passed after 1.608 seconds.
+✔ Test aBrokenDemoNetworkFailsComputerCallsOnly() passed after 1.608 seconds.
+✔ Test stateReadsAreRecordedWithFreshness() passed after 1.608 seconds.
+✔ Test theWebsitesDemoHasDeepSeekAlone(english:) with 2 test cases passed after 1.608 seconds.
+✔ Test storeConversations(english:) with 2 test cases passed after 1.608 seconds.
+✔ Test resumeFrame() passed after 1.608 seconds.
+✔ Test pauseAndTail() passed after 1.608 seconds.
+✔ Test readyOffersResume() passed after 1.608 seconds.
+✔ Test phoneWordsKeepQuietTail() passed after 1.608 seconds.
+✔ Test messagesAndPass() passed after 1.608 seconds.
+✔ Test reconnectDelays() passed after 1.608 seconds.
+✔ Test shortAndForced() passed after 1.608 seconds.
+✔ Test quietMicrophonePauses() passed after 1.608 seconds.
+✔ Test phoneWordsKeepQuietSegments() passed after 1.608 seconds.
+✔ Test aNewStretchMayStartWithTheSameWords() passed after 1.608 seconds.
+✔ Test wordsHeardAgainAreTakenBackNotDoubled() passed after 1.608 seconds.
+✔ Test faintSoundStillDropped() passed after 1.608 seconds.
+✔ Test historyCarriesMetaAndTheLongConversation() passed after 1.609 seconds.
+✔ Test wordsBeforeAPauseStayWhenTheRecogniserStartsAfresh() passed after 1.608 seconds.
+✔ Test silenceAndSpeechWindowBoundary() passed after 1.608 seconds.
+✔ Test theMenusSayFromWhenAChoiceCounts() passed after 1.608 seconds.
+✔ Test phoneWordsRespectForcedCut() passed after 1.608 seconds.
+✔ Test stretchesJoinLikeTheComputersRecogniser() passed after 1.608 seconds.
+✔ Test revisionsReplaceOnlyTheirOwnStretch() passed after 1.608 seconds.
+✔ Test immediateQuietVoice() passed after 1.608 seconds.
+✔ Test aFreshStartIsSeenWithoutTheClosingMarkToo() passed after 1.608 seconds.
+✔ Test releaseDeadline() passed after 1.608 seconds.
+✔ Test phoneRecognizerFollowsProLanguage() passed after 1.609 seconds.
+✔ Test eligibilityAndFallback() passed after 1.609 seconds.
+✔ Test quietMicrophone() passed after 1.609 seconds.
+✔ Test noisyRoom() passed after 1.610 seconds.
+✔ Test theTokenTravelsInPostBodiesNeverInAnAddress() passed after 1.609 seconds.
+✔ Test quietRoom() passed after 1.610 seconds.
+✔ Test aNotificationNamesAComputerAnAppAndAConversationOnly() passed after 1.609 seconds.
+✔ Test aNoticeOfANewAssistantKeepsItsNameColourAndMark() passed after 1.609 seconds.
+✔ Test theForegroundSummaryIsReadAsAnIslandState() passed after 1.610 seconds.
+✔ Test antigravityToolIsARefreshHintAndOnlyPendingStateMakesAnAnswerableCard() passed after 1.617 seconds.
+✔ Test theThreeKeepTheirOwnUploadAddresses() passed after 1.617 seconds.
+✔ Test aStateCarriesItsCapabilitiesNowAndTheComputersReasons() passed after 1.617 seconds.
+✔ Test anAssistantsIdIsCheckedBeforeItsAddressIsBuilt() passed after 1.617 seconds.
+✔ Test aNewAssistantsCardsBecomeTheQuestionBarAndTheTimeline() passed after 1.617 seconds.
+✔ Test softSpeechKept() passed after 1.625 seconds.
+✔ Test capabilitiesNowOnlyNarrowsTheManifest() passed after 1.623 seconds.
+✔ Test openAndTheThreeNewConversationStepsUseItsOwnAddresses() passed after 1.638 seconds.
+✔ Test aReceiptAtItsOwnAddressIsReadAsDelivered() passed after 1.638 seconds.
+✔ Test modeButtonFollowsCapabilitiesNow() passed after 1.638 seconds.
+✔ Test theStateIsReadAtItsOwnAddressWithinTheTimeoutItsManifestAsksFor() passed after 1.638 seconds.
+✔ Test steadyBackgroundOnly() passed after 1.641 seconds.
+✔ Test theThreeKeepTheirOwnActionAddressesAndBodies() passed after 1.638 seconds.
+✔ Test theThreeKeepTheirOwnStateAddressAndTimeouts() passed after 1.638 seconds.
+✔ Test controlReadsTurnsQueueAndQuestions() passed after 1.638 seconds.
+✔ Test aPendingCodexApprovalIsWaiting() passed after 1.638 seconds.
+✔ Test rejectsAnotherConversationAndAMissingSnapshot() passed after 1.638 seconds.
+✔ Test reconnectCannotRegressATerminalTurnButANewTurnCanRun() passed after 1.638 seconds.
+✔ Test sequenceRestartsOnlyWithASnapshotAndDropsRepeats() passed after 1.638 seconds.
+✔ Test mergeKeepsServerOrderAndNeverMergesByText() passed after 1.638 seconds.
+✔ Test aPictureGoesUpToItsOwnAddressAndTheManifestsLimitsAreKept() passed after 1.639 seconds.
+✔ Test aCommittedAliasReplacesTheLiveMessageAndSourceOrderWins() passed after 1.638 seconds.
+✔ Test theSkillsListFollowsTheManifestOrTheOldRule() passed after 1.638 seconds.
+✔ Test unknownAndQueuedAreNotDelivery() passed after 1.638 seconds.
+✔ Test actionsGoToItsOwnAddresses() passed after 1.639 seconds.
+✔ Test aMessageOpenedWholeStaysWholeUntilItGrows() passed after 1.638 seconds.
+✔ Test answeredCodexCardsDoNotWaitForTheUser() passed after 1.638 seconds.
+✔ Test quarterlyReviewIsNotAWordDocument() passed after 1.638 seconds.
+✔ Test rowEditsAndQueue() passed after 1.638 seconds.
+✔ Test aDragStopsFollowingAndNewFramesOnlyMarkUnseen() passed after 1.638 seconds.
+✔ Test createAndHandOff() passed after 1.638 seconds.
+✔ Test firstPageAndChanges() passed after 1.638 seconds.
+✔ Test everyAssistantSendsAndReportsBack() passed after 1.639 seconds.
+✔ Test stoppingNearTheBottomFollowsAgainAndFarFromItDoesNot() passed after 1.638 seconds.
+✔ Test openingAndSendingFollowWhileAHistoryPageDoesNot() passed after 1.639 seconds.
+✔ Test rejectsAnythingButAnHTTPSRoot(_:) with 10 test cases passed after 1.639 seconds.
+✔ Test contentGrowingOrShrinkingDoesNotChangeTheHabit() passed after 1.639 seconds.
+✔ Test hideAndRestore() passed after 1.639 seconds.
+✔ Test theDefaultIsTheDomainAndTheIPIsItsFormerAddress() passed after 1.639 seconds.
+✔ Test acceptsHTTPSRootsTheWayOkHttpWritesThem() passed after 1.639 seconds.
+✔ Test aKeptFileIsByComputerAndVersionUnderItsOwnExtension() passed after 1.639 seconds.
+✔ Test anOlderComputerVersionsBySizeAndTimeAndKeepsNothingWithoutThem() passed after 1.639 seconds.
+✔ Test clearingOneComputerLeavesTheOthersAndTheThumbsUntouched() passed after 1.639 seconds.
+✔ Test aVersionNamesTheKeptFileAndKeepsItsExtension() passed after 1.639 seconds.
+✔ Test pastTheLimitTheLeastRecentlyUsedGo() passed after 1.639 seconds.
+✔ Test theConfirmationInEnglish() passed after 1.638 seconds.
+✔ Test aLimitNearlyGoneGetsNoWarning() passed after 1.639 seconds.
+✔ Test theExpiryAndTheSourceInEnglish() passed after 1.639 seconds.
+✔ Test encodesQueryValuesLikeOkHttp() passed after 1.639 seconds.
+✔ Test withoutOneCreditPickedOnlyTheFirstLineAndTheWarning() passed after 1.639 seconds.
+✔ Test aNewAssistantsUsageInEnglish() passed after 1.639 seconds.
+✔ Test todayTomorrowAnotherDayOrAlreadyGone() passed after 1.639 seconds.
+✔ Test onlyTheCodesThatSayNothingWasUsedDropTheId() passed after 1.639 seconds.
+✔ Test whereTheNumbersCameFrom() passed after 1.639 seconds.
+✔ Test theIslandTimesInEnglish() passed after 1.639 seconds.
+✔ Test theRequestIdStaysUntilAFinalAnswer() passed after 1.639 seconds.
+✔ Test theTimeLeftIsSaidInTheLongestUnitThatFits() passed after 1.638 seconds.
+✔ Test theSteerAndCheckLinesInEnglish() passed after 1.638 seconds.
+✔ Test whyAFileCannotBeOpenedInEnglish() passed after 1.639 seconds.
+✔ Test theRecordsCarryNoResetCreditsAndSayWhyTheyAreOld() passed after 1.639 seconds.
+✔ Test theConfirmationSaysWhatItUsesAndWarnsWhileThereIsRoom() passed after 1.639 seconds.
+✔ Test theTimeLeftInEnglishIsTheLongestUnitThatFits() passed after 1.639 seconds.
+✔ Test newAssistantsComeInTheCatalogsOrderAndSayWhyTheyCannotBeRead() passed after 1.639 seconds.
+✔ Test claudeWordsThePhoneCannotReadAreShownWhole() passed after 1.639 seconds.
+✔ Test aComputerWithoutAnAppSaysSo() passed after 1.639 seconds.
+✔ Test aCreditWithoutATitleIsCalledAUsageReset() passed after 1.639 seconds.
+✔ Test theResetDayAndTimeInEnglish() passed after 1.641 seconds.
+✔ Test newAssistantsCarryTheirOwnWindowsAndLabelFallback() passed after 1.639 seconds.
+✔ Test failureMessagesMatchAndroid() passed after 1.639 seconds.
+✔ Test getAsksForJSONWithoutOriginOrBody() passed after 1.639 seconds.
+✔ Test accountEditsSendExpectedFields() passed after 1.640 seconds.
+✔ Test failuresKeepTheComputersWords() passed after 1.640 seconds.
+✔ Test ordinaryResponseRenewsTheCookie() passed after 1.640 seconds.
+✔ Test postCarriesTheExactOrigin() passed after 1.640 seconds.
+✔ Test refusesOversizedOrUnreadableAnswers() passed after 1.640 seconds.
+✔ Test cumulativeRecognitionAfterResuming() passed after 1.640 seconds.
+✔ Test recognitionRestartLimits() passed after 1.640 seconds.
+✔ Test revisionDuringSilence() passed after 1.640 seconds.
+✔ Test numericEndStatsFitServerLog() passed after 1.640 seconds.
+✔ Test pausesAreIndependentOfTapSizeAndVolume() passed after 1.640 seconds.
+✔ Test longReplacementAfterResuming() passed after 1.640 seconds.
+✔ Test shortPrefixCannotReclaimLongerStretch() passed after 1.640 seconds.
+✔ Test malformedJSONFailsWithoutTheBody() passed after 1.640 seconds.
+✔ Test silenceAndBriefGapsDoNotSplitSpeech() passed after 1.640 seconds.
+✔ Test selectRefusesAnotherComputersPathAndNamesOffline() passed after 1.640 seconds.
+✔ Test searchPagesWithinOneComputer() passed after 1.640 seconds.
+✔ Test newTaskCannotReclaimOldWords() passed after 1.640 seconds.
+✔ Test aRedirectIsAFailureNotAFollow() passed after 1.640 seconds.
+✔ Test theWholeAnswerIsRead() passed after 1.642 seconds.
+✔ Test aFullMessageMustBeTheOneAskedFor() passed after 1.640 seconds.
+✔ Test aLoginAnswerWithoutTheSignInFails() passed after 1.640 seconds.
+✔ Test anInvalidComputerIdNeverMakesARequest() passed after 1.640 seconds.
+✔ Test historyCarriesTheRuntimeAsPageMetaAndKeepsIdentity() passed after 1.640 seconds.
+✔ Test theUsageRouteReadsLiveAndResetsOnceConfirmed() passed after 1.640 seconds.
+✔ Test readsTheComputersFramesAndSkipsTheHeartbeat() passed after 1.640 seconds.
+✔ Test lineAndParagraphSeparatorsStayInsideTheData() passed after 1.640 seconds.
+✔ Test loginKeepsTheCookieAndSendsOnlyItsNameAndValue() passed after 1.640 seconds.
+✔ Test aCRLFSplitAcrossChunksEndsOneLine() passed after 1.641 seconds.
+✔ Test mixedListKeepsEachRowsSourceAndAcceptsAnyLegalOne() passed after 1.641 seconds.
+✔ Test recordsAreKeptApartBySignInComputerSourceAndConversation() passed after 1.641 seconds.
+✔ Test accountListsComputersAndTreeNamesItsApps() passed after 1.641 seconds.
+✔ Test severalDataLinesJoinWithNewlines() passed after 1.641 seconds.
+✔ Test remembersThePlaceAndAnotherServiceStartsFresh() passed after 1.641 seconds.
+✔ Test anUnreadableFileIsMovedAsideNotOverwritten() passed after 1.641 seconds.
+✔ Test theMoveToTheDomainKeepsThePlace() passed after 1.641 seconds.
+✔ Test forgettingASignInTakesAllItsRecordsAndNoneOfAnothers() passed after 1.641 seconds.
+✔ Test capsOneSendAcrossMultipleRecordingsAndNeverIncludesTheDraft() passed after 1.641 seconds.
+✔ Test stateAsksFreshOnlyWhenToldAndDeepSeekCanQueue() passed after 1.642 seconds.
+✔ Test expiryForgetsOnlyThisServicesSignIn() passed after 1.641 seconds.
+✔ Test ignoresRewritePunctuationSpacesAndDeletedDictation() passed after 1.641 seconds.
+✔ Test followsEditsOutsideTheSpanAndAbandonsAmbiguousBoundaries() passed after 1.641 seconds.
+✔ Test learnsOneOrTwoShortReplacements() passed after 1.641 seconds.
+✔ Test aComputerThatOnlyTranscribesComesAfterThePhonesWords() passed after 1.641 seconds.
+✔ Test theComputersOwnRecogniserKeepsTheComputerFlow() passed after 1.641 seconds.
+✔ Test aDeletionTheRelayRefusesKeepsTheSignIn() passed after 1.641 seconds.
+✔ Test theRelaysOwnChecksComeFirst() passed after 1.642 seconds.
+✔ Test aBodyTheRelayWouldRefuseIsNotSent() passed after 1.642 seconds.
+✔ Test eachFormPostsStringsWithTheOriginOfTheAddressItGoesTo() passed after 1.648 seconds.
+✔ Test aRefusalKeepsTheRelaysWordsAndALimitItsWait() passed after 1.650 seconds.
+✔ Test theRelaysWaitIsReadFromItsWords() passed after 1.650 seconds.
+✔ Test fileSelection() passed after 1.650 seconds.
+✔ Test readsMissingAndNullAsDefaults() passed after 1.650 seconds.
+✔ Test parsesImageModelsWhenRefusedAndDefaultsToNullOtherwise() passed after 1.650 seconds.
+✔ Test keepsMillisecondTimes() passed after 1.650 seconds.
+✔ Test fileNamesAndLimit() passed after 1.650 seconds.
+✔ Test codexListsItsPendingCardsOnly() passed after 1.650 seconds.
+✔ Test aBareNilInATernaryIsJSONNullSoEventsWithoutARequestAreDropped() passed after 1.650 seconds.
+✔ Test writesWholeNumbersAsIntegers() passed after 1.650 seconds.
+✔ Test aTickedClaudeOptionIsMarkedOnceAndOtherIsAPart() passed after 1.650 seconds.
+✔ Test claudeHasItsPromptWithProgressOrElseItsPlanOptions() passed after 1.650 seconds.
+✔ Test deepseekPutsApprovalsFirstAndCountsEveryItemOnce() passed after 1.650 seconds.
+✔ Test aSmallPictureStartsAt1280AndABigOrMovingOneAt2048() passed after 1.650 seconds.
+✔ Test aFileThePageCannotShowSaysWhy() passed after 1.650 seconds.
+✔ Test aPinchStaysBetweenOneAndEight() passed after 1.650 seconds.
+✔ Test aPdfPinchStaysBetweenFitAndThreeTimes() passed after 1.650 seconds.
+✔ Test theOriginalOpensUpToThirtyMegabytes() passed after 1.650 seconds.
+✔ Test aDecodedPictureHalvesUntilItFitsTheEdge() passed after 1.650 seconds.
+✔ Test codexApprovalsAreTheirOwnPendingCard() passed after 1.651 seconds.
+✔ Test theListAndItsButtonFollowTheWindowTheSettingAndThePage() passed after 1.722 seconds.
+✔ Test aKeptFoldComesBackWithTheNextConversation() passed after 1.722 seconds.
+✔ Test aPhoneOrANarrowWindowIsNeverFolded() passed after 1.722 seconds.
+✔ Test aWideWindowWithNoConversationNeverHidesTheList() passed after 1.723 seconds.
+✔ Test whatLoginShowsUnderItsButton() passed after 1.735 seconds.
+✔ Test whatTheComputerKeepsIsNoFailureAndNotShownTwice() passed after 1.772 seconds.
+✔ Test warmupIsLimitedPerHost() passed after 1.774 seconds.
+✔ Suite FilePreviewRulesTests passed after 1.914 seconds.
+✔ Suite VoiceDictionaryTests passed after 1.915 seconds.
+✔ Test streamFailureRetiresPoolBeforeReachingReader() passed after 1.911 seconds.
+✔ Suite MarkdownReaderTests passed after 1.926 seconds.
+✔ Suite PushNoticeTests passed after 1.926 seconds.
+✔ Test aRefusalIsAnAnswerAndAnOlderComputerSaysSo() passed after 1.921 seconds.
+✔ Suite IslandTests passed after 1.927 seconds.
+✔ Suite OutboxTests passed after 1.927 seconds.
+✔ Test answersOnlyWhileTheCardIsHere() passed after 1.922 seconds.
+✔ Suite MovedDictationTests passed after 1.929 seconds.
+✔ Suite ChatPromotionTests passed after 1.929 seconds.
+✔ Suite SentPicturesTests passed after 1.929 seconds.
+✔ Suite AgentModelChoiceTests passed after 1.930 seconds.
+✔ Suite SendingSecondsTests passed after 1.930 seconds.
+✔ Suite LabelsTests passed after 1.930 seconds.
+✔ Suite AnswerFilesTests passed after 1.931 seconds.
+✔ Test theLocalDemoNeverAsks() passed after 1.923 seconds.
+✔ Suite VoiceGainTests passed after 1.932 seconds.
+✔ Suite VoiceTextTests passed after 1.932 seconds.
+✔ Suite HomeTests passed after 1.933 seconds.
+✔ Test withoutTheHelperItsAddressesAreNotThere() passed after 1.924 seconds.
+✔ Suite TextViewerRulesTests passed after 1.934 seconds.
+✔ Suite AgentCatalogTests passed after 1.935 seconds.
+✔ Suite SessionCookieTests passed after 1.935 seconds.
+✔ Suite MathParserTests passed after 1.936 seconds.
+✔ Suite DemoServiceTests passed after 1.936 seconds.
+✔ Suite HeardStretchesTests passed after 1.936 seconds.
+✔ Test demoRemembersOnlyItsFirstRowsAndFaces() passed after 1.923 seconds.
+✔ Suite PushRequestTests passed after 1.937 seconds.
+✔ Test explicitFalseForkStillReadsUnifiedClaudeState() passed after 1.927 seconds.
+✔ Suite AgentUnifiedTests passed after 1.942 seconds.
+✔ Suite ChatCoreTests passed after 1.944 seconds.
+✔ Suite ReadingFollowTests passed after 1.945 seconds.
+✔ Suite ServiceOriginTests passed after 1.945 seconds.
+✔ Suite FileCacheTests passed after 1.945 seconds.
+✔ Suite EnglishWordsTests passed after 1.948 seconds.
+✔ Suite UsageTests passed after 1.948 seconds.
+✔ Suite RelayClientTests passed after 1.948 seconds.
+✔ Suite PhoneRecognitionTests passed after 1.948 seconds.
+✔ Suite ServerSentEventTests passed after 1.948 seconds.
+✔ Test theLiveStreamUsesTheComputersPathAndChecksFrames() passed after 1.927 seconds.
+✔ Suite LocalStoreTests passed after 1.948 seconds.
+✔ Suite VoiceEditTests passed after 1.948 seconds.
+✔ Suite VoiceRouteTests passed after 1.948 seconds.
+✔ Suite AccountRequestTests passed after 1.948 seconds.
+✔ Suite DroppedTests passed after 1.989 seconds.
+✔ Suite JSONValueTests passed after 1.989 seconds.
+✔ Suite ServiceFailureImageModelsTests passed after 1.989 seconds.
+✔ Suite PendingCardTests passed after 1.989 seconds.
+✔ Test followUpAndApproval() passed after 1.971 seconds.
+✔ Suite ViewerRulesTests passed after 1.989 seconds.
+✔ Test theClientTagNamesTheAppVersion() passed after 1.987 seconds.
+✔ Test aMissingReceiptMeansTheComputerNeverGotTheSend() passed after 1.987 seconds.
+✔ Test whatIsNotSettledYetIsLookedAtAgain() passed after 1.987 seconds.
+✔ Test claudeRecoversTheCheckBoundaryOnlyFromItsOwnReceipt() passed after 1.987 seconds.
+✔ Test theCheckLineFollowsTheReceiptItself() passed after 1.987 seconds.
+✔ Test requestFromBeforeForegroundCannotFlushAgain() passed after 1.987 seconds.
+✔ Test theModelChipOpensTheConversationOnlyWhenItIsAway() passed after 1.988 seconds.
+✔ Test claudeEffortLevelsGoByTheChipsWords() passed after 1.988 seconds.
+✔ Test theComputersReasonComesBeforeAnOlderResult() passed after 1.988 seconds.
+✔ Test concurrentTimeoutsRetireOnePoolAndPreserveTheError() passed after 1.988 seconds.
+✔ Test claudeChipsUseTheRecordedNamesWhenTheDesktopShowsNone() passed after 1.988 seconds.
+✔ Test aDraftShowsAsOneShortLine() passed after 1.997 seconds.
+✔ Test withoutAVersionItNeverAsks() passed after 2.000 seconds.
+✔ Test theCountOutlivesARestart() passed after 2.000 seconds.
+✔ Test threeSuccessesAskOnceAVersion() passed after 2.000 seconds.
+✔ Test handKeepsTheParentClosed() passed after 1.999 seconds.
+✔ Test entryVisibility() passed after 1.999 seconds.
+✔ Suite ListColumnTests passed after 2.005 seconds.
+✔ Test twoRunsAreTwo() passed after 2.002 seconds.
+✔ Test whatAProgramPutInBelongsToTheSteps() passed after 2.002 seconds.
+✔ Test openedAgainOnlyWhatWasUnfoldedByHandStands() passed after 2.002 seconds.
+✔ Test aStepIsKnownByItsOtherNameToo() passed after 2.002 seconds.
+✔ Test aRunUnderWayIsOpenAndFoldsWhenItIsOver() passed after 2.002 seconds.
+✔ Test whatWasFoldedOrUnfoldedStaysWhenEarlierMessagesCome() passed after 2.002 seconds.
+✔ Test whatIsBeingReadDoesNotCloseWhenTheTurnIsOver() passed after 2.002 seconds.
+✔ Test eachConversationHasItsOwnAndTheLastFortyAreKept() passed after 2.002 seconds.
+✔ Test whatWasUnfoldedStaysWhenTheFirstStepLeavesThePage() passed after 2.002 seconds.
+✔ Test tappingTheIslandOpensOnlyItsOwnAddress() passed after 2.001 seconds.
+✔ Test oneModeOnlyIsWhatTheKeyDoes() passed after 2.001 seconds.
+✔ Test theWaitingLineIsOnlyForAnInterjectionTheComputerTook() passed after 2.001 seconds.
+✔ Test theDemoEndsItsOneCommandAndTheTurnGoesOn() passed after 2.001 seconds.
+✔ Test aSendModeComesFromTheConversationState() passed after 2.000 seconds.
+✔ Test theDemoHasACommandItMayEndOnlyBehindItsSwitch() passed after 2.000 seconds.
+✔ Test theRoundTripAndTheNetworkAreWorkedOut() passed after 2.000 seconds.
+✔ Test theKillButtonOnlyShowsWhileACommandMayBeEnded() passed after 2.000 seconds.
+✔ Suite DeskPageTests passed after 2.012 seconds.
+✔ Test aCommandTheSourceRanDoesNotWaitInTheTimeline() passed after 2.000 seconds.
+✔ Test anUpdateCarriesThePagesRuntime() passed after 2.000 seconds.
+✔ Test namesThatStartWithTheWordsComeFirst() passed after 2.000 seconds.
+✔ Test aCompactionIsReadFromTheState() passed after 2.000 seconds.
+✔ Test slashOnlyOpensTheMessageAndDollarAnyWord() passed after 2.000 seconds.
+✔ Test aPickedCommandFillsTheBoxAndOneThatTakesWordsLeavesASpace() passed after 2.000 seconds.
+✔ Test aPickedSkillLeavesTheBox() passed after 2.000 seconds.
+✔ Test locallyAnsweredPlanCanSupplyAFace() passed after 1.998 seconds.
+✔ Test seenThenGoneAndFeedRestart() passed after 1.998 seconds.
+✔ Test copySupportsBothChineseAndEnglish() passed after 1.998 seconds.
+✔ Test slashCommandInterceptionDistinguishesModesStandaloneCommandsAndRealTasks() passed after 1.998 seconds.
+✔ Test parsesMobileActionsAndSeparatesCapabilityManagedFromTurnManaged() passed after 1.998 seconds.
+✔ Test mergesGoalAndPersistentOnlyWhenModelAndCommandsBothSupportPersistent() passed after 1.998 seconds.
+✔ Test planPersistentAndManagedTransitionsAreMutuallyExclusiveAndReturnValidDefaultEffort() passed after 1.998 seconds.
+✔ Test oldComputerWithoutMobileActionsUsesComposerCommandsAndCapabilitiesNow() passed after 1.998 seconds.
+✔ Test enablingVoiceRenewsPassAndWarmsHost() passed after 1.998 seconds.
+✔ Test goalControlsGateOnIdleAndGoalState() passed after 1.998 seconds.
+✔ Test manifestAndReadOnlyOverride() passed after 1.998 seconds.
+✔ Test whatAPageShowsByItself() passed after 1.997 seconds.
+✔ Test pathsCompareAsTheWebDoes() passed after 1.996 seconds.
+✔ Test savedGroupModeDefaultsToMine() passed after 1.996 seconds.
+✔ Test pinnedGroupedAndRemainingKeepOrderAndSkipMissingKeys() passed after 1.996 seconds.
+✔ Test emptyGroupFoldsAndNewGroupPrecedesPagination() passed after 1.996 seconds.
+✔ Test parseSortAndChainDefaults() passed after 1.996 seconds.
+✔ Test supplementalRowsFillGapsAndHonorSourceAndStatus() passed after 1.996 seconds.
+✔ Test updatedSortChangesManualOrder() passed after 1.996 seconds.
+✔ Test theTwoSitesAndTheirAddresses() passed after 1.996 seconds.
+✔ Test whatCountsAsAWrongAccountOrPassword() passed after 1.996 seconds.
+✔ Test aNewPhoneTakesItsSiteFromItsFirstLanguage() passed after 1.995 seconds.
+✔ Test sideChatQuoteTruncatesOver4000WithEllipsis() passed after 1.997 seconds.
+✔ Test sideChatDraftRequestIDLifecycle() passed after 1.997 seconds.
+✔ Test normalizesAndChecksTitleLength() passed after 1.996 seconds.
+✔ Test renameNeedsAnAdvertisedCapability() passed after 1.996 seconds.
+✔ Test editsAreLocalAndFollowTheStepWhenMoved() passed after 1.993 seconds.
+✔ Test codePageURLAndChunkIndexRules() passed after 1.993 seconds.
+✔ Test textChunkBarStateCoversEveryState() passed after 1.993 seconds.
+✔ Test bothLanguagesAndFiles() passed after 1.997 seconds.
+✔ Test answersAndRetries() passed after 2.072 seconds.
+✔ Test finishedAndCancelledStreamsKeepTheirPool() passed after 2.088 seconds.
+✔ Test anUnknownAssistantsRowDoesNotFailTheWholePage() passed after 2.088 seconds.
+✔ Suite DeskTests passed after 2.097 seconds.
+✔ Test onlyTheNewComputerStreams() passed after 2.088 seconds.
+✔ Test newJobAndItsFolder() passed after 2.101 seconds.
+✔ Suite RelayReadTests passed after 2.106 seconds.
+✔ Test theLiveStreamAlsoSaysProtocolTwo() passed after 2.101 seconds.
+✔ Test forkRequest() passed after 2.104 seconds.
+✔ Test theDemosManifestListIsTheThreeUnlessTheTestingHelperIsOn() passed after 2.161 seconds.
+✔ Suite ReviewPromptTests passed after 2.358 seconds.
+✔ Suite StepFoldsTests passed after 2.358 seconds.
+✔ Suite CloudVoiceTests passed after 2.358 seconds.
+✔ Test aFailedFirstReadOffersRecheckInsteadOfClosed() passed after 2.362 seconds.
+✔ Test oldComputerWithoutNextOffsetHidesBar() passed after 2.350 seconds.
+✔ Suite DemoDeskTests passed after 2.429 seconds.
+✔ Test codexWaitsUntilItIsOpenOnTheComputer() passed after 2.512 seconds.
+✔ Test newDraftKeepsTheExistingWorkspace() passed after 2.526 seconds.
+✔ Test theFirstLaunchAsksToSignIn() passed after 2.533 seconds.
+✔ Test leavingTheDemoStartsOnTheSavedService() passed after 2.533 seconds.
+✔ Test theIslandRequestsCarryTheIdsAndTheStateOnly() passed after 2.540 seconds.
+✔ Test theDemoStartsAnIslandOnThisPhoneOnly() passed after 2.540 seconds.
+✔ Test withoutAComputerTheRelayTestSaysWhatToDo() passed after 2.540 seconds.
+✔ Test aSignInTheDomainHasAlreadyIsKept() passed after 2.537 seconds.
+✔ Test aPlaceMovedAsideStillCountsAsSaved() passed after 2.535 seconds.
+✔ Test stopsAtTenMegabyteCap() passed after 2.530 seconds.
+✔ Test homeDraftNeverTravelsWithAChangedRecipient() passed after 2.668 seconds.
+✔ Test theStoreFindsOnlyThisComputersDrafts() passed after 2.674 seconds.
+✔ Test handReplaysFrozenParentAndQuote(edit:) with 2 test cases passed after 2.676 seconds.
+✔ Test conversationFlushesBeforeReconnecting() passed after 2.680 seconds.
+✔ Test aRefusedKillShowsTheComputersReason() passed after 2.674 seconds.
+✔ Test withLiveActivitiesOffTheDemoSaysWhereToTurnThemOn() passed after 2.682 seconds.
+✔ Test anotherServiceAndItsSignInAreLeftAsTheyAre() passed after 2.681 seconds.
+✔ Test aPhoneThatRanTheAppBeforeStaysWhereItWas() passed after 2.680 seconds.
+✔ Test nothingSavedMeantTheIPAndMovesToo() passed after 2.681 seconds.
+✔ Test withoutALanguageNothingIsChosen() passed after 2.679 seconds.
+✔ Test anOldComputerThatCannotTellLeavesTheCopyAndSaysSo() passed after 2.716 seconds.
+✔ Test restoringTheDraftTakesTheCopyOffTheList() passed after 2.716 seconds.
+✔ Test everyRequestCarriesProtocolTwoAndTheAppTag() passed after 2.719 seconds.
+✔ Test endingTheCommandEndsOnlyThatCommandAndSaysSo() passed after 2.719 seconds.
+✔ Test theCommandThatRunsIsEndedByTheAssistantsOwnNumber() passed after 2.714 seconds.
+✔ Test theLoginPageAsksAgainAndShowsTheLinks() passed after 2.726 seconds.
+✔ Test noPollWhileATapWaitsOnTheComputer() passed after 2.713 seconds.
+✔ Test aNewPhoneInAnotherLanguageStartsOnGlobal() passed after 2.721 seconds.
+✔ Test aNewPhoneInChineseStartsOnChinaMainland() passed after 2.720 seconds.
+✔ Test anotherFormClearsWhatWasSaidAndTheCode() passed after 2.730 seconds.
+✔ Test wordsToSomethingFinishedThatStillAsksBeginANewTurn() passed after 2.732 seconds.
+✔ Test leavingDemoOpensTheRealLogin() passed after 2.817 seconds.
+✔ Suite FreshConnectionsTests passed after 2.828 seconds.
+✔ Test aFailedReadKeepsTheKnownAnswerAndSaysNothing() passed after 2.829 seconds.
+✔ Test aSiteThatDoesNotAnswerKeepsTheOneInUse() passed after 2.830 seconds.
+✔ Test onlyAWrongAccountOrPasswordLooksElsewhere() passed after 2.830 seconds.
+✔ Test aRunningConversationIsNotArchived() passed after 2.837 seconds.
+✔ Test hideUndoAndRefusal() passed after 2.882 seconds.
+✔ Test declineClosesCard() passed after 2.886 seconds.
+✔ Test failureAndRetry() passed after 2.885 seconds.
+✔ Test aLostAnswerKeepsItsNumberAndAChangedCardIsShown() passed after 2.884 seconds.
+✔ Test aFailedSignInAsksAgainWhileNothingIsKnown() passed after 2.888 seconds.
+✔ Test anAddressSetByHandTriesOnlyItself() passed after 2.880 seconds.
+✔ Test noTokenFromIOSIsSaid() passed after 2.885 seconds.
+✔ Test refusedInTheSystemItStaysOffAndSaysWhere() passed after 2.885 seconds.
+✔ Test theFormsCheckFirstAndSpendNoMail() passed after 2.889 seconds.
+✔ Test inTheBackgroundNothingIsSentAndTheDraftIsKept() passed after 2.887 seconds.
+✔ Test claudesMessageGoesWhileTheComputerShowsAnotherConversation() passed after 2.909 seconds.
+✔ Test deepseekPollsEveryTwoAndAHalfSeconds() passed after 2.892 seconds.
+✔ Test claudePollsEveryFiveSecondsWithoutFreshReads() passed after 2.892 seconds.
+✔ Test chatKeepsDraftAndUsesTheSameReceipt() passed after 2.908 seconds.
+✔ Test aResendKeepsTheFirstRequestsNumbers() passed after 2.903 seconds.
+✔ Test rowsArePinnedNamedAndUnfolded() passed after 2.906 seconds.
+✔ Test refusedPicturesKeepTheirCodeAndModels() passed after 2.905 seconds.
+✔ Test unconfirmedStandaloneCommandNeverAutoResendsAndRefusesWhileRunning() passed after 2.901 seconds.
+✔ Test deepSeekListsAreReadOncePerDay() passed after 2.907 seconds.
+✔ Test aBadLoginOnBothSitesSaysOnlyTheFirst() passed after 2.906 seconds.
+✔ Test theNextSendCarriesTheLastRequestsNumbers() passed after 2.915 seconds.
+✔ Test aTapWhileRunningSteersAndAHoldQueues() passed after 2.915 seconds.
+✔ Test claudeWaitsForItsDesktopBeforeUndoIsOffered() passed after 2.913 seconds.
+✔ Test claudesWordsForAfterTheTurnGoWhereTheComputerKeepsThem() passed after 2.911 seconds.
+✔ Test wordsReachTheTurnThatRunsWhateverTheOldStateSays() passed after 2.911 seconds.
+✔ Test anOlderComputerIsSpokenToAsBefore() passed after 2.911 seconds.
+✔ Test aComputerStillSettlingTheOldRequestPutsTheResendBackToWaiting() passed after 2.924 seconds.
+✔ Test loadsThreeChunkDemoFileToCompletion() passed after 2.905 seconds.
+✔ Test stoppingShowsAtTheTap() passed after 2.919 seconds.
+✔ Test intentStartWithCommandKeepsOutboxBubbleWhileIntentCommandDoesNot() passed after 2.914 seconds.
+✔ Test theRelaysNoClosesRegistrationAndTenMinutesAskAgain() passed after 2.920 seconds.
+✔ Test aQuietReadThatSucceedsClearsTheOfflineLineAndKeepsLoginsWords() passed after 2.920 seconds.
+✔ Test aSignInThatRanOutMeanwhileGoesToLogin() passed after 2.913 seconds.
+✔ Test theChoiceIsMadeOnce() passed after 2.911 seconds.
+✔ Test aTokenAtLaunchIsKeptForTheAccountWhileWanted() passed after 2.919 seconds.
+✔ Test invalidOffset400SetsInvalidOffsetAndReloadResets() passed after 2.910 seconds.
+✔ Suite ComposerAwayTests passed after 2.933 seconds.
+✔ Suite SendUXStateTests passed after 2.933 seconds.
+✔ Test restartingReplacesOnlyOwnedCard() passed after 3.004 seconds.
+✔ Test timingAndAlerts() passed after 3.005 seconds.
+✔ Test aRetryKeepsItsNumberOnlyForTheSameVersionAndAnswers() passed after 3.009 seconds.
+✔ Test aServiceWithoutAKeySaysSo() passed after 3.015 seconds.
+✔ Test oneTryOnTheOtherSitePerTap() passed after 3.310 seconds.
+✔ Test aLockedKeychainLeavesTheMoveForTheNextLaunch() passed after 3.312 seconds.
+✔ Test theWaitingLineCountsFromTheAnswerAndGoesWithTheTurn() passed after 3.317 seconds.
+✔ Test theDemoSavesNothingAndHasNoLiveStream() passed after 3.324 seconds.
+✔ Suite RecordingDemoTests passed after 3.341 seconds.
+✔ Test lostReplyChecksReceiptBeforeRetry(edit:) with 2 test cases passed after 3.353 seconds.
+✔ Test aSendCountsOnceSoThePageFollows() passed after 3.340 seconds.
+✔ Test anOldUnconfirmedChoiceWithoutATimeGoesAtTheNextStateRead() passed after 3.371 seconds.
+✔ Test claudeCatalogIsPrefetchedOnceWhenQuiet() passed after 3.399 seconds.
+✔ Test signingUpTakesTheMailedCodeAndSignsIn() passed after 3.469 seconds.
+✔ Test anotherAccountsComputerOrAnOfflineOneIsSaidAndNothingOpens() passed after 3.474 seconds.
+✔ Test aWrongCodeIsSaidAndClearedForTheNextTry() passed after 3.472 seconds.
+✔ Test aClaudeSendTheComputerNeverGotIsMissingAndCanGoAgain() passed after 3.491 seconds.
+✔ Test resendingGoesOutUnderTheSameRequestIdAndContent() passed after 3.491 seconds.
+✔ Test otherSourcesWaitForTheCheckAsBefore() passed after 3.498 seconds.
+✔ Test anHTMLPageGetsOnlyTheListedFileBesideIt() passed after 3.492 seconds.
+✔ Test wordsThatWaitAreGivenOrTakenBack() passed after 3.509 seconds.
+✔ Test backgroundAndUnknownReceipt() passed after 3.514 seconds.
+✔ Test atMostFivePictures() passed after 3.503 seconds.
+✔ Test aSentPictureShowsInItsMessageAndOpensWhole() passed after 3.496 seconds.
+✔ Test theComputersTimeOfAcceptingIsKeptOnTheSend() passed after 3.499 seconds.
+✔ Test turnedOnTheSystemAsksAndTheServiceKeepsThePhoneUntilTurnedOff() passed after 3.538 seconds.
+✔ Test aLockedKeychainLeavesTheChoiceForTheNextLaunch() passed after 3.642 seconds.
+✔ Test aRowLeavesAtOnceAndUndoBringsItBack() passed after 3.658 seconds.
+✔ Test signingOutKeepsTheRecordsAndLeavesTheIslands() passed after 3.670 seconds.
+✔ Test concurrentClickIgnoredAndLeavingFileDropsLateChunk() passed after 3.673 seconds.
+✔ Test theVoiceDictionaryIsKeptOnTheComputer() passed after 3.678 seconds.
+✔ Test answersCannotChangeWhileAnActionIsWithTheComputer() passed after 3.679 seconds.
+✔ Test failedSyncKeepsIntentAndRetriesAfterCooldown() passed after 3.689 seconds.
+✔ Test anOldApprovalCannotConfirmOrHideItsReplacement() passed after 3.764 seconds.
+✔ Test aPhoneOnTheIPMovesToTheDomainSignedInAndWhereItWas() passed after 3.874 seconds.
+✔ Suite SendRecoveryTests passed after 3.903 seconds.
+✔ Test onlyTheAnsweredVersionStaysHiddenAfterReconnecting() passed after 3.896 seconds.
+✔ Test aFileTooBigForThePhoneIsRefusedBeforeItComes() passed after 3.897 seconds.
+✔ Test anOfficeFileBetween20And30MBIsFetchedToShow() passed after 3.898 seconds.
+✔ Test aFileOverTheRelaysLimitIsRefusedWithWhyAndCanBeRemoved() passed after 3.898 seconds.
+✔ Test resendCountsDownWhileTheRelaySaysToWait() passed after 3.898 seconds.
+✔ Test aCodexPlanIsCarriedOutInNormalModeAndStopsBeingReady() passed after 3.894 seconds.
+✔ Test aConversationCodexMadeOpensFromItsButton() passed after 3.894 seconds.
+✔ Test aTaskCardIsDealtWithOnceAndTheComputerSaysSo() passed after 3.899 seconds.
+✔ Test codexSettingsBindToTheNextMessageOnly() passed after 3.931 seconds.
+✔ Test aLostChoiceKeepsItsTimeAndTheCheckSaysClaudeStillWaits() passed after 3.946 seconds.
+✔ Test theCheckSaysSoWhenClaudeNoLongerWaits() passed after 3.947 seconds.
+✔ Test oneConfirmedJobKeepsTheRequestAndAllExtrasEvenAfterAFailedPreflight() passed after 3.929 seconds.
+✔ Test anAccountOnChinaMainlandIsFoundFromGlobal() passed after 3.995 seconds.
+✔ Test aClaudeBoxHoldingOtherTextTurnsTheSendAwayUntilReplaced() passed after 4.001 seconds.
+✔ Test rapidSwitchThenColdStart() passed after 4.000 seconds.
+✔ Test aPageResourceUsesTheFileRouteOrFallsBackToTheList() passed after 3.998 seconds.
+✔ Test codexArchivesCanBeDeletedAfterConfirmingOthersOnlyRestored() passed after 4.001 seconds.
+✔ Suite FileChunkPagingTests passed after 4.014 seconds.
+✔ Test theComputersRecogniserHearsPiecesThenTheSentenceAndTidies() passed after 3.992 seconds.
+✔ Test aNextStepButtonIsPressedOnceAndALatePressIsRefused() passed after 3.992 seconds.
+✔ Test onlyOneReadIsUnderWayAtATime() passed after 4.008 seconds.
+✔ Test barReviewAndCancelNeverSubmitAndDirectStillUsesOnlyTheGoal() passed after 4.012 seconds.
+✔ Test sendingAnEditedDictationLearnsTheUsersChangeAfterTheAutomaticSwap() passed after 4.013 seconds.
+✔ Test aDeepSeekPermissionIsPostedAndRecordedAsDone() passed after 4.036 seconds.
+✔ Test anAccountOnGlobalIsFoundFromChinaMainland() passed after 4.040 seconds.
+✔ Test aPictureAndAFileGoUpThenWithTheSendAndLeaveTheCard() passed after 4.042 seconds.
+✔ Test switchingIdentityKeepsALateReceiptAndTheDraftApart() passed after 4.040 seconds.
+✔ Test anOfficeFileShowsAsItselfAndNeverAsksForAPDF() passed after 4.046 seconds.
+✔ Test claudeListsShowAsKeptAndOnlyRefreshReadsTheDesktop() passed after 4.049 seconds.
+✔ Test claudeIsCheckedInItsRecordAfterEnter() passed after 4.049 seconds.
+✔ Test aPreviewThatDoesNotLoadLeavesTheFileToSave() passed after 4.046 seconds.
+✔ Test aDoubleTapSendsOnceAndALateReceiptKeepsTheNewDraft() passed after 4.043 seconds.
+✔ Test theCatalogComesFromTheComputerWithTheFakeTestingHelper() passed after 4.068 seconds.
+✔ Test signingInListsTheComputersAndEnteringOneShowsItsList() passed after 4.064 seconds.
+✔ Test aDeepSeekApprovalIsDecidedAndTheCardGoes() passed after 4.048 seconds.
+✔ Test foregroundRenewalRunsOncePerReturn() passed after 4.066 seconds.
+✔ Test expiredPromotionIsForgotten() passed after 4.060 seconds.
+✔ Test registrationAndResetGoToTheSiteInUse() passed after 4.068 seconds.
+✔ Test anOfficeFileOver30MBWaitsToBeAskedFor() passed after 4.069 seconds.
+✔ Test signedOutTheTapWaitsForTheSignIn() passed after 4.072 seconds.
+✔ Test twoColumnsAreOnlyTheWideWindowsChoice() passed after 4.078 seconds.
+✔ Suite ArchiveTests passed after 4.096 seconds.
+✔ Test aComputerFileOpensItsPageToSaveThenGoesBackToItsFolder() passed after 4.081 seconds.
+✔ Test aFileLinkInAnAnswerOpensThePageOfTheListedFileOnly() passed after 4.080 seconds.
+✔ Test aCodexAnswerIsKeptWhileChosenThenSubmittedOnce() passed after 4.075 seconds.
+✔ Test anOlderComputerKeepsTheThreeBuiltinsAndTheListStillLoads() passed after 4.096 seconds.
+✔ Test thePlainDemoCatalogIsTheThreeFromTheComputer() passed after 4.097 seconds.
+✔ Test standaloneCompactPreservesDraftAttachmentsSettingsAndTracksNativeNoticeLifecycle() passed after 4.088 seconds.
+✔ Test aManifestListOutOfReachKeepsTheThreeAndDoesNotFailThePage() passed after 4.099 seconds.
+✔ Test aCompleteListIsNotAskedForAgain() passed after 4.083 seconds.
+✔ Test anOfflineComputerIsRefusedWithItsReason() passed after 4.101 seconds.
+✔ Test sendGoalStartsRealTurnKeepingMainDraftAndStopRequiresActiveTurnID() passed after 4.094 seconds.
+✔ Test barkIsSavedTriedAndTurnedOff() passed after 4.086 seconds.
+✔ Test continuingSendsTheSameRequestWhichIsMadeOnce() passed after 4.103 seconds.
+✔ Test theNoticeOfTheConversationOnTheScreenGoes() passed after 4.100 seconds.
+✔ Test newConversationStaysFirstUntilListed() passed after 4.091 seconds.
+✔ Test staleFirstPageKeepsPromotedRowFirst() passed after 4.091 seconds.
+✔ Test turningTheSwitchOffEndsEveryIsland() passed after 4.105 seconds.
+✔ Test promotionsDoNotFollowToAnotherComputer() passed after 4.093 seconds.
+✔ Test archivingAPromotedRowForgetsIt() passed after 4.093 seconds.
+✔ Test anIslandFinishedLongAgoIsEndedWhenTheAppComesBack() passed after 4.106 seconds.
+✔ Test thePerConversationIslandsOf062AreEndedWhen063Starts() passed after 4.114 seconds.
+✔ Test eachSiteFillsInItsOwnRememberedEmail() passed after 4.109 seconds.
+✔ Test aForgottenPasswordIsResetWithTheCodeAndSaysSo() passed after 4.119 seconds.
+✔ Test whichNoticesAreOldNews() passed after 4.126 seconds.
+✔ Test referencesArePickedOverTheConversationAndGoWithTheSend() passed after 4.119 seconds.
+✔ Test aTimedOutSendIsOnlyCheckedAfterARestartAndKeepsItsCopy() passed after 4.114 seconds.
+✔ Test pollsThatBringNothingNewLeaveThePagesAlone() passed after 4.130 seconds.
+✔ Test theIslandsListOpensOnTheRunningRowsAlone() passed after 4.139 seconds.
+✔ Test foregroundFlushesAllPoolsBeforeTheListRead() passed after 4.143 seconds.
+✔ Test firstAskComesAtOnce() passed after 4.143 seconds.
+✔ Test aTappedNotificationOfANewAssistantOpensItsConversation() passed after 4.145 seconds.
+✔ Suite CodexMobileActionsTests passed after 4.158 seconds.
+✔ Test demoPinThenCreateAndMoveThenDeleteMissingGroup() passed after 4.141 seconds.
+✔ Test aLiveFrameDoesNotGlueTheNewestRowsUnderAHistoryPage() passed after 4.151 seconds.
+✔ Test aStateReadAfterTwoMinutesSettlesItWithNoTap() passed after 4.154 seconds.
+✔ Test aSnapshotThatSharesARowMergesAndLeavesPagingAlone() passed after 4.151 seconds.
+✔ Test aKeptSignInWithoutAPlaceIsAnEarlierInstall() passed after 4.141 seconds.
+✔ Test aSnapshotWithNoSharedRowBecomesThePageWithItsPaging() passed after 4.151 seconds.
+✔ Test launchRegistersThePushToStartToken() passed after 4.149 seconds.
+✔ Test theRelayTestStartsTheIslandRegistersItsTokenAndAsksTheRelay() passed after 4.149 seconds.
+✔ Suite ChatModelTests passed after 4.180 seconds.
+✔ Test groupedPollRemovesFormerTopLevelChildAndKeepsLaterPage() passed after 4.172 seconds.
+✔ Test aSignedInSwitchSignsOutFirst() passed after 4.167 seconds.
+✔ Test aDeepSeekResultIsListedForItsMessageAndDownloadsWhole() passed after 4.168 seconds.
+✔ Test demoFormWritesRawEditsAndSuggestionsShareOneDictionary() passed after 4.162 seconds.
+✔ Test anOlderComputerIsAskedAtMostOnceEveryThirtySeconds() passed after 4.162 seconds.
+✔ Test aComputerKeepsOneIslandAndAStartFromAfarReplacesALeftOverOne() passed after 4.176 seconds.
+✔ Test foregroundRenewalPrecedesNotificationRequests() passed after 4.182 seconds.
+✔ Test onlyTheDemosEndedListHasASecondPage() passed after 4.183 seconds.
+✔ Test changingComputerDropsTheReviewAndRejectsOldConfirmation() passed after 4.169 seconds.
+✔ Test theWholeListKeepsThePagesReadPastTheFirst() passed after 4.184 seconds.
+✔ Test aNewAssistantsIslandRowCarriesItsOwnNameColourAndMark() passed after 4.197 seconds.
+✔ Suite ConsoleLayoutTests passed after 4.208 seconds.
+✔ Suite PendingChoiceTests passed after 4.209 seconds.
+✔ Test aRemoteStartedIslandIsPickedUpAndItsTokenRegistered() passed after 4.201 seconds.
+✔ Test aFilePageHasItsTextOrACopyAndTheDiffIsTheRecords() passed after 4.195 seconds.
+✔ Test aListTakenForAnOlderComputersIsAskedForAgainAtOnceWhenTheAppComesBack() passed after 4.187 seconds.
+✔ Test aListThatNeverArrivedIsAskedForAgainAndTheNewAssistantCanSend() passed after 4.187 seconds.
+✔ Test aSendTheComputerTookStartsItsIslandAndRegistersTheToken() passed after 4.200 seconds.
+✔ Test aRowPushedOffTheFirstPageStays() passed after 4.204 seconds.
+✔ Test nothingIsAskedForInTheBackground() passed after 4.188 seconds.
+✔ Test sortedByCreationThatOrderDecidesWhatStays() passed after 4.204 seconds.
+✔ Test aRowThatEndedLeavesAListOfOneStateAndStaysInTheWholeList() passed after 4.204 seconds.
+✔ Test onlyAnEnabledRowPostsItsName() passed after 4.193 seconds.
+✔ Test openingAConversationReadsItAndRemembersThePlace() passed after 4.206 seconds.
+✔ Test rowsPastTheFirstPageGoOnceTheListFitsOnIt() passed after 4.206 seconds.
+✔ Test claudeChoicesAreTappedOnTheComputerAndMoveTheQuestionOn() passed after 4.192 seconds.
+✔ Test aListWithoutAnAssistantTheComputerListsIsAskedForAgain() passed after 4.204 seconds.
+✔ Suite VoiceAndNotifyTests passed after 4.232 seconds.
+✔ Test theLiveConnectionReadsStateFreshOnEntering() passed after 4.225 seconds.
+✔ Test codexSendsQueuesWhileRunningAndHandsTheQueuedOneOver() passed after 4.219 seconds.
+✔ Suite NewChatPlanTests passed after 4.232 seconds.
+✔ Test newCodexCapabilitiesNowHidesModeChipWhileOldComputerKeepsIt() passed after 4.222 seconds.
+✔ Test legacyAssistantsRespectExplicitReadOnlyState() passed after 4.221 seconds.
+✔ Test theListsAreReadForTheConversationInUse() passed after 4.221 seconds.
+✔ Test signingOutForgetsThePhoneAndSigningInAgainDoesNotBringItBack() passed after 4.229 seconds.
+✔ Test oneTappedWhileTheAppOpensWaitsForTheLaunch() passed after 4.230 seconds.
+✔ Test anotherAddressDropsTheOldAnswerAndItsLateOne() passed after 4.235 seconds.
+✔ Test wordsTakenBackStandInTheBoxAgain() passed after 4.228 seconds.
+✔ Test onceMovedTheIPSetByHandStays() passed after 4.229 seconds.
+✔ Suite RenameTests passed after 4.245 seconds.
+✔ Test aRowThatLeftItsStateGoesEvenWithLaterPagesRead() passed after 4.238 seconds.
+✔ Test theSheetReadsTheModelsAndPermissionsAsItOpens() passed after 4.238 seconds.
+✔ Suite AnsweringTests passed after 4.248 seconds.
+✔ Test theSheetKeepsTheProjectAndPicksButNotTheWordsOrTheRequest() passed after 4.251 seconds.
+✔ Suite SendingTests passed after 4.264 seconds.
+✔ Suite ComposerSuggestionTests passed after 4.264 seconds.
+✔ Test missingChoicesLeavesBothMenusHidden() passed after 4.255 seconds.
+✔ Test thePagesReadPastTheFirstStayInAListOfOneState() passed after 4.260 seconds.
+✔ Test olderFirstPageArrivingLateIsDropped() passed after 4.247 seconds.
+✔ Suite SignupFlagTests passed after 4.271 seconds.
+✔ Suite AddressMoveTests passed after 4.271 seconds.
+✔ Test createSideChat504ClassifiesAsInProgress() passed after 4.256 seconds.
+✔ Test olderMessagesComeBeforeAndSearchFindsAndJumps() passed after 4.267 seconds.
+✔ Test aNewAssistantsButtonsFollowItsState() passed after 4.264 seconds.
+✔ Test aDownloadCanBeCancelled() passed after 4.260 seconds.
+✔ Test deletingTheAccountAsksForThePasswordThenSignsOutHere() passed after 4.266 seconds.
+✔ Test aNewAssistantsConversationOpensAndReads() passed after 4.280 seconds.
+✔ Test aLongMessageCopiesWholeAndStaysWholeOnceOpened() passed after 4.276 seconds.
+✔ Test aPictureGoesToItsOwnUploadAddress() passed after 4.273 seconds.
+✔ Test severalSendsOnOneComputerShareItsIsland() passed after 4.280 seconds.
+✔ Test aTappedNotificationOpensItsConversationOnItsComputer() passed after 4.278 seconds.
+✔ Test canOpenSideChatRequiresRealChatAndLayoutRevision() passed after 4.273 seconds.
+✔ Test claudeSideChatRejectsSendWhileAway() passed after 4.276 seconds.
+✔ Test switchingSiteStartsOverWithNothingOfTheOldPlace() passed after 4.283 seconds.
+✔ Test deepseekNeedsAWorkspaceAndAComputerWithoutClaudeStartsElsewhere() passed after 4.292 seconds.
+✔ Suite AttachmentTests passed after 4.303 seconds.
+✔ Test anIslandDismissedOnTheLockScreenIsUnregistered() passed after 4.293 seconds.
+✔ Test aFirstMessageThatDidNotGoOutCanComeBackToTheSheet() passed after 4.293 seconds.
+✔ Test demoSideChatIdempotencyAndConflict() passed after 4.286 seconds.
+✔ Suite AccountFlowTests passed after 4.307 seconds.
+✔ Test anOtherSiteThatFailsLeavesOnlyTheFirstSitesError() passed after 4.291 seconds.
+✔ Suite AgentHandshakeTests passed after 4.310 seconds.
+✔ Suite PushFlowTests passed after 4.313 seconds.
+✔ Test retryAcceptedAtOnceFiresAcceptedOnce() passed after 4.296 seconds.
+✔ Test aComputerWithoutClaudeDropsAClaudeFilter() passed after 4.311 seconds.
+✔ Test stopGoesToItsOwnAddress() passed after 4.307 seconds.
+✔ Test createSideChatSuccessOpensAndPromotesNewChat() passed after 4.300 seconds.
+✔ Test anAskStillUnderWayIsNotCutShortByTheNext() passed after 4.305 seconds.
+✔ Suite SiteTests passed after 4.330 seconds.
+✔ Test agentMenusApplyToTheCurrentConversation() passed after 4.323 seconds.
+✔ Suite AgentCatalogRetryTests passed after 4.336 seconds.
+✔ Test sendingOnOldComputerMovesRowWithoutReload() passed after 4.315 seconds.
+✔ Test relaunchingReturnsToTheSameConversation() passed after 4.333 seconds.
+✔ Test aSendGoesToItsOwnAddressAndItsReceiptIsRead() passed after 4.329 seconds.
+✔ Test sendingMovesConversationToTopAndRefreshesList() passed after 4.320 seconds.
+✔ Test revisionChangeRefreshesListImmediately() passed after 4.334 seconds.
+✔ Test failedSendDoesNotMoveConversation() passed after 4.320 seconds.
+✔ Test itsStateAndItsCardComeFromItsOwnAddress() passed after 4.333 seconds.
+✔ Test anExpiredSignInKeepsThePlaceUntilTheSameAccountComesBack() passed after 4.351 seconds.
+✔ Test missingRevisionOnOldComputerDoesNothingExtra() passed after 4.365 seconds.
+✔ Test listSourceIsRememberedPerComputer() passed after 4.372 seconds.
+✔ Test preferenceSettingsAndUnlinkRoundTrip() passed after 4.379 seconds.
+✔ Suite ListSourcesTests passed after 4.392 seconds.
+✔ Test aConversationStartedFromThePhonesNewChatSheetGetsItsIslandToo() passed after 4.389 seconds.
+✔ Suite DelegationTests passed after 4.406 seconds.
+✔ Test acceptedNewChatPromotesBothLegacyAndGenericAgents() passed after 4.386 seconds.
+✔ Suite IslandFlowTests passed after 4.409 seconds.
+✔ Suite SendPromoteTests passed after 4.409 seconds.
+✔ Test openForkAndRecoverPrompt(partial:) with 2 test cases passed after 4.397 seconds.
+✔ Suite SideChatForkTests passed after 4.413 seconds.
+✔ Test wordsLeftInTheBoxShowOnTheRowUntilSent() passed after 4.411 seconds.
+✔ Test createSideChatTimeoutAndNetworkClassifyAsNoReply() passed after 4.411 seconds.
+✔ Test moreRowsAreAskedForOnce() passed after 4.422 seconds.
+✔ Test takingAFailureDismissesItsCopy() passed after 4.425 seconds.
+✔ Test anUncertainOneStaysWhereItIs() passed after 4.426 seconds.
+✔ Test aDisplacedFailureLeavesOneCopy() passed after 4.426 seconds.
+✔ Test ofQuickTapsTheLastCountsAndAMessageWaitsForThem() passed after 4.423 seconds.
+✔ Test aMessageWaitsForTheModelChosenJustBefore() passed after 4.417 seconds.
+✔ Suite DeskSendTests passed after 4.433 seconds.
+✔ Test switchKeepsWordsOnTheOldComputer() passed after 4.433 seconds.
+✔ Test stopIsForOneTurnAndOnlyOnce() passed after 4.434 seconds.
+✔ Test editedOriginalReplaysIntentAndTimestampWhenReceiptIsUnavailable() passed after 4.442 seconds.
+✔ Test aDifferentComputerNeverReceivesTheWords() passed after 4.443 seconds.
+PaperShelf 100 progress frames on MainActor: 0.026979648 seconds, record lookups: 0
+✔ Test madeWaitCannotFollowAnotherComputer() passed after 4.472 seconds.
+✔ Test restrictedMadeOnlyListsConversationFiles() passed after 4.474 seconds.
+✔ Test aChoiceShowsAtTheTapAndIsTakenBackWithTheReason() passed after 4.471 seconds.
+✔ Test replacementAndTake() passed after 4.473 seconds.
+✔ Test oldFeedAndRecovery() passed after 4.469 seconds.
+✔ Test choicesComeFromMemoryAndAreAskedForAgain() passed after 4.479 seconds.
+✔ Test hundredProgressFrames() passed after 4.483 seconds.
+✔ Test onlyMetadataSurvives() passed after 4.483 seconds.
+✔ Test displacedFailureAndSwitch() passed after 4.498 seconds.
+✔ Test aSlowFirstAnswerLetsTheOldWayStepIn() passed after 4.497 seconds.
+✔ Test twoModelsKeepTheirOwnCatalogsAndFlows() passed after 4.495 seconds.
+✔ Test aWaitingInterjectionIsDeliveredByTheReceiptWatch() passed after 4.498 seconds.
+✔ Suite SteerSpeedTests passed after 4.509 seconds.
+✔ Test createSideChat400And404Classification() passed after 4.492 seconds.
+✔ Suite SideChatCreateTests passed after 4.510 seconds.
+✔ Test anotherSendWaitsForItsTurn() passed after 4.506 seconds.
+✔ Test anAnswerIsGoneAtTheTapAndStaysAway() passed after 4.502 seconds.
+✔ Test anOlderComputerIsAskedOnceAndAgainWhenTheAppComesBack() passed after 4.505 seconds.
+✔ Test takingBackTwiceKeepsTheSecondFourSeconds() passed after 4.516 seconds.
+✔ Test behindOtherAppsNothingIsAskedAndTheLastPictureStays() passed after 4.513 seconds.
+✔ Test aChoiceThatHangsDoesNotHoldAMessageForEver() passed after 4.517 seconds.
+✔ Test whatEndsBeforeOnesEyesIsSeenAndTheComputerLearnsIt() passed after 4.519 seconds.
+✔ Test countdownAndAcknowledgement() passed after 4.525 seconds.
+✔ Test writesAreSpacedAndSwitchesFlush() passed after 4.528 seconds.
+✔ Suite PaperShelfTests passed after 4.542 seconds.
+✔ Test aBoxClearedByHandLosesItsMark() passed after 4.539 seconds.
+✔ Suite DraftMarkTests passed after 4.544 seconds.
+✔ Test transcriptionAndPatience() passed after 4.546 seconds.
+✔ Test aBrokenLineComesBackByItselfAndIsMentionedOnlyWhenItLasts() passed after 4.548 seconds.
+✔ Test heldListWaitsOneSecondAndDoesNotAsk() passed after 4.566 seconds.
+✔ Test aLineThatFellSilentIsGivenUp() passed after 4.565 seconds.
+✔ Suite DeskLinkTests passed after 4.575 seconds.
+✔ Test goingBackFromAConversationReadsTheListAgain() passed after 4.590 seconds.
+✔ Test goingBackKeepsTheListUsableWhileItIsReadAgain() passed after 4.615 seconds.
+✔ Test aFirstMessageBecomesAJobItsPageThenTheConversation() passed after 4.614 seconds.
+✔ Suite NewConversationTests passed after 4.625 seconds.
+✔ Test aNarrowWindowDoesNotReadTheListBesideAConversation() passed after 4.616 seconds.
+✔ Test theListKeepsBeingReadBesideAnOpenConversation() passed after 4.616 seconds.
+✔ Test aNarrowWindowsSearchStillCancelsTheConversationRead() passed after 4.648 seconds.
+✔ Test aSearchOnTheLeftDoesNotCancelTheConversationOnTheRight() passed after 4.651 seconds.
+✔ Suite SideBySideTests passed after 4.666 seconds.
+✔ Test modeChipRemembersLastLiveAnswer() passed after 4.698 seconds.
+✔ Test everyOpeningReadsTheLatestPageFromTheBottom() passed after 4.729 seconds.
+✔ Test stopsPollingOffListOrInBackground() passed after 4.766 seconds.
+✔ Suite ListRevisionTests passed after 4.775 seconds.
+✔ Test itsNewConversationUsesItsOwnThreeSteps() passed after 4.857 seconds.
+✔ Suite AgentUnifiedFlowTests passed after 4.869 seconds.
+✔ Test madeTimeoutAndRetryUseTheSelectedSource(wide:) with 2 test cases passed after 4.951 seconds.
+✔ Suite HomeFlowTests passed after 4.956 seconds.
+✔ Test theWordsWaitForAFingerOnTheGlass() passed after 4.971 seconds.
+✔ Suite SayBoxTests passed after 4.979 seconds.
+✔ Test theListIsReadAtOnceWhenItComesBackToTheFront() passed after 5.036 seconds.
+✔ Suite AppModelTests passed after 5.043 seconds.
+✔ Test run with 779 tests in 93 suites passed after 5.045 seconds.
