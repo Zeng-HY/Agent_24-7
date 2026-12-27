@@ -1,0 +1,1173 @@
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild test -project .github/probe/Probe.xcodeproj -scheme Probe -destination "platform=iOS Simulator,id=0AA1F280-BBF7-4AF3-B47D-5C7929129639" -derivedDataPath /Users/runner/work/_temp/probe -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -collect-test-diagnostics never "-only-testing:ProbeTests/ProbeTests/testFinalDisc" COMPILER_INDEX_STORE_ENABLE=NO
+
+Build settings from command line:
+    COMPILER_INDEX_STORE_ENABLE = NO
+
+ComputePackagePrebuildTargetDependencyGraph
+
+Prepare packages
+
+CreateBuildRequest
+
+SendProjectDescription
+
+CreateBuildOperation
+
+ComputeTargetDependencyGraph
+note: Building targets in dependency order
+note: Target dependency graph (2 targets)
+    Target 'ProbeTests' in project 'Probe'
+        ➜ Explicit dependency on target 'Probe' in project 'Probe'
+    Target 'Probe' in project 'Probe' (no dependencies)
+
+GatherProvisioningInputs
+
+CreateBuildDescription
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc --version
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -v -E -dM -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -x c -c /dev/null
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
+
+Build description signature: 359bada36048e66f6cfb6b040de1b0c6
+Build description path: /Users/runner/work/_temp/probe/Build/Intermediates.noindex/XCBuildData/359bada36048e66f6cfb6b040de1b0c6.xcbuilddata
+ClangStatCache /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk /Users/runner/work/_temp/probe/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Probe.xcodeproj
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -o /Users/runner/work/_temp/probe/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache
+
+CreateBuildDirectory /Users/runner/work/_temp/probe/Build/Products
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Probe.xcodeproj
+    builtin-create-build-directory /Users/runner/work/_temp/probe/Build/Products
+
+CreateBuildDirectory /Users/runner/work/_temp/probe/Build/Intermediates.noindex
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Probe.xcodeproj
+    builtin-create-build-directory /Users/runner/work/_temp/probe/Build/Intermediates.noindex
+
+CreateBuildDirectory /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Probe.xcodeproj
+    builtin-create-build-directory /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe-e199eb287a19a5a0c958424ee41fbfd2-VFS-iphonesimulator/all-product-headers.yaml
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Probe.xcodeproj
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe-e199eb287a19a5a0c958424ee41fbfd2-VFS-iphonesimulator/all-product-headers.yaml
+
+CreateBuildDirectory /Users/runner/work/_temp/probe/Build/Intermediates.noindex/ExplicitPrecompiledModules
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Probe.xcodeproj
+    builtin-create-build-directory /Users/runner/work/_temp/probe/Build/Intermediates.noindex/ExplicitPrecompiledModules
+
+CreateBuildDirectory /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Probe.xcodeproj
+    builtin-create-build-directory /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules
+
+CreateBuildDirectory /Users/runner/work/_temp/probe/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Probe.xcodeproj
+    builtin-create-build-directory /Users/runner/work/_temp/probe/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProductTypeInfoPlistAdditions.plist (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProductTypeInfoPlistAdditions.plist
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/empty-ProbeTests.plist (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/empty-ProbeTests.plist
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.hmap (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.DependencyStaticMetadataFileList (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.DependencyStaticMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.DependencyMetadataFileList (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.DependencyMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-project-headers.hmap (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-project-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-own-target-headers.hmap (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-own-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-generated-files.hmap (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-generated-files.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-all-target-headers.hmap (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-all-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-all-non-framework-target-headers.hmap (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-all-non-framework-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.SwiftFileList (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.SwiftFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests_const_extract_protocols.json (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests_const_extract_protocols.json
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.SwiftConstValuesFileList (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.SwiftConstValuesFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.LinkFileList (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.LinkFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-OutputFileMap.json (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-OutputFileMap.json
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources/Entitlements-Simulated.plist (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources/Entitlements-Simulated.plist
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/empty-Probe.plist (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/empty-Probe.plist
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.hmap (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.DependencyStaticMetadataFileList (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.DependencyStaticMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.DependencyMetadataFileList (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.DependencyMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-project-headers.hmap (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-project-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-own-target-headers.hmap (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-own-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-generated-files.hmap (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-generated-files.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-all-target-headers.hmap (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-all-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-all-non-framework-target-headers.hmap (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-all-non-framework-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-DebugDylibPath-normal-x86_64.txt (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-DebugDylibPath-normal-x86_64.txt
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-DebugDylibInstallName-normal-x86_64.txt (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-DebugDylibInstallName-normal-x86_64.txt
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe_const_extract_protocols.json (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe_const_extract_protocols.json
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.SwiftFileList (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.SwiftFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.SwiftConstValuesFileList (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.SwiftConstValuesFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.LinkFileList (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.LinkFileList
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-OutputFileMap.json (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-OutputFileMap.json
+
+WriteAuxiliaryFile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources/Entitlements-Simulated.plist (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    write-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources/Entitlements-Simulated.plist
+
+MkDir /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /bin/mkdir -p /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest
+
+MkDir /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /bin/mkdir -p /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app
+
+ProcessProductPackaging "" /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+    Entitlements:
+    
+    {
+    "application-identifier" = "FAKETEAMID.probe.teleply.Probe";
+}
+    
+    builtin-productPackagingUtility -entitlements -format xml -o /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent
+
+ProcessProductPackagingDER /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent.der (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /usr/bin/derq query -f xml -i /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent -o /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent.der --raw
+
+Ld /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/__preview.dylib normal (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target x86_64-apple-ios26.0-simulator -dynamiclib -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -O0 -L/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -F/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -install_name @rpath/Probe.debug.dylib -Xlinker -dead_strip -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -Xlinker -dependency_info -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe_dependency_info.dat -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent.der -Xlinker -no_adhoc_codesign -o /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/__preview.dylib
+
+ProcessInfoPlistFile /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Info.plist /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/empty-Probe.plist (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-infoPlistUtility /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/empty-Probe.plist -producttype com.apple.product-type.application -genpkginfo /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/PkgInfo -expandbuildsettings -format binary -platform iphonesimulator -o /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Info.plist
+
+SwiftDriver Probe normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-SwiftDriver -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name Probe -Onone @/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.SwiftFileList -DDEBUG -default-isolation\=MainActor -enable-upcoming-feature InferIsolatedConformances -enable-upcoming-feature NonisolatedNonsendingByDefault -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target x86_64-apple-ios26.0-simulator -g -module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -F /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -c -j4 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /Users/runner/work/_temp/probe/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftmodule -validate-clang-modules-once -clang-build-session-file /Users/runner/work/_temp/probe/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-generated-files.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-own-target-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-project-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources-normal/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-Swift.h -working-directory /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe -experimental-emit-module-separately -disable-cmo
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stdbool-D4M9QQQR3NLFFGG1HCNZ9O2FU.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stddef-75SKBP5T55984E0P265FXX4MM.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_AvailabilityInternal-B44I1X6A0XL86D6W41NQWC798.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_float-DCHRIY5WQ26CW9WGOLDYYFHEP.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/DeveloperToolsSupport-4QU1DP2NADF7XVU70RYSJ4O9X.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/ptrcheck-CECDHR5Q0LSSJUSBDZFF8C3ZC.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_SwiftConcurrencyShims-E7I3LQ6JQY3D25RT47G5ZPH03.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/ptrauth-DEOFQLFND3YVCBXGB7GSKTXAU.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/SwiftShims-4DEZYCQERYT1QJX8JAP9GCA49.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stdarg-1J1JEB0YUNJOBTRPL0X2QL9IF.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_DarwinFoundation1-DMUY4MAUC7MPE4S4X2RI0BZ5N.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_DarwinFoundation2-P12IUBXJUZQNJ91SIG5PKSKG.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_limits-15UYXEVF7AYLB8FWYQWTZEIE1.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stdint-1GJH5T56EB1OTCSFPKVAWGEBG.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/sys_types-4I0DVJN1PUAZRJM9GCL9OID23.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_tgmath-5TT6RWL4Q3KEI7UG67085LKTM.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stdatomic-399PK2E191V083NFCLXEVLM6.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_DarwinFoundation3-1YQQDLAGTTDGPQZY44VFP3Q5T.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_intrinsics-AZ4B4W5M5CZLKN26WILOB62WF.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_inttypes-7EOF55IA0XPAG3J87L7WYF1PR.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Darwin-17HAVLUVL1OVMQ3CHVUEXJJR5.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/ObjectiveC-9WI9C58MAUIVT512BFPK7N39V.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/MachO-8JNBUOCGQJH0MHGN181IN5MMY.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/os_object-F3EWTPV1OLR69HBTPI6LXNNOC.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/os_workgroup-4QF22VRLRL0YJT7XOPYXUSQPJ.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Dispatch-ALE1PRW64AXRSBJHUSL2J4EDO.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/simd-9QWKAJYSA9B8MU0KHFKUJ909W.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreFoundation-DUKXOU0AMHGQVWWIBNW9TJH1R.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/XPC-57PDIJJ4FY3FW7382LAJB14M3.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/os-IAPKNC8BAGJCRCSCYILDZRKB.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CFNetwork-BIOK4FRKYBI5Z90WZGV14FDGG.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreGraphics-C2P3H32VBON4GK3JXRLTTI70V.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Security-BZFDA5QH1SJ11OGCJU1XDC9AL.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Foundation-6ECJ75I0WR9VEBE9CVT15F5MS.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreText-A4NWPAZFZFH1GB3TR4CPPHG07.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/ImageIO-E18GTFMHXFV1L7F2JKAG1P0T3.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Spatial-72H8YYE0VO2POCEGDA6TIP0GZ.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/UserNotifications-D79WJT9XWRA3M6KI0CLQD6DIV.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/UniformTypeIdentifiers-EXKI7JPL1OF0NHMJWP29X4LER.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/OSLog-6GOA9VCEWT4WH4VXEHJ63OMH7.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Symbols-7PPIOKH6FTY48BGG6HYBSMZ1G.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/UIUtilities-3VB2AYH7P8ZB2G0U9XH576LTE.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/OpenGLES-6CBR9LPNQ25OBIHU495NK3ED6.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreData-AQWZ0GQOV1TFFRJFYNYB4M5IP.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreTransferable-EP85EKK19N0RU12TGU0X6XV2G.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/FileProvider-7I95OB9M63ZC66FGDJKVWCIQ6.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/IOSurface-3QSN5L9PBQCG8L78M5ZFMS30.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/DataDetection-2R353Z96Z3ZU2ZIBUY9C4LVP1.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Accessibility-CB6FQC0B8OK73E41D4JWCYDRG.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Metal-CE9USOYCBB16UNN94HBYQM2PB.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreVideo-2BDTSF0ISEKZA5Z2ZSO3HVWB8.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreImage-6WGGXXBESZ227A4QGK2J9EAJX.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/QuartzCore-DFBKQ1YBD4ZELO38ZAQ97K173.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/SwiftUICore-23MZS8B0TN25TPR85EZ0M4ZGD.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/UIKit-AKHXZ57MXFIVAVWU1GCK4VK1H.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/SwiftUI-CFV9LR48RKALNT0V6TEVP2Y4L.pcm
+
+SwiftEmitModule normal x86_64 Emitting\ module\ for\ Probe (in target 'Probe' from project 'Probe')
+
+EmitSwiftModule normal x86_64 (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 Compiling\ Menu.swift,\ ProbeApp.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Menu.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/ProbeApp.swift (in target 'Probe' from project 'Probe')
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Menu.swift (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/ProbeApp.swift (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 Compiling\ Follow.swift,\ Glue.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Follow.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Glue.swift (in target 'Probe' from project 'Probe')
+
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Follow.swift (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Glue.swift (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 Compiling\ Stood.swift,\ Talk.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Stood.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Talk.swift (in target 'Probe' from project 'Probe')
+
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Stood.swift (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Talk.swift (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 Compiling\ DemoDeskPictures.swift,\ Final.swift,\ FingerWatch.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/DemoDeskPictures.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Final.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/FingerWatch.swift (in target 'Probe' from project 'Probe')
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/DemoDeskPictures.swift (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/Final.swift (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/App/FingerWatch.swift (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftDriverJobDiscovery normal x86_64 Emitting module for Probe (in target 'Probe' from project 'Probe')
+
+SwiftDriver\ Compilation\ Requirements Probe normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name Probe -Onone @/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.SwiftFileList -DDEBUG -default-isolation\=MainActor -enable-upcoming-feature InferIsolatedConformances -enable-upcoming-feature NonisolatedNonsendingByDefault -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target x86_64-apple-ios26.0-simulator -g -module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -F /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -c -j4 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /Users/runner/work/_temp/probe/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftmodule -validate-clang-modules-once -clang-build-session-file /Users/runner/work/_temp/probe/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-generated-files.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-own-target-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-project-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources-normal/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-Swift.h -working-directory /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe -experimental-emit-module-separately -disable-cmo
+
+SwiftDriverJobDiscovery normal x86_64 Compiling Follow.swift, Glue.swift (in target 'Probe' from project 'Probe')
+
+SwiftMergeGeneratedHeaders /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources/Probe-Swift.h /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-Swift.h (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-swiftHeaderTool -arch x86_64 /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-Swift.h -o /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources/Probe-Swift.h
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.swiftmodule/x86_64-apple-ios-simulator.swiftmodule /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftmodule (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftmodule /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.swiftmodule/x86_64-apple-ios-simulator.swiftmodule
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.swiftmodule/x86_64-apple-ios-simulator.swiftdoc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftdoc (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftdoc /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.swiftmodule/x86_64-apple-ios-simulator.swiftdoc
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.swiftmodule/x86_64-apple-ios-simulator.abi.json /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.abi.json (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.abi.json /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.swiftmodule/x86_64-apple-ios-simulator.abi.json
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.swiftmodule/Project/x86_64-apple-ios-simulator.swiftsourceinfo /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftsourceinfo (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftsourceinfo /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.swiftmodule/Project/x86_64-apple-ios-simulator.swiftsourceinfo
+
+ProcessProductPackaging "" /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.xctest-Simulated.xcent (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+    Entitlements:
+    
+    {
+    "application-identifier" = "FAKETEAMID.probe.teleply.ProbeTests.xctrunner";
+    "keychain-access-groups" =     (
+        "FAKETEAMID.probe.teleply.ProbeTests.xctrunner"
+    );
+}
+    
+    builtin-productPackagingUtility -entitlements -format xml -o /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.xctest-Simulated.xcent
+
+ProcessProductPackagingDER /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.xctest-Simulated.xcent /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.xctest-Simulated.xcent.der (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /usr/bin/derq query -f xml -i /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.xctest-Simulated.xcent -o /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.xctest-Simulated.xcent.der --raw
+
+SwiftDriver ProbeTests normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-SwiftDriver -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name ProbeTests -Onone @/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.SwiftFileList -DDEBUG -module-alias Testing\=_Testing_Unavailable -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target x86_64-apple-ios26.0-simulator -g -module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 5 -I /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -parse-as-library -c -j4 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /Users/runner/work/_temp/probe/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftmodule -validate-clang-modules-once -clang-build-session-file /Users/runner/work/_temp/probe/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-generated-files.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-own-target-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-project-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources-normal/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-Swift.h -working-directory /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe -experimental-emit-module-separately -disable-cmo
+
+SwiftDriverJobDiscovery normal x86_64 Compiling Stood.swift, Talk.swift (in target 'Probe' from project 'Probe')
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stdarg-40EJCHKCO8239DRC1KZAF74XV.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stddef-BGMNGZBZG1O729L71IFS716CW.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/SwiftShims-BB1RDSLYPBFAWRITILWFCQEGE.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_AvailabilityInternal-76P8NUSVW9SRL01BXNBE5LKP4.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/ptrcheck-9S40WQR08I4KV9VSF4YKNRQTT.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/ptrauth-330YUQAB5Y83I6W06SF6KI9YL.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_SwiftConcurrencyShims-BEYRSO4SNF053CFXAX43C2OM1.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_DarwinFoundation1-1OO6OGOHZQVCVR8ICTRL7L9B6.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stdbool-3N0TWJJNN6YUQWRGFE4NEZY65.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/DeveloperToolsSupport-3PQ6DG3WWAUX4T2BRNPL9P7HZ.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_float-8PZJYJP26V0VTI5AYPCU75A23.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_limits-E3R3HH0WYFEEDOVUHHXKJRQU0.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_DarwinFoundation2-7CTBZSED6176WR9MO13O6DS0R.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/sys_types-U5OYQ1WPQ2L6Z78OWVPUA7DE.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_tgmath-9UK3TDDDA1YYT8HLNZEZ3ERP1.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stdint-3T5M4F67PGNQGEBIAG1J5IFT0.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_DarwinFoundation3-9PBO6XX743S2DDOXUC8PVD31E.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_stdatomic-U74FX0S16ONKIKFUZOFW6U3A.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_intrinsics-7F6E6HL54IIO7JIR58JFAD0IX.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/_Builtin_inttypes-AIHSTJBTH9CRU4IXJMBPSFIQT.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Darwin-20BHPC4ISPD46I5QFV7GK9GTU.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/MachO-JY1J73ELRJMIRWS1C2FI7PDW.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/ObjectiveC-2NQ9F6UVXFN08QFSJE1A11B0H.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/simd-DMMY3NPNGQMV4BQRW4IUK0U3I.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/os_object-CY60NOTVN1ORK6L81VEUJQ7GV.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/os_workgroup-CH39VEUJ070HW5B7RABY2OJ7F.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Dispatch-B88VP9ELSU3ESAHLYV3K2P121.pcm
+
+SwiftDriverJobDiscovery normal x86_64 Compiling Menu.swift, ProbeApp.swift (in target 'Probe' from project 'Probe')
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/XPC-9ZGZUG22UEA0NF9343QM3479N.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreFoundation-61S9X9OQN24MMS7VML52J98NF.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/os-29UTAN434ZHFPL5D14PIXWZ4P.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Security-6V9Z695XTIY1HM80GGAMQSEN7.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreGraphics-A1UCXDIZBHJ9O3Z3MFO5S4PLE.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CFNetwork-15I9A797XKKR0UI2FN0PPDKXW.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Foundation-2Z4ZJ4BLR6F1UDRKOREIA59HT.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreText-2JWVU7WTEUPTHUHYI3NYRF6L4.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/ImageIO-4WFON7J0GW9MTJ91NOYF5B5MG.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Spatial-47T3OHSXTVIVVGTD6RMXWEPM5.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Symbols-94RC1DJTMFBTIBI7I8X5LJSAX.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/UniformTypeIdentifiers-DJBASSGI66Q66BJKPISOUKPFS.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/FileProvider-MIC8TAQ5TESMKWVZRDZMQMFD.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreTransferable-EADV4FW5ZMA15R559D7C3CLMY.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/DataDetection-2BESNEEXPJW3OCFQ4SC02W47Q.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/OSLog-2Q92KQJO4ND2FXYTMKQR1VGFI.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Accessibility-EMFFGKTARZ736GHQG5XBJUYJX.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/IOSurface-48YUU1PXE3AH017EKP9AAI72M.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/OpenGLES-1DQQLMMED0U8C1L175X2P98ZM.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/UIUtilities-BEVEUTLTIBGSTIDF32FU5H9FF.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/UserNotifications-2IYQEHV370JSRV210UOV2U27I.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/Metal-2WCXMBMCEX34I8CZQM7XA47YY.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreVideo-777JNUFXR6YS8ELOB37GRFMYZ.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/CoreImage-CT879PUU2GUSGUL35HWFVR12I.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/QuartzCore-CNORE7785YOFEG2G3B1SJW2H2.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/SwiftUICore-F46YQY1RJBM3BX4HCTCZFHAPK.pcm
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/ModuleCache.noindex/UIKit-CI4DJ5JLKYR85C9DL9WC1KWHN.pcm
+
+SwiftDriverJobDiscovery normal x86_64 Compiling DemoDeskPictures.swift, Final.swift, FingerWatch.swift (in target 'Probe' from project 'Probe')
+
+SwiftDriver\ Compilation Probe normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-Swift-Compilation -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name Probe -Onone @/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.SwiftFileList -DDEBUG -default-isolation\=MainActor -enable-upcoming-feature InferIsolatedConformances -enable-upcoming-feature NonisolatedNonsendingByDefault -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target x86_64-apple-ios26.0-simulator -g -module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 6 -I /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -F /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -c -j4 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /Users/runner/work/_temp/probe/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftmodule -validate-clang-modules-once -clang-build-session-file /Users/runner/work/_temp/probe/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-generated-files.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-own-target-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-project-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources-normal/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-Swift.h -working-directory /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe -experimental-emit-module-separately -disable-cmo
+
+Ld /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe.debug.dylib normal (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target x86_64-apple-ios26.0-simulator -dynamiclib -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -O0 -L/Users/runner/work/_temp/probe/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -L/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -F/Users/runner/work/_temp/probe/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -F/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -filelist /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.LinkFileList -install_name @rpath/Probe.debug.dylib -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -dead_strip -Xlinker -object_path_lto -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe_lto.o -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -Xlinker -dependency_info -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphonesimulator -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.swiftmodule @/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe-linker-args.resp -Xlinker -alias -Xlinker _main -Xlinker ___debug_main_executable_dylib_entry_point -Xlinker -no_adhoc_codesign -o /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe.debug.dylib
+
+ConstructStubExecutorLinkFileList /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-ExecutorLinkFileList-normal-x86_64.txt (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    construct-stub-executor-link-file-list /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe.debug.dylib /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libPreviewsJITStubExecutor_no_swift_entry_point.a /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libPreviewsJITStubExecutor.a --output /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-ExecutorLinkFileList-normal-x86_64.txt
+note: Using stub executor library with Swift entry point. (in target 'Probe' from project 'Probe')
+
+Ld /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe normal (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target x86_64-apple-ios26.0-simulator -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -O0 -L/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -F/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -Xlinker -rpath -Xlinker @executable_path -Xlinker -rpath -Xlinker @executable_path/Frameworks -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -e ___debug_blank_executor_main -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __debug_dylib -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-DebugDylibPath-normal-x86_64.txt -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __debug_instlnm -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-DebugDylibInstallName-normal-x86_64.txt -Xlinker -filelist -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe-ExecutorLinkFileList-normal-x86_64.txt -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.app-Simulated.xcent.der /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe.debug.dylib -Xlinker -no_adhoc_codesign -o /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe
+
+ExtractAppIntentsMetadata (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Users/runner/Library/Developer/DVTDownloads/MetalToolchain/mounts/5f4a441a6d0a11f2e9b28c67384263afe92320f7/Metal.xctoolchain --module-name Probe --sdk-root /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk --xcode-version 17F113 --platform-family iOS --deployment-target 26.0 --bundle-identifier probe.teleply.Probe --output /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app --target-triple x86_64-apple-ios26.0-simulator --binary-file /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe --dependency-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe_dependency_info.dat --stringsdata-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.SwiftFileList --metadata-file-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Objects-normal/x86_64/Probe.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-27 22:18:26.937 appintentsmetadataprocessor[19369:60947] Starting appintentsmetadataprocessor export
+2026-12-27 22:18:26.964 appintentsmetadataprocessor[19369:60947] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+
+CopySwiftLibs /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-swiftStdLibTool --copy --verbose --sign - --scan-executable /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe.debug.dylib --scan-folder /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Frameworks --scan-folder /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/PlugIns --scan-folder /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/SystemExtensions --scan-folder /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Extensions --platform iphonesimulator --toolchain /Users/runner/Library/Developer/DVTDownloads/MetalToolchain/mounts/5f4a441a6d0a11f2e9b28c67384263afe92320f7/Metal.xctoolchain --toolchain /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Frameworks --strip-bitcode --strip-bitcode-tool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
+
+AppIntentsSSUTraining (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Info.plist --temp-dir-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/ssu --bundle-id probe.teleply.Probe --product-path /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app --extracted-metadata-path /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Metadata.appintents --metadata-file-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/Probe.build/Probe.DependencyMetadataFileList --source-file /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Info.plist --archive-ssu-assets
+2026-12-27 22:18:27.084 appintentsnltrainingprocessor[19373:60955] Parsing options for appintentsnltrainingprocessor
+2026-12-27 22:18:27.087 appintentsnltrainingprocessor[19373:60955] Starting AppIntents SSU YAML Generation
+2026-12-27 22:18:27.226 appintentsnltrainingprocessor[19373:60955] No AppShortcuts found - Skipping.
+
+CodeSign /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe.debug.dylib (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+    Signing Identity:     "Sign to Run Locally"
+    
+    /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/Probe.debug.dylib
+
+CodeSign /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/__preview.dylib (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+    Signing Identity:     "Sign to Run Locally"
+    
+    /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app/__preview.dylib
+
+CodeSign /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+    Signing Identity:     "Sign to Run Locally"
+    
+    /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/XCUIAutomation-3QICJBP86FT94KZYWGTQV61DY.pcm
+
+RegisterExecutionPolicyException /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-RegisterExecutionPolicyException /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app
+
+Validate /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-validationUtility /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app -shallow-bundle -infoplist-subpath Info.plist
+
+Touch /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app (in target 'Probe' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /usr/bin/touch -c /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/Probe.app
+
+ProcessInfoPlistFile /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/Info.plist /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/empty-ProbeTests.plist (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-infoPlistUtility /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/empty-ProbeTests.plist -producttype com.apple.product-type.bundle.ui-testing -expandbuildsettings -format binary -platform iphonesimulator -additionalcontentfile /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProductTypeInfoPlistAdditions.plist -o /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/Info.plist
+
+SwiftExplicitDependencyCompileModuleFromInterface x86_64 /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/XCUIAutomation-1R01QMMDNAXYT.swiftmodule
+
+SwiftExplicitDependencyGeneratePcm x86_64 /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/XCTest-44IEEO71372ER6TJLW3B59SU1.pcm
+
+SwiftExplicitDependencyCompileModuleFromInterface x86_64 /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/XCTest-12EAPF9ECWFQE.swiftmodule
+
+SwiftEmitModule normal x86_64 Emitting\ module\ for\ ProbeTests (in target 'ProbeTests' from project 'Probe')
+
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Tests/ProbeTests.swift (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftCompile normal x86_64 Compiling\ ProbeTests.swift /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Tests/ProbeTests.swift (in target 'ProbeTests' from project 'Probe')
+SwiftCompile normal x86_64 /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe/Tests/ProbeTests.swift (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+
+SwiftDriverJobDiscovery normal x86_64 Emitting module for ProbeTests (in target 'ProbeTests' from project 'Probe')
+
+SwiftDriver\ Compilation\ Requirements ProbeTests normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name ProbeTests -Onone @/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.SwiftFileList -DDEBUG -module-alias Testing\=_Testing_Unavailable -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target x86_64-apple-ios26.0-simulator -g -module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 5 -I /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -parse-as-library -c -j4 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /Users/runner/work/_temp/probe/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftmodule -validate-clang-modules-once -clang-build-session-file /Users/runner/work/_temp/probe/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-generated-files.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-own-target-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-project-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources-normal/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-Swift.h -working-directory /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe -experimental-emit-module-separately -disable-cmo
+
+SwiftMergeGeneratedHeaders /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources/ProbeTests-Swift.h /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-Swift.h (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-swiftHeaderTool -arch x86_64 /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-Swift.h -o /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources/ProbeTests-Swift.h
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests.swiftmodule/x86_64-apple-ios-simulator.swiftmodule /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftmodule (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftmodule /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests.swiftmodule/x86_64-apple-ios-simulator.swiftmodule
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests.swiftmodule/x86_64-apple-ios-simulator.swiftdoc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftdoc (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftdoc /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests.swiftmodule/x86_64-apple-ios-simulator.swiftdoc
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests.swiftmodule/x86_64-apple-ios-simulator.abi.json /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.abi.json (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.abi.json /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests.swiftmodule/x86_64-apple-ios-simulator.abi.json
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests.swiftmodule/Project/x86_64-apple-ios-simulator.swiftsourceinfo /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftsourceinfo (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftsourceinfo /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests.swiftmodule/Project/x86_64-apple-ios-simulator.swiftsourceinfo
+
+SwiftDriverJobDiscovery normal x86_64 Compiling ProbeTests.swift (in target 'ProbeTests' from project 'Probe')
+
+SwiftDriver\ Compilation ProbeTests normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-Swift-Compilation -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name ProbeTests -Onone @/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.SwiftFileList -DDEBUG -module-alias Testing\=_Testing_Unavailable -plugin-path /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target x86_64-apple-ios26.0-simulator -g -module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -Xfrontend -serialize-debugging-options -enable-testing -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 5 -I /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -Isystem /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -F /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -parse-as-library -c -j4 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /Users/runner/work/_temp/probe/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules -clang-scanner-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -sdk-module-cache-path /Users/runner/work/_temp/probe/ModuleCache.noindex -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftmodule -validate-clang-modules-once -clang-build-session-file /Users/runner/work/_temp/probe/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-generated-files.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-own-target-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests-project-headers.hmap -Xcc -I/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources-normal/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources/x86_64 -Xcc -I/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-Swift.h -working-directory /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe -experimental-emit-module-separately -disable-cmo
+
+Ld /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/ProbeTests normal (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target x86_64-apple-ios26.0-simulator -bundle -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -O0 -L/Users/runner/work/_temp/probe/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -L/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -L/Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib -F/Users/runner/work/_temp/probe/Build/Intermediates.noindex/EagerLinkingTBDs/Debug-iphonesimulator -F/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator -iframework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks -iframework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk/Developer/Library/Frameworks -filelist /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.LinkFileList -Xlinker -rpath -Xlinker @loader_path/Frameworks -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -dead_strip -Xlinker -object_path_lto -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests_lto.o -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -Xlinker -dependency_info -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphonesimulator -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.swiftmodule @/Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests-linker-args.resp -Xlinker -needed_framework -Xlinker XCTest -framework XCTest -Xlinker -needed-lXCTestSwiftSupport -lXCTestSwiftSupport -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.xctest-Simulated.xcent -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.xctest-Simulated.xcent.der -Xlinker -no_adhoc_codesign -o /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/ProbeTests
+
+ExtractAppIntentsMetadata (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Users/runner/Library/Developer/DVTDownloads/MetalToolchain/mounts/5f4a441a6d0a11f2e9b28c67384263afe92320f7/Metal.xctoolchain --module-name ProbeTests --sdk-root /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk --xcode-version 17F113 --platform-family iOS --deployment-target 26.0 --bundle-identifier probe.teleply.ProbeTests --output /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest --target-triple x86_64-apple-ios26.0-simulator --binary-file /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/ProbeTests --dependency-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests_dependency_info.dat --stringsdata-file /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.SwiftFileList --metadata-file-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/Objects-normal/x86_64/ProbeTests.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-27 22:18:37.423 appintentsmetadataprocessor[19928:62207] Starting appintentsmetadataprocessor export
+2026-12-27 22:18:37.431 appintentsmetadataprocessor[19928:62207] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+
+CopySwiftLibs /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-swiftStdLibTool --copy --verbose --sign - --scan-executable /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/ProbeTests --scan-folder /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/Frameworks --scan-folder /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/PlugIns --scan-folder /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/SystemExtensions --scan-folder /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/Extensions --platform iphonesimulator --toolchain /Users/runner/Library/Developer/DVTDownloads/MetalToolchain/mounts/5f4a441a6d0a11f2e9b28c67384263afe92320f7/Metal.xctoolchain --toolchain /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/Frameworks --strip-bitcode --scan-executable /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib --strip-bitcode-tool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
+
+AppIntentsSSUTraining (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/Info.plist --temp-dir-path /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ssu --bundle-id probe.teleply.ProbeTests --product-path /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest --extracted-metadata-path /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/Metadata.appintents --metadata-file-list /Users/runner/work/_temp/probe/Build/Intermediates.noindex/Probe.build/Debug-iphonesimulator/ProbeTests.build/ProbeTests.DependencyMetadataFileList --source-file /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/Info.plist --archive-ssu-assets
+2026-12-27 22:18:37.480 appintentsnltrainingprocessor[19935:62222] Parsing options for appintentsnltrainingprocessor
+2026-12-27 22:18:37.481 appintentsnltrainingprocessor[19935:62222] Starting AppIntents SSU YAML Generation
+2026-12-27 22:18:37.481 appintentsnltrainingprocessor[19935:62222] No AppShortcuts found - Skipping.
+
+MkDir /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /bin/mkdir -p /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app
+
+CopyPlistFile /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Info.plist /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/Info.plist (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copyPlist --validate --convert xml1 --macro-expansion WRAPPEDPRODUCTNAME ProbeTests-Runner --macro-expansion WRAPPEDPRODUCTBUNDLEIDENTIFIER probe.teleply.ProbeTests.xctrunner --macro-expansion TESTPRODUCTNAME ProbeTests --macro-expansion TESTPRODUCTBUNDLEIDENTIFIER probe.teleply.ProbeTests --copy-value UIDeviceFamily /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest/Info.plist --outdir /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app -- /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/Info.plist
+
+CopyAndPreserveArchs /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/ProbeTests-Runner (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/XCTRunner -output /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/ProbeTests-Runner -extract x86_64
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PkgInfo /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/PkgInfo (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/XCTRunner.app/PkgInfo /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks/libXCTestSwiftSupport.dylib /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks/XCUnit.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCUnit.framework (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCUnit.framework /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks/XCUIAutomation.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCUIAutomation.framework (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCUIAutomation.framework /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks/XCTestSupport.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestSupport.framework (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestSupport.framework /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks/XCTestCore.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestCore.framework (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestCore.framework /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks/XCTest.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCTest.framework (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCTest.framework /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks/XCTAutomationSupport.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks
+
+Copy /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks/Testing.framework /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/Testing.framework (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/Testing.framework /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/Frameworks
+
+CodeSign /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+    Signing Identity:     "Sign to Run Locally"
+    
+    /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest
+
+RegisterExecutionPolicyException /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    builtin-RegisterExecutionPolicyException /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest
+
+Touch /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    /usr/bin/touch -c /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app/PlugIns/ProbeTests.xctest
+
+CodeSign /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app (in target 'ProbeTests' from project 'Probe')
+    cd /Users/runner/work/Agent_24-7/Agent_24-7/.github/probe
+    
+    Signing Identity:     "Sign to Run Locally"
+    
+    /usr/bin/codesign --force --sign - --timestamp\=none --generate-entitlement-der /Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app
+/Users/runner/work/_temp/probe/Build/Products/Debug-iphonesimulator/ProbeTests-Runner.app: replacing existing signature
+
+2026-12-27 22:19:21.563574+0000 ProbeTests-Runner[20830:64655] [Default] Running tests...
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'Selected tests' started at 2026-12-27 22:20:18.286.
+Test Suite 'ProbeTests.xctest' started at 2026-12-27 22:20:18.289.
+Test Suite 'ProbeTests' started at 2026-12-27 22:20:18.289.
+Test Case '-[ProbeTests.ProbeTests testFinalDisc]' started.
+    t =     0.01s Start Test at 2026-12-27 22:20:18.296
+    t =     2.17s Set Up
+    t =     2.20s Open probe.teleply.Probe
+    t =     2.20s     Launch probe.teleply.Probe
+2026-12-27 22:20:29.189 xcodebuild[12380:43685] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 22:20:29.189 xcodebuild[12380:43685] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =    20.77s         Setting up automation session
+    t =    30.11s         Wait for probe.teleply.Probe to idle
+    t =    37.72s Waiting 10.0s for "note" StaticText to exist
+    t =    38.74s     Checking `Expect predicate `existsNoRetry == 1` for object "note" StaticText`
+    t =    38.74s         Checking existence of `"note" StaticText`
+    t =    42.16s Tap "do.ask" Button
+    t =    42.17s     Wait for probe.teleply.Probe to idle
+    t =    42.19s     Find the "do.ask" Button
+    t =    42.67s     Check for interrupting elements affecting "do.ask" Button
+    t =    43.24s     Synthesize event
+    t =    43.72s     Wait for probe.teleply.Probe to idle
+    t =    44.96s Tap "do.disc" Button
+    t =    44.96s     Wait for probe.teleply.Probe to idle
+    t =    45.08s     Find the "do.disc" Button
+    t =    46.50s     Check for interrupting elements affecting "do.disc" Button
+    t =    46.95s     Synthesize event
+    t =    47.32s     Wait for probe.teleply.Probe to idle
+    t =    47.56s Tap "do.watch" Button
+    t =    47.57s     Wait for probe.teleply.Probe to idle
+    t =    47.98s     Find the "do.watch" Button
+    t =    49.88s     Check for interrupting elements affecting "do.watch" Button
+    t =    50.47s     Synthesize event
+    t =    50.82s     Wait for probe.teleply.Probe to idle
+    t =    50.85s Swipe down Target Application 'probe.teleply.Probe'
+    t =    50.85s     Wait for probe.teleply.Probe to idle
+    t =    50.91s     Find the Target Application 'probe.teleply.Probe'
+    t =    51.48s     Check for interrupting elements affecting "Probe" Application
+    t =    51.82s     Synthesize event
+    t =    52.29s     Wait for probe.teleply.Probe to idle
+    t =    55.34s Tap "do.stop" Button
+    t =    55.34s     Wait for probe.teleply.Probe to idle
+    t =    55.35s     Find the "do.stop" Button
+    t =    55.66s     Check for interrupting elements affecting "do.stop" Button
+    t =    55.96s     Synthesize event
+    t =    56.32s     Wait for probe.teleply.Probe to idle
+    t =    64.45s Tap "do.end" Button
+    t =    64.45s     Wait for probe.teleply.Probe to idle
+    t =    64.46s     Find the "do.end" Button
+    t =    64.81s     Check for interrupting elements affecting "do.end" Button
+    t =    65.20s     Synthesize event
+    t =    65.56s     Wait for probe.teleply.Probe to idle
+    t =    66.60s Tap "do.disc0" Button
+    t =    66.60s     Wait for probe.teleply.Probe to idle
+    t =    66.61s     Find the "do.disc0" Button
+    t =    66.97s     Check for interrupting elements affecting "do.disc0" Button
+    t =    67.32s     Synthesize event
+    t =    67.69s     Wait for probe.teleply.Probe to idle
+    t =    67.72s Tap "do.watch" Button
+    t =    67.72s     Wait for probe.teleply.Probe to idle
+    t =    67.73s     Find the "do.watch" Button
+    t =    68.27s     Check for interrupting elements affecting "do.watch" Button
+    t =    68.59s     Synthesize event
+    t =    68.97s     Wait for probe.teleply.Probe to idle
+    t =    69.01s Swipe down Target Application 'probe.teleply.Probe'
+    t =    69.01s     Wait for probe.teleply.Probe to idle
+    t =    69.08s     Find the Target Application 'probe.teleply.Probe'
+    t =    69.63s     Check for interrupting elements affecting "Probe" Application
+    t =    69.90s     Synthesize event
+    t =    70.40s     Wait for probe.teleply.Probe to idle
+    t =    73.45s Tap "do.stop" Button
+    t =    73.45s     Wait for probe.teleply.Probe to idle
+    t =    73.46s     Find the "do.stop" Button
+    t =    73.79s     Check for interrupting elements affecting "do.stop" Button
+    t =    74.18s     Synthesize event
+    t =    74.52s     Wait for probe.teleply.Probe to idle
+    t =    75.23s Tap "do.end" Button
+    t =    75.23s     Wait for probe.teleply.Probe to idle
+    t =    75.24s     Find the "do.end" Button
+    t =    75.55s     Check for interrupting elements affecting "do.end" Button
+    t =    75.85s     Synthesize event
+    t =    76.22s     Wait for probe.teleply.Probe to idle
+    t =    77.26s Tap "do.disc" Button
+    t =    77.26s     Wait for probe.teleply.Probe to idle
+    t =    77.27s     Find the "do.disc" Button
+    t =    77.66s     Check for interrupting elements affecting "do.disc" Button
+    t =    77.94s     Synthesize event
+    t =    78.28s     Wait for probe.teleply.Probe to idle
+    t =    78.31s Tap "do.watch" Button
+    t =    78.32s     Wait for probe.teleply.Probe to idle
+    t =    78.44s     Find the "do.watch" Button
+    t =    79.17s     Check for interrupting elements affecting "do.watch" Button
+    t =    79.45s     Synthesize event
+    t =    79.84s     Wait for probe.teleply.Probe to idle
+    t =    79.89s Swipe down Target Application 'probe.teleply.Probe'
+    t =    79.89s     Wait for probe.teleply.Probe to idle
+    t =    79.92s     Find the Target Application 'probe.teleply.Probe'
+    t =    80.40s     Check for interrupting elements affecting "Probe" Application
+    t =    80.82s     Synthesize event
+    t =    81.26s     Wait for probe.teleply.Probe to idle
+    t =    84.33s Tap "do.stop" Button
+    t =    84.33s     Wait for probe.teleply.Probe to idle
+    t =    84.35s     Find the "do.stop" Button
+    t =    84.70s     Check for interrupting elements affecting "do.stop" Button
+    t =    85.01s     Synthesize event
+    t =    85.39s     Wait for probe.teleply.Probe to idle
+    t =    85.99s Tap "do.end" Button
+    t =    85.99s     Wait for probe.teleply.Probe to idle
+    t =    86.00s     Find the "do.end" Button
+    t =    86.36s     Check for interrupting elements affecting "do.end" Button
+    t =    86.96s     Synthesize event
+    t =    87.34s     Wait for probe.teleply.Probe to idle
+    t =    88.38s Tap "do.disc0" Button
+    t =    88.38s     Wait for probe.teleply.Probe to idle
+    t =    88.39s     Find the "do.disc0" Button
+    t =    88.72s     Check for interrupting elements affecting "do.disc0" Button
+    t =    89.04s     Synthesize event
+    t =    89.39s     Wait for probe.teleply.Probe to idle
+    t =    89.43s Tap "do.watch" Button
+    t =    89.44s     Wait for probe.teleply.Probe to idle
+    t =    89.45s     Find the "do.watch" Button
+    t =    91.25s     Check for interrupting elements affecting "do.watch" Button
+    t =    92.00s     Synthesize event
+    t =    92.38s     Wait for probe.teleply.Probe to idle
+    t =    92.40s Swipe down Target Application 'probe.teleply.Probe'
+    t =    92.40s     Wait for probe.teleply.Probe to idle
+    t =    92.49s     Find the Target Application 'probe.teleply.Probe'
+    t =    93.81s     Check for interrupting elements affecting "Probe" Application
+    t =    94.31s     Synthesize event
+    t =    94.90s     Wait for probe.teleply.Probe to idle
+    t =    97.65s Tap "do.stop" Button
+    t =    97.66s     Wait for probe.teleply.Probe to idle
+    t =    97.71s     Find the "do.stop" Button
+    t =    98.39s     Check for interrupting elements affecting "do.stop" Button
+    t =    98.90s     Synthesize event
+    t =    99.28s     Wait for probe.teleply.Probe to idle
+    t =   100.41s Tap "do.end" Button
+    t =   100.41s     Wait for probe.teleply.Probe to idle
+    t =   100.42s     Find the "do.end" Button
+    t =   100.72s     Check for interrupting elements affecting "do.end" Button
+    t =   101.11s     Synthesize event
+    t =   101.48s     Wait for probe.teleply.Probe to idle
+    t =   102.50s Tap "do.disc" Button
+    t =   102.50s     Wait for probe.teleply.Probe to idle
+    t =   102.51s     Find the "do.disc" Button
+    t =   102.87s     Check for interrupting elements affecting "do.disc" Button
+    t =   103.33s     Synthesize event
+    t =   103.71s     Wait for probe.teleply.Probe to idle
+    t =   103.74s Tap "do.watch" Button
+    t =   103.74s     Wait for probe.teleply.Probe to idle
+    t =   103.78s     Find the "do.watch" Button
+    t =   104.46s     Check for interrupting elements affecting "do.watch" Button
+    t =   104.85s     Synthesize event
+    t =   105.22s     Wait for probe.teleply.Probe to idle
+    t =   105.24s Swipe down Target Application 'probe.teleply.Probe'
+    t =   105.25s     Wait for probe.teleply.Probe to idle
+    t =   105.29s     Find the Target Application 'probe.teleply.Probe'
+    t =   105.85s     Check for interrupting elements affecting "Probe" Application
+    t =   106.21s     Synthesize event
+    t =   106.72s     Wait for probe.teleply.Probe to idle
+    t =   109.66s Tap "do.stop" Button
+    t =   109.66s     Wait for probe.teleply.Probe to idle
+    t =   109.67s     Find the "do.stop" Button
+    t =   110.01s     Check for interrupting elements affecting "do.stop" Button
+    t =   110.39s     Synthesize event
+    t =   110.76s     Wait for probe.teleply.Probe to idle
+    t =   110.78s Tap "do.end" Button
+    t =   110.78s     Wait for probe.teleply.Probe to idle
+    t =   110.81s     Find the "do.end" Button
+    t =   111.55s     Check for interrupting elements affecting "do.end" Button
+    t =   111.83s     Synthesize event
+    t =   112.18s     Wait for probe.teleply.Probe to idle
+    t =   113.21s Tap "do.disc0" Button
+    t =   113.21s     Wait for probe.teleply.Probe to idle
+    t =   113.22s     Find the "do.disc0" Button
+    t =   113.65s     Check for interrupting elements affecting "do.disc0" Button
+    t =   114.51s     Synthesize event
+    t =   114.90s     Wait for probe.teleply.Probe to idle
+    t =   114.93s Tap "do.watch" Button
+    t =   114.93s     Wait for probe.teleply.Probe to idle
+    t =   114.95s     Find the "do.watch" Button
+    t =   115.59s     Check for interrupting elements affecting "do.watch" Button
+    t =   116.15s     Synthesize event
+    t =   116.50s     Wait for probe.teleply.Probe to idle
+    t =   116.54s Swipe down Target Application 'probe.teleply.Probe'
+    t =   116.54s     Wait for probe.teleply.Probe to idle
+    t =   116.58s     Find the Target Application 'probe.teleply.Probe'
+    t =   117.20s     Check for interrupting elements affecting "Probe" Application
+    t =   117.62s     Synthesize event
+    t =   118.09s     Wait for probe.teleply.Probe to idle
+    t =   121.23s Tap "do.stop" Button
+    t =   121.23s     Wait for probe.teleply.Probe to idle
+    t =   121.24s     Find the "do.stop" Button
+    t =   121.59s     Check for interrupting elements affecting "do.stop" Button
+    t =   122.04s     Synthesize event
+    t =   122.40s     Wait for probe.teleply.Probe to idle
+    t =   122.44s Tap "do.end" Button
+    t =   122.44s     Wait for probe.teleply.Probe to idle
+    t =   122.51s     Find the "do.end" Button
+    t =   123.14s     Check for interrupting elements affecting "do.end" Button
+    t =   123.50s     Synthesize event
+    t =   123.88s     Wait for probe.teleply.Probe to idle
+    t =   124.90s Tap "do.disc" Button
+    t =   124.90s     Wait for probe.teleply.Probe to idle
+    t =   124.91s     Find the "do.disc" Button
+    t =   125.24s     Check for interrupting elements affecting "do.disc" Button
+    t =   125.69s     Synthesize event
+    t =   126.07s     Wait for probe.teleply.Probe to idle
+    t =   126.13s Tap "do.watch" Button
+    t =   126.13s     Wait for probe.teleply.Probe to idle
+    t =   126.14s     Find the "do.watch" Button
+    t =   126.74s     Check for interrupting elements affecting "do.watch" Button
+    t =   127.15s     Synthesize event
+    t =   127.51s     Wait for probe.teleply.Probe to idle
+    t =   127.52s Swipe down Target Application 'probe.teleply.Probe'
+    t =   127.52s     Wait for probe.teleply.Probe to idle
+    t =   127.59s     Find the Target Application 'probe.teleply.Probe'
+    t =   128.20s     Check for interrupting elements affecting "Probe" Application
+    t =   128.51s     Synthesize event
+    t =   128.94s     Wait for probe.teleply.Probe to idle
+    t =   131.88s Tap "do.stop" Button
+    t =   131.88s     Wait for probe.teleply.Probe to idle
+    t =   131.89s     Find the "do.stop" Button
+    t =   132.21s     Check for interrupting elements affecting "do.stop" Button
+    t =   132.59s     Synthesize event
+    t =   132.95s     Wait for probe.teleply.Probe to idle
+    t =   132.99s Tap "do.end" Button
+    t =   132.99s     Wait for probe.teleply.Probe to idle
+    t =   133.03s     Find the "do.end" Button
+    t =   133.87s     Check for interrupting elements affecting "do.end" Button
+    t =   134.35s     Synthesize event
+    t =   134.73s     Wait for probe.teleply.Probe to idle
+    t =   135.76s Tap "do.disc0" Button
+    t =   135.76s     Wait for probe.teleply.Probe to idle
+    t =   135.77s     Find the "do.disc0" Button
+    t =   136.08s     Check for interrupting elements affecting "do.disc0" Button
+    t =   136.57s     Synthesize event
+    t =   136.92s     Wait for probe.teleply.Probe to idle
+    t =   136.96s Tap "do.watch" Button
+    t =   136.96s     Wait for probe.teleply.Probe to idle
+    t =   136.99s     Find the "do.watch" Button
+    t =   137.65s     Check for interrupting elements affecting "do.watch" Button
+    t =   138.08s     Synthesize event
+    t =   138.43s     Wait for probe.teleply.Probe to idle
+    t =   138.51s Swipe down Target Application 'probe.teleply.Probe'
+    t =   138.51s     Wait for probe.teleply.Probe to idle
+    t =   138.55s     Find the Target Application 'probe.teleply.Probe'
+    t =   139.05s     Check for interrupting elements affecting "Probe" Application
+    t =   139.48s     Synthesize event
+    t =   139.92s     Wait for probe.teleply.Probe to idle
+    t =   142.64s Tap "do.stop" Button
+    t =   142.64s     Wait for probe.teleply.Probe to idle
+    t =   142.65s     Find the "do.stop" Button
+    t =   142.99s     Check for interrupting elements affecting "do.stop" Button
+    t =   143.35s     Synthesize event
+    t =   143.72s     Wait for probe.teleply.Probe to idle
+    t =   143.76s Tap "do.end" Button
+    t =   143.76s     Wait for probe.teleply.Probe to idle
+    t =   143.79s     Find the "do.end" Button
+    t =   144.60s     Check for interrupting elements affecting "do.end" Button
+    t =   144.97s     Synthesize event
+    t =   145.33s     Wait for probe.teleply.Probe to idle
+    t =   146.35s Tap "do.disc" Button
+    t =   146.36s     Wait for probe.teleply.Probe to idle
+    t =   146.37s     Find the "do.disc" Button
+    t =   146.88s     Check for interrupting elements affecting "do.disc" Button
+    t =   147.38s     Synthesize event
+    t =   147.73s     Wait for probe.teleply.Probe to idle
+    t =   147.79s Tap "do.watch" Button
+    t =   147.79s     Wait for probe.teleply.Probe to idle
+    t =   147.82s     Find the "do.watch" Button
+    t =   148.76s     Check for interrupting elements affecting "do.watch" Button
+    t =   149.13s     Synthesize event
+    t =   149.50s     Wait for probe.teleply.Probe to idle
+    t =   149.55s Swipe down Target Application 'probe.teleply.Probe'
+    t =   149.55s     Wait for probe.teleply.Probe to idle
+    t =   149.58s     Find the Target Application 'probe.teleply.Probe'
+    t =   150.21s     Check for interrupting elements affecting "Probe" Application
+    t =   150.55s     Synthesize event
+    t =   151.03s     Wait for probe.teleply.Probe to idle
+    t =   153.82s Tap "do.stop" Button
+    t =   153.82s     Wait for probe.teleply.Probe to idle
+    t =   153.83s     Find the "do.stop" Button
+    t =   154.15s     Check for interrupting elements affecting "do.stop" Button
+    t =   154.47s     Synthesize event
+    t =   154.84s     Wait for probe.teleply.Probe to idle
+    t =   154.87s Tap "do.end" Button
+    t =   154.87s     Wait for probe.teleply.Probe to idle
+    t =   154.92s     Find the "do.end" Button
+    t =   155.54s     Check for interrupting elements affecting "do.end" Button
+    t =   155.91s     Synthesize event
+    t =   156.27s     Wait for probe.teleply.Probe to idle
+    t =   157.28s Tap "do.disc0" Button
+    t =   157.29s     Wait for probe.teleply.Probe to idle
+    t =   157.29s     Find the "do.disc0" Button
+    t =   157.69s     Check for interrupting elements affecting "do.disc0" Button
+    t =   158.03s     Synthesize event
+    t =   158.39s     Wait for probe.teleply.Probe to idle
+    t =   158.43s Tap "do.watch" Button
+    t =   158.43s     Wait for probe.teleply.Probe to idle
+    t =   158.50s     Find the "do.watch" Button
+    t =   159.10s     Check for interrupting elements affecting "do.watch" Button
+    t =   159.48s     Synthesize event
+    t =   159.86s     Wait for probe.teleply.Probe to idle
+    t =   160.00s Swipe down Target Application 'probe.teleply.Probe'
+    t =   160.00s     Wait for probe.teleply.Probe to idle
+    t =   160.02s     Find the Target Application 'probe.teleply.Probe'
+    t =   160.48s     Check for interrupting elements affecting "Probe" Application
+    t =   160.85s     Synthesize event
+    t =   161.35s     Wait for probe.teleply.Probe to idle
+    t =   164.09s Tap "do.stop" Button
+    t =   164.09s     Wait for probe.teleply.Probe to idle
+    t =   164.10s     Find the "do.stop" Button
+    t =   164.46s     Check for interrupting elements affecting "do.stop" Button
+    t =   164.78s     Synthesize event
+    t =   165.15s     Wait for probe.teleply.Probe to idle
+    t =   165.16s Tap "do.end" Button
+    t =   165.16s     Wait for probe.teleply.Probe to idle
+    t =   165.20s     Find the "do.end" Button
+    t =   166.03s     Check for interrupting elements affecting "do.end" Button
+    t =   166.37s     Synthesize event
+    t =   166.73s     Wait for probe.teleply.Probe to idle
+    t =   167.75s Tap "do.disc" Button
+    t =   167.75s     Wait for probe.teleply.Probe to idle
+    t =   167.77s     Find the "do.disc" Button
+    t =   168.12s     Check for interrupting elements affecting "do.disc" Button
+    t =   168.54s     Synthesize event
+    t =   168.90s     Wait for probe.teleply.Probe to idle
+    t =   168.93s Tap "do.watch" Button
+    t =   168.93s     Wait for probe.teleply.Probe to idle
+    t =   169.10s     Find the "do.watch" Button
+    t =   169.74s     Check for interrupting elements affecting "do.watch" Button
+    t =   170.09s     Synthesize event
+    t =   170.44s     Wait for probe.teleply.Probe to idle
+    t =   170.49s Swipe down Target Application 'probe.teleply.Probe'
+    t =   170.49s     Wait for probe.teleply.Probe to idle
+    t =   170.52s     Find the Target Application 'probe.teleply.Probe'
+    t =   171.01s     Check for interrupting elements affecting "Probe" Application
+    t =   171.30s     Synthesize event
+    t =   171.75s     Wait for probe.teleply.Probe to idle
+    t =   174.69s Tap "do.stop" Button
+    t =   174.69s     Wait for probe.teleply.Probe to idle
+    t =   174.70s     Find the "do.stop" Button
+    t =   175.21s     Check for interrupting elements affecting "do.stop" Button
+    t =   175.58s     Synthesize event
+    t =   175.95s     Wait for probe.teleply.Probe to idle
+    t =   175.98s Tap "do.end" Button
+    t =   175.98s     Wait for probe.teleply.Probe to idle
+    t =   176.02s     Find the "do.end" Button
+    t =   176.61s     Check for interrupting elements affecting "do.end" Button
+    t =   176.93s     Synthesize event
+    t =   177.37s     Wait for probe.teleply.Probe to idle
+    t =   178.42s Tap "do.disc0" Button
+    t =   178.42s     Wait for probe.teleply.Probe to idle
+    t =   178.43s     Find the "do.disc0" Button
+    t =   178.75s     Check for interrupting elements affecting "do.disc0" Button
+    t =   179.05s     Synthesize event
+    t =   179.42s     Wait for probe.teleply.Probe to idle
+    t =   179.45s Tap "do.watch" Button
+    t =   179.45s     Wait for probe.teleply.Probe to idle
+    t =   179.47s     Find the "do.watch" Button
+    t =   180.03s     Check for interrupting elements affecting "do.watch" Button
+    t =   180.44s     Synthesize event
+    t =   180.83s     Wait for probe.teleply.Probe to idle
+    t =   180.85s Swipe down Target Application 'probe.teleply.Probe'
+    t =   180.85s     Wait for probe.teleply.Probe to idle
+    t =   180.92s     Find the Target Application 'probe.teleply.Probe'
+    t =   181.42s     Check for interrupting elements affecting "Probe" Application
+    t =   181.80s     Synthesize event
+    t =   182.29s     Wait for probe.teleply.Probe to idle
+    t =   185.07s Tap "do.stop" Button
+    t =   185.07s     Wait for probe.teleply.Probe to idle
+    t =   185.07s     Find the "do.stop" Button
+    t =   185.65s     Check for interrupting elements affecting "do.stop" Button
+    t =   186.03s     Synthesize event
+    t =   186.39s     Wait for probe.teleply.Probe to idle
+    t =   186.44s Tap "do.end" Button
+    t =   186.44s     Wait for probe.teleply.Probe to idle
+    t =   186.54s     Find the "do.end" Button
+    t =   187.04s     Check for interrupting elements affecting "do.end" Button
+    t =   187.42s     Synthesize event
+    t =   187.78s     Wait for probe.teleply.Probe to idle
+    t =   188.85s Tear Down
+Test Case '-[ProbeTests.ProbeTests testFinalDisc]' passed (190.110 seconds).
+Test Suite 'ProbeTests' passed at 2026-12-27 22:23:28.406.
+	 Executed 1 test, with 0 failures (0 unexpected) in 190.110 (190.117) seconds
+Test Suite 'ProbeTests.xctest' passed at 2026-12-27 22:23:28.408.
+	 Executed 1 test, with 0 failures (0 unexpected) in 190.110 (190.120) seconds
+Test Suite 'Selected tests' passed at 2026-12-27 22:23:28.410.
+	 Executed 1 test, with 0 failures (0 unexpected) in 190.110 (190.124) seconds
+2026-12-27 22:23:29.569 xcodebuild[12380:43685] [MT] IDETestOperationsObserverDebug: 291.269 elapsed -- Testing started completed.
+2026-12-27 22:23:29.687 xcodebuild[12380:43685] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-27 22:23:29.693 xcodebuild[12380:43685] [MT] IDETestOperationsObserverDebug: 291.298 sec, +291.298 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/_temp/probe/Logs/Test/Test-Probe-2026.12.27_22-16-13-+0000.xcresult
+
+** TEST SUCCEEDED **
+
+Testing started
