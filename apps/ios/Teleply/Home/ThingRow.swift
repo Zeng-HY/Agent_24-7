@@ -107,7 +107,7 @@ struct ThingRow: View, Equatable {
     }
 
     private var filesLabel: String {
-        Labels.pick("全部 \(thing.made.count) 份文件", english: "All \(thing.made.count) files")
+        LF("全部 %lld 份文件", thing.made.count)
     }
 
     private var title: some View {

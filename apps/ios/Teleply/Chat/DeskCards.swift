@@ -327,8 +327,8 @@ private struct DeskWaiting: View {
             Button("结束这条命令，马上插话") {
                 if current(words) { ending = Command(item: words, turn: chat.control.turn, key: key) }
             }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 44))
-                .disabled(chat.killing)
+            .buttonStyle(PillStyle(kind: .text, minHeight: 44))
+            .disabled(chat.killing)
         }
     }
 
@@ -531,9 +531,10 @@ private struct DeskCardView: View {
                     let label = L(option.label)
                     let title = sure == option.key && idle ? LF("再点一次，%@", label) : label
                     Text(verbatim: label)
-                        .opacity(0)
+                        .opacity(title == label ? 1 : 0)
+                        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
                         .overlay(alignment: .leading) {
-                            Text(verbatim: title).lineLimit(2).minimumScaleFactor(0.6)
+                            if title != label { Text(verbatim: title).lineLimit(2).minimumScaleFactor(0.6) }
                         }
                         .accessibilityLabel(Text(verbatim: title))
                         .buttonFont()
@@ -614,6 +615,7 @@ struct DeskChips: View {
     let model: AppModel
     let rec: DeskRecord
     let narrow: Bool
+    let owner: Int
     /// The permission that asks before it is taken.
     @State private var asking: DeskValue?
 
@@ -644,7 +646,10 @@ struct DeskChips: View {
             .accessibilityLabel(Text("权限：\(permission.label)"))
             .alert(LF("确认改成「%@」？", asking?.label ?? ""), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { value in
                 Button("取消", role: .cancel) {}
-                Button("确认选择此权限") { choose(["permission": DeskPick(value.value, value.label)], confirmed: true) }
+                Button("确认选择此权限") {
+                    guard model.desk.choices(rec.key)?.permissions.contains(value) == true else { return }
+                    choose(["permission": DeskPick(value.value, value.label)], confirmed: true)
+                }
             } message: { value in
                 Text(verbatim: value.hint)
             }
@@ -652,7 +657,10 @@ struct DeskChips: View {
     }
 
     private func choose(_ picks: [String: DeskPick], confirmed: Bool = false) {
-        model.onDesk { await $0.set(rec.key, picks, confirmed: confirmed).value }
+        model.deskAction(owner) { desk in
+            guard desk.record(of: model.conversation.key)?.key == rec.key else { return DeskOutcome(false) }
+            return await desk.set(rec.key, picks, confirmed: confirmed).value
+        }
     }
 
     @ViewBuilder

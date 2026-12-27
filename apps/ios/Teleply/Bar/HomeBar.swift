@@ -53,8 +53,7 @@ struct HomeBar: View {
         .accessibilityIdentifier("home.bar")
         .onChange(of: stage.busy) { _, busy in held = busy ? asks : nil }
         .onChange(of: model.homePlace) { held = nil; confirmation = nil }
-        .alert(Labels.pick("上一条可能已执行，仍要发送修改后的内容吗？",
-                           english: "The original may have run. Send the edited message too?"),
+        .alert(L("上一条可能已执行，仍要发送修改后的内容吗？"),
                isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
                presenting: confirmation) { proposed in
             Button("取消", role: .cancel) {}

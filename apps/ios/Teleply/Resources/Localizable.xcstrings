@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "上一条可能已执行，仍要发送修改后的内容吗？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original may have run. Send the edited message too?"
+          }
+        }
+      }
+    },
+    "全部 %lld 份文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All %lld files"
+          }
+        }
+      }
+    },
     "先策划": {
       "localizations": {
         "en": {

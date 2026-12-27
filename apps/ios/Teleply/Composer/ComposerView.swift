@@ -607,7 +607,7 @@ struct ComposerCard: View {
         let generic = model.isGeneric(app)
         return Group {
             if let rec, rec.pick("model") != nil {
-                DeskChips(model: model, rec: rec, narrow: narrow)
+                DeskChips(model: model, rec: rec, narrow: narrow, owner: model.desk.bindingID)
                     .id(model.conversation.key)
                 // 计划, ∞, 目标 and 压缩 go the way they always went.
                 if app == "codex", !chipAway(app: app, raw: raw) { codexControls(narrow: narrow) }

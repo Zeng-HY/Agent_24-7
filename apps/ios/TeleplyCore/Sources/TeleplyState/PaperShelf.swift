@@ -18,13 +18,16 @@ public final class PaperShelf {
     @ObservationIgnored let pacer: any Pacer
     @ObservationIgnored let now: @Sendable () -> Int64
 
-    private nonisolated struct Snapshot: Codable {
+    private nonisolated struct Snapshot: Codable, Sendable {
         var v = 1
         var older: Bool
         var rows: [JSONValue]
         var faces: [String: PaperFace]
     }
 
+    // Versions belong to one feed run. Never keep the source book, previews or answers to diff the next frame.
+    @ObservationIgnored private var run = ""
+    @ObservationIgnored private var versions: [String: Int64] = [:]
     @ObservationIgnored private var owner: ChatKey?
     @ObservationIgnored private var saving = false
     @ObservationIgnored private var loading: Task<Void, Never>?
@@ -48,6 +51,8 @@ public final class PaperShelf {
         loading?.cancel()
         flush()
         owner = next
+        run = ""
+        versions = [:]
         book = DeskBook()
         faces = [:]
         older = false
@@ -85,7 +90,7 @@ public final class PaperShelf {
     }
 
     // Explicit allowlist: a future field of DeskItem may contain an answer too.
-    private func rowJSON(_ row: DeskRow) -> JSONValue {
+    private nonisolated static func rowJSON(_ row: DeskRow) -> JSONValue {
         let items: [JSONValue] = row.items.map { item in
             ["key": .string(item.key), "app": .string(item.app), "title": .string(item.title), "matter": .string(item.matter),
              "at": .number(Double(item.at)), "parent": .string(item.parent), "by": .string(item.by), "kind": .string(item.kind)]
@@ -99,18 +104,105 @@ public final class PaperShelf {
         guard timer != nil, let owner else { return }
         timer?.cancel()
         timer = nil
-        let snapshot = Snapshot(older: older, rows: book.list.map { rowJSON($0) }, faces: faces)
+        // Only the already redacted, bounded values may cross to the writer.
+        let page = book, kept = faces, old = older
         guard saving, let store else {
-            memory[owner] = snapshot
+            memory[owner] = Snapshot(older: old, rows: page.list.map(Self.rowJSON), faces: kept)
             return
         }
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        let text = String(decoding: data, as: UTF8.self)
         lastWrite = now()
-        writing = Task { [writing] in
+        writing = Task.detached(priority: .utility) { [writing] in
             await writing?.value
+            let snapshot = Snapshot(older: old, rows: page.list.map(Self.rowJSON), faces: kept)
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            let text = String(decoding: data, as: UTF8.self)
             await store.setDetail(scope: owner.scope, device: owner.device, app: owner.app, chat: owner.chat, kind: "snapshot", value: text)
         }
+    }
+
+    // DeskBook exposes no row delta. Compare just the visible prefix, ignoring line without
+    // copying the items array. Only materialize a new order when rows move, appear or disappear.
+    private func updateRows(_ source: DeskBook) -> Bool {
+        var page = book
+        var changed = !page.ready
+        page.ready = true
+        var count = 0
+        for id in source.order {
+            guard let row = source.rows[id] else { continue }
+            if count == page.order.count || page.order[count] != id {
+                page.order.removeLast(page.order.count - count)
+                page.order.append(id)
+                changed = true
+            }
+            if !matches(row, page.rows[id]) {
+                var clean = row
+                for i in clean.items.indices where !clean.items[i].line.isEmpty {
+                    clean.items[i].line = ""
+                }
+                page.rows[id] = clean
+                changed = true
+            }
+            count += 1
+            if count == 120 { break }
+        }
+        if count < page.order.count {
+            page.order.removeLast(page.order.count - count)
+            changed = true
+        }
+        guard changed else { return false }
+        if page.rows.count > count {
+            let ids = Set(page.order)
+            page.rows = page.rows.filter { ids.contains($0.key) }
+        }
+        book = page
+        return true
+    }
+
+    private func matches(_ row: DeskRow, _ saved: DeskRow?) -> Bool {
+        guard let saved, row.id == saved.id, row.name == saved.name, row.kind == saved.kind,
+              row.at == saved.at, row.pinned == saved.pinned, row.rank == saved.rank,
+              row.count == saved.count, row.apps == saved.apps, row.items.count == saved.items.count else { return false }
+        for i in row.items.indices {
+            var item = row.items[i]
+            item.line = ""
+            if item != saved.items[i] { return false }
+        }
+        return true
+    }
+
+    private func updateFaces(_ source: DeskBook, rowsChanged: Bool, record: (String) -> DeskRecord?) -> Bool {
+        if run != source.run {
+            run = source.run
+            versions = [:]
+        }
+        // Running records always reuse the saved face. A waiting, finished plan may
+        // already be answered locally, so use DeskLink's effective record for it.
+        if !rowsChanged && !source.live.contains(where: { key, rec in
+            rec.rests || (!rec.active && versions[key] != rec.v)
+        }) { return false }
+
+        var kept: [String: PaperFace] = [:]
+        var next: [String: Int64] = [:]
+        for row in book.list {
+            for item in row.items where kept.count < 400 {
+                let key = item.key
+                let raw = source.live[key]
+                if let raw, !raw.active { next[key] = raw.v }
+                if let raw, raw.active ? !raw.rests : versions[key] == raw.v {
+                    kept[key] = faces[key]
+                } else if let rec = record(key), !rec.active {
+                    let face = paperFace(name: row.name, item: item, record: rec, kept: faces[key])
+                    if case .letter = face { continue }
+                    kept[key] = face
+                } else {
+                    kept[key] = faces[key]
+                }
+            }
+        }
+        versions = next
+        guard faces != kept else { return false }
+        faces = kept
+        return true
     }
 
     /// The computer's picture changed: remembered a moment later, at most every ten seconds.
@@ -126,27 +218,9 @@ public final class PaperShelf {
             }
         }
         if book.ready {
-            var copy = DeskBook()
-            copy.ready = true
-            var kept: [String: PaperFace] = [:]
-            for var row in book.list.prefix(120) {
-                for i in row.items.indices {
-                    row.items[i].line = ""
-                    let item = row.items[i]
-                    guard kept.count < 400 else { continue }
-                    if let rec = record(item.key) {
-                        let face = paperFace(name: row.name, item: item, record: rec, kept: faces[item.key])
-                        if case .letter = face { continue }
-                        kept[item.key] = face
-                    } else {
-                        kept[item.key] = faces[item.key]
-                    }
-                }
-                copy.rows[row.id] = row
-                copy.order.append(row.id)
-            }
-            if self.book != copy { self.book = copy; changed = true }
-            if faces != kept { faces = kept; changed = true }
+            let rowsChanged = updateRows(book)
+            let facesChanged = updateFaces(book, rowsChanged: rowsChanged, record: record)
+            changed = changed || rowsChanged || facesChanged
         }
         guard changed, timer == nil else { return }
         let deadline = max(now() + 1_000, (lastWrite ?? .min) + 10_000)

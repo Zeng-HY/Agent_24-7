@@ -339,6 +339,18 @@ struct DeskLinkTests {
         #expect(await soon { link.record("codex:a")?.cards.count == 1 }, "still there after eight seconds: it was not taken")
     }
 
+    @Test func onlyTheAnsweredVersionStaysHiddenAfterReconnecting() async {
+        let link = await linked(DeskComputer.asking)
+        computer.answers { _, _ in DeskComputer.yes() }
+        #expect(await link.answer("codex:a", "codex:a:q", DeskSay(option: "1"), pendingID: "p1").ok)
+        await bring(link, "snapshot", DeskComputer.picture([], seq: 2))
+        await bring(link, "snapshot", DeskComputer.picture([DeskComputer.asking], seq: 3))
+        #expect(link.record("codex:a")?.cards.isEmpty == true)
+        let next = DeskComputer.asking.replacingOccurrences(of: "p1", with: "p2")
+        await bring(link, "snapshot", DeskComputer.picture([next], seq: 4))
+        #expect(link.record("codex:a")?.cards.first?.id == "p2")
+    }
+
     @Test func aLostAnswerKeepsItsNumberAndAChangedCardIsShown() async {
         let link = await linked(DeskComputer.asking)
         computer.answers { _, _ in throw DeskComputer.Cut() }

@@ -184,12 +184,12 @@ struct HomeChoices: View {
             .scaledFont(16, .semibold)
             .multilineTextAlignment(.center)
             .accessibilityLabel(Text(verbatim: title ?? label))
-        .foregroundStyle(ink)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, minHeight: 46)
-        .background(primary ? Look.onBlack : Look.button, in: RoundedRectangle(cornerRadius: 23))
-        .contentShape(Rectangle())
+            .foregroundStyle(ink)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(primary ? Look.onBlack : Look.button, in: RoundedRectangle(cornerRadius: 23))
+            .contentShape(Rectangle())
     }
 
     private func answer(_ key: String, dangerous: Bool = false) {

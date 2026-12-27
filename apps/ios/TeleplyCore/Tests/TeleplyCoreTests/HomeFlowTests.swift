@@ -144,7 +144,127 @@ struct HomeFlowTests {
         #expect(await model.deliver(words) == nil)
         let saved = await store.submissions(key)
         #expect(saved.map(\.request) == [id])
-        #expect(bodies("codex/send").count == 2)
+        #expect(bodies("codex/send").count == 1)
+    }
+
+    @Test func homeDraftNeverTravelsWithAChangedRecipient() async throws {
+        let model = try model()
+        let box = model.sayBox
+        let a = SayTarget.chat(item, quote: "")
+        let b = SayTarget.chat(DeskItem(key: "codex:b", title: item.title), quote: "")
+        let first = try #require(box.address(a))
+        box[first] = "only A"
+        box.append("voice B", to: b)
+        box.append("edited", to: b)
+        let second = try #require(box.address(b))
+        #expect(box[second] == "voice B edited")
+        #expect(!box.sendDraft(first, to: b))
+        #expect(box.sendDraft(second, to: b))
+        #expect(await soon { !bodies("codex/send").isEmpty })
+        let sent = try #require(bodies("codex/send").first)
+        #expect(sent["id"].string() == "b" && sent["text"].string() == "voice B edited")
+        #expect(box[first] == "only A")
+        #expect(box.address(.chat(DeskItem(key: item.key, title: "renamed"), quote: "")) == first)
+        let question = try #require(box.address(.answer(item, qid: "one")))
+        box[question] = "answer"
+        #expect(question != first && question != box.address(.answer(item, qid: "two")))
+        #expect(box.address(.hand(item, to: "claude", quote: "")) != box.address(.hand(item, to: "deepseek", quote: "")))
+        #expect(box.address(.fresh(app: "claude", folder: "p", projectless: false)) !=
+                box.address(.fresh(app: "claude", folder: "q", projectless: false)))
+        model.scope = "other"
+        #expect(!box.sendDraft(first, to: a))
+        model.scope = key.scope
+        model.device = Computer(id: "other", label: "Desk", connectable: true)
+        #expect(!box.sendDraft(first, to: a))
+        model.device = Computer(id: pc, label: "Desk", connectable: true)
+        #expect(box.address(a) == first && box[first] == "only A")
+    }
+
+    @Test(arguments: [false, true])
+    func lostReplyChecksReceiptBeforeRetry(edit: Bool) async throws {
+        let model = try model()
+        let box = model.sayBox
+        let target = SayTarget.chat(item, quote: "quote")
+        let address = try #require(box.address(target))
+        box[address] = "other unsent words"
+        computer.answers { route, body in
+            if route.hasSuffix("/codex/send") { throw DeskComputer.Cut() }
+            return DeskComputer.yes(#","request_id":"\#(body["request_id"].string())","state":"accepted""#)
+        }
+        box.propose(target, "once", open: false, wait: false)
+        #expect(await soon { box.words?.uncertain == true })
+        let lost = try #require(box.words)
+        if edit {
+            #expect(box.edit(lost))
+            #expect(box[address] == "once")
+            box[address] = "changed"
+            #expect(box.needsConfirmation(address))
+            #expect(!box.sendDraft(address, to: target))
+            box[address] = " once\n"
+            #expect(!box.needsConfirmation(address))
+            #expect(box.sendDraft(address, to: target))
+        } else {
+            box.retry()
+        }
+        #expect(await soon { box.sent?.id == lost.id })
+        #expect(box[address] == "other unsent words")
+        #expect(bodies("codex/send").count == 1)
+        #expect(bodies("codex/receipt").map { $0["request_id"].string() } == [lost.id])
+        let saved = await store.submissions(key)
+        #expect(saved.count == 1 && saved.first?.request == lost.id)
+    }
+
+    @Test func editedOriginalReplaysIntentAndTimestampWhenReceiptIsUnavailable() async throws {
+        let model = try model()
+        let box = model.sayBox
+        let target = SayTarget.chat(item, quote: "excerpt")
+        box.propose(target, "once", open: false, wait: false)
+        #expect(await soon { box.words?.uncertain == true })
+        let lost = try #require(box.words)
+        #expect(box.edit(lost))
+        let address = try #require(box.address(target))
+        await time.advance(200)
+        model.desk.take(DeskFrame(name: "snapshot", data: jsonValue(DeskComputer.picture([DeskComputer.rec("done", 2)], seq: 2))), pc)
+        computer.answers { route, body in
+            if route.hasSuffix("/codex/receipt") { throw DeskComputer.Cut() }
+            return DeskComputer.yes(#","request_id":"\#(body["request_id"].string())","accepted":true"#)
+        }
+        #expect(box.sendDraft(address, to: target))
+        #expect(await soon { box.sent?.id == lost.id })
+        let posts = bodies("codex/send")
+        #expect(posts.count == 2 && posts.first == posts.last)
+    }
+
+    @Test(arguments: [false, true])
+    func handReplaysFrozenParentAndQuote(edit: Bool) async throws {
+        let model = try model(DeskComputer.rec("done", 1, #","cwd":"old""#))
+        let box = model.sayBox
+        let target = SayTarget.hand(item, to: "claude", quote: "")
+        computer.answers { route, _ in
+            if route == "said" { return DeskComputer.yes(#","text":"first answer""#) }
+            throw DeskComputer.Cut()
+        }
+        box.propose(target, "review", open: false, wait: false)
+        #expect(await soon { box.words?.uncertain == true })
+        let lost = try #require(box.words)
+        let next = DeskComputer.rec("done", 2, #","cwd":"new","latest":"new answer""#)
+        model.desk.take(DeskFrame(name: "snapshot", data: jsonValue(DeskComputer.picture([next], seq: 2))), pc)
+        computer.answers { route, _ in
+            if route == "said" { return DeskComputer.yes(#","text":"new answer""#) }
+            return DeskComputer.yes(#","id":"child","app":"claude","repeated":true"#)
+        }
+        if edit {
+            #expect(box.edit(lost))
+            let address = try #require(box.address(target))
+            #expect(box.sendDraft(address, to: target))
+        } else {
+            box.retry()
+        }
+        #expect(await soon { box.sent?.id == lost.id })
+        let posts = bodies("console/sidechat/create")
+        #expect(posts.count == 2 && posts.first == posts.last)
+        #expect(posts.first?["quote"].string() == "first answer" && bodies("desk/said").count == 1)
+        #expect(model.chats.filter { $0.id == "child" && $0.parent == "a" }.count == 1)
     }
 
     @Test func answersOnlyWhileTheCardIsHere() async throws {

@@ -49,6 +49,7 @@ public final class DeskLink {
     @ObservationIgnored private var requests: [String: [Data: String]] = [:]
     /// A delayed action or response must not cross a change of account or computer, even on a round trip.
     public private(set) var bindingID = 0
+    @ObservationIgnored private var accepted: [String: String] = [:]
     @ObservationIgnored private var stopping: [String: Int] = [:]
     @ObservationIgnored private var queueing: Set<[String]> = []
     @ObservationIgnored private var settling: [String: [Int: Task<DeskOutcome, Never>]] = [:]
@@ -139,6 +140,7 @@ public final class DeskLink {
         menus = [:]
         bindingID += 1
         requests = [:]
+        accepted = [:]
         stopping = [:]
         queueing = []
         settling = [:]
@@ -244,15 +246,19 @@ public final class DeskLink {
                 after.halted[key] = nil
                 stopping[key] = nil
             }
-            // "again" may arrive in a reconnect snapshot while the retry is still in flight.
-            for card in rec.cards where card.again {
-                after.sending[card.qid] = clicks.sending[card.qid]
+            for card in rec.cards {
+                // The eight-second mask survives a gap in the feed, never a replacement card.
+                if let id = accepted[card.qid], card.again || card.id != id {
+                    after.answered[card.qid] = nil
+                    accepted[card.qid] = nil
+                }
+                // "again" may arrive in a reconnect snapshot while the retry is still in flight.
+                if card.again { after.sending[card.qid] = clicks.sending[card.qid] }
             }
         }
-        for (key, old) in book.live where old != next.live[key] {
+        for (key, old) in book.live where !old.cards.isEmpty && old != next.live[key] {
             for card in old.cards where next.live[key]?.cards.contains(where: { $0.qid == card.qid && $0.id == card.id }) != true {
                 after.sending[card.qid] = nil
-                after.answered[card.qid] = nil
                 requests[card.qid] = nil
             }
         }
@@ -364,7 +370,7 @@ public final class DeskLink {
             // A button that only turns the pages of a card leaves the question open: its next card has another id.
             if current {
                 requests[qid] = nil
-                if !(reply.ok && say.option.hasPrefix("nav:")) { away(qid) }
+                if !(reply.ok && say.option.hasPrefix("nav:")) { away(card) }
             }
             let words = reply.ok ? reply.data["text"].string() : reply.words
             return DeskOutcome(reply.ok, !reply.ok && words.isEmpty ? gone : words, reason: reply.reason)
@@ -380,11 +386,17 @@ public final class DeskLink {
         return refused(reply, lost, offline: lost)
     }
 
-    private func away(_ qid: String) {
+    private func away(_ card: DeskCard) {
         number += 1
-        let mine = number
+        let mine = number, qid = card.qid
+        accepted[qid] = card.id
         clicks.answered[qid] = mine
-        _ = later(.seconds(8)) { if $0.clicks.answered[qid] == mine { $0.clicks.answered[qid] = nil } }
+        _ = later(.seconds(8)) {
+            if $0.clicks.answered[qid] == mine {
+                $0.clicks.answered[qid] = nil
+                $0.accepted[qid] = nil
+            }
+        }
     }
 
     /// Model, effort, speed, permission. Shown at the tap, taken back with the reason when the assistant does not take it. Of
