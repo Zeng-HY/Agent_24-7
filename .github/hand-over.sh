@@ -1,13 +1,16 @@
 #!/bin/bash
-# Puts what a job of ios-check.yml found (its log, its pictures) on a branch of its own, one commit that replaces the last one.
+# Puts what a step of ios-check.yml found (results/$WHAT: its log, its pictures) on a branch of its own, one commit that replaces the last one.
 set -euo pipefail
-cd "$RUNNER_TEMP/results"
+mkdir -p "$RUNNER_TEMP/results/$WHAT"
+cd "$RUNNER_TEMP/results/$WHAT"
 for log in *.log; do
   [ -f "$log" ] || continue
-  grep -nE "error:|✘|recorded an issue|Fatal error|failed after|\*\* .* \*\*" "$log" | sort -u -t: -k2 | head -400 > "${log%.log}.errors.txt" || true
+  # "::error" is how xcbeautify writes an error on GitHub.
+  grep -nE "::error|error:|✘|✖|recorded an issue|Fatal error|failed after|\*\* .* \*\*" "$log" | sort -u -t: -k2 | head -400 > "${log%.log}.errors.txt" || true
   if [ "$(wc -c < "$log")" -gt 20000000 ]; then tail -c 20000000 "$log" > "$log.end" && mv "$log.end" "$log"; fi
 done
 printf '%s\n%s\n' "$GITHUB_SHA" "$ENDED" > state.txt
+rm -rf .git
 git init -q .
 git checkout -q -b results
 git add -A

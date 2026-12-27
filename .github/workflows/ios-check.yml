@@ -1,6 +1,8 @@
-# Compiles the native iPhone app (apps/ios), runs its tests and draws its pages on GitHub's own Mac machines, which cost nothing for a
+# Compiles the native iPhone app (apps/ios), runs its tests and draws its pages on GitHub's own machines, which cost nothing for a
 # public repository. Only a push to ios-desk-check starts it, and it never signs, uploads or publishes an app. What it found goes to
 # branches named ios-desk-results-*, so that it can be read with git alone.
+# Macs are scarce at GitHub: a job that gets none within 15 minutes is dropped. So the core is tested on Linux, and only two Macs are
+# asked for; each one compiles the app itself, walks through it on one phone after another, and hands over after every one.
 name: iPhone check
 on:
   push:
@@ -12,40 +14,42 @@ concurrency:
   cancel-in-progress: true
 jobs:
   core:
-    name: TeleplyCore and its tests
-    runs-on: macos-26
+    name: TeleplyCore and its tests (Linux)
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Build and test
+        id: core
         shell: bash
         run: |
-          set -o pipefail
-          mkdir -p "$RUNNER_TEMP/results"
-          swift --version 2>&1 | tee "$RUNNER_TEMP/results/core.log"
-          python3 apps/ios/scripts/check-strings.py 2>&1 | tee -a "$RUNNER_TEMP/results/core.log" || true
-          swift build --package-path apps/ios/TeleplyCore --build-tests 2>&1 | tee -a "$RUNNER_TEMP/results/core.log"
-          swift test --package-path apps/ios/TeleplyCore --skip-build 2>&1 | tee -a "$RUNNER_TEMP/results/core.log"
+          mkdir -p "$RUNNER_TEMP/results/core"
+          log="$RUNNER_TEMP/results/core/core.log"
+          swift --version 2>&1 | tee "$log"
+          python3 apps/ios/scripts/check-strings.py 2>&1 | tee -a "$log" || true
+          swift build --package-path apps/ios/TeleplyCore --build-tests 2>&1 | tee -a "$log"
+          swift test --package-path apps/ios/TeleplyCore --skip-build 2>&1 | tee -a "$log"
       - name: Hand over what it found
         if: always()
         shell: bash
-        env: { TOKEN: "${{ github.token }}", WHAT: core, ENDED: "${{ job.status }}" }
+        env: { TOKEN: "${{ github.token }}", WHAT: core, ENDED: "${{ steps.core.outcome }}" }
         run: bash .github/hand-over.sh
+
   app:
-    name: The app for the simulator
+    name: The app, on the large phone and the iPad
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Build
+      - name: Compile
+        id: build
         shell: bash
         run: |
-          set -o pipefail
-          mkdir -p "$RUNNER_TEMP/results"
+          mkdir -p "$RUNNER_TEMP/results/app"
           # Every file's errors at once, not only those of the first one.
           defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
           source apps/ios/scripts/ci-common.sh
@@ -53,44 +57,93 @@ jobs:
           cd "$IOS_DIR"
           xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
-            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 2>&1 | tee "$RUNNER_TEMP/results/app.log" | grep -E "error:|warning: (unre|var|will never)|\*\* |^Testing" || true
-          grep -q "TEST BUILD SUCCEEDED" "$RUNNER_TEMP/results/app.log"
-      - name: Hand over what it found
+            COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 2>&1 | tee "$RUNNER_TEMP/results/app/app.log" | grep -E "error:|\*\* |^Testing" || true
+          grep -q "TEST BUILD SUCCEEDED" "$RUNNER_TEMP/results/app/app.log"
+      - name: Hand over what the compiler said
         if: always()
         shell: bash
-        env: { TOKEN: "${{ github.token }}", WHAT: app, ENDED: "${{ job.status }}" }
+        env: { TOKEN: "${{ github.token }}", WHAT: app, ENDED: "${{ steps.build.outcome }}" }
         run: bash .github/hand-over.sh
-  shots:
-    name: Pictures (${{ matrix.device }})
+      - name: Walk through it on the iPhone 17 Pro Max
+        id: max
+        if: contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
+        timeout-minutes: 45
+        shell: bash
+        env:
+          WHAT: shots-max
+          SHOT_DEVICES: "iPhone 17 Pro Max"
+          SHOT_ONLY: "DeskTour/testHome DeskTour/testBar DeskTour/testHold DeskTour/testPage DeskTour/testAll"
+        run: bash .github/walk.sh
+      - name: Hand over the large phone's pictures
+        if: always() && steps.max.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-max, ENDED: "${{ steps.max.outcome }}" }
+        run: bash .github/hand-over.sh
+      - name: Walk through it on the iPad mini
+        id: pad
+        if: always() && contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
+        timeout-minutes: 30
+        shell: bash
+        env:
+          WHAT: shots-pad
+          SHOT_DEVICES: "iPad mini (A17 Pro)"
+          SHOT_ONLY: "DeskTour/testPad"
+        run: bash .github/walk.sh
+      - name: Hand over the iPad's pictures
+        if: always() && steps.pad.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-pad, ENDED: "${{ steps.pad.outcome }}" }
+        run: bash .github/hand-over.sh
+
+  more:
+    name: Dark, English, large text, the small phone
     if: contains(github.event.head_commit.message, '[shots]')
     runs-on: macos-26
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { slug: max, device: "iPhone 17 Pro Max", only: "DeskTour/testHome DeskTour/testBar DeskTour/testHold DeskTour/testPage DeskTour/testAll" }
-          - { slug: looks, device: "iPhone 17", only: "DeskTour/testHomeDark DeskTour/testHomeEnglish DeskTour/testHomeLargestText DeskTour/testHomeLandscape DeskTour/testPageDark DeskTour/testPageEnglish" }
-          - { slug: small, device: "iPhone SE (3rd generation)", only: "DeskTour/testHome DeskTour/testBar DeskTour/testPage" }
-          - { slug: pad, device: "iPad mini (A17 Pro)", only: "DeskTour/testPad" }
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Walk through the made-up computer
+      - name: Walk through it on the iPhone 17
+        id: looks
+        timeout-minutes: 60
         shell: bash
         env:
-          SHOT_DEVICES: ${{ matrix.device }}
-          SHOT_ONLY: ${{ matrix.only }}
-          CHECKED_ELSEWHERE: "1"  # the job "core" does it
-        run: |
-          set -o pipefail
-          mkdir -p "$RUNNER_TEMP/results"
-          bash apps/ios/scripts/ci-check.sh shots 2>&1 | tee "$RUNNER_TEMP/results/shots.log"
-      - name: Hand over what it found
+          WHAT: shots-looks
+          SHOT_DEVICES: "iPhone 17"
+          SHOT_ONLY: "DeskTour/testHomeDark DeskTour/testHomeEnglish DeskTour/testHomeLargestText DeskTour/testHomeLandscape DeskTour/testPageDark DeskTour/testPageEnglish"
+        run: bash .github/walk.sh
+      - name: Hand over these pictures
         if: always()
         shell: bash
-        env: { TOKEN: "${{ github.token }}", WHAT: "shots-${{ matrix.slug }}", ENDED: "${{ job.status }}" }
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-looks, ENDED: "${{ steps.looks.outcome }}" }
+        run: bash .github/hand-over.sh
+      - name: Walk through it on the iPhone SE
+        id: small
+        if: always()
+        timeout-minutes: 45
+        shell: bash
+        env:
+          WHAT: shots-small
+          SHOT_DEVICES: "iPhone SE (3rd generation)"
+          SHOT_ONLY: "DeskTour/testHome DeskTour/testBar DeskTour/testPage"
+        run: bash .github/walk.sh
+      - name: Hand over the small phone's pictures
+        if: always()
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-small, ENDED: "${{ steps.small.outcome }}" }
+        run: bash .github/hand-over.sh
+      # What the TestFlight build does first; a failure that only a Mac shows must turn up here, where it costs nothing.
+      - name: The core's tests on a Mac
+        id: mac
+        if: always()
+        timeout-minutes: 20
+        shell: bash
         run: |
-          cp apps/ios/build/shots/*.png "$RUNNER_TEMP/results/" 2>/dev/null || true
-          bash .github/hand-over.sh
+          mkdir -p "$RUNNER_TEMP/results/core-mac"
+          swift test --package-path apps/ios/TeleplyCore 2>&1 | tee "$RUNNER_TEMP/results/core-mac/core-mac.log"
+      - name: Hand over the tests
+        if: always()
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: core-mac, ENDED: "${{ steps.mac.outcome }}" }
+        run: bash .github/hand-over.sh

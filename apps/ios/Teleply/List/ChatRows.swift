@@ -185,8 +185,7 @@ struct FoldRow: View {
 
     var body: some View {
         Button(action: toggle) {
-            Text((open ? "▾ " + L("收起子对话") : "▸ " + L("子对话") + " \(count) " + L("个"))
-                 + (running > 0 ? " · \(running) " + L("个运行中") : ""))
+            Text(words)
                 .noteFont(.medium)
                 .foregroundStyle(Palette.accent)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -196,6 +195,14 @@ struct FoldRow: View {
         }
         .buttonStyle(RowPressStyle())
         .accessibilityValue(Text(L(open ? "已展开" : "已收起")))
+    }
+
+    // Piece by piece: as one sum inside Text, Xcode 26.6 gives up on its types.
+    private var words: String {
+        var line: String = open ? "▾ " + L("收起子对话") : "▸ " + L("子对话")
+        if !open { line += " \(count) " + L("个") }
+        if running > 0 { line += " · \(running) " + L("个运行中") }
+        return line
     }
 }
 
