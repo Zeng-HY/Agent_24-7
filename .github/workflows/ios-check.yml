@@ -3,7 +3,7 @@
 # branches named ios-gold27-results-*, so that it can be read with git alone.
 # Macs are scarce at GitHub: a job that gets none within 15 minutes is dropped. xcode-27 has what the TestFlight build uses, but its
 # iOS 27 simulators hang as soon as a test touches them, even with a page of plain rows (12-27): it only compiles. All walks are iOS 26's,
-# on the Intel Macs: free for public repositories like the others, and with a queue of their own.
+# on macOS 26: free for public repositories like the others, and with a queue of their own.
 # Marks in the commit message: none: the core and the compiler. "[fingers]": also the simulated finger. "[shots]": the finger and all
 # pictures. "[core]": only the Linux job. "[probe]": only the page of plain rows.
 name: Teleply iOS gold check
@@ -67,7 +67,7 @@ jobs:
   fingers1:
     name: One finger does one thing (1)
     if: contains(github.event.head_commit.message, '[fingers]') || contains(github.event.head_commit.message, '[shots]')
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 120
     env: { SHOT_RUNTIMES: iOS-26-5 }
     steps:
@@ -103,7 +103,7 @@ jobs:
   fingers2:
     name: One finger does one thing (2)
     if: contains(github.event.head_commit.message, '[fingers]') || contains(github.event.head_commit.message, '[shots]')
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 120
     env: { SHOT_RUNTIMES: iOS-26-5 }
     steps:
@@ -139,7 +139,7 @@ jobs:
   looks:
     name: Dark, English, large text, landscape, the small phone
     if: contains(github.event.head_commit.message, '[shots]')
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 150
     env: { SHOT_RUNTIMES: iOS-26-5 }
     steps:
@@ -204,7 +204,7 @@ jobs:
   large:
     name: The large phone, a film of the movements, the iPad
     if: contains(github.event.head_commit.message, '[shots]')
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 150
     env: { SHOT_RUNTIMES: iOS-26-5 }
     steps:
@@ -269,7 +269,7 @@ jobs:
   probe:
     name: How a scroll view keeps its place, with plain rows
     if: contains(github.event.head_commit.message, '[probe]')
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 40
     env: { SHOT_RUNTIMES: iOS-26-5, SHOT_DEVICES: "iPhone 17 Pro Max" }
     steps:
