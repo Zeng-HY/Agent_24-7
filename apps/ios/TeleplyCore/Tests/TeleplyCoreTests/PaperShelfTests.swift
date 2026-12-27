@@ -95,6 +95,135 @@ struct PaperShelfTests {
         #expect(await saved() == "")
     }
 
+    @Test func hundredProgressFrames() async {
+        let memory = PaperShelf(store: nil, pacer: time, now: { [time] in time.now })
+        memory.bind(scope: "scope", device: "pc", store: false)
+        var page = DeskBook()
+        page.ready = true
+        page.run = "server"
+        for n in 0..<1_000 {
+            let id = String(n), key = "codex:" + id
+            page.order.append(id)
+            page.rows[id] = DeskRow(json: ["id": .string(id), "items": [["key": .string(key), "line": "Private"]]])
+            // Include completed records outside the shelf, and an in-page row with no live record.
+            if n < 119 || n == 999 {
+                var rec = DeskRecord(key: key, state: n == 0 ? "running" : "done")
+                rec.latest = "63 GB. Private"
+                page.live[key] = rec
+            }
+        }
+        memory.note(page, offered: true) { page.live[$0] }
+        await time.advance(1_000)
+        let before = memory.book, faces = memory.faces
+        #expect(before.rows.count == 120 && faces.count == 118)
+        var lookups = 0
+        var elapsed = Duration.zero
+        let clock = ContinuousClock()
+        for step in 1...100 {
+            page.seq += 1
+            page.live["codex:0"]?.v += 1
+            page.live["codex:0"]?.step = "Private progress \(step)"
+            page.rows["0"]?.items[0].line = "Preview \(step)"
+            let start = clock.now
+            memory.note(page, offered: true) { key in
+                lookups += 1
+                return page.live[key]
+            }
+            elapsed += start.duration(to: clock.now)
+        }
+        print("PaperShelf 100 progress frames on MainActor: \(elapsed), record lookups: \(lookups)")
+        #expect(lookups == 0) // No record lookup means no paperFace or number extraction either.
+        #expect(memory.book == before && memory.faces == faces)
+        await calm()
+        #expect(!time.wakes(in: 1_000))
+        page.live["codex:0"]?.state = "done"
+        page.live["codex:0"]?.v += 1
+        memory.note(page, offered: true) { key in
+            lookups += 1
+            return page.live[key]
+        }
+        #expect(lookups == 1)
+        #expect(memory.faces["codex:0"] == .number(value: "63", unit: "GB"))
+
+        page.rows["0"]?.items[0].title = "Renamed"
+        page.order.swapAt(1, 121)
+        page.rows["2"] = nil
+        memory.note(page, offered: true) { page.live[$0] }
+        #expect(memory.book.rows["0"]?.items[0].title == "Renamed")
+        #expect(memory.book.rows["0"]?.items[0].line == "")
+        #expect(memory.book.order[1] == "121" && memory.book.order.count == 120)
+        #expect(memory.faces["codex:1"] == nil && memory.faces["codex:2"] == nil)
+    }
+
+    @Test func seenThenGoneAndFeedRestart() {
+        let memory = shelf()
+        var page = picture()
+        page.live["codex:a"]?.seen = false
+        memory.note(page, offered: true) { page.live[$0] }
+        page.live["codex:a"]?.seen = true
+        page.live["codex:a"]?.v = 2
+        memory.note(page, offered: true) { page.live[$0] }
+        let seen = page.live.removeValue(forKey: "codex:a")
+        memory.note(page, offered: true) { page.live[$0] }
+        #expect(memory.faces["codex:a"] == .file(kind: "pdf"))
+        page.live["codex:a"] = seen
+        memory.note(page, offered: true) { page.live[$0] }
+        page.run = "new server"
+        page.live["codex:a"]?.made = []
+        page.live["codex:a"]?.latest = "12 GB. Private"
+        memory.note(page, offered: true) { page.live[$0] }
+        #expect(memory.faces["codex:a"] == .number(value: "12", unit: "GB"))
+        #expect(memory.book.live.isEmpty && memory.book.rows["one:codex:a"]?.items[0].line == "")
+    }
+
+    @Test func locallyAnsweredPlanCanSupplyAFace() {
+        let memory = shelf()
+        var page = picture()
+        page.live["codex:a"]?.state = "waiting"
+        page.live["codex:a"]?.ended = 9
+        memory.note(page, offered: true) { page.live[$0] }
+        #expect(memory.faces.isEmpty)
+        memory.note(page, offered: true) { key in
+            var shown = page.live[key]
+            shown?.state = "done"
+            return shown
+        }
+        #expect(memory.faces["codex:a"] == .file(kind: "pdf"))
+    }
+
+    @Test func rapidSwitchThenColdStart() async {
+        let folder = temporaryFolder()
+        let disk = LocalStore(folder: folder)
+        let memory = PaperShelf(store: disk, pacer: time, now: { [time] in time.now })
+        var page = picture()
+        memory.bind(scope: "scope", device: "pc", store: true)
+        memory.note(page, offered: true) { page.live[$0] }
+        memory.bind(scope: "other", device: "pc", store: true)
+        #expect(!memory.book.ready && memory.faces.isEmpty)
+        page.live["codex:a"]?.made[0].kind = "word"
+        memory.note(page, offered: true) { page.live[$0] }
+        #expect(memory.faces["codex:a"] == .file(kind: "word"))
+        memory.bind(scope: "scope", device: "second", store: true)
+        #expect(!memory.book.ready && memory.faces.isEmpty)
+        page.live["codex:a"]?.made[0].kind = "excel"
+        memory.note(page, offered: true) { page.live[$0] }
+        memory.bind(scope: "", device: "", store: true)
+        #expect(!memory.book.ready && memory.faces.isEmpty)
+        memory.bind(scope: "scope", device: "pc", store: true)
+        #expect(await soon { memory.book.ready })
+        #expect(memory.faces["codex:a"] == .file(kind: "pdf"))
+
+        let cold = LocalStore(folder: folder)
+        let restarted = PaperShelf(store: cold, pacer: time, now: { [time] in time.now })
+        for (scope, device, kind) in [("scope", "pc", "pdf"), ("other", "pc", "word"), ("scope", "second", "excel")] {
+            restarted.bind(scope: scope, device: device, store: true)
+            #expect(await soon { restarted.book.ready })
+            #expect(restarted.faces["codex:a"] == .file(kind: kind))
+            let text = await cold.detail(scope: scope, device: device, app: "@desk", chat: "all", kind: "snapshot") ?? ""
+            #expect(!text.isEmpty && !text.contains("Private") && !text.contains("secret"))
+        }
+    }
+
     @Test func oldFeedAndRecovery() async {
         let memory = shelf()
         let computer = DeskComputer(), clock = time

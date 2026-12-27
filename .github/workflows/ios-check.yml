@@ -92,7 +92,7 @@ jobs:
         env:
           WHAT: shots-fingers1
           SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerSideways DeskTour/testFingerFolder DeskTour/testFingerQuestion DeskTour/testFingerPage DeskTour/testFingerOld"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerSideways DeskTour/testFingerFolder DeskTour/testFingerQuestion DeskTour/testFingerPage DeskTour/testFingerOld DeskTour/testStopRunningTurn DeskTour/testDenyDiskApproval DeskTour/testPlanFromHome"
         run: bash .github/walk.sh
       - name: Hand over what shots-fingers1 found
         if: always() && steps.fingers.outcome != 'skipped'
@@ -128,7 +128,7 @@ jobs:
         env:
           WHAT: shots-fingers2
           SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerBack DeskTour/testFingerGlide"
+          SHOT_ONLY: "DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerBack DeskTour/testFingerGlide DeskTour/testAllSearch DeskTour/testHomeSearchCutoff"
         run: bash .github/walk.sh
       - name: Hand over what shots-fingers2 found
         if: always() && steps.fingers.outcome != 'skipped'
@@ -243,7 +243,7 @@ jobs:
         env:
           WHAT: shots-max
           SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testHome DeskTour/testBar DeskTour/testHold DeskTour/testPage DeskTour/testAll"
+          SHOT_ONLY: "DeskTour/testHome DeskTour/testBar DeskTour/testHold DeskTour/testPage DeskTour/testAll DeskTour/testReadFileFromPaperAndMenu DeskTour/testOpenUnreadPaper DeskTour/testSampleHome"
         run: bash .github/walk.sh
       - name: Hand over what shots-max found
         if: always() && steps.max.outcome != 'skipped'

@@ -9,6 +9,8 @@ struct GoingCapsules: View {
     @Environment(HoldStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var positions
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 375
 
     private var arrival: AnyTransition {
         if still { return .opacity }
@@ -16,19 +18,23 @@ struct GoingCapsules: View {
     }
 
     var body: some View {
-        let count = min(4, going.count)
+        // A windowed iPad can leave just 248 points after the traffic lights.
+        let grouped = going.prefix(4).contains { ($0.row?.count ?? 0) > 1 }
+        let columns = grouped && (width < 330 || typeSize.isAccessibilitySize) ? 1 : 2
+        let capacity = columns * 2
+        let count = min(capacity, going.count)
         VStack(spacing: Look.capsuleGap) {
-            ForEach(0..<((count + 1) / 2), id: \.self) { row in
-                let start = row * 2
-                let pair = going[start..<min(start + 2, count)]
+            ForEach(0..<((count + columns - 1) / columns), id: \.self) { row in
+                let start = row * columns
+                let pair = going[start..<min(start + columns, count)]
                 HStack(spacing: Look.capsuleGap) {
                     ForEach(Array(pair.enumerated()), id: \.element.id) { index, one in
-                        if going.count > 4 && start + index == 3 {
-                            more
+                        if going.count > capacity && start + index == capacity - 1 {
+                            more(at: capacity - 1)
                         } else {
-                            GoingCapsule(model: model, state: state, going: one, wide: pair.count == 1)
+                            GoingCapsule(model: model, state: state, going: one, index: start + index,
+                                         wide: pair.count == 1 && (columns == 2 || count == 1))
                                 .homePicture(one.id, in: still ? nil : positions)
-                                .accessibilityIdentifier("home.capsule.\(start + index)")
                                 .transition(arrival)
                         }
                     }
@@ -37,16 +43,17 @@ struct GoingCapsules: View {
             }
         }
         .padding(.horizontal, Look.side)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .animation(still ? .easeInOut(duration: 0.2) : Look.move, value: going.map(\.id))
     }
 
-    private var more: some View {
+    private func more(at index: Int) -> some View {
         Button(action: stage.tap {
             state.sort = .state
             state.turn(toAll: true)
         }) {
-            Text(verbatim: LF("还有 %lld 件在做", going.count - 3))
+            Text(verbatim: LF("还有 %lld 件在做", going.count - index))
                 .scaledFont(16, .semibold, relativeTo: .callout)
                 .foregroundStyle(Look.onBlack)
                 .multilineTextAlignment(.center)
@@ -56,7 +63,7 @@ struct GoingCapsules: View {
                 .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(Look.blackEdge, lineWidth: 1) }
         }
         .buttonStyle(PressScaleStyle())
-        .accessibilityIdentifier("home.capsule.3")
+        .accessibilityIdentifier("home.capsule.\(index)")
         .transition(arrival)
     }
 }
@@ -73,6 +80,7 @@ private struct GoingCapsule: View {
     let model: AppModel
     let state: HomeState
     let going: HomeGoing
+    let index: Int
     let wide: Bool
     @Environment(HoldStage.self) private var stage
     @Environment(\.homePictures) private var pictures
@@ -99,6 +107,7 @@ private struct GoingCapsule: View {
                 .contentShape(RoundedRectangle(cornerRadius: 24))
         }
         .buttonStyle(PressScaleStyle())
+        .accessibilityIdentifier("home.capsule.\(index)")
         .holdToSay { _ in homeTarget(going, model, state) }
         .overlay(alignment: .trailing) {
             if let group {

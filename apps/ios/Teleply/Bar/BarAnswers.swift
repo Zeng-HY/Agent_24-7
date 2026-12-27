@@ -75,7 +75,6 @@ struct BarAnswers: View {
                 .scaledFont(14).monospacedDigit().foregroundStyle(Look.onBlackDim)
         }
     }
-
 }
 
 struct HomeQuestion: View {

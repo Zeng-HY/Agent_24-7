@@ -80,7 +80,7 @@ struct HomeGroupSheet: View {
         .background(Look.desk)
         .accessibilityIdentifier("home.group." + id)
         // A step or a timer tick must not start another fetch.
-        .task(id: [String(retry), String(row.count)] + row.items.map(\.key)) {
+        .task(id: [String(retry), String(row.count)] + row.items.map(\.key).sorted()) {
             all = []
             guard partial else { return }
             loading = true

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import TeleplyModel
 
-/// What this phone remembers of each computer's first page (docs/ios-desk/design.md §3.6): the rows as they last stood, so that
+/// What this phone remembers of each computer's first page (docs/ios-desk/design.md 搂3.6): the rows as they last stood, so that
 /// the page is there the moment the app opens, and the face of each paper, because a record leaves the computer's memory a day
 /// after it was looked at. Names, times, numbers and kinds only: no sentence of an answer is ever kept (spec B01).
 @Observable
@@ -67,10 +67,15 @@ public final class PaperShelf {
         loading = Task { [weak self, writing] in
             await writing?.value
             let text = await disk.detail(scope: scope, device: device, app: next.app, chat: next.chat, kind: "snapshot")
-            guard !Task.isCancelled, let self, self.owner == next, let text,
-                  let snapshot = try? JSONDecoder().decode(Snapshot.self, from: Data(text.utf8)), snapshot.v == 1 else { return }
+            guard !Task.isCancelled, let text, let snapshot = await Self.decode(text),
+                  !Task.isCancelled, let self, self.owner == next else { return }
             self.restore(snapshot)
         }
+    }
+
+    @concurrent private static func decode(_ text: String) async -> Snapshot? {
+        guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: Data(text.utf8)), snapshot.v == 1 else { return nil }
+        return snapshot
     }
 
     private func restore(_ snapshot: Snapshot) {
@@ -175,32 +180,52 @@ public final class PaperShelf {
             run = source.run
             versions = [:]
         }
-        // Running records always reuse the saved face. A waiting, finished plan may
-        // already be answered locally, so use DeskLink's effective record for it.
-        if !rowsChanged && !source.live.contains(where: { key, rec in
-            rec.rests || (!rec.active && versions[key] != rec.v)
-        }) { return false }
-
-        var kept: [String: PaperFace] = [:]
-        var next: [String: Int64] = [:]
-        for row in book.list {
-            for item in row.items where kept.count < 400 {
+        // Bound this pass too: the feed can include many completed conversations off the first page.
+        // Copy-on-write keeps the dictionary shared for progress. Rebuild in page order only
+        // when membership might have changed, or when a new face would displace the 400th.
+        let page = book, previous = faces
+        var kept: [String: PaperFace] = rowsChanged ? [:] : previous
+        if rowsChanged {
+            let keys = Set(page.rows.values.flatMap { $0.items.map(\.key) })
+            versions = versions.filter { keys.contains($0.key) }
+        }
+        var remaining = 400
+        rows: for id in page.order {
+            guard let row = page.rows[id] else { continue }
+            for item in row.items {
+                guard remaining > 0 else { break rows }
                 let key = item.key
+                defer { if kept[key] != nil { remaining -= 1 } }
                 let raw = source.live[key]
-                if let raw, !raw.active { next[key] = raw.v }
-                if let raw, raw.active ? !raw.rests : versions[key] == raw.v {
-                    kept[key] = faces[key]
-                } else if let rec = record(key), !rec.active {
-                    let face = paperFace(name: row.name, item: item, record: rec, kept: faces[key])
-                    if case .letter = face { continue }
-                    kept[key] = face
+                if rowsChanged { kept[key] = previous[key] }
+                // A waiting, finished plan can already be answered locally. DeskLink
+                // supplies its effective state. Ordinary progress never changes a face.
+                if let raw {
+                    if raw.active && !raw.rests {
+                        versions[key] = nil
+                        continue
+                    }
+                    if versions[key] == raw.v { continue }
                 } else {
-                    kept[key] = faces[key]
+                    versions[key] = nil
+                    if !rowsChanged { continue }
                 }
+                guard let rec = record(key), !rec.active else { continue }
+                versions[key] = raw?.v
+                let face = paperFace(name: row.name, item: item, record: rec, kept: previous[key])
+                if case .letter = face { continue }
+                if face != previous[key] { kept[key] = face }
             }
         }
-        versions = next
-        guard faces != kept else { return false }
+        if kept.count > 400 {
+            var first: [String: PaperFace] = [:]
+            for row in page.list {
+                for item in row.items where first.count < 400 { first[item.key] = kept[item.key] }
+            }
+            kept = first
+        }
+        guard previous != kept else { return false }
+        for key in previous.keys where kept[key] == nil { versions[key] = nil }
         faces = kept
         return true
     }

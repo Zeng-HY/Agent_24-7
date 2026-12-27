@@ -5,8 +5,9 @@ import XCTest
 /// use their visible labels. The first page and the conversation use the names in design §10.
 final class DeskTour: XCTestCase {
     /// [unhurried]: words just said can be taken back for twelve seconds, and what runs at the start takes four times as long.
-    @MainActor private func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false) -> Walk {
-        continueAfterFailure = true
+    @MainActor private func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false,
+                                   failFast: Bool = false) -> Walk {
+        continueAfterFailure = !failFast
         let app = XCUIApplication()
         let english = variant == "en"
         var arguments = ["-TeleplyDemo", "-TeleplyAppearance", variant == "dark" ? "dark" : "light",
@@ -18,11 +19,16 @@ final class DeskTour: XCTestCase {
         app.launchArguments = arguments
         app.launch()
         let walk = Walk(self, app, variant)
-        walk.tapLabel(english ? "Open Sample" : "进入示例")
+        let enter = english ? "Open Sample" : "进入示例"
+        let login = app.buttons[enter].firstMatch
+        guard walk.wait(login, enter, timeout: 15) else { return walk }
+        walk.tapElement(login, enter)
         let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", english ? "Home PC" : "家里的电脑")).firstMatch
-        if computer.exists || computer.waitForExistence(timeout: 2) { walk.tapElement(computer, "computer") }
-        _ = walk.ready("home")
-        _ = walk.ready("home.thing.obj:paper")
+        if !walk.element("home").exists && (computer.exists || computer.waitForExistence(timeout: 12)) {
+            walk.tapElement(computer, "computer")
+        }
+        _ = walk.ready("home", timeout: 15)
+        _ = walk.ready("home.thing.obj:paper", timeout: 12)
         walk.settle()
         return walk
     }
@@ -189,6 +195,43 @@ final class DeskTour: XCTestCase {
         w.snap("page-file")
     }
 
+    @MainActor func testAllSearch() {
+        for query in ["C", "Customer list · Remove duplicates and group by city"] {
+            let w = launch("en", voice: query, unhurried: true)
+            w.tap("home.all")
+            w.tap("home.bar.text")
+            w.type(query, in: w.element("home.field"))
+            guard let typed = w.ready("home.found.0") else { return }
+            if query.count > 1 { XCTAssertTrue(typed.label.contains("Customer list")) }
+            XCTAssertFalse(w.element("home.send").exists)
+
+            w.tap("home.all")
+            w.tap("home.all")
+            XCTAssertFalse(w.element("home.found.0").exists)
+            guard let bar = w.ready("home.bar.text") else { return }
+            bar.press(forDuration: 1.2 + 0.07 * Double(query.count))
+            guard let spoken = w.ready("home.found.0") else { return }
+            XCTAssertTrue(bar.label.contains(query))
+            if query.count > 1 { XCTAssertTrue(spoken.label.contains("Customer list")) }
+            XCTAssertFalse(w.element("say.stop").exists)
+            XCTAssertFalse(w.element("home.send").exists)
+        }
+    }
+
+    @MainActor func testHomeSearchCutoff() {
+        let w = launch("en", unhurried: true)
+        w.tap("home.bar.text")
+        let field = w.element("home.field")
+        w.type("C", in: field)
+        XCTAssertFalse(w.element("home.found.0").exists)
+        field.typeText("ustomer list Remov")
+        guard let hit = w.ready("home.found.0") else { return }
+        XCTAssertTrue(hit.label.contains("Customer list"))
+        field.typeText("e") // "Customer list Remove" is exactly 20 characters.
+        XCTAssertTrue(hit.waitForNonExistence(timeout: 2))
+        XCTAssertTrue(w.element("home.send").exists)
+    }
+
     @MainActor func testAll() {
         let w = launch()
         w.putAway(shots: false)
@@ -228,6 +271,118 @@ final class DeskTour: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         w.settle()
         w.snap("home")
+    }
+
+    // MARK: Individual iPhone checks for the local DemoDesk (ci-desk.py)
+
+    @MainActor func testSampleHome() {
+        let w = launch(unhurried: true, failFast: true)
+        _ = w.hittable(w.element("home.thing.obj:paper"), "thesis")
+        _ = w.hittable(w.element("home.answer.1200"), "gift decision")
+        _ = w.hittable(w.capsule("客户表"), "customer list")
+        w.snap("sample-home")
+        w.tap("home.thing.obj:paper")
+        _ = w.ready("page.made.0", timeout: 10)
+        _ = w.wait(w.words("47 条都改好了"), "thesis answer")
+        w.snap("sample-chat")
+    }
+
+    @MainActor func testStopRunningTurn() {
+        // The two capsules change positions. Follow the job by name, then the stopped row by chat key.
+        let w = launch(unhurried: true, failFast: true)
+        w.tapElement(w.capsule("客户表"), "customer list")
+        _ = w.ready("page.stop")
+        w.tap("page.bar.text")
+        // PageSteps combines the text and its status into a single accessibility element.
+        let step = w.app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@ AND label ENDSWITH %@", "看一遍有哪些列", "做完了")).firstMatch
+        _ = w.wait(step, "completed first step of customer list")
+        w.snap("stop-before")
+        w.tap("page.stop")
+        XCTAssertTrue(w.element("page.stop").waitForNonExistence(timeout: 8))
+        XCTAssertTrue(step.waitForNonExistence(timeout: 5))
+        let idle = w.app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                     "page.bar.text", "按住，接着说")).firstMatch
+        _ = w.wait(idle, "idle input after stop", timeout: 8)
+        w.backToHome()
+        let row = w.homeRow("codex:cust")
+        XCTAssertTrue(row.label.contains("停下了"), "Expected a stopped turn, got \(row.label)")
+        XCTAssertFalse(w.capsule("客户表").exists)
+        // On a slow runner the presentation can finish normally after 48 s.
+        if !w.capsule("季度汇报").exists {
+            let slides = w.homeRow("antigravity:ppt")
+            XCTAssertTrue(slides.label.contains("第 5 页换成柱子了"), "Unexpected presentation outcome: \(slides.label)")
+        }
+        w.snap("stop-after")
+    }
+
+    @MainActor func testDenyDiskApproval() {
+        // The initial questions are choices, not approvals. Only a follow-up to codex:disk asks for permission.
+        let w = launch(voice: "请先确认旧游戏文件夹", unhurried: true, failFast: true)
+        w.tapElement(w.homeRow("codex:disk"), "C drive")
+        guard let bar = w.ready("page.bar.text"), w.hittable(bar, "C drive input") else { return }
+        bar.press(forDuration: 1.6)
+        // The local voice countdown takes 12 s, then the first step takes 3 s. Wait for the actual decision.
+        let deny = w.app.buttons["不允许"].firstMatch
+        _ = w.wait(deny, "disk approval", timeout: 30)
+        _ = w.wait(w.words("允许删除这两个旧游戏文件夹吗？"), "disk question")
+        _ = w.wait(w.app.buttons["允许一次"].firstMatch, "one-time option")
+        w.snap("deny-before")
+        w.tapElement(deny, "deny")
+        _ = w.wait(w.words("两个文件夹都没删。"), "denial acknowledged", timeout: 12)
+        XCTAssertTrue(deny.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(w.app.buttons["以后都允许"].firstMatch.exists)
+        w.backToHome()
+        let row = w.homeRow("codex:disk")
+        XCTAssertTrue(row.label.contains("两个文件夹都没删。"), "Unexpected disk outcome: \(row.label)")
+        w.snap("deny-after")
+    }
+
+    /// Requires the separate paper button in ThingRow. A first tap goes straight to the named document.
+    @MainActor func testOpenUnreadPaper() {
+        let w = launch(unhurried: true, failFast: true)
+        let name = "第三章 参考文献.docx"
+        guard let paper = w.ready("home.paper.obj:paper") else { return }
+        XCTAssertEqual(paper.label, name)
+        w.tapElement(paper, name)
+        _ = w.wait(w.app.navigationBars[name].firstMatch, name, timeout: 12)
+        w.snap("paper-document")
+        w.tapLabel("文件菜单")
+        _ = w.hittable(w.app.buttons["用快速查看打开"].firstMatch, "Quick Look for DOCX")
+        w.snap("paper-actions")
+    }
+
+    /// Requires NewPlanSheet and the home bar's fresh target. Both entrances must share the same draft.
+    @MainActor func testPlanFromHome() {
+        let w = launch(unhurried: true, failFast: true)
+        let goal = "整理发布会预算", extra = "复核场地费用"
+        w.tap("home.bar.text")
+        w.type(goal, in: w.element("home.field"))
+        w.tap("home.plan")
+        _ = w.wait(w.words(goal), "original goal", timeout: 10)
+        _ = w.ready("plan.step.3")
+        XCTAssertFalse(w.element("plan.step.4").exists)
+        w.tap("plan.add")
+        guard let save = w.ready("plan.save") else { return }
+        XCTAssertFalse(save.isEnabled, "An empty step can be saved")
+        w.type(extra, in: w.element("plan.title"))
+        w.tap("plan.save")
+        guard let fourth = w.ready("plan.step.4") else { return }
+        XCTAssertTrue(fourth.label.contains(extra))
+        w.snap("plan-added")
+        w.tap("plan.back")
+        XCTAssertTrue(w.element("plan.confirm").waitForNonExistence(timeout: 5))
+        w.tap("new.plan")
+        _ = w.wait(w.words(goal), "goal after editing")
+        _ = w.wait(fourth, "saved fourth step")
+        XCTAssertTrue(fourth.label.contains(extra))
+        w.tap("plan.confirm")
+        XCTAssertTrue(w.element("plan.confirm").waitForNonExistence(timeout: 8))
+        _ = w.ready("page.bar", timeout: 15)
+        _ = w.wait(w.words("分工建议"), "planned message")
+        _ = w.wait(w.words(extra), "saved step sent to the lead")
+        _ = w.wait(w.words("好了，先做了一版。"), "DemoDesk completed the plan", timeout: 20)
+        w.snap("plan-sent")
     }
 
     // MARK: One finger does one thing (design §2.7)
@@ -612,6 +767,34 @@ final class DeskTour: XCTestCase {
 
     func element(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    func words(_ text: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    func capsule(_ name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "home.capsule.", name)).firstMatch
+    }
+
+    func backToHome() {
+        at(0.005, 0.5).press(forDuration: 0.05, thenDragTo: at(0.85, 0.5))
+        _ = ready("home.bar", timeout: 8)
+        XCTAssertTrue(element("page.title").waitForNonExistence(timeout: 5))
+        settle()
+    }
+
+    func homeRow(_ key: String) -> XCUIElement {
+        let row = element("home.thing." + key)
+        if let list = ready("home") {
+            for _ in 0..<5 {
+                if row.exists && row.isHittable { break }
+                list.swipeDown(velocity: .slow)
+                settle()
+            }
+        }
+        _ = hittable(row, key)
+        return row
     }
 
     func settle() { Thread.sleep(forTimeInterval: 0.45) }

@@ -101,13 +101,15 @@ struct HomeView: View {
         .onScrollGeometryChange(for: PaperScroll.self) { PaperScroll($0) } action: { old, new in
             scrolled(old, new)
         }
-        .onScrollPhaseChange { _, next in
+        .onScrollPhaseChange { _, next, context in
             keeper.phase = next
             if next == .interacting {
                 if readingTop == nil { readingTop = keeper.top }
                 rest()
             }
             if next == .idle {
+                // Wait for idle before restoring arrivals. Never interrupt a drag with a programmatic scroll.
+                keeper.bottom = PaperScroll(context.geometry).gap < 8
                 if keeper.bottom { followBottom() }
                 askForRows()
             }
@@ -131,8 +133,9 @@ struct HomeView: View {
             .frame(maxWidth: 560)
             .padding(.leading, windowControlsInset)
             // Even with no capsules, paint all the way through the system status area.
-            .frame(maxWidth: .infinity, minHeight: readingTop ?? 1, alignment: .top)
+            .frame(maxWidth: .infinity, minHeight: 1)
             .background(Look.desk, ignoresSafeAreaEdges: .top)
+            .frame(minHeight: readingTop, alignment: .top)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { keeper.top = $0 }
         }
         .transaction { transaction in
@@ -240,7 +243,6 @@ struct HomeView: View {
         // A folding question changes the visible end even with a stationary finger.
         guard old.top == new.top, old.inset == new.inset, old.height == new.height else { return }
         if new.y < old.y && new.gap > 36 { state.scrolledAway = true }
-        if new.y > old.y && new.gap < 8 { followBottom() }
     }
 }
 
