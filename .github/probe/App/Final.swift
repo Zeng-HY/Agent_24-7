@@ -224,7 +224,10 @@ struct FinalHome: View {
             Trace.add(folded ? "the question folds" : "the question opens")
             guard !folded else { return }
             if keeper.phase == .decelerating {
-                // It still glides on from a flick and would fold the question again. Held where it is, it stands still.
+                // It still glides on from a flick and would fold the question again. Sent one point down it stands still; asked for the very
+                // place where it lies, iOS may do nothing at all (measured).
+                keeper.scroll.top += FinalButtons.step
+                keeper.scroll.end += FinalButtons.step
                 position.scrollTo(y: keeper.scroll.top)
                 keeper.phase = .idle
             }
@@ -263,7 +266,7 @@ struct FinalHome: View {
                 FinalButtons.disc = false
                 Task {
                     try? await Task.sleep(for: .milliseconds(200))
-                    Trace.add("the disc is tapped, folded \(state.scrolledAway)")
+                    Trace.add("the disc is tapped, folded \(state.scrolledAway), step \(Int(FinalButtons.step))")
                     state.scrolledAway = false
                 }
             }
@@ -537,8 +540,9 @@ struct FinalHome: View {
         let glass = (keeper.scroll.end - keeper.scroll.top).rounded(.down)
         // Where all the rows fit the glass there is nothing to look for further up: that list is never held.
         if keeper.gap < 8 || keeper.rows <= glass { keeper.away = false }
-        if !keeper.away, keeper.gap > 0.5, keeper.tries < 2 {
-            // A finger let go of it close to its end, or what came in did not take it along. Twice at most: this must not go on for ever.
+        if !keeper.away, keeper.gap > 0.5, keeper.tries < (keeper.gap < 2.5 ? 3 : 2) {
+            // A finger let go of it close to its end, or what came in did not take it along. Two journeys at most, and the last point or two
+            // once more: this must not go on for ever.
             keeper.tries += 1
             guard keeper.gap < 2.5 else { return toEnd() }
             // iOS 27 ends every glide a point or two too early (measured), and the list no longer sticks to an end it does not touch.
@@ -893,6 +897,8 @@ struct FinalButtons: View {
     static var lines = 6
     /// The page itself taps the disc 0.2 s after a finger let the list glide on.
     static var disc = false
+    /// How far down the list is sent to hold it fast. 0: to where it lies.
+    static var step: CGFloat = 1
     @State private var note = "0"
     @State private var count = 0
     @State private var serial = 0
@@ -903,7 +909,7 @@ struct FinalButtons: View {
         VStack(spacing: 0) {
             Text(verbatim: note).font(.system(size: 5)).foregroundStyle(Color.white).lineLimit(1).accessibilityIdentifier("note")
             HStack(spacing: 4) {
-                ForEach(["watch", "stop", "later", "rows", "tall", "talk", "ask", "disc"], id: \.self) { button($0) }
+                ForEach(["watch", "stop", "later", "rows", "tall", "talk", "ask", "disc", "disc0", "end"], id: \.self) { button($0) }
             }
         }
         .task { await alone() }
@@ -925,14 +931,18 @@ struct FinalButtons: View {
                 case "rows": for _ in 0..<5 { await wait(0.8); change("new", nil, nil) }
                 case "tall": Self.lines = 13
                 case "ask": change("ask", nil, nil)
-                case "disc": Self.disc = true
+                case "disc", "disc0": (Self.disc, Self.step) = (true, name == "disc" ? 1 : 0)
+                case "end":
+                    state.scrolledAway = false
+                    await wait(0.8)
+                    Self.send(0)
                 case "talk": model.screen = .reading
                 default: break
                 }
                 note = "end \(count)"
             }
         } label: {
-            Text(verbatim: name).font(.system(size: 9)).frame(width: 38, height: 34).background(Color.yellow)
+            Text(verbatim: name).font(.system(size: 9)).frame(width: 34, height: 34).background(Color.yellow)
         }
         .accessibilityIdentifier("do." + name)
     }

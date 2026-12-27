@@ -116,6 +116,9 @@ final class HoldStage {
     @ObservationIgnored private var hushed = Date.distantPast
     /// Somebody speaks into the conversation's own box, which sets this: there is one microphone, so nothing is held meanwhile.
     @ObservationIgnored var dictating = false
+    /// The open conversation sets this. What stands in it and is about to unfold or fold because it was tapped calls it first: that line
+    /// then stays under the finger and makes room below it, instead of running off with the end of the page.
+    @ObservationIgnored var unfolds: () -> Void = {}
     /// The id of what is held, from the first moment until it is let go and its small menu has closed; nil: nothing. Only the hold
     /// sets it.
     private(set) var holding: String?

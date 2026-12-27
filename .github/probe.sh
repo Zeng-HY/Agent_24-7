@@ -16,7 +16,9 @@ xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl bootstatus "$udid" -b | tail -1
 xcrun simctl status_bar "$udid" override --time 9:41 || true
 status=0
-# PROBE_ONLY: the names of the tests that are wanted; nothing: all of them.
+# PROBE_ONLY: the names of the tests that are wanted; nothing: all of them. "[finger testFinalDisc]" in the commit message: just these.
+named=$(sed -n 's/.*\[finger \([A-Za-z ]*\)\].*/\1/p' <<<"$MESSAGE" | head -n 1)
+if [ -n "$named" ]; then PROBE_ONLY="$named"; fi
 only=()
 for name in $PROBE_ONLY; do only+=("-only-testing:ProbeTests/ProbeTests/$name"); done
 # Now and then the simulator's own services do not come up, and no test begins at all: then it is started anew.

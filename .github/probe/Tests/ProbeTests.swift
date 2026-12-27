@@ -170,13 +170,16 @@ final class ProbeTests: XCTestCase {
         let app = final("disc in a flick")
         press(app, "ask")
         Thread.sleep(forTimeInterval: 1.2)
-        for n in 0..<3 {
-            press(app, "disc")
+        // One point further, and only to where it lies: that one may glide on.
+        for n in 0..<12 {
+            press(app, n % 2 == 0 ? "disc" : "disc0")
             press(app, "watch")
-            app.swipeDown(velocity: n == 0 ? .default : .fast)
+            app.swipeDown(velocity: n % 4 < 2 ? .default : .fast)
             Thread.sleep(forTimeInterval: 2.5)
             press(app, "stop")
-            shot("final-disc-\(n)")
+            if n < 4 { shot("final-disc-\(n)") }
+            press(app, "end")
+            Thread.sleep(forTimeInterval: 1)
         }
     }
 

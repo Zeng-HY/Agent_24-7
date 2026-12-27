@@ -7,6 +7,7 @@
 # Marks in the commit message: none: the core and the compiler. "[fingers]": also the simulated finger. "[shots]": the finger and all
 # pictures. "[core]": only the Linux job. "[probe]": only the page of plain rows. "[large]": only the large phone, the film and the iPad.
 # "[27]": only the page of plain rows on iOS 27, which plays by itself. "[only talk]": only these of its parts, on all systems.
+# "[finger testFinalDisc]": only these tests with a finger on the plain rows.
 name: iPhone check
 on:
   push:
@@ -14,13 +15,13 @@ on:
 permissions:
   contents: write
 concurrency:
-  # "[core]", "[probe]", "[large]", "[27]" and "[only …]" do not stop the Macs of the push before them.
-  group: ios-check-${{ (contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[probe]') || contains(github.event.head_commit.message, '[large]') || contains(github.event.head_commit.message, '[27]') || contains(github.event.head_commit.message, '[only')) && github.run_id || 'all' }}
+  # "[core]", "[probe]", "[large]", "[27]", "[only …]" and "[finger …]" do not stop the Macs of the push before them.
+  group: ios-check-${{ (contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[probe]') || contains(github.event.head_commit.message, '[large]') || contains(github.event.head_commit.message, '[27]') || contains(github.event.head_commit.message, '[only') || contains(github.event.head_commit.message, '[finger ')) && github.run_id || 'all' }}
   cancel-in-progress: true
 jobs:
   core:
     name: TeleplyCore and its tests (Linux)
-    if: "!contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[large]') && !contains(github.event.head_commit.message, '[27]') && !contains(github.event.head_commit.message, '[only')"
+    if: "!contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[large]') && !contains(github.event.head_commit.message, '[27]') && !contains(github.event.head_commit.message, '[only') && !contains(github.event.head_commit.message, '[finger ')"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -47,7 +48,7 @@ jobs:
 
   app:
     name: Compiled with the Xcode of the TestFlight build
-    if: "!contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[large]') && !contains(github.event.head_commit.message, '[27]') && !contains(github.event.head_commit.message, '[only')"
+    if: "!contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[probe]') && !contains(github.event.head_commit.message, '[large]') && !contains(github.event.head_commit.message, '[27]') && !contains(github.event.head_commit.message, '[only') && !contains(github.event.head_commit.message, '[finger ')"
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -313,7 +314,7 @@ jobs:
 
   touched:
     name: The real list code under a finger
-    if: contains(github.event.head_commit.message, '[probe]')
+    if: contains(github.event.head_commit.message, '[probe]') || contains(github.event.head_commit.message, '[finger ')
     runs-on: macos-26-intel
     timeout-minutes: 40
     env: { SHOT_RUNTIMES: iOS-26-5, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalFinger testFinalTap testFinalDisc testFinalHold testFinalClock testFinalPeek" }
@@ -324,7 +325,7 @@ jobs:
       - name: Measure
         id: probe
         shell: bash
-        env: { WHAT: touched }
+        env: { WHAT: touched, MESSAGE: "${{ github.event.head_commit.message }}" }
         run: bash .github/probe.sh
       - name: Hand over what touched found
         if: always() && steps.probe.outcome != 'skipped'
@@ -334,7 +335,7 @@ jobs:
 
   touched-15:
     name: The real list code under a finger
-    if: contains(github.event.head_commit.message, '[probe]')
+    if: contains(github.event.head_commit.message, '[probe]') || contains(github.event.head_commit.message, '[finger ')
     runs-on: macos-15-intel
     timeout-minutes: 40
     env: { SHOT_RUNTIMES: iOS-26-2, DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer, SHOT_DEVICES: "iPhone 17 Pro Max", PROBE_ONLY: "testFinalFinger testFinalTap testFinalDisc testFinalHold testFinalClock testFinalPeek" }
@@ -345,7 +346,7 @@ jobs:
       - name: Measure
         id: probe
         shell: bash
-        env: { WHAT: touched-15 }
+        env: { WHAT: touched-15, MESSAGE: "${{ github.event.head_commit.message }}" }
         run: bash .github/probe.sh
       - name: Hand over what touched-15 found
         if: always() && steps.probe.outcome != 'skipped'
