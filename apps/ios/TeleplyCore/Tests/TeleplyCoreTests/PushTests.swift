@@ -252,6 +252,8 @@ struct PushFlowTests {
         await model.settle()
         #expect(model.screen == .reading && model.device?.id == DemoData.computerA && model.app == "codex")
         #expect(model.chat?.id == "demo" && model.chat?.title == "原生阅读示例")
+        // The notification knows only the id; what the computer says of it is found under both.
+        #expect(model.openItem?.key == "codex:demo")
         #expect(!model.messages.isEmpty && model.error == nil)
         #expect(model.isShowing(target))
         model.setForeground(false)
@@ -262,6 +264,7 @@ struct PushFlowTests {
         model.openNotification(elsewhere)  // another computer of the account: it is used now
         await model.settle()
         #expect(model.device?.id == DemoData.computerB && model.app == "claude" && model.chat?.id == "demo")
+        #expect(model.openItem?.key == "claude:demo")
     }
 
     /// Android PushController.reading: what it said is on the screen.

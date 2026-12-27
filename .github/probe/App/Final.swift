@@ -234,8 +234,9 @@ struct FinalHome: View {
             guard !keeper.fingers else { return }
             // The question was opened by its disc: the list goes to its lower end with it. [home] has sent it there already.
             if keeper.away || keeper.travels, keeper.gap >= 8 { return toEnd() }
-            // It lies there already, and sticks to the bar again before that grows.
-            (keeper.away, keeper.glides) = (false, true)
+            // It lies there already, and sticks to the bar again before that grows. First the question, then what waited.
+            (keeper.away, keeper.glides, keeper.works) = (false, true, true)
+            stir(0.2)
             refresh()
         }
         .onChange(of: state.all) { _, all in
@@ -394,9 +395,18 @@ struct FinalHome: View {
     /// below it, the list goes to its end.
     private func arrange(_ row: DeskRow, _ lines: Int, _ open: @escaping () -> Void) {
         keeper.works = true
-        stir(0.45)
         // Another one has only just been unfolded: first the scroll view hears of all that is there.
-        guard !keeper.travels else { return arrive { arrange(row, lines, open) } }
+        guard !keeper.travels else {
+            stir(0.45)
+            return arrive { arrange(row, lines, open) }
+        }
+        guard keeper.scrolledOnce else {
+            // In a turn of its own: told its place in the same breath as rows that grow, the scroll view says nothing any more (measured).
+            scrollOnce()
+            keeper.next = { arrange(row, lines, open) }
+            return stir(0.12)
+        }
+        stir(0.45)
         guard lines > 0, let frame = keeper.frames[row.place] else { return glide(open) }
         let gap = keeper.gap, glass = keeper.scroll.end - keeper.scroll.top
         let grows = CGFloat(lines) * max(44, words)
@@ -409,10 +419,7 @@ struct FinalHome: View {
         keeper.away = rest >= 8
         keeper.undrawn = true
         // Rows that are shorter than the ground stand at its lower end and grow upwards into it: they can only be held by that end.
-        guard up > 1 || keeper.whole - keeper.rows > 1 else {
-            scrollOnce()
-            return glide(open)
-        }
+        guard up > 1 || keeper.whole - keeper.rows > 1 else { return glide(open) }
         travel(to: keeper.away ? rest : 0, open)
     }
 
@@ -538,6 +545,13 @@ struct FinalHome: View {
             keeper.phase = .idle
         }
         let glass = (keeper.scroll.end - keeper.scroll.top).rounded(.down)
+        // Nothing is seen of it: the rows stand at the lower end of the ground, and the list lies there, or the rows are higher than it. In a
+        // turn of its own, as in [arrange]: no row comes in with it.
+        if !keeper.scrolledOnce, glass > 0, keeper.whole >= glass, keeper.gap < 8 {
+            keeper.works = true
+            scrollOnce()
+            return stir(0.12)
+        }
         // Where all the rows fit the glass there is nothing to look for further up: that list is never held.
         if keeper.gap < 8 || keeper.rows <= glass { keeper.away = false }
         if !keeper.away, keeper.gap > 0.5, keeper.tries < (keeper.gap < 2.5 ? 3 : 2) {
@@ -559,9 +573,8 @@ struct FinalHome: View {
             keeper.works = true
             stir(0.2)
         }
-        // Nothing is seen of it: the rows stand at the lower end of the ground, and the list lies there, or the rows are higher than it.
+        // Nothing is seen of this either.
         if keeper.gap < 8 || keeper.whole > ground, ground != glass { ground = glass }
-        if keeper.whole >= glass, !keeper.away { scrollOnce() }
         askForRows()
         refresh()
     }
@@ -952,7 +965,7 @@ struct FinalButtons: View {
     /// The page plays by itself: the steps the launch names in "auto", on a list that first goes up "away" points.
     private func alone() async {
         guard let name = UserDefaults.standard.string(forKey: "auto") else { return }
-        await wait(2)
+        await wait(name == "soon" ? 0.1 : 2)
         let far = UserDefaults.standard.integer(forKey: "away")
         if far > 0 {
             Self.send(CGFloat(far))
@@ -1026,6 +1039,17 @@ struct FinalButtons: View {
             write("home again", "")
             await wait(0.4)
             await unfold(0.99, 3)
+        case "soon":
+            // The app has opened only a moment ago: the list was never scrolled yet.
+            await unfold(0.5, 13)
+            for one in ["new", "ask", "ask"] { await step(one) }
+            await unfold(0.99, 3)
+            // 全部 and back, and a row is tapped right away.
+            await step("to all", 1)
+            change("home again", nil, nil)
+            await wait(0.15)
+            await unfold(0.5, 13)
+            await step("new")
         case "begins":
             // The app has begun with a conversation.
             change("new", nil, nil)

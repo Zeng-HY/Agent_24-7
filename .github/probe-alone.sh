@@ -82,6 +82,7 @@ more 520 0 further lines in the middle
 all 0 0 all and back
 talk 0 0 conversation
 begins 0 0 begun with a conversation
+soon 0 0 opened a moment ago
 glue 0 0 system
 menu 0 0 menu
 STEPS

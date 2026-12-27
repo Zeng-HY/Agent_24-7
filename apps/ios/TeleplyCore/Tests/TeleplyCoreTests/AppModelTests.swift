@@ -256,6 +256,7 @@ struct AppModelTests {
         again.login(name: "账号", password: "密码")
         await again.settle()
         #expect(again.screen == .reading && again.chat?.id == "demo" && again.scope == "scope-1")
+        #expect(again.openItem?.key == "codex:demo")
     }
 
     @Test func anOfflineComputerIsRefusedWithItsReason() async {

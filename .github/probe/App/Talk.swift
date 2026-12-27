@@ -69,6 +69,18 @@ final class TalkScript {
 
     func play() async {
         await wait(1)
+        // A short one: only its steps make it longer than the glass.
+        form = .plain
+        await step("a short one is read") {
+            pieces = [Piece(id: "s0", lines: 1), Piece(id: "s1", lines: 3, steps: 24)]
+            loaded += 1
+        }
+        for time in ["", " again"] {
+            await step("short: its steps unfold" + time, tapped: "s1") { fold("s1") }
+            await step("short: text comes" + time, 1.2, tapped: "s1") { text(5) }
+            await step("short: its steps fold" + time, tapped: "s1") { fold("s1") }
+        }
+        form = .before
         await step("the messages are read") {
             pieces = (0..<24).map { Piece(id: "m\($0)", lines: 2 + $0 % 5, steps: $0 % 4 == 3 ? 12 : 0) }
             loaded += 1
@@ -96,7 +108,11 @@ final class TalkScript {
             pieces.append(Piece(id: id, lines: 7, steps: 12))
             revision += 1
             await wait(0.6)
-            await step("sent before · \(one)", 1.4) { come(1); sent += 1 }
+            // As in the app: the page hears of it first, the bubble comes a moment later.
+            await step("sent before · \(one)", 1.4) {
+                sent += 1
+                Task { await wait(0.05); come(1) }
+            }
             await step("its steps unfold · \(one)", tapped: id) { fold(id) }
             await step("text comes meanwhile · \(one)", 1.2, tapped: id) { text(5) }
             await step("its steps fold · \(one)", tapped: id) { fold(id) }

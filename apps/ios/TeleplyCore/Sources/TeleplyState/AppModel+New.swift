@@ -109,7 +109,7 @@ extension AppModel {
     func openPreview(_ job: NewJob) {
         operation { [weak self] g in
             guard let self else { return }
-            await self.useSource(job.app)
+            self.useSource(job.app)
             guard self.current(g) else { return }
             let words = oneLine(job.text, limit: 50)
             var chat = Chat(id: job.preview, title: words.isEmpty ? "新对话" : words)
@@ -134,7 +134,7 @@ extension AppModel {
             guard let self else { return }
             await self.conversation.moveDraft(from: from, to: to)
             self.jobs.drop(job)
-            await self.useSource(app)
+            self.useSource(app)
             guard self.current(g) else { return }
             self.jobSheet = nil
             self.handoff = NewHandoff(app: app, id: id, text: job.text)

@@ -82,7 +82,7 @@ extension AppModel {
         }
         operation(.reading) { [weak self] g in
             guard let self else { return }
-            await self.useSource(chat.app)
+            self.useSource(chat.app)
             try await self.readChat(g, chat)
         }
     }
@@ -104,17 +104,18 @@ extension AppModel {
             guard self.current(g) else { return }
             var chat = Chat(id: id, title: "新建对话")
             chat.app = "codex"
-            await self.useSource(chat.app)
+            self.useSource(chat.app)
             try await self.readChat(g, chat)
         }
     }
 
-    /// Points reading at [app] when it changes (the list's rows carry their own source).
-    func useSource(_ source: String) async {
+    /// Points reading at [app] when it changes (the list's rows carry their own source). It does not wait until that is written down: the
+    /// page that is still there would show no conversation meanwhile.
+    func useSource(_ source: String) {
         guard isValidAgentId(source), source != app else { return }
         app = source
         clearReading()
-        if !fixture { await services.store.setSource(source) }
+        if !fixture { Task { await services.store.setSource(source) } }
     }
 
     /// Which runs of steps stand open in [key]: what was unfolded by hand still is when the conversation is opened again. The
@@ -130,6 +131,9 @@ extension AppModel {
     /// The conversation's latest page, shown from the bottom (no [anchor]).
     func readChat(_ g: Int, _ chat: Chat, forkNote: String? = nil) async throws {
         guard let device else { return }
+        // A notification and the last visit know only the id. Without its assistant the page finds nothing the computer says of it.
+        var chat = chat
+        if chat.app.isEmpty { chat.app = app }
         // Nothing of the conversation before it may stand on this page while it is read: words written now would still go to that one.
         // The page of a new one stays: what is being written there goes along to the conversation the computer has made (finishJob).
         if let key = conversation.key, key.chat != chat.id || key.app != app, !(isNewPage(key.chat) && handoff?.id == chat.id) { write(to: nil) }

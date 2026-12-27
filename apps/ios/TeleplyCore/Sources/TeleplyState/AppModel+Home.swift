@@ -295,7 +295,7 @@ extension AppModel {
         loadTree(force: true)
         operation(.reading) { [weak self] g in
             guard let self else { return }
-            await self.useSource(child.app)
+            self.useSource(child.app)
             try await self.readChat(g, child)
             guard self.current(g) else { return }
             self.live()

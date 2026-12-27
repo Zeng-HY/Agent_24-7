@@ -249,7 +249,7 @@ extension AppModel {
             await persistSelection(scope: scope, device: computer.id)
             guard current(g) else { return }
         }
-        await useSource(target.app)
+        useSource(target.app)
         try await readChat(g, Chat(id: target.chat, title: "对话"))
     }
 }
