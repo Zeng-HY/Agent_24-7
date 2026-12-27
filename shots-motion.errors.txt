@@ -1,0 +1,2 @@
+118:** TEST EXECUTE FAILED **
+99:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:602: error: -[TeleplyUITests.DeskTour testMotion] : Failed to get matching snapshots: Timed out while evaluating UI query.
