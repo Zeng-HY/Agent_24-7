@@ -128,6 +128,7 @@ struct HomeView: View {
         .onScrollPhaseChange { _, next, context in
             keeper.phase = next
             if next == .interacting {
+                keeper.landing?.cancel()
                 keeper.unfolding = nil
                 state.pulled = nil
             }
@@ -142,7 +143,10 @@ struct HomeView: View {
             state.arrange = arrange
             landed()
         }
-        .onDisappear { state.arrange = nil }
+        .onDisappear {
+            keeper.landing?.cancel()
+            state.arrange = nil
+        }
         .overlay {
             if empty && !model.homeFromMemory && !notes.shown {
                 Text("还没有事。按住下面的黑条，说一件")
@@ -230,6 +234,7 @@ struct HomeView: View {
     }
 
     private func changedComputer() {
+        keeper.landing?.cancel()
         state.clear()
         group = nil
         moving = nil
@@ -335,6 +340,7 @@ struct HomeView: View {
 
     /// To the lower end with the question open, as if the app had just been opened.
     private func home() {
+        keeper.landing?.cancel()
         state.scrolledAway = false
         keeper.away = false
         keeper.above = false
@@ -346,12 +352,28 @@ struct HomeView: View {
     /// A row is about to unfold. It stays where it is and pushes away what lies below it; only when there is not enough room does the
     /// list go up, once it knows its new size ([scrolled]).
     private func arrange(_ row: DeskRow) {
+        keeper.landing?.cancel()
+        let atBottom = keeper.scroll.gap < 8 && keeper.lastRow == row.place
         keeper.above = false
         keeper.away = true
         keeper.unfolding = keeper.frames[row.place]
-        Task {
+        keeper.landing = Task {
             // Should nothing have grown, the list must not wait for it any longer.
             try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            // A bottom anchor requested during layout can still refer to the old bottom.
+            // Check the actual expanded frame once, leaving its title above the children.
+            if atBottom, keeper.phase == .idle, !stage.busy, state.open[row.id] != nil,
+               let frame = keeper.frames[row.place] {
+                let scroll = keeper.scroll
+                let lift = min(frame.maxY - scroll.end, frame.minY - scroll.top)
+                if lift > 1 {
+                    keeper.unfolding = nil
+                    keeper.away = scroll.gap - lift >= 8
+                    glide { position.scrollTo(y: scroll.top + lift) }
+                    return
+                }
+            }
             landed()
         }
     }
@@ -384,6 +406,8 @@ private nonisolated struct PaperScroll: Equatable {
 /// should draw all the rows again.
 private final class BoardKeeper {
     private var last = HomeBoard()
+    var lastRow: String? { last.things.first?.id }
+    var landing: Task<Void, Never>?
     private var busy = false
     /// What stood there when the list last lay at its lower end; no more than are drawn, or another one would come in for each that goes.
     private var rested = HomeBoard()

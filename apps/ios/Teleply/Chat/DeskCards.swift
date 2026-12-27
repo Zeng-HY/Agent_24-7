@@ -405,8 +405,16 @@ private struct DeskCardView: View {
         }
         sure = ""
         model.deskAction(owner) { desk in
-            guard desk.record(of: model.conversation.key)?.key == rec.key else { return DeskOutcome(false) }
-            return await desk.answer(rec.key, card.qid, words, pendingID: card.id)
+            guard let key = model.conversation.key, desk.record(of: key)?.key == rec.key else { return DeskOutcome(false) }
+            let result = await desk.answer(rec.key, card.qid, words, pendingID: card.id)
+            // DemoDesk commits a refusal and its reply together. Its desk feed retires the card,
+            // but synthetic chats have no message stream to bring that reply into the open page.
+            if result.ok, model.fixture, model.carriesHome, card.kind == "approval", words.option == "deny",
+               desk.bindingID == owner, model.conversation.key == key, desk.record(of: key)?.turn == rec.turn,
+               model.screen == .reading, !model.busy, !model.expired, model.anchor == nil {
+                model.latest()
+            }
+            return result
         }
     }
 

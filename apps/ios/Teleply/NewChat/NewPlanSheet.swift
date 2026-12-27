@@ -67,6 +67,7 @@ struct NewPlanSheet: View {
                 let index = plan.steps.firstIndex { $0.id == step.id }
                 PlanStepEditor(model: model, owner: owner, step: step, position: index ?? plan.steps.count,
                                adding: index == nil)
+                    .id(step.id)
             }
             .disabled(workspace.busy)
         }
@@ -182,6 +183,14 @@ private struct PlanStepEditor: View {
     let adding: Bool
     @Environment(\.dismiss) private var dismiss
 
+    private var canSave: Bool {
+        let workspace = model.workspace
+        guard workspace.key == owner, workspace.newPlan.reviewing == owner, !workspace.busy,
+              !step.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard let assistant = step.assistant else { return true }
+        return assistant != owner.app && model.freshApps.contains(assistant)
+    }
+
     var body: some View {
         let plan = model.workspace.newPlan
         let choices = model.freshApps.filter { $0 != owner.app }
@@ -221,16 +230,24 @@ private struct PlanStepEditor: View {
         }
         .navigationTitle(adding ? L("增加一步") : L("修改步骤"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("完成") {
-                    plan.save(step, at: position)
-                    dismiss()
-                }
-                .disabled(step.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                          || (step.assistant.map { !choices.contains($0) } ?? false))
-                .accessibilityIdentifier("plan.save")
+        // Keep the action on the form, above the keyboard. The navigation toolbar can expose
+        // the identifier on its enabled container even when the actual action is disabled.
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                guard canSave else { return }
+                plan.save(step, at: position)
+                dismiss()
+            } label: {
+                Text("完成").font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .foregroundStyle(canSave ? Look.onBlack : Look.dim)
+                    .background(canSave ? Look.black : Look.track, in: Capsule())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("plan.save")
+            .disabled(!canSave)
+            .padding(Look.side)
+            .background(Look.desk)
         }
         .disabled(plan.reviewing != owner || model.workspace.key != owner)
     }

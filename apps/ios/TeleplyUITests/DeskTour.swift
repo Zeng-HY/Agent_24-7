@@ -331,18 +331,37 @@ final class DeskTour: XCTestCase {
         bar.press(forDuration: 1.6)
         // The local voice countdown takes 12 s, then the first step takes 3 s. Wait for the actual decision.
         let deny = w.app.buttons["不允许"].firstMatch
+        let question = w.words("允许删除这两个旧游戏文件夹吗？")
+        let once = w.app.buttons["允许一次"].firstMatch
+        let always = w.app.buttons["以后都允许"].firstMatch
+        let receipt = "两个文件夹都没删。"
         _ = w.wait(deny, "disk approval", timeout: 30)
-        _ = w.wait(w.words("允许删除这两个旧游戏文件夹吗？"), "disk question")
-        _ = w.wait(w.app.buttons["允许一次"].firstMatch, "one-time option")
+        _ = w.wait(question, "disk question")
+        _ = w.wait(once, "one-time option")
+        _ = w.wait(always, "permanent option")
+        _ = w.ready("page.stop")
+        XCTAssertFalse(w.words(receipt).exists)
         w.snap("deny-before")
         w.tapElement(deny, "deny")
-        _ = w.wait(w.words("两个文件夹都没删。"), "denial acknowledged", timeout: 12)
         XCTAssertTrue(deny.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(w.app.buttons["以后都允许"].firstMatch.exists)
+        XCTAssertTrue(w.element("page.stop").waitForNonExistence(timeout: 8))
+        XCTAssertFalse(question.exists || once.exists || always.exists, "Approval still on screen")
+        // The initial reply already says nothing was deleted. Require the new exchange, not that earlier text.
+        _ = w.wait(w.words(receipt), "denial acknowledged", timeout: 12)
+        _ = w.wait(w.words("不允许"), "recorded denial")
+        XCTAssertFalse(w.words("腾出 41 GB").exists, "The approved action ran after denial")
+        w.snap("deny-receipt")
         w.backToHome()
         let row = w.homeRow("codex:disk")
-        XCTAssertTrue(row.label.contains("两个文件夹都没删。"), "Unexpected disk outcome: \(row.label)")
+        XCTAssertTrue(row.label.contains(receipt), "Unexpected disk outcome: \(row.label)")
+        XCTAssertFalse(w.capsule("C 盘").exists)
         w.snap("deny-after")
+        // A mistakenly resumed job would have finished its remaining three-second step by now.
+        w.tapElement(row, "reopen C drive")
+        _ = w.ready("page.bar.text")
+        _ = w.wait(w.words(receipt), "denial in reloaded history")
+        XCTAssertFalse(deny.exists || question.exists || w.element("page.stop").exists)
+        XCTAssertFalse(w.words("腾出 41 GB").exists, "History shows files moved to the Recycle Bin")
     }
 
     /// Requires the separate paper button in ThingRow. A first tap goes straight to the named document.
@@ -367,14 +386,24 @@ final class DeskTour: XCTestCase {
         w.type(goal, in: w.element("home.field"))
         w.tap("home.plan")
         _ = w.wait(w.words(goal), "original goal", timeout: 10)
-        _ = w.ready("plan.step.3")
+        guard let third = w.ready("plan.step.3") else { return }
+        let thirdLabel = third.label
         XCTAssertFalse(w.element("plan.step.4").exists)
         w.tap("plan.add")
-        guard let save = w.ready("plan.save") else { return }
-        XCTAssertFalse(save.isEnabled, "An empty step can be saved")
-        w.type(extra, in: w.element("plan.title"))
-        w.tap("plan.save")
+        // Wait for the editor to arrive, then inspect the button itself, never an "Other" wrapper.
+        let title = w.element("plan.title")
+        let save = w.app.buttons["plan.save"].firstMatch
+        guard w.hittable(title, "plan.title"), w.wait(save, "plan.save button") else { return }
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 3), "An empty step can be saved")
+        w.type(" ", in: title)
+        XCTAssertFalse(save.isEnabled, "A whitespace-only step can be saved")
+        title.typeText(extra)
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 5), "A valid step cannot be saved")
+        XCTAssertTrue((title.value as? String)?.contains(extra) == true, "Step title did not receive the input")
+        w.tapElement(save, "plan.save")
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
         guard let fourth = w.ready("plan.step.4") else { return }
+        XCTAssertEqual(third.label, thirdLabel)
         XCTAssertTrue(fourth.label.contains(extra))
         w.snap("plan-added")
         w.tap("plan.back")
@@ -382,6 +411,7 @@ final class DeskTour: XCTestCase {
         w.tap("new.plan")
         _ = w.wait(w.words(goal), "goal after editing")
         _ = w.wait(fourth, "saved fourth step")
+        XCTAssertEqual(third.label, thirdLabel)
         XCTAssertTrue(fourth.label.contains(extra))
         w.tap("plan.confirm")
         XCTAssertTrue(w.element("plan.confirm").waitForNonExistence(timeout: 8))
@@ -448,16 +478,21 @@ final class DeskTour: XCTestCase {
         // The same with the finger on the button that has come out.
         w.pull(row, dx: -110)
         if w.wait(away, "Put Away", timeout: 2) {
-            w.pull(away, dx: 110)
+            // From the centre only 49 pt remain to the screen edge, including pan recognition.
+            // Travel across the exposed button without asking XCTest to drag off screen.
+            let from = away.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
+            let to = away.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+            w.settle()
             if !row.exists { XCTFail("Pushed back by its button, the row was put away") }
             if away.exists && away.isHittable { XCTFail("Pushed back by its button, the row stays open") }
         }
         w.stillHome("Pushing a row back by its button")
         // Held and let go: said, and not opened as well.
         row.press(forDuration: 1.6)
-        _ = w.ready("say.stop", timeout: 2)
+        // Querying the entire page first can outlast the countdown on a busy simulator.
+        if let stop = w.ready("say.stop", timeout: 2) { w.tapElement(stop, "say.stop") }
         w.stillHome("A hold on a row")
-        w.tap("say.stop")
         // With the keyboard up a long press puts it away, and that is all it does.
         w.tap("home.bar.text")
         if w.wait(w.app.keyboards.firstMatch, "keyboard"), w.hittable(row, "lease") {
