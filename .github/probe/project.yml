@@ -1,0 +1,33 @@
+# A page of nothing but rows, to measure how SwiftUI's scroll view keeps its place. No part of the app.
+name: Probe
+options:
+  bundleIdPrefix: probe.teleply
+  deploymentTarget: { iOS: "26.0" }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  Probe:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  ProbeTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+    dependencies: [{ target: Probe }]
+schemes:
+  Probe:
+    build: { targets: { Probe: all, ProbeTests: [test] } }
+    test: { targets: [ProbeTests] }

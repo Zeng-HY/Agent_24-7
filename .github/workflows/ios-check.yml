@@ -11,13 +11,14 @@ on:
 permissions:
   contents: write
 concurrency:
-  # "[core]" in the commit message: only the Linux job, "[26]": only the iOS 26 Mac; neither stops the Macs of the push before it.
-  group: ios-check-${{ (contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[26]')) && github.run_id || 'all' }}
+  # "[core]" in the commit message: only the Linux job, "[26]": only the iOS 26 Mac, "[probe]": only the page of plain rows; none of them
+  # stops the Macs of the push before it.
+  group: ios-check-${{ (contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[26]') || contains(github.event.head_commit.message, '[probe]')) && github.run_id || 'all' }}
   cancel-in-progress: true
 jobs:
   core:
     name: TeleplyCore and its tests (Linux)
-    if: "!contains(github.event.head_commit.message, '[26]')"
+    if: "!contains(github.event.head_commit.message, '[26]') && !contains(github.event.head_commit.message, '[probe]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -42,7 +43,7 @@ jobs:
 
   app:
     name: iOS 27, the large phone and the iPad
-    if: "!contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[26]')"
+    if: "!contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[26]') && !contains(github.event.head_commit.message, '[probe]')"
     runs-on: xcode-27
     timeout-minutes: 120
     env: { SHOT_RUNTIMES: iOS-27-0 }
@@ -118,9 +119,30 @@ jobs:
         env: { TOKEN: "${{ github.token }}", WHAT: shots-pad, ENDED: "${{ steps.pad.outcome }}" }
         run: bash .github/hand-over.sh
 
+  probe:
+    name: How a scroll view keeps its place, with plain rows
+    if: contains(github.event.head_commit.message, '[probe]')
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env: { SHOT_RUNTIMES: iOS-27-0, SHOT_DEVICES: "iPhone 18 Pro Max" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Measure
+        id: probe
+        shell: bash
+        env: { WHAT: probe }
+        run: bash .github/probe.sh
+      - name: Hand over what was measured
+        if: always()
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: probe, ENDED: "${{ steps.probe.outcome }}" }
+        run: bash .github/hand-over.sh
+
   more:
     name: iOS 26, dark, English, large text, the small phone
-    if: contains(github.event.head_commit.message, '[shots]') && !contains(github.event.head_commit.message, '[core]')
+    if: contains(github.event.head_commit.message, '[shots]') && !contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[probe]')
     runs-on: macos-26
     timeout-minutes: 120
     env: { SHOT_RUNTIMES: iOS-26-5 }

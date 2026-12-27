@@ -16,8 +16,8 @@ build() {
 }
 if build "$WHAT"; then exit 0; fi
 # A failure without a reason: the same pieces one by one, in a file that is no part of the app.
-if ls "$GITHUB_WORKSPACE"/.github/probe/*.swift >/dev/null 2>&1; then
-  cp "$GITHUB_WORKSPACE"/.github/probe/*.swift Teleply/Files/
+if ls "$GITHUB_WORKSPACE"/.github/pieces/*.swift >/dev/null 2>&1; then
+  cp "$GITHUB_WORKSPACE"/.github/pieces/*.swift Teleply/Files/
   generate_project
   build probe || true
 fi
