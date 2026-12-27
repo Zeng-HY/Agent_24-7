@@ -62,7 +62,16 @@ jobs:
           xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
             COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 2>&1 | tee "$RUNNER_TEMP/results/app/app.log" | grep -E "error:|\*\* |^Testing" || true
-          grep -q "TEST BUILD SUCCEEDED" "$RUNNER_TEMP/results/app/app.log"
+          if grep -q "TEST BUILD SUCCEEDED" "$RUNNER_TEMP/results/app/app.log"; then exit 0; fi
+          # A failure without a reason: the same pieces one by one, in a file that is no part of the app.
+          if ls "$GITHUB_WORKSPACE"/.github/probe/*.swift >/dev/null 2>&1; then
+            cp "$GITHUB_WORKSPACE"/.github/probe/*.swift Teleply/Files/
+            generate_project
+            xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
+              COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 2>&1 | tee "$RUNNER_TEMP/results/app/probe.log" | grep -E "error:|\*\* " || true
+          fi
+          exit 1
       - name: Hand over what the compiler said
         if: always()
         shell: bash

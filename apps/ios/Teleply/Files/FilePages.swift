@@ -304,24 +304,15 @@ struct FilePage: View {
     @ViewBuilder
     private func scrolled(_ name: String, picture: UIImage?) -> some View {
         let workspace = model.workspace
-        let lower = name.lowercased()
-        let markdown = lower.hasSuffix(".md") || lower.hasSuffix(".markdown")
-        let newMarkdown = markdown && workspace.data["view"].string() == "markdown"
-        let loaded = !workspace.paneBusy && workspace.paneError == nil
-        let text = workspace.fileText
         if workspace.paneBusy { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
         if let error = workspace.paneError {
             Text(L(error))
                 .noteFont()
                 .foregroundStyle(Palette.danger)
         }
-        if !text.isEmpty {
-            if markdown && rendered {
-                MarkdownView(source: text, resources: newMarkdown, resource: newMarkdown ? folderLoader : nil, math: false)
-            } else {
-                CodePanel(label: name, code: text, copyLabel: "复制文件内容")
-            }
-        } else if loaded && picture == nil {
+        if !workspace.fileText.isEmpty {
+            fileWords(name)
+        } else if !workspace.paneBusy && workspace.paneError == nil && picture == nil {
             unshown(name, size: workspace.data["meta"]["size"].int64())
         }
         if !workspace.fileNote.isEmpty {
@@ -332,9 +323,23 @@ struct FilePage: View {
         }
     }
 
-    /// A Markdown page's relative pictures, from the file's own folder. Not a closure inside `scrolled`: Xcode 26.6 fails there without a reason.
-    private func folderLoader(_ path: String) async -> Data? {
-        await model.workspace.previewResource(for: model.workspace.data, path: path)
+    /// The text of the file: Markdown to read, everything else as it is written.
+    @ViewBuilder
+    private func fileWords(_ name: String) -> some View {
+        let lower = name.lowercased()
+        if rendered && (lower.hasSuffix(".md") || lower.hasSuffix(".markdown")) {
+            markdownPage
+        } else {
+            CodePanel(label: name, code: model.workspace.fileText, copyLabel: "复制文件内容")
+        }
+    }
+
+    /// Its relative pictures come from the file's own folder, where the computer can give them.
+    private var markdownPage: MarkdownView {
+        let workspace = model.workspace
+        let own: Bool = workspace.data["view"].string() == "markdown"
+        let loader: ((String) async -> Data?)? = own ? { await workspace.previewResource(for: workspace.data, path: $0) } : nil
+        return MarkdownView(source: workspace.fileText, resources: own, resource: loader, math: false)
     }
 
     /// A file the page does not show: what it is, and Quick Look when the system can show it, else other apps.
