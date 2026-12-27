@@ -1,0 +1,95 @@
+# Compiles the native iPhone app (apps/ios), runs its tests and draws its pages on GitHub's own Mac machines, which cost nothing for a
+# public repository. Only a push to ios-desk-check starts it, and it never signs, uploads or publishes an app. What it found goes to
+# branches named ios-desk-results-*, so that it can be read with git alone.
+name: iPhone check
+on:
+  push:
+    branches: [ios-desk-check]
+permissions:
+  contents: write
+concurrency:
+  group: ios-check
+  cancel-in-progress: true
+jobs:
+  core:
+    name: TeleplyCore and its tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build and test
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          swift --version 2>&1 | tee "$RUNNER_TEMP/results/core.log"
+          python3 apps/ios/scripts/check-strings.py 2>&1 | tee -a "$RUNNER_TEMP/results/core.log" || true
+          swift build --package-path apps/ios/TeleplyCore --build-tests 2>&1 | tee -a "$RUNNER_TEMP/results/core.log"
+          swift test --package-path apps/ios/TeleplyCore --skip-build 2>&1 | tee -a "$RUNNER_TEMP/results/core.log"
+      - name: Hand over what it found
+        if: always()
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: core, ENDED: "${{ job.status }}" }
+        run: bash .github/hand-over.sh
+  app:
+    name: The app for the simulator
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          # Every file's errors at once, not only those of the first one.
+          defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
+          source apps/ios/scripts/ci-common.sh
+          generate_project
+          cd "$IOS_DIR"
+          xcodebuild build-for-testing -project Teleply.xcodeproj -scheme Teleply -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 2>&1 | tee "$RUNNER_TEMP/results/app.log" | grep -E "error:|warning: (unre|var|will never)|\*\* |^Testing" || true
+          grep -q "TEST BUILD SUCCEEDED" "$RUNNER_TEMP/results/app.log"
+      - name: Hand over what it found
+        if: always()
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: app, ENDED: "${{ job.status }}" }
+        run: bash .github/hand-over.sh
+  shots:
+    name: Pictures (${{ matrix.device }})
+    if: contains(github.event.head_commit.message, '[shots]')
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { slug: max, device: "iPhone 17 Pro Max", only: "DeskTour/testHome DeskTour/testBar DeskTour/testHold DeskTour/testPage DeskTour/testAll" }
+          - { slug: looks, device: "iPhone 17", only: "DeskTour/testHomeDark DeskTour/testHomeEnglish DeskTour/testHomeLargestText DeskTour/testHomeLandscape DeskTour/testPageDark DeskTour/testPageEnglish" }
+          - { slug: small, device: "iPhone SE (3rd generation)", only: "DeskTour/testHome DeskTour/testBar DeskTour/testPage" }
+          - { slug: pad, device: "iPad mini (A17 Pro)", only: "DeskTour/testPad" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Walk through the made-up computer
+        shell: bash
+        env:
+          SHOT_DEVICES: ${{ matrix.device }}
+          SHOT_ONLY: ${{ matrix.only }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          bash apps/ios/scripts/ci-check.sh shots 2>&1 | tee "$RUNNER_TEMP/results/shots.log"
+      - name: Hand over what it found
+        if: always()
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: "shots-${{ matrix.slug }}", ENDED: "${{ job.status }}" }
+        run: |
+          cp apps/ios/build/shots/*.png "$RUNNER_TEMP/results/" 2>/dev/null || true
+          bash .github/hand-over.sh

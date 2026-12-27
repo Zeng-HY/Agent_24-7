@@ -155,6 +155,16 @@ extension AppModel {
         if !fixture { await services.store.setSource(source) }
     }
 
+    /// Which runs of steps stand open in [key]: what was unfolded by hand still is when the conversation is opened again. The
+    /// last 40 are kept.
+    public func folds(of key: ChatKey?) -> StepFolds {
+        guard let key else { return StepFolds() }
+        let found = stepFolds.firstIndex { $0.key == key }.map { stepFolds.remove(at: $0).folds } ?? StepFolds()
+        stepFolds.append((key, found))
+        if stepFolds.count > 40 { stepFolds.removeFirst() }
+        return found
+    }
+
     /// The conversation's latest page, shown from the bottom (no [anchor]).
     func readChat(_ g: Int, _ chat: Chat, forkNote: String? = nil) async throws {
         guard let device else { return }

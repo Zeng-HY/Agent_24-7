@@ -17,6 +17,16 @@ public struct PendingCard: Equatable, Sendable {
     }
 }
 
+/// Antigravity's transcript and interactive state travel separately. Only the
+/// state can supply a card to answer. A tool row is a reason to read it again.
+public func antigravityQuestionSignal(app: String, message: Message?) -> Bool {
+    guard app == "antigravity", let message, message.status != "failed" else { return false }
+    if message.role == "assistant" { return message.kind == "question" }
+    guard message.role == "tool" else { return false }
+    let name = message.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return name == "ask_question" || name == "ask question"
+}
+
 /// What waits for an answer in a source's state (Android pendingCards): Codex's pending question cards; Claude's
 /// desktop prompt, or else its plan options; DeepSeek's approvals first, then its questions; a new assistant's own
 /// cards (docs §五, handoff 3.4). [catalog] is the caller's copy of the computer's assistants (handoff 第三段).
@@ -26,6 +36,11 @@ public func pendingCards(app: String, raw: JSONValue, catalog: AgentCatalogSnaps
         guard let first = cards.first else { return [] }
         let names = catalog.name(app)
         let approval = first["kind"].string() == "approval"
+        if app == "antigravity", !approval, let question = first["questions"].array.first,
+           !question["isSecret"].bool() {
+            let text = question["question"].string().trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return [PendingCard(kind: "question", summary: text, count: cards.count)] }
+        }
         return [PendingCard(kind: approval ? "approval" : "question",
                             summary: genericCardTitle(first, app: app, assistant: names, catalog: catalog),
                             count: cards.count)]

@@ -48,6 +48,9 @@ public struct AppServices: Sendable {
     /// ran the app (shared contract 12-07, item 5; AppModel.chooseNewInstallSite). Nil: nothing is picked and such a
     /// phone starts on [defaultOrigin] as before; tests leave it nil unless they test the choice.
     public var newInstallLanguage: (@Sendable () -> String)?
+    /// The local demo shows the phone's own first page: its computer has one (DemoDesk). False: the demo as it was, for the
+    /// pictures of the old look.
+    public var demoDesk = false
 
     public init(store: LocalStore, vault: any CookieVault, transport: any RelayTransport, demo: @escaping @Sendable () -> any RelayTransport,
                 pacer: any Pacer = RealPacer(), defaultOrigin: ServiceOrigin = .default,
@@ -121,7 +124,9 @@ public final class AppModel {
     @ObservationIgnored var voicePassRequest: Task<VoicePass, Error>?
     @ObservationIgnored var voiceRenewal: Task<Void, Never>?
     @ObservationIgnored var passEpoch = 0
-    public internal(set) var device: Computer?
+    public internal(set) var device: Computer? {
+        didSet { if oldValue?.id != device?.id { layoutError = nil } }
+    }
     public internal(set) var serverVersion = ""
     /// 注册开没开 (GET /account/config; design 11-29): unknown until the relay answers once. A failed read changes
     /// nothing, so 登录 shows 重新检查是否开放注册 rather than 暂未开放注册 (AppModel+Signup).
@@ -149,18 +154,24 @@ public final class AppModel {
     public internal(set) var listSource = "all"
     public internal(set) var listSort = "updated"
     public internal(set) var listStatus = "all"
-    public internal(set) var listGroup = "none"
+    public internal(set) var listGroup = "mine"
+    public internal(set) var layout: ConsoleLayout?
+    public internal(set) var layoutDevice = ""
+    public internal(set) var layoutRows: [String: Chat] = [:]
+    public internal(set) var layoutError: String?
+    public internal(set) var layoutBusy = false
     public internal(set) var listCursor: String?
     public internal(set) var listMore = false
     public internal(set) var hidden: Set<String> = []
     public internal(set) var layoutRevision: Int64?
-    public internal(set) var consoleLayout: ConsoleLayout?
-    public internal(set) var consoleGroupCollapsed: [String: Bool] = [:]
     /// Words typed on this phone and not sent, by row, as the list shows them after a red [草稿] (WeChat; user
     /// 10-26): read from this phone once per computer, then following each conversation's box as it is left.
     public internal(set) var drafts: [String: String] = [:]
     /// The bar under the list after a swipe: 对话已归档 with 撤销 (AppModel+Archive).
     public internal(set) var undo: ArchiveUndo?
+    /// The row just put away and those the computer has not taken off its page yet (AppModel+Home).
+    var putAwayNow: DeskRow?
+    var awayRows: Set<String> = []
     @ObservationIgnored let groupingDefaults: UserDefaults
     public internal(set) var groupDelegated: Bool
     public internal(set) var delegationInfer: Bool?
@@ -187,6 +198,8 @@ public final class AppModel {
     public internal(set) var anchor: ChatRecord.Position?
     /// Goes up when the page should scroll to [anchor] (or the bottom) again.
     public internal(set) var scrollRevision = 0
+    /// Which runs of steps stand open in the last conversations, the one used last at the end ([folds]).
+    @ObservationIgnored var stepFolds: [(key: ChatKey, folds: StepFolds)] = []
     /// The page's own fields: title, folder, cwd, status and runtime.
     public internal(set) var pageMeta: JSONValue = [:]
     /// The conversation's runtime (context ring, 会话状态).
@@ -221,6 +234,12 @@ public final class AppModel {
     /// A conversation just made from its job: its first message shows until the record has it.
     public internal(set) var handoff: NewHandoff?
 
+    /// 遥应二代: what is going on on the computer, pushed by it (AppModel+Desk); an older computer has none of it.
+    public let desk: DeskLink
+    /// What was just said and is about to go out (AppModel+Home).
+    public let sayBox: SayBox
+    /// What this phone remembers of the first page.
+    public let shelf: PaperShelf
     /// The open conversation's live connection and its composer.
     public let conversation: ChatModel
     /// What goes with the open conversation's next message (or the new conversation's first), the source's own
@@ -268,12 +287,6 @@ public final class AppModel {
     @ObservationIgnored var listMergeAsked = 0
     @ObservationIgnored var listMergeApplied = 0
     @ObservationIgnored var modeSeen: [String: Bool] = [:]
-    @ObservationIgnored var consoleLayoutDevice = ""
-    @ObservationIgnored var consoleLayoutAskedDevice = ""
-    @ObservationIgnored var consoleLayoutTask: Task<Void, Never>?
-    @ObservationIgnored var consoleLayoutMutateTask: Task<Void, Never>?
-    @ObservationIgnored var consoleLayoutSerial = 0
-    @ObservationIgnored var consoleLayoutApplied = 0
     @ObservationIgnored var treeTask: Task<Void, Never>?
     @ObservationIgnored var treeToken = 0
     /// The catalog kept for each computer this phone entered (AppModel+List), and the read under way for the one in use.
@@ -300,6 +313,10 @@ public final class AppModel {
     @ObservationIgnored var termRevision = 0
 
     /// Archives under way by row; 撤销 waits for its own to finish first.
+    @ObservationIgnored var layoutReadingDevice: String?
+    @ObservationIgnored var layoutReadAt: Int64 = 0
+    @ObservationIgnored var layoutRead: Task<Void, Never>?
+    @ObservationIgnored var layoutWrite: Task<Void, Never>?
     @ObservationIgnored var archiving: [String: Task<Bool, Never>] = [:]
     /// The new conversation's sheet being filled and opened (tests wait for it).
     @ObservationIgnored var applying: Task<Void, Never>?
@@ -319,7 +336,7 @@ public final class AppModel {
     public init(services: AppServices, groupingDefaults: UserDefaults = .standard) {
         self.groupingDefaults = groupingDefaults
         groupDelegated = groupingDefaults.bool(forKey: "teleply.groupDelegated")
-        consoleGroupCollapsed = groupingDefaults.dictionary(forKey: Self.consoleFoldsKey) as? [String: Bool] ?? [:]
+        listGroup = validListGroup(groupingDefaults.string(forKey: "teleply.listGroup") ?? "mine")
         self.services = services
         origin = services.defaultOrigin
         client = RelayClient(origin: services.defaultOrigin, transport: services.transport, vault: services.vault)
@@ -345,6 +362,17 @@ public final class AppModel {
         self.conversation = conversation
         self.workspace = workspace
         jobs = NewChatJobs(pacer: services.pacer, store: services.store, now: services.now)
+        let desk = DeskLink(pacer: services.pacer, now: services.now, newID: services.newID)
+        self.desk = desk
+        sayBox = SayBox(pacer: services.pacer, now: services.now, newID: services.newID)
+        shelf = PaperShelf(store: services.store, pacer: services.pacer, now: services.now)
+        conversation.deskRecord = { desk.record(of: $0) }
+        conversation.settled = { await desk.settled($0.app + ":" + $0.chat) }
+        // A turn began, waits or is over: what only the old state knows (a goal, the context) is read again too.
+        desk.turned = { conversation.refreshControl(fresh: false) }
+        desk.past = { [weak self] in self?.noticesPast($0) }
+        sayBox.deliver = { [weak self] words in await self?.deliver(words) }
+        sayBox.keep = { [weak self] words in self?.keepAsDraft(words) }
         conversation.canLearnVoice = { [weak self] key in
             guard let self, key.scope == self.scope, key.device == self.device?.id else { return false }
             return self.voiceDictionary?.structured == true
@@ -486,8 +514,6 @@ public final class AppModel {
             if listWork == running { break }
         }
         await listRefreshTask?.value
-        await consoleLayoutTask?.value
-        await consoleLayoutMutateTask?.value
         await treeTask?.value
         while let running = agentsTask {
             await running.value
@@ -1027,6 +1053,10 @@ public final class AppModel {
         jobs.bind(scope: scope, device: expired ? nil : device?.id, client: client, synthetic: fixture)
         jobs.setForeground(foreground)
         jobs.onScreen = newPage ? key?.chat : nil
+        let linked = expired || fixture && !demoHome ? nil : device?.id
+        desk.bind(device: linked, client: client, foreground: foreground, place: linked.map { [origin.header, scope, $0].joined(separator: " ") } ?? "")
+        desk.look(key.map { newPage || linked == nil ? "" : $0.app + ":" + $0.chat } ?? "")
+        if foreground, !newPage, let key { noticesPast([key.app + ":" + key.chat]) }
     }
 
     /// The window grew into two columns (the list beside the conversation) or came back to one page. The layout is

@@ -24,6 +24,8 @@ public protocol PushPlatform: Sendable {
     /// Whether this phone should get them: turned on here and not turned off or signed out since. Kept on the phone.
     func wanted() -> Bool
     func setWanted(_ on: Bool)
+    /// The notices of these conversations (PushTarget.key) are old news: they leave the notification centre.
+    func takeBack(_ keys: Set<String>)
 }
 
 /// No push: tests that do not ask for it.
@@ -37,6 +39,7 @@ public struct NoPush: PushPlatform {
     public var version: String { "" }
     public func wanted() -> Bool { false }
     public func setWanted(_ on: Bool) {}
+    public func takeBack(_ keys: Set<String>) {}
 }
 
 /// 设置 → 手机通知 → 遥应通知 as it stands (AppModel+Push).

@@ -92,6 +92,16 @@ struct SendRecoveryTests {
         }
     }
 
+    /// 12-23: what is looked at again when a conversation opens, in both languages the labels are kept in.
+    @Test func whatIsNotSettledYetIsLookedAtAgain() {
+        for label in ["提交中", "已接收", "已排队", unknownReceiptLabel, missingLabel, "Received", "Queued", "Delivery Unconfirmed"] {
+            #expect(unsettled(sendRecord(label: label)), "\(label)")
+        }
+        for label in ["未接收", "Not Received", "已送达", "Delivered", removedLabel] {
+            #expect(!unsettled(sendRecord(label: label)), "\(label)")
+        }
+    }
+
     @Test func aMissingReceiptMeansTheComputerNeverGotTheSend() {
         #expect(receiptLabel(state: "unknown", result: [:], action: "send", missing: true) == missingLabel)
         // Only an unknown answer without `missing` is no news yet (an older computer, or one that cannot read the
@@ -149,6 +159,25 @@ struct SendRecoveryTests {
         #expect(body["request_id"].string() == request)
         #expect(body["text"].string() == words)
         #expect(chat.submissions.first?.label == "已接收")
+    }
+
+    @Test func claudeRecoversTheCheckBoundaryOnlyFromItsOwnReceipt() {
+        let store = LocalStore(folder: temporaryFolder())
+        let chat = ChatModel(pacer: IdlePacer(), store: store, newID: { "other" }, now: { 2_000 })
+        let key = ChatKey(scope: "account", device: "d", app: "claude", chat: "c")
+        let copy = Submission(request: request, key: key, text: words, action: "send", turn: "",
+                              body: "{}", label: unknownReceiptLabel, created: 1_000)
+        let result: JSONValue = ["pressed": true, "offset": .number(82), "check_text": "照片说明"]
+        let wrong = chat.claudeCheckRecord(copy, ["request_id": "other", "state": "accepted", "result": result])
+        #expect(wrong.body == copy.body)
+        let receipt: JSONValue = ["request_id": .string(request), "state": "accepted", "result": result]
+        let recovered = chat.claudeCheckRecord(copy, receipt)
+        let notes = jsonValue(recovered.body)
+        let offset = notes[claudeOffsetNote].int64()
+        let caption = notes[claudeCheckTextNote].string()
+        #expect(offset == 82)
+        #expect(caption == "照片说明")
+        #expect(recovered.label == unknownReceiptLabel)
     }
 
     @Test func resendingGoesOutUnderTheSameRequestIdAndContent() async {

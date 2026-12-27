@@ -534,6 +534,8 @@ struct DeveloperView: View {
     @AppStorage("TeleplyScrollProbe") private var scrollProbe = false
     /// The window shown as if it were narrow (RootView), to check the one-page layout on an iPad.
     @AppStorage("TeleplyForceNarrow") private var forceNarrow = false
+    /// The list and the conversation as they were before the phone's own first page (RootView).
+    @AppStorage("TeleplyLookOld") private var oldLook = false
 
     private var canHide: Bool {
         devUnlocked && !LaunchOptions.debugBuild && !model.fixture && ServiceSite.of(model.origin) != nil
@@ -632,6 +634,7 @@ struct DeveloperView: View {
                         .foregroundStyle(Palette.muted)
                 }
                 Toggle("显示滚动诊断", isOn: $scrollProbe)
+                Toggle("用旧界面", isOn: $oldLook)
                 NavigationLink("最近的请求") { RecordsView() }
                 ShareLink(item: DiagnosticsExport(), preview: SharePreview("遥应诊断记录")) {
                     Text("导出诊断记录")

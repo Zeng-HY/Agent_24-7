@@ -29,10 +29,7 @@ public enum DemoNetwork: String, Sendable, CaseIterable {
 /// credentials. Phase 1 holds what reading needs; answers, queues and archiving arrive with phases 2 and 3.
 public final class DemoWorld: Sendable {
     struct State {
-        var layoutPinned = ["codex:demo"]
-        var layoutGroups = [(id: "grp_demo", name: "重点项目", color: "blue", sort: "manual", collapsed: false,
-                             items: ["claude:claude-demo", "codex:missing-demo"])]
-        var layoutMetaCache: [String: JSONValue] = ["codex:missing-demo": ["app": "codex", "id": "missing-demo", "title": "旧的示例讨论"]]
+        var consoleLayout: DemoConsoleLayout?
         var layoutRevision: Int64 = 1
         var forks: [String: JSONValue] = [:]
         var forkPromptFailure = false
@@ -126,14 +123,18 @@ public final class DemoWorld: Sendable {
     /// 插话等待示例 is listed too (design 11-27 §4.2, §4.3): off by default, so the screenshot tour's rows stay as they
     /// were. `-TeleplyDemoSteer` turns it on; a test may say so itself.
     public let steerDemo: Bool
+    /// Set for the phone's own first page: 测试电脑 A is a 0.29 computer with this made-up world on it (DemoDesk). Nil: the demo
+    /// as it was.
+    public let desk: DemoDesk?
 
-    public init(site: DemoSite? = nil, store: DemoStore? = nil, testingAgent: Bool = false, testingChoicesAvailable: Bool = true, filesDemo: Bool = false, steerDemo: Bool = SteerDemo.on) {
+    public init(site: DemoSite? = nil, store: DemoStore? = nil, testingAgent: Bool = false, testingChoicesAvailable: Bool = true, filesDemo: Bool = false, steerDemo: Bool = SteerDemo.on, desk: DemoDesk? = nil) {
         self.site = site
         self.storeSnapshot = Mutex(store)
         self.testingChoicesAvailable = testingChoicesAvailable
         self.testingAgent = testingAgent
         self.filesDemo = filesDemo
         self.steerDemo = steerDemo
+        self.desk = desk
         if store?.recording != nil { state.withLock { $0.signedIn = true } }
         if let devices = store?.computers ?? site?.computers { state.withLock { $0.devices = devices } }
     }
@@ -549,34 +550,7 @@ public final class DemoWorld: Sendable {
         }
     }
 
-    /// The first list page as things stand: the conversations made here first, then the fixed rows, those whose
-    /// state answering changed saying so (Android FixtureWorld.firstPage).
     func layoutRevision() -> Int64 { state.withLock { $0.layoutRevision } }
-
-    func consoleLayout(device: String, includeRows: Bool) -> JSONValue {
-        guard site == nil, store == nil else { return ["version": 1, "pinned": [], "groups": [], "meta_cache": [:]] }
-        let page = includeRows ? firstPage() : []
-        let apps = self.apps(of: device)
-        return state.withLock { state in
-            let groups: [JSONValue] = state.layoutGroups.map { group in
-                ["id": .string(group.id), "name": .string(group.name), "color": .string(group.color),
-                 "sort": .string(group.sort), "collapsed": .bool(group.collapsed), "items": .array(group.items.map(JSONValue.string))]
-            }
-            var fields: [String: JSONValue] = ["version": 1, "pinned": .array(state.layoutPinned.map(JSONValue.string)),
-                                               "groups": .array(groups), "meta_cache": .object(state.layoutMetaCache)]
-            if includeRows {
-                let keys = Set(state.layoutPinned + state.layoutGroups.flatMap { $0.items })
-                var rows: [String: JSONValue] = [:]
-                for row in page where apps.contains(row["app"].string()) {
-                    let key = row["app"].string() + ":" + row["id"].string()
-                    if keys.contains(key) { rows[key] = row }
-                }
-                fields["rows"] = .object(rows)
-                fields["revision"] = .number(Double(state.layoutRevision))
-            }
-            return .object(fields)
-        }
-    }
 
     func createSideChat(device: String, body: JSONValue) -> (status: Int, reply: JSONValue) {
         let requestID = body["request_id"].string()
@@ -616,25 +590,8 @@ public final class DemoWorld: Sendable {
         }
     }
 
-    func mutateConsoleLayout(device: String, body: JSONValue) -> (Int, JSONValue) {
-        let key = body["key"].string()
-        let changed = state.withLock { state in
-            switch body["action"].string() {
-            case "move_item" where body["target_kind"].string() == "pinned":
-                for index in state.layoutGroups.indices { state.layoutGroups[index].items.removeAll { $0 == key } }
-                state.layoutPinned.removeAll { $0 == key }
-                state.layoutPinned.insert(key, at: 0)
-                if body["meta"].isObject { state.layoutMetaCache[key] = body["meta"] }
-            case "unpin_item":
-                state.layoutPinned.removeAll { $0 == key }
-            default: return false
-            }
-            state.layoutRevision += 1
-            return true
-        }
-        return changed ? (200, consoleLayout(device: device, includeRows: false)) : (400, [:])
-    }
-
+    /// The first list page as things stand: the conversations made here first, then the fixed rows, those whose
+    /// state answering changed saying so (Android FixtureWorld.firstPage).
     func firstPage() -> [JSONValue] {
         if let store { return store.rows }
         return state.withLock { state in

@@ -8,7 +8,9 @@ import UIKit
 /// A run of process steps that folds under its first step's header (design language §8; Android TimelineItem).
 /// Plain data, compared by TimelineItem from any isolation.
 nonisolated struct ProcessGroup: Equatable, Sendable {
+    /// The run's name (StepFolds).
     let key: String
+    /// How many there are, without the lines a program put in (isNote).
     let steps: Int
     /// The run is the current turn's and the source is working on it: it starts open.
     let live: Bool
@@ -24,7 +26,8 @@ nonisolated struct ProcessGroup: Equatable, Sendable {
 /// What a message is in the timeline, in the order Android decides it.
 nonisolated enum TimelineRole: Equatable, Sendable {
     case user
-    case checklist
+    /// [working]: its turn is under way.
+    case checklist(working: Bool)
     case next
     case task
     case subagent
@@ -42,9 +45,9 @@ nonisolated enum TimelineRole: Equatable, Sendable {
     }
 
     /// A run of steps is open as the reader left it, otherwise while the source works on it.
-    func isOpen(_ folds: [String: Bool]) -> Bool {
+    @MainActor func isOpen(_ folds: StepFolds) -> Bool {
         guard case .process(let group, _) = self else { return false }
-        return folds[group.key] ?? group.live
+        return folds.isOpen(group.key, live: group.live)
     }
 
     /// Only an answer (展开全文, 打开新建对话) and a long message of the user's (展开全文) have buttons that wait while
@@ -58,16 +61,12 @@ nonisolated enum TimelineRole: Equatable, Sendable {
     }
 }
 
-/// Process steps: tool records, and commentary or thinking that is not a question or an approval.
-func isProcess(_ message: Message) -> Bool {
-    message.role == "tool" || message.role == "assistant" && ["commentary", "thinking"].contains(message.phase)
-        && !message.kind.contains("question") && !message.kind.contains("approval")
-}
-
-/// Every message's role, computed once per change of the page (a long conversation has hundreds).
-func timelineRoles(_ messages: [Message], app: String, raw: JSONValue, running: Bool, asking: Bool) -> [TimelineRole] {
+/// Every message's role, computed once per change of the page (a long conversation has hundreds). [approving]: what waits is
+/// an approval, where the computer keeps a record that says so; nil: the source's state says it. [folds] knows the runs again.
+func timelineRoles(_ messages: [Message], app: String, raw: JSONValue, running: Bool, asking: Bool, approving: Bool? = nil,
+                   folds: StepFolds) -> [TimelineRole] {
     let count = messages.count
-    var runOf = [Int: (start: Int, end: Int)]()
+    var runOf = [Int: (start: Int, end: Int, name: String, steps: Int)]()
     var start = 0
     while start < count {
         guard isProcess(messages[start]) else {
@@ -79,17 +78,19 @@ func timelineRoles(_ messages: [Message], app: String, raw: JSONValue, running: 
         while end + 1 < count, isProcess(messages[end + 1]),
               messages[end + 1].turnStarted == 0 || messages[start].turnStarted == 0
                 || messages[end + 1].turnStarted == messages[start].turnStarted { end += 1 }
-        for index in start...end { runOf[index] = (start, end) }
+        let name = folds.run(messages[start...end]), steps = messages[start...end].filter { !isNote($0) }.count
+        for index in start...end { runOf[index] = (start, end, name, steps) }
         start = end + 1
     }
     let lastUser = messages.lastIndex { $0.role == "user" } ?? -1
-    let approvalWaits = raw["questions"].array.contains {
+    let approvalWaits = approving ?? raw["questions"].array.contains {
         $0["status"].string() == "pending" && $0["kind"].string() == "approval"
     }
+    let planNow = running ? planOfTurn(messages) : nil
     return messages.enumerated().map { index, message in
         switch message.role {
         case "user": return .user
-        case "plan": return .checklist
+        case "plan": return .checklist(working: message.id == planNow)
         case "next": return .next
         case "task": return .task
         case "subagent": return .subagent
@@ -99,7 +100,7 @@ func timelineRoles(_ messages: [Message], app: String, raw: JSONValue, running: 
         if let run = runOf[index] {
             let last = run.start > lastUser && messages[(run.end + 1)...].allSatisfy { isProcess($0) || $0.role == "event" }
             let first = messages[run.start], finish = messages[run.end]
-            let group = ProcessGroup(key: first.id, steps: run.end - run.start + 1, live: running && last, waiting: asking && last,
+            let group = ProcessGroup(key: run.name, steps: run.steps, live: running && last, waiting: asking && last,
                                      approval: approvalWaits && asking && last,
                                      turnStarted: Int(first.turnStarted), turnEnded: Int(finish.turnEnded))
             return .process(group, first: index == run.start)
@@ -117,24 +118,28 @@ func timelineRoles(_ messages: [Message], app: String, raw: JSONValue, running: 
 final class TimelineMemo {
     struct Result {
         var roles: [TimelineRole] = []
+        /// The run of steps under way; empty when there is none.
+        var under = ""
         var pictures: [String: [SentPicture]] = [:]
         var cards: [InlineCard] = []
     }
 
-    private var rolesFor: (messages: [Message], app: String, plan: JSONValue, running: Bool, asking: Bool)?
+    private var rolesFor: (messages: [Message], app: String, plan: JSONValue, running: Bool, asking: Bool, approving: Bool?, folds: StepFolds)?
     private var picturesFor: (messages: [Message], records: JSONValue)?
     private var cardsFor: (app: String, raw: JSONValue, catalog: AgentCatalogSnapshot)?
     private var result = Result()
 
     /// [app] is the source in use (roles read its plan), [cardsApp] the conversation's own (its cards); [catalog] is
     /// the AppModel's copy of the computer's assistants (a card's kind depends on whether it is a new one).
-    func update(messages: [Message], app: String, cardsApp: String, raw: JSONValue, running: Bool, asking: Bool,
-                catalog: AgentCatalogSnapshot) -> Result {
+    func update(messages: [Message], app: String, cardsApp: String, raw: JSONValue, running: Bool, asking: Bool, approving: Bool? = nil,
+                catalog: AgentCatalogSnapshot, folds: StepFolds) -> Result {
         // The roles read only Codex's plan from the state.
         let plan = app == "codex" ? raw["plan"] : .null
-        if !(rolesFor.map { $0.messages == messages && $0.app == app && $0.plan == plan && $0.running == running && $0.asking == asking } ?? false) {
-            result.roles = timelineRoles(messages, app: app, raw: raw, running: running, asking: asking)
-            rolesFor = (messages, app, plan, running, asking)
+        if !(rolesFor.map { $0.messages == messages && $0.app == app && $0.plan == plan && $0.running == running && $0.asking == asking && $0.approving == approving && $0.folds === folds } ?? false) {
+            result.roles = timelineRoles(messages, app: app, raw: raw, running: running, asking: asking, approving: approving, folds: folds)
+            result.under = ""
+            for case .process(let group, _) in result.roles where group.live { result.under = group.key }
+            rolesFor = (messages, app, plan, running, asking, approving, folds)
         }
         let records = raw["images"]
         if !(picturesFor.map { $0.messages == messages && $0.records == records } ?? false) {
@@ -183,8 +188,6 @@ struct TimelineItem: View, Equatable {
     let role: TimelineRole
     /// The source's state, for a role that reads it (TimelineRole.readsState); empty for the others.
     let raw: JSONValue
-    /// The label of the send from this phone that became this message (已送达…), shown under the bubble.
-    var receipt: String?
     /// Pictures sent with a user message, as the computer kept them.
     var pictures: [SentPicture] = []
     /// A run of steps: whether it is open (TimelineRole.isOpen); [fold] opens or closes a run by its key.
@@ -198,7 +201,7 @@ struct TimelineItem: View, Equatable {
 
     /// Only the Sendable fields, so it may be called from any isolation (SwiftUI's own EquatableView).
     nonisolated static func == (lhs: TimelineItem, rhs: TimelineItem) -> Bool {
-        lhs.message == rhs.message && lhs.role == rhs.role && lhs.raw == rhs.raw && lhs.receipt == rhs.receipt
+        lhs.message == rhs.message && lhs.role == rhs.role && lhs.raw == rhs.raw
             && lhs.pictures == rhs.pictures && lhs.open == rhs.open && lhs.busy == rhs.busy && lhs.canSideChat == rhs.canSideChat
     }
 
@@ -208,12 +211,13 @@ struct TimelineItem: View, Equatable {
             VStack(alignment: .trailing, spacing: 0) {
                 OriginLabel(message: message)
                     .padding(.trailing, 4)
-                UserBubble(message: message, actions: actions, receipt: receipt, pictures: pictures)
+                // The record has it, so it has arrived: nothing needs to be said below it.
+                UserBubble(message: message, actions: actions, pictures: pictures)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.top, 20)
-        case .checklist:
-            ChecklistCard(message: message)
+        case .checklist(let working):
+            ChecklistCard(message: message, working: working)
         case .next:
             NextStepCard(message: message, model: model)
         case .task:
@@ -272,6 +276,8 @@ private struct ProcessHeader: View {
 
     /// 0.6.4: a finished turn says how long it thought, from the record's own start and end.
     private var title: Text {
+        // Nothing but lines a program put in: there are no steps to count.
+        if group.steps == 0 { return Text(LK(group.approval ? "需要你批准" : group.waiting ? "需要你回答" : group.live ? "正在处理" : "处理过程")) }
         if group.approval { return Text("需要你批准 · \(group.steps) 步") }
         if group.waiting { return Text("需要你回答 · \(group.steps) 步") }
         if group.live { return Text("正在处理 · \(group.steps) 步") }
@@ -303,7 +309,7 @@ private struct ProcessHeader: View {
 }
 
 /// One step: a tool with its mark (✓ done, ◌ running, ∅ nothing found, · otherwise), 失败 when it failed and the
-/// files it changed; commentary and thinking as grey text.
+/// files it changed; commentary, thinking and the lines a program put in as grey text.
 private struct ProcessStep: View {
     let message: Message
     let diff: (String) -> Void
@@ -365,38 +371,12 @@ private struct ProcessStep: View {
 struct UserBubble: View {
     let message: Message
     let actions: MessageActions
-    var receipt: String?
-    /// Still being sent: shows the live elapsed seconds under the bubble.
-    var sending = false
-    /// When the send was created on the phone's clock (ms), equal to `Submission.created`.
-    var sendingSince: Int64? = nil
-    /// Localized name of the assistant receiving this send.
-    var agentName = ""
     /// Pictures sent with it, from the computer's copies (web codex-ui.js renderImages).
     var pictures: [SentPicture] = []
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            bubble
-            if let receipt, receipt != removedLabel {
-                if sending, receipt == "提交中", let sendingSince {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let seconds = sendingSeconds(createdMs: sendingSince, now: context.date)
-                        Text(seconds < 2 ? LF("正在交给 %@…", agentName) : LF("正在交给 %@… %lld 秒", agentName, seconds))
-                            .captionFont()
-                            .foregroundStyle(Palette.muted)
-                            .padding(.trailing, 4)
-                    }
-                } else {
-                    Text(receipt)
-                        .captionFont()
-                        .foregroundStyle(receipt == "送达状态待确认" ? Palette.warning : Palette.muted)
-                        .padding(.trailing, 4)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        bubble.frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var bubble: some View {
@@ -439,6 +419,77 @@ struct UserBubble: View {
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
             .contextMenu { MessageMenu(message: message, actions: actions, shown: { $0 }) }
         }
+    }
+}
+
+/// What was sent from here and the record does not show yet, and below it where it stands: the one place that says so (Android
+/// SentBubble). When nobody knows whether the computer got it, what can be done about that is there too; nothing is sent again
+/// by itself.
+struct SentBubble: View {
+    let model: AppModel
+    let record: Submission
+    let actions: MessageActions
+    /// 移除 asks first: it takes the copy off the phone only (handoff 11-26 §3.1 point 4).
+    @State private var removing = false
+
+    var body: some View {
+        let chat = model.conversation
+        VStack(alignment: .trailing, spacing: 4) {
+            UserBubble(message: Message(id: record.request, role: "user", text: record.text), actions: actions)
+            if record.label == "提交中" {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    words(sendingSeconds(createdMs: record.created, now: context.date))
+                }
+            } else {
+                words(0)
+            }
+            if inDoubt(record) { recovery(chat) }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .alert("只从手机上去掉这条？", isPresented: $removing) {
+            Button("取消", role: .cancel) {}
+            Button("移除", role: .destructive) { chat.dismiss(record) }
+        } message: {
+            Text("只从手机上去掉这条。如果电脑其实收到了，它仍会出现在对话里。")
+        }
+    }
+
+    private func words(_ seconds: Int) -> some View {
+        Text(verbatim: sendWords(record, Labels.sourceName(record.app, catalog: model.catalog), seconds: seconds))
+            .captionFont()
+            .foregroundStyle(inDoubt(record) ? Palette.warning : Palette.muted)
+            .padding(.trailing, 4)
+    }
+
+    @ViewBuilder
+    private func recovery(_ chat: ChatModel) -> some View {
+        // The computer answered that it does not know: an older one, or one that cannot read its own list.
+        let unknown = chat.mayBeMissing(record), checking = chat.checking.contains(record.request), free = chat.draft.isEmpty
+        let note = chat.checkNotes[record.request].map(checkResultSentence) ?? (unknown ? L("电脑查不到这条的记录，可能没收到。") : "")
+        if !note.isEmpty { aside(note) }
+        HStack(spacing: 2) {
+            Button(LK(checking ? "正在核对…" : "核对")) { chat.check(record) }
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                .disabled(chat.submitting || checking)
+                .accessibilityLabel(Text("核对电脑收到这条没有"))
+            if unknown {
+                Button("恢复草稿") { chat.restoreAndRemove(record) }
+                    .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                    .disabled(chat.submitting || !free)
+            }
+            Button("移除") { removing = true }
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                .accessibilityLabel(Text("移除这条待确认的记录"))
+        }
+        if unknown, !free { aside(L("输入框里有字，先清空才能恢复")) }
+    }
+
+    private func aside(_ text: String) -> some View {
+        Text(verbatim: text)
+            .captionFont()
+            .foregroundStyle(Palette.muted)
+            .multilineTextAlignment(.trailing)
+            .padding(.trailing, 4)
     }
 }
 
@@ -544,7 +595,7 @@ private struct AnswerBlock: View {
                         .clipped()
                         .background(Palette.page)
                 }
-            // The files this answer names that are not drawn where it put them (§6.1): a card each, at most 8.
+            // The files this answer names that are not drawn where it put them (§6.1): a line each, at most five.
             AnswerFileStrip(message: message, thumb: actions.thumb, openPicture: openPicture) { actions.files($0) }
             // A conversation the reply made (web remote.html renderAssistantText): a button each under the text.
             ForEach(Array(MarkdownReader.createdThreads(message.text).enumerated()), id: \.offset) { _, thread in

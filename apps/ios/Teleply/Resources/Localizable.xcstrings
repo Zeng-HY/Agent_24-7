@@ -1,372 +1,52 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
-    "已加载 %@ MB，共 %@ MB": {
+    "自动": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loaded %@ MB of %@ MB"
+            "value": "Auto"
           }
         }
       }
     },
-    "加载下一段": {
+    "模型与推理强度：%@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Load next part"
+            "value": "Model and reasoning effort: %@"
           }
         }
       }
     },
-    "正在加载下一段…": {
+    "松手把文件加到这条消息": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loading next part…"
+            "value": "Drop to add to this message"
           }
         }
       }
     },
-    "已加载全部内容": {
+    "一次最多拖入 %lld 个文件，另外 %lld 个没加": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "All content loaded"
+            "value": "Up to %lld files per drop; %lld were left out"
           }
         }
       }
     },
-    "已加载 10 MB，后面的内容请保存文件后查看": {
+    "无法读取拖入的文件，请从「手机文件」里选": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loaded 10 MB. Save the file to view the rest."
-          }
-        }
-      }
-    },
-    "这个位置读不了，请从头重新打开文件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cannot read from this position. Reopen the file from the start."
-          }
-        }
-      }
-    },
-    "从头打开": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reopen"
-          }
-        }
-      }
-    },
-    "开侧边对话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New Side Chat"
-          }
-        }
-      }
-    },
-    "侧边提问": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask in Side Chat"
-          }
-        }
-      }
-    },
-    "用哪个助手": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Assistant"
-          }
-        }
-      }
-    },
-    "引用的内容": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quoted text"
-          }
-        }
-      }
-    },
-    "清除引用": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear quote"
-          }
-        }
-      }
-    },
-    "输入想另问的问题": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter your side question"
-          }
-        }
-      }
-    },
-    "开始提问": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start asking"
-          }
-        }
-      }
-    },
-    "正在创建侧边对话…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Creating side chat…"
-          }
-        }
-      }
-    },
-    "再试一次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try again"
-          }
-        }
-      }
-    },
-    "电脑还在创建，稍后点「再试一次」查看结果（不会重复建）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Still creating on your computer. Tap \"Try again\" shortly to check (will not create a duplicate)."
-          }
-        }
-      }
-    },
-    "没收到电脑的回复。点「再试一次」，不会重复建。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No reply from your computer. Tap \"Try again\" — it will not create a duplicate."
-          }
-        }
-      }
-    },
-    "没改名：": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not renamed: "
-          }
-        }
-      }
-    },
-    "没建成，请改一下再试": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not create side chat. Edit and try again."
-          }
-        }
-      }
-    },
-    "这台电脑的遥应版本还不支持开侧边对话，请先更新电脑端": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This computer’s Teleply version does not support side chats yet. Update the desktop app first."
-          }
-        }
-      }
-    },
-    "置顶": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pinned"
-          }
-        }
-      }
-    },
-    "未命名分组": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Untitled Group"
-          }
-        }
-      }
-    },
-    "全部对话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All Conversations"
-          }
-        }
-      }
-    },
-    "找不到了": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not found"
-          }
-        }
-      }
-    },
-    "取消置顶": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unpin"
-          }
-        }
-      }
-    },
-    "已置顶": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pinned"
-          }
-        }
-      }
-    },
-    "已取消置顶": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unpinned"
-          }
-        }
-      }
-    },
-    "没置顶成功，请再试一次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not pin. Please try again."
-          }
-        }
-      }
-    },
-    "没取消置顶成功，请再试一次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not unpin. Please try again."
-          }
-        }
-      }
-    },
-    "展开分组": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Expand group"
-          }
-        }
-      }
-    },
-    "收起分组": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse group"
-          }
-        }
-      }
-    },
-    "说明": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Note"
-          }
-        }
-      }
-    },
-    "提示": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tip"
-          }
-        }
-      }
-    },
-    "重点": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Important"
-          }
-        }
-      }
-    },
-    "注意": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Warning"
-          }
-        }
-      }
-    },
-    "风险提示": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Caution"
+            "value": "Couldn't read the dropped file. Choose it from Files instead."
           }
         }
       }
@@ -1273,36 +953,6 @@
         }
       }
     },
-    "上一条没发出去": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last message wasn't sent"
-          }
-        }
-      }
-    },
-    "上一条没发出去：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last message wasn’t sent: %@"
-          }
-        }
-      }
-    },
-    "上一条送达状态待确认": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delivery of the last message is unconfirmed."
-          }
-        }
-      }
-    },
     "上一级": {
       "localizations": {
         "en": {
@@ -1739,16 +1389,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Code"
-          }
-        }
-      }
-    },
-    "数学公式渲染用 SwiftMath 1.8.0（MIT）。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Math formulas are rendered with SwiftMath 1.8.0 (MIT)."
           }
         }
       }
@@ -3105,26 +2745,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "May Be Out of Date"
-          }
-        }
-      }
-    },
-    "名字": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Name"
-          }
-        }
-      }
-    },
-    "名字要 1 到 80 个字": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Names need 1 to 80 characters"
           }
         }
       }
@@ -4557,16 +4177,6 @@
         }
       }
     },
-    "已改名": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Renamed"
-          }
-        }
-      }
-    },
     "已整理": {
       "localizations": {
         "en": {
@@ -5159,16 +4769,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tidy Up After Recording"
-          }
-        }
-      }
-    },
-    "待做": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To Do"
           }
         }
       }
@@ -7529,16 +7129,6 @@
         }
       }
     },
-    "核对待发送消息": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Pending Message"
-          }
-        }
-      }
-    },
     "核对状态": {
       "localizations": {
         "en": {
@@ -9497,16 +9087,6 @@
         }
       }
     },
-    "移除这条电脑没收到的记录": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove this record the computer didn’t receive"
-          }
-        }
-      }
-    },
     "移除附件 ": {
       "localizations": {
         "en": {
@@ -10223,16 +9803,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Plan progress %lld / %lld:"
-          }
-        }
-      }
-    },
-    "计划进度 %lld / %lld：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Plan progress %lld of %lld: %@"
           }
         }
       }
@@ -11569,16 +11139,6 @@
         }
       }
     },
-    "进度 %lld / %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Progress %lld / %lld"
-          }
-        }
-      }
-    },
     "进行中": {
       "localizations": {
         "en": {
@@ -11965,16 +11525,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rename"
-          }
-        }
-      }
-    },
-    "重命名对话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rename conversation"
           }
         }
       }
@@ -12717,52 +12267,1956 @@
         }
       }
     },
-    "松手把文件加到这条消息": {
+    "我的分组": {
       "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的分组"
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drop to add to this message"
+            "value": "My groups"
           }
         }
       }
     },
-    "一次最多拖入 %lld 个文件，另外 %lld 个没加": {
+    "置顶": {
       "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶"
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Up to %lld files per drop; %lld were left out"
+            "value": "Pin"
           }
         }
       }
     },
-    "无法读取拖入的文件，请从「手机文件」里选": {
+    "置顶（段标题）": {
       "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶"
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't read the dropped file. Choose it from Files instead."
+            "value": "Pinned"
           }
         }
       }
     },
-    "自动": {
+    "取消置顶": {
       "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消置顶"
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auto"
+            "value": "Unpin"
           }
         }
       }
     },
-    "模型与推理强度：%@": {
+    "移到分组…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到分组…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Group…"
+          }
+        }
+      }
+    },
+    "移出分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移出分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from Group"
+          }
+        }
+      }
+    },
+    "移到分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Group"
+          }
+        }
+      }
+    },
+    "当前": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current"
+          }
+        }
+      }
+    },
+    "＋ 新建分组…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "＋ 新建分组…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "＋ New Group…"
+          }
+        }
+      }
+    },
+    "＋ 新建分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "＋ 新建分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "＋ New Group"
+          }
+        }
+      }
+    },
+    "新建分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Group"
+          }
+        }
+      }
+    },
+    "分组改名": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分组改名"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Group"
+          }
+        }
+      }
+    },
+    "分组名称": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分组名称"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group name"
+          }
+        }
+      }
+    },
+    "好": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "好"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
+    "改名…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改名…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename…"
+          }
+        }
+      }
+    },
+    "删除分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Group"
+          }
+        }
+      }
+    },
+    "删除分组「%@」？": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除分组「%@」？"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete group “%@”?"
+          }
+        }
+      }
+    },
+    "里面的对话不会被删除，会回到「其他对话」。": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "里面的对话不会被删除，会回到「其他对话」。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its conversations are kept and go back to Other conversations."
+          }
+        }
+      }
+    },
+    "其他对话": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他对话"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other conversations"
+          }
+        }
+      }
+    },
+    "长按对话，选「移到分组」放进来": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "长按对话，选「移到分组」放进来"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long-press a conversation and choose Move to Group to add it here."
+          }
+        }
+      }
+    },
+    "读不到电脑上的分组：%@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读不到电脑上的分组：%@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't read the groups on the computer: %@"
+          }
+        }
+      }
+    },
+    "电脑上的遥应版本太旧，更新电脑端后才能用分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑上的遥应版本太旧，更新电脑端后才能用分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teleply on the computer is too old. Update it to use groups."
+          }
+        }
+      }
+    },
+    "已置顶": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已置顶"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned"
+          }
+        }
+      }
+    },
+    "已取消置顶": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消置顶"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpinned"
+          }
+        }
+      }
+    },
+    "已移到分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移到分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved to group"
+          }
+        }
+      }
+    },
+    "已移出分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移出分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed from group"
+          }
+        }
+      }
+    },
+    "已新建分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已新建分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group created"
+          }
+        }
+      }
+    },
+    "已改名": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已改名"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renamed"
+          }
+        }
+      }
+    },
+    "已删除分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group deleted"
+          }
+        }
+      }
+    },
+    "没改成：": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没改成："
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not changed: "
+          }
+        }
+      }
+    },
+    "没有这个接口": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有这个接口"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This endpoint is unavailable"
+          }
+        }
+      }
+    },
+    "示例分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "示例分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Example group"
+          }
+        }
+      }
+    },
+    "找不到这个分组": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到这个分组"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group not found"
+          }
+        }
+      }
+    },
+    "不支持的布局操作": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支持的布局操作"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsupported layout action"
+          }
+        }
+      }
+    },
+    "和电脑断开了，正在重新连": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Model and reasoning effort: %@"
+            "value": "Disconnected from the computer. Reconnecting…"
+          }
+        }
+      }
+    },
+    "和电脑上一样": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same as on the Computer"
+          }
+        }
+      }
+    },
+    "等你回答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for your answer"
+          }
+        }
+      }
+    },
+    "正在做": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working"
+          }
+        }
+      }
+    },
+    "做完了，还没看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done, not looked at yet"
+          }
+        }
+      }
+    },
+    "做完了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
+    "还没有名字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No name yet"
+          }
+        }
+      }
+    },
+    "改名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename"
+          }
+        }
+      }
+    },
+    "名字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        }
+      }
+    },
+    "打开回答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open to Answer"
+          }
+        }
+      }
+    },
+    "打开看看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open to See"
+          }
+        }
+      }
+    },
+    "一共 %lld 件 ▾": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld in all ▾"
+          }
+        }
+      }
+    },
+    "收起 ▴": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse ▴"
+          }
+        }
+      }
+    },
+    "还是空的。长按一个对话，选「移到分组」放进来": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty so far. Long-press a conversation and choose Move to Group to add it here."
+          }
+        }
+      }
+    },
+    "再点一次，%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap again: %@"
+          }
+        }
+      }
+    },
+    "不用回答了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Answer Needed"
+          }
+        }
+      }
+    },
+    "停下": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        }
+      }
+    },
+    "电脑上打开 ›": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open on Computer ›"
+          }
+        }
+      }
+    },
+    "去回答 ›": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer ›"
+          }
+        }
+      }
+    },
+    "现在发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Now"
+          }
+        }
+      }
+    },
+    "现在就给": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Now"
+          }
+        }
+      }
+    },
+    "撤回": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take Back"
+          }
+        }
+      }
+    },
+    "不发了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent"
+          }
+        }
+      }
+    },
+    "撤回了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taken back"
+          }
+        }
+      }
+    },
+    "这个要在电脑上的 %@ 里回答。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer this in %@ on the computer."
+          }
+        }
+      }
+    },
+    "写在这里，不会显示出来": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type it here. It won’t be shown."
+          }
+        }
+      }
+    },
+    "写你的回答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write your answer"
+          }
+        }
+      }
+    },
+    "也可以自己写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Or write your own"
+          }
+        }
+      }
+    },
+    "就这样": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Answer"
+          }
+        }
+      }
+    },
+    "正在送…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending…"
+          }
+        }
+      }
+    },
+    "想自己写？电脑上打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write Your Own on the Computer"
+          }
+        }
+      }
+    },
+    "推理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reasoning"
+          }
+        }
+      }
+    },
+    "速度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speed"
+          }
+        }
+      }
+    },
+    "正在读这台电脑上的选项…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading this computer’s options…"
+          }
+        }
+      }
+    },
+    "允许": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        }
+      }
+    },
+    "允许，以后这类不再问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow, and Don’t Ask Again"
+          }
+        }
+      }
+    },
+    "这个对话里都允许": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow in This Conversation"
+          }
+        }
+      }
+    },
+    "取消本轮": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel This Turn"
+          }
+        }
+      }
+    },
+    "按这个做": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go Ahead"
+          }
+        }
+      }
+    },
+    "先不做，再商量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Yet, Let’s Discuss"
+          }
+        }
+      }
+    },
+    "按这份计划做吗？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go ahead with this plan?"
+          }
+        }
+      }
+    },
+    "允许这一步吗？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this step?"
+          }
+        }
+      }
+    },
+    "只出计划": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan Only"
+          }
+        }
+      }
+    },
+    "先写计划，你点头了才动手": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writes a plan first and starts only when you agree"
+          }
+        }
+      }
+    },
+    "只读": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read Only"
+          }
+        }
+      }
+    },
+    "只看文件，不改": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looks at files and changes nothing"
+          }
+        }
+      }
+    },
+    "能改项目里的文件，别的先问你": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can change the project’s files and asks about the rest"
+          }
+        }
+      }
+    },
+    "帮我批准": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve for Me"
+          }
+        }
+      }
+    },
+    "能改项目里的文件，别的由 Codex 自己把关，拿不准才问你": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can change the project’s files. Codex judges the rest and asks when unsure"
+          }
+        }
+      }
+    },
+    "完全访问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Access"
+          }
+        }
+      }
+    },
+    "什么都能做，不再问你": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can do everything and never asks"
+          }
+        }
+      }
+    },
+    "自定义": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom"
+          }
+        }
+      }
+    },
+    "照原来的设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As it was set"
+          }
+        }
+      }
+    },
+    "标准": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard"
+          }
+        }
+      }
+    },
+    "需要你批准": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs your approval"
+          }
+        }
+      }
+    },
+    "需要你回答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs your answer"
+          }
+        }
+      }
+    },
+    "正在处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working"
+          }
+        }
+      }
+    },
+    "处理过程": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activity"
+          }
+        }
+      }
+    },
+    "核对": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check"
+          }
+        }
+      }
+    },
+    "核对电脑收到这条没有": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check whether the computer got this message"
+          }
+        }
+      }
+    },
+    "已加载 %@ MB，共 %@ MB": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loaded %@ MB of %@ MB"
+          }
+        }
+      }
+    },
+    "加载下一段": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load next part"
+          }
+        }
+      }
+    },
+    "正在加载下一段…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading next part…"
+          }
+        }
+      }
+    },
+    "已加载全部内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All content loaded"
+          }
+        }
+      }
+    },
+    "已加载 10 MB，后面的内容请保存文件后查看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loaded 10 MB. Save the file to view the rest."
+          }
+        }
+      }
+    },
+    "这个位置读不了，请从头重新打开文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot read from this position. Reopen the file from the start."
+          }
+        }
+      }
+    },
+    "从头打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen"
+          }
+        }
+      }
+    },
+    "开侧边对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Side Chat"
+          }
+        }
+      }
+    },
+    "侧边提问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask in Side Chat"
+          }
+        }
+      }
+    },
+    "用哪个助手": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant"
+          }
+        }
+      }
+    },
+    "引用的内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quoted text"
+          }
+        }
+      }
+    },
+    "清除引用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear quote"
+          }
+        }
+      }
+    },
+    "输入想另问的问题": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter your side question"
+          }
+        }
+      }
+    },
+    "开始提问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start asking"
+          }
+        }
+      }
+    },
+    "正在创建侧边对话…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creating side chat…"
+          }
+        }
+      }
+    },
+    "再试一次": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        }
+      }
+    },
+    "电脑还在创建，稍后点「再试一次」查看结果（不会重复建）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still creating on your computer. Tap \"Try again\" shortly to check (will not create a duplicate)."
+          }
+        }
+      }
+    },
+    "没收到电脑的回复。点「再试一次」，不会重复建。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reply from your computer. Tap \"Try again\" — it will not create a duplicate."
+          }
+        }
+      }
+    },
+    "没改名：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not renamed: "
+          }
+        }
+      }
+    },
+    "没建成，请改一下再试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not create side chat. Edit and try again."
+          }
+        }
+      }
+    },
+    "这台电脑的遥应版本还不支持开侧边对话，请先更新电脑端": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This computer’s Teleply version does not support side chats yet. Update the desktop app first."
+          }
+        }
+      }
+    },
+    "未命名分组": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untitled Group"
+          }
+        }
+      }
+    },
+    "全部对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Conversations"
+          }
+        }
+      }
+    },
+    "找不到了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not found"
+          }
+        }
+      }
+    },
+    "没置顶成功，请再试一次": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not pin. Please try again."
+          }
+        }
+      }
+    },
+    "没取消置顶成功，请再试一次": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not unpin. Please try again."
+          }
+        }
+      }
+    },
+    "展开分组": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand group"
+          }
+        }
+      }
+    },
+    "收起分组": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse group"
+          }
+        }
+      }
+    },
+    "说明": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note"
+          }
+        }
+      }
+    },
+    "提示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tip"
+          }
+        }
+      }
+    },
+    "重点": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Important"
+          }
+        }
+      }
+    },
+    "注意": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warning"
+          }
+        }
+      }
+    },
+    "风险提示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caution"
+          }
+        }
+      }
+    },
+    "数学公式渲染用 SwiftMath 1.8.0（MIT）。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Math formulas are rendered with SwiftMath 1.8.0 (MIT)."
+          }
+        }
+      }
+    },
+    "名字要 1 到 80 个字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Names need 1 to 80 characters"
+          }
+        }
+      }
+    },
+    "重命名对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename conversation"
+          }
+        }
+      }
+    },
+    "用旧界面": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use the Old Look"
+          }
+        }
+      }
+    },
+    "按住，说件新的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold to say something new"
+          }
+        }
+      }
+    },
+    "按住，交给%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold to tell %@"
+          }
+        }
+      }
+    },
+    "按住，接着说": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold to go on"
+          }
+        }
+      }
+    },
+    "按住，用自己的话说": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold to answer in your own words"
+          }
+        }
+      }
+    },
+    "按住，说要找哪件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold to say what to find"
+          }
+        }
+      }
+    },
+    "做件新的，或者找以前的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start something, or find something"
+          }
+        }
+      }
+    },
+    "找哪件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find what"
+          }
+        }
+      }
+    },
+    "给 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To %@"
+          }
+        }
+      }
+    },
+    "新的一件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something new"
+          }
+        }
+      }
+    },
+    "还有 %lld 件在做": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld more running"
+          }
+        }
+      }
+    },
+    "更早的在「全部」里 ›": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earlier ones are under All ›"
+          }
+        }
+      }
+    },
+    "还没有事。按住下面的黑条，说一件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing here yet. Hold the black bar and say something"
+          }
+        }
+      }
+    },
+    "没发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent"
+          }
+        }
+      }
+    },
+    "不发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don’t send"
+          }
+        }
+      }
+    },
+    "改一下": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit"
+          }
+        }
+      }
+    },
+    "再试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        }
+      }
+    },
+    "说吧": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go ahead"
+          }
+        }
+      }
+    },
+    "正在认字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still listening"
+          }
+        }
+      }
+    },
+    "语音还没准备好，松手打字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice isn’t ready. Let go to type"
+          }
+        }
+      }
+    },
+    "好了，按住就能说": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready. Hold to speak"
+          }
+        }
+      }
+    },
+    "松手就发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to send"
+          }
+        }
+      }
+    },
+    "松手就找": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to search"
+          }
+        }
+      }
+    },
+    "松手，开一件新的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to start it"
+          }
+        }
+      }
+    },
+    "松手，不发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to drop it"
+          }
+        }
+      }
+    },
+    "松手，改成打字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to type"
+          }
+        }
+      }
+    },
+    "松手，交给 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release to hand it to %@"
+          }
+        }
+      }
+    },
+    "%@ 去做了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is on it"
+          }
+        }
+      }
+    },
+    "收起来": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put Away"
+          }
+        }
+      }
+    },
+    "拷贝这段": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy This Part"
+          }
+        }
+      }
+    },
+    "拷贝整条": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy All"
+          }
+        }
+      }
+    },
+    "选几个字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Text"
+          }
+        }
+      }
+    },
+    "说一句": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Say something"
+          }
+        }
+      }
+    },
+    "收起来了，再有动静会回来": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put away. It comes back when something happens"
+          }
+        }
+      }
+    },
+    "放回来": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put Back"
+          }
+        }
+      }
+    },
+    "谁": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Who"
+          }
+        }
+      }
+    },
+    "等你定": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your call"
+          }
+        }
+      }
+    },
+    "在做": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working"
+          }
+        }
+      }
+    },
+    "刚做完": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Just done"
+          }
+        }
+      }
+    },
+    "置顶的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned"
+          }
+        }
+      }
+    },
+    "以前的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earlier"
+          }
+        }
+      }
+    },
+    "没有项目": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No project"
+          }
+        }
+      }
+    },
+    "收起来的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put Away"
+          }
+        }
+      }
+    },
+    "自动任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic"
+          }
+        }
+      }
+    },
+    "另外 %lld 个在 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld more in %@"
           }
         }
       }

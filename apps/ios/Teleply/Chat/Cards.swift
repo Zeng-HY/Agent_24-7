@@ -25,57 +25,60 @@ struct TimelineCard<Content: View>: View {
     }
 }
 
-/// Claude's checklist (update_plan / TodoWrite): 进度 done / all, a ring per step, filled for the one under way,
-/// ticked when done.
+/// A turn's progress card (Claude's checklist, Codex's update_plan …): how many steps are done and which one it is at, and
+/// every step with its mark; one that was left out or went wrong says so.
 struct ChecklistCard: View {
     let message: Message
+    /// Its turn is under way: only then a step is said to be going on.
+    let working: Bool
 
     var body: some View {
         let items = message.details["items"].array
         if !items.isEmpty {
-            let done = items.filter { $0["status"].string() == "completed" }.count
-            let spoken = items.map { $0["text"].string() + L("，") + stepState($0["status"].string()) }.joined(separator: L("；"))
+            let count = StepCount(items.map { $0["status"].string() })
+            let said = count.all + " · " + count.words(working: working)
+            let spoken = items.map { $0["text"].string() + L("，") + stepWord($0["status"].string(), working: working) }.joined(separator: L("；"))
             TimelineCard {
-                Text("进度 \(done) / \(items.count)")
+                Text(verbatim: said)
                     .captionFont()
                     .foregroundStyle(Palette.muted)
                     .padding(.bottom, 4)
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    let status = item["status"].string()
+                    let state = stepState(item["status"].string()), here = working && state == "now"
                     HStack(alignment: .top, spacing: 10) {
-                        StepMark(status: status)
+                        StepMark(state: state, working: working)
                             .padding(.top, 3)
                         Text(item["text"].string())
-                            .smallBodyFont(status == "in_progress" ? .semibold : .regular)
-                            .foregroundStyle(status == "completed" ? Palette.muted : Palette.ink)
+                            .smallBodyFont(here ? .semibold : .regular)
+                            .foregroundStyle(state == "done" || state == "skipped" ? Palette.muted : Palette.ink)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if state == "skipped" || state == "failed" || state == "now" && !here {
+                            Text(verbatim: stepWord(state, working: working))
+                                .captionFont()
+                                .foregroundStyle(state == "failed" ? Palette.danger : Palette.muted)
+                                .padding(.top, 3)
+                        }
                     }
                     .padding(.vertical, 5)
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(LF("计划进度 %lld / %lld：%@", done, items.count, spoken)))
-        }
-    }
-
-    private func stepState(_ status: String) -> String {
-        switch status {
-        case "completed": return L("已完成")
-        case "in_progress": return L("进行中")
-        default: return L("待做")
+            .accessibilityLabel(Text(verbatim: said + DeskWords.colon + spoken))
         }
     }
 }
 
-/// 16 pt: a dashed ring to do, a ring with a dot under way, a green disc with a tick done (web .plan-mark).
+/// 16 pt: a dashed ring to do, a ring with a dot under way (grey: the turn was over before it was done), a green disc with a
+/// tick done (web .plan-mark), a grey disc with a dash left out, a red one with a cross gone wrong.
 private struct StepMark: View {
-    let status: String
+    let state: String
+    let working: Bool
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack {
-            switch status {
-            case "completed":
+            switch state {
+            case "done":
                 Circle().fill(Palette.success)
                 Path { path in
                     path.move(to: CGPoint(x: 16 * 0.30, y: 16 * 0.52))
@@ -83,9 +86,15 @@ private struct StepMark: View {
                     path.addLine(to: CGPoint(x: 16 * 0.72, y: 16 * 0.36))
                 }
                 .stroke(.white, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-            case "in_progress":
-                Circle().inset(by: 0.75).stroke(Palette.accent, lineWidth: 1.5)
-                Circle().inset(by: 3).fill(Palette.accent)
+            case "now":
+                let ink = working ? Palette.accent : Palette.muted
+                Circle().inset(by: 0.75).stroke(ink, lineWidth: 1.5)
+                Circle().inset(by: working ? 3 : 5).fill(ink)
+            case "skipped", "failed":
+                Circle().fill(state == "failed" ? Palette.danger : Palette.muted)
+                Image(systemName: state == "failed" ? "xmark" : "minus")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white)
             default:
                 Circle().inset(by: 0.75)
                     .stroke(scheme == .dark ? Palette.controlBorder : Color(red: 0xB4 / 255, green: 0xBC / 255, blue: 0xCB / 255),

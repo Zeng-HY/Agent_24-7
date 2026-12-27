@@ -232,6 +232,11 @@ private struct CodexQuestionCard: View {
             let sent = pendingAction(workspace.saved, "codex/answer")
             QuestionCard {
                 CardTitle(text: "Codex 想问你")
+                if card["kind"].string() == "async", !card["detail"].string().isEmpty {
+                    Text(card["detail"].string())
+                        .noteFont()
+                        .foregroundStyle(Palette.muted)
+                }
                 ForEach(Array(questions.enumerated()), id: \.offset) { _, question in
                     ChoiceQuestion(question: question, answers: answers, multiple: question["isMultiple"].bool(), enabled: !workspace.busy) { next in
                         workspace.edit(identity, next)
@@ -576,16 +581,22 @@ struct AskBar: View {
 
     var body: some View {
         let app = model.conversation.key?.app ?? model.app
-        let cards = pendingCards(app: app, raw: model.conversation.control.raw, catalog: model.catalog)
-        if let first = cards.first {
+        let control = model.conversation.control
+        let cards = pendingCards(app: app, raw: control.raw, catalog: model.catalog)
+        // Give both device layouts a way to retry a missing state read.
+        // A transcript alone never gets choices or a submit action.
+        let retry = cards.isEmpty && control.running && model.anchor == nil && !model.newerAvailable
+            && antigravityQuestionSignal(app: app, message: model.messages.last)
+        if let first = cards.first ?? (retry ? PendingCard(kind: "refresh", summary: "Antigravity · " + L("问题")) : nil) {
             let codexSent = app == "codex" && pendingAction(model.workspace.saved, "codex/answer")?["status"].string() == "done"
             let line: (summary: String, go: String) = codexSent ? ("答案已提交，等 Codex 接着做", "刷新 ›")
+                : retry ? (first.summary, "刷新 ›")
                 : app == "deepseek" ? (first.summary + (first.count > 1 ? "（共 \(first.count) 项）" : ""), "去处理 ›")
                 : app == "claude" ? (first.summary + (first.progress.isEmpty ? "" : "（\(first.progress)）"), "去选择 ›")
                 : first.kind == "approval" ? (first.summary, "去处理 ›")
                 : (first.summary, "去选择 ›")
             Button {
-                if codexSent { model.conversation.refreshControl() } else { onAsk() }
+                if codexSent || retry { model.conversation.refreshControl() } else { onAsk() }
             } label: {
                 HStack(spacing: 10) {
                     ZStack {

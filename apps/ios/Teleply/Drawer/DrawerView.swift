@@ -175,7 +175,7 @@ struct DrawerView: View {
                         HStack {
                             Circle().fill(statusColor(child.status)).frame(width: 7, height: 7)
                             Text(L(child.branchLabel ?? "子会话")).font(.caption)
-                            Text(child.title).lineLimit(1)
+                            Text(child.title).lineLimit(2)
                             Spacer()
                         }
                     }
@@ -377,7 +377,8 @@ private struct TreeChat: View {
                         Text(chat.title)
                             .scaledFont(14, relativeTo: .subheadline)
                             .foregroundStyle(current ? Palette.selectedInk : Palette.ink)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
                         if !place.isEmpty {
                             Text(place)
                                 .captionFont()

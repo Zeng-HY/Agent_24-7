@@ -31,6 +31,9 @@ final class FakePush: PushPlatform {
     var version: String { "0.5.0" }
     func wanted() -> Bool { on }
     func setWanted(_ value: Bool) { on = value }
+    /// Whose notices were taken back.
+    var taken: [Set<String>] = []
+    func takeBack(_ keys: Set<String>) { taken.append(keys) }
 }
 
 @MainActor
@@ -259,6 +262,28 @@ struct PushFlowTests {
         model.openNotification(elsewhere)  // another computer of the account: it is used now
         await model.settle()
         #expect(model.device?.id == DemoData.computerB && model.app == "claude" && model.chat?.id == "demo")
+    }
+
+    /// Android PushController.reading: what it said is on the screen.
+    @Test func theNoticeOfTheConversationOnTheScreenGoes() async throws {
+        let push = FakePush()
+        push.on = true
+        push.allowed = .allowed
+        let model = await signedIn(push: push)
+        #expect(push.taken.isEmpty)
+        let target = try #require(PushTarget(device: DemoData.computerA, app: "codex", chat: "demo", sourceName: "Codex"))
+        model.openNotification(target)
+        await model.settle()
+        #expect(push.taken.last == [DemoData.computerA + "|codex:demo"] && target.key == DemoData.computerA + "|codex:demo")
+        model.setForeground(false)
+        push.taken = []
+        model.live()
+        #expect(push.taken.isEmpty)  // in the background nobody reads it
+        model.setForeground(true)  // one came meanwhile
+        #expect(push.taken == [[target.key]])
+        push.on = false
+        model.live()
+        #expect(push.taken.count == 1)  // this phone gets none
     }
 
     @Test func aTappedNotificationOfANewAssistantOpensItsConversation() async throws {

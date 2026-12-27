@@ -33,6 +33,15 @@ struct SystemPush: PushPlatform {
 
     func wanted() -> Bool { UserDefaults.standard.bool(forKey: Self.wantedKey) }
     func setWanted(_ on: Bool) { UserDefaults.standard.set(on, forKey: Self.wantedKey) }
+    func takeBack(_ keys: Set<String>) { Self.remove(keys) }
+
+    /// UNNotification is not Sendable either: it stays in here, too.
+    nonisolated private static func remove(_ keys: Set<String>) {
+        UNUserNotificationCenter.current().getDeliveredNotifications { notices in
+            let old = notices.map(\.request).filter { keys.contains(PushTarget(userInfo: $0.content.userInfo)?.key ?? "") }.map(\.identifier)
+            if !old.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: old) }
+        }
+    }
 
     /// UNNotificationSettings is not Sendable: it stays in here, and only what it says goes on.
     nonisolated private static func read() async -> PushPermission {

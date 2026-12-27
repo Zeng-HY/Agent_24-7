@@ -1,0 +1,82 @@
+import SwiftUI
+import TeleplyModel
+import TeleplyState
+
+/// What the first page and its black bar share while they are on the screen (docs/ios-desk/design.md §3–§5). Nothing of it is kept
+/// but how 全部 is sorted.
+@Observable
+final class HomeState {
+    /// 全部 stands instead of the first page ([turn]).
+    private(set) var all = false
+    var sort: HomeSort = HomeSort(rawValue: UserDefaults.standard.string(forKey: "teleply.home.sort") ?? "") ?? .state {
+        didSet { UserDefaults.standard.set(sort.rawValue, forKey: "teleply.home.sort") }
+    }
+
+    // MARK: The bar
+
+    /// The bar is a text box with the keyboard under it.
+    var typing = false
+    var words = ""
+    /// Who gets what is written; nil: a new thing for whom it usually goes to (AppModel.freshTarget).
+    var aim: SayTarget?
+    /// The question in the bar, by its conversation; nil: the one that waits longest.
+    var asking: String?
+    /// The question folds away while the list is scrolled up, and comes back at its lower end.
+    var scrolledAway = false
+    /// Pulled down by hand: this very question stays folded, by its card's qid.
+    var foldedByHand = ""
+    /// What is looked for in 全部. It is never sent to anybody, and [words] stay with the first page.
+    var find = ""
+
+    /// Writes [text] into the bar and opens the keyboard. [aim]: who gets it.
+    func write(_ text: String, to aim: SayTarget? = nil) {
+        words = text
+        self.aim = aim
+        typing = true
+    }
+
+    /// The keyboard goes; what is written stays.
+    func rest() { typing = false }
+
+    /// To 全部, or back to the first page. What was looked for does not come along.
+    func turn(toAll: Bool) {
+        typing = false
+        find = ""
+        withAnimation(Look.grow) { all = toAll }
+    }
+
+    // MARK: The page
+
+    /// The rows unfolded in place: at first the conversations the row itself carries, then all of them.
+    private(set) var open: [String: [DeskItem]] = [:]
+    /// The row that is pulled aside.
+    var pulled: String?
+    /// When what stands on the page last changed its place; what only just came does not listen to a tap for 0.35 s.
+    @ObservationIgnored var moved = Date.distantPast
+    var settled: Bool { Date().timeIntervalSince(moved) > 0.35 }
+
+    func toggle(_ row: DeskRow, _ model: AppModel) {
+        let folding = open[row.id] != nil
+        withAnimation(Look.move) { open[row.id] = folding ? nil : row.items }
+        guard !folding, row.count > row.items.count else { return }
+        Task {
+            let all = await model.conversations(of: row)
+            guard open[row.id] != nil else { return }
+            withAnimation(Look.move) { open[row.id] = all }
+        }
+    }
+
+    /// Another computer: everything as at the start, but for the way 全部 is sorted.
+    func clear() {
+        all = false
+        typing = false
+        words = ""
+        find = ""
+        aim = nil
+        asking = nil
+        scrolledAway = false
+        foldedByHand = ""
+        open = [:]
+        pulled = nil
+    }
+}

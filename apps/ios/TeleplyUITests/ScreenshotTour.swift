@@ -1225,7 +1225,7 @@ final class ScreenshotTour: XCTestCase {
     @MainActor private func launch(appearance: String, language: String = "zh-Hans", extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
         let locale = language == "en" ? "en_US" : "zh_CN"
-        app.launchArguments = ["-TeleplyAppearance", appearance, "-AppleLanguages", "(\(language))", "-AppleLocale", locale] + extra
+        app.launchArguments = ["-TeleplyAppearance", appearance, "-AppleLanguages", "(\(language))", "-AppleLocale", locale, "-TeleplyOldLook"] + extra
         app.launch()
         return app
     }

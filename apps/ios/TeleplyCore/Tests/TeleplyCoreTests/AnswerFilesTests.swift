@@ -235,7 +235,7 @@ struct AnswerFilesTests {
 
     // MARK: §6.1: the strip
 
-    @Test func theStripLeavesOutWhatIsDrawnOrWrittenAsAPathAndKeepsEight() {
+    @Test func theStripLeavesOutWhatIsDrawnOrWrittenAsAPathAndKeepsFive() {
         let drawn = Set(["pic"])
         let many = (1...12).map { ref("f\($0)", view: "code", via: ["presented"]) }
         var message = Message(id: "m", role: "assistant", text: "t")
@@ -248,7 +248,7 @@ struct AnswerFilesTests {
         ]
         let strip = fileStripFiles(message, drawn: drawn)
         #expect(strip.map(\.id) == (1...12).map { "f\($0)" } + ["dup"])
-        #expect(fileStripExtra(strip) == 5)
+        #expect(fileStripExtra(strip) == 8)
         #expect(fileStripExtra(Array(strip.prefix(fileStripMax))) == 0)
         // An older computer has no strip, and an answer without one has none either.
         #expect(fileStripFiles(Message(id: "o", role: "assistant", text: "t")).isEmpty)

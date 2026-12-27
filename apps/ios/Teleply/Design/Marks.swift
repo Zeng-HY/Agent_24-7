@@ -7,6 +7,8 @@ import TeleplyModel
 struct SourceMark: View {
     let app: String
     var size: CGFloat = 18
+    /// Another colour than its own: Look.markOnBlack on black, Look.markOnWhite on a paper's corner.
+    var color: Color?
 
     var body: some View {
         Group {
@@ -23,7 +25,7 @@ struct SourceMark: View {
             }
         }
         .frame(width: size, height: size)
-        .foregroundStyle(Palette.tint(app))
+        .foregroundStyle(color ?? Palette.tint(app))
         .accessibilityHidden(true)
     }
 

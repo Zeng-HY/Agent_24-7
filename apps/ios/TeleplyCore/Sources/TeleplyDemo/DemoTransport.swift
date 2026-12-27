@@ -239,6 +239,7 @@ public struct DemoTransport: RelayFileTransport {
             return Self.json(world.control(app: "antigravity", chat: chat))
         case "/api/settings/delegation":
             return Self.json(["delegation_infer": .bool(world.state.withLock { $0.inferByDevice[device] ?? false })])
+        case "/api/console/layout": return Self.json(world.consoleLayout(rows: query["rows"] == "1"))
         case "/api/chats":
             return chats(device: device, app: app, query: query)
         case "/api/chat":
@@ -289,8 +290,6 @@ public struct DemoTransport: RelayFileTransport {
                 kids = (chat == "deepseek-demo" ? DemoData.deepseekChildren : []) + branches
             }
             return Self.json(["items": .array(Array(kids.dropFirst(offset).prefix(50))), "total": .number(Double(kids.count)), "offset": .number(Double(offset))])
-        case "/api/console/layout":
-            return Self.json(world.consoleLayout(device: device, includeRows: query["rows"] == "1"))
         case "/api/status":
             if world.site == nil, world.store == nil {
                 return Self.json(["ok": true, "ui_version": "fixture", "layout_revision": .number(Double(world.layoutRevision()))])
@@ -397,11 +396,11 @@ public struct DemoTransport: RelayFileTransport {
         let reply: (status: Int, reply: JSONValue)
         switch route {
         case "/api/console/sidechat/create": reply = world.createSideChat(device: device, body: body)
-        case "/api/console/layout": reply = world.mutateConsoleLayout(device: device, body: body)
         case "/api/settings/delegation":
             guard case .bool(let flag) = body["delegation_infer"] else { return Self.json([:], status: 400) }
             world.state.withLock { $0.inferByDevice[device] = flag }
             reply = (200, ["delegation_infer": .bool(flag)])
+        case "/api/console/layout": reply = world.consoleLayoutAction(body)
         case "/api/chats/unlink":
             guard body["app"].string() == "deepseek", body["id"].string() == "deepseek-demo" else {
                 return Self.notFound

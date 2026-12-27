@@ -1,188 +1,121 @@
 import Foundation
 import Testing
-@testable import TeleplyDemo
 import TeleplyModel
 @testable import TeleplyState
 
-private actor LayoutTransport: RelayTransport {
-    let demo = DemoTransport()
-    let entered = HistoryGate()
-    let release = HistoryGate()
-    var holdNext = false
-    var reads = 0
-    var posts: [JSONValue] = []
-    var postReply: RelayResponse?
-    let legacy: Bool
-
-    init(legacy: Bool = false) { self.legacy = legacy }
-    func hold() { holdNext = true }
-    func answerPost(_ reply: RelayResponse?) { postReply = reply }
-
-    func send(_ request: RelayRequest) async throws -> RelayResponse {
-        if legacy && request.url.path.hasSuffix("/api/status") { return .json("{}") }
-        if request.url.path.hasSuffix("/api/console/layout") {
-            if request.method == .post {
-                posts.append(try JSONValue.parse(request.body ?? Data()))
-                if let postReply { return postReply }
-            } else {
-                reads += 1
-                if legacy { return .json(#"{"pinned":[]}"#) }
-                if holdNext {
-                    holdNext = false
-                    await entered.release()
-                    await release.wait()
-                    return .json(#"{"rows":{},"revision":999}"#)
-                }
-            }
-        }
-        return try await demo.send(request)
-    }
-}
-
 @MainActor
 struct ConsoleLayoutTests {
-    @Test func parseConsoleLayoutRequiresRowsAndRevision() throws {
-        #expect(parseConsoleLayout(["rows": [:]]) == nil)
-        #expect(parseConsoleLayout(["revision": 3]) == nil)
-        let layout = try #require(parseConsoleLayout(["revision": 3, "rows": ["ok": ["id": "a", "app": "codex"], "bad": false,
-                                                                             "empty": ["id": "b"]],
-                                                      "pinned": [" a ", "a", " "]]))
-        #expect(layout.revision == 3 && layout.pinned == ["a"])
-        #expect(Array(layout.rows.keys) == ["ok"])
+    private func row(_ id: String, app: String = "codex", status: String = "idle", updated: Int64 = 0) -> Chat {
+        var chat = Chat(id: id, title: id)
+        chat.app = app
+        chat.status = status
+        chat.updated = updated
+        return chat
     }
 
-    @Test func sortedConsoleEntriesRespectsManualAndUpdatedOrder() {
-        let keys = ["missing", "b", "c", "a"]
-        var newer = Chat(id: "a", title: "")
-        newer.updated = 20
-        var older = Chat(id: "b", title: "")
-        older.updated = 10
-        let rows = ["a": newer, "b": older, "c": older]
-        #expect(sortedConsoleEntries(keys: keys, sort: "manual", rows: rows, metaCache: [:]).map(\.key) == keys)
-        #expect(sortedConsoleEntries(keys: keys, sort: "updated", rows: rows, metaCache: [:]).map(\.key) == ["a", "b", "c", "missing"])
+    private func sections(_ chats: [Chat], _ layout: ConsoleLayout, rows: [String: Chat] = [:],
+                          source: String = "all", status: String = "all", more: Bool = false) -> [MineSection] {
+        mineSections(chats: chats, layout: layout, rows: rows, hidden: [], source: source, status: status, more: more)
     }
 
-    @Test func visibleConsoleSectionsHidesOnSearchOrStatusAndFiltersBySource() {
-        let layout = ConsoleLayout(pinned: ["codex:live", "claude:a"], groups: [
-            ConsoleGroup(id: "g", name: "", items: ["codex:gone"]),
-            ConsoleGroup(id: "other", name: "", items: ["claude:b"])],
-            rows: ["codex:live": Chat(id: "live", title: "Live")], revision: 1)
-        func sections(_ query: String, _ status: String) -> [ConsoleSection] {
-            visibleConsoleSections(layout: layout, query: query, status: status, source: "codex")
+    @Test func parseSortAndChainDefaults() {
+        let layout = parseConsoleLayout(["pinned": ["codex:a"], "pinned_sort": "updated",
+            "groups": [["id": "g", "name": "a", "sort": "updated", "items": ["claude:b"]], ["id": "h", "sort": "x"]],
+            "chains": [["keys": ["codex:a", "claude:b"], "latest": "claude:b"]]])
+        #expect(layout.pinned == ["codex:a"])
+        #expect(layout.pinnedSort == "updated")
+        #expect(layout.groups == [LayoutGroup(id: "g", name: "a", items: ["claude:b"], sort: "updated"),
+                                  LayoutGroup(id: "h", name: "", items: [], sort: "manual")])
+        #expect(layout.chainLatest == ["codex:a": "claude:b", "claude:b": "claude:b"])
+        #expect(parseConsoleLayout([:]).chainLatest.isEmpty)
+    }
+
+    @Test func pinnedGroupedAndRemainingKeepOrderAndSkipMissingKeys() {
+        var layout = ConsoleLayout()
+        layout.pinned = ["codex:a"]
+        layout.groups = [LayoutGroup(id: "g", name: "g", items: ["codex:b", "codex:x"])]
+        let page = [row("a"), row("b"), row("c"), row("d")]
+        let result = sections(page, layout)
+        #expect(result.map(\.id) == ["__pinned__", "g", "__other__"])
+        #expect(result.map { $0.rows.map(\.id) } == [["a"], ["b"], ["c", "d"]])
+        layout.chainLatest = ["codex:c": "codex:b", "codex:b": "codex:b"]
+        #expect(sections(page, layout).last?.rows.map(\.id) == ["d"])
+        layout.chainLatest["codex:c"] = "codex:d"
+        #expect(sections(page, layout).last?.rows.map(\.id) == ["c", "d"])
+    }
+
+    @Test func supplementalRowsFillGapsAndHonorSourceAndStatus() {
+        let rows = parseLayoutRows(["rows": ["claude:y": ["id": "y", "app": "claude"], "invalid": [:]]])
+        #expect(rows.count == 1)
+        var layout = ConsoleLayout()
+        layout.groups = [LayoutGroup(id: "g", name: "g", items: ["claude:y"])]
+        layout.pinned = ["codex:a"]
+        let page = [row("a", status: "running")]
+        #expect(sections(page, layout, rows: rows)[1].rows.map(\.id) == ["y"])
+        let filtered = sections(page + [row("y", app: "claude")], layout, rows: rows, source: "codex", status: "idle")
+        #expect(filtered.map(\.id) == ["g"])
+        #expect(filtered[0].rows.isEmpty)
+        #expect(sections(page, layout, rows: rows, source: "codex")[1].rows.isEmpty)
+    }
+
+    @Test func updatedSortChangesManualOrder() {
+        let page = [row("a", updated: 1), row("b", updated: 2)]
+        for sort in ["manual", "updated"] {
+            var layout = ConsoleLayout()
+            layout.groups = [LayoutGroup(id: "g", name: "g", items: page.map(rowKey), sort: sort)]
+            let ids = sections(page, layout)[0].rows.map(\.id)
+            #expect(ids == (sort == "manual" ? ["a", "b"] : ["b", "a"]))
         }
-        #expect(sections("x", "all").isEmpty && sections("", "idle").isEmpty)
-        let filtered = sections(" ", "all")
-        #expect(filtered.map(\.title) == ["置顶", "未命名分组"])
-        #expect(filtered.flatMap(\.entries).map(\.key) == ["codex:live", "codex:gone"])
     }
 
-    @Test func missingEntryUsesMetaCacheTitleOrKeySuffix() {
-        let entries = sortedConsoleEntries(keys: ["x:1", "x:2", "x:3:4"], sort: "manual", rows: [:],
-                                           metaCache: ["x:1": .init(app: "x", id: "1", title: "  Title "),
-                                                       "x:2": .init(app: "x", id: "2", title: " ")])
-        #expect(entries.map(\.fallbackTitle) == ["Title", "2", "3:4"])
+    @Test func emptyGroupFoldsAndNewGroupPrecedesPagination() {
+        var layout = ConsoleLayout()
+        layout.groups = [LayoutGroup(id: "g", name: "g", items: [])]
+        #expect(sections([], layout).map(\.id) == ["g"])
+        let result = sections([], layout, more: true)
+        #expect(result.map(\.id) == ["g", "__other__"])
+        let open = mineListItems(result, folded: [], expanded: [], more: [:])
+        #expect(open.map(\.id) == ["section:g", "empty:g", "new-group", "section:__other__"])
+        if case .emptyGroup(let id) = open[1].kind { #expect(id == "g") }
+        else { Issue.record("Expected empty group hint") }
+        #expect(mineListItems(result, folded: ["g"], expanded: [], more: [:]).map(\.id) == ["section:g", "new-group", "section:__other__"])
     }
 
-    @Test func loadsLayoutOnFirstPageAndUpdatesOnLayoutRevisionChange() async throws {
-        let world = DemoWorld()
-        let model = makeSideBySideApp(transport: WatchedTransport(world: world))
-        await signInOnA(model)
-        model.setForeground(false)
-        let id = DemoData.computerA
-        let first = try #require(model.consoleLayout)
-        #expect(first.pinned == ["codex:demo"] && first.groups.count == 1)
-        #expect(first.rows["claude:claude-demo"] != nil && first.rows["codex:missing-demo"] == nil)
-        await model.checkListRevision(device: id)
-        #expect(model.layoutRevision == 1)
-        _ = world.mutateConsoleLayout(device: id, body: consoleUnpinRequestBody(key: "codex:demo"))
-        await model.checkListRevision(device: id)
-        await model.settle()
-        #expect(model.layoutRevision == 2 && model.consoleLayout?.pinned == [])
+    @Test func savedGroupModeDefaultsToMine() {
+        let defaults = UserDefaults(suiteName: "layout-" + UUID().uuidString)!
+        #expect(validListGroup("project") == "project")
+        #expect(validListGroup("x") == "mine")
+        #expect(makeApp(groupingDefaults: defaults).listGroup == "mine")
+        defaults.set("app", forKey: "teleply.listGroup")
+        #expect(makeApp(groupingDefaults: defaults).listGroup == "app")
+        defaults.set("x", forKey: "teleply.listGroup")
+        #expect(makeApp(groupingDefaults: defaults).listGroup == "mine")
     }
 
-    @Test func oldComputerWithoutLayoutRevisionOrRowsKeepsLayoutNil() async {
-        let transport = LayoutTransport(legacy: true)
-        let model = makeSideBySideApp(transport: transport)
-        await signInOnA(model)
-        model.setForeground(false)
-        await model.checkListRevision(device: DemoData.computerA)
-        #expect(await transport.reads > 0)
-        #expect(model.consoleLayout == nil && model.layoutRevision == nil && model.notice == nil && model.listError == nil)
-    }
-
-    @Test func pinAndUnpinUpdateLayoutAndShowNotices() async throws {
-        let server = LayoutTransport()
-        let model = makeSideBySideApp(transport: server)
-        await signInOnA(model)
-        model.setForeground(false)
+    @Test func demoPinThenCreateAndMoveThenDeleteMissingGroup() async throws {
+        let model = makeApp(groupingDefaults: UserDefaults(suiteName: "layout-" + UUID().uuidString)!)
+        model.openDemo()
+        model.login(name: "x", password: "y")
         await model.settle()
-        let chat = try #require(model.consoleLayout?.rows["claude:claude-demo"])
-        let baseline = await server.reads
-        model.pinChat(chat)
+        model.select(model.account!.devices[0])
         await model.settle()
-        let body = try #require(await server.posts.last)
-        #expect(body["action"] == "move_item" && body["key"].string() == rowKey(chat) && body["index"] == 0)
-        #expect(body["target_kind"] == "pinned" && body["meta"]["title"].string() == chat.title)
-        #expect(await server.reads == baseline + 1)
-        #expect(model.isChatPinned(chat) && model.notice == "已置顶")
-        model.unpinChat(chat)
-        await model.settle()
-        #expect(await server.posts.last == consoleUnpinRequestBody(key: rowKey(chat)))
-        #expect(!model.isChatPinned(chat) && model.notice == "已取消置顶")
-        let beforeDirect = await server.reads
-        await server.answerPost(.json(#"{"rows":{},"revision":99,"pinned":["claude:claude-demo"]}"#))
-        model.pinChat(chat)
-        await model.settle()
-        #expect(model.layoutRevision == 99 && model.isChatPinned(chat))
-        #expect(await server.reads == beforeDirect)
-        await server.answerPost(.json(#"{"error":"custom detail"}"#, status: 400))
-        model.unpinChat(chat)
-        await model.settle()
-        #expect(model.notice == "custom detail")
-        await server.answerPost(.json("{}", status: 400))
-        model.unpinChat(chat)
-        await model.settle()
-        #expect(model.notice == "没取消置顶成功，请再试一次")
-        model.pinChat(chat)
-        await model.settle()
-        #expect(model.notice == "没置顶成功，请再试一次")
-    }
-
-    @Test func localCollapseStateOverridesComputerDefaultAndPersistsPerDevice() async throws {
-        let name = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let transport = WatchedTransport()
-        let services = makeSideBySideApp(transport: transport).services
-        let section = ConsoleSection(id: "g", title: "", color: "", isPinned: false, defaultCollapsed: true, entries: [])
-        let first = AppModel(services: services, groupingDefaults: defaults)
-        first.device = Computer(id: "a", label: "A", connectable: true)
-        #expect(first.isConsoleSectionCollapsed(section))
-        first.toggleConsoleSection(section)
-        let second = AppModel(services: services, groupingDefaults: defaults)
-        second.device = first.device
-        #expect(!second.isConsoleSectionCollapsed(section))
-        second.device = Computer(id: "b", label: "B", connectable: true)
-        #expect(second.isConsoleSectionCollapsed(section))
-        await first.settle()
-        let requests = await transport.log.items
-        #expect(!requests.contains { $0.url.path.hasSuffix("/api/console/layout") && $0.method == .post })
-    }
-
-    @Test func lateConsoleLayoutResponseIsDroppedAndResetClearsState() async {
-        let server = LayoutTransport()
-        let model = makeSideBySideApp(transport: server)
-        await signInOnA(model)
-        model.setForeground(false)
-        let id = DemoData.computerA
-        await server.hold()
-        let first = Task { await model.loadConsoleLayout(device: id) }
-        await server.entered.wait()
-        await model.loadConsoleLayout(device: id)
-        await server.release.release()
-        await first.value
-        #expect(model.consoleLayout?.revision == 1)
-        model.clearAll()
-        #expect(model.consoleLayout == nil && model.layoutRevision == nil)
+        model.refreshLayout(force: true)
+        await model.settleLayout()
+        #expect(model.shownLayout?.pinned.count == 1)
+        let key = try #require(model.shownLayout?.groups.first { $0.id == "grp_demo" }?.items.first)
+        let chat = try #require(model.layoutRows[key])
+        model.pin(chat)
+        await model.settleLayout()
+        #expect(model.notice == "已置顶")
+        #expect(model.shownLayout?.isPinned(key) == true)
+        #expect(model.shownLayout?.groupOf(key) == nil)
+        model.createGroup("新组", moving: chat)
+        await model.settleLayout()
+        #expect(model.notice == "已移到分组")
+        #expect(model.shownLayout?.groups.first?.name == "新组")
+        #expect(model.shownLayout?.groups.first?.items == [key])
+        model.deleteGroup(LayoutGroup(id: "missing", name: "a", items: []))
+        await model.settleLayout()
+        #expect(model.notice == "没改成：找不到这个分组")
     }
 }

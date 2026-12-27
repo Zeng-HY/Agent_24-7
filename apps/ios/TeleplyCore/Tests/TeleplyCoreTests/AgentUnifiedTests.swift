@@ -238,6 +238,30 @@ struct AgentUnifiedTests {
         #expect(genericCards(nothing).isEmpty && pendingCards(app: "testing", raw: nothing, catalog: AgentCatalogSnapshot.builtin).isEmpty)
     }
 
+    @Test func antigravityToolIsARefreshHintAndOnlyPendingStateMakesAnAnswerableCard() {
+        let app = "antigravity"
+        var row = Message(id: "step", role: "tool", text: "ask_question")
+        #expect(antigravityQuestionSignal(app: app, message: row))
+        #expect(!antigravityQuestionSignal(app: "claude", message: row))
+        row.role = "user"
+        #expect(!antigravityQuestionSignal(app: app, message: row))
+        row.role = "assistant"
+        row.kind = "question"
+        #expect(antigravityQuestionSignal(app: app, message: row))
+        #expect(genericCards([:]).isEmpty)
+        let state: JSONValue = ["questions": [["id": "q", "kind": "question", "status": "pending",
+            "title": "Antigravity", "questions": [["id": "1", "question": "用哪个方案？"],
+                                                   ["id": "2", "question": "输出格式？"]]]]]
+        let cards = genericCards(state)
+        let bar = pendingCards(app: app, raw: state, catalog: AgentCatalogSnapshot.builtin)
+        #expect(cards.count == 1)
+        let count = cards.first?["questions"].array.count
+        #expect(count == 2)
+        #expect(bar.first?.summary == "用哪个方案？")
+        row.status = "failed"
+        #expect(!antigravityQuestionSignal(app: app, message: row))
+    }
+
     @Test func anAssistantsIdIsCheckedBeforeItsAddressIsBuilt() {
         #expect((try? RelayClient.agentPath("antigravity", "state")) == "/api/agents/antigravity/state")
         #expect((try? RelayClient.agentPath("Mail!", "state")) == nil)

@@ -46,7 +46,7 @@ struct ChatRow: View {
                     HStack(spacing: 8) {
                         if !chat.app.isEmpty { SourceBadge(app: chat.app, catalog: catalog) }
                         title
-                            .lineLimit(1)
+                            .lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if chat.updated > 0 { RowTime(updated: chat.updated) }
                     }
@@ -219,7 +219,7 @@ struct ChildRow: View {
                     Text(chat.title)
                         .scaledFont(15, .medium, relativeTo: .callout)
                         .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if chat.updated > 0 { RowTime(updated: chat.updated) }
                 }
@@ -241,33 +241,6 @@ struct ChildRow: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct MissingConsoleRow: View {
-    let title: String
-    let app: String
-    var first = false
-    var catalog: AgentCatalogSnapshot = .current
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !first {
-                Rectangle().fill(scheme == .dark ? Palette.line : Palette.panel).frame(height: 1)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    if !app.isEmpty { SourceBadge(app: app, catalog: catalog).opacity(0.45) }
-                    Text(title).bodyFont(.semibold).foregroundStyle(Palette.muted).lineLimit(1)
-                }
-                Text("找不到了").noteFont().foregroundStyle(Palette.muted)
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 14)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }

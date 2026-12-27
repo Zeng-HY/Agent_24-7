@@ -160,7 +160,7 @@ struct PendingSheet: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(Hints.text(L(record.label)))
                                 .buttonFont()
-                                .foregroundStyle(missing || record.label == unknownReceiptLabel ? Palette.warning : Palette.ink)
+                                .foregroundStyle(missing || labelled(record, unknownReceiptLabel) ? Palette.warning : Palette.ink)
                             Text(record.text)
                                 .scaledFont(15, relativeTo: .callout, lineHeight: 1.6)
                                 .foregroundStyle(Palette.ink)
@@ -259,7 +259,7 @@ struct PendingSheet: View {
                     .disabled(!chat.draft.isEmpty || chat.submitting)
             }
         }
-        if missing || record.label == unknownReceiptLabel {
+        if missing || labelled(record, unknownReceiptLabel) {
             Button("移除") {
                 if missing { chat.dismiss(record) } else { removing = record }
             }

@@ -29,7 +29,7 @@ enum LaunchOptions {
 
     /// -TeleplyRecordingDemo, or TELEPLY_RECORDING_DEMO=1 in the environment: PreviewRecording sets both (build
     /// 6b0ea5f1's Chinese take came up as an ordinary first launch, introduction and all).
-    static var recordingDemo: Bool {
+    nonisolated static var recordingDemo: Bool {
         #if DEBUG
         return flag("-TeleplyRecordingDemo") || ProcessInfo.processInfo.environment["TELEPLY_RECORDING_DEMO"] == "1"
         #else
@@ -60,6 +60,19 @@ enum LaunchOptions {
     /// -TeleplyDemoFiles: the local demo also lists 文件预览示例 (file-preview design §6.1). Off by default, so the
     /// screenshot tour's rows stay as they were.
     nonisolated static var filesDemo: Bool { flag("-TeleplyDemoFiles") }
+
+    /// -TeleplyOldLook: the list as it was before the phone's own first page (docs/ios-desk/design.md §1), for the tour that
+    /// was made of it. The website's, the App Store's and the recording's pictures keep it too until they are made anew.
+    nonisolated static var oldLook: Bool { flag("-TeleplyOldLook") || siteShots || globalShots || storeShots || recordingDemo }
+
+    /// -TeleplyFakeVoice "<words>": holding something down hears these words instead of the microphone (DeskTour).
+    static var fakeVoice: String? {
+        #if DEBUG
+        return UserDefaults.standard.string(forKey: "TeleplyFakeVoice").flatMap { $0.isEmpty ? nil : $0 }
+        #else
+        return nil
+        #endif
+    }
 
     /// -TeleplyForceNarrow: the iPad screenshot tour's narrow window, drawn as a phone-wide column on an iPad.
     static var forceNarrow: Bool { flag("-TeleplyForceNarrow") }
@@ -99,7 +112,8 @@ nonisolated final class DemoHolder: Sendable {
     func fresh() -> any RelayTransport {
         let next = LaunchOptions.siteShots
             ? DemoWorld(site: DemoSite(english: LaunchOptions.english))
-            : DemoWorld(store: LaunchOptions.globalShots ? DemoStore(english: LaunchOptions.english) : nil, testingAgent: LaunchOptions.agentsDemo, filesDemo: LaunchOptions.filesDemo)
+            : DemoWorld(store: LaunchOptions.globalShots ? DemoStore(english: LaunchOptions.english) : nil, testingAgent: LaunchOptions.agentsDemo, filesDemo: LaunchOptions.filesDemo,
+                        desk: LaunchOptions.oldLook ? nil : DemoDesk(english: LaunchOptions.english))
         next.network = chosen.withLock { $0 }
         world.withLock { $0 = next }
         return DemoTransport(world: next)

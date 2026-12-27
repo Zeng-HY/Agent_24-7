@@ -31,6 +31,9 @@ public struct PushTarget: Sendable, Equatable {
         self.markKey = markKey.flatMap { Self.cleanMeta($0, 120) }
     }
 
+    /// Which conversation of which computer: the same for all its notices.
+    public var key: String { device + "|" + app + ":" + chat }
+
     /// From a notification's userInfo ("teleply": {"d", "a", "c"} and, for a new assistant, "n", "k", "m"); nil for
     /// anything else, such as a 试推.
     public init?(userInfo: [AnyHashable: Any]) {

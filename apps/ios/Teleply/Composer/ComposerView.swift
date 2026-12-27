@@ -2,106 +2,75 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
-/// The input area (spec 4.3, 8.1; Android InputArea), top to bottom: the question bar, the queue tray, a send the
-/// computer turned away or whose delivery is unknown, then the input card. It has no background of its own:
-/// messages slide under the glass card (the page puts it in a bottom safe-area bar).
+/// The input area (spec 4.3, 8.1; Android InputArea), top to bottom: what waits or runs, the queue tray, what never reached the
+/// computer, then the input card. It has no background of its own: messages slide away behind the card (the page puts it in a
+/// bottom safe-area bar). Where the computer keeps a record of the conversation (遥应二代), what waits, what runs and what was
+/// not read yet come from that (DeskAbove).
 struct InputArea: View {
     let model: AppModel
+    /// The end of the conversation is on the screen, and with it a waiting card.
+    var seen = false
     /// The question bar's tap: to the first card in the timeline.
     var onAsk: () -> Void = {}
-    /// 待确认's 移除 asks first: it takes the copy off the phone only (handoff 11-26 §3.1 point 4).
-    @State private var removing: Submission?
 
     var body: some View {
         let chat = model.conversation
-        let last = chat.submissions.first { $0.label != removedLabel }
+        let rec = model.desk.record(of: chat.key)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        // Words the computer keeps until the assistant takes them are not a send that failed: they stand in [DeskAbove].
+        let lost = unsent(chat.submissions, now: now).filter { !keptThere($0, rec, now: now) }
         VStack(spacing: 8) {
-            AskBar(model: model, onAsk: onAsk)
-            QueueTray(model: model)
-            // 11-27 (design §4.2): what an interjection the computer took is waiting for, and the button that ends just
-            // the command so it goes in as soon as it stops (§4.3).
-            SteerWaitBar(model: model)
-            if let last, last.action == "send", last.label == "未接收" {
-                RejectedBar(model: model, record: last)
+            if let rec {
+                DeskAbove(model: model, rec: rec, seen: seen, onAsk: onAsk)
+            } else {
+                // Its card is on the screen: said there, and not a second time here.
+                if !seen { AskBar(model: model, onAsk: onAsk) }
+                QueueTray(model: model)
+                // 11-27 (design §4.2): what an interjection the computer took is waiting for, and the button that ends just
+                // the command so it goes in as soon as it stops (§4.3).
+                SteerWaitBar(model: model)
             }
-            if let last, last.action == "send", last.label == unknownReceiptLabel || last.label == missingLabel {
-                RecoveryBar(model: model, record: last, removing: $removing)
-            }
+            // Where any other message stands is said under its own bubble (SentBubble).
+            ForEach(lost.prefix(2)) { UnsentBar(model: model, record: $0) }
             ComposerCard(model: model)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .frame(maxWidth: 820)
         .animation(.easeOut(duration: 0.2), value: chat.submissions.first?.label)
-        .alert("只从手机上去掉这条？", isPresented: removingShown, presenting: removing) { record in
-            Button("取消", role: .cancel) {}
-            Button("移除", role: .destructive) { chat.dismiss(record) }
-        } message: { _ in
-            Text("只从手机上去掉这条。如果电脑其实收到了，它仍会出现在对话里。")
-        }
-    }
-
-    private var removingShown: Binding<Bool> {
-        Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
     }
 }
 
-/// A send still to be settled (handoff 11-26 §3.1): 送达状态待确认 when the computer said nothing either way, and
-/// 电脑没收到 when its delivery records have no such request id. 待确认 can be read again; once the computer says it
-/// cannot tell, or says nothing of the send, its words can go back in the box (as a new request) or the copy can be
-/// removed. 电脑没收到 can also go again under its own request id, which the computer de-duplicates. Nothing here is
-/// sent by itself.
-private struct RecoveryBar: View {
+/// A message that never reached the assistant (web: 没发出去 ›; Android UnsentBar): which one, by its first words, why, and what
+/// can be done. Turned away by the computer (未接收): Claude's box there holding other text offers to send again replacing exactly
+/// that text. Never got there (电脑没收到): 重发 under its own request id, which the computer de-duplicates. 恢复草稿 puts it back
+/// in the box; 移除 takes the record away. Nothing is sent again by itself.
+private struct UnsentBar: View {
     let model: AppModel
     let record: Submission
-    @Binding var removing: Submission?
 
     var body: some View {
-        let chat = model.conversation
-        let missing = record.label == missingLabel
-        let unsure = !missing && chat.mayBeMissing(record)
+        let chat = model.conversation, missing = record.label == missingLabel
+        let notes = (try? JSONValue.parse(Data(record.body.utf8))) ?? [:]
+        let box = missing ? "" : notes[SendNote.desktopDraft].string()
+        let imageModel: JSONValue? = !missing && notes[SendNote.sendCode].string() == "image_unsupported"
+            ? notes[SendNote.imageModels].array.first : nil
         VStack(alignment: .leading, spacing: 2) {
-            if missing {
-                Text("电脑没收到这条消息，可以重发。")
-                    .noteFont()
-                    .foregroundStyle(Palette.warning)
-                    .lineLimit(3)
-            } else {
-                Text("上一条送达状态待确认")
-                    .noteFont()
-                    .foregroundStyle(Palette.noteInk)
-            }
-            if unsure {
-                Text("电脑查不到这条的记录，可能没收到。")
-                    .noteFont()
-                    .foregroundStyle(Palette.muted)
-            }
-            if chat.checking.contains(record.request) {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("正在核对…")
-                        .noteFont()
-                        .foregroundStyle(Palette.muted)
-                }
-                .padding(.vertical, 2)
-                .accessibilityElement(children: .combine)
-            } else if let note = chat.checkNotes[record.request] {
-                Text(checkResultSentence(note))
-                    .noteFont()
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(3)
-            }
+            Text(verbatim: unsentWords(record))
+                .noteFont()
+                .foregroundStyle(Palette.stopInk)
+                .lineLimit(4)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 2) { actions(chat: chat, missing: missing, unsure: unsure) }
-                VStack(alignment: .leading, spacing: 0) { actions(chat: chat, missing: missing, unsure: unsure) }
+                HStack(spacing: 2) { actions(chat: chat, missing: missing, box: box, imageModel: imageModel) }
+                VStack(alignment: .leading, spacing: 0) { actions(chat: chat, missing: missing, box: box, imageModel: imageModel) }
             }
-            // 11-26: the button stays visible when the box already has words; this says why it cannot be used.
-            if !chat.draft.isEmpty, missing || unsure {
+            // The button stays visible when the box has words; this says why it cannot be used (11-26).
+            if !chat.draft.isEmpty {
                 Text("输入框里有字，先清空才能恢复")
                     .noteFont()
                     .foregroundStyle(Palette.muted)
                     .padding(.leading, 2)
+                    .padding(.bottom, 4)
             }
         }
         .padding(.leading, 14)
@@ -109,36 +78,39 @@ private struct RecoveryBar: View {
         .padding(.top, 8)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.noteFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Palette.stopFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
-    private func actions(chat: ChatModel, missing: Bool, unsure: Bool) -> some View {
+    private func actions(chat: ChatModel, missing: Bool, box: String, imageModel: JSONValue?) -> some View {
+        if let imageModel {
+            Button(LF("换成 %@ 再发", imageModel["name"].string())) {
+                chat.resendWithModel(record, provider: imageModel["provider"].string(), model: imageModel["model"].string())
+            }
+            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+            .disabled(chat.submitting || !chat.control.available)
+        }
+        if !box.isEmpty {
+            let shown = box.count > 8 ? String(box.prefix(8)) + "…" : box
+            Button("换掉电脑上的「\(shown)」再发") { chat.resendReplacing(record) }
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                .disabled(chat.submitting || !chat.control.available)
+                .accessibilityLabel(Text("换掉电脑上 Claude 输入框里的「\(box)」，再发这条消息"))
+        }
         if missing {
             // The same request id and the same request body go again; the computer de-duplicates by both.
             Button("重发") { chat.resend(record) }
                 .buttonStyle(PillStyle(kind: .text, minHeight: 36))
                 .disabled(chat.control.sendDisabled || chat.submitting || !(chat.control.available || sendsWhileAway(record.app)))
                 .accessibilityLabel(Text("用原来的请求编号重发这条消息"))
-            Button("恢复草稿") { chat.restoreAndRemove(record) }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .disabled(chat.submitting || !chat.draft.isEmpty)
-            Button("移除") { chat.dismiss(record) }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .accessibilityLabel(Text("移除这条电脑没收到的记录"))
-        } else {
-            Button("核对待发送消息") { chat.check(record) }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .disabled(chat.submitting)
-            if unsure {
-                Button("恢复草稿") { chat.restoreAndRemove(record) }
-                    .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                    .disabled(chat.submitting || !chat.draft.isEmpty)
-            }
-            Button("移除") { removing = record }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .accessibilityLabel(Text("移除这条待确认的记录"))
         }
+        Button("恢复草稿") { chat.restoreAndRemove(record) }
+            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+            .disabled(chat.submitting || !chat.draft.isEmpty)
+        Button("移除") { chat.dismiss(record) }
+            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+            .accessibilityLabel(Text("移除这条没发出去的记录"))
     }
 }
 
@@ -173,16 +145,18 @@ private struct QueueTray: View {
                             .lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 8)
-                        Button("立即补充") {
-                            if app == "claude" {
-                                model.workspace.action("claude/choose", ["token": .string(row.token)])
-                            } else {
-                                chat.promote(row.id)
+                        if app != "claude" || !row.token.isEmpty {
+                            Button("立即补充") {
+                                if app == "claude" {
+                                    model.workspace.action("claude/choose", ["token": .string(row.token)])
+                                } else {
+                                    chat.promote(row.id)
+                                }
                             }
+                            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                            .disabled(!chat.control.running || chat.submitting || model.workspace.busy)
+                            .accessibilityLabel(Text("立即补充：\(row.text)"))
                         }
-                        .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                        .disabled(!chat.control.running || chat.submitting || model.workspace.busy || app == "claude" && row.token.isEmpty)
-                        .accessibilityLabel(Text("立即补充：\(row.text)"))
                         if app != "claude" {
                             Menu {
                                 Button("撤回这条", systemImage: "arrow.uturn.backward", role: .destructive) { chat.cancel(row.id) }
@@ -266,66 +240,20 @@ private struct SteerWaitBar: View {
     }
 }
 
-/// A send the computer turned away (web: 没发出去 ›): why, and what can be done. Claude's box on the computer
-/// holding other text offers to send again replacing exactly that text; 恢复草稿 puts the message back in the box;
-/// 移除 takes the record away. Nothing is sent again by itself.
-private struct RejectedBar: View {
-    let model: AppModel
-    let record: Submission
+/// The input card's own ground (12-23; Android composerSurface): what scrolls away under it does not show through, so that the
+/// words in it can be read. It was glass until then.
+private struct ComposerGround: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
 
-    var body: some View {
-        let chat = model.conversation
-        let notes = (try? JSONValue.parse(Data(record.body.utf8))) ?? [:]
-        let box = notes[SendNote.desktopDraft].string()
-        let reason = notes[SendNote.sendError].string()
-        let imageModel: JSONValue? = notes[SendNote.sendCode].string() == "image_unsupported"
-            ? notes[SendNote.imageModels].array.first : nil
-        VStack(alignment: .leading, spacing: 2) {
-            Text(reason.isEmpty ? L("上一条没发出去") : LF("上一条没发出去：%@", reason))
-                .noteFont()
-                .foregroundStyle(Palette.stopInk)
-                .lineLimit(3)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 2) { actions(chat: chat, box: box, imageModel: imageModel) }
-                VStack(alignment: .leading, spacing: 0) { actions(chat: chat, box: box, imageModel: imageModel) }
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, 6)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.stopFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    @ViewBuilder
-    private func actions(chat: ChatModel, box: String, imageModel: JSONValue?) -> some View {
-        if let imageModel {
-            Button(LF("换成 %@ 再发", imageModel["name"].string())) {
-                chat.resendWithModel(record, provider: imageModel["provider"].string(), model: imageModel["model"].string())
-            }
-            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-            .disabled(chat.submitting || !chat.control.available)
-        }
-        if !box.isEmpty {
-            let shown = box.count > 8 ? String(box.prefix(8)) + "…" : box
-            Button("换掉电脑上的「\(shown)」再发") { chat.resendReplacing(record) }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .disabled(chat.submitting || !chat.control.available)
-                .accessibilityLabel(Text("换掉电脑上 Claude 输入框里的「\(box)」，再发这条消息"))
-        }
-        if chat.draft.isEmpty {
-            Button("恢复草稿") { chat.restore(record) }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .disabled(chat.submitting)
-        }
-        Button("移除") { chat.dismiss(record) }
-            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-            .accessibilityLabel(Text("移除这条没发出去的记录"))
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        content
+            .background { shape.fill(Palette.sheet).shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.1), radius: 14, y: 4) }
+            .overlay { shape.strokeBorder(scheme == .dark ? Palette.controlBorder : Palette.line, lineWidth: 1).allowsHitTesting(false) }
     }
 }
 
-/// The input card (spec 4.3): glass with 26 pt corners and no coloured edge. The status line on top, the text,
+/// The input card (spec 4.3): opaque, 26 pt corners (ComposerGround). The status line on top, the text,
 /// then the model and mode chips and send. ⌘↩ sends from a hardware keyboard; Return makes a new line. While
 /// the source runs, send queues (发送并排队, B05).
 struct ComposerCard: View {
@@ -348,6 +276,7 @@ struct ComposerCard: View {
 
     var body: some View {
         let chat = model.conversation
+        let rec = model.desk.record(of: chat.key)
         let saved = model.workspace.saved
         let app = chat.key?.app ?? model.app
         // 11-27 (design §4.1): while the source runs, a tap sends an interjection (插话) when the assistant takes one; a
@@ -356,8 +285,9 @@ struct ComposerCard: View {
         let key = chat.sendKey
         let words = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let extras = !saved["uploads"].array.isEmpty || !saved["references"].array.isEmpty
-        // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
-        let reachable = model.offersSend(app) && (chat.control.available || sendsWhileAway(app))
+        // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv). A computer
+        // with a record of the conversation takes words at any time.
+        let reachable = model.offersSend(app) && (chat.control.available || rec != nil || sendsWhileAway(app))
         let canSend = chat.ready && reachable && !chat.submitting && (!words.isEmpty || extras) && words.count <= 20_000
         // A new conversation's page: words only, sent once the conversation exists; no files or chips yet.
         let newPage = isNewPage(chat.key?.chat)
@@ -427,11 +357,15 @@ struct ComposerCard: View {
         .padding(.horizontal, 6)
         .padding(.top, 6)
         .padding(.bottom, 4)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+        .modifier(ComposerGround())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sensoryFeedback(.impact(weight: .light), trigger: chat.acknowledged)
         .onChange(of: trigger) { _, next in model.workspace.suggest(next) }
-        .onChange(of: text) { if text != chat.draft { chat.edit(text) } }
+        .onChange(of: text) {
+            if text != chat.draft { chat.edit(text) }
+            // Somebody writes: what takes long on the computer is made ready meanwhile (at most every 45 s).
+            if let rec, !text.isEmpty { model.desk.warm(rec.key) }
+        }
         .onChange(of: chat.draftReset, initial: true) { if text != chat.draft { text = chat.draft; selection = TextSelection(insertionPoint: text.endIndex) } }
         .onChange(of: chat.key) {
             text = chat.draft
@@ -544,10 +478,15 @@ struct ComposerCard: View {
         let raw = model.conversation.control.raw
         let labels = chipLabels(app: app, raw: raw, saved: model.workspace.saved)
         let narrow = width + 24 < 370
+        let rec = model.desk.record(of: model.conversation.key)
         let modeName = app == "deepseek" ? L("权限") : L("模式")
         let generic = model.isGeneric(app)
         return Group {
-            if chipAway(app: app, raw: raw) && model.offersOpenOnComputer(app) {
+            if let rec, rec.pick("model") != nil {
+                DeskChips(model: model, rec: rec, narrow: narrow)
+                // 计划, ∞, 目标 and 压缩 go the way they always went.
+                if app == "codex", !chipAway(app: app, raw: raw) { codexControls(narrow: narrow) }
+            } else if chipAway(app: app, raw: raw) && model.offersOpenOnComputer(app) {
                 // Not open on the computer: the chip opens it there; its menus would act on another conversation
                 // (web codex-ui.js, claude-ui.js "away").
                 Button { model.workspace.openOnComputer() } label: {
@@ -704,7 +643,7 @@ struct ComposerCard: View {
             let chosen = model.workspace.saved["settings"].isObject ? model.workspace.saved["settings"] : current
             let actions = model.codexMobileActions
             let modelRow = codexModelRow(id: actions.modelID, catalog: raw["catalog"])
-            if let slash = codexSlashCommand(chat.draft, actions: actions, running: chat.control.running,
+            if let slash = codexSlashCommand(chat.draft, actions: actions, running: model.desk.record(of: chat.key)?.works ?? chat.control.running,
                                              compacting: chat.control.compacting, chosen: chosen, model: modelRow) {
                 switch slash {
                 case .selectSettings(let settings, let notice, let hint):
@@ -873,8 +812,9 @@ private struct SuggestionRow: View {
     }
 }
 
-/// The status line at the top of the card (spec 4.3): an error, a setting's result, or the last receipt (B03).
-/// Takes no room when there is nothing to say. An action whose result is unknown offers 核对上次操作.
+/// The status line at the top of the card (spec 4.3): an error, a setting's result, or how another press went (停止 …). Where a
+/// message stands is said under its bubble, not here. Takes no room when there is nothing to say. An action whose result is
+/// unknown offers 核对上次操作.
 private struct StatusLine: View {
     let model: AppModel
     var voice: VoiceInput?
@@ -893,11 +833,13 @@ private struct StatusLine: View {
         let workspace = model.workspace
         let app = chat.key?.app ?? model.app
         let lastSubmission = chat.submissions.first { $0.label != removedLabel }
-        let receipt = lastSubmission?.label
+        // With a record of the computer's no conversation is away.
+        let recorded = model.desk.record(of: chat.key) != nil
+        let receipt = lastSubmission.flatMap { $0.action == "send" || recorded && $0.label != "提交中" ? nil : $0.label }
         let unknown = workspace.saved["pending_action"]["status"].string() == "unknown"
         // The computer's words on why the next message cannot go, in place of an old receipt (user 10-27); 11-17:
         // they also win over a kept result of 电脑上打开. A new assistant's state says the same in capability_notes.
-        let away = awayReason(app: app, raw: chat.control.raw)
+        let away = recorded ? nil : awayReason(app: app, raw: chat.control.raw)
         let blocked = model.sendBlockedNote(app)
         let commandNote = away == nil ? (chat.commandNotice ?? "") : ""
         let text = blocked ?? statusLineText(chatError: chat.error, workspaceError: workspace.error, note: commandNote,

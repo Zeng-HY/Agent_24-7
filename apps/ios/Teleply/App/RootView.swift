@@ -20,6 +20,10 @@ struct RootView: View {
     /// 11-27 (design §11.1): 对话列表收起 on an iPad. Kept by the phone, so the next launch opens the same way; only
     /// a wide window with a conversation open applies it (ListColumnLayout).
     @AppStorage("TeleplyListCollapsed") private var listCollapsed = false
+    /// 开发者选项 → 用旧界面: the list and the conversation as they were before the phone's own first page.
+    @AppStorage("TeleplyLookOld") private var oldLook = false
+    /// The one thing held down in this window (Hold/HoldStage.swift).
+    @State private var hold = HoldStage()
 
     @State private var startedRecordingDemo = false
     @State private var presentingIntro = false
@@ -34,6 +38,9 @@ struct RootView: View {
         return false
         #endif
     }
+
+    /// The phone's own first page and black bar (docs/ios-desk/design.md §1). An older computer has nothing to fill it with.
+    private var newLook: Bool { !oldLook && !LaunchOptions.oldLook && model.carriesHome }
 
     private enum Page: Hashable { case launch, login, devices, workspace }
 
@@ -85,8 +92,12 @@ struct RootView: View {
                     }
                 } else { LoginView(model: model) }
             case .devices: DevicesView(model: model)
-            case .workspace: WorkspaceView(model: model, wide: wide, windowWidth: windowWidth, windowControlsInset: windowControlsInset,
-                                           listCollapsed: $listCollapsed)
+            case .workspace:
+                WorkspaceView(model: model, wide: wide, windowWidth: windowWidth, windowControlsInset: windowControlsInset,
+                              listCollapsed: $listCollapsed)
+                    .overlay { if newLook { HoldLayer(model: model) } }
+                    .environment(\.newLook, newLook)
+                    .environment(hold)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -193,11 +204,17 @@ private struct WorkspaceView: View {
     /// 对话列表收起 (11-27), kept by the window (RootView); only a wide window with a conversation open applies it.
     @Binding var listCollapsed: Bool
     @Environment(Chrome.self) private var chrome
+    @Environment(\.newLook) private var newLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
-            if wide { columns } else { single }
+            switch (newLook, wide) {
+            case (true, false): firstPage
+            case (true, true): sideBySide
+            case (false, true): columns
+            case (false, false): single
+            }
         }
         .modifier(NotificationGuide(model: model))
         .sheet(isPresented: newShown) { NewChatSheet(model: model) }
@@ -214,34 +231,52 @@ private struct WorkspaceView: View {
         }
     }
 
+    /// The new look on a phone: the first page as the root, the conversation pushed on it. There is no sidebar any more; what
+    /// it held stands behind the computer's name in 全部.
+    private var firstPage: some View {
+        NavigationStack(path: path) {
+            HomeView(model: model, windowControlsInset: windowControlsInset)
+                .navigationDestination(for: WorkspaceRoute.self) { route in destination(route) }
+        }
+    }
+
     /// The list on the left, the conversation on the right. The list keeps its own width and its state and is slid
     /// off the window's left edge when folded (11-27), so its scroll position and the words in its search survive;
     /// the conversation's leading room goes with it, the two meeting at the same 1 pt line until the list is gone.
     /// Pulling the sidebar out stays the list page's gesture, so it cannot fight the conversation's swipe back.
     private var columns: some View {
-        DrawerHost(model: model, enabled: model.screen == .chats, windowControlsInset: windowControlsInset) {
-            ZStack(alignment: .leading) {
-                NavigationStack(path: path) {
-                    WidePlaceholder()
-                        .navigationDestination(for: WorkspaceRoute.self) { route in destination(route) }
-                }
-                .padding(.leading, column.listShown ? columnWidth + 1 : 0)
-                HStack(spacing: 0) {
-                    ChatListView(model: model, windowControlsInset: windowControlsInset)
-                        .frame(width: columnWidth)
-                    Rectangle()
-                        .fill(Palette.line)
-                        .frame(width: 1)
-                }
-                .frame(maxHeight: .infinity)
-                .offset(x: column.listShown ? 0 : -(columnWidth + 1))
-                .opacity(column.listShown ? 1 : 0)
-                .allowsHitTesting(column.listShown)
-                .accessibilityHidden(!column.listShown)
+        DrawerHost(model: model, enabled: model.screen == .chats, windowControlsInset: windowControlsInset) { sideBySide }
+    }
+
+    private var sideBySide: some View {
+        ZStack(alignment: .leading) {
+            NavigationStack(path: path) {
+                WidePlaceholder()
+                    .navigationDestination(for: WorkspaceRoute.self) { route in destination(route) }
             }
-            // 0.25 s each way; with Reduce Motion it is a switch, not a slide (design §11.1.3).
-            .animation(foldAnimation, value: column.listShown)
+            .padding(.leading, column.listShown ? columnWidth + 1 : 0)
+            HStack(spacing: 0) {
+                Group {
+                    if newLook {
+                        HomeView(model: model, windowControlsInset: windowControlsInset)
+                    } else {
+                        ChatListView(model: model, windowControlsInset: windowControlsInset)
+                    }
+                }
+                .frame(width: columnWidth)
+                Rectangle()
+                    .fill(Palette.line)
+                    .frame(width: 1)
+            }
+            .frame(maxHeight: .infinity)
+            .offset(x: column.listShown ? 0 : -(columnWidth + 1))
+            .opacity(column.listShown ? 1 : 0)
+            .allowsHitTesting(column.listShown)
+            .accessibilityHidden(!column.listShown)
         }
+        // 0.25 s each way; with Reduce Motion it is a switch, not a slide (design §11.1.3).
+        .animation(foldAnimation, value: column.listShown)
+        .environment(\.homeBeside, newLook && column.listShown && model.screen == .reading)
     }
 
     /// The list's slide: 0.25 s of ease in and out, or no motion at all when the system asks for less.

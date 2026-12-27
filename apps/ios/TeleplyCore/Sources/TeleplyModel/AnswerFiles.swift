@@ -252,8 +252,8 @@ public func answerThumbWidth(_ pixels: Int) -> Int {
 /// The ways a file reaches the strip: linked, cited or sent by an agent, not a path written in code (§6.1).
 public let fileStripVias: Set<String> = ["link", "citation", "presented", "tool"]
 
-/// At most this many file cards in one answer's strip; more say 还有 N 个.
-public let fileStripMax = 8
+/// At most this many files under one answer, a line each with the whole name (12-23); more say 还有 N 个.
+public let fileStripMax = 5
 
 /// The files under an answer (§6.1, second point): those from link, citation, presented or tool, by `id` deduplicated
 /// in the order the computer listed them, without the pictures drawn where the answer put them ([drawn]). `code` and

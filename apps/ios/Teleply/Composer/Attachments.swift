@@ -402,10 +402,10 @@ private struct Tile: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 if thumbnail == nil {
+                    // The whole name: two files of a job often differ only in their last words.
                     Text(name)
                         .captionFont()
                         .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
                 }
                 if let status {
                     Text(L(status))

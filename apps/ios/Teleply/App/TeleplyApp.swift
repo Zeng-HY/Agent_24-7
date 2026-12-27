@@ -23,7 +23,7 @@ struct TeleplyApp: App {
         vault.forgetAfterReinstall()
         CrashReports.shared.start()
         DiagnosticsLog.shared.note("启动 遥应 \(AppVersion.display)")
-        let model = AppModel(services: AppServices(
+        var services = AppServices(
             store: LocalStore(folder: StoreFolder.url()),
             vault: vault,
             transport: LaunchOptions.transport(),
@@ -31,7 +31,9 @@ struct TeleplyApp: App {
             push: SystemPush(),
             island: SystemIsland(),
             // 新装时默认的站 (shared contract 12-07, item 5): Chinese → 中国大陆, any other language → 海外.
-            newInstallLanguage: { Locale.preferredLanguages.first ?? "" }))
+            newInstallLanguage: { Locale.preferredLanguages.first ?? "" })
+        services.demoDesk = !LaunchOptions.oldLook
+        let model = AppModel(services: services)
         // Renew before notification taps, Live Activity links or scene-phase handlers can start requests.
         _ = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
                                                    object: nil, queue: .main) { _ in

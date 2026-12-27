@@ -6,6 +6,9 @@ public enum Labels {
     nonisolated(unsafe) public static var language = "zh-Hans"
     static var english: Bool { language.hasPrefix("en") }
 
+    /// The words in the phone's language.
+    public static func pick(_ chinese: String, english words: String) -> String { english ? words : chinese }
+
     /// An assistant's name: the catalog's, in the phone's language; the id for one the catalog does not know yet.
     /// The three old ones keep their names exactly as before (they are in the built-in catalog).
     public static func sourceName(_ app: String, catalog: AgentCatalogSnapshot = .current) -> String {

@@ -171,8 +171,9 @@ struct ResourcePicture: View {
 }
 
 /// The files an answer names, under its words (§6.1): those it did not draw in place, from link, citation, presented
-/// or tool, by `id` deduplicated. Image and SVG cards show a small thumb; the rest a type mark, the name and the size,
-/// with 已更新 / 已删除 when the computer says so. At most 8; 还有 N 个 opens the message's own file list.
+/// or tool, by `id` deduplicated, a line each (12-23: the name whole; two files of a job often differ only in their last
+/// words). A picture shows a small thumb, the rest their type's mark; under the name the size, with 已更新 / 已删除 when the
+/// computer says so. At most [fileStripMax]; 还有 N 个 opens the message's own file list.
 struct AnswerFileStrip: View {
     let message: Message
     var thumb: ((FileRef, Int) async -> Data?)? = nil
@@ -186,15 +187,9 @@ struct AnswerFileStrip: View {
         let drawn = drawnPictureIDs(message)
         let files = fileStripFiles(message, drawn: drawn)
         if !files.isEmpty {
-            let shown = Array(files.prefix(fileStripMax))
-            let rows = stride(from: 0, to: shown.count, by: 4).map { Array(shown[$0..<min($0 + 4, shown.count)]) }
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(alignment: .top, spacing: 8) {
-                        ForEach(row) { file in
-                            FileStripCard(file: file, thumb: thumb, openPicture: openPicture) { open(file) }
-                        }
-                    }
+                ForEach(files.prefix(fileStripMax)) { file in
+                    FileStripRow(file: file, thumb: thumb, openPicture: openPicture) { open(file) }
                 }
                 let extra = fileStripExtra(files)
                 if extra > 0 {
@@ -215,8 +210,8 @@ struct AnswerFileStrip: View {
     }
 }
 
-/// One card of the strip: 48 pt square, the name and the size; a picture's small thumb (§6.3: 320), else a type mark.
-private struct FileStripCard: View {
+/// One file: a picture's small thumb (§6.3: 320), else its type's mark, and beside it the whole name and the size.
+private struct FileStripRow: View {
     let file: FileRef
     let thumb: ((FileRef, Int) async -> Data?)?
     var openPicture: ((FileRef) -> Bool)? = nil
@@ -238,36 +233,37 @@ private struct FileStripCard: View {
             if file.picture, openPicture?(file) == true { return }
             open()
         } label: {
-            VStack(spacing: 3) {
+            HStack(spacing: 10) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Palette.panel)
                     if file.picture, let image {
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFill()
                     } else {
                         // A file that is not a picture, or a picture with no thumb yet: its type's own mark (§4.2, §4.3).
-                        FileTypeIcon(name: file.name, size: 42)
+                        FileTypeIcon(name: file.name, size: 32)
                     }
                 }
-                .frame(width: 48, height: 48)
+                .frame(width: 40, height: 40)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                Text(L(label))
-                    .captionFont()
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                if !line.isEmpty {
-                    Text(line)
-                        .captionFont()
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L(label))
+                        .smallBodyFont()
+                        .foregroundStyle(Palette.ink)
+                        .multilineTextAlignment(.leading)
+                    if !line.isEmpty {
+                        Text(line)
+                            .captionFont()
+                            .foregroundStyle(Palette.muted)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(width: 74)
-            .padding(4)
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 52)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(LF("打开 %@", label)))

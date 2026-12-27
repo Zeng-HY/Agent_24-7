@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import TeleplyModel
+@testable import TeleplyModel
 
 /// 0.6.5: a send the computer took stays in the timeline until the record shows it; then the record's row replaces it
 /// and there is never both.
@@ -31,6 +31,15 @@ struct OutboxTests {
         #expect(outboxSends([record], messages: [], now: now).map(\.request) == ["req-1"])
         #expect(outboxSends([record], messages: [user("别的", at: "2027-01-15T08:00:00Z")], now: now)
             .map(\.request) == ["req-1"])
+    }
+
+    /// 12-23: an English phone keeps its labels in English, also after its language was changed. They are the same ones.
+    @Test func aLabelInEnglishIsTheSameLabel() {
+        #expect(labelled(send(label: "Received"), "已接收") && labelled(send(label: "Queued"), "已排队"))
+        #expect(!labelled(send(label: "Queued"), "已接收") && !labelled(send(label: "Received for later"), "已接收"))
+        #expect(outboxSends([send(label: "Not Received")], messages: [], now: now).isEmpty)
+        #expect(unsent([send(label: "Not Received")], now: now).count == 1)
+        #expect(inDoubt(send(label: "Delivery Unconfirmed")))
     }
 
     @Test func theRecordsOwnRequestReplacesItAndNothingDuplicates() {
@@ -208,5 +217,66 @@ struct OutboxTests {
                        notes: [claudeCheckTextNote: .string(String(repeating: "字", count: 6_000))])
         #expect(outboxSends([cut], messages: [user(String(repeating: "字", count: 6_000), at: "2027-01-15T07:59:50Z")],
                             now: now).isEmpty)
+    }
+
+    // MARK: 12-23, the old complaints (发出去的话不会再不见；送到没有只写在那个气泡下面；没发出去的说清是哪一句)
+
+    @Test func whateverIsSaidAboutItTheMessageStaysUntilTheRecordHasIt() {
+        for label in ["提交中", "已接收", "已排队", "已送达", unknownReceiptLabel] {
+            #expect(outboxSends([send(label: label)], messages: [], now: now).map(\.request) == ["req-1"], "\(label)")
+        }
+        for label in ["未接收", missingLabel, "已取消排队", "已移除"] {
+            #expect(outboxSends([send(label: label)], messages: [], now: now).isEmpty, "\(label): named above the input, or taken back")
+        }
+    }
+
+    @Test func wordsTheComputerSentAgainItselfAreFoundByWhatTheySay() {
+        // They waited for the end of the turn; the computer then says them under a number of its own.
+        let shown = user("顺便把备份留着", at: "2027-01-15T07:59:50Z", request: "the computer's own number")
+        #expect(outboxSends([send("顺便把备份留着")], messages: [shown], now: now).isEmpty)
+        // One this phone sent itself is not taken for another with the same words.
+        let first = send("继续", created: now - 60_000, request: "a"), second = send("继续", created: now - 1_000, request: "b")
+        #expect(outboxSends([second, first], messages: [user("继续", at: "2027-01-15T07:59:59Z", request: "a")], now: now).map(\.request) == ["b"])
+    }
+
+    @Test func wordsThatWaitAboveTheInputAreNotABubbleToo() {
+        let waits = send("都做完以后写一段说明", label: "已排队", request: "r9")
+        var rec = DeskRecord(key: "codex:c", state: "running")
+        rec.queue = [DeskQueued(id: "k", rid: "r9", text: "都做完以后写一段说明", moment: "after")]
+        #expect(besideQueue([waits], rec).isEmpty)
+        rec.queue = []
+        #expect(besideQueue([waits], rec).count == 1, "read by now: a bubble until the record shows it")
+        #expect(besideQueue([waits], nil, old: [Queued(id: "k", text: "都做完以后写一段说明", status: "queued")]).isEmpty, "an older computer: by its words")
+        #expect(besideQueue([waits], nil).count == 1)
+    }
+
+    @Test func aLostOneIsNamedByItsFirstWordsAndGoesWhenItIsSaidAgain() {
+        let lost = send("帮我把周报的第三段改短一点，再加一句下周的安排", label: "未接收", created: now - 60_000, request: "x",
+                        notes: [sendErrorNote: "电脑上的 Claude 没打开"])
+        #expect(unsentWords(lost) == "上一条「帮我把周报的第三段改短一…」没发出去：电脑上的 Claude 没打开")
+        #expect(unsentWords(send("好的", label: missingLabel)) == "上一条「好的」没发出去：电脑没收到")
+        #expect(unsentWords(send("", label: "未接收")) == "上一条没发出去", "pictures without words")
+        var another = send("别的事", created: now - 1_000, request: "y")
+        #expect(unsent([another, lost], now: now).map(\.request) == ["x"], "still there after something else was said")
+        var again = another
+        again.text = " " + lost.text + "\n"
+        #expect(unsent([again, lost], now: now).isEmpty, "said again since")
+        #expect(unsent([send("第三条", label: missingLabel, created: now, request: "z"), another, lost], now: now).map(\.request) == ["z", "x"], "the newest first")
+        var command = lost
+        command.action = "command"
+        #expect(unsent([send(label: unknownReceiptLabel), send(label: "已接收"), command], now: now).isEmpty)
+        // Weeks of it are kept on the phone: only the last thing said is still worth a word after an hour.
+        let old = send(lost.text, label: "未接收", created: now - 90 * 60_000, request: "x")
+        #expect(unsent([old], now: now).map(\.request) == ["x"] && unsent([another, old], now: now).isEmpty)
+        another.label = "已移除"
+        #expect(unsent([another, old], now: now).isEmpty, "even if that was taken back")
+    }
+
+    @Test func whereAMessageStandsInPlainWords() {
+        let words = { (label: String, seconds: Int) in sendWords(self.send(label: label), "Codex", seconds: seconds) }
+        #expect(words("提交中", 1) == "正在交给 Codex…" && words("提交中", 7) == "正在交给 Codex… 7 秒")
+        #expect(words("已接收", 0) == "电脑收到了" && words("已排队", 0) == "这一轮做完再给它")
+        #expect(words(unknownReceiptLabel, 0) == "还不知道电脑收到没有" && words("已送达", 0) == "已送达")
+        #expect(inDoubt(send(label: unknownReceiptLabel)) && !inDoubt(send()) && !inDoubt(send(label: missingLabel)))
     }
 }

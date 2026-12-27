@@ -74,6 +74,9 @@ public enum Hints {
         return raw
     }
 
+    /// What an English phone wrote for it, whatever this one speaks now: a label is kept as it was said.
+    static func inEnglish(_ raw: String) -> String? { english[raw] }
+
     /// The seconds in the relay's "请在 N 秒后重试" (a request it limits, 429).
     static func wait(_ raw: String) -> Int? {
         let prefix = "请在 ", suffix = " 秒后重试"  // english: parsed from the relay, never shown as is

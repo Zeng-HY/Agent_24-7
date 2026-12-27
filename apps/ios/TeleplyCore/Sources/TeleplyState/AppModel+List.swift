@@ -72,7 +72,6 @@ extension AppModel {
             groupingRevision += 1
             moreKids = [:]
         }
-        if !more && consoleLayoutAskedDevice != device.id { refreshConsoleLayout(device: device.id) }
     }
 
     /// The first page again, merged into what shows (web loadList): its rows first, the rest kept below with
@@ -187,6 +186,7 @@ extension AppModel {
             return
         }
         guard listPoll == nil else { return }
+        refreshLayout(force: layoutDevice != device?.id)
         let first: Duration = listJustRead ? .seconds(10) : .zero
         listJustRead = false
         listPoll = Task { [weak self] in
@@ -207,7 +207,9 @@ extension AppModel {
                 }
                 try? await self.mergeFirstPage()
                 self.askAgentsAgainIfMissing()
-                wait = .seconds(10)
+                self.refreshLayout()
+                // While the page shows the computer's own list, this one only stands by for a search or a filter.
+                wait = .seconds(self.showsDesk ? 60 : 10)
             }
         }
     }
@@ -221,7 +223,6 @@ extension AppModel {
         promotions = [:]
         promotionDevice = ""
         layoutRevision = nil
-        resetConsoleLayout()
     }
 
     func pollListRevision(_ on: Bool) {
@@ -246,9 +247,11 @@ extension AppModel {
     func checkListRevision(device id: String) async {
         guard let reply = try? await client.status(device: id, list: true),
               !Task.isCancelled, device?.id == id else { return }
-        if let next = parseLayoutRevision(reply) {
-            if layoutRevision != next { layoutRevision = next }
-            if consoleLayoutDevice != id || consoleLayout?.revision != next { refreshConsoleLayout(device: id) }
+        if let next = parseLayoutRevision(reply), layoutRevision != next {
+            // The first number only says which one it is; a later one, that pins or groups were changed on the computer.
+            let known = layoutRevision != nil
+            layoutRevision = next
+            if known { refreshLayout(force: true) }
         }
         guard case .number(let number) = reply["list_revision"], let revision = Int64(exactly: number) else { return }
         guard listRevisionDevice == id, let previous = listRevision else {
@@ -290,7 +293,11 @@ extension AppModel {
         listSource = source
         listSort = sort
         listStatus = status
-        if let group { listGroup = group }
+        if let group, group != listGroup {
+            listGroup = validListGroup(group)
+            if !fixture { groupingDefaults.set(listGroup, forKey: "teleply.listGroup") }
+            if listGroup == "mine" { refreshLayout(force: true) }
+        }
         guard reload else { return }
         let save: (String, String)? = sourceChanged && remember && !fixture && !scope.isEmpty ? device.map { (scope, $0.id) } : nil
         operation(.list) { [weak self] g in

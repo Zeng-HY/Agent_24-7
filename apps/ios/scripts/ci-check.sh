@@ -325,7 +325,13 @@ for runtime in $RUNTIMES; do
     # An iPad gets its own two pictures of the wide and the narrow layout; an iPhone runs the tour it always ran.
     tests=()
     if [ ${#ONLY_TESTS[@]} -gt 0 ]; then
-      for test in "${ONLY_TESTS[@]}"; do tests+=("-only-testing:TeleplyUITests/ScreenshotTour/$test"); done
+      # "testLight" is one of ScreenshotTour's; "DeskTour" and "DeskTour/testHome" name their class themselves.
+      for test in "${ONLY_TESTS[@]}"; do
+        case "$test" in
+          */* | *Tour) tests+=("-only-testing:TeleplyUITests/$test") ;;
+          *) tests+=("-only-testing:TeleplyUITests/ScreenshotTour/$test") ;;
+        esac
+      done
     elif [[ "$device" == iPad* ]]; then
       tests=("-only-testing:TeleplyUITests/ScreenshotTour/testIPadTour"
              "-only-testing:TeleplyUITests/ScreenshotTour/testIPadRotation"

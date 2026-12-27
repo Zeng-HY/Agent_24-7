@@ -196,6 +196,13 @@ extension AppModel {
         foreground && screen == .reading && !expired && device?.id == target.device && app == target.app && chat?.id == target.chat
     }
 
+    /// What the notices of these conversations ("codex:…") said was answered, goes on, or was looked at, here or on the
+    /// computer: they go, as on Android. Only with 遥应 in front: closed, an app cannot take anything back by itself.
+    func noticesPast(_ keys: Set<String>) {
+        guard let device, !fixture, !keys.isEmpty, services.push.wanted() else { return }
+        services.push.takeBack(Set(keys.map { device.id + "|" + $0 }))
+    }
+
     /// The account must still have the computer; it must be online. Then the computer is used and the conversation
     /// opened, as 连接 and a row of the list would.
     func openTarget(_ g: Int, _ target: PushTarget) async throws {

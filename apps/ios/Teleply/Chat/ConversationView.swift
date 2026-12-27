@@ -7,7 +7,8 @@ import TeleplyState
 /// latest messages (user 10-27). Following the bottom only while the reader is there; reading above keeps its place
 /// and "有新消息 ↓" appears (B09). A redraw leaves unchanged messages alone (TimelineItem, TimelineMemo), and the ⋯
 /// menu keeps what it opens to itself (ConversationMenu): a long conversation stays quick (10-27). In a wide iPad
-/// window its title bar's leading button folds the list away (11-27).
+/// window its title bar's leading button folds the list away (11-27). From a computer that has 遥应二代 what runs, what waits
+/// and what was not read yet come from its own record of the conversation (DeskCards.swift), not from the source's state.
 struct ConversationView: View {
     let model: AppModel
     /// The window is wide enough for the list beside this conversation (iPad, 11-27): only then is the list's fold
@@ -21,7 +22,6 @@ struct ConversationView: View {
     @State private var nearBottom = true
     @State private var phase: ScrollPhase = .idle
     @State private var restored = false
-    @State private var folds: [String: Bool] = [:]
     private struct SideChatLaunch: Identifiable {
         let id = UUID()
         let quote: String
@@ -51,11 +51,24 @@ struct ConversationView: View {
 
     var body: some View {
         let control = model.conversation.control
+        let rec = model.desk.record(of: model.conversation.key)
+        // Each by itself and with its type: inside the page's long chain below they cost the compiler over a minute.
+        let works: Bool = rec?.works ?? control.running
+        let asks: Bool = rec.map { !$0.cards.isEmpty } ?? control.questions
+        let state: JSONValue = rec.map { besideDesk(control.raw, app: $0.app) } ?? control.raw
+        let approving: Bool? = rec.map { $0.cards.first?.kind == "approval" }
         // The roles, the pictures sent with messages as the computer kept them (state `images`; web
         // message-projection.js) and the waiting cards, worked out again only when they change.
+        let folds: StepFolds = model.folds(of: model.conversation.key)
         let timeline = memo.update(messages: model.messages, app: model.app, cardsApp: model.conversation.key?.app ?? model.app,
-                                   raw: control.raw, running: control.running, asking: control.questions,
-                                   catalog: model.catalog)
+                                   raw: state, running: works, asking: asks, approving: approving, catalog: model.catalog, folds: folds)
+        // The steps under way: read above the end of the page they do not close when the assistant is through with them.
+        let under: String = timeline.under, aside: Bool = !reading.following
+        let firstAsk: String? = rec?.cards.first?.qid ?? timeline.cards.first?.id
+        let askPlace: String = rec == nil ? "interactions" : "desk-card"
+        let saysNotice: Bool = rec != nil && (!wide || column.collapsed)
+        // The steps of the turn that runs stand above the input; in the conversation they come when it is over.
+        let above: String? = rec.flatMap { $0.works && $0.plan != nil ? planOfTurn(model.messages) : nil }
         let busy = model.busy
         let actions = MessageActions(select: { message in model.whole(message) { selecting = $0 } }, expand: { model.expand($0) },
                                      diff: { model.workspace.diff($0) }, files: { model.workspace.filesOf(message: $0) },
@@ -64,13 +77,14 @@ struct ConversationView: View {
                                      pictures: { model.workspace.openPictures($0, index: $1) },
                                      whole: { model.whole($0, $1) }, share: { sharing = $0 }, busy: busy,
                                      canSideChat: model.canOpenSideChat, sideChat: { sideChatLaunch = SideChatLaunch(quote: $0) })
-        let submissions = model.conversation.submissions
-        let receipts = Dictionary(submissions.filter { !$0.request.isEmpty }.map { ($0.request, $0.label) }, uniquingKeysWith: { first, _ in first })
         // Sends still on their way that the record does not show yet (Android outbox). 0.6.5: a send taken by the
         // computer (已接收 etc.) stays here until the record has it, so it no longer disappears for 88 seconds while
-        // Codex compacts a long conversation.
-        let outbox = outboxSends(submissions, messages: model.messages,
-                                 now: Int64(Date().timeIntervalSince1970 * 1000), olderUnread: model.olderAvailable)
+        // Codex compacts a long conversation. While the page is still being read, only what goes out now is known to be missing.
+        let all: [Submission] = model.conversation.submissions
+        let submissions: [Submission] = busy && model.messages.isEmpty ? all.filter { $0.label == "提交中" } : all
+        let outbox: [Submission] = besideQueue(outboxSends(submissions, messages: model.messages,
+                                                           now: Int64(Date().timeIntervalSince1970 * 1000), olderUnread: model.olderAvailable),
+                                               rec, old: control.queued)
         let cards = timeline.cards
         ScrollView {
             // A plain stack, not a lazy one: with LazyVStack the area above the input card went blank after the
@@ -78,20 +92,23 @@ struct ConversationView: View {
             // long demo 200; how that scrolls on a phone is T04.
             VStack(alignment: .leading, spacing: 0) {
                 historyTools
+                    .onChange(of: under + (aside ? "|" : ""), initial: true) { if !under.isEmpty { folds.reading(under, aside) } }
                 newFirst
                 ForEach(Array(zip(model.messages, timeline.roles)), id: \.0.id) { message, role in
-                    TimelineItem(model: model, message: message, role: role, raw: role.readsState ? control.raw : [:],
-                                 receipt: message.request.isEmpty ? nil : receipts[message.request], pictures: timeline.pictures[message.id] ?? [],
-                                 open: role.isOpen(folds), busy: role.waitsWhileBusy(message) && busy,
-                                 canSideChat: actions.canSideChat,
-                                 fold: { key, open in folds[key] = open }, actions: actions)
-                        .equatable()
+                    if message.id != above {
+                        TimelineItem(model: model, message: message, role: role, raw: role.readsState ? control.raw : [:],
+                                     pictures: timeline.pictures[message.id] ?? [],
+                                     open: role.isOpen(folds), busy: role.waitsWhileBusy(message) && busy,
+                                     canSideChat: actions.canSideChat,
+                                     fold: { key, open in folds.turn(key, open: open) }, actions: actions)
+                            .equatable()
+                    }
                 }
                 // Questions and approvals where the source asked: at the end of its turn (spec 4.3).
                 if !cards.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(cards) { card in
-                            if card.id == cards.first?.id {
+                            if card.id == cards.first?.id, rec == nil {
                                 InlineCardView(model: model, card: card)
                                     .accessibilityFocused($cardFocused)
                             } else {
@@ -101,6 +118,11 @@ struct ConversationView: View {
                     }
                     .padding(.top, 16)
                     .id("interactions")
+                }
+                if let rec {
+                    DeskCardStage(model: model, rec: rec)
+                        .accessibilityFocused($cardFocused)
+                        .id("desk-card")
                 }
                 if model.newerAvailable {
                     Button("回到最新") {
@@ -113,17 +135,16 @@ struct ConversationView: View {
                     .padding(.top, 16)
                 }
                 ForEach(outbox.reversed()) { record in
-                    UserBubble(message: Message(id: record.request, role: "user", text: record.text), actions: actions,
-                               receipt: record.label, sending: true, sendingSince: record.created,
-                               agentName: Labels.sourceName(record.app, catalog: model.catalog))
+                    SentBubble(model: model, record: record, actions: actions)
                         .padding(.top, 16)
                 }
                 // 0.6.4: where the answer will appear, like the GPT app's 正在思考, with the turn's own timer.
-                // 0.6.6: 正在压缩上下文 while the source compacts, with the compaction's own start when it says.
+                // 0.6.6: 正在压缩上下文 while the source compacts, with the compaction's own start when it says. With a record of
+                // the computer's, what runs stands above the input instead.
                 if control.compacting {
                     ThinkingRow(step: "compact", started: control.compactStarted > 0 ? control.compactStarted : model.turnStarted)
                         .id("thinking")
-                } else if control.running && !control.questions {
+                } else if rec == nil, works, !asks {
                     ThinkingRow(step: model.turnStep, started: model.turnStarted)
                         .id("thinking")
                 }
@@ -186,9 +207,14 @@ struct ConversationView: View {
         }
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 0) {
+                // Why an answer, a choice or a stop did not get through. A list beside this page says it itself.
+                if saysNotice {
+                    NoticeToast(text: model.notice) { model.notice = nil }
+                        .padding(.bottom, model.notice == nil ? 0 : 10)
+                }
                 newMessagesPill
-                InputArea(model: model) {
-                    withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(id: "interactions", anchor: .top) }
+                InputArea(model: model, seen: nearBottom) {
+                    withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(id: askPlace, anchor: .top) }
                     cardFocused = true
                 }
             }
@@ -200,8 +226,8 @@ struct ConversationView: View {
         .toolbarRole(.editor)
         .onChange(of: model.scrollRevision, initial: true) { restore() }
         .onChange(of: model.conversation.revision) { follow() }
-        .onChange(of: control.running) { if $0 { follow() } }
-        .onChange(of: timeline.cards.first?.id) { _ in follow() }
+        .onChange(of: works) { if $0 { follow() } }
+        .onChange(of: firstAsk) { _ in follow() }
         // 11-16: a send follows the bottom again; its bubble then arrives under the same following.
         .onChange(of: model.conversation.sent) {
             guard $0 > 0 else { return }
@@ -303,7 +329,8 @@ struct ConversationView: View {
 
     @ToolbarContentBuilder
     private func conversationTools(control: Control) -> some ToolbarContent {
-        if canStop(control) {
+        // With a record of the computer's the stop stands beside what runs, above the input.
+        if model.desk.record(of: model.conversation.key) == nil, canStop(control) {
             ToolbarItem(placement: .topBarTrailing) {
                 StopPill(enabled: control.available && !model.conversation.submitting && !model.workspace.busy) {
                     let token = control.raw["stop_token"].string()
@@ -350,7 +377,9 @@ struct ConversationView: View {
                 NoteBar(text: error, tone: .error, action: "重试", actionEnabled: !model.busy, onAction: model.retry)
             }
             let connection = model.conversation.connection
-            if connection.contains("中断") || connection.contains("失效") {
+            if model.desk.down, model.desk.record(of: model.conversation.key) != nil {
+                NoteBar(text: "和电脑断开了，正在重新连", tone: .connection)
+            } else if connection.contains("中断") || connection.contains("失效") {
                 NoteBar(text: connection, tone: .connection)
             }
         }
@@ -441,6 +470,7 @@ struct ConversationView: View {
     /// Opening (or 回到最新): the bottom. A found message (查找消息): that message at the top.
     private func restore() {
         guard !model.messages.isEmpty else { return }
+        model.folds(of: model.conversation.key).arrive()
         if let anchor = model.anchor, model.messages.contains(where: { $0.id == anchor.message }) {
             position.scrollTo(id: anchor.message, anchor: .top)
             reading = reading.opened(following: false)
@@ -649,25 +679,34 @@ private struct StopPill: View {
     }
 }
 
-/// The title and, under it, the project and source (web #cvTitle, #cvMeta), left beside the back button.
+/// The title and, under it, the project and source (web #cvTitle, #cvMeta), left beside the back button. The bar has room for
+/// two lines: a name that is longer than one takes both (12-23).
 private struct ConversationTitle: View {
     let model: AppModel
 
     var body: some View {
         let folder = model.chat?.folder.isEmpty == false ? model.chat?.folder ?? "" : model.pageMeta["folder"].string()
         let meta = [folder, Labels.sourceName(model.app, catalog: model.catalog)].filter { !$0.isEmpty }.joined(separator: " · ")
-        VStack(alignment: .leading, spacing: 2) {
-            Text(model.chat?.title ?? L("对话"))
-                .chatTitleFont()
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-            if !meta.isEmpty {
-                Text(meta)
-                    .captionFont()
-                    .foregroundStyle(Palette.muted)
+        let title = Text(model.chat?.title ?? L("对话")).foregroundStyle(Palette.ink)
+        ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: 2) {
+                title
+                    .chatTitleFont()
                     .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if !meta.isEmpty {
+                    // As wide as there is room: how long it is does not decide between the two.
+                    Text(meta)
+                        .captionFont()
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
             }
+            title
+                .scaledFont(15, .semibold, relativeTo: .headline)
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)

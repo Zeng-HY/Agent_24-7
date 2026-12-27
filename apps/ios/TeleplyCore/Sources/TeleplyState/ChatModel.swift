@@ -16,7 +16,7 @@ public enum SendNote {
     public static let claudeOffset = claudeOffsetNote
     public static let claudeCheckText = "_claude_check_text"
     public static let desktopDraft = "_desktop_draft"
-    public static let sendError = "_send_error"
+    public static let sendError = sendErrorNote
     public static let sendCode = "_send_code"
     public static let imageModels = "_image_models"
     /// 11-01: when the computer took this send on its own clock (ms); Outbox.swift compares the record's time to it.
@@ -35,8 +35,11 @@ public enum SendNote {
 let receiptUnknownNote = "_receipt_unknown"
 
 /// Labels of sends still to be settled, and of a send taken off the list by the user. 电脑没收到 is one of them: it is
-/// looked at again when the conversation opens, in case the first copy arrived after all.
-let unsettledLabels: Set<String> = ["提交中", unknownReceiptLabel, missingLabel, "已接收", "已排队"]
+/// looked at again when the conversation opens, in case the first copy arrived after all. (That one is kept in Chinese on
+/// every phone: its English words are also those of a send that was turned away, and that is settled.)
+func unsettled(_ record: Submission) -> Bool {
+    record.label == missingLabel || labelled(record, "提交中", unknownReceiptLabel, "已接收", "已排队")
+}
 public let removedLabel = "已移除"
 
 /// What a timed request came to, by the web's rules: not done on the computer, delivery unconfirmed, or done.
@@ -126,6 +129,10 @@ public final class ChatModel {
     /// 诊断测速 (开发者选项): a send's time and what it came to, as the web words it.
     @ObservationIgnored public var timed: (_ label: String, _ elapsed: Duration, _ outcome: String) -> Void = { _, _, _ in }
     @ObservationIgnored public var backgroundTime: (_ expired: @escaping @MainActor @Sendable () -> Void) -> (@MainActor () -> Void) = { _ in {} }
+    /// 遥应二代: the computer's own record of a conversation (DeskLink); nil when it has none, or is an older one.
+    @ObservationIgnored public var deskRecord: (ChatKey) -> DeskRecord? = { _ in nil }
+    /// Waits until a model or permission just chosen has arrived, so that it counts for the message going out now.
+    @ObservationIgnored public var settled: (ChatKey) async -> Void = { _ in }
 
     @ObservationIgnored let pacer: any Pacer
     @ObservationIgnored let store: LocalStore?
@@ -283,7 +290,7 @@ public final class ChatModel {
                 guard t == token else { return }
                 take(state, key)
                 // Recovery reads receipts only; nothing is sent again.
-                for record in submissions where unsettledLabels.contains(record.label) || record.action == "stop" {
+                for record in submissions where unsettled(record) || record.action == "stop" {
                     try? await reconcile(record, client)
                 }
                 guard t == token else { return }
@@ -346,7 +353,7 @@ public final class ChatModel {
             connection = "实时连接重连中"
             try await pacer.wait(delay)
             delay = min(delay * 2, .seconds(15))
-            for record in submissions where unsettledLabels.contains(record.label) {
+            for record in submissions where unsettled(record) {
                 try? await reconcile(record, client)
             }
         }
@@ -356,6 +363,10 @@ public final class ChatModel {
         for try await frame in try client.events(device: key.device, app: key.app, chat: key.chat) {
             guard t == token else { return }
             onFrame(frame, key)
+            if !control.questions, !frame.snapshot || control.running,
+               antigravityQuestionSignal(app: key.app, message: frame.messages.last) {
+                refreshControl()
+            }
             if connection != "实时连接正常" { connection = "实时连接正常" }
             if var incoming = frame.control {
                 // Stream frames can omit the capability table or mobile_actions supplied by the last state read.
@@ -373,8 +384,9 @@ public final class ChatModel {
                 if patched { incoming.raw = .object(fields) }
                 take(incoming, key)
                 // A stop waiting on its turn, or a queued send that left the queue: its receipt says what happened.
-                for record in submissions where record.action == "stop" && record.label.contains("等待")
-                    || record.label == "已排队" && !incoming.queued.contains(where: { $0.id == record.request }) {
+                for record in submissions
+                    where record.action == "stop" && (record.label.contains("等待") || labelled(record, "停止请求已接收，等待轮次确认"))
+                    || labelled(record, "已排队") && !incoming.queued.contains(where: { $0.id == record.request }) {
                     try? await reconcile(record, client)
                 }
             }
@@ -402,7 +414,8 @@ public final class ChatModel {
 
     func poll(_ key: ChatKey, _ client: RelayClient, _ t: Int, _ every: Duration) async throws {
         while !Task.isCancelled {
-            try await pacer.wait(every)
+            // With the computer's record at hand the old state only adds what that does not know (a goal, the context).
+            try await pacer.wait(deskRecord(key) == nil ? every : max(every, Self.deskPollEvery))
             if pollPaused() { continue }
             let state = try await client.control(device: key.device, app: key.app, chat: key.chat, fresh: false, catalog: catalog)
             if t == token { take(state, key) }
@@ -413,6 +426,8 @@ public final class ChatModel {
         }
     }
 
+    static let deskPollEvery = Duration.seconds(10)
+
     /// Claude sends of the last half hour still queued or unconfirmed, newest eight.
     func claudePending(_ key: ChatKey) -> [Submission] {
         Array(submissions.filter { record in
@@ -421,14 +436,15 @@ public final class ChatModel {
         }.prefix(8))
     }
 
-    /// Reads the source's state once, e.g. after a question was answered or a setting changed.
-    public func refreshControl() {
-        guard let key, let client else { return }
+    /// Reads the source's state once, e.g. after a question was answered or a setting changed. Not [fresh]: what the
+    /// computer has at hand will do, and only for a conversation in front.
+    public func refreshControl(fresh: Bool = true) {
+        guard let key, let client, fresh || foreground && !synthetic else { return }
         let t = token
         let catalog = catalog
         refreshing = Task { [weak self] in
-            guard let fresh = try? await client.control(device: key.device, app: key.app, chat: key.chat, catalog: catalog), let self, t == self.token else { return }
-            self.take(fresh, key)
+            guard let state = try? await client.control(device: key.device, app: key.app, chat: key.chat, fresh: fresh, catalog: catalog), let self, t == self.token else { return }
+            self.take(state, key)
         }
     }
 
@@ -720,6 +736,8 @@ public final class ChatModel {
     /// among its send modes, the three's own capability table, which is where Claude says it takes none (§4.1 point 5).
     /// Off a running turn both are false, and the key is what it always was.
     public var sendKey: SendKeyModes {
+        // 遥应二代: the computer takes words at any time, for now or for after this turn, and keeps them itself if it must.
+        if let key, let rec = deskRecord(key) { return SendKeyModes(steers: rec.works, queues: rec.works) }
         guard let key, control.running else { return SendKeyModes() }
         let modes = Self.sendModes(of: control, app: key.app, catalog: catalog)
         let takesQueue = catalog.isLegacy(key.app) ? catalog.caps(key.app).queue : modes.contains("queue")
@@ -730,7 +748,7 @@ public final class ChatModel {
     /// so the grey line can say what it waits for. Its receipt is read every few seconds until it is delivered
     /// (`watchSteerWait`); a turn that is over has nothing left to wait for, and the line goes with it.
     public var steerWait: Submission? {
-        guard control.running else { return nil }
+        guard key.flatMap(deskRecord)?.works ?? control.running else { return nil }
         return submissions.first { steerWaiting($0) }
     }
 
@@ -846,8 +864,11 @@ public final class ChatModel {
             return
         }
         let hasExtras = !extra["attachments"].array.isEmpty || !extra["references"].array.isEmpty
+        // 遥应二代: the computer's own record says whether it works, and it takes words whatever window is open there.
+        let rec = action == "send" && !planned ? deskRecord(key) : nil
+        let running = rec?.works ?? control.running, turn = control.turn
         // Claude's message goes while the computer shows another conversation: the computer opens it (web sendConv).
-        let reachable = control.available || action == "send" && !planned && !promote && sendsWhileAway(key.app)
+        let reachable = control.available || rec != nil || action == "send" && !planned && !promote && sendsWhileAway(key.app)
         guard foreground, ready, reachable, !inFlight.contains(key) else { return }
         if generic && action == "send" && !planned && modes.isEmpty {
             let note = control.note("send")
@@ -862,7 +883,7 @@ public final class ChatModel {
             }
             if control.turn.isEmpty { return }
         }
-        if action == "send" && !planned && (words.isEmpty && !hasExtras || words.count > 20_000 || queue && !(generic ? modes.contains("queue") : control.queueAvailable))
+        if action == "send" && !planned && (words.isEmpty && !hasExtras || words.count > 20_000 || queue && rec == nil && !(generic ? modes.contains("queue") : control.queueAvailable))
             || action == "stop" && !control.running || promote && !control.running || planned && (key.app != "codex" || control.running) {
             return
         }
@@ -890,16 +911,18 @@ public final class ChatModel {
             } else {
                 body["request_id"] = .string(rid)
                 body["text"] = .string(words)
+                let later = rec == nil ? "queue" : "after_turn"
                 if generic {
                     // `intent` follows the send modes this conversation may use now (Antigravity offers "send" only):
                     // a running turn takes a message queued, and a send while it runs is still just "send".
-                    let intent = queue && modes.contains("queue") ? "queue"
-                        : control.running && modes.contains("steer") ? "steer" : "send"
+                    let intent = queue && (rec != nil || modes.contains("queue")) ? later
+                        : running && modes.contains("steer") ? "steer" : "send"
                     body["intent"] = .string(intent)
-                    if control.running && intent == "steer" { body["expected_turn"] = .string(control.turn) }
+                    if running && intent == "steer" && rec == nil { body["expected_turn"] = .string(turn) }
                 } else {
-                    body["intent"] = .string(queue ? "queue" : control.running ? "steer" : "auto")
-                    if control.running { body["expected_turn"] = .string(control.turn) }
+                    body["intent"] = .string(queue ? later : running ? "steer" : "auto")
+                    // The record's name for a turn is the screen's, not the assistant's: the computer knows which one runs.
+                    if running && rec == nil { body["expected_turn"] = .string(turn) }
                 }
                 for (name, value) in extra.object { body[name] = value }
             }
@@ -921,7 +944,7 @@ public final class ChatModel {
             if let previous = clientPrev(lastTiming) { body["client_prev"] = previous }
         }
         let text = planned ? "执行计划" : action == "send" ? draft : action == "stop" ? "停止当前轮次" : promote ? "立即补充" : "取消排队"
-        let record = Submission(request: rid, key: key, text: text, action: action, turn: control.turn, body: jsonText(.object(body)), created: now())
+        let record = Submission(request: rid, key: key, text: text, action: action, turn: turn, body: jsonText(.object(body)), created: now())
         // The draft version and the binding are taken now: edits made while the request starts are newer than it.
         let binding = token
         let version = draftVersions[key] ?? 0
@@ -1005,6 +1028,7 @@ public final class ChatModel {
                 }
                 submissions = [record] + submissions.filter { $0.request != record.request }
             }
+            if action == "send" { await settled(key) }
             try Task.checkCancellation()
             let started = ContinuousClock.now
             let result: JSONValue
@@ -1170,6 +1194,27 @@ public final class ChatModel {
         await save(last, synthetic)
     }
 
+    /// A lost response can leave a send without the boundary used by chat/check.
+    /// Recover only from its own receipt. This is not proof of delivery.
+    func claudeCheckRecord(_ record: Submission, _ receipt: JSONValue?) -> Submission {
+        let body = jsonValue(record.body)
+        guard !body.has(SendNote.claudeOffset), let receipt, !record.request.isEmpty,
+              receipt["request_id"].string() == record.request,
+              ["accepted", "queued"].contains(receipt["state"].string()) else { return record }
+        let result = receipt["result"]
+        let offset = result["offset"].int64(or: -1)
+        guard result["pressed"].bool(), offset >= 0 else { return record }
+        let words = [result["check_text"].string(), body["text"].string(), record.text]
+        guard let text = words.first(where: { !$0.isEmpty }) else { return record }
+        var notes = body.object
+        notes[SendNote.claudeOffset] = .number(Double(offset))
+        notes[SendNote.claudeCheckText] = .string(text)
+        if result["accepted_at"].int64() > 0 { notes[SendNote.acceptedAt] = result["accepted_at"] }
+        var copy = record
+        copy.body = jsonText(.object(notes))
+        return copy
+    }
+
     func claudeCheck(_ record: Submission, _ client: RelayClient) async throws -> JSONValue? {
         let body = jsonValue(record.body)
         guard body.has(SendNote.claudeOffset) else { return nil }
@@ -1264,13 +1309,12 @@ public final class ChatModel {
                 await save(next, synthetic)
                 return checkResultText(state: "unknown", missing: true, label: missingLabel)
             }
-            // No receipt state to go by: what Claude's record shows decides, and nothing is sent again.
-            guard let found = try await claudeCheck(record, client) else {
+            var next = claudeCheckRecord(record, receipt)
+            guard let found = try await claudeCheck(next, client) else {
                 return claudeCheckResultText(delivered: false, queued: false)
             }
             let label = found["delivered"].bool() ? "已送达" : found["queued"].bool() ? "已排队" : record.label
-            if label != record.label {
-                var next = record
+            if label != record.label || next.body != record.body {
                 next.label = label
                 await save(next, synthetic)
             }
@@ -1344,7 +1388,7 @@ public final class ChatModel {
     /// DeepSeek turned the send away because its model cannot read pictures: switch to one that does, then send the
     /// same copy again under its original request id.
     public func resendWithModel(_ record: Submission, provider: String, model: String) {
-        guard let key, let client, key == record.key, record.action == "send", record.label == "未接收" else { return }
+        guard let key, let client, key == record.key, record.action == "send", labelled(record, "未接收") else { return }
         guard jsonValue(record.body)[SendNote.sendCode].string() == "image_unsupported" else { return }
         guard !control.sendDisabled, foreground, ready, !inFlight.contains(key), control.available else { return }
         var settings: [String: JSONValue] = ["provider": .string(provider), "model": .string(model)]
@@ -1446,7 +1490,7 @@ public final class ChatModel {
         guard let key, let client else { return }
         let old = jsonValue(record.body)
         let box = old[SendNote.desktopDraft].string()
-        guard key.app == "claude", key == record.key, !box.isEmpty, record.label == "未接收" else { return }
+        guard key.app == "claude", key == record.key, !box.isEmpty, labelled(record, "未接收") else { return }
         guard !control.sendDisabled, foreground, ready, control.available, !inFlight.contains(key) else { return }
         inFlight.insert(key)
         let rid = newID()

@@ -282,14 +282,6 @@ public struct RelayClient: Sendable {
                            query: [("list", list ? "1" : nil)], deadline: 10))
     }
 
-    public func consoleLayout(device: String) async throws -> JSONValue {
-        try await json(get(Self.devicePath(device, "/api/console/layout"), query: [("rows", "1")], deadline: 15))
-    }
-
-    public func mutateConsoleLayout(device: String, body: JSONValue) async throws -> JSONValue {
-        try await json(post(Self.devicePath(device, "/api/console/layout"), json: body, deadline: 15))
-    }
-
     public func createSideChat(device: String, body: JSONValue) async throws -> JSONValue {
         try await json(post(Self.devicePath(device, "/api/console/sidechat/create"), json: body, deadline: 100))
     }
@@ -466,8 +458,7 @@ public struct RelayClient: Sendable {
 
     /// The computer routes the phone calls besides reading (Android RelayApi DetailRoutes).
     public static let detailRoutes: Set<String> = [
-        "console/sidechat/create",
-        "console/layout",
+        "console/layout", "console/sidechat/create",
         "chat/new/options", "chat/folders", "chat/new/draft", "chat/new", "chat/new/state", "chat/new/retry", "chat/new/references",
         "composer/references", "composer/commands", "files/places", "files/list", "files/image", "files/remove", "codex/remove-attachment", "codex/attachments",
         "chat/files", "chat/diff", "file/text", "file/meta", "file/zip", "deepseek/models", "deepseek/permissions", "deepseek/model", "deepseek/permission",
@@ -531,11 +522,16 @@ public struct RelayClient: Sendable {
             }
             let result = try await json(post(Self.devicePath(device, "/api/deepseek/" + actual), json: .object(outgoing)))
             guard route == "send", result["accepted"].bool(), case .object(var fields) = result else { return result }
-            fields["delivery_state"] = .string(outgoing["intent"]?.string() == "queue" ? "queued" : "accepted")
+            fields["delivery_state"] = .string(["queue", "after_turn"].contains(outgoing["intent"]?.string()) ? "queued" : "accepted")
             return .object(fields)
         case "claude":
             guard route == "send" else { throw ReadFailure("Claude 的停止与队列动作需使用当前桌面令牌") }
             var outgoing = body.object
+            if body["intent"].string() == "after_turn" {
+                // 遥应二代: only the assistant's own address keeps words until the turn is over; it needs no turn for that.
+                outgoing.removeValue(forKey: "expected_turn")
+                return try await json(post(Self.devicePath(device, "/api/agents/claude/send"), json: .object(outgoing)))
+            }
             outgoing["app"] = "claude"
             return try await json(post(Self.devicePath(device, "/api/chat/send"), json: .object(outgoing)))
         default:
@@ -768,6 +764,14 @@ public struct ServiceFailure: Error, Sendable, Equatable {
     public let retryAfter: Int
     public let imageModels: JSONValue
     public private(set) var voiceResets = ""
+    /// The whole refusal as the computer wrote it (Desk.swift): why, and what stands there now instead.
+    public private(set) var answer: JSONValue = .null
+
+    /// The same refusal: what the fields say; [answer] only repeats them.
+    public static func == (a: ServiceFailure, b: ServiceFailure) -> Bool {
+        a.status == b.status && a.code == b.code && a.detail == b.detail && a.notSubmitted == b.notSubmitted && a.draft == b.draft
+            && a.retryAfter == b.retryAfter && a.imageModels == b.imageModels && a.voiceResets == b.voiceResets
+    }
 
     public init(status: Int, code: String = "", detail: String = "", notSubmitted: Bool = false, draft: String = "", retryAfter: Int = 0, imageModels: JSONValue = .null) {
         self.status = status
@@ -785,6 +789,7 @@ public struct ServiceFailure: Error, Sendable, Equatable {
                   notSubmitted: error["not_submitted"].bool(), draft: error["draft"].string(), retryAfter: max(0, error["retry_after"].int()),
                   imageModels: error["image_models"])
         voiceResets = error["resets"].string()
+        answer = error
     }
 
     /// 账号或密码错误 from POST /account/login (shared contract 12-07, item 7): the relay's code "bad_login", or, from a

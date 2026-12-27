@@ -246,10 +246,21 @@ public func parseChat(_ json: JSONValue) throws -> Chat {
 /// Fields a message keeps besides its text: a tool step's title and changes; Claude's checklist (plan: items),
 /// next-step box (next: tool_id, recap, ask, actions, open) and proposed task (task: title, brief, offer); a
 /// DeepSeek subagent (subagent: child, label, status); a message from another conversation (origin) and thinking;
-/// when the record wrote it (time), which ties a Claude send's pictures to it (sentPictures); and the pictures a user
-/// message carries itself (images, handoff 11-26 §8.2).
+/// when the record wrote it (time), which ties a Claude send's pictures to it (sentPictures); a line that no person wrote
+/// (note); and the pictures a user message carries itself (images, handoff 11-26 §8.2).
 let messageDetails = ["tool", "title", "changes", "activity_turn", "items", "tool_id", "recap", "ask", "actions", "blocked", "open",
-                      "brief", "offer", "label", "child", "status", "mode", "origin", "thinking", "source_id", "time", "images"]
+                      "brief", "offer", "label", "child", "status", "mode", "origin", "thinking", "source_id", "time", "images", "note"]
+
+/// What a program put into the conversation, not the person: a background command is through, a helper has reported (the
+/// computer's chats.py machine_note).
+public func isNote(_ message: Message) -> Bool { message.role == "event" && message.details["note"].bool() }
+
+/// What stands in the one line about how it got there, until that is unfolded: tool records, notes of a program, and commentary
+/// or thinking that is not a question or an approval.
+public func isProcess(_ message: Message) -> Bool {
+    message.role == "tool" || isNote(message) || message.role == "assistant" && ["commentary", "thinking"].contains(message.phase)
+        && !message.kind.contains("question") && !message.kind.contains("approval")
+}
 
 public func parseMessage(_ json: JSONValue) throws -> Message {
     var message = Message(id: try requiredString(json, "id"), role: json["role"].string(), text: json["text"].string())
