@@ -14,6 +14,8 @@ xcodebuild build -project .github/probe/Probe.xcodeproj -scheme Probe -destinati
 grep -q "BUILD SUCCEEDED" "$out/$WHAT.log"
 app="$RUNNER_TEMP/probe/Build/Products/Debug-iphonesimulator/Probe.app"
 missed=0
+# "[only talk glue]" in the commit message: just these; nothing: all of them.
+only=$(sed -n 's/.*\[only \([a-z ]*\)\].*/\1/p' <<<"$MESSAGE" | head -n 1)
 for runtime in $SHOT_RUNTIMES; do
   udid=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
@@ -28,6 +30,7 @@ print(found[0]["udid"] if found else "")' "$runtime" "$SHOT_DEVICES")
   xcrun simctl install "$udid" "$app"
   # Nothing in the loop may read the list of steps instead of the loop itself.
   while read -r suite away rows title; do
+    if [ -n "$only" ] && [[ " $only " != *" $suite "* ]]; then continue; fi
     page=final
     case "$suite" in glue | menu | talk) page=$suite ;; esac
     # The one before must be gone first, or its last word would count for this one.

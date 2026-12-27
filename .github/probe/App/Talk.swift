@@ -12,7 +12,9 @@ final class TalkScript {
     }
     enum Low { case bar, card }
 
-    var pieces: [Piece] = (0..<24).map { Piece(id: "m\($0)", lines: 2 + $0 % 5, steps: $0 % 4 == 3 ? 12 : 0) }
+    var pieces: [Piece] = []
+    /// The messages were read: the page goes to its end.
+    var loaded = 0
     var revision = 0
     var sent = 0
     var ask = false
@@ -24,16 +26,18 @@ final class TalkScript {
     /// The person drags it up by so much and lets go; takes the pill down; taps the line of a turn's steps; asks for older messages.
     @ObservationIgnored var up: (CGFloat) -> Void = { _ in }
     @ObservationIgnored var pill: () -> Void = {}
-    @ObservationIgnored var fold: (String) -> Void = { _ in }
+    @ObservationIgnored var fold: (String, Bool) -> Void = { _, _ in }
+    @ObservationIgnored var expand: (String) -> Void = { _ in }
     @ObservationIgnored var older: () -> Void = {}
     @ObservationIgnored private let follower = Follower()
     @ObservationIgnored private var serial = 0
 
     private func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
-    private func step(_ name: String, _ seconds: Double = 1.2, _ act: () -> Void) async {
+    /// [tapped]: the line that has to stay where it is.
+    private func step(_ name: String, _ seconds: Double = 1.2, tapped: String? = nil, _ act: () -> Void) async {
         let shown = whole(), before = facts()
-        var ids: [String] = []
+        var ids: [String] = tapped.map { [$0] } ?? []
         for n in [0, shown.count / 2, shown.count - 1] where shown.indices.contains(n) && !ids.contains(shown[n]) { ids.append(shown[n]) }
         follower.begin(ids + ["bar"])
         Trace.begin()
@@ -60,7 +64,11 @@ final class TalkScript {
     }
 
     func play() async {
-        await wait(1.5)
+        await wait(1)
+        await step("the messages are read") {
+            pieces = (0..<24).map { Piece(id: "m\($0)", lines: 2 + $0 % 5, steps: $0 % 4 == 3 ? 12 : 0) }
+            loaded += 1
+        }
         await step("it has opened at its end") {}
         await step("text comes, ten lines", 1.4) { text(10) }
         await step("text comes fast, twenty lines", 1.4) { text(20, 0.03) }
@@ -77,14 +85,31 @@ final class TalkScript {
             low = .card
             Task { await wait(0.12); low = .bar }
         }
-        // The line of a turn's steps is tapped while the page lies at its end.
-        for _ in 0..<2 {
-            guard let id = pieces.last(where: { one in one.steps > 0 && whole().contains(one.id) })?.id else { break }
-            await step("the steps of \(id) unfold") { fold(id) }
-            await step("text comes meanwhile", 1.2) { text(5) }
-            await step("the steps of \(id) fold") { fold(id) }
-            await step("text comes again", 1.2) { text(5) }
+        // The line of a turn's steps is tapped while the page lies at its end; [told]: the page is told first to stay where it lies.
+        for told in [false, true] {
+            pieces.append(Piece(id: "t\(told)", lines: 7, steps: 12))
+            revision += 1
+            await wait(0.6)
+            await step("sent before · told \(told)", 1.4) { come(1); sent += 1 }
+            let id = "t\(told)"
+            await step("its steps unfold · told \(told)", tapped: id) { fold(id, told) }
+            await step("text comes meanwhile · told \(told)", 1.2, tapped: id) { text(5) }
+            await step("its steps fold · told \(told)", tapped: id) { fold(id, told) }
+            await step("text comes again · told \(told)", 1.2) { text(5) }
         }
+        // Only one step: the end stays in sight, and the page goes on following.
+        pieces.append(Piece(id: "one", lines: 5, steps: 1))
+        revision += 1
+        await wait(0.6)
+        await step("one single step unfolds", tapped: "one") { fold("one", true) }
+        await step("text comes after the single step", 1.2) { text(5) }
+        await step("one single step folds", tapped: "one") { fold("one", true) }
+        // 展开全文: the rest of a message is read first and comes half a second later.
+        pieces.append(Piece(id: "long", lines: 8))
+        revision += 1
+        await wait(0.6)
+        await step("a message is read whole", 1.6, tapped: "long") { expand("long") }
+        await step("the pill, after the whole message", 1.6) { pill() }
         // A turn is over: its steps fold by themselves and the answer comes.
         pieces.append(Piece(id: "turn", lines: 1, steps: 9, open: true))
         revision += 1
@@ -192,12 +217,14 @@ private struct TalkScroll: View {
                 following = true
                 withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(edge: .bottom) }
             }
-            talk.fold = { id in fold(id) }
+            talk.fold = { id, told in fold(id, told) }
+            talk.expand = { id in expand(id) }
             talk.older = {
                 keepTop = talk.pieces.first?.id
                 talk.pieces = (0..<10).map { TalkScript.Piece(id: "o\($0)", lines: 3) } + talk.pieces
             }
         }
+        .onChange(of: talk.loaded) { restore() }
         .onChange(of: talk.revision) { follow() }
         .onChange(of: talk.sent) {
             following = true
@@ -237,16 +264,28 @@ private struct TalkScroll: View {
         if nearBottom { rests() } else { follow() }
     }
 
-    /// What was tapped stays where it is and makes room below. Folded again at the end of the page, it follows again.
-    private func fold(_ id: String) {
+    /// What was tapped stays under the finger and makes room below it. With its end still in sight the page goes on following.
+    private func fold(_ id: String, _ told: Bool) {
         guard let at = talk.pieces.firstIndex(where: { $0.id == id }) else { return }
-        following = false
-        talk.pieces[at].open.toggle()
-        guard !talk.pieces[at].open else { return }
+        stays(told)
+        withAnimation(.easeOut(duration: 0.2)) { talk.pieces[at].open.toggle() }
         Task {
-            try? await Task.sleep(for: .milliseconds(100))
-            if nearBottom, phase == .idle, !talk.held { rests() }
+            try? await Task.sleep(for: .milliseconds(300))
+            if nearBottom, phase == .idle, !talk.held { following = true }
         }
+    }
+
+    private func expand(_ id: String) {
+        stays(true)
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if let at = talk.pieces.firstIndex(where: { $0.id == id }) { talk.pieces[at].lines += 60 }
+        }
+    }
+
+    private func stays(_ told: Bool) {
+        following = false
+        if told { position.scrollTo(y: box.top) }
     }
 }
 
