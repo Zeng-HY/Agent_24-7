@@ -191,7 +191,13 @@ struct FinalHome: View {
             .frame(height: hold ? keeper.headerRested : nil, alignment: .top)
             .animation(still ? nil : Look.move, value: hold)
         }
-        .onChange(of: board.things.count, initial: true) { FinalButtons.glass = { [keeper] in keeper.seen } }
+        .onChange(of: board.things.count, initial: true) {
+            FinalButtons.glass = { [keeper] in keeper.seen }
+            FinalButtons.send = { far in
+                keeper.away = true
+                position.scrollTo(y: keeper.scroll.top - far)
+            }
+        }
     }
 
     private func papers(_ board: HomeBoard) -> some View {
@@ -547,6 +553,8 @@ struct FinalButtons: View {
     let model: Desk
     let state: HomeState
     static var glass: () -> (whole: [String], above: String?, facts: String) = { ([], nil, "") }
+    /// Takes the list so far away from its end, as if by a finger.
+    static var send: (CGFloat) -> Void = { _ in }
     @State private var note = "0"
     @State private var count = 0
     @State private var serial = 0
@@ -556,20 +564,46 @@ struct FinalButtons: View {
         VStack(spacing: 0) {
             Text(verbatim: note).font(.system(size: 5)).foregroundStyle(Color.white).lineLimit(2).accessibilityIdentifier("note")
             HStack(spacing: 4) {
-                button("live") { suite { for one in ["new", "new", "leaves", "again", "seen", "cap", "cap", "done", "ask", "ask", "put", "back", "above", "older"] { await step(one) } } }
-                button("held") { suite { for one in ["new", "leaves", "again", "seen", "cap", "cap", "done", "ask", "ask", "above", "put", "back", "older"] { await step(one) } } }
-                button("unfold") { suite { for part in [0.0, 0.5, 0.99] { for lines in [3, 6, 13] { await unfold(part, lines) } } } }
-                button("cover") { suite { await cover() } }
-                button("rest") { suite { await step("rest") } }
-                button("later") { suite { try? await Task.sleep(for: .seconds(2.2)); await step("ask", 1.4); await step("new", 1.2) } }
-                button("disc") { suite { await step("disc") } }
+                ForEach(["live", "held", "unfold", "cover", "rest", "later", "disc"], id: \.self) { button($0) }
             }
+        }
+        .task { await alone() }
+    }
+
+    private func button(_ name: String) -> some View {
+        Button { suite { await play(name) } } label: {
+            Text(verbatim: name).font(.system(size: 9)).frame(width: 44, height: 34).background(Color.yellow)
+        }
+        .accessibilityIdentifier("do." + name)
+    }
+
+    private func play(_ name: String) async {
+        switch name {
+        case "live": for one in ["new", "new", "leaves", "again", "seen", "cap", "cap", "done", "ask", "ask", "put", "back", "above", "older"] { await step(one) }
+        case "held": for one in ["new", "leaves", "again", "seen", "cap", "cap", "done", "ask", "ask", "above", "put", "back", "older"] { await step(one) }
+        case "unfold": for part in [0.0, 0.5, 0.99] { for lines in [3, 6, 13] { await unfold(part, lines) } }
+        case "cover": await cover()
+        case "later":
+            try? await Task.sleep(for: .seconds(2.2))
+            await step("ask", 1.4)
+            await step("new", 1.2)
+        default: await step(name)
         }
     }
 
-    private func button(_ name: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(verbatim: name).font(.system(size: 9)).frame(width: 44, height: 34).background(Color.yellow) }
-            .accessibilityIdentifier("do." + name)
+    /// Without a finger, for iOS 27, whose simulators hang as soon as a test touches them: the steps the launch names in "auto", on a list
+    /// that first goes up "away" points.
+    private func alone() async {
+        guard let name = UserDefaults.standard.string(forKey: "auto") else { return }
+        try? await Task.sleep(for: .seconds(2))
+        let far = UserDefaults.standard.integer(forKey: "away")
+        if far > 0 {
+            Self.send(CGFloat(far))
+            try? await Task.sleep(for: .seconds(1))
+        }
+        await play(name)
+        guard let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"] else { return }
+        try? Data("done".utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("done"))
     }
 
     private func suite(_ run: @escaping () async -> Void) {

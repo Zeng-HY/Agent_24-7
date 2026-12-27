@@ -1,0 +1,47 @@
+#!/bin/bash
+# The page with the real list code on iOS 27, whose simulators hang as soon as a test touches them: nobody touches this one. The page plays
+# its steps by itself (-auto) and writes them down as in probe.sh.
+set -eo pipefail
+out="$RUNNER_TEMP/results/$WHAT"
+mkdir -p "$out"
+source apps/ios/scripts/ci-common.sh
+generate_project >/dev/null
+gen=$(find "$IOS_DIR/build/tools" -type f -name xcodegen | head -n 1)
+"$gen" generate --spec .github/probe/project.yml --project .github/probe
+xcodebuild build -project .github/probe/Probe.xcodeproj -scheme Probe -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath "$RUNNER_TEMP/probe" COMPILER_INDEX_STORE_ENABLE=NO ARCHS="$(uname -m)" 2>&1 | tee "$out/$WHAT.log" | grep -E "error:|\*\* " || true
+grep -q "BUILD SUCCEEDED" "$out/$WHAT.log"
+app="$RUNNER_TEMP/probe/Build/Products/Debug-iphonesimulator/Probe.app"
+missed=0
+for runtime in $SHOT_RUNTIMES; do
+  udid=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+key, name = sys.argv[1:]
+found = [d for one, all in json.load(sys.stdin)["devices"].items() for d in all if one.endswith(key) and d["name"] == name]
+print(found[0]["udid"] if found else "")' "$runtime" "$SHOT_DEVICES")
+  if [ -z "$udid" ]; then echo "no $SHOT_DEVICES on $runtime" | tee -a "$out/$WHAT.log"; continue; fi
+  xcrun simctl boot "$udid" 2>/dev/null || true
+  xcrun simctl bootstatus "$udid" -b | tail -1
+  xcrun simctl install "$udid" "$app"
+  # Nothing in the loop may read the list of steps instead of the loop itself.
+  while read -r suite away title; do
+    rm -f "$out/done"
+    SIMCTL_CHILD_SHOTS_DIR="$out" xcrun simctl launch --terminate-running-process "$udid" probe.teleply.Probe \
+      -page final -title "${runtime#iOS-} $title" -auto "$suite" -away "$away" </dev/null 2>&1 | tee -a "$out/$WHAT.log"
+    n=0
+    while [ ! -f "$out/done" ] && [ "$n" -lt 100 ]; do sleep 1; n=$((n + 1)); done
+    if [ ! -f "$out/done" ]; then echo "error: not done after $n s: $runtime $title" | tee -a "$out/$WHAT.log"; missed=$((missed + 1)); fi
+    xcrun simctl io "$udid" screenshot "$out/$runtime-$suite-$away.png" </dev/null >/dev/null 2>&1 || true
+  done <<'STEPS'
+live 0 live
+held 520 held
+unfold 0 unfold at the end
+unfold 74 unfold near the end
+unfold 520 unfold in the middle
+cover 0 cover at the end
+cover 130 cover while held
+STEPS
+  xcrun simctl shutdown "$udid" || true
+done
+rm -f "$out/done"
+[ "$missed" -eq 0 ] && [ -s "$out/final.txt" ]
