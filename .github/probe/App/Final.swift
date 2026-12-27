@@ -191,8 +191,14 @@ struct FinalHome: View {
             // The second of two quick taps on ‹ was not meant for what lies here.
             stage.hush()
             Task {
-                // It may begin to slide later than at the tap: then the clock would say too soon that it is over.
-                repeat { try? await Task.sleep(for: .milliseconds(100)) } while keeper.slides
+                var asked = ContinuousClock.now
+                repeat {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    // The app stood still: only now does the other page begin to slide. iOS says so too, but not when that page was turned
+                    // back before it quite covered this one.
+                    if asked.duration(to: ContinuousClock.now) > .milliseconds(150) { keeper.begins() }
+                    asked = ContinuousClock.now
+                } while keeper.slides
                 // First the bar says what it has to say, then what waited comes in.
                 keeper.works = true
                 turns += 1
@@ -644,9 +650,11 @@ private final class BoardKeeper {
 
     func appears() {
         seen = true
-        // Only now it really begins to slide, however long the app needed for that.
-        if returns != nil { returns = Date() }
+        begins()
     }
+
+    /// Only now it really begins to slide back, however long the app needed for that.
+    func begins() { if returns != nil { returns = Date() } }
 
     func disappears() { (seen, leaving) = (false, false) }
 
