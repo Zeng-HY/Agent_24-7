@@ -1,0 +1,5 @@
+48:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=603::    testHold, failed - Missing hold.menu.*
+47:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=603::    testHold, failed - Missing home.field
+46:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=603::    testHold, failed - Missing say.change
+45:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=603::    testHold, failed - Missing say.stop
+44:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=714::    testHold, failed - Late hold screenshot: hold-speaking

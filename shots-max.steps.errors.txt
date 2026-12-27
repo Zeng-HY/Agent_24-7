@@ -1,0 +1,6 @@
+980:** TEST EXECUTE FAILED **
+549:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:603: error: -[TeleplyUITests.DeskTour testHold] : failed - Missing hold.menu.*
+442:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:603: error: -[TeleplyUITests.DeskTour testHold] : failed - Missing home.field
+414:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:603: error: -[TeleplyUITests.DeskTour testHold] : failed - Missing say.change
+385:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:603: error: -[TeleplyUITests.DeskTour testHold] : failed - Missing say.stop
+367:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:714: error: -[TeleplyUITests.DeskTour testHold] : failed - Late hold screenshot: hold-speaking

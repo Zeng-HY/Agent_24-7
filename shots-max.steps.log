@@ -1,0 +1,982 @@
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild test-without-building -xctestrun build/dd/Build/Products/Teleply_iphonesimulator26.5-x86_64.xctestrun -destination id=0AA1F280-BBF7-4AF3-B47D-5C7929129639 "-only-testing:TeleplyUITests/DeskTour/testHome" "-only-testing:TeleplyUITests/DeskTour/testBar" "-only-testing:TeleplyUITests/DeskTour/testHold" "-only-testing:TeleplyUITests/DeskTour/testPage" "-only-testing:TeleplyUITests/DeskTour/testAll" -collect-test-diagnostics never -resultBundlePath build/shots-iOS-26-5-iPhone-17-Pro-Max.xcresult
+
+2026-12-27 17:21:15.169 xcodebuild[43743:148273] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+Writing result bundle at path:
+	/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/build/shots-iOS-26-5-iPhone-17-Pro-Max.xcresult
+
+2026-12-27 17:21:15.355 xcodebuild[43743:148273] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+2026-12-27 17:21:15.413 xcodebuild[43743:148273] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+2026-12-27 17:21:44.437619+0000 TeleplyUITests-Runner[44879:151378] [Default] Running tests...
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'Selected tests' started at 2026-12-27 17:22:08.218.
+Test Suite 'TeleplyUITests.xctest' started at 2026-12-27 17:22:08.219.
+Test Suite 'DeskTour' started at 2026-12-27 17:22:08.226.
+Test Case '-[TeleplyUITests.DeskTour testAll]' started.
+    t =     0.01s Start Test at 2026-12-27 17:22:08.241
+    t =     1.12s Set Up
+    t =     1.15s Open com.pocketagentdesk.teleply
+    t =     1.15s     Launch com.pocketagentdesk.teleply
+2026-12-27 17:22:11.098 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:22:11.101 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =    12.69s         Setting up automation session
+    t =    21.26s         Wait for com.pocketagentdesk.teleply to idle
+    t =    25.20s Checking existence of `"进入示例" Button`
+    t =    25.74s Find the "进入示例" Button
+    t =    26.15s Tap "进入示例" Button
+    t =    26.15s     Wait for com.pocketagentdesk.teleply to idle
+    t =    26.16s     Find the "进入示例" Button
+    t =    26.28s     Check for interrupting elements affecting "进入示例" Button
+    t =    26.63s     Synthesize event
+    t =    27.16s     Wait for com.pocketagentdesk.teleply to idle
+    t =    28.48s Checking existence of `Button (First Match)`
+    t =    29.77s Checking existence of `Button (First Match)`
+    t =    30.39s Find the Button (First Match)
+    t =    31.04s Tap "连接家里的电脑" Button
+    t =    31.04s     Wait for com.pocketagentdesk.teleply to idle
+    t =    31.23s     Find the "连接家里的电脑" Button
+    t =    31.37s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =    31.76s     Synthesize event
+    t =    32.29s     Wait for com.pocketagentdesk.teleply to idle
+    t =    34.37s Checking existence of `"home" Any`
+    t =    37.28s Checking existence of `"home.thing.obj:paper" Any`
+    t =    39.69s Checking existence of `"home.thing.deepseek:rent" Any`
+    t =    42.77s Find the "home.thing.deepseek:rent" Any
+    t =    46.21s Press "home.thing.deepseek:rent" Button[0.80, 0.50] for 0.1 seconds, then drag to "home.thing.deepseek:rent" Button[0.55, 0.50] with velocity of 250.00 pixels per second, and then hold for 0.2 seconds 
+    t =    46.24s     Wait for com.pocketagentdesk.teleply to idle
+    t =    46.35s     Find the "home.thing.deepseek:rent" Button
+    t =    48.92s     Check for interrupting elements affecting "home.thing.deepseek:rent" Button
+    t =    50.27s     Synthesize event
+    t =    50.27s         Find the "home.thing.deepseek:rent" Button
+    t =    52.03s         Find the "home.thing.deepseek:rent" Button
+    t =    54.26s         Find the "home.thing.deepseek:rent" Button
+    t =    56.18s         Find the "home.thing.deepseek:rent" Button
+    t =    56.92s         Find the "home.thing.deepseek:rent" Button
+    t =    58.62s     Wait for com.pocketagentdesk.teleply to idle
+    t =    59.13s Checking existence of `"收起来" Button`
+    t =    59.63s Find the "收起来" Button
+    t =    60.33s Tap "home.away.one:deepseek:rent" Button
+    t =    60.33s     Wait for com.pocketagentdesk.teleply to idle
+    t =    60.36s     Find the "home.away.one:deepseek:rent" Button
+    t =    61.62s     Check for interrupting elements affecting "home.away.one:deepseek:rent" Button
+    t =    62.07s     Synthesize event
+    t =    62.47s     Wait for com.pocketagentdesk.teleply to idle
+    t =    63.14s Checking existence of `"撤回" Button`
+    t =    64.32s Checking existence of `"home.all" Any`
+    t =    64.81s Checking existence of `"home.all" Any`
+    t =    65.58s Find the "home.all" Any
+    t =    66.53s Tap "home.all" Button
+    t =    66.54s     Wait for com.pocketagentdesk.teleply to idle
+    t =    66.55s     Find the "home.all" Button
+    t =    67.39s     Check for interrupting elements affecting "home.all" Button
+    t =    69.23s     Synthesize event
+    t =    69.77s     Wait for com.pocketagentdesk.teleply to idle
+    t =    72.04s Checking existence of `"home.all.page" Any`
+    t =    73.07s Checking existence of `"all.sort.state" Any`
+    t =    75.66s Find the "all.sort.state" Any
+    t =    76.74s Tap "all.sort.state" Button
+    t =    76.74s     Wait for com.pocketagentdesk.teleply to idle
+    t =    76.92s     Find the "all.sort.state" Button
+    t =    78.17s     Check for interrupting elements affecting "all.sort.state" Button
+    t =    79.70s     Synthesize event
+    t =    80.11s     Wait for com.pocketagentdesk.teleply to idle
+    t =    82.09s Added attachment named 'desk-all-state-light-iOS26.5'
+    t =    82.10s Checking existence of `"all.sort.who" Any`
+    t =    82.85s Find the "all.sort.who" Any
+    t =    84.77s Tap "all.sort.who" Button
+    t =    84.77s     Wait for com.pocketagentdesk.teleply to idle
+    t =    84.80s     Find the "all.sort.who" Button
+    t =    85.26s     Check for interrupting elements affecting "all.sort.who" Button
+    t =    87.17s     Synthesize event
+    t =    87.74s     Wait for com.pocketagentdesk.teleply to idle
+    t =    90.22s Added attachment named 'desk-all-who-light-iOS26.5'
+    t =    90.23s Checking existence of `"all.sort.project" Any`
+    t =    91.00s Find the "all.sort.project" Any
+    t =    92.12s Tap "all.sort.project" Button
+    t =    92.12s     Wait for com.pocketagentdesk.teleply to idle
+    t =    92.88s     Find the "all.sort.project" Button
+    t =    93.59s     Check for interrupting elements affecting "all.sort.project" Button
+    t =    95.43s     Synthesize event
+    t =    95.85s     Wait for com.pocketagentdesk.teleply to idle
+    t =    98.51s Added attachment named 'desk-all-project-light-iOS26.5'
+    t =    98.52s Checking existence of `"all.computer" Any`
+    t =    99.00s Find the "all.computer" Any
+    t =    99.59s Tap "all.computer" Button
+    t =    99.60s     Wait for com.pocketagentdesk.teleply to idle
+    t =    99.63s     Find the "all.computer" Button
+    t =   100.14s     Check for interrupting elements affecting "all.computer" Button
+    t =   101.49s     Synthesize event
+    t =   101.91s     Wait for com.pocketagentdesk.teleply to idle
+    t =   106.71s Added attachment named 'desk-all-menu-light-iOS26.5'
+    t =   106.72s Checking existence of `"收起来的" Button`
+    t =   107.37s Find the "收起来的" Button
+    t =   109.01s Tap "all.away" Button
+    t =   109.01s     Wait for com.pocketagentdesk.teleply to idle
+    t =   109.02s     Find the "all.away" Button
+    t =   109.72s     Check for interrupting elements affecting "all.away" Button
+    t =   110.82s     Synthesize event
+    t =   111.38s     Wait for com.pocketagentdesk.teleply to idle
+    t =   118.01s Checking existence of `"放回来" Button`
+    t =   121.29s Added attachment named 'desk-all-away-light-iOS26.5'
+    t =   121.29s Open com.pocketagentdesk.teleply
+    t =   121.30s     Launch com.pocketagentdesk.teleply
+    t =   121.30s         Terminate com.pocketagentdesk.teleply:45825
+2026-12-27 17:24:10.613 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:24:10.615 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =   123.83s         Setting up automation session
+    t =   131.12s         Wait for com.pocketagentdesk.teleply to idle
+    t =   134.66s Checking existence of `"进入示例" Button`
+    t =   134.97s Find the "进入示例" Button
+    t =   135.51s Tap "进入示例" Button
+    t =   135.51s     Wait for com.pocketagentdesk.teleply to idle
+    t =   135.59s     Find the "进入示例" Button
+    t =   135.87s     Check for interrupting elements affecting "进入示例" Button
+    t =   135.95s     Synthesize event
+    t =   136.31s     Wait for com.pocketagentdesk.teleply to idle
+    t =   137.47s Checking existence of `Button (First Match)`
+    t =   138.45s Checking existence of `Button (First Match)`
+    t =   138.71s Find the Button (First Match)
+    t =   139.58s Tap "连接家里的电脑" Button
+    t =   139.58s     Wait for com.pocketagentdesk.teleply to idle
+    t =   139.59s     Find the "连接家里的电脑" Button
+    t =   139.86s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   140.25s     Synthesize event
+    t =   140.59s     Wait for com.pocketagentdesk.teleply to idle
+    t =   142.47s Checking existence of `"home" Any`
+    t =   144.19s Checking existence of `"home.thing.obj:paper" Any`
+    t =   145.39s Checking existence of `"home.all" Any`
+    t =   146.01s Find the "home.all" Any
+    t =   151.21s Tap "home.all" Button
+    t =   151.22s     Wait for com.pocketagentdesk.teleply to idle
+    t =   151.26s     Find the "home.all" Button
+    t =   152.07s     Check for interrupting elements affecting "home.all" Button
+    t =   152.70s     Synthesize event
+    t =   153.13s     Wait for com.pocketagentdesk.teleply to idle
+    t =   154.16s Checking existence of `"all.computer" Any`
+    t =   156.54s Find the "all.computer" Any
+    t =   156.90s Tap "all.computer" Button
+    t =   156.90s     Wait for com.pocketagentdesk.teleply to idle
+    t =   156.91s     Find the "all.computer" Button
+    t =   157.17s     Check for interrupting elements affecting "all.computer" Button
+    t =   157.57s     Synthesize event
+    t =   158.08s     Wait for com.pocketagentdesk.teleply to idle
+    t =   162.14s Checking existence of `"自动任务" Button`
+    t =   163.34s Find the "自动任务" Button
+    t =   164.16s Tap "all.programs" Button
+    t =   164.16s     Wait for com.pocketagentdesk.teleply to idle
+    t =   164.17s     Find the "all.programs" Button
+    t =   164.53s     Check for interrupting elements affecting "all.programs" Button
+    t =   164.90s     Synthesize event
+    t =   165.33s     Wait for com.pocketagentdesk.teleply to idle
+    t =   174.17s Added attachment named 'desk-all-programs-light-iOS26.5'
+    t =   174.18s Tear Down
+Test Case '-[TeleplyUITests.DeskTour testAll]' passed (183.104 seconds).
+Test Case '-[TeleplyUITests.DeskTour testBar]' started.
+    t =     0.00s Start Test at 2026-12-27 17:25:11.345
+    t =     0.03s Set Up
+    t =     0.03s Open com.pocketagentdesk.teleply
+    t =     0.03s     Launch com.pocketagentdesk.teleply
+    t =     0.04s         Terminate com.pocketagentdesk.teleply:47404
+2026-12-27 17:25:12.473 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:25:12.481 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =     3.38s         Setting up automation session
+    t =     9.84s         Wait for com.pocketagentdesk.teleply to idle
+    t =    15.92s Checking existence of `"进入示例" Button`
+    t =    16.12s Find the "进入示例" Button
+    t =    16.61s Tap "进入示例" Button
+    t =    16.61s     Wait for com.pocketagentdesk.teleply to idle
+    t =    16.62s     Find the "进入示例" Button
+    t =    16.78s     Check for interrupting elements affecting "进入示例" Button
+    t =    16.85s     Synthesize event
+    t =    17.18s     Wait for com.pocketagentdesk.teleply to idle
+    t =    18.23s Checking existence of `Button (First Match)`
+    t =    19.00s Checking existence of `Button (First Match)`
+    t =    19.61s Find the Button (First Match)
+    t =    20.26s Tap "连接家里的电脑" Button
+    t =    20.27s     Wait for com.pocketagentdesk.teleply to idle
+    t =    20.28s     Find the "连接家里的电脑" Button
+    t =    20.65s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =    21.03s     Synthesize event
+    t =    21.38s     Wait for com.pocketagentdesk.teleply to idle
+    t =    23.30s Checking existence of `"home" Any`
+    t =    24.90s Checking existence of `"home.thing.obj:paper" Any`
+    t =    26.76s Checking existence of `"home.question" Any`
+    t =    30.84s Checking existence of `"home.answer.1200" Any`
+    t =    35.83s Checking existence of `"home.answer.1200" Any`
+    t =    41.83s Find the "home.answer.1200" Any
+    t =    46.96s Tap "home.answer.1200" Button
+    t =    46.96s     Wait for com.pocketagentdesk.teleply to idle
+    t =    47.00s     Find the "home.answer.1200" Button
+    t =    51.56s     Check for interrupting elements affecting "home.answer.1200" Button
+    t =    52.41s     Synthesize event
+    t =    52.75s     Wait for com.pocketagentdesk.teleply to idle
+    t =    55.79s Added attachment named 'desk-bar-answered-light-iOS26.5'
+    t =    55.82s Checking existence of `"home.bar.text" Any`
+    t =    57.02s Find the "home.bar.text" Any
+    t =    58.26s Tap "home.bar.text" Button
+    t =    58.27s     Wait for com.pocketagentdesk.teleply to idle
+    t =    58.32s     Find the "home.bar.text" Button
+    t =    63.33s     Check for interrupting elements affecting "home.bar.text" Button
+    t =    63.73s     Synthesize event
+    t =    64.22s     Wait for com.pocketagentdesk.teleply to idle
+    t =    70.12s Checking existence of `"home.field" Any`
+    t =    82.28s Find the "home.field" Any
+    t =    92.47s Tap "home.field" TextField
+    t =    92.47s     Wait for com.pocketagentdesk.teleply to idle
+    t =    92.48s     Find the "home.field" TextField
+    t =    99.70s     Check for interrupting elements affecting "home.field" TextField
+    t =   101.95s     Synthesize event
+    t =   103.16s     Wait for com.pocketagentdesk.teleply to idle
+    t =   103.46s Checking existence of `"Continue" Button`
+    t =   118.73s Type '毕业论文' into "home.field" TextField
+    t =   118.73s     Wait for com.pocketagentdesk.teleply to idle
+    t =   118.75s     Find the "home.field" TextField
+    t =   128.41s     Check for interrupting elements affecting "home.field" TextField
+    t =   130.66s     Synthesize event
+    t =   130.99s     Wait for com.pocketagentdesk.teleply to idle
+    t =   133.63s Checking existence of `"home.found.0" Any`
+    t =   148.49s Added attachment named 'desk-bar-found-light-iOS26.5'
+    t =   148.50s Checking existence of `"home.field" Any`
+    t =   155.89s Find the "home.field" Any
+    t =   164.67s Tap "home.field" TextField
+    t =   164.67s     Wait for com.pocketagentdesk.teleply to idle
+    t =   164.68s     Find the "home.field" TextField
+    t =   172.57s     Check for interrupting elements affecting "home.field" TextField
+    t =   173.97s     Synthesize event
+    t =   175.23s     Wait for com.pocketagentdesk.teleply to idle
+    t =   179.17s Checking existence of `"Continue" Button`
+    t =   191.11s Type '，帮我列一份答辩提纲' into "home.field" TextField
+    t =   191.11s     Wait for com.pocketagentdesk.teleply to idle
+    t =   191.12s     Find the "home.field" TextField
+    t =   200.03s     Check for interrupting elements affecting "home.field" TextField
+    t =   201.33s     Synthesize event
+    t =   201.74s     Wait for com.pocketagentdesk.teleply to idle
+    t =   202.60s Checking existence of `"home" Any`
+    t =   207.10s Swipe down "home" Any
+    t =   207.10s     Wait for com.pocketagentdesk.teleply to idle
+    t =   207.15s     Find the "home" Any
+    t =   209.85s     Check for interrupting elements affecting "home" ScrollView
+    t =   210.19s     Synthesize event
+    t =   210.90s     Wait for com.pocketagentdesk.teleply to idle
+    t =   213.51s Added attachment named 'desk-bar-draft-light-iOS26.5'
+    t =   213.52s Checking existence of `"home.send" Any`
+    t =   217.71s Checking existence of `"home.bar.text" Any`
+    t =   218.24s Find the "home.bar.text" Any
+    t =   219.53s Tap "home.bar.text" Button
+    t =   219.53s     Wait for com.pocketagentdesk.teleply to idle
+    t =   219.54s     Find the "home.bar.text" Button
+    t =   220.02s     Check for interrupting elements affecting "home.bar.text" Button
+    t =   220.40s     Synthesize event
+    t =   220.77s     Wait for com.pocketagentdesk.teleply to idle
+    t =   222.73s Checking existence of `"home.send" Any`
+    t =   227.29s Find the "home.send" Any
+    t =   232.04s Tap "home.send" Button
+    t =   232.04s     Wait for com.pocketagentdesk.teleply to idle
+    t =   232.13s     Find the "home.send" Button
+    t =   238.74s     Check for interrupting elements affecting "home.send" Button
+    t =   239.98s     Synthesize event
+    t =   240.36s     Wait for com.pocketagentdesk.teleply to idle
+    t =   242.40s Checking existence of `Any (First Match)`
+    t =   245.27s Added attachment named 'desk-bar-sent-light-iOS26.5'
+    t =   245.29s Tear Down
+Test Case '-[TeleplyUITests.DeskTour testBar]' passed (254.613 seconds).
+Test Case '-[TeleplyUITests.DeskTour testHold]' started.
+    t =     0.00s Start Test at 2026-12-27 17:29:25.960
+    t =     0.03s Set Up
+    t =     0.04s Open com.pocketagentdesk.teleply
+    t =     0.04s     Launch com.pocketagentdesk.teleply
+    t =     0.04s         Terminate com.pocketagentdesk.teleply:48566
+2026-12-27 17:29:27.270 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:29:27.272 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =     3.42s         Setting up automation session
+    t =    63.46s         Wait for com.pocketagentdesk.teleply to idle
+    t =   123.47s Unable to monitor event loop
+    t =   123.50s App animations complete notification not received, will attempt to continue.
+    t =   124.51s Checking existence of `"进入示例" Button`
+    t =   124.51s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   132.32s Find the "进入示例" Button
+    t =   132.32s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   132.58s Tap "进入示例" Button
+    t =   132.59s     Wait for com.pocketagentdesk.teleply to idle
+    t =   132.61s     Find the "进入示例" Button
+    t =   132.61s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   132.68s     Check for interrupting elements affecting "进入示例" Button
+    t =   132.75s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   132.89s         Find: Descendants matching predicate identifier == "NotificationShortLookView" OR elementType == 7
+    t =   132.89s     Synthesize event
+    t =   133.22s     Wait for com.pocketagentdesk.teleply to idle
+    t =   134.39s Checking existence of `Button (First Match)`
+    t =   134.41s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   134.80s Checking existence of `Button (First Match)`
+    t =   134.80s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   135.26s Find the Button (First Match)
+    t =   135.27s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   135.40s Tap "连接家里的电脑" Button
+    t =   135.40s     Wait for com.pocketagentdesk.teleply to idle
+    t =   135.42s     Find the "连接家里的电脑" Button
+    t =   135.42s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   135.50s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   135.57s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   135.70s         Find: Descendants matching predicate identifier == "NotificationShortLookView" OR elementType == 7
+    t =   135.70s     Synthesize event
+    t =   136.04s     Wait for com.pocketagentdesk.teleply to idle
+    t =   139.92s Checking existence of `"home" Any`
+    t =   139.93s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   141.98s Checking existence of `"home.thing.obj:paper" Any`
+    t =   141.98s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   143.07s Checking existence of `"home.all" Any`
+    t =   143.07s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   143.35s Find the "home.all" Any
+    t =   143.35s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   144.13s Tap "home.all" Button
+    t =   144.13s     Wait for com.pocketagentdesk.teleply to idle
+    t =   144.21s     Find the "home.all" Button
+    t =   144.21s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   144.69s     Check for interrupting elements affecting "home.all" Button
+    t =   144.76s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   145.19s         Find: Descendants matching predicate identifier == "NotificationShortLookView" OR elementType == 7
+    t =   145.25s     Synthesize event
+    t =   145.59s     Wait for com.pocketagentdesk.teleply to idle
+    t =   146.95s Checking existence of `"all.sort.state" Any`
+    t =   146.97s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   147.62s Find the "all.sort.state" Any
+    t =   147.63s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   148.40s Tap "all.sort.state" Button
+    t =   148.40s     Wait for com.pocketagentdesk.teleply to idle
+    t =   148.41s     Find the "all.sort.state" Button
+    t =   148.41s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   148.68s     Check for interrupting elements affecting "all.sort.state" Button
+    t =   148.70s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   148.93s         Find: Descendants matching predicate identifier == "NotificationShortLookView" OR elementType == 7
+    t =   149.01s     Synthesize event
+    t =   149.36s     Wait for com.pocketagentdesk.teleply to idle
+    t =   149.83s Checking existence of `"all.tile.ask|claude:trip" Any`
+    t =   149.83s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   150.33s Checking existence of `"all.tile.ask|claude:trip" Any`
+    t =   150.33s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   150.61s Find the "all.tile.ask|claude:trip" Any
+    t =   150.61s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   151.07s Press "all.tile.ask|claude:trip" Button for 2.5 seconds
+    t =   151.07s     Wait for com.pocketagentdesk.teleply to idle
+    t =   151.09s     Find the "all.tile.ask|claude:trip" Button
+    t =   151.09s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   151.32s     Check for interrupting elements affecting "all.tile.ask|claude:trip" Button
+    t =   151.35s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   151.55s         Find: Descendants matching predicate identifier == "NotificationShortLookView" OR elementType == 7
+    t =   151.73s     Synthesize event
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:714: error: -[TeleplyUITests.DeskTour testHold] : failed - Late hold screenshot: hold-speaking
+    t =   157.19s         Added attachment named 'desk-hold-speaking-light-iOS26.5'
+    t =   157.23s     Wait for com.pocketagentdesk.teleply to idle
+    t =   157.57s Checking existence of `"say.stop" Any`
+    t =   157.60s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   158.95s Waiting 2.0s for "say.stop" Any to exist
+    t =   159.95s     Checking `Expect predicate `existsNoRetry == 1` for object "say.stop" Any`
+    t =   159.95s         Checking existence of `"say.stop" Any`
+    t =   159.95s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   160.24s         Capturing element debug description
+    t =   160.95s     Checking `Expect predicate `existsNoRetry == 1` for object "say.stop" Any`
+    t =   160.95s         Checking existence of `"say.stop" Any`
+    t =   160.96s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   161.27s         Capturing element debug description
+    t =   161.30s     Checking existence of `"say.stop" Any`
+    t =   161.57s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   162.15s Collecting debug information to assist test failure triage
+    t =   162.15s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:603: error: -[TeleplyUITests.DeskTour testHold] : failed - Missing say.stop
+    t =   163.30s Added attachment named 'desk-hold-countdown-light-iOS26.5'
+    t =   163.32s Checking existence of `"say.change" Any`
+    t =   163.32s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   163.75s Waiting 5.0s for "say.change" Any to exist
+    t =   164.77s     Checking `Expect predicate `existsNoRetry == 1` for object "say.change" Any`
+    t =   164.77s         Checking existence of `"say.change" Any`
+    t =   164.77s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   165.05s         Capturing element debug description
+    t =   165.78s     Checking `Expect predicate `existsNoRetry == 1` for object "say.change" Any`
+    t =   165.78s         Checking existence of `"say.change" Any`
+    t =   165.79s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   166.01s         Capturing element debug description
+    t =   166.85s     Checking `Expect predicate `existsNoRetry == 1` for object "say.change" Any`
+    t =   166.85s         Checking existence of `"say.change" Any`
+    t =   166.85s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   167.29s         Capturing element debug description
+    t =   167.80s     Checking `Expect predicate `existsNoRetry == 1` for object "say.change" Any`
+    t =   167.80s         Checking existence of `"say.change" Any`
+    t =   167.80s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   168.01s         Capturing element debug description
+    t =   168.76s     Checking `Expect predicate `existsNoRetry == 1` for object "say.change" Any`
+    t =   168.76s         Checking existence of `"say.change" Any`
+    t =   168.76s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   169.15s         Capturing element debug description
+    t =   169.16s     Checking existence of `"say.change" Any`
+    t =   169.16s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   169.56s Collecting debug information to assist test failure triage
+    t =   169.56s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:603: error: -[TeleplyUITests.DeskTour testHold] : failed - Missing say.change
+    t =   169.79s Checking existence of `"home.field" Any`
+    t =   169.79s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   170.00s Waiting 5.0s for "home.field" Any to exist
+    t =   171.03s     Checking `Expect predicate `existsNoRetry == 1` for object "home.field" Any`
+    t =   171.03s         Checking existence of `"home.field" Any`
+    t =   171.04s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   171.79s         Capturing element debug description
+    t =   172.00s     Checking `Expect predicate `existsNoRetry == 1` for object "home.field" Any`
+    t =   172.00s         Checking existence of `"home.field" Any`
+    t =   172.01s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   172.20s         Capturing element debug description
+    t =   173.03s     Checking `Expect predicate `existsNoRetry == 1` for object "home.field" Any`
+    t =   173.03s         Checking existence of `"home.field" Any`
+    t =   173.04s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   173.25s         Capturing element debug description
+    t =   174.04s     Checking `Expect predicate `existsNoRetry == 1` for object "home.field" Any`
+    t =   174.04s         Checking existence of `"home.field" Any`
+    t =   174.07s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   174.35s         Capturing element debug description
+    t =   175.00s     Checking `Expect predicate `existsNoRetry == 1` for object "home.field" Any`
+    t =   175.00s         Checking existence of `"home.field" Any`
+    t =   175.01s             Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   175.61s         Capturing element debug description
+    t =   175.61s     Checking existence of `"home.field" Any`
+    t =   175.66s         Requesting snapshot of accessibility hierarchy for app with pid 52590
+    t =   176.58s Collecting debug information to assist test failure triage
+    t =   176.58s     Requesting snapshot of accessibility hierarchy for app with pid 52590
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:603: error: -[TeleplyUITests.DeskTour testHold] : failed - Missing home.field
+    t =   178.11s Added attachment named 'desk-hold-edit-light-iOS26.5'
+    t =   178.12s Open com.pocketagentdesk.teleply
+    t =   178.12s     Launch com.pocketagentdesk.teleply
+    t =   178.13s         Terminate com.pocketagentdesk.teleply:52590
+2026-12-27 17:32:25.174 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:32:25.174 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =   200.92s         Setting up automation session
+    t =   243.77s         Wait for com.pocketagentdesk.teleply to idle
+    t =   247.37s Checking existence of `"进入示例" Button`
+    t =   247.98s Find the "进入示例" Button
+    t =   248.43s Tap "进入示例" Button
+    t =   248.43s     Wait for com.pocketagentdesk.teleply to idle
+    t =   248.44s     Find the "进入示例" Button
+    t =   248.67s     Check for interrupting elements affecting "进入示例" Button
+    t =   248.98s     Synthesize event
+    t =   249.34s     Wait for com.pocketagentdesk.teleply to idle
+    t =   250.39s Checking existence of `Button (First Match)`
+    t =   251.43s Checking existence of `Button (First Match)`
+    t =   251.49s Find the Button (First Match)
+    t =   252.12s Tap "连接家里的电脑" Button
+    t =   252.12s     Wait for com.pocketagentdesk.teleply to idle
+    t =   252.17s     Find the "连接家里的电脑" Button
+    t =   252.48s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   252.72s     Synthesize event
+    t =   253.09s     Wait for com.pocketagentdesk.teleply to idle
+    t =   254.98s Checking existence of `"home" Any`
+    t =   256.04s Checking existence of `"home.thing.obj:paper" Any`
+    t =   257.47s Checking existence of `"home.all" Any`
+    t =   258.35s Find the "home.all" Any
+    t =   261.08s Tap "home.all" Button
+    t =   261.08s     Wait for com.pocketagentdesk.teleply to idle
+    t =   261.11s     Find the "home.all" Button
+    t =   261.76s     Check for interrupting elements affecting "home.all" Button
+    t =   263.33s     Synthesize event
+    t =   263.68s     Wait for com.pocketagentdesk.teleply to idle
+    t =   264.58s Checking existence of `"all.sort.state" Any`
+    t =   265.76s Find the "all.sort.state" Any
+    t =   266.95s Tap "all.sort.state" Button
+    t =   266.95s     Wait for com.pocketagentdesk.teleply to idle
+    t =   266.96s     Find the "all.sort.state" Button
+    t =   267.32s     Check for interrupting elements affecting "all.sort.state" Button
+    t =   267.88s     Synthesize event
+    t =   268.26s     Wait for com.pocketagentdesk.teleply to idle
+    t =   268.74s Checking existence of `"all.tile.ask|claude:trip" Any`
+    t =   270.07s Checking existence of `"all.tile.ask|claude:trip" Any`
+    t =   270.85s Find the "all.tile.ask|claude:trip" Any
+    t =   272.49s Find the "all.tile.ask|claude:trip" Button
+    t =   274.46s Find the Target Application 'com.pocketagentdesk.teleply'
+    t =   274.67s Press "all.tile.ask|claude:trip" Button[0.50, 0.50] for 1.2 seconds, then drag to Target Application 'com.pocketagentdesk.teleply'[0.56, 0.31] with velocity of 250.00 pixels per second, and then hold for 2.0 seconds 
+    t =   274.67s     Wait for com.pocketagentdesk.teleply to idle
+    t =   274.73s     Find the "all.tile.ask|claude:trip" Button
+    t =   275.55s     Check for interrupting elements affecting "all.tile.ask|claude:trip" Button
+    t =   277.42s Added attachment named 'desk-hold-handoff-light-iOS26.5'
+    t =   277.60s     Synthesize event
+    t =   277.60s         Find the "all.tile.ask|claude:trip" Button
+    t =   278.50s         Find the "all.tile.ask|claude:trip" Button
+    t =   279.39s         Find the Target Application 'com.pocketagentdesk.teleply'
+    t =   279.52s         Find the Target Application 'com.pocketagentdesk.teleply'
+    t =   279.64s         Find the "all.tile.ask|claude:trip" Button
+    t =   283.90s     Wait for com.pocketagentdesk.teleply to idle
+    t =   284.27s Checking existence of `"say.stop" Any`
+    t =   286.86s Added attachment named 'desk-hold-handed-light-iOS26.5'
+    t =   286.87s Open com.pocketagentdesk.teleply
+    t =   286.87s     Launch com.pocketagentdesk.teleply
+    t =   286.88s         Terminate com.pocketagentdesk.teleply:56661
+2026-12-27 17:34:15.743 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:34:15.743 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =   294.88s         Setting up automation session
+    t =   298.38s         Wait for com.pocketagentdesk.teleply to idle
+    t =   301.39s Checking existence of `"进入示例" Button`
+    t =   301.96s Find the "进入示例" Button
+    t =   302.48s Tap "进入示例" Button
+    t =   302.48s     Wait for com.pocketagentdesk.teleply to idle
+    t =   302.51s     Find the "进入示例" Button
+    t =   302.99s     Check for interrupting elements affecting "进入示例" Button
+    t =   303.07s     Synthesize event
+    t =   303.46s     Wait for com.pocketagentdesk.teleply to idle
+    t =   304.36s Checking existence of `Button (First Match)`
+    t =   305.18s Checking existence of `Button (First Match)`
+    t =   305.40s Find the Button (First Match)
+    t =   306.02s Tap "连接家里的电脑" Button
+    t =   306.02s     Wait for com.pocketagentdesk.teleply to idle
+    t =   306.16s     Find the "连接家里的电脑" Button
+    t =   306.51s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   306.59s     Synthesize event
+    t =   307.24s     Wait for com.pocketagentdesk.teleply to idle
+    t =   308.66s Checking existence of `"home" Any`
+    t =   310.19s Checking existence of `"home.thing.obj:paper" Any`
+    t =   312.39s Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   315.17s Press "home.thing.deepseek:rent" Any for 1.0 seconds
+    t =   315.17s     Wait for com.pocketagentdesk.teleply to idle
+    t =   315.21s     Find the "home.thing.deepseek:rent" Any
+    t =   319.20s     Check for interrupting elements affecting "home.thing.deepseek:rent" Button
+    t =   322.46s     Synthesize event
+    t =   323.92s     Wait for com.pocketagentdesk.teleply to idle
+    t =   324.17s Checking existence of `Any (First Match)`
+    t =   328.72s Waiting 5.0s for Any (First Match) to exist
+    t =   329.77s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =   329.80s         Checking existence of `Any (First Match)`
+    t =   332.15s         Capturing element debug description
+    t =   332.76s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =   332.77s         Checking existence of `Any (First Match)`
+    t =   333.99s         Capturing element debug description
+    t =   333.99s     Checking existence of `Any (First Match)`
+    t =   335.99s Collecting debug information to assist test failure triage
+    t =   335.99s     Requesting snapshot of accessibility hierarchy for app with pid 57893
+/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:603: error: -[TeleplyUITests.DeskTour testHold] : failed - Missing hold.menu.*
+    t =   338.45s Added attachment named 'desk-hold-menu-light-iOS26.5'
+    t =   338.47s Open com.pocketagentdesk.teleply
+    t =   338.47s     Launch com.pocketagentdesk.teleply
+    t =   338.47s         Terminate com.pocketagentdesk.teleply:57893
+2026-12-27 17:35:07.013 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:35:07.013 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =   344.54s         Setting up automation session
+    t =   351.91s         Wait for com.pocketagentdesk.teleply to idle
+    t =   355.30s Checking existence of `"进入示例" Button`
+    t =   355.53s Find the "进入示例" Button
+    t =   355.79s Tap "进入示例" Button
+    t =   355.79s     Wait for com.pocketagentdesk.teleply to idle
+    t =   355.80s     Find the "进入示例" Button
+    t =   356.20s     Check for interrupting elements affecting "进入示例" Button
+    t =   356.26s         Wait for com.apple.springboard to idle
+    t =   356.97s     Found 1 interrupting element:
+    t =   356.97s         Find the "“Teleply” would like to access the Microphone." Alert
+    t =   357.13s "“Teleply” would like to access the Microphone." Alert from Application 'com.apple.springboard'
+    t =   357.14s     Invoking UI interruption monitors for "“Teleply” would like to access the Microphone." Alert from Application 'com.apple.springboard'
+    t =   357.16s         Find the "“Teleply” would like to access the Microphone." Alert
+    t =   357.36s         Checking existence of `Button (Elements matching predicate 'userTestingAttributes CONTAINS "cancel-button"')`
+    t =   357.68s         Get all elements bound by accessibility element for: Elements matching predicate 'userTestingAttributes CONTAINS "default-button"'
+    t =   357.90s         Checking existence of `"Allow" Button`
+    t =   358.21s Default interruption handler attempting to dismiss alert by tapping "Allow" Button.
+    t =   358.21s         Tap "Allow" Button
+    t =   358.21s             Wait for com.apple.springboard to idle
+    t =   358.22s             Find the "Allow" Button
+    t =   358.42s             Check for interrupting elements affecting "Allow" Button
+    t =   358.72s             Synthesize event
+    t =   359.33s             Wait for com.apple.springboard to idle
+    t =   360.06s         Waiting 1.0s for Alert to not exist
+    t =   361.06s             Checking `Expect predicate `existsNoRetry == 0` for object Alert`
+    t =   361.06s                 Checking existence of `Alert`
+    t =   361.18s             Checking existence of `Alert`
+    t =   361.38s         Verifying handling...
+    t =   361.52s Confirmed successful handling of interrupting element
+    t =   361.53s     Synthesize event
+    t =   361.99s     Wait for com.pocketagentdesk.teleply to idle
+    t =   362.97s Checking existence of `Button (First Match)`
+    t =   363.45s Checking existence of `Button (First Match)`
+    t =   363.61s Find the Button (First Match)
+    t =   364.14s Tap "连接家里的电脑" Button
+    t =   364.14s     Wait for com.pocketagentdesk.teleply to idle
+    t =   364.15s     Find the "连接家里的电脑" Button
+    t =   364.40s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   364.73s     Synthesize event
+    t =   365.08s     Wait for com.pocketagentdesk.teleply to idle
+    t =   366.95s Checking existence of `"home" Any`
+    t =   368.23s Checking existence of `"home.thing.obj:paper" Any`
+    t =   369.73s Checking existence of `"home.new" Any`
+    t =   370.47s Find the "home.new" Any
+    t =   372.88s Press "home.new" Button for 0.8 seconds
+    t =   372.88s     Wait for com.pocketagentdesk.teleply to idle
+    t =   372.90s     Find the "home.new" Button
+    t =   373.45s         Checking existence of `"hold.card" Any`
+    t =   377.41s     Check for interrupting elements affecting "home.new" Button
+    t =   379.38s     Synthesize event
+    t =   380.50s     Wait for com.pocketagentdesk.teleply to idle
+    t =   383.12s Checking existence of `"hold.card" Any`
+    t =   392.80s Checking existence of `"创建并发送" Button`
+    t =   399.17s Added attachment named 'desk-hold-button-light-iOS26.5'
+    t =   399.18s Open com.pocketagentdesk.teleply
+    t =   399.18s     Launch com.pocketagentdesk.teleply
+    t =   399.19s         Terminate com.pocketagentdesk.teleply:58588
+2026-12-27 17:36:06.294 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:36:06.294 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =   403.09s         Setting up automation session
+    t =   409.87s         Wait for com.pocketagentdesk.teleply to idle
+    t =   413.55s Checking existence of `"进入示例" Button`
+    t =   414.34s Find the "进入示例" Button
+    t =   414.66s Tap "进入示例" Button
+    t =   414.66s     Wait for com.pocketagentdesk.teleply to idle
+    t =   414.67s     Find the "进入示例" Button
+    t =   414.88s     Check for interrupting elements affecting "进入示例" Button
+    t =   415.14s     Synthesize event
+    t =   415.52s     Wait for com.pocketagentdesk.teleply to idle
+    t =   416.61s Checking existence of `Button (First Match)`
+    t =   417.72s Checking existence of `Button (First Match)`
+    t =   417.81s Find the Button (First Match)
+    t =   418.32s Tap "连接家里的电脑" Button
+    t =   418.32s     Wait for com.pocketagentdesk.teleply to idle
+    t =   418.33s     Find the "连接家里的电脑" Button
+    t =   418.71s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   419.05s     Synthesize event
+    t =   419.56s     Wait for com.pocketagentdesk.teleply to idle
+    t =   421.60s Checking existence of `"home" Any`
+    t =   422.67s Checking existence of `"home.thing.obj:paper" Any`
+    t =   424.95s Checking existence of `"home.bar.text" Any`
+    t =   426.15s Find the "home.bar.text" Any
+    t =   430.66s Tap "home.bar.text" Button
+    t =   430.66s     Wait for com.pocketagentdesk.teleply to idle
+    t =   430.69s     Find the "home.bar.text" Button
+    t =   432.07s     Check for interrupting elements affecting "home.bar.text" Button
+    t =   433.16s     Synthesize event
+    t =   433.65s     Wait for com.pocketagentdesk.teleply to idle
+    t =   439.65s Checking existence of `Keyboard (First Match)`
+    t =   441.31s Checking existence of `"home.field" Any`
+    t =   447.03s Find the "home.field" Any
+    t =   450.87s Press "home.field" TextField for 0.8 seconds
+    t =   450.88s     Wait for com.pocketagentdesk.teleply to idle
+    t =   450.89s     Find the "home.field" TextField
+    t =   451.45s         Checking existence of `"hold.card" Any`
+    t =   463.28s     Check for interrupting elements affecting "home.field" TextField
+    t =   464.60s     Synthesize event
+    t =   465.76s     Wait for com.pocketagentdesk.teleply to idle
+    t =   467.93s Checking existence of `Keyboard (First Match)`
+    t =   470.02s Checking existence of `"hold.card" Any`
+    t =   485.59s Added attachment named 'desk-hold-field-light-iOS26.5'
+    t =   485.61s Tear Down
+Test Case '-[TeleplyUITests.DeskTour testHold]' failed (494.734 seconds).
+Test Case '-[TeleplyUITests.DeskTour testHome]' started.
+    t =     0.00s Start Test at 2026-12-27 17:37:40.695
+    t =     0.04s Set Up
+    t =     0.05s Open com.pocketagentdesk.teleply
+    t =     0.05s     Launch com.pocketagentdesk.teleply
+    t =     0.05s         Terminate com.pocketagentdesk.teleply:59969
+2026-12-27 17:37:44.220 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:37:44.220 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =   138.18s         Setting up automation session
+    t =   178.34s         Wait for com.pocketagentdesk.teleply to idle
+    t =   181.97s Checking existence of `"进入示例" Button`
+    t =   182.17s Find the "进入示例" Button
+    t =   182.44s Tap "进入示例" Button
+    t =   182.44s     Wait for com.pocketagentdesk.teleply to idle
+    t =   182.46s     Find the "进入示例" Button
+    t =   182.78s     Check for interrupting elements affecting "进入示例" Button
+    t =   182.96s     Synthesize event
+    t =   183.34s     Wait for com.pocketagentdesk.teleply to idle
+    t =   184.59s Checking existence of `Button (First Match)`
+    t =   185.32s Checking existence of `Button (First Match)`
+    t =   185.48s Find the Button (First Match)
+    t =   185.84s Tap "连接家里的电脑" Button
+    t =   185.84s     Wait for com.pocketagentdesk.teleply to idle
+    t =   185.86s     Find the "连接家里的电脑" Button
+    t =   186.10s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   186.22s     Synthesize event
+    t =   186.59s     Wait for com.pocketagentdesk.teleply to idle
+    t =   188.74s Checking existence of `"home" Any`
+    t =   190.45s Checking existence of `"home.thing.obj:paper" Any`
+    t =   192.49s Added attachment named 'desk-home-light-iOS26.5'
+    t =   203.71s Added attachment named 'desk-home-ten-light-iOS26.5'
+    t =   203.72s Checking existence of `"home" Any`
+    t =   204.06s Swipe down "home" Any
+    t =   204.06s     Wait for com.pocketagentdesk.teleply to idle
+    t =   204.07s     Find the "home" Any
+    t =   204.62s     Check for interrupting elements affecting "home" ScrollView
+    t =   205.19s     Synthesize event
+    t =   206.78s     Wait for com.pocketagentdesk.teleply to idle
+    t =   210.76s Added attachment named 'desk-home-earlier-light-iOS26.5'
+    t =   210.77s Swipe up "home" ScrollView
+    t =   210.77s     Wait for com.pocketagentdesk.teleply to idle
+    t =   210.78s     Find the "home" ScrollView
+    t =   211.22s     Check for interrupting elements affecting "home" ScrollView
+    t =   211.71s     Synthesize event
+    t =   212.86s     Wait for com.pocketagentdesk.teleply to idle
+    t =   215.05s Checking existence of `"home.unfold.obj:paper" Any`
+    t =   215.78s Find the "home.unfold.obj:paper" Any
+    t =   217.22s Tap "home.unfold.obj:paper" Button
+    t =   217.22s     Wait for com.pocketagentdesk.teleply to idle
+    t =   217.23s     Find the "home.unfold.obj:paper" Button
+    t =   217.94s     Check for interrupting elements affecting "home.unfold.obj:paper" Button
+    t =   219.41s     Synthesize event
+    t =   219.76s     Wait for com.pocketagentdesk.teleply to idle
+    t =   220.29s Checking existence of `"home.line.claude:paper" Any`
+    t =   222.01s Added attachment named 'desk-home-thesis-light-iOS26.5'
+    t =   222.02s Checking existence of `"home.unfold.obj:paper" Any`
+    t =   222.58s Find the "home.unfold.obj:paper" Any
+    t =   223.22s Tap "home.unfold.obj:paper" Button
+    t =   223.22s     Wait for com.pocketagentdesk.teleply to idle
+    t =   223.52s     Find the "home.unfold.obj:paper" Button
+    t =   224.10s     Check for interrupting elements affecting "home.unfold.obj:paper" Button
+    t =   224.69s     Synthesize event
+    t =   225.12s     Wait for com.pocketagentdesk.teleply to idle
+    t =   225.71s Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   226.62s Find the "home.thing.deepseek:rent" Any
+    t =   227.38s Press "home.thing.deepseek:rent" Button[0.80, 0.50] for 0.1 seconds, then drag to "home.thing.deepseek:rent" Button[0.55, 0.50] with velocity of 250.00 pixels per second, and then hold for 0.2 seconds 
+    t =   227.38s     Wait for com.pocketagentdesk.teleply to idle
+    t =   227.40s     Find the "home.thing.deepseek:rent" Button
+    t =   228.28s     Check for interrupting elements affecting "home.thing.deepseek:rent" Button
+    t =   228.73s     Synthesize event
+    t =   228.73s         Find the "home.thing.deepseek:rent" Button
+    t =   229.12s         Find the "home.thing.deepseek:rent" Button
+    t =   229.94s         Find the "home.thing.deepseek:rent" Button
+    t =   231.45s         Find the "home.thing.deepseek:rent" Button
+    t =   232.12s         Find the "home.thing.deepseek:rent" Button
+    t =   234.13s     Wait for com.pocketagentdesk.teleply to idle
+    t =   235.81s Added attachment named 'desk-home-swipe-light-iOS26.5'
+    t =   235.81s Checking existence of `"收起来" Button`
+    t =   236.14s Find the "收起来" Button
+    t =   236.58s Tap "home.away.one:deepseek:rent" Button
+    t =   236.58s     Wait for com.pocketagentdesk.teleply to idle
+    t =   236.61s     Find the "home.away.one:deepseek:rent" Button
+    t =   237.06s     Check for interrupting elements affecting "home.away.one:deepseek:rent" Button
+    t =   238.29s     Synthesize event
+    t =   238.64s     Wait for com.pocketagentdesk.teleply to idle
+    t =   239.11s Checking existence of `"撤回" Button`
+    t =   240.66s Added attachment named 'desk-home-away-light-iOS26.5'
+    t =   240.67s Waiting 3.0s for "home.thing.deepseek:rent" Any to not exist
+    t =   241.70s     Checking `Expect predicate `existsNoRetry == 0` for object "home.thing.deepseek:rent" Any`
+    t =   241.70s         Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   243.93s     Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   255.94s Checking existence of `"home.thing.obj:paper" Any`
+    t =   256.33s Find the "home.thing.obj:paper" Any
+    t =   257.31s Press "home.thing.obj:paper" Button[0.80, 0.50] for 0.1 seconds, then drag to "home.thing.obj:paper" Button[0.55, 0.50] with velocity of 250.00 pixels per second, and then hold for 0.2 seconds 
+    t =   257.31s     Wait for com.pocketagentdesk.teleply to idle
+    t =   257.33s     Find the "home.thing.obj:paper" Button
+    t =   257.72s     Check for interrupting elements affecting "home.thing.obj:paper" Button
+    t =   258.10s     Synthesize event
+    t =   258.10s         Find the "home.thing.obj:paper" Button
+    t =   258.51s         Find the "home.thing.obj:paper" Button
+    t =   259.15s         Find the "home.thing.obj:paper" Button
+    t =   259.99s         Find the "home.thing.obj:paper" Button
+    t =   260.49s         Find the "home.thing.obj:paper" Button
+    t =   261.92s     Wait for com.pocketagentdesk.teleply to idle
+    t =   262.42s Checking existence of `"收起来" Button`
+    t =   263.34s Find the "收起来" Button
+    t =   264.51s Tap "home.away.obj:paper" Button
+    t =   264.52s     Wait for com.pocketagentdesk.teleply to idle
+    t =   264.53s     Find the "home.away.obj:paper" Button
+    t =   265.18s     Check for interrupting elements affecting "home.away.obj:paper" Button
+    t =   265.48s     Synthesize event
+    t =   265.87s     Wait for com.pocketagentdesk.teleply to idle
+    t =   266.51s Checking existence of `"撤回" Button`
+    t =   267.03s Tap "撤回" Button
+    t =   267.03s     Wait for com.pocketagentdesk.teleply to idle
+    t =   267.14s     Find the "撤回" Button
+    t =   267.49s     Check for interrupting elements affecting "撤回" Button
+    t =   267.73s     Synthesize event
+    t =   268.09s     Wait for com.pocketagentdesk.teleply to idle
+    t =   268.56s Checking existence of `"home.thing.obj:paper" Any`
+    t =   271.59s Added attachment named 'desk-home-restored-light-iOS26.5'
+    t =   271.60s Tear Down
+Test Case '-[TeleplyUITests.DeskTour testHome]' passed (282.665 seconds).
+Test Case '-[TeleplyUITests.DeskTour testPage]' started.
+    t =     0.00s Start Test at 2026-12-27 17:42:23.361
+    t =     0.04s Set Up
+    t =     0.04s Open com.pocketagentdesk.teleply
+    t =     0.04s     Launch com.pocketagentdesk.teleply
+    t =     0.05s         Terminate com.pocketagentdesk.teleply:65034
+2026-12-27 17:42:25.715 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:42:25.715 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =    37.08s         Setting up automation session
+    t =    67.93s         Wait for com.pocketagentdesk.teleply to idle
+    t =    73.07s Checking existence of `"进入示例" Button`
+    t =    73.75s Find the "进入示例" Button
+    t =    74.12s Tap "进入示例" Button
+    t =    74.12s     Wait for com.pocketagentdesk.teleply to idle
+    t =    74.13s     Find the "进入示例" Button
+    t =    74.28s     Check for interrupting elements affecting "进入示例" Button
+    t =    74.65s     Synthesize event
+    t =    75.08s     Wait for com.pocketagentdesk.teleply to idle
+    t =    76.45s Checking existence of `Button (First Match)`
+    t =    77.97s Checking existence of `Button (First Match)`
+    t =    78.22s Find the Button (First Match)
+    t =    78.86s Tap "连接家里的电脑" Button
+    t =    78.86s     Wait for com.pocketagentdesk.teleply to idle
+    t =    78.87s     Find the "连接家里的电脑" Button
+    t =    79.17s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =    79.33s     Synthesize event
+    t =    79.86s     Wait for com.pocketagentdesk.teleply to idle
+    t =    81.84s Checking existence of `"home" Any`
+    t =    83.24s Checking existence of `"home.thing.obj:paper" Any`
+    t =    85.79s Checking existence of `"home.thing.obj:paper" Any`
+    t =    87.82s Find the "home.thing.obj:paper" Any
+    t =    90.25s Tap "home.thing.obj:paper" Button
+    t =    90.25s     Wait for com.pocketagentdesk.teleply to idle
+    t =    91.44s     Find the "home.thing.obj:paper" Button
+    t =    93.33s     Check for interrupting elements affecting "home.thing.obj:paper" Button
+    t =    94.54s     Synthesize event
+    t =    94.89s     Wait for com.pocketagentdesk.teleply to idle
+    t =   101.93s Checking existence of `"page.title" Any`
+    t =   102.73s Checking existence of `"page.made.0" Any`
+    t =   105.58s Added attachment named 'desk-page-light-iOS26.5'
+    t =   105.59s Checking existence of `"page.title" Any`
+    t =   106.31s Find the "page.title" Any
+    t =   107.66s Tap "page.title" Button
+    t =   107.66s     Wait for com.pocketagentdesk.teleply to idle
+    t =   107.68s     Find the "page.title" Button
+    t =   108.38s     Check for interrupting elements affecting "page.title" Button
+    t =   108.72s     Synthesize event
+    t =   109.17s     Wait for com.pocketagentdesk.teleply to idle
+    t =   113.23s Added attachment named 'desk-page-title-light-iOS26.5'
+    t =   113.24s Tap Target Application 'com.pocketagentdesk.teleply'[0.50, 0.83]
+    t =   113.24s     Wait for com.pocketagentdesk.teleply to idle
+    t =   113.25s     Find the Target Application 'com.pocketagentdesk.teleply'
+    t =   113.54s     Check for interrupting elements affecting "遥应" Application
+    t =   113.88s     Synthesize event
+    t =   113.89s         Find the Target Application 'com.pocketagentdesk.teleply'
+    t =   114.48s         Find the Target Application 'com.pocketagentdesk.teleply'
+    t =   115.05s         Find the Target Application 'com.pocketagentdesk.teleply'
+    t =   115.59s     Wait for com.pocketagentdesk.teleply to idle
+    t =   116.23s Checking existence of `"page.made.0" Any`
+    t =   120.17s Added attachment named 'desk-page-card-light-iOS26.5'
+    t =   120.18s Checking existence of `"page.made.0" Any`
+    t =   122.34s Find the "page.made.0" Any
+    t =   124.50s Tap "page.made.0" Button
+    t =   124.50s     Wait for com.pocketagentdesk.teleply to idle
+    t =   124.52s     Find the "page.made.0" Button
+    t =   126.68s     Check for interrupting elements affecting "page.made.0" Button
+    t =   127.54s     Synthesize event
+    t =   127.95s     Wait for com.pocketagentdesk.teleply to idle
+    t =   137.28s Waiting 4.0s for "page.bar" Any to not exist
+    t =   138.31s     Checking `Expect predicate `existsNoRetry == 0` for object "page.bar" Any`
+    t =   138.32s         Checking existence of `"page.bar" Any`
+    t =   141.54s     Checking existence of `"page.bar" Any`
+    t =   161.99s Added attachment named 'desk-page-file-light-iOS26.5'
+    t =   162.01s Open com.pocketagentdesk.teleply
+    t =   162.02s     Launch com.pocketagentdesk.teleply
+    t =   162.04s         Terminate com.pocketagentdesk.teleply:68825
+2026-12-27 17:45:09.590 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:45:09.591 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =   167.88s         Setting up automation session
+    t =   175.97s         Wait for com.pocketagentdesk.teleply to idle
+    t =   179.60s Checking existence of `"进入示例" Button`
+    t =   179.98s Find the "进入示例" Button
+    t =   180.32s Tap "进入示例" Button
+    t =   180.32s     Wait for com.pocketagentdesk.teleply to idle
+    t =   180.33s     Find the "进入示例" Button
+    t =   180.63s     Check for interrupting elements affecting "进入示例" Button
+    t =   180.86s     Synthesize event
+    t =   181.28s     Wait for com.pocketagentdesk.teleply to idle
+    t =   182.26s Checking existence of `Button (First Match)`
+    t =   183.69s Checking existence of `Button (First Match)`
+    t =   184.06s Find the Button (First Match)
+    t =   184.72s Tap "连接家里的电脑" Button
+    t =   184.73s     Wait for com.pocketagentdesk.teleply to idle
+    t =   184.78s     Find the "连接家里的电脑" Button
+    t =   185.17s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   185.27s     Synthesize event
+    t =   185.65s     Wait for com.pocketagentdesk.teleply to idle
+    t =   187.33s Checking existence of `"home" Any`
+    t =   188.13s Checking existence of `"home.thing.obj:paper" Any`
+    t =   189.46s Checking existence of `"home.capsule.0" Any`
+    t =   190.12s Find the "home.capsule.0" Any
+    t =   193.04s Tap "home.capsule.0" Button
+    t =   193.04s     Wait for com.pocketagentdesk.teleply to idle
+    t =   193.10s     Find the "home.capsule.0" Button
+    t =   193.73s     Check for interrupting elements affecting "home.capsule.0" Button
+    t =   195.60s     Synthesize event
+    t =   195.99s     Wait for com.pocketagentdesk.teleply to idle
+    t =   200.25s Checking existence of `"page.stop" Any`
+    t =   207.02s Added attachment named 'desk-page-working-light-iOS26.5'
+    t =   207.03s Checking existence of `"page.bar.text" Any`
+    t =   210.43s Find the "page.bar.text" Any
+    t =   213.84s Tap "page.bar.text" Button
+    t =   213.84s     Wait for com.pocketagentdesk.teleply to idle
+    t =   213.86s     Find the "page.bar.text" Button
+    t =   215.33s     Check for interrupting elements affecting "page.bar.text" Button
+    t =   216.08s     Synthesize event
+    t =   216.41s     Wait for com.pocketagentdesk.teleply to idle
+    t =   222.88s Added attachment named 'desk-page-steps-light-iOS26.5'
+    t =   222.89s Open com.pocketagentdesk.teleply
+    t =   222.89s     Launch com.pocketagentdesk.teleply
+    t =   222.89s         Terminate com.pocketagentdesk.teleply:70767
+2026-12-27 17:46:09.228 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 17:46:09.467 xcodebuild[43743:148273] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =   230.89s         Setting up automation session
+    t =   235.86s         Wait for com.pocketagentdesk.teleply to idle
+    t =   239.94s Checking existence of `"进入示例" Button`
+    t =   240.20s Find the "进入示例" Button
+    t =   240.43s Tap "进入示例" Button
+    t =   240.43s     Wait for com.pocketagentdesk.teleply to idle
+    t =   240.44s     Find the "进入示例" Button
+    t =   240.81s     Check for interrupting elements affecting "进入示例" Button
+    t =   240.93s     Synthesize event
+    t =   241.33s     Wait for com.pocketagentdesk.teleply to idle
+    t =   242.39s Checking existence of `Button (First Match)`
+    t =   243.40s Checking existence of `Button (First Match)`
+    t =   243.62s Find the Button (First Match)
+    t =   244.23s Tap "连接家里的电脑" Button
+    t =   244.24s     Wait for com.pocketagentdesk.teleply to idle
+    t =   244.26s     Find the "连接家里的电脑" Button
+    t =   244.73s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   245.08s     Synthesize event
+    t =   245.57s     Wait for com.pocketagentdesk.teleply to idle
+    t =   247.50s Checking existence of `"home" Any`
+    t =   248.57s Checking existence of `"home.thing.obj:paper" Any`
+    t =   250.15s Checking existence of `"home.thing.obj:paper" Any`
+    t =   251.88s Find the "home.thing.obj:paper" Any
+    t =   254.45s Tap "home.thing.obj:paper" Button
+    t =   254.45s     Wait for com.pocketagentdesk.teleply to idle
+    t =   254.46s     Find the "home.thing.obj:paper" Button
+    t =   256.22s     Check for interrupting elements affecting "home.thing.obj:paper" Button
+    t =   256.92s     Synthesize event
+    t =   257.71s     Wait for com.pocketagentdesk.teleply to idle
+    t =   263.44s Checking existence of `"page.bar.text" Any`
+    t =   267.38s Find the "page.bar.text" Any
+    t =   270.43s Press "page.bar.text" Button for 1.6 seconds
+    t =   270.43s     Wait for com.pocketagentdesk.teleply to idle
+    t =   270.44s     Find the "page.bar.text" Button
+    t =   271.84s     Check for interrupting elements affecting "page.bar.text" Button
+    t =   273.15s     Synthesize event
+    t =   275.04s     Wait for com.pocketagentdesk.teleply to idle
+    t =   275.88s Checking existence of `"say.stop" Any`
+    t =   279.94s Added attachment named 'desk-page-countdown-light-iOS26.5'
+    t =   279.95s Checking existence of `"page.stop" Any`
+    t =   282.16s Waiting 5.0s for "page.stop" Any to exist
+    t =   283.24s     Checking `Expect predicate `existsNoRetry == 1` for object "page.stop" Any`
+    t =   283.24s         Checking existence of `"page.stop" Any`
+    t =   287.62s Added attachment named 'desk-page-follow-up-light-iOS26.5'
+    t =   287.62s Waiting 15.0s for "page.stop" Any to not exist
+    t =   288.63s     Checking `Expect predicate `existsNoRetry == 0` for object "page.stop" Any`
+    t =   288.63s         Checking existence of `"page.stop" Any`
+    t =   290.12s         Capturing element debug description
+    t =   290.63s     Checking `Expect predicate `existsNoRetry == 0` for object "page.stop" Any`
+    t =   290.63s         Checking existence of `"page.stop" Any`
+    t =   293.30s Checking existence of `"page.made.0" Any`
+    t =   297.48s Added attachment named 'desk-page-finished-light-iOS26.5'
+    t =   297.49s Tear Down
+Test Case '-[TeleplyUITests.DeskTour testPage]' passed (308.968 seconds).
+Test Suite 'DeskTour' failed at 2026-12-27 17:47:32.329.
+	 Executed 5 tests, with 5 failures (0 unexpected) in 1524.083 (1524.103) seconds
+Test Suite 'TeleplyUITests.xctest' failed at 2026-12-27 17:47:32.331.
+	 Executed 5 tests, with 5 failures (0 unexpected) in 1524.083 (1524.111) seconds
+Test Suite 'Selected tests' failed at 2026-12-27 17:47:32.333.
+	 Executed 5 tests, with 5 failures (0 unexpected) in 1524.083 (1524.115) seconds
+2026-12-27 17:47:35.520 xcodebuild[43743:148273] [MT] IDETestOperationsObserverDebug: 1578.057 elapsed -- Testing started completed.
+2026-12-27 17:47:35.521 xcodebuild[43743:148273] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-27 17:47:35.521 xcodebuild[43743:148273] [MT] IDETestOperationsObserverDebug: 1578.057 sec, +1578.057 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/build/shots-iOS-26-5-iPhone-17-Pro-Max.xcresult
+
+Failing tests:
+	DeskTour.testHold()
+	DeskTour.testHold()
+	DeskTour.testHold()
+	DeskTour.testHold()
+	DeskTour.testHold()
+
+** TEST EXECUTE FAILED **
+
+Testing started
