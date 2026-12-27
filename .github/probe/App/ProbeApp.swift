@@ -51,12 +51,15 @@ enum Markers {
 final class Sampler: NSObject {
     private var link: CADisplayLink?
     private var ids: [String] = []
-    private var seen: [String: [CGFloat]] = [:]
+    private var start = CACurrentMediaTime()
+    private var seen: [String: [(CFTimeInterval, CGFloat)]] = [:]
+    private static let moments: [Double] = [0, 17, 34, 50, 67, 100, 133, 167, 200, 250, 300, 400, 600, 1200]
 
     func begin(_ ids: [String]) {
         link?.invalidate()
         self.ids = ids
         seen = [:]
+        start = CACurrentMediaTime()
         tick()
         let link = CADisplayLink(target: self, selector: #selector(tick))
         link.add(to: .main, forMode: .common)
@@ -64,15 +67,19 @@ final class Sampler: NSObject {
     }
 
     @objc private func tick() {
-        for id in ids { if let y = Markers.y(id) { seen[id, default: []].append(y) } }
+        let now = (CACurrentMediaTime() - start) * 1000
+        for id in ids { if let y = Markers.y(id) { seen[id, default: []].append((now, y)) } }
     }
 
+    /// Where each row stood at those moments, and how far it ever went.
     func end() -> String {
         link?.invalidate()
         link = nil
         return ids.map { id in
-            guard let all = seen[id], let first = all.first, let last = all.last else { return "\(id) gone" }
-            return "\(id) \(Int(first.rounded()))>\(Int(last.rounded())) [\(Int(all.min()!.rounded()))..\(Int(all.max()!.rounded()))]"
+            guard let all = seen[id], !all.isEmpty else { return "\(id) gone" }
+            let path = Self.moments.map { at in String(Int((all.last { $0.0 <= at + 1 } ?? all[0]).1.rounded())) }.joined(separator: " ")
+            let ys = all.map(\.1)
+            return "\(id): \(path) [\(Int(ys.min()!.rounded()))..\(Int(ys.max()!.rounded()))]"
         }.joined(separator: "  ")
     }
 }
@@ -94,44 +101,57 @@ nonisolated struct Box: Equatable {
 
 @Observable
 final class Bench {
-    /// 0: only the anchor changes; 1: the position is let go of first; 2: the position is set to where it is.
+    /// 0: as the app has it: the lower end keeps its place at the lower end. 1 and 2: the upper place is kept always; when the end has moved
+    /// away, the list goes after it, 1 by its edge, 2 by numbers.
     let way = UserDefaults.standard.integer(forKey: "way")
-    var rows = (0..<(UserDefaults.standard.integer(forKey: "rows") == 0 ? 24 : UserDefaults.standard.integer(forKey: "rows"))).map { "r\($0)" }
+    var rows = (0..<24).map { "r\($0)" }
     var open: [String: Int] = [:]
     var staysTop = false
     var scrolledAway = false
-    var ask = UserDefaults.standard.bool(forKey: "ask")
+    var ask = false
     var capsules = UserDefaults.standard.object(forKey: "capsules") == nil ? 2 : UserDefaults.standard.integer(forKey: "capsules")
-    /// The least height of the bar at the top when no capsule stands in it.
     let edge = CGFloat(UserDefaults.standard.integer(forKey: "edge"))
-    var all = false
+    /// Goes up with every change that shall be animated; rows that come at the old end do not count.
+    var changes = 0
+    /// This change only added rows at the old end.
+    var older = false
     var note = "0"
     var position = ScrollPosition(idType: String.self, edge: .bottom)
     @ObservationIgnored var count = 0
     @ObservationIgnored var last = ""
+    @ObservationIgnored var lift: CGFloat?
     @ObservationIgnored var frames: [String: CGRect] = [:]
     @ObservationIgnored var box = Box()
     @ObservationIgnored var phase: ScrollPhase = .idle
     @ObservationIgnored let sampler = Sampler()
 
-    var facts: String {
-        "gap \(Int(box.gap)) y \(Int(box.y)) h \(Int(box.height)) edge \(position.edge == nil ? "-" : "bottom") user \(position.isPositionedByUser) away \(scrolledAway) stays \(staysTop)"
+    var anchor: UnitPoint {
+        if way == 0 { return scrolledAway || staysTop ? .top : .bottom }
+        return older ? .bottom : .top
     }
+
+    var facts: String { "gap \(Int(box.gap)) y \(Int(box.y)) h \(Int(box.height))" }
 
     func act(_ name: String, _ watch: [String], _ change: () -> Void) {
         let before = facts
         sampler.begin(watch)
         change()
         Task {
-            try? await Task.sleep(for: .seconds(1.3))
+            try? await Task.sleep(for: .seconds(1.4))
             count += 1
-            note = "\(count)|\(name)|\(before)|\(facts)|\(sampler.end())"
+            note = "\(count)|\(name)|\(before) -> \(facts)|\(sampler.end())"
         }
     }
 
+    /// The row, its neighbours, and the outermost ones on the screen.
     func near(_ id: String) -> [String] {
+        let shown = shown
         guard let at = rows.firstIndex(of: id) else { return [id] }
-        return [at > 0 ? rows[at - 1] : nil, id, at + 1 < rows.count ? rows[at + 1] : nil].compactMap { $0 }
+        var out: [String] = []
+        for one in [shown.first, at > 0 ? rows[at - 1] : nil, id, at + 1 < rows.count ? rows[at + 1] : nil, shown.last] {
+            if let one, !out.contains(one) { out.append(one) }
+        }
+        return out
     }
 
     /// Rows that stand whole between the bars, from the top.
@@ -140,42 +160,98 @@ final class Bench {
     func unfold(_ name: String, _ id: String, _ lines: Int) {
         let frame = frames[id] ?? .zero, tall = CGFloat(lines) * 44
         let below = box.end - frame.maxY, above = frame.minY - box.top
-        let stays = tall <= below || tall > above
         last = id
+        older = false
         act("\(name) \(id) tall \(Int(tall)) below \(Int(below)) above \(Int(above))", near(id)) {
-            withAnimation(move) {
-                staysTop = stays
-                if stays { hold() }
-                open[id] = lines
-                if tall > below && tall > above { position.scrollTo(id: id, anchor: .top) }
+            if way == 0 {
+                withAnimation(move) {
+                    staysTop = tall <= below || tall > above
+                    open[id] = lines
+                    if tall > below && tall > above { position.scrollTo(id: id, anchor: .top) }
+                }
+            } else {
+                // Just as far as it needs to be seen whole, and never with its name off the screen.
+                lift = min(max(0, tall - below), max(0, above))
+                staysTop = true
+                withAnimation(move) { open[id] = lines }
             }
         }
-    }
-
-    /// The position no longer says "at the lower end".
-    func hold() {
-        if way == 1 { position = ScrollPosition(idType: String.self) }
-        if way == 2 { position.scrollTo(y: box.y) }
     }
 
     func fold() {
-        let id = last
+        let id = last, tall = CGFloat(open[id] ?? 0) * 44
+        older = false
         act("fold \(id)", near(id)) {
-            withAnimation(move) {
-                staysTop = box.gap >= 8
-                if staysTop { hold() }
-                open[id] = nil
+            if way == 0 {
+                withAnimation(move) {
+                    staysTop = box.gap >= 8
+                    open[id] = nil
+                }
+            } else {
+                let drop = max(0, tall - max(0, box.gap))
+                lift = 0
+                staysTop = box.gap - tall >= 8
+                withAnimation(move) {
+                    open[id] = nil
+                    if way == 2, drop > 0 { position.scrollTo(y: box.top - drop) }
+                }
             }
         }
+    }
+
+    func question() {
+        older = false
+        act(ask ? "question goes" : "question comes", near(middle(0.3))) {
+            let drop = max(0, 188 - max(0, box.gap))
+            withAnimation(grow) {
+                if way == 2, ask, drop > 0 { position.scrollTo(y: box.top - drop) }
+                ask.toggle()
+            }
+        }
+    }
+
+    /// The question opens while the list stands further up: back to the lower end with it.
+    func home() {
+        older = false
+        act("home with the question", near(middle(0.3))) {
+            withAnimation(grow) {
+                ask = true
+                scrolledAway = false
+                staysTop = false
+                if way == 0 { position.scrollTo(edge: .bottom) }
+            }
+        }
+    }
+
+    func middle(_ part: Double) -> String {
+        let shown = shown
+        return shown.isEmpty ? "" : shown[min(shown.count - 1, Int(Double(shown.count) * part))]
     }
 
     func scrolled(_ old: Box, _ new: Box) {
         box = new
         if old.gap >= 8 && new.gap < 8 { staysTop = false }
-        guard phase == .interacting || phase == .decelerating else { return }
+        guard phase == .interacting || phase == .decelerating else {
+            if way > 0, old.height != new.height || old.inset != new.inset { follow(new) }
+            return
+        }
         guard old.inset == new.inset, old.height == new.height else { return }
         if new.y < old.y && new.gap > 36 { scrolledAway = true }
         if new.y > old.y && new.gap < 8 { scrolledAway = false }
+    }
+
+    /// The list knows its new size now.
+    private func follow(_ new: Box) {
+        if let lift {
+            self.lift = nil
+            if lift > 0 { withAnimation(move) { position.scrollTo(y: new.top + lift) } }
+            if new.gap - lift < 8 { staysTop = false }
+            return
+        }
+        guard !scrolledAway, !staysTop, new.gap > 1 else { return }
+        withAnimation(move) {
+            if way == 1 { position.scrollTo(edge: .bottom) } else { position.scrollTo(y: new.top + new.gap) }
+        }
     }
 }
 
@@ -183,14 +259,11 @@ struct HomePage: View {
     @State private var bench = Bench()
 
     var body: some View {
-        ZStack {
-            if bench.all { Color.gray.ignoresSafeArea().transition(.opacity) } else { list.transition(.opacity) }
-        }
-        .animation(move, value: bench.all)
-        .safeAreaBar(edge: .bottom, spacing: 0) {
-            Color.black.frame(height: bench.ask ? 260 : 72).clipShape(RoundedRectangle(cornerRadius: 28)).padding(.horizontal, 14)
-        }
-        .overlay(alignment: .top) { buttons }
+        list
+            .safeAreaBar(edge: .bottom, spacing: 0) {
+                Color.black.frame(height: bench.ask ? 260 : 72).clipShape(RoundedRectangle(cornerRadius: 28)).padding(.horizontal, 14)
+            }
+            .overlay(alignment: .bottom) { buttons }
     }
 
     private var list: some View {
@@ -201,7 +274,7 @@ struct HomePage: View {
                 }
             }
             .scrollTargetLayout()
-            .animation(move, value: bench.rows)
+            .animation(move, value: bench.way == 0 ? bench.rows.count * 1000 + bench.changes : bench.changes)
             .coordinateSpace(.named("papers"))
             .padding(.horizontal, 6)
             .frame(maxWidth: 560)
@@ -209,7 +282,7 @@ struct HomePage: View {
         }
         .scrollPosition($bench.position)
         .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(bench.scrolledAway || bench.staysTop ? .top : .bottom, for: .sizeChanges)
+        .defaultScrollAnchor(bench.anchor, for: .sizeChanges)
         .scrollIndicators(.hidden)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .onScrollGeometryChange(for: Box.self) { Box($0) } action: { old, new in bench.scrolled(old, new) }
@@ -222,37 +295,49 @@ struct HomePage: View {
 
     private var buttons: some View {
         VStack(spacing: 0) {
+            Text(verbatim: bench.note).font(.system(size: 6)).foregroundStyle(Color.white).lineLimit(2).accessibilityIdentifier("note")
             HStack(spacing: 2) {
-                button("fit") { bench.unfold("fit", middle(0.5), 3) }
+                button("fit") { bench.unfold("fit", bench.middle(0.5), 3) }
                 button("nofit") { bench.unfold("nofit", bench.shown.last ?? "", 3) }
-                button("neither") { bench.unfold("neither", middle(0.5), 14) }
+                button("half") { bench.unfold("half", bench.shown.dropLast().last ?? "", 3) }
+                button("neither") { bench.unfold("neither", bench.middle(0.5), 14) }
                 button("fold") { bench.fold() }
-                button("older") { bench.act("older", bench.near(middle(0.5))) { bench.rows.insert(contentsOf: (0..<10).map { "o\($0)" }, at: 0) } }
-                button("swap") {
-                    let id = bench.rows[bench.rows.count - 9]
-                    bench.act("swap \(id)", bench.near(middle(0.8))) { bench.rows.removeAll { $0 == id }; bench.rows.append(id) }
-                }
-                button("ask") { bench.act("ask", bench.near(middle(0.3))) { withAnimation(grow) { bench.ask.toggle() } } }
-                button("askend") {
-                    bench.act("askend", bench.near(middle(0.3))) {
-                        withAnimation(grow) { bench.ask.toggle(); bench.scrolledAway = false; bench.position.scrollTo(edge: .bottom) }
+                button("older") {
+                    bench.act("older rows", bench.near(bench.middle(0.5))) {
+                        bench.older = true
+                        bench.rows.insert(contentsOf: (0..<10).map { "o\($0)" }, at: 0)
                     }
                 }
-                button("cap") { bench.act("cap", bench.near(middle(0.6))) { withAnimation(move) { bench.capsules = bench.capsules == 2 ? 1 : 2 } } }
-                button("all") { bench.act("all", ["r12", bench.rows.last ?? ""]) { withAnimation(grow) { bench.all.toggle() } } }
+                button("new") {
+                    bench.act("a new row", bench.near(bench.shown.last ?? "")) {
+                        bench.older = false
+                        bench.changes += 1
+                        bench.rows.append("n\(bench.changes)")
+                    }
+                }
+                button("swap") {
+                    let id = bench.middle(0.5)
+                    bench.act("swap \(id)", bench.near(id)) {
+                        bench.older = false
+                        bench.changes += 1
+                        bench.rows.removeAll { $0 == id }
+                        bench.rows.append(id)
+                    }
+                }
+                button("ask") { bench.question() }
+                button("home") { bench.home() }
+                button("cap") {
+                    bench.act(bench.capsules == 2 ? "a capsule goes" : "a capsule comes", bench.near(bench.middle(0.6))) {
+                        bench.older = false
+                        withAnimation(move) { bench.capsules = bench.capsules == 2 ? 1 : 2 }
+                    }
+                }
             }
-            Text(verbatim: bench.note).font(.system(size: 6)).lineLimit(3).accessibilityIdentifier("note")
         }
-        .background(Color.white)
-    }
-
-    private func middle(_ part: Double) -> String {
-        let shown = bench.shown
-        return shown.isEmpty ? "" : shown[min(shown.count - 1, Int(Double(shown.count) * part))]
     }
 
     private func button(_ name: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(verbatim: name).font(.system(size: 9)).frame(width: 40, height: 34).background(Color.yellow) }
+        Button(action: run) { Text(verbatim: name).font(.system(size: 8)).frame(width: 34, height: 34).background(Color.yellow) }
             .accessibilityIdentifier("do." + name)
     }
 }
@@ -370,15 +455,22 @@ struct ChatPage: View {
 
 // MARK: A black page over a light one, and the clock above it
 
+extension EnvironmentValues { @Entry var night: Binding<Bool> = .constant(false) }
+
 struct DarkStart: View {
     @State private var path: [Int] = []
+    /// Way 8: the window itself turns dark with the page.
+    @State private var night = false
 
     var body: some View {
+        let root = UserDefaults.standard.string(forKey: "root")
         NavigationStack(path: $path) {
             List(0..<30, id: \.self) { n in Text(verbatim: "light \(n)") }
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: Int.self) { _ in DarkPage() }
         }
+        .environment(\.night, $night)
+        .preferredColorScheme(night ? .dark : root == "light" ? .light : nil)
         .task {
             try? await Task.sleep(for: .seconds(0.8))
             path = [1]
@@ -389,6 +481,7 @@ struct DarkStart: View {
 struct DarkPage: View {
     private let way = UserDefaults.standard.integer(forKey: "way")
     @State private var dark = true
+    @Environment(\.night) private var night
 
     var body: some View {
         let page = ScrollView {
@@ -411,6 +504,7 @@ struct DarkPage: View {
         case 3, 4, 5: page.toolbarColorScheme(dark ? .dark : nil, for: .navigationBar).background { BarStyle(dark: dark, way: way) }
         case 6: page.toolbarColorScheme(dark ? .dark : nil, for: .navigationBar).background { ClockWindow(dark: dark) }
         case 7: page.preferredColorScheme(dark ? .dark : nil)
+        case 8: page.onChange(of: dark, initial: true) { night.wrappedValue = dark }.onDisappear { night.wrappedValue = false }
         default: page.toolbarColorScheme(dark ? .dark : nil, for: .navigationBar)
         }
     }

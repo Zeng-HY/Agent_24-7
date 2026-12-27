@@ -1,14 +1,30 @@
 import XCTest
 
 final class ProbeTests: XCTestCase {
-    @MainActor private func launch(_ way: Int, _ more: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(_ more: [String]) -> XCUIApplication {
         continueAfterFailure = true
         let app = XCUIApplication()
-        app.launchArguments = ["-way", String(way)] + more
+        app.launchArguments = more
         app.launch()
         _ = app.staticTexts["note"].waitForExistence(timeout: 10)
         Thread.sleep(forTimeInterval: 0.6)
         return app
+    }
+
+    private var folder: URL? {
+        ProcessInfo.processInfo.environment["SHOTS_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+    }
+
+    /// Straight into a file: the log cuts long lines.
+    private func write(_ line: String) {
+        guard let url = folder?.appendingPathComponent("paths.txt") else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data((line + "\n").utf8))
+            try? handle.close()
+        } else {
+            try? Data((line + "\n").utf8).write(to: url)
+        }
     }
 
     @MainActor private func say(_ app: XCUIApplication, _ title: String, _ name: String) {
@@ -17,85 +33,58 @@ final class ProbeTests: XCTestCase {
         app.buttons["do." + name].tap()
         let end = Date().addingTimeInterval(6)
         while note.label == before, Date() < end { Thread.sleep(forTimeInterval: 0.2) }
-        let words = note.label
-        XCTContext.runActivity(named: "PROBE \(title) | \(words)") { _ in }
+        write("\(title)|\(note.label)")
     }
 
     @MainActor private func shot(_ name: String) {
-        guard let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty else { return }
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+        guard let folder else { return }
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent(name + ".png"))
     }
 
     /// Slowly, so that the list does not glide on.
-    @MainActor private func away(_ app: XCUIApplication, _ times: Int = 1) {
+    @MainActor private func away(_ app: XCUIApplication, _ far: CGFloat, _ times: Int = 1) {
         for _ in 0..<times {
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 260)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: far)), withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         Thread.sleep(forTimeInterval: 0.6)
     }
 
-    @MainActor private func unfolding(_ way: Int) {
-        for place in ["end", "middle"] {
-            for name in ["fit", "nofit", "neither"] {
-                let app = launch(way)
-                if place == "middle" { away(app, 2) }
-                say(app, "way\(way) \(place) \(name)", name)
-                say(app, "way\(way) \(place) \(name) then fold", "fold")
-            }
+    @MainActor private func paths(_ way: Int) {
+        let end = launch(["-way", String(way)])
+        for name in ["new", "new", "swap", "ask", "ask", "cap", "cap", "fit", "fold", "nofit", "fold", "half", "fold", "neither", "fold", "older"] {
+            say(end, "way\(way) end", name)
         }
-        let few = launch(way, ["-rows", "4"])
-        say(few, "way\(way) few fit", "fit")
-        say(few, "way\(way) few then fold", "fold")
+        let middle = launch(["-way", String(way)])
+        away(middle, 260, 2)
+        for name in ["new", "ask", "ask", "cap", "cap", "fit", "fold", "nofit", "fold", "half", "fold", "neither", "fold", "home"] {
+            say(middle, "way\(way) middle", name)
+        }
+        // Not far enough up for the question to go without the list following.
+        let little = launch(["-way", String(way)])
+        say(little, "way\(way) little", "ask")
+        away(little, 110)
+        say(little, "way\(way) little", "ask")
     }
 
-    @MainActor func testUnfold0() { unfolding(0) }
-    @MainActor func testUnfold1() { unfolding(1) }
-    @MainActor func testUnfold2() { unfolding(2) }
-
-    @MainActor func testMoves() {
-        for place in ["end", "middle"] {
-            for name in ["older", "swap", "ask", "cap", "all"] {
-                let app = launch(0)
-                if place == "middle" { away(app, 2) }
-                say(app, "\(place) \(name)", name)
-                if name != "older" && name != "swap" { say(app, "\(place) \(name) back", name) }
-            }
-        }
-    }
-
-    /// The question folds after the list was scrolled up by less than it takes away, and opens again at the lower end.
-    @MainActor func testAsk() {
-        for (name, dy) in [("a little", 100.0), ("far", 420.0)] {
-            let app = launch(0, ["-ask", "YES"])
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.3)
-            Thread.sleep(forTimeInterval: 0.6)
-            say(app, "up \(name), the question goes", "ask")
-        }
-        let app = launch(0)
-        say(app, "at the end, the question comes", "ask")
-        say(app, "at the end, the question goes", "ask")
-        say(app, "at the end, the question comes with a scroll to the end", "askend")
-        let up = launch(0)
-        away(up, 2)
-        say(up, "in the middle, the question comes with a scroll to the end", "askend")
-    }
+    @MainActor func testPaths0() { paths(0) }
+    @MainActor func testPaths1() { paths(1) }
+    @MainActor func testPaths2() { paths(2) }
 
     /// Rows under the clock when no capsule stands at the top.
     @MainActor func testEdges() {
         for edge in [0, 1, 8, 16] {
-            let app = launch(0, ["-capsules", "0", "-edge", String(edge)])
-            away(app, 1)
+            let app = launch(["-way", "0", "-capsules", "0", "-edge", String(edge)])
+            away(app, 260)
             shot("edge-\(edge)")
         }
     }
 
-    /// The clock over a black page that was pushed over a light one.
+    /// The clock over a black page that was pushed over a light one, in a window that is told to be light.
     @MainActor func testClock() {
-        for way in 0...7 {
+        for way in 0...8 {
             let app = XCUIApplication()
-            app.launchArguments = ["-page", "dark", "-way", String(way)]
+            app.launchArguments = ["-page", "dark", "-root", "light", "-way", String(way)]
             app.launch()
             _ = app.staticTexts["way \(way)"].waitForExistence(timeout: 6)
             Thread.sleep(forTimeInterval: 1)
@@ -111,15 +100,9 @@ final class ProbeTests: XCTestCase {
         }
     }
 
+    /// The conversation page: following, and something comes into its bar.
     @MainActor func testTalk() {
-        for way in 0..<3 {
-            let app = launch(way, ["-page", "chat"])
-            say(app, "talk way\(way) following", "free")
-            say(app, "talk way\(way) held, words come", "held")
-            say(app, "talk way\(way) held, a passage comes", "part")
-            say(app, "talk way\(way) held, a strip comes", "strip")
-            say(app, "talk way\(way) let go", "release")
-            say(app, "talk way\(way) following again", "free")
-        }
+        let app = launch(["-way", "0", "-page", "chat"])
+        for name in ["free", "strip", "strip", "part"] { say(app, "talk following", name) }
     }
 }
