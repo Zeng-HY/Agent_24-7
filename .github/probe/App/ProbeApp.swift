@@ -10,6 +10,7 @@ struct ProbeApp: App {
         WindowGroup {
             switch UserDefaults.standard.string(forKey: "page") {
             case "chat": ChatPage()
+            case "talk": TalkPage()
             case "dark": DarkStart()
             case "final": FinalPage()
             case "glue": GluePage()

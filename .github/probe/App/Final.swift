@@ -228,8 +228,12 @@ struct FinalHome: View {
                 position.scrollTo(y: keeper.scroll.top)
                 keeper.phase = .idle
             }
+            guard !keeper.fingers else { return }
             // The question was opened by its disc: the list goes to its lower end with it. [home] has sent it there already.
-            if keeper.away || keeper.travels, keeper.gap >= 8, !keeper.fingers { toEnd() }
+            if keeper.away || keeper.travels, keeper.gap >= 8 { return toEnd() }
+            // It lies there already, and sticks to the bar again before that grows.
+            (keeper.away, keeper.glides) = (false, true)
+            refresh()
         }
         .onChange(of: state.all) { _, all in
             state.close()
@@ -402,7 +406,10 @@ struct FinalHome: View {
         keeper.away = rest >= 8
         keeper.undrawn = true
         // Rows that are shorter than the ground stand at its lower end and grow upwards into it: they can only be held by that end.
-        guard up > 1 || keeper.whole - keeper.rows > 1 else { return glide(open) }
+        guard up > 1 || keeper.whole - keeper.rows > 1 else {
+            scrollOnce()
+            return glide(open)
+        }
         travel(to: keeper.away ? rest : 0, open)
     }
 
@@ -550,7 +557,7 @@ struct FinalHome: View {
         }
         // Nothing is seen of it: the rows stand at the lower end of the ground, and the list lies there, or the rows are higher than it.
         if keeper.gap < 8 || keeper.whole > ground, ground != glass { ground = glass }
-        if keeper.whole >= glass { scrollOnce() }
+        if keeper.whole >= glass, !keeper.away { scrollOnce() }
         askForRows()
         refresh()
     }

@@ -29,7 +29,7 @@ print(found[0]["udid"] if found else "")' "$runtime" "$SHOT_DEVICES")
   # Nothing in the loop may read the list of steps instead of the loop itself.
   while read -r suite away rows title; do
     page=final
-    case "$suite" in glue | menu) page=$suite ;; esac
+    case "$suite" in glue | menu | talk) page=$suite ;; esac
     # The one before must be gone first, or its last word would count for this one.
     xcrun simctl terminate "$udid" probe.teleply.Probe </dev/null >/dev/null 2>&1 || true
     rm -f "$out/done"
@@ -77,6 +77,7 @@ computer 0 0 another computer
 more 0 0 further lines
 more 520 0 further lines in the middle
 all 0 0 all and back
+talk 0 0 conversation
 begins 0 0 begun with a conversation
 glue 0 0 system
 menu 0 0 menu
