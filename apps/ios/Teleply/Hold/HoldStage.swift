@@ -78,6 +78,9 @@ struct Held {
         guard let what = target.what, case let .app(app) = choice, app != what.app else { return target.what }
         return what.given(to: app)
     }
+
+    /// Nothing said brings the small menu: the finger is where it was, and there is something to choose.
+    var hasMenu: Bool { destination == target.what && !target.isBar && !target.actions.isEmpty }
 }
 
 /// A private text box per recording. It outlives the finger while that same proposal is still open.
@@ -130,6 +133,7 @@ final class HoldStage {
     var other: HeldWords?
     /// Said by the bar for three seconds, then nil again. Only the hold sets it.
     private(set) var note: HoldNote?
+    @ObservationIgnored private var began = Date.distantPast
     @ObservationIgnored private var ended = Date.distantPast
 
     @ObservationIgnored weak var model: AppModel?
@@ -220,6 +224,7 @@ final class HoldStage {
         finding = nil
         owner = (model.scope, model.device?.id, model.account?.email)
         busy = true
+        began = Date()
         holding = target.id
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let item = Held(target: target, frame: frame, start: start, choices: choices(target, model))
@@ -301,7 +306,7 @@ final class HoldStage {
     func move(_ point: CGPoint) {
         guard var item = held, item.phase == .speaking else { return }
         let distance = hypot(point.x - item.start.x, point.y - item.start.y)
-        let index = distance > 12 ? plan(for: item).slot(at: point) : nil
+        let index = distance > 30 ? plan(for: item).slot(at: point) : nil
         let next = index.map { item.choices[$0] }
         guard next != item.choice else { return }
         item.choice = next
@@ -310,7 +315,7 @@ final class HoldStage {
     }
 
     func release(interrupted: Bool = false) {
-        guard var item = held else { return }
+        guard let item = held else { return }
         guard let model, sameOwner(model) else { dismiss(); return }
         if item.phase == .menu {
             if interrupted { dismiss() }
@@ -319,7 +324,6 @@ final class HoldStage {
         let words = heard.trimmingCharacters(in: .whitespacesAndNewlines)
         if interrupted {
             guard !words.isEmpty else { dismiss(); return }
-            item.choice = nil
         }
         if item.choice == .drop {
             dismiss()
@@ -332,7 +336,8 @@ final class HoldStage {
             // A recognizer without a live request may have placed its final words synchronously.
             let final = recording?.spoken.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             send(final.isEmpty ? words : final, item, model)
-        } else if levels.filter({ $0 > 0.25 }).count >= 3 {
+        // A lift before 0.6 seconds is for the menu. Noise in the room is no reason to wait.
+        } else if Date().timeIntervalSince(began) >= 0.6, levels.filter({ $0 > 0.25 }).count >= 3 {
             holding = nil
             held?.phase = .waiting
             recording?.input.finish()
@@ -340,16 +345,23 @@ final class HoldStage {
             timer = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(2500)) } catch { return }
                 guard let self, self.held?.phase == .waiting, !Task.isCancelled else { return }
-                self.dismiss()
-                self.show(L("没听清"))
+                if item.hasMenu {
+                    self.stopListening()
+                    self.holding = item.target.id
+                    self.held?.phase = .menu
+                } else {
+                    self.dismiss()
+                    self.show(L("没听清"))
+                }
             }
         } else {
             stopListening()
-            if item.destination != item.target.what || item.target.isBar || item.target.actions.isEmpty {
-                end()
-                typed = HeldWords(target: item.destination, text: "")
-            } else {
+            if item.hasMenu {
                 held?.phase = .menu
+            } else {
+                end()
+                // On a bar that is a tap, on another assistant the keyboard for it. Anywhere else nothing was meant (design §6.4).
+                if item.target.isBar || item.destination != item.target.what { typed = HeldWords(target: item.destination, text: "") }
             }
         }
     }
@@ -440,6 +452,9 @@ final class HoldStage {
     }
 
     // MARK: One finger does one thing (design §2.7)
+
+    /// The finger stayed where it came down. For the small menu, which stands while [busy] is still true.
+    var stayed: Bool { !spent }
 
     func fingerDown() {
         touched = true

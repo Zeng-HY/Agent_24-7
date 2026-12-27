@@ -9,9 +9,19 @@ struct BlackBar<Top: View, Row: View>: View {
     @ViewBuilder let row: Row
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(BarButtons.self) private var buttons: BarButtons?
-    @State private var room = BarRoom()
+    private let low: Bool
+    @State private var room = BarRoom(gap: BarRoom.resting)
     @State private var rowHeight = Look.barRow
-    @State private var wanted: CGFloat = 0
+    @State private var wanted: CGFloat
+
+    /// [start]: how tall the part above the row begins, so that a bar that takes the place of another one grows on from there. [low]:
+    /// its lower end stays where it is, for lines that come on top.
+    init(from start: CGFloat = 0, low: Bool = false, @ViewBuilder top: () -> Top, @ViewBuilder row: () -> Row) {
+        self.low = low
+        self.top = top()
+        self.row = row()
+        _wanted = State(initialValue: start)
+    }
 
     private var panelHeight: CGFloat {
         min(wanted, max(0, room.height - rowHeight - room.gap))
@@ -40,7 +50,7 @@ struct BlackBar<Top: View, Row: View>: View {
         .padding(.horizontal, Look.side)
         .frame(maxWidth: .infinity)
         .padding(.bottom, room.gap)
-        .animation(still ? nil : Look.grow, value: panelHeight)
+        .onChange(of: panelHeight, initial: true) { _, now in buttons?.panel = now }
         .background { BarWindow(room: $room).allowsHitTesting(false) }
         .accessibilityElement(children: .contain)
     }
@@ -50,8 +60,13 @@ struct BlackBar<Top: View, Row: View>: View {
             VStack(spacing: 0) { top }
                 .environment(\.barPanel, true)
                 .frame(maxWidth: .infinity)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { wanted = $0 }
+                // In a transaction of its own: the page under the bar gives it the room in the same movement. An animation on the bar
+                // alone would leave the page to jump.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    withAnimation(still ? nil : Look.grow) { wanted = height }
+                }
         }
+        .defaultScrollAnchor(low ? .bottom : nil)
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.never)
         .frame(height: panelHeight, alignment: .bottom)
@@ -69,6 +84,8 @@ struct BlackBar<Top: View, Row: View>: View {
     @ObservationIgnored private var places: [UUID: Place] = [:]
     /// Where the bottom row begins. A button that has scrolled out of the panel above still has a place, behind the row.
     @ObservationIgnored var row: CGFloat = 0
+    /// The last height above the row, where a replacement bar starts to grow.
+    @ObservationIgnored var panel: CGFloat = 0
 
     func stand(_ id: UUID, _ frame: CGRect?, panel: Bool) { places[id] = frame.map { Place(frame: $0, panel: panel) } }
     func hit(_ point: CGPoint) -> Bool {
@@ -127,6 +144,8 @@ private struct BarPress: PrimitiveButtonStyle {
 }
 
 private struct BarRoom: Equatable, Sendable {
+    /// The last gap measured at the bottom of the screen with the keyboard down.
+    @MainActor static var resting: CGFloat = 0
     var height: CGFloat = 600
     var gap: CGFloat = 0
 }
@@ -168,6 +187,7 @@ private struct BarWindow: UIViewRepresentable {
             let bottom = window.safeAreaInsets.bottom
             let covered = max(bottom, window.keyboardLayoutGuide.layoutFrame.height)
             let gap: CGFloat = covered > bottom ? 8 : (bottom == 0 && UIDevice.current.userInterfaceIdiom == .phone ? 14 : 0)
+            if covered <= bottom { BarRoom.resting = gap }
             let value = BarRoom(height: window.bounds.height - window.safeAreaInsets.top - covered, gap: gap)
             guard previous != value else { return }
             previous = value

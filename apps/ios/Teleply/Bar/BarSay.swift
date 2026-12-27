@@ -5,6 +5,10 @@ import TeleplyState
 struct BarSay: View {
     let model: AppModel
     let words: SayBox.Words
+    /// The words stood on the other page a moment ago: here they are as high from the start.
+    var arrives = false
+    private static var last: (id: String, height: CGFloat) = ("", 0)
+    @Environment(BarButtons.self) private var buttons
     @Environment(HoldStage.self) private var stage
 
     private var name: String {
@@ -26,7 +30,7 @@ struct BarSay: View {
     }
 
     var body: some View {
-        BlackBar {
+        BlackBar(from: arrives && Self.last.id == words.id ? Self.last.height : buttons.panel) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     AgentDisc(app: words.target.app, size: 36, onBlack: true)
@@ -36,7 +40,7 @@ struct BarSay: View {
                 if !quote.isEmpty {
                     Text(verbatim: quote).scaledFont(13).foregroundStyle(Look.onBlackDim).lineLimit(1)
                 }
-                transcript.environment(\.barWords, true)
+                transcript
                 if case .failed(let reason) = words.stage {
                     Text(verbatim: reason).scaledFont(16).foregroundStyle(Look.danger)
                 }
@@ -44,6 +48,7 @@ struct BarSay: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 18)
             .padding(.top, 14)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { Self.last = (words.id, $0) }
         } row: {
             controls.padding(.horizontal, 16)
         }

@@ -106,6 +106,9 @@ struct AttachButton: View {
     let enabled: Bool
     var onNew = false
     var onBlack = false
+    /// While the picker is up or photos are still coming in, its owner must stay or the picker goes with it.
+    var picking: Binding<Bool> = .constant(false)
+    @State private var importing = 0
     @State private var photos: [PhotosPickerItem] = []
     @State private var photosShown = false
     @State private var filesShown = false
@@ -165,18 +168,34 @@ struct AttachButton: View {
             let picked = photos
             photos = []
             guard !picked.isEmpty else { return }
-            Task { await importPhotos(picked) }
+            importing += 1
+            Task {
+                await importPhotos(picked)
+                importing -= 1
+            }
         }
         .fileImporter(isPresented: $filesShown, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
-            Task { await importFiles(urls) }
+            importing += 1
+            Task {
+                await importFiles(urls)
+                importing -= 1
+            }
         }
         .fullScreenCover(isPresented: $cameraShown) {
             CameraPicker { image in
                 guard let image else { return }
-                Task { await importShot(image) }
+                importing += 1
+                Task {
+                    await importShot(image)
+                    importing -= 1
+                }
             }
             .ignoresSafeArea()
+        }
+        .onChange(of: photosShown || filesShown || cameraShown || importing > 0) { _, now in picking.wrappedValue = now }
+        .onDisappear {
+            if !(photosShown || filesShown || cameraShown) { picking.wrappedValue = false }
         }
     }
 

@@ -2,11 +2,24 @@ import SwiftUI
 import TeleplyModel
 import TeleplyState
 
+/// What stands above the black bar, and whether the card stands in its place. While something is held all of it stays as it was when
+/// the finger came down (design §3.9): words that go out meanwhile would bring the card back under that finger.
+private struct AboveShot {
+    let record: DeskRecord?
+    let lost: [Submission]
+    let speaks: Bool
+    let card: Bool
+}
+
 /// The input area (spec 4.3, 8.1; Android InputArea), top to bottom: what waits or runs, the queue tray, what never reached the
 /// computer, then the input card. It has no background of its own: messages slide away behind the card (the page puts it in a
 /// bottom safe-area bar). Where the computer keeps a record of the conversation (遥应二代), what waits, what runs and what was
 /// not read yet come from that (DeskAbove).
 struct InputArea: View {
+    @State private var stood = Stood<ChatKey?, AboveShot>()
+    @State private var picking = false
+    /// Which of the two stands here now. They trade places in an animation of their own.
+    @State private var stands: Bool?
     let model: AppModel
     /// The end of the conversation is on the screen, and with it a waiting card.
     var seen = false
@@ -27,22 +40,27 @@ struct InputArea: View {
         // Words the computer keeps until the assistant takes them are not a send that failed: they stand in [DeskAbove].
         let lost = unsent(chat.submissions, now: now).filter { !keptThere($0, rec, now: now) }
         if newLook, let stage {
+            let app: String = chat.key?.app ?? model.app
+            let speaks: Bool = pageBarSpeaks(model, stage, beside: homeBeside)
+            let card: Bool = (typing.wrappedValue && !speaks)
+                || isNewPage(model.chat?.id) || !model.offersSend(app)
+            let shot = stood.shown(AboveShot(record: rec, lost: lost, speaks: speaks, card: card), of: chat.key,
+                                   still: stage.busy || model.screen != .reading)
             VStack(spacing: 8) {
                 Group {
-                    if let rec {
+                    if let rec = shot.record {
                         DeskAbove(model: model, rec: rec, seen: seen, onAsk: onAsk)
                     } else {
                         if !seen { AskBar(model: model, onAsk: onAsk) }
                         QueueTray(model: model)
                         SteerWaitBar(model: model)
                     }
-                    ForEach(lost.prefix(2)) { UnsentBar(model: model, record: $0) }
+                    ForEach(shot.lost.prefix(2)) { UnsentBar(model: model, record: $0) }
                 }
                 .padding(.horizontal, Look.side)
-                pageInput(chat, stage)
+                pageInput(chat, app, shot)
             }
             .frame(maxWidth: 820)
-            .animation(.easeOut(duration: 0.2), value: chat.submissions.first?.label)
         } else {
             VStack(spacing: 8) {
                 if let rec {
@@ -66,29 +84,30 @@ struct InputArea: View {
         }
     }
 
-    private func pageInput(_ chat: ChatModel, _ stage: HoldStage) -> some View {
-        let app: String = chat.key?.app ?? model.app
-        let speaks: Bool = pageBarSpeaks(model, stage, beside: homeBeside)
-        let card: Bool = (typing.wrappedValue && !speaks)
-            || isNewPage(model.chat?.id) || !model.offersSend(app)
+    private func pageInput(_ chat: ChatModel, _ app: String, _ shot: AboveShot) -> some View {
         let saved: JSONValue = model.workspace.saved
         let files = PageAttachments(key: model.workspace.key, ready: model.workspace.ready,
                                     uploads: saved["uploads"].array.count, references: saved["references"].array.count)
         return ZStack(alignment: .bottom) {
-            if card {
+            if stands ?? shot.card {
                 ComposerCard(model: model, focus: typing.wrappedValue && !quiet,
-                             rested: { typing.wrappedValue = false }, keys: { keys = $0 })
+                             rested: { typing.wrappedValue = false }, keys: { keys = $0 }, picking: $picking)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
                     .transition(.opacity)
             } else {
-                PageBar(model: model, typing: typing) {
-                    AttachButton(model: model, app: app, enabled: model.workspace.ready, onBlack: true)
+                PageBar(model: model, typing: typing, picking: picking) {
+                    AttachButton(model: model, app: app, enabled: model.workspace.ready, onBlack: true, picking: $picking)
                 }
                 .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: card)
+        .onChange(of: shot.card, initial: true) { old, now in
+            // In a transaction of its own, as in BlackBar: the page gives it the room in the same movement. An animation on this area alone
+            // would leave the messages to jump.
+            if old == now { stands = now } else { withAnimation(.easeInOut(duration: 0.2)) { stands = now } }
+        }
+        .onChange(of: chat.key) { picking = false }
         .onChange(of: files) { old, next in
             // Restoring another conversation's saved attachments is not a tap on the plus.
             if old.key == next.key, next.key == chat.key, old.ready, next.ready,
@@ -96,7 +115,7 @@ struct InputArea: View {
                 typing.wrappedValue = true
             }
         }
-        .onChange(of: speaks) { _, now in
+        .onChange(of: shot.speaks) { _, now in
             if now { quiet = typing.wrappedValue && !keys }
         }
         .onChange(of: typing.wrappedValue) { _, now in
@@ -121,6 +140,7 @@ struct InputArea: View {
 /// that text. Never got there (电脑没收到): 重发 under its own request id, which the computer de-duplicates. 恢复草稿 puts it back
 /// in the box; 移除 takes the record away. Nothing is sent again by itself.
 private struct UnsentBar: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let model: AppModel
     let record: Submission
 
@@ -161,6 +181,7 @@ private struct UnsentBar: View {
     private func actions(chat: ChatModel, missing: Bool, box: String, imageModel: JSONValue?) -> some View {
         if let imageModel {
             Button(LF("换成 %@ 再发", imageModel["name"].string())) {
+                guard stage?.tapsAllowed != false else { return }
                 chat.resendWithModel(record, provider: imageModel["provider"].string(), model: imageModel["model"].string())
             }
             .buttonStyle(PillStyle(kind: .text, minHeight: 36))
@@ -168,24 +189,36 @@ private struct UnsentBar: View {
         }
         if !box.isEmpty {
             let shown = box.count > 8 ? String(box.prefix(8)) + "…" : box
-            Button("换掉电脑上的「\(shown)」再发") { chat.resendReplacing(record) }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .disabled(chat.submitting || !chat.control.available)
-                .accessibilityLabel(Text("换掉电脑上 Claude 输入框里的「\(box)」，再发这条消息"))
+            Button("换掉电脑上的「\(shown)」再发") {
+                guard stage?.tapsAllowed != false else { return }
+                chat.resendReplacing(record)
+            }
+            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+            .disabled(chat.submitting || !chat.control.available)
+            .accessibilityLabel(Text("换掉电脑上 Claude 输入框里的「\(box)」，再发这条消息"))
         }
         if missing {
             // The same request id and the same request body go again; the computer de-duplicates by both.
-            Button("重发") { chat.resend(record) }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .disabled(chat.control.sendDisabled || chat.submitting || !(chat.control.available || sendsWhileAway(record.app)))
-                .accessibilityLabel(Text("用原来的请求编号重发这条消息"))
+            Button("重发") {
+                guard stage?.tapsAllowed != false else { return }
+                chat.resend(record)
+            }
+            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+            .disabled(chat.control.sendDisabled || chat.submitting || !(chat.control.available || sendsWhileAway(record.app)))
+            .accessibilityLabel(Text("用原来的请求编号重发这条消息"))
         }
-        Button("恢复草稿") { chat.restoreAndRemove(record) }
-            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-            .disabled(chat.submitting || !chat.draft.isEmpty)
-        Button("移除") { chat.dismiss(record) }
-            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-            .accessibilityLabel(Text("移除这条没发出去的记录"))
+        Button("恢复草稿") {
+            guard stage?.tapsAllowed != false else { return }
+            chat.restoreAndRemove(record)
+        }
+        .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+        .disabled(chat.submitting || !chat.draft.isEmpty)
+        Button("移除") {
+            guard stage?.tapsAllowed != false else { return }
+            chat.dismiss(record)
+        }
+        .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+        .accessibilityLabel(Text("移除这条没发出去的记录"))
     }
 }
 
@@ -336,6 +369,9 @@ struct ComposerCard: View {
     var focus = false
     var rested: (() -> Void)? = nil
     var keys: ((Bool) -> Void)? = nil
+    var picking: Binding<Bool> = .constant(false)
+    @Environment(HoldStage.self) private var stage: HoldStage?
+    @Environment(\.newLook) private var newLook
     @Environment(\.phoneScheme) private var phoneScheme
     @State private var restTask: Task<Void, Never>?
     @State private var text = ""
@@ -465,7 +501,14 @@ struct ComposerCard: View {
         .onChange(of: focus) { _, now in
             if now, chat.ready { focused = true }
         }
-        .onDisappear { restTask?.cancel() }
+        .onChange(of: picking.wrappedValue) { _, now in if !now { scheduleRest() } }
+        .onChange(of: voice.active) { _, now in stage?.dictating = now }
+        // What was said may still be on its way, or its line offers to try once more. Both live in this card.
+        .onChange(of: voice.active || voice.pending || voice.pill != nil) { _, now in if !now { scheduleRest() } }
+        .onDisappear {
+            restTask?.cancel()
+            stage?.dictating = false
+        }
         .onChange(of: chat.focus) { focused = true }
         // A file or 本轮差异 goes over the page: the keyboard goes first, or it comes back over the card on return
         // (0.4.0 screenshots: the card stayed under the keyboard).
@@ -516,7 +559,8 @@ struct ComposerCard: View {
         let key: ChatKey? = model.conversation.key
         restTask = Task {
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled, model.conversation.key == key, !focused, !voice.active,
+            guard !Task.isCancelled, model.conversation.key == key, !focused, !picking.wrappedValue,
+                  !voice.active, !voice.pending, voice.pill == nil,
                   text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   model.conversation.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   confirming == nil, !actionsShown, confirmingCompactKey == nil, goalSheetKey == nil,
@@ -540,11 +584,11 @@ struct ComposerCard: View {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
                     row
-                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready).guideTip(.picture) }
+                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready, picking: picking).guideTip(.picture) }
                 }
             } else {
                 HStack(spacing: 4) {
-                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready).guideTip(.picture) }
+                    if showsAttach { AttachButton(model: model, app: app, enabled: model.workspace.ready, picking: picking).guideTip(.picture) }
                     row
                 }
             }
@@ -789,15 +833,17 @@ struct ComposerCard: View {
     /// and the menu are exactly what they always were.
     @ViewBuilder
     private func sendButton(tapQueues: Bool, steers: Bool, queues: Bool, enabled: Bool) -> some View {
+        let arrow: Color = newLook ? Look.desk : Palette.onAccent
+        let fill: Color = newLook ? Look.ink : Palette.accent
         let button = Button {
             if enabled { triggerSend(queue: tapQueues) }
         } label: {
             Image(systemName: "arrow.up")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(enabled ? Palette.onAccent : Palette.muted)
+                .foregroundStyle(enabled ? arrow : Palette.muted)
                 .opacity(model.conversation.submitting ? 0.5 : 1)
                 .frame(width: 40, height: 40)
-                .background(enabled ? Palette.accent : Palette.controlFill, in: Circle())
+                .background(enabled ? fill : Palette.controlFill, in: Circle())
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }

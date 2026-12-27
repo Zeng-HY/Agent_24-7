@@ -15,7 +15,15 @@ struct HomeBar: View {
     @State private var buttons = BarButtons()
     @State private var boundary: CGFloat = 0
     @State private var questionHeight: CGFloat = 0
-    @State private var held: [HomeAsk]?
+    @Environment(\.verticalSizeClass) private var height
+
+    /// What stands on the bar. While a finger holds something, or a page slides over this one or away from it, that stays (design §2.7, §3.9).
+    private struct Shown {
+        let asks: [HomeAsk]
+        let words: SayBox.Words?
+        let line: BarWords?
+    }
+    @State private var stood = Stood<String?, Shown>()
 
     private var pending: HeldWords? {
         guard let typed = stage.typed, barPlace(model, beside: beside, about: typed.target) == .home else { return nil }
@@ -28,15 +36,18 @@ struct HomeBar: View {
     }
 
     var body: some View {
-        let asks = held ?? model.home.asks
-        let ask = speaking == nil ? expanded(asks) : nil
+        let mine = barPlace(model, beside: beside, about: nil) == .home
+        let shown = stood.shown(Shown(asks: model.home.asks, words: speaking, line: mine ? barLine(model, stage) : nil),
+                                of: model.device?.id, still: stage.busy || slides)
+        let asks = shown.asks, words = shown.words
+        let ask = words == nil ? expanded(asks) : nil
         VStack(spacing: 0) {
-            if let words = speaking {
+            if let words {
                 BarSay(model: model, words: words)
             } else if state.typing {
                 editor
             } else {
-                resting(asks, ask)
+                resting(asks, ask, line: shown.line)
             }
         }
         .environment(state)
@@ -48,8 +59,7 @@ struct HomeBar: View {
         .animation(still ? nil : Look.grow, value: stage.holding == "bar")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.bar")
-        .onChange(of: stage.busy) { _, busy in held = busy ? asks : nil }
-        .onChange(of: model.device?.id) { held = nil }
+        .onChange(of: ask == nil, initial: true) { _, none in if none { state.questionHeight = 0 } }
         .onChange(of: pending?.id, initial: true) { accept() }
         .onChange(of: asks.map(\.id)) {
             if let chosen = state.asking, !asks.contains(where: { $0.id == chosen }) { state.asking = nil }
@@ -59,12 +69,12 @@ struct HomeBar: View {
     private func expanded(_ asks: [HomeAsk]) -> HomeAsk? {
         guard !state.all, !state.typing, !state.scrolledAway else { return nil }
         let ready = asks.filter { !$0.record.cards.isEmpty }
-        guard let ask = ready.first(where: { $0.id == state.asking }) ?? ready.first,
+        guard let ask = ready.first(where: { $0.id == state.asking }) ?? (height == .compact ? nil : ready.first),
               ask.record.cards.first?.qid != state.foldedByHand else { return nil }
         return ask
     }
 
-    private func resting(_ asks: [HomeAsk], _ ask: HomeAsk?) -> some View {
+    private func resting(_ asks: [HomeAsk], _ ask: HomeAsk?, line: BarWords?) -> some View {
         var others = asks.filter { $0.id != ask?.id }
         if ask == nil, let index = others.firstIndex(where: { $0.id == state.asking }) {
             let chosen = others.remove(at: index)
@@ -72,15 +82,18 @@ struct HomeBar: View {
         }
         // The first two already stand in the question's heading.
         let discs = Array(others.dropFirst(ask == nil ? 0 : 2).prefix(3))
-        return BlackBar {
+        return BlackBar(from: buttons.panel, low: state.all) {
             if let ask {
                 BarAnswers(model: model, ask: ask, others: others)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        questionHeight = $0
+                        state.questionHeight = $0
+                    }
             } else if state.all, !state.find.isEmpty {
                 BarFind(model: model, text: state.find, limit: 8) { state.find = "" }
             }
         } row: {
-            HomeRow(model: model, state: state, discs: discs)
+            HomeRow(model: model, state: state, discs: discs, line: line)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("black.bar")).minY } action: { boundary = $0 }
         }
     }
@@ -127,11 +140,13 @@ struct HomeBar: View {
             guard speaking == nil else { return }
             let scrolls = ask != nil && questionHeight > boundary + 1
             if state.all || state.typing || scrolls, value.startLocation.y < boundary { return }
-            if dy <= -44, !state.all {
+            if dy <= -44, !state.all, !state.typing {
                 state.turn(toAll: true)
             } else if dy >= 36 {
-                if state.typing { state.rest() }
-                else if state.all { state.turn(toAll: false) }
+                if state.typing {
+                    // In a box with words a finger moves the cursor and chooses.
+                    if (state.all ? state.find : state.words).isEmpty { state.rest() }
+                } else if state.all { state.turn(toAll: false) }
                 else if let card = ask?.record.cards.first { state.foldedByHand = card.qid }
             }
         }
@@ -142,6 +157,8 @@ private struct HomeRow: View {
     let model: AppModel
     let state: HomeState
     let discs: [HomeAsk]
+    let line: BarWords?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.homeBeside) private var beside
 
     @ScaledMetric private var readable: CGFloat = 106
@@ -166,11 +183,8 @@ private struct HomeRow: View {
                     .accessibilityLabel(Text("新建对话"))
                     .accessibilityIdentifier("home.new")
             }
-            if barPlace(model, beside: beside, about: nil) == .home {
-                BarLine(model: model) { middle }
-            } else {
-                middle
-            }
+            BarLine(model: model, line: line, minds: barPlace(model, beside: beside, about: nil) == .home,
+                    tap: { state.typing = true }) { middle }
             if state.all {
                 if !state.find.isEmpty {
                     Button { state.find = "" } label: { symbol("xmark") }.accessibilityLabel(Text("清空"))
@@ -191,7 +205,8 @@ private struct HomeRow: View {
             Text(verbatim: draft.isEmpty ? prompt : draft)
                 .scaledFont(17)
                 .foregroundStyle(draft.isEmpty ? Look.onBlackDim : Look.onBlack)
-                .lineLimit(draft.isEmpty ? nil : 2)
+                .lineLimit(draft.isEmpty && !typeSize.isAccessibilitySize ? 1 : 2)
+                .minimumScaleFactor(draft.isEmpty ? 0.8 : 1)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 6)
@@ -216,6 +231,7 @@ private struct HomeRow: View {
 
     private func disc(_ ask: HomeAsk) -> some View {
         Button {
+            guard state.settled else { return }
             if ask.record.cards.isEmpty {
                 model.open(ask.item)
             } else {

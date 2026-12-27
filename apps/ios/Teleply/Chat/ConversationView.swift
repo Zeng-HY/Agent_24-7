@@ -10,6 +10,14 @@ import TeleplyState
 /// window its title bar's leading button folds the list away (11-27). From a computer that has 遥应二代 what runs, what waits
 /// and what was not read yet come from its own record of the conversation (DeskCards.swift), not from the source's state.
 struct ConversationView: View {
+    /// What the page draws of the conversation.
+    private struct PageShot {
+        let messages: [Message]
+        let control: Control
+        let record: DeskRecord?
+        let submissions: [Submission]
+    }
+
     let model: AppModel
     /// The window is wide enough for the list beside this conversation (iPad, 11-27): only then is the list's fold
     /// button in this page's title bar.
@@ -17,6 +25,14 @@ struct ConversationView: View {
     /// 对话列表收起 (11-27), kept by the window (RootView); the title bar's button toggles it.
     @Binding var listCollapsed: Bool
     @Environment(\.newLook) private var newLook
+    @Environment(HoldStage.self) private var stage: HoldStage?
+    @State private var stood = Stood<ChatKey?, PageShot>()
+    @State private var behind = false
+    /// Where the page lies, for [stay] alone: nothing is drawn anew for it.
+    private final class Place { var gap: CGFloat = 0 }
+    @State private var place = Place()
+    /// Something was just unfolded or folded by a tap, or is still being read for it.
+    @State private var unfolding: Task<Void, Never>?
     @State private var typing = false
     @State private var dark = false
     @State private var frame = CGRect.zero
@@ -53,18 +69,27 @@ struct ConversationView: View {
     /// A grey note tapped in an answer: its whole reason shows over the page (§6.4).
     @State private var answerReason: FileNote?
 
+    /// A finger holds something, or the page slides away: until that is over it stays as it is.
+    private var held: Bool { newLook && (stage?.busy == true || model.screen != .reading) }
+
     var body: some View {
-        let control = model.conversation.control
-        let rec = model.desk.record(of: model.conversation.key)
+        let chat: ChatModel = model.conversation
+        let live = PageShot(messages: model.messages, control: chat.control, record: model.desk.record(of: chat.key),
+                            submissions: chat.submissions)
+        let shot: PageShot = newLook ? stood.shown(live, of: chat.key, still: held) : live
+        let control: Control = shot.control
+        let rec: DeskRecord? = shot.record
         // Each by itself and with its type: inside the page's long chain below they cost the compiler over a minute.
         let works: Bool = rec?.works ?? control.running
+        // The paper is right from the first frame on; what stands on it waits for the messages.
+        let black: Bool = (rec ?? model.openRecord)?.works ?? control.running
         let asks: Bool = rec.map { !$0.cards.isEmpty } ?? control.questions
         let state: JSONValue = rec.map { besideDesk(control.raw, app: $0.app) } ?? control.raw
         let approving: Bool? = rec.map { $0.cards.first?.kind == "approval" }
         // The roles, the pictures sent with messages as the computer kept them (state `images`; web
         // message-projection.js) and the waiting cards, worked out again only when they change.
         let folds: StepFolds = model.folds(of: model.conversation.key)
-        let timeline = memo.update(messages: model.messages, app: model.app, cardsApp: model.conversation.key?.app ?? model.app,
+        let timeline = memo.update(messages: shot.messages, app: model.app, cardsApp: model.conversation.key?.app ?? model.app,
                                    raw: state, running: works, asking: asks, approving: approving, catalog: model.catalog, folds: folds)
         // The steps under way: read above the end of the page they do not close when the assistant is through with them.
         let under: String = timeline.under, aside: Bool = !reading.following
@@ -72,11 +97,15 @@ struct ConversationView: View {
         let askPlace: String = rec == nil ? "interactions" : "desk-card"
         let saysNotice: Bool = !newLook && rec != nil && (!wide || column.collapsed)
         let madeItem: DeskItem? = newLook && rec?.works == false && rec?.made.isEmpty == false ? model.openItem : nil
-        let lastAnswer: String? = madeItem == nil ? nil : lastAnswerID(timeline.roles)
+        let lastAnswer: String? = madeItem == nil ? nil : lastAnswerID(timeline.roles, shot.messages)
         // The steps of the turn that runs stand above the input; in the conversation they come when it is over.
-        let above: String? = rec.flatMap { $0.works && $0.plan != nil ? planOfTurn(model.messages) : nil }
+        let above: String? = rec.flatMap { $0.works && $0.plan != nil ? planOfTurn(shot.messages) : nil }
         let busy = model.busy
-        let actions = MessageActions(select: { message in model.whole(message) { selecting = $0 } }, expand: { model.expand($0) },
+        let expand: (Message) -> Void = { message in
+            model.expand(message)
+            stage?.unfolds()
+        }
+        let actions = MessageActions(select: { message in model.whole(message) { selecting = $0 } }, expand: expand,
                                      diff: { model.workspace.diff($0) }, files: { model.workspace.filesOf(message: $0) },
                                      thread: { model.openCreated($0) }, picture: { await model.workspace.sentPicture($0, whole: $1) },
                                      thumb: { await model.workspace.answerThumb($0, width: $1) },
@@ -88,9 +117,9 @@ struct ConversationView: View {
         // Sends still on their way that the record does not show yet (Android outbox). 0.6.5: a send taken by the
         // computer (已接收 etc.) stays here until the record has it, so it no longer disappears for 88 seconds while
         // Codex compacts a long conversation. While the page is still being read, only what goes out now is known to be missing.
-        let all: [Submission] = model.conversation.submissions
-        let submissions: [Submission] = busy && model.messages.isEmpty ? all.filter { $0.label == "提交中" } : all
-        let outbox: [Submission] = besideQueue(outboxSends(submissions, messages: model.messages,
+        let all: [Submission] = shot.submissions
+        let submissions: [Submission] = busy && shot.messages.isEmpty ? all.filter { $0.label == "提交中" } : all
+        let outbox: [Submission] = besideQueue(outboxSends(submissions, messages: shot.messages,
                                                            now: Int64(Date().timeIntervalSince1970 * 1000), olderUnread: model.olderAvailable),
                                                rec, old: control.queued)
         let cards = timeline.cards
@@ -102,7 +131,7 @@ struct ConversationView: View {
                 historyTools
                     .onChange(of: under + (aside ? "|" : ""), initial: true) { if !under.isEmpty { folds.reading(under, aside) } }
                 newFirst
-                ForEach(Array(zip(model.messages, timeline.roles)), id: \.0.id) { message, role in
+                ForEach(Array(zip(shot.messages, timeline.roles)), id: \.0.id) { message, role in
                     if message.id != above {
                         TimelineItem(model: model, message: message, role: role, raw: role.readsState ? control.raw : [:],
                                      pictures: timeline.pictures[message.id] ?? [],
@@ -138,6 +167,7 @@ struct ConversationView: View {
                 }
                 if model.newerAvailable {
                     Button("回到最新") {
+                        guard stage?.tapsAllowed != false else { return }
                         reading = reading.opened(following: true)
                         model.latest()
                     }
@@ -168,7 +198,7 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollPosition($position, anchor: .top)
-        .defaultScrollAnchor(reading.following ? .bottom : .top, for: .sizeChanges)
+        .defaultScrollAnchor(reading.following && !held ? .bottom : .top, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         // Near the bottom: the end of what shows above the input card is within 48 points of the content's end. 11-17,
         // measured on iOS 26.5: containerSize is only the height between the bars (606 of 956) while contentOffset is
@@ -181,13 +211,14 @@ struct ConversationView: View {
             nearBottom = bottom
             probe(bottom ? "near" : "far")
         }
-        // Probe only: the scroll view's own numbers, to see how it measures its bottom (11-17).
+        // The scroll view's own numbers: how much of the page is still below the glass, and the probe line (11-17).
         .onScrollGeometryChange(for: ProbeGeometry.self) { geometry in
             ProbeGeometry(offset: Int(geometry.contentOffset.y), size: Int(geometry.contentSize.height),
                           box: Int(geometry.containerSize.height), top: Int(geometry.contentInsets.top),
                           bottom: Int(geometry.contentInsets.bottom), seenTop: Int(geometry.visibleRect.minY),
                           seenBottom: Int(geometry.visibleRect.maxY))
         } action: { _, value in
+            place.gap = CGFloat(value.size - value.seenBottom + value.bottom)
             if probing { geo = value }
         }
         // The fingers themselves decide: starting to drag stops following at once (a programmatic scroll into
@@ -198,6 +229,7 @@ struct ConversationView: View {
             if next == .tracking || next == .interacting {
                 reading = reading.dragged()
             } else if next == .idle, nearBottom {
+                if held || unfolding != nil { behind = true; return }
                 reading = reading.opened(following: true)
                 position.scrollTo(edge: .bottom)
                 probe("idle↓")
@@ -205,12 +237,22 @@ struct ConversationView: View {
         }
         .background(Palette.page)
         .overlay(alignment: .top) { if probing { probeLine } }
-        .onAppear { probe("appear") }
-        .onDisappear { probe("gone") }
+        .onAppear {
+            probe("appear")
+            if newLook { stage?.unfolds = { stay() } }
+            // A file slid over the page while something was still unfolding: it is waited for anew.
+            if unfolding != nil { stay() }
+        }
+        .onDisappear {
+            unfolding?.cancel()
+            probe("gone")
+        }
+        .onChange(of: held) { _, now in if !now { catchUp() } }
         .safeAreaBar(edge: .top) {
             VStack(alignment: .leading) {
                 if let chat = model.chat, chat.branchLabel != nil, !chat.parent.isEmpty {
                     Button(chat.parentTitle.isEmpty ? L("返回主对话") : LF("返回主对话 · %@", chat.parentTitle)) {
+                        guard stage?.tapsAllowed != false else { return }
                         model.openParent()
                     }
                 }
@@ -244,11 +286,11 @@ struct ConversationView: View {
         .onChange(of: model.conversation.sent) {
             guard $0 > 0 else { return }
             reading = reading.sent()
-            withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(edge: .bottom) }
+            toEnd()
             probe("sent↓")
         }
         .onChange(of: model.messages.first?.id) { keepPlace() }
-        .modifier(PageLook(model: model, works: works, typing: $typing, dark: $dark, frame: $frame))
+        .modifier(PageLook(model: model, works: black, typing: $typing, dark: $dark, frame: $frame))
         .sheet(item: $sideChatLaunch) { SideChatSheet(model: model, initialQuote: $0.quote) }
         .sheet(item: $selecting) { message in SelectTextSheet(text: MarkdownReader.tidy(message.text)) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
@@ -260,6 +302,7 @@ struct ConversationView: View {
         // A file an answer links to opens its page, to look at or save (web: the link downloads it). A newer
         // computer's entry opens its own page with that very row; a grey note shows its whole reason (§6.1, §6.4).
         .environment(\.openURL, OpenURLAction { url in
+            guard stage?.tapsAllowed != false else { return .handled }
             if let note = answerNote(url) {
                 answerReason = note
                 return .handled
@@ -384,7 +427,7 @@ struct ConversationView: View {
     private func notes(control: Control) -> some View {
         VStack(spacing: 0) {
             DelayedProgressLine(busy: model.busy)
-            if model.fixture && model.recording == nil && !LaunchOptions.storeShots {
+            if !newLook && model.fixture && model.recording == nil && !LaunchOptions.storeShots {
                 NoteBar(text: "示例模式，未连接电脑", tone: .info)
             }
             if let note = model.forkPromptNote, !model.conversation.draft.isEmpty {
@@ -404,9 +447,9 @@ struct ConversationView: View {
 
     // MARK: Messages
 
-    private func lastAnswerID(_ roles: [TimelineRole]) -> String? {
+    private func lastAnswerID(_ roles: [TimelineRole], _ messages: [Message]) -> String? {
         for index in roles.indices.reversed() {
-            if case .answer = roles[index] { return model.messages[index].id }
+            if case .answer = roles[index] { return messages[index].id }
         }
         return nil
     }
@@ -416,6 +459,7 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             if model.olderAvailable {
                 Button("加载更早消息") {
+                    guard stage?.tapsAllowed != false else { return }
                     keepTop = model.messages.first?.id
                     model.older()
                 }
@@ -468,11 +512,12 @@ struct ConversationView: View {
     private var newMessagesPill: some View {
         if reading.unseen && !reading.following {
             Button {
+                guard stage?.tapsAllowed != false else { return }
                 reading = reading.opened(following: true)
                 if model.newerAvailable {
                     model.latest()
                 } else {
-                    withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(edge: .bottom) }
+                    toEnd()
                 }
             } label: {
                 Label("有新消息", systemImage: "arrow.down")
@@ -491,8 +536,52 @@ struct ConversationView: View {
 
     // MARK: Reading position (B09)
 
+    /// The finger is gone: what came meanwhile is taken in at once, and the page is at its lower end again if it was there.
+    private func catchUp() {
+        keepPlace()
+        guard behind, unfolding == nil else { return }
+        behind = false
+        if nearBottom {
+            reading = reading.opened(following: true)
+            position.scrollTo(edge: .bottom)
+        } else {
+            follow()
+        }
+    }
+
+    /// What was tapped stays under the finger and makes room below it. With the end still in sight the page goes on following.
+    private func stay() {
+        // 有新消息 does not come up under the tap: it would take room from the page at that very moment.
+        if reading.following { reading = reading.opened(following: false) }
+        unfolding?.cancel()
+        unfolding = Task {
+            // 展开全文 is read from the computer first. And nothing is decided under a finger that holds something.
+            repeat {
+                while !Task.isCancelled, model.busy || held { try? await Task.sleep(for: .milliseconds(100)) }
+                try? await Task.sleep(for: .milliseconds(300))
+            } while !Task.isCancelled && (model.busy || held)
+            guard !Task.isCancelled else { return }
+            unfolding = nil
+            // 有新消息 takes 52 points of the glass itself: they do not count.
+            let still: Bool = phase == .idle || phase == .animating
+            if still, place.gap <= (reading.unseen ? 100 : 48) { reading = reading.opened(following: true) }
+            if behind {
+                behind = false
+                follow()
+            }
+        }
+    }
+
+    private func toEnd() {
+        // Over a few points iOS never ends the movement, and from then on the page keeps to its end whatever it is told (measured).
+        if newLook, nearBottom { return position.scrollTo(edge: .bottom) }
+        withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(edge: .bottom) }
+    }
+
     /// Opening (or 回到最新): the bottom. A found message (查找消息): that message at the top.
     private func restore() {
+        unfolding?.cancel()
+        unfolding = nil
         guard !model.messages.isEmpty else { return }
         model.folds(of: model.conversation.key).arrive()
         if let anchor = model.anchor, model.messages.contains(where: { $0.id == anchor.message }) {
@@ -512,6 +601,7 @@ struct ConversationView: View {
     /// New output: follow it at the bottom; reading above only says there is more below.
     private func follow() {
         guard restored, !model.messages.isEmpty else { return }
+        if held || unfolding != nil { behind = true; return }
         if reading.following && !model.newerAvailable && phase == .idle {
             position.scrollTo(edge: .bottom)
             probe("follow↓")
@@ -523,6 +613,7 @@ struct ConversationView: View {
     /// Older messages came in above: the message that was first stays where the reader saw it, and the page reads
     /// above from then on (11-16).
     private func keepPlace() {
+        guard !held else { return }
         guard let keep = keepTop, model.messages.first?.id != keep else { return }
         keepTop = nil
         reading = reading.dragged()
@@ -561,7 +652,7 @@ struct ConversationView: View {
 
 /// Compare the conversation and the work together. Switching between two pages is never a turn finishing.
 private nonisolated struct PageTone: Equatable {
-    let key: ChatKey?
+    let key: String?
     let works: Bool
     let scheme: ColorScheme
     var dark: Bool { scheme == .light && works }
@@ -579,10 +670,11 @@ private struct PageLook: ViewModifier {
     @Environment(\.scenePhase) private var phase
     @Environment(HoldStage.self) private var stage: HoldStage?
     @State private var visible = false
+    @State private var turning: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         if newLook {
-            let tone = PageTone(key: model.conversation.key, works: works, scheme: scheme)
+            let tone = PageTone(key: model.openItem?.key, works: works, scheme: scheme)
             // A conditional around the scroll view would replace it and forget where the reader was.
             content
                 .environment(\.colorScheme, dark ? .dark : scheme)
@@ -590,9 +682,17 @@ private struct PageLook: ViewModifier {
                 // The bar only honours the scheme while its background is visible.
                 .toolbarBackgroundVisibility(dark ? .visible : .automatic, for: .navigationBar)
                 .toolbarColorScheme(dark ? .dark : nil, for: .navigationBar)
+                .background { LightClock(on: dark && scheme == .light && !homeBeside) }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
-                .onAppear { dark = tone.dark; visible = true }
-                .onDisappear { visible = false }
+                .onAppear {
+                    dark = tone.dark
+                    visible = true
+                    stage?.hush()
+                }
+                .onDisappear {
+                    visible = false
+                    turning?.cancel()
+                }
                 .onChange(of: tone, initial: true) { before, after in update(before, after) }
                 .onChange(of: stage?.typed?.id, initial: true) { takeWords() }
                 .onChange(of: model.conversation.ready) { takeWords() }
@@ -603,13 +703,28 @@ private struct PageLook: ViewModifier {
 
     private func update(_ before: PageTone, _ after: PageTone) {
         if before.key != after.key { typing = false }
+        turning?.cancel()
+        // The page slides away as it was.
+        guard model.screen == .reading else { return }
         guard before.key == after.key, before.works != after.works, before.scheme == after.scheme,
               dark != after.dark, visible, phase == .active, model.screen == .reading,
               model.workspace.pane == nil, model.workspace.picker == nil else {
             dark = after.dark
             return
         }
-        PaperFall.run(frame, wipe: !after.works) { dark = after.dark }
+        guard !after.works else { return paint(after) }
+        // One turn can end and the next begin in the same breath: then the page stays black.
+        turning = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            // Not under a held passage, nor under its small menu: the cover is a picture of the window, and the menu would be in it.
+            while !Task.isCancelled, stage?.busy == true { try? await Task.sleep(for: .milliseconds(100)) }
+            if !Task.isCancelled, model.screen == .reading { paint(after) }
+        }
+    }
+
+    private func paint(_ tone: PageTone) {
+        // Under a finger the page changes at once: a picture of the old page over it would take the tap.
+        if stage?.touched == true { dark = tone.dark } else { PaperFall.run(frame, wipe: !tone.works) { dark = tone.dark } }
     }
 
     private func takeWords() {

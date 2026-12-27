@@ -8,7 +8,6 @@ struct GoingCapsules: View {
     let going: [HomeGoing]
     @Environment(HoldStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var still
-    @Namespace private var positions
 
     private var arrival: AnyTransition {
         if still { return .opacity }
@@ -16,25 +15,15 @@ struct GoingCapsules: View {
     }
 
     var body: some View {
-        let count = min(4, going.count)
-        VStack(spacing: Look.capsuleGap) {
-            ForEach(0..<((count + 1) / 2), id: \.self) { row in
-                let start = row * 2
-                let pair = going[start..<min(start + 2, count)]
-                HStack(spacing: Look.capsuleGap) {
-                    ForEach(Array(pair.enumerated()), id: \.element.id) { index, one in
-                        if going.count > 4 && start + index == 3 {
-                            more
-                        } else {
-                            GoingCapsule(model: model, state: state, going: one, wide: pair.count == 1)
-                                .homePicture(one.id, in: still ? nil : positions)
-                                .accessibilityIdentifier("home.capsule.\(start + index)")
-                                .transition(arrival)
-                        }
-                    }
-                }
-                .transition(arrival)
+        let shown = Array(going.prefix(going.count > 4 ? 3 : 4))
+        CapsuleGrid(gap: Look.capsuleGap) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, one in
+                GoingCapsule(model: model, state: state, going: one,
+                             wide: going.count <= 4 && index == shown.count - 1 && index % 2 == 0)
+                    .accessibilityIdentifier("home.capsule.\(index)")
+                    .transition(arrival)
             }
+            if going.count > 4 { more }
         }
         .padding(.horizontal, Look.side)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
@@ -42,7 +31,7 @@ struct GoingCapsules: View {
     }
 
     private var more: some View {
-        Button(action: stage.tap {
+        Button(action: state.tap(stage) {
             state.sort = .state
             state.turn(toAll: true)
         }) {
@@ -58,6 +47,37 @@ struct GoingCapsules: View {
         .buttonStyle(PressScaleStyle())
         .accessibilityIdentifier("home.capsule.3")
         .transition(arrival)
+    }
+}
+
+/// Two beside each other; the last of an odd number takes the whole width.
+private nonisolated struct CapsuleGrid: Layout {
+    let gap: CGFloat
+
+    private func rows(_ width: CGFloat, _ subviews: Subviews) -> [(range: Range<Int>, height: CGFloat)] {
+        stride(from: 0, to: subviews.count, by: 2).map { first in
+            let range = first..<min(first + 2, subviews.count)
+            let cellWidth = range.count == 1 ? width : (width - gap) / 2
+            return (range, range.map { subviews[$0].sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height }.max() ?? 0)
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 320
+        let lines = rows(width, subviews)
+        return CGSize(width: width, height: lines.map(\.height).reduce(0, +) + gap * CGFloat(max(0, lines.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in rows(bounds.width, subviews) {
+            let cellWidth = line.range.count == 1 ? bounds.width : (bounds.width - gap) / 2
+            for (column, index) in line.range.enumerated() {
+                subviews[index].place(at: CGPoint(x: bounds.minX + CGFloat(column) * (cellWidth + gap), y: y), anchor: .topLeading,
+                                      proposal: ProposedViewSize(width: cellWidth, height: line.height))
+            }
+            y += line.height + gap
+        }
     }
 }
 
@@ -80,7 +100,7 @@ private struct GoingCapsule: View {
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        Button(action: stage.tap { model.open(going) }) {
+        Button(action: state.tap(stage) { model.open(going) }) {
             words
                 .foregroundStyle(Look.ink)
                 .background(Look.track, in: RoundedRectangle(cornerRadius: 24))
@@ -136,7 +156,7 @@ private struct GoingCapsule: View {
             : AnyLayout(HStackLayout(spacing: 3))
         return layout {
             Text(verbatim: going.name)
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : wide ? 1 : 2)
             if going.others > 0 {
                 Text(verbatim: "+\(going.others)").lineLimit(1).minimumScaleFactor(0.6)
             }

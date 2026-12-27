@@ -53,6 +53,7 @@ private struct DeskStop: View {
 
 /// Something waits for an answer, and its card is not on the screen: a tap goes there. The square ends the turn instead.
 private struct DeskAsk: View {
+    @TapGuard private var tap
     @Environment(\.newLook) private var newLook
     let model: AppModel
     let rec: DeskRecord
@@ -64,9 +65,9 @@ private struct DeskAsk: View {
         // The question itself may come a moment after the word that one waits. One that never comes is answered on the computer.
         let go = rec.cards.isEmpty ? (late ? "电脑上打开 ›" : "") : "去回答 ›"
         HStack(spacing: 0) {
-            Button {
+            Button(action: tap {
                 if !rec.cards.isEmpty { onAsk() } else if late { model.workspace.openOnComputer() }
-            } label: {
+            }) {
                 HStack(spacing: 10) {
                     DeskDot(kind: .waiting)
                     Text(verbatim: DeskWords.bar(rec, name))
@@ -231,6 +232,7 @@ private struct DeskPill: View {
 /// What was said to it and it has not read yet. One it reads with its next step only says so; one that waits for the end of
 /// the turn can be given at once; one left over from a stopped turn is sent, or thrown away.
 private struct DeskWaiting: View {
+    @TapGuard private var tap
     let model: AppModel
     let rec: DeskRecord
     /// The one whose button was tapped.
@@ -292,20 +294,20 @@ private struct DeskWaiting: View {
     private func buttons(_ words: DeskQueued) -> some View {
         let chat = model.conversation, held = words.moment == "held"
         if words.moment != "step", held || words.can.contains("now") {
-            Button(LK(held ? "现在发" : "现在就给")) { give(words) }
+            Button(LK(held ? "现在发" : "现在就给"), action: tap { give(words) })
                 .buttonStyle(PillStyle(kind: .text, minHeight: 36))
                 .disabled(going == words.id)
         }
         if held || words.can.contains("drop") {
-            Button(LK(held ? "不要了" : "撤回")) {
+            Button(LK(held ? "不要了" : "撤回"), action: tap {
                 going = words.id
                 model.takeBack(rec.key, words) { going = "" }
-            }
+            })
             .buttonStyle(PillStyle(kind: .text, minHeight: 36))
             .disabled(going == words.id)
         }
         if words.moment == "step", chat.control.canKillCommand {
-            Button("结束这条命令，马上插话") { ending = true }
+            Button("结束这条命令，马上插话", action: tap { ending = true })
                 .buttonStyle(PillStyle(kind: .text, minHeight: 36))
                 .disabled(chat.killing)
         }
@@ -353,6 +355,8 @@ struct DeskCardStage: View {
 
 /// One card for all assistants. A question with one answer is answered by the tap; several are put together first.
 private struct DeskCardView: View {
+    @TapGuard private var tap
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let model: AppModel
     let rec: DeskRecord
     let card: DeskCard
@@ -433,8 +437,11 @@ private struct DeskCardView: View {
             MarkdownView(source: text)
                 .frame(maxHeight: whole ? nil : 260, alignment: .top)
                 .clipped()
-            Button(LK(whole ? "收起计划" : "展开完整计划")) { whole.toggle() }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+            Button(LK(whole ? "收起计划" : "展开完整计划"), action: tap {
+                stage?.unfolds()
+                whole.toggle()
+            })
+            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
         } else {
             let lines = text.components(separatedBy: "\n")
             Text(verbatim: whole ? text : lines.prefix(12).joined(separator: "\n"))
@@ -445,8 +452,11 @@ private struct DeskCardView: View {
                 .padding(10)
                 .background(Palette.sheet, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             if lines.count > 12 {
-                Button(whole ? L("收起") : LF("展开全部 %lld 行", lines.count)) { whole.toggle() }
-                    .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                Button(whole ? L("收起") : LF("展开全部 %lld 行", lines.count), action: tap {
+                    stage?.unfolds()
+                    whole.toggle()
+                })
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
             }
         }
     }
@@ -461,7 +471,7 @@ private struct DeskCardView: View {
         if face.many || question.multi {
             ForEach(question.options) { option in
                 OptionCard(title: L(option.label), detail: option.description, selected: half.has(question, option), enabled: idle, multiple: question.multi) {
-                    if !young { half.tap(question, option) }
+                    tap { if !young { half.tap(question, option) } }()
                 }
             }
         } else if face.short {
@@ -476,10 +486,10 @@ private struct DeskCardView: View {
     private func choice(_ option: DeskOption) -> some View {
         let going = card.sending == option.key
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return Button {
+        return Button(action: tap {
             guard !young else { return }
             if option.danger, sure != option.key { sure = option.key } else { say(DeskSay(option: option.key)) }
-        } label: {
+        }) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: sure == option.key && idle ? LF("再点一次，%@", L(option.label)) : L(option.label))
@@ -526,23 +536,23 @@ private struct DeskCardView: View {
     @ViewBuilder
     private func tools(_ face: DeskFace, _ gather: Bool, _ quiet: Bool) -> some View {
         if gather {
-            Button(LK(idle ? "就这样" : "正在送…")) { if !young { say(half.say(card)) } }
+            Button(LK(idle ? "就这样" : "正在送…"), action: tap { if !young { say(half.say(card)) } })
                 .buttonStyle(PillStyle(kind: .primary))
                 .disabled(!idle || !face.questions.allSatisfy { half.done($0) })
         }
         if card.answerable {
             // Claude's own card has pages: these only turn them.
             ForEach(card.nav) { page in
-                Button(LK(page.label)) { if !young { say(DeskSay(option: page.key)) } }
+                Button(LK(page.label), action: tap { if !young { say(DeskSay(option: page.key)) } })
                     .buttonStyle(PillStyle())
                     .disabled(!idle)
             }
             if card.textWhere == "vendor_app" {
-                Button("想自己写？电脑上打开") { model.workspace.openOnComputer() }
+                Button("想自己写？电脑上打开", action: tap { model.workspace.openOnComputer() })
                     .buttonStyle(PillStyle(kind: .text))
             }
         } else {
-            Button("电脑上打开") { model.workspace.openOnComputer() }
+            Button("电脑上打开", action: tap { model.workspace.openOnComputer() })
                 .buttonStyle(PillStyle())
         }
         if quiet { DeskSkip(card: card) { say(DeskSay(option: $0)) } }

@@ -34,21 +34,36 @@ struct PageBar<Plus: View>: View {
     @State private var width: CGFloat = 320
     @ScaledMetric private var readable: CGFloat = 106
 
-    private var record: DeskRecord? { model.desk.record(of: model.conversation.key) }
+    private struct Shown {
+        let record: DeskRecord?
+        let words: SayBox.Words?
+        let line: BarWords?
+        let lights: [Light]
+        let legacy: Bool
+    }
+    @State private var stood = Stood<String?, Shown>()
+
+    private var record: DeskRecord? { model.openRecord }
     private var pending: HeldWords? { forSomeoneElse(model, stage, beside: beside) }
 
     var body: some View {
-        let rec = record
+        let live = record
+        let speaking: SayBox.Words? = model.sayBox.words.flatMap { barPlace(model, beside: beside, about: $0.target) == .page ? $0 : nil }
+        let shown = stood.shown(Shown(record: live, words: speaking, line: beside ? nil : barLine(model, stage),
+                                      lights: beside ? [] : otherLights(model),
+                                      legacy: live == nil && model.conversation.control.running),
+                                of: model.openItem?.key, still: stage.busy || model.screen != .reading)
+        let rec = shown.record
         VStack(spacing: 0) {
-            if let words = model.sayBox.words, barPlace(model, beside: beside, about: words.target) == .page {
-                BarSay(model: model, words: words)
+            if let words = shown.words {
+                BarSay(model: model, words: words, arrives: true)
             } else if let other = stage.other {
                 TypeBox(model: model, text: $otherText, aim: $otherAim, find: false, send: { target, text in
                     model.sayBox.propose(target, text, open: false, wait: false)
                 }, close: { clearOther() })
                 .id(other.id)
             } else {
-                resting(rec)
+                resting(shown)
             }
         }
         .environment(buttons)
@@ -59,9 +74,6 @@ struct PageBar<Plus: View>: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("page.bar")
         .onChange(of: model.openItem?.key) {
-            leaveOther()
-        }
-        .onChange(of: model.conversation.key) {
             unfolded = ""
             finished = nil
             leaveOther()
@@ -89,7 +101,7 @@ struct PageBar<Plus: View>: View {
         }
     }
 
-    // A single navigation can change both keys and remove the bar. Only the first callback still has the draft.
+    // A single navigation can change the open item and remove the bar. Only the first callback still has the draft.
     private func leaveOther() {
         if !otherText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let target = otherAim ?? stage.other?.target {
@@ -112,10 +124,12 @@ struct PageBar<Plus: View>: View {
         return HoldTarget(id: "bar|page", what: target, name: item.title, radius: Look.barRadius)
     }
 
-    private func resting(_ rec: DeskRecord?) -> some View {
-        let mode = PageMode(model: model, record: rec, finished: finished != nil)
+    private func resting(_ shown: Shown) -> some View {
+        let rec = shown.record
+        let mode = PageMode(record: rec, legacy: shown.legacy, finished: finished != nil)
+        let limit = max(1, min(3, Int((width - 60 - readable) / 44)))
         let open = mode.turn != nil && mode.turn == unfolded
-        return BlackBar {
+        return BlackBar(from: buttons.panel) {
             if open, let plan = rec?.plan { PageSteps(plan: plan) }
         } row: {
             HStack(spacing: 0) {
@@ -123,8 +137,9 @@ struct PageBar<Plus: View>: View {
                 if beside {
                     middle(mode, open: open)
                 } else {
-                    BarLine(model: model) { middle(mode, open: open) }
-                    OtherDiscs(model: model, limit: max(1, min(3, Int((width - 60 - readable) / 44))))
+                    BarLine(model: model, line: shown.line, minds: model.screen == .reading,
+                            tap: { unfolded = ""; typing = true }) { middle(mode, open: open) }
+                    OtherDiscs(model: model, lights: Array(shown.lights.prefix(limit)))
                 }
             }
             .padding(.trailing, beside ? 16 : 6)
@@ -203,12 +218,12 @@ private enum PageMode {
     case idle, legacy, finished, stopping
     case running(DeskRecord), waiting(DeskRecord)
 
-    init(model: AppModel, record: DeskRecord?, finished: Bool) {
+    init(record: DeskRecord?, legacy: Bool, finished: Bool) {
         if record?.stopping == true { self = .stopping }
         else if finished { self = .finished }
         else if let record, record.state == "waiting" { self = .waiting(record) }
         else if let record, record.state == "running" { self = .running(record) }
-        else if record == nil, model.conversation.control.running { self = .legacy }
+        else if legacy { self = .legacy }
         else { self = .idle }
     }
 
@@ -309,31 +324,31 @@ private struct PageSteps: View {
     }
 }
 
+private struct Light: Identifiable {
+    let item: DeskItem
+    let name: String
+    let ring: AgentDisc.Ring
+    nonisolated var id: String { item.key }
+}
+
+private func otherLights(_ model: AppModel) -> [Light] {
+    let board = model.home
+    let key = model.openItem?.key
+    var result: [Light] = []
+    for ask in board.asks where ask.id != key {
+        result.append(Light(item: ask.item, name: ask.name, ring: .ask))
+        if result.count == 3 { return result }
+    }
+    for thing in board.things where thing.fresh && thing.top.key != key {
+        result.append(Light(item: thing.top, name: thing.name, ring: .fresh))
+        if result.count == 3 { break }
+    }
+    return result
+}
+
 private struct OtherDiscs: View {
     let model: AppModel
-    let limit: Int
-
-    private struct Light: Identifiable {
-        let item: DeskItem
-        let name: String
-        let ring: AgentDisc.Ring
-        nonisolated var id: String { item.key }
-    }
-
-    private var lights: [Light] {
-        let board = model.home
-        let key = model.openItem?.key
-        var result: [Light] = []
-        for ask in board.asks where ask.id != key {
-            result.append(Light(item: ask.item, name: ask.name, ring: .ask))
-            if result.count == limit { return result }
-        }
-        for thing in board.things where thing.fresh && thing.top.key != key {
-            result.append(Light(item: thing.top, name: thing.name, ring: .fresh))
-            if result.count == limit { break }
-        }
-        return result
-    }
+    let lights: [Light]
 
     var body: some View {
         ForEach(Array(lights.enumerated()), id: \.element.id) { index, light in

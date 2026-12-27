@@ -630,14 +630,17 @@ public struct DemoTransport: RelayFileTransport {
     }
 }
 
-/// The demo computer is a computer: its live stream is open and quiet. A conversation then keeps the state its first
-/// read brought instead of looking disconnected a moment later — the app's own local demo takes the synthetic path
-/// and never asks for this stream. Tests that want reconnect behaviour use their own transports.
+/// Only the desk computer has messages to push. Other fixtures keep their quiet stream open so the conversation
+/// keeps the state its first read brought instead of looking disconnected a moment later.
 extension DemoTransport: RelayStreamingTransport {
     public func stream(_ request: RelayRequest) async throws -> RelayStream {
         if let desk = world.desk, request.url.path == "/d/" + DemoData.computerA + "/api/desk/feed" {
             let rows = Int(Self.query(request.url)["rows"] ?? "") ?? 60
             return RelayStream(status: 200, chunks: desk.feed(rows: rows))
+        }
+        if let desk = world.desk, request.url.path == "/d/" + DemoData.computerA + "/api/events" {
+            let query = Self.query(request.url)
+            return RelayStream(status: 200, chunks: desk.live(app: query["app"] ?? "", chat: query["id"] ?? ""))
         }
         return RelayStream(status: 200, chunks: AsyncThrowingStream { _ in })
     }

@@ -41,6 +41,7 @@ nonisolated private func decodeThumbnail(_ source: CGImageSource, maxPixel: Int)
 /// and 重试 when it cannot be had. A tall picture keeps its whole height: the box narrows instead of cropping its
 /// middle. A tap opens that file's page (the picture page comes with stage B).
 struct AnswerPicture: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let file: FileRef
     var thumb: ((FileRef, Int) async -> Data?)? = nil
     /// A tap opens the answer's pictures at this one (§6.2); nil keeps the file page's own link.
@@ -90,9 +91,12 @@ struct AnswerPicture: View {
                     Text("没能加载缩略图")
                         .noteFont()
                         .foregroundStyle(Palette.muted)
-                    Button("重试") { attempt += 1 }
-                        .noteFont()
-                        .foregroundStyle(Palette.accent)
+                    Button("重试") {
+                        guard stage?.tapsAllowed != false else { return }
+                        attempt += 1
+                    }
+                    .noteFont()
+                    .foregroundStyle(Palette.accent)
                 }
             } else {
                 Text(L(label))
@@ -107,6 +111,7 @@ struct AnswerPicture: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture {
+            guard stage?.tapsAllowed != false else { return }
             if openPicture?(file) == true { return }
             guard let url = URL(string: answerItemLink(file)) else { return }
             openURL(url)
@@ -175,6 +180,7 @@ struct ResourcePicture: View {
 /// words). A picture shows a small thumb, the rest their type's mark; under the name the size, with 已更新 / 已删除 when the
 /// computer says so. At most [fileStripMax]; 还有 N 个 opens the message's own file list.
 struct AnswerFileStrip: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let message: Message
     var thumb: ((FileRef, Int) async -> Data?)? = nil
     /// A picture card opens the answer's pictures at that one (§6.2); other cards still open their file page.
@@ -193,11 +199,14 @@ struct AnswerFileStrip: View {
                 }
                 let extra = fileStripExtra(files)
                 if extra > 0 {
-                    Button("还有 \(extra) 个") { showAll(message.id) }
-                        .noteFont()
-                        .foregroundStyle(Palette.accent)
-                        .frame(minHeight: 36)
-                        .buttonStyle(.plain)
+                    Button("还有 \(extra) 个") {
+                        guard stage?.tapsAllowed != false else { return }
+                        showAll(message.id)
+                    }
+                    .noteFont()
+                    .foregroundStyle(Palette.accent)
+                    .frame(minHeight: 36)
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.top, 10)
@@ -212,6 +221,7 @@ struct AnswerFileStrip: View {
 
 /// One file: a picture's small thumb (§6.3: 320), else its type's mark, and beside it the whole name and the size.
 private struct FileStripRow: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let file: FileRef
     let thumb: ((FileRef, Int) async -> Data?)?
     var openPicture: ((FileRef) -> Bool)? = nil
@@ -230,6 +240,7 @@ private struct FileStripRow: View {
 
     var body: some View {
         Button {
+            guard stage?.tapsAllowed != false else { return }
             if file.picture, openPicture?(file) == true { return }
             open()
         } label: {

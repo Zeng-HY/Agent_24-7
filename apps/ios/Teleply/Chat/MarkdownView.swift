@@ -314,6 +314,7 @@ private struct MarkdownTable: View {
 /// the label, 原始行 / 自动换行 and 复制 that does not scroll. Wraps by default; 原始行 keeps lines and scrolls
 /// sideways. 复制 always takes the complete original text (B16).
 struct CodePanel: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let label: String
     let code: String
     let copyLabel: String
@@ -329,12 +330,17 @@ struct CodePanel: View {
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(LK(original ? "自动换行" : "原始行")) { original.toggle() }
-                    .noteFont()
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 44)
+                Button(LK(original ? "自动换行" : "原始行")) {
+                    guard stage?.tapsAllowed != false else { return }
+                    stage?.unfolds()
+                    original.toggle()
+                }
+                .noteFont()
+                .foregroundStyle(Palette.muted)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 44)
                 Button(LK(copied ? "已复制" : "复制")) {
+                    guard stage?.tapsAllowed != false else { return }
                     UIPasteboard.general.string = full
                     copied = true
                 }

@@ -160,6 +160,8 @@ struct NextStepCard: View {
 /// 在这里做 and 不要了 press the card's buttons on the computer (不要了 asks first). An offer asks on the computer only.
 /// Once the computer shows the conversation without the card, it has been dealt with there and the buttons go.
 struct TaskCard: View {
+    @TapGuard private var tap
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let message: Message
     let raw: JSONValue
     let model: AppModel
@@ -184,9 +186,10 @@ struct TaskCard: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
             if !brief.isEmpty {
-                Button {
+                Button(action: tap {
+                    stage?.unfolds()
                     full.toggle()
-                } label: {
+                }) {
                     Text(brief)
                         .scaledFont(13, relativeTo: .footnote, lineHeight: 1.6)
                         .foregroundStyle(Palette.muted)
@@ -230,6 +233,7 @@ struct TaskCard: View {
 
 /// A card's buttons, the first the main one; the one being pressed says so (开始…). One press at a time.
 private struct CardButtons: View {
+    @TapGuard private var tap
     let labels: [String]
     let status: String
     let pressing: Bool
@@ -246,7 +250,7 @@ private struct CardButtons: View {
 
     private var buttons: some View {
         ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
-            Button(status == "pressing:" + label ? LF("%@…", L(label)) : L(label)) { press(index, label) }
+            Button(status == "pressing:" + label ? LF("%@…", L(label)) : L(label), action: tap { press(index, label) })
                 .buttonStyle(PillStyle(kind: index == 0 ? .primary : .secondary, minHeight: 40))
                 .accessibilityLabel(Text(LF("在电脑上点「%@」", L(label))))
         }
@@ -335,6 +339,8 @@ func codexPlan(_ raw: JSONValue, for message: Message) -> JSONValue? {
 /// 执行计划 carries it out in normal mode, 继续修改 keeps plan mode and puts the cursor in the box. An older plan
 /// folds into 历史计划.
 struct CodexPlanCard: View {
+    @TapGuard private var tap
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let plan: JSONValue
     let model: AppModel
     @State private var open = false
@@ -343,9 +349,10 @@ struct CodexPlanCard: View {
     var body: some View {
         if !plan["ready"].bool() {
             VStack(alignment: .leading, spacing: 0) {
-                Button {
+                Button(action: tap {
+                    stage?.unfolds()
                     withAnimation(.easeOut(duration: 0.2)) { open.toggle() }
-                } label: {
+                }) {
                     HStack(spacing: 6) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
@@ -383,13 +390,16 @@ struct CodexPlanCard: View {
                 MarkdownView(source: plan["text"].string())
                     .frame(maxHeight: full ? nil : 260, alignment: .top)
                     .clipped()
-                Button(LK(full ? "收起计划" : "展开完整计划")) { full.toggle() }
-                    .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+                Button(LK(full ? "收起计划" : "展开完整计划"), action: tap {
+                    stage?.unfolds()
+                    full.toggle()
+                })
+                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
                 HStack(spacing: 8) {
-                    Button("执行计划") { chat.executePlan(plan["id"].string()) }
+                    Button("执行计划", action: tap { chat.executePlan(plan["id"].string()) })
                         .buttonStyle(PillStyle(kind: .primary, wide: true))
                         .disabled(chat.submitting || !chat.control.available || chat.control.running)
-                    Button("继续修改") {
+                    Button("继续修改", action: tap {
                         let current = chat.control.raw["settings"].isObject ? chat.control.raw["settings"] : [:]
                         let bound = model.workspace.saved["settings"]
                         let base = bound.isObject ? bound : current
@@ -399,7 +409,7 @@ struct CodexPlanCard: View {
                         model.conversation.dismissCommandNotice()
                         model.workspace.selectSettings(settings, expected: current)
                         chat.focusInput(hint: "写下需要调整的地方…")
-                    }
+                    })
                     .buttonStyle(PillStyle(wide: true))
                     .disabled(chat.submitting)
                 }

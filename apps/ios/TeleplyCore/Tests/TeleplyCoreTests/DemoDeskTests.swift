@@ -332,6 +332,73 @@ struct DemoDeskTests {
         #expect(stopped.live["codex:cust"]?.queue.isEmpty == true)
     }
 
+    @Test func answerArrives() async throws {
+        let time = SampleTime()
+        let demo = DemoTransport(world: DemoWorld(desk: time.desk()))
+        let base = "https://example.invalid/d/" + DemoData.computerA
+        let url = try #require(URL(string: base + "/api/events?app=claude&id=paper"))
+        let request = RelayRequest(method: .get, url: url, headers: [:], deadline: 10)
+        let stream = try await demo.stream(request)
+        var reader = stream.chunks.makeAsyncIterator()
+        var reducer = StreamReducer(chat: "paper", app: "claude")
+        let history = try data(demo.computer(DemoData.computerA, "/api/chat", ["app": "claude", "id": "paper"]))
+        let first = try frame(await reader.next()).data
+        #expect(first["chat"]["messages"] == history["messages"])
+        let initial = try reducer.accept(first)
+        let snapshot = try #require(initial)
+        #expect(snapshot.snapshot && snapshot.seq == 1)
+        #expect(snapshot.messages.count == 2)
+        #expect(!snapshot.hasMore)
+
+        let rid = "00000000000000000000000000000042"
+        let text = "Check the missing page numbers again."
+        let body: JSONValue = ["app": "claude", "id": "paper", "text": .string(text), "request_id": .string(rid)]
+        let send = try #require(URL(string: base + "/api/chat/send"))
+        let post = RelayRequest(method: .post, url: send, headers: [:], body: try body.encoded(), deadline: 10)
+        let response = try await demo.send(post)
+        #expect(response.status == 200)
+        let second = try frame(await reader.next()).data
+        #expect(second["messages"][0]["client_request_id"].string() == rid)
+        let sent = try reducer.accept(second)
+        let echo = try #require(sent)
+        #expect(!echo.snapshot && echo.seq == 2)
+        #expect(echo.messages.count == 1)
+        #expect(echo.messages.first?.role == "user")
+        #expect(echo.messages.first?.text == text)
+        #expect(echo.messages.first?.request == rid)
+
+        time.move(9)
+        let third = try frame(await reader.next()).data
+        let received = try reducer.accept(third)
+        let answer = try #require(received)
+        #expect(!answer.snapshot && answer.seq == 3)
+        #expect(answer.messages.count == 1)
+        #expect(answer.messages.first?.role == "assistant")
+        #expect(answer.messages.first?.text.contains("3 条都查到了") == true)
+
+        // Reopening starts its own sequence even when nothing changed since the last update.
+        let reopened = try await demo.stream(request)
+        var again = reopened.chunks.makeAsyncIterator()
+        let latest = try frame(await again.next()).data
+        var fresh = StreamReducer(chat: "paper", app: "claude")
+        let replay = try fresh.accept(latest)
+        let complete = try #require(replay)
+        #expect(complete.snapshot && complete.seq == 1)
+        let expected = snapshot.messages + echo.messages + answer.messages
+        #expect(complete.messages == expected)
+
+        let quiet = try await DemoTransport(world: DemoWorld()).stream(request)
+        #expect(quiet.status == 200)
+        let read = Task {
+            var iterator = quiet.chunks.makeAsyncIterator()
+            return try await iterator.next()
+        }
+        await Task.yield()
+        read.cancel()
+        let chunk = try await read.value
+        #expect(chunk == nil)
+    }
+
     @Test func onlyTheNewComputerStreams() async throws {
         let url = try #require(URL(string: "https://example.invalid/d/" + DemoData.computerA + "/api/desk/feed?rows=2"))
         let request = RelayRequest(method: .get, url: url, headers: [:], deadline: 10)

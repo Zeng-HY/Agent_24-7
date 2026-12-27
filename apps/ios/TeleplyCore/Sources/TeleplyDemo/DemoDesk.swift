@@ -56,6 +56,20 @@ public final class DemoDesk: Sendable {
             }
         })
     }
+
+    /// The messages of one conversation as they come (GET /api/events): all of them first, then what is new or has changed.
+    func live(app: String, chat: String) -> AsyncThrowingStream<[UInt8], any Error> {
+        let reader = Listener()
+        return AsyncThrowingStream(unfolding: { [self] in
+            while true {
+                try Task.checkCancellation()
+                if let frame = read({ $0.news(app, chat, reader) }) {
+                    return Array("data: ".utf8) + Array(try frame.encoded()) + [10, 10]
+                }
+                try await wait(.seconds(1))
+            }
+        })
+    }
 }
 
 private struct ResultFile: Sendable {
@@ -329,7 +343,34 @@ private final class Reader: Sendable {
     let cursor = Mutex(Cursor())
 }
 
+private final class Listener: Sendable {
+    struct Heard: Sendable {
+        var seq = 0
+        var messages: [JSONValue] = []
+    }
+    let heard = Mutex(Heard())
+}
+
 private extension ComputerState {
+    func news(_ app: String, _ id: String, _ reader: Listener) -> JSONValue? {
+        guard let chat = chats[app + ":" + id] else { return nil }
+        let messages = chat.messages.map(message)
+        return reader.heard.withLock { heard -> JSONValue? in
+            guard messages != heard.messages else { return nil }
+            heard.seq += 1
+            defer { heard.messages = messages }
+            if heard.seq == 1 {
+                let page: JSONValue = ["id": .string(id), "app": .string(app), "messages": .array(messages), "has_more": false]
+                return ["protocol": 1, "app": .string(app), "id": .string(id), "seq": 1, "type": "snapshot", "chat": page]
+            }
+            // A message can acquire a file without changing its number.
+            let previous = Dictionary(uniqueKeysWithValues: heard.messages.map { ($0["id"].string(), $0) })
+            let changed = messages.filter { previous[$0["id"].string()] != $0 }
+            return ["protocol": 1, "app": .string(app), "id": .string(id), "seq": .number(Double(heard.seq)),
+                    "type": "update", "messages": .array(changed)]
+        }
+    }
+
     mutating func frame(_ limit: Int, _ reader: Reader) -> DeskFrame? {
         let entries = listed
         let allRows = rows(entries)

@@ -297,10 +297,11 @@ public final class ChatModel {
                 // 11-27 (S5): an interjection the computer took but has not delivered is watched from here on, so its line
                 // goes as soon as the computer's records have the words.
                 watchSteerWait()
-                // The local demo has no live stream (Android: an empty flow).
+                // The desk computer pushes its own messages. Older local demos stay quiet unless the scroll probe is on.
                 if synthetic {
                     connection = "本地固定场景"
                     if DemoLive.on { await demoFrames(key, t) }
+                    else if deskRecord(key) != nil { try? await listen(key, client, t) }
                     return
                 }
                 try await withThrowingTaskGroup(of: Void.self) { group in

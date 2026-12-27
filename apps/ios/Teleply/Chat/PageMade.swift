@@ -23,6 +23,7 @@ struct PageMade: View {
     private func result(_ file: DeskMade) -> some View {
         if file.rest {
             Button {
+                guard stage?.tapsAllowed != false else { return }
                 model.workspace.panel("files")
             } label: {
                 Text(verbatim: LF("另外 %lld 个在 %@", file.count, file.name))

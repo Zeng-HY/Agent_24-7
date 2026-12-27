@@ -4,6 +4,13 @@ import TeleplyState
 import UIKit
 
 struct PageTitle: View {
+    private struct Shown {
+        let item: DeskItem?
+        let row: DeskRow?
+        let record: DeskRecord?
+    }
+    @Environment(HoldStage.self) private var stage: HoldStage?
+    @State private var stood = Stood<String?, Shown>()
     let model: AppModel
     let dark: Bool
     @Environment(\.colorScheme) private var scheme
@@ -11,9 +18,10 @@ struct PageTitle: View {
     @State private var showing = false
 
     var body: some View {
-        let item: DeskItem? = model.openItem
-        let row: DeskRow? = item.flatMap { model.row(of: $0.key) }
-        let rec: DeskRecord? = model.desk.record(of: model.conversation.key)
+        let open = model.openItem
+        let shown = stood.shown(Shown(item: open, row: open.flatMap { model.row(of: $0.key) }, record: model.openRecord), of: open?.key,
+                                still: stage?.busy == true || model.screen != .reading)
+        let item = shown.item, row = shown.row, rec = shown.record
         let names: [String] = [row?.name ?? "", rec?.thing ?? "", model.chat?.title ?? "", item?.title ?? ""]
         let name: String = names.first { !$0.isEmpty } ?? L("对话")
         let matter: String = [rec?.matter ?? "", item?.matter ?? ""].first { !$0.isEmpty } ?? ""
@@ -55,7 +63,9 @@ struct PageTitle: View {
                     Text(verbatim: matter)
                         .scaledFont(13, relativeTo: .caption)
                         .foregroundStyle(Palette.muted)
-                        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        // Its own width is ideal: the title bar makes room for the wider of the two lines.
+                        .minimumScaleFactor(1)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 }
             }
             .lineLimit(1)
@@ -101,6 +111,7 @@ private struct TitleConversations: View {
     @Binding var showing: Bool
     @State private var all: [DeskItem]?
     @State private var tall: CGFloat?
+    @State private var changed = Date.distantPast
 
     var body: some View {
         let entries: [ThingEntry] = thingEntries(row, all ?? row.items, hidden: model.hidden)
@@ -110,6 +121,7 @@ private struct TitleConversations: View {
             VStack(spacing: 0) {
                 ForEach(entries) { entry in
                     ThingLine(model: model, entry: entry, here: entry.item.key == here, holds: false) {
+                        guard Date().timeIntervalSince(changed) > DeskAnswers.deaf else { return }
                         showing = false
                         model.open(entry.item)
                     }
@@ -122,7 +134,9 @@ private struct TitleConversations: View {
         .scrollBounceBehavior(.basedOnSize)
         .task(id: row.id) {
             let items: [DeskItem] = await model.conversations(of: row)
-            if !Task.isCancelled { all = items }
+            guard !Task.isCancelled else { return }
+            if thingEntries(row, items, hidden: model.hidden).count != entries.count { changed = Date() }
+            all = items
         }
     }
 

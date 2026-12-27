@@ -2,12 +2,14 @@ import SwiftUI
 
 /// All rectangles stay in window coordinates until they are drawn. The extra reach of a slot never moves with its mark.
 struct HoldPlan {
+    let start: CGPoint
     let strip: CGRect
     let slots: [CGRect]
     let above: Bool
     let card: CGRect
 
     init(frame: CGRect, start: CGPoint, window: CGRect, safe: CGRect, count: Int) {
+        self.start = start
         let bounds = safe.intersection(window)
         let area = bounds.isNull ? window : bounds
         let width = min(344, max(0, area.width - 24))
@@ -53,8 +55,11 @@ struct HoldPlan {
         card = CGRect(x: area.minX + Look.side, y: first, width: max(0, area.width - 2 * Look.side), height: max(0, last - first))
     }
 
+    /// The finger's own side of the strip counts for nothing. Beyond it what was chosen stays chosen, for a thumb that goes too far;
+    /// the way back to where it lay takes the choice back.
     func slot(at point: CGPoint) -> Int? {
-        guard strip.insetBy(dx: 0, dy: -20).contains(point), !slots.isEmpty else { return nil }
+        let there = strip.midY < start.y ? point.y <= strip.maxY : point.y >= strip.minY
+        guard there, point.x > strip.minX - 40, point.x < strip.maxX + 40, !slots.isEmpty else { return nil }
         return slots.firstIndex { point.x < $0.maxX } ?? (slots.count - 1)
     }
 }

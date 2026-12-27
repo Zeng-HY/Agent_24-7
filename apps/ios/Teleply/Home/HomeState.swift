@@ -42,15 +42,14 @@ final class HomeState {
 
     /// To 全部, or back to the first page. What was looked for does not come along.
     func turn(toAll: Bool) {
+        moved = Date()
         typing = false
         find = ""
-        withAnimation(Look.grow) { all = toAll }
+        withAnimation(still ? .easeInOut(duration: 0.2) : Look.grow) { all = toAll }
     }
 
     // MARK: The page
 
-    /// The rows unfolded in place: at first the conversations the row itself carries, then all of them.
-    private(set) var open: [String: [DeskItem]] = [:]
     var naming: DeskRow?
     var name = ""
     /// The row that is pulled aside.
@@ -59,14 +58,54 @@ final class HomeState {
     @ObservationIgnored var moved = Date.distantPast
     var settled: Bool { Date().timeIntervalSince(moved) > 0.35 }
 
+    /// Reduce Motion for all changes on this page, supplied by HomeView.
+    @ObservationIgnored var still = false
+
+    /// The row that stands aside goes back, however that came about.
+    func close() { if pulled != nil { withAnimation(still ? nil : Look.move) { pulled = nil } } }
+
+    /// [action], unless the tap was the end of something else, or meant for what stood here a moment ago. While a row stands aside, a tap
+    /// only brings that one back.
+    func tap(_ stage: HoldStage, _ action: @escaping () -> Void) -> () -> Void {
+        stage.tap {
+            guard self.settled else { return }
+            if self.pulled != nil { return self.close() }
+            action()
+        }
+    }
+
+    /// A row unfolded in place: at first the conversations the row itself carries, then all of them ([whole]).
+    struct Unfolded: Equatable {
+        var items: [DeskItem]
+        var whole: Bool
+    }
+    private(set) var open: [String: Unfolded] = [:]
+    /// A row shall grow by so many lines, or fold (0). The first page makes room and then calls the last one, which draws it.
+    @ObservationIgnored var arrange: ((DeskRow, Int, @escaping () -> Void) -> Void)?
+
+    /// So many lines a row unfolds into: all of them, or twelve and 「还有 N 个」.
+    static func lines(_ count: Int) -> Int { min(count, 13) }
+
     func toggle(_ row: DeskRow, _ model: AppModel) {
-        let folding = open[row.id] != nil
-        withAnimation(Look.move) { open[row.id] = folding ? nil : row.items }
-        guard !folding, row.count > row.items.count else { return }
+        moved = Date()
+        guard open[row.id] == nil else {
+            arrange?(row, 0) { self.open[row.id] = nil }
+            return
+        }
+        let whole = row.count <= row.items.count
+        let count = whole ? thingEntries(row, row.items, hidden: model.hidden).count : row.count
+        arrange?(row, Self.lines(count)) {
+            self.open[row.id] = Unfolded(items: row.items, whole: whole)
+            if !whole { self.fetch(row, model) }
+        }
+    }
+
+    private func fetch(_ row: DeskRow, _ model: AppModel) {
         Task {
             let all = await model.conversations(of: row)
             guard open[row.id] != nil else { return }
-            withAnimation(Look.move) { open[row.id] = all }
+            moved = Date()
+            withAnimation(.easeInOut(duration: 0.2)) { open[row.id] = Unfolded(items: all, whole: true) }
         }
     }
 

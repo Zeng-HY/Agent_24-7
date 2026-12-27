@@ -3,14 +3,28 @@ import UIKit
 
 /// Keep the old pixels above the live scroll view. Its position and the keyboard then survive the change of paper.
 enum PaperFall {
+    private static weak var cover: UIView?
+
+    /// [frame]: the page in the window. The cover is as tall as the window, so that the title and the bar change with the paper.
     static func run(_ frame: CGRect, wipe: Bool, change: () -> Void) {
-        guard !frame.isEmpty, !UIAccessibility.isReduceMotionEnabled, let window = window(for: frame),
-              window.rootViewController?.presentedViewController == nil,
-              let cover = window.resizableSnapshotView(from: frame, afterScreenUpdates: false, withCapInsets: .zero) else {
+        // Two of them would show a page that was never there.
+        if let old = cover {
+            old.removeFromSuperview()
             change()
             return
         }
-        cover.frame = frame
+        guard !frame.isEmpty, !UIAccessibility.isReduceMotionEnabled, let window = window(for: frame),
+              window.rootViewController?.presentedViewController == nil else {
+            change()
+            return
+        }
+        let whole = CGRect(x: frame.minX, y: 0, width: frame.width, height: window.bounds.height)
+        guard let cover = window.resizableSnapshotView(from: whole, afterScreenUpdates: false, withCapInsets: .zero) else {
+            change()
+            return
+        }
+        cover.frame = whole
+        self.cover = cover
         cover.isUserInteractionEnabled = false
         cover.isAccessibilityElement = false
         cover.accessibilityElementsHidden = true

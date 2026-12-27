@@ -14,11 +14,14 @@ struct TypeBox: View {
     var close: (() -> Void)?
     var rowStart: ((CGFloat) -> Void)?
     @FocusState private var focused: Bool
+    @Environment(BarButtons.self) private var buttons
+
+    private var covered: Bool { model.screen == .reading && !model.sideBySide }
 
     private var target: SayTarget? { find ? nil : aim ?? model.freshTarget() }
 
     var body: some View {
-        BlackBar {
+        BlackBar(from: buttons.panel, low: true) {
             if find || target?.item == nil {
                 BarFind(model: model, text: text, limit: find ? 8 : 5, clear: finish)
             }
@@ -33,9 +36,9 @@ struct TypeBox: View {
             }
         }
         .onAppear { focused = true }
-        .onChange(of: focused) { _, active in
-            if !active { rest() }
-        }
+        .onChange(of: focused) { _, active in if !active, !covered { rest() } }
+        // A conversation that slides over this page takes the keyboard away too: then the box stands until nothing of it is seen any more.
+        .onDisappear { if covered { rest() } }
     }
 
     @ViewBuilder private var recipients: some View {

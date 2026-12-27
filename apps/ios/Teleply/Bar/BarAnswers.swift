@@ -43,6 +43,7 @@ struct BarAnswers: View {
             HStack(spacing: 0) {
                 ForEach(others.prefix(2)) { other in
                     Button {
+                        guard state.settled else { return }
                         if other.record.cards.isEmpty {
                             model.open(other.item)
                         } else {
@@ -73,7 +74,10 @@ struct BarAnswers: View {
 
     private func question(_ card: DeskCard) -> some View {
         let approval = card.kind == "approval"
-        return Button { model.open(ask.item) } label: {
+        return Button {
+            guard state.settled else { return }
+            model.open(ask.item)
+        } label: {
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: approval ? card.title : DeskWords.question(card))
                     .scaledFont(17, lineHeight: 1.45)
@@ -115,7 +119,10 @@ private struct Choices: View {
                     }
                 }
             } else {
-                Button { model.open(item) } label: {
+                Button {
+                    guard state.settled else { return }
+                    model.open(item)
+                } label: {
                     pill(L("打开回答"), primary: true, danger: false, going: false)
                 }
             }
@@ -144,16 +151,16 @@ private struct Choices: View {
         ForEach(options) { option in
             let going = card.sending == option.key
             let label = L(option.label)
-            let title = sure == option.key && card.sending.isEmpty ? LF("再点一次，%@", label) : label
             Button { answer(option.key, dangerous: option.danger) } label: {
-                pill(title, primary: first == option.key, danger: option.danger, going: going)
+                pill(label, primary: first == option.key, danger: option.danger, going: going,
+                     again: sure == option.key && card.sending.isEmpty)
             }
             .opacity(card.sending.isEmpty || going ? 1 : 0.45)
             .accessibilityIdentifier("home.answer." + option.key)
         }
     }
 
-    private func pill(_ title: String, primary: Bool, danger: Bool, going: Bool) -> some View {
+    private func pill(_ title: String, primary: Bool, danger: Bool, going: Bool, again: Bool = false) -> some View {
         let ink = danger ? Look.danger : (primary ? Look.black : Look.onBlack)
         return HStack(spacing: 6) {
             if going { DeskRing(size: 14, color: ink) }
@@ -162,11 +169,23 @@ private struct Choices: View {
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.center)
+                .opacity(again ? 0 : 1)
         }
         .foregroundStyle(ink)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, minHeight: 46)
+        // The second tap needs longer words. They shrink into the button: were it to grow, its neighbour would come under the finger.
+        .overlay {
+            if again {
+                Text(verbatim: LF("再点一次，%@", title))
+                    .scaledFont(15, .semibold)
+                    .lineLimit(2).minimumScaleFactor(0.6)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 10)
+            }
+        }
         .background(primary ? Look.onBlack : Look.button, in: RoundedRectangle(cornerRadius: 23))
         .contentShape(Rectangle())
     }

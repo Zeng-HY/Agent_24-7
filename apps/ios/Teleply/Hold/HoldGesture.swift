@@ -1,9 +1,22 @@
 import SwiftUI
 import UIKit
 
+/// What this very view holds. A view that goes away under the finger lets go here, for nobody tells its recognizer any more.
+@MainActor private final class HoldHand {
+    var token: UUID?
+
+    func open(_ stage: HoldStage, interrupted: Bool) {
+        let mine = token
+        token = nil
+        // A second finger, or a press that found no target, cannot release somebody else's hold.
+        if let mine, mine == stage.held?.token { stage.release(interrupted: interrupted) }
+    }
+}
+
 /// UIKit lets the pan or the edge swipe win while this recognizer is still possible.
 private struct HoldGesture: UIGestureRecognizerRepresentable {
     let stage: HoldStage
+    let hand: HoldHand
     let after: TimeInterval
     let size: CGSize
     let target: (CGPoint) -> HoldTarget?
@@ -13,8 +26,6 @@ private struct HoldGesture: UIGestureRecognizerRepresentable {
         let converter: UIGestureRecognizerRepresentableCoordinateSpaceConverter
         var target: (CGPoint) -> HoldTarget? = { _ in nil }
         var item: HoldTarget?
-        // A second finger, or a press that found no target, cannot release somebody else's hold.
-        var token: UUID?
 
         init(stage: HoldStage, converter: UIGestureRecognizerRepresentableCoordinateSpaceConverter) {
             self.stage = stage
@@ -65,21 +76,21 @@ private struct HoldGesture: UIGestureRecognizerRepresentable {
         let owner = context.coordinator
         switch press.state {
         case .began:
-            owner.token = nil
+            hand.token = nil
             guard let item = owner.item else { return }
             owner.item = nil
             let local = context.converter.localLocation
             let point = context.converter.location(in: .global)
             let part = item.part ?? CGRect(origin: .zero, size: size)
             let frame = part.offsetBy(dx: point.x - local.x, dy: point.y - local.y)
-            owner.token = stage.begin(item, frame: frame, start: point)
+            hand.token = stage.begin(item, frame: frame, start: point)
         case .changed:
-            guard let token = owner.token, token == stage.held?.token else { return }
+            guard let token = hand.token, token == stage.held?.token else { return }
             stage.move(context.converter.location(in: .global))
-        case .ended, .cancelled, .failed:
-            defer { owner.token = nil }
-            guard let token = owner.token, token == stage.held?.token else { return }
-            stage.release(interrupted: press.state != .ended)
+        case .ended:
+            hand.open(stage, interrupted: false)
+        case .cancelled, .failed:
+            hand.open(stage, interrupted: true)
         default: break
         }
     }
@@ -90,6 +101,7 @@ private struct HoldModifier: ViewModifier {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switches
     @State private var size: CGSize = .zero
+    @State private var hand = HoldHand()
     let after: TimeInterval
     let target: (CGPoint) -> HoldTarget?
 
@@ -97,7 +109,8 @@ private struct HoldModifier: ViewModifier {
         if let stage {
             let view = content
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                .gesture(HoldGesture(stage: stage, after: after, size: size, target: target))
+                .gesture(HoldGesture(stage: stage, hand: hand, after: after, size: size, target: target))
+                .onDisappear { hand.open(stage, interrupted: true) }
             if (voiceOver || switches), size != .zero, let item = target(CGPoint(x: size.width / 2, y: size.height / 2)) {
                 actions(on: view, item: item, stage: stage)
             } else {

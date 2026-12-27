@@ -9,6 +9,7 @@ struct ThingRow: View, Equatable {
     let face: PaperFace
     let draft: String?
     let entries: [ThingEntry]?
+    let whole: Bool
     let offset: Int64
     let madeFrom: Int
     @Environment(HoldStage.self) private var stage
@@ -22,7 +23,8 @@ struct ThingRow: View, Equatable {
     /// SwiftUI may compare these off the main actor. The model and the page are the same for every row.
     nonisolated static func == (lhs: ThingRow, rhs: ThingRow) -> Bool {
         lhs.thing == rhs.thing && lhs.face == rhs.face && lhs.draft == rhs.draft
-            && lhs.entries == rhs.entries && lhs.offset == rhs.offset && lhs.madeFrom == rhs.madeFrom
+            && lhs.entries == rhs.entries && lhs.whole == rhs.whole
+            && lhs.offset == rhs.offset && lhs.madeFrom == rhs.madeFrom
     }
 
     var body: some View {
@@ -37,23 +39,18 @@ struct ThingRow: View, Equatable {
             }
             .modifier(PullAside(model: model, state: state, row: thing.row))
             if let entries {
-                Conversations(model: model, entries: entries, row: thing.row, tap: tap)
+                Conversations(model: model, state: state, entries: entries, whole: whole, row: thing.row, tap: tap)
                     .background { connector(fromMiddle: false) }
-                    .transition(.opacity)
+                    // The rows below need a moment to make room: until then these would be written over them.
+                    .transition(still ? .identity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.1)),
+                                                                removal: .opacity.animation(.easeOut(duration: 0.1))))
             }
         }
         .transaction { if still { $0.animation = nil } }
     }
 
     private func tap(_ action: @escaping () -> Void) -> () -> Void {
-        stage.tap {
-            guard state.settled else { return }
-            if state.pulled != nil {
-                state.pulled = nil
-                return
-            }
-            action()
-        }
+        state.tap(stage, action)
     }
 
     private var main: some View {
@@ -76,7 +73,7 @@ struct ThingRow: View, Equatable {
         .accessibilityIdentifier("home.thing." + thing.row.place)
         .accessibilityAction(named: Text("收起来")) {
             guard state.settled else { return }
-            state.pulled = nil
+            state.close()
             model.putAway(thing.row)
         }
         .holdToSay { _ in
@@ -209,22 +206,34 @@ private struct ThingPress: ButtonStyle {
     }
 }
 
-/// A new disclosure starts with twelve lines even after an earlier one was fully opened.
 private struct Conversations: View {
     let model: AppModel
+    let state: HomeState
     let entries: [ThingEntry]
+    let whole: Bool
     let row: DeskRow
     let tap: (@escaping () -> Void) -> () -> Void
     @State private var more = false
 
     var body: some View {
+        let shown = more || entries.count <= 13 ? entries.count : 12
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(entries.prefix(more ? entries.count : 12)) { entry in
+            ForEach(entries.prefix(shown)) { entry in
                 ThingLine(model: model, entry: entry, open: tap { model.open(entry.item) })
                     .accessibilityIdentifier("home.line." + entry.item.key)
             }
-            if !more && entries.count > 12 {
-                Button(action: tap { more = true }) {
+            if !whole {
+                // The computer still has to send these. Their place is kept: the row grows only once.
+                ForEach(0..<max(0, HomeState.lines(row.count) - shown), id: \.self) { _ in
+                    Capsule().fill(Look.float).frame(width: 150, height: 12)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .accessibilityHidden(true)
+            } else if shown < entries.count {
+                Button(action: tap {
+                    state.moved = Date()
+                    state.arrange?(row, entries.count - 13) { more = true }
+                }) {
                     Text(verbatim: LF("还有 %lld 个", entries.count - 12))
                         .scaledFont(15, relativeTo: .subheadline)
                         .foregroundStyle(Look.dim)

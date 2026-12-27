@@ -110,14 +110,24 @@ struct BarFind: View {
     let limit: Int
     let clear: () -> Void
     @State private var finder = Finder()
+    @State private var changed = Date.distantPast
+    @State private var opened = false
 
     var body: some View {
         let key = Finder.Request(scope: model.scope, device: model.device?.id, text: text)
+        let shown = Array(finder.matches.prefix(limit).enumerated())
         VStack(spacing: 0) {
-            ForEach(Array(finder.matches.prefix(limit).enumerated()), id: \.element.id) { index, match in
+            // The best match stays nearest the field. Later matches grow above it, away from the finger.
+            ForEach(shown.reversed(), id: \.element.id) { index, match in
                 Button {
-                    guard let request = finder.request, request.scope == model.scope, request.device == model.device?.id else { return }
-                    clear()
+                    guard Date().timeIntervalSince(changed) > DeskAnswers.deaf, let request = finder.request,
+                          request.scope == model.scope, request.device == model.device?.id else { return }
+                    // On the first page what was looked for goes once the conversation covers it. In a conversation it goes first: later
+                    // [PageBar.leaveOther] would keep it as a draft.
+                    // What the computer has not made yet has a page, too; one that went wrong opens a sheet.
+                    let page = match.item != nil || match.going.map { $0.item != nil || $0.job?.problem == false } == true
+                    let covers = model.screen != .reading && !model.sideBySide && page
+                    if covers { opened = true } else { clear() }
                     if let work = match.going { model.open(work) }
                     else if let item = match.item { model.open(item) }
                 } label: {
@@ -127,7 +137,10 @@ struct BarFind: View {
             }
         }
         .padding(.horizontal, 12)
+        .onChange(of: shown.map(\.element.id)) { changed = Date() }
         .task(id: key) { await finder.search(model, request: key) }
+        .onDisappear { if opened { opened = false; clear() } }
+        .onChange(of: text) { opened = false }
     }
 }
 

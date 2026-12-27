@@ -37,21 +37,20 @@ func barLine(_ model: AppModel, _ stage: HoldStage) -> BarWords? {
     }
 }
 
-/// The ends of the row stay put. Only the bar responsible for notices starts their clocks.
+/// The ends of the row stay put. [line]: what this bar has to say. [minds]: it is the bar that answers now; only that one starts the clocks
+/// of the notices. [tap]: what a tap on the middle does, also on a line that stands in its place.
 struct BarLine<Rest: View>: View {
     let model: AppModel
+    let line: BarWords?
+    let minds: Bool
+    let tap: () -> Void
     @ViewBuilder let rest: Rest
-    @Environment(HoldStage.self) private var stage
 
     var body: some View {
-        let serial = model.undo?.waiting == false ? model.undo?.serial : nil
-        let notice = model.notice
+        let serial = minds && model.undo?.waiting == false ? model.undo?.serial : nil
+        let notice = minds ? model.notice : nil
         Group {
-            if let line = barLine(model, stage) {
-                message(line)
-            } else {
-                rest
-            }
+            if let line { message(line) } else { rest }
         }
         .task(id: serial) {
             guard let serial else { return }
@@ -77,11 +76,16 @@ struct BarLine<Rest: View>: View {
     }
 
     @ViewBuilder private func labels(_ line: BarWords) -> some View {
-        Text(verbatim: line.text)
-            .foregroundStyle(line.danger ? Look.danger : Look.onBlack)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(minWidth: 60, idealWidth: 140, maxWidth: .infinity, alignment: .leading)
+        Button(action: tap) {
+            Text(verbatim: line.text)
+                .foregroundStyle(line.danger ? Look.danger : Look.onBlack)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 60, idealWidth: 140, maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .environment(\.barWords, true)
+        .accessibilityIdentifier("bar.note")
         if let action = line.action {
             Button(action: line.run) {
                 Text(verbatim: action)

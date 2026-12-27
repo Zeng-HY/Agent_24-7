@@ -58,7 +58,10 @@ final class DeskTour: XCTestCase {
         w.snap("bar-answered")
         w.tap("home.bar.text")
         w.type("毕业论文", in: w.element("home.field"))
-        _ = w.ready("home.found.0")
+        if let best = w.ready("home.found.0") {
+            let next = w.element("home.found.1")
+            if next.exists && best.frame.minY <= next.frame.minY { XCTFail("The closest match is not nearest the field") }
+        }
         w.snap("bar-found")
         w.type("，帮我列一份答辩提纲", in: w.element("home.field"))
         if let list = w.ready("home") {
@@ -75,7 +78,7 @@ final class DeskTour: XCTestCase {
     }
 
     @MainActor func testHold() {
-        let w = launch(voice: "第四天早上改成十点再出门")
+        let w = launch(voice: "第四天早上改成十点再出门", unhurried: true)
         w.trip()
         w.pressAndSnap("all.tile.ask|claude:trip", "hold-speaking")
         _ = w.ready("say.stop", timeout: 2)
@@ -84,13 +87,13 @@ final class DeskTour: XCTestCase {
         _ = w.ready("home.field")
         w.snap("hold-edit")
 
-        let hand = launch(voice: "第四天早上改成十点再出门")
+        let hand = launch(voice: "第四天早上改成十点再出门", unhurried: true)
         hand.trip()
         hand.dragToAssistant()
         _ = hand.ready("say.stop", timeout: 2)
         hand.snap("hold-handed")
 
-        let quiet = launch()
+        let quiet = launch(voice: "silence")
         if let row = quiet.ready("home.thing.deepseek:rent") { row.press(forDuration: 1) }
         let menu = quiet.app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "hold.menu.")).firstMatch
         _ = quiet.wait(menu, "hold.menu.*")
@@ -146,6 +149,10 @@ final class DeskTour: XCTestCase {
         }
         _ = w.ready("page.made.0")
         w.settle()
+        let reply = w.app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "3 条都查到了")).firstMatch
+        let pending = w.app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "电脑收到了")).firstMatch
+        if !reply.waitForExistence(timeout: 5) { XCTFail("The follow-up reply never arrived") }
+        if !pending.waitForNonExistence(timeout: 2) { XCTFail("The message is still in the outbox") }
         w.snap("page-finished")
     }
 
@@ -167,6 +174,10 @@ final class DeskTour: XCTestCase {
         w.tap("page.made.0")
         if !w.element("page.bar").waitForNonExistence(timeout: 4) { XCTFail("File did not open") }
         Thread.sleep(forTimeInterval: 1)
+        let label = variant == "en" ? "Opening…" : "正在打开…"
+        let opening = w.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+        if !opening.waitForNonExistence(timeout: 10) { XCTFail("The file is still opening") }
+        w.settle()
         w.snap("page-file")
     }
 
@@ -208,7 +219,11 @@ final class DeskTour: XCTestCase {
         defer { XCUIDevice.shared.orientation = old }
         XCUIDevice.shared.orientation = .landscapeLeft
         w.settle()
+        if !w.element("home.question").waitForNonExistence(timeout: 3) { XCTFail("The question stayed open in landscape") }
         w.snap("home")
+        w.tapLabel("妈妈生日，等你回答")
+        _ = w.ready("home.answer.1200")
+        w.snap("landscape-question")
     }
 
     // MARK: One finger does one thing (design §2.7)
@@ -365,6 +380,9 @@ final class DeskTour: XCTestCase {
         let w = launch(voice: "缺页码的那 3 条，再帮我查一遍", unhurried: true)
         w.tap("home.thing.obj:paper")
         let card = w.element("page.made.0")
+        guard w.hittable(card, "page.made.0") else { return }
+        w.pull(card, dy: -60)
+        guard w.element("page.bar").waitForExistence(timeout: 2) else { return XCTFail("Scrolling from a file opened it") }
         if w.hittable(card, "page.made.0") { card.press(forDuration: 1.6) }
         _ = w.ready("say.stop", timeout: 2)
         if !w.element("page.bar").exists { XCTFail("A hold on a file also opened it") }
@@ -373,9 +391,9 @@ final class DeskTour: XCTestCase {
         let words = w.app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "47 条都改好了")).firstMatch
         if w.hittable(words, "the answer") {
             let from = words.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
-            w.duringHold("finger-page-slide", duration: 2.4, delay: 1.7)
-            from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 210, dy: 0)), withVelocity: .default, thenHoldForDuration: 1)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            w.whileHeld(last: "finger-page-slide") {
+                from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 210, dy: 0)), withVelocity: .default, thenHoldForDuration: 2)
+            }
             _ = w.ready("say.stop", timeout: 2)
             if !w.element("page.title").exists { XCTFail("Sliding to an assistant also went back") }
             w.tap("say.stop")
@@ -397,10 +415,9 @@ final class DeskTour: XCTestCase {
         guard w.ready("page.stop", timeout: 20) != nil else { return }
         let words = w.app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "47 条都改好了")).firstMatch
         if w.hittable(words, "the answer") {
-            w.duringHold("finger-work-early", duration: 13, delay: 1.5)
-            w.duringHold("finger-work-late", duration: 13, delay: 12)
-            words.press(forDuration: 13)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            w.whileHeld(first: "finger-work-early", last: "finger-work-late") {
+                words.press(forDuration: 13)
+            }
         }
         _ = w.ready("say.stop", timeout: 3)
         w.tap("say.stop")
@@ -542,8 +559,134 @@ final class DeskTour: XCTestCase {
         w.snap("finger-glide")
     }
 
+    /// The field owns the finger even when the bar would have opened All or closed the keyboard.
+    @MainActor func testFingerType() {
+        let w = launch()
+        w.tap("home.bar.text")
+        let field = w.element("home.field")
+        w.type("第四天早上改成十点再出门", in: field)
+        let keyboard = w.app.keyboards.firstMatch
+        guard w.wait(keyboard, "keyboard"), w.hittable(field, "home.field") else { return }
+        w.pull(field, dy: -60)
+        if w.element("home.all.page").exists { XCTFail("Dragging up in the field opened All") }
+        if !keyboard.exists { XCTFail("Dragging up in the field dismissed the keyboard") }
+        guard w.hittable(field, "home.field") else { return }
+        w.pull(field, dy: 60)
+        if !keyboard.exists { XCTFail("Dragging down in the field dismissed the keyboard") }
+        if !field.exists { XCTFail("Dragging down closed the field") }
+    }
+
+    /// A small drift means send. Reaching the cross, even going beyond it, means drop.
+    @MainActor func testFingerChoose() {
+        let w = launch(voice: "第四天早上改成十点再出门", unhurried: true)
+        w.trip()
+        let tile = w.element("all.tile.ask|claude:trip")
+        guard w.hittable(tile, "Japan trip") else { return }
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        let start = tile.coordinate(withNormalizedOffset: center)
+        start.press(forDuration: 0.8, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -20)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        guard w.ready("say.stop", timeout: 3) != nil else { return }
+        w.tap("say.stop")
+        guard w.element("say.stop").waitForNonExistence(timeout: 2) else { return XCTFail("The first message stayed") }
+
+        for extra in [0, 130] as [CGFloat] {
+            guard w.hittable(tile, "Japan trip") else { return }
+            let rect = tile.frame
+            let y = rect.minY > 232 ? rect.minY - 44 - extra : rect.maxY + 44 + extra
+            let size = w.app.frame.size
+            let from = tile.coordinate(withNormalizedOffset: center)
+            let end = w.at(45 / size.width, y / size.height)
+            from.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+            if w.element("say.stop").waitForExistence(timeout: 1.5) { XCTFail("A message survived the cross at \(extra) points beyond it") }
+            if extra == 0 { w.snap("finger-choose-drop") }
+        }
+    }
+
+    @MainActor func testFingerMenu() {
+        let w = launch(voice: "silence")
+        let row = w.element("home.thing.deepseek:rent")
+        let menu = w.app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "hold.menu.")).firstMatch
+        for swipe in [true, false] {
+            guard w.hittable(row, "lease") else { return }
+            row.press(forDuration: 1)
+            guard w.wait(menu, "hold.menu.*") else { return }
+            let outside = w.at(0.5, 0.12)
+            if swipe { w.drag(from: outside, dy: 60) } else { outside.tap() }
+            let action = swipe ? "Swiping outside the menu" : "Tapping outside the menu"
+            if !menu.waitForNonExistence(timeout: 2) { XCTFail("\(action) left it open") }
+            w.stillHome(action)
+        }
+    }
+
+    /// Read all three frames from one instant. Three separate queries can outlast the confirmation.
+    @MainActor func testFingerDanger() throws {
+        let w = launch(voice: "把两个旧游戏删掉")
+        w.tap("home.answer.1200")
+        w.tap("home.answer.nara")
+        guard let list = w.ready("home") else { return }
+        let disk = w.element("home.thing.codex:disk")
+        for _ in 0..<6 where !disk.isHittable { list.swipeDown(velocity: .slow) }
+        guard w.hittable(disk, "C drive") else { return }
+        disk.press(forDuration: 1.6)
+        list.swipeUp(velocity: .fast)
+        guard let always = w.ready("home.answer.always", timeout: 15) else { return }
+
+        let ids = ["home.answer.once", "home.answer.deny", "home.answer.always"]
+        @MainActor func answers() throws -> [String: (label: String, frame: CGRect)] {
+            var found: [String: (label: String, frame: CGRect)] = [:]
+            var nodes = [try w.app.snapshot()]
+            while let node = nodes.popLast() {
+                if ids.contains(node.identifier) {
+                    found[node.identifier] = (node.label, node.frame)
+                } else {
+                    nodes.append(contentsOf: node.children)
+                }
+            }
+            return found
+        }
+        let before = try answers()
+        guard let original = before["home.answer.always"], w.hittable(always, "Always allow") else {
+            return XCTFail("Missing the dangerous option")
+        }
+        always.tap()
+        let after = try answers()
+        if after["home.answer.always"]?.label.contains("再点一次") != true { XCTFail("No second tap requested") }
+        w.snap("finger-danger")
+        for id in ids {
+            guard let a = before[id]?.frame, let b = after[id]?.frame else {
+                XCTFail("Missing approval option \(id)")
+                continue
+            }
+            if abs(a.minX - b.minX) > 1 || abs(a.minY - b.minY) > 1 || abs(a.width - b.width) > 1 || abs(a.height - b.height) > 1 {
+                XCTFail("\(id) changed from \(a) to \(b) on the first tap")
+            }
+        }
+        if !always.wait(for: \.label, toEqual: original.label, timeout: 5) { XCTFail("Confirmation did not expire") }
+    }
+
+    @MainActor func testFingerNote() {
+        let w = launch(unhurried: true)
+        w.putAway(shots: false)
+        w.tap("bar.note")
+        _ = w.wait(w.app.keyboards.firstMatch, "keyboard")
+        _ = w.ready("home.field")
+    }
+
+    @MainActor func testFingerAway() {
+        let w = launch(unhurried: true)
+        let row = w.element("home.thing.deepseek:rent")
+        guard w.hittable(row, "lease") else { return }
+        // Start near the trailing edge so the full pull stays on the screen.
+        w.drag(from: row.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)), dx: -230)
+        if !row.waitForNonExistence(timeout: 3) { XCTFail("The full swipe did not put the row away") }
+        w.tapLabel("撤回")
+        _ = w.wait(row, "restored lease")
+        let away = w.element("home.away.one:deepseek:rent")
+        if away.exists && away.isHittable { XCTFail("The restored row still exposes Put Away") }
+    }
+
     /// Every movement of the new look, one after the other, for a film of them (.github/motion.sh). Nothing is checked here.
-    @MainActor func testMotion() {
+    @MainActor func testMotionHome() {
         let w = launch()
         w.tap("home.all")
         w.tap("all.sort.who")
@@ -551,13 +694,28 @@ final class DeskTour: XCTestCase {
         w.tap("home.all")
         w.tap("home.unfold.obj:paper")
         w.tap("home.unfold.obj:paper")
+        if let list = w.ready("home") {
+            list.swipeDown()
+            w.settle()
+            list.swipeUp()
+        }
+    }
+
+    /// See above.
+    @MainActor func testMotionBar() {
+        let w = launch(unhurried: true)
         w.tap("home.bar.text")
         w.type("论文", in: w.element("home.field"))
-        if let list = w.ready("home") { list.swipeDown() }
-        w.settle()
-        if let list = w.ready("home") { list.swipeUp() }
+        let row = w.element("home.thing.obj:paper")
+        if w.hittable(row, "home.thing.obj:paper") { row.press(forDuration: 0.9) }
         w.tap("home.answer.1200")
         w.putAway(shots: false)
+        w.tap("home.answer.nara")
+    }
+
+    /// See above.
+    @MainActor func testMotionPage() {
+        let w = launch()
         w.tap("home.capsule.0")
         _ = w.ready("page.bar")
         // Black while it works, white when it is through.
@@ -570,6 +728,7 @@ final class DeskTour: XCTestCase {
     @MainActor func testPad() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "Requires a two-column iPad")
         let w = launch("pad", voice: "第四天早上改成十点再出门")
+        Thread.sleep(forTimeInterval: 2)
         w.snap("pad-columns")
         w.tap("home.thing.obj:paper")
         _ = w.ready("page.title")
@@ -578,6 +737,11 @@ final class DeskTour: XCTestCase {
         _ = w.ready("say.stop", timeout: 2)
         w.snap("pad-speaking")
     }
+}
+
+@MainActor private final class Pictures {
+    var first: XCUIScreenshot?
+    var last: XCUIScreenshot?
 }
 
 @MainActor private final class Walk {
@@ -700,21 +864,28 @@ final class DeskTour: XCTestCase {
     func pressAndSnap(_ id: String, _ page: String) {
         let target = element(id)
         guard hittable(target, id) else { return }
-        duringHold(page, duration: 2.5, delay: 1.2)
-        target.press(forDuration: 2.5)
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        whileHeld(last: page) { target.press(forDuration: 4) }
     }
 
-    func duringHold(_ page: String, duration: TimeInterval, delay: TimeInterval) {
-        let start = Date()
-        // The timer must run during the synchronous gesture. Only the screen and attachment belong to the main actor.
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
-            DispatchQueue.main.async { [self] in
+    /// Pictures while a finger lies on the glass. Nobody knows when it lands, a slow machine needs seconds for it. So one is taken again
+    /// and again: [first] is the first one with the held card in it, [last] the last one.
+    func whileHeld(first: String? = nil, last: String, _ gesture: () -> Void) {
+        let held = Pictures()
+        let timer = Timer(timeInterval: 0.4, repeats: true) { [self] _ in
+            MainActor.assumeIsolated {
                 let shot = XCUIScreen.main.screenshot()
-                if Date().timeIntervalSince(start) >= duration { XCTFail("Late hold screenshot: \(page)") }
-                save(shot, page)
+                guard element("hold.card").exists else { return }
+                // The card may have come only after this picture; from the second time on it was there before it.
+                if held.first == nil { held.first = XCUIScreen.main.screenshot() } else { held.last = shot }
             }
         }
+        // It must also run while the gesture keeps this thread.
+        RunLoop.main.add(timer, forMode: .common)
+        gesture()
+        timer.invalidate()
+        guard let one = held.first else { return XCTFail("Nothing was held: \(last)") }
+        if let first { save(one, first) }
+        save(held.last ?? one, last)
     }
 
     func dragToAssistant() {
@@ -727,9 +898,9 @@ final class DeskTour: XCTestCase {
         let y: CGFloat = tile.minY > 232 ? tile.minY - 44 : tile.maxY + 44
         let size = app.frame.size
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5 + 27 / size.width, dy: y / size.height))
-        duringHold("hold-handoff", duration: 3.2, delay: 2.2)
-        start.press(forDuration: 1.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 2)
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        whileHeld(last: "hold-handoff") {
+            start.press(forDuration: 1.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 4)
+        }
     }
 
     func snap(_ page: String) { save(XCUIScreen.main.screenshot(), page) }

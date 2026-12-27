@@ -63,7 +63,7 @@ struct HoldLayer: View {
             }
             .ignoresSafeArea()
         }
-        .allowsHitTesting(stage.held?.phase == .menu || stage.held?.phase == .waiting)
+        .allowsHitTesting(stage.held != nil)
     }
 
     private func safeFrame(_ proxy: GeometryProxy) -> CGRect {
@@ -86,10 +86,10 @@ private struct HoldOverlay: View {
         ZStack(alignment: .topLeading) {
             shade
                 .contentShape(Rectangle())
-                .onTapGesture { stage.dismiss() }
+                .gesture(DragGesture(minimumDistance: 0).onEnded { _ in if held.phase != .speaking { stage.dismiss() } })
                 .accessibilityHidden(true)
             if held.phase == .menu {
-                HoldMenu(held: held, safe: safe, window: window, close: stage.dismiss)
+                HoldMenu(stage: stage, held: held, safe: safe, window: window, close: stage.dismiss)
                     .transition(appearance)
             } else {
                 speaking(stage.plan(for: held))
@@ -198,7 +198,7 @@ private struct HoldBlack: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         shape.fill(Look.black)
-            .overlay { shape.strokeBorder(Look.blackEdge, lineWidth: 1) }
+            .overlay { shape.strokeBorder(Look.onBlack.opacity(0.16), lineWidth: 1) }
             .shadow(color: Look.black.opacity(0.32), radius: 20, y: 12)
     }
 }
@@ -291,10 +291,12 @@ private struct HoldStrip: View {
 }
 
 private struct HoldMenu: View {
+    let stage: HoldStage
     let held: Held
     let safe: CGRect
     let window: CGRect
     let close: () -> Void
+    @State private var born = Date()
 
     var body: some View {
         let actions = held.target.actions
@@ -326,6 +328,7 @@ private struct HoldMenu: View {
 
     private func row(_ action: HoldAction) -> some View {
         Button {
+            guard stage.stayed, Date().timeIntervalSince(born) > DeskAnswers.deaf else { return }
             action.run()
             close()
         } label: {

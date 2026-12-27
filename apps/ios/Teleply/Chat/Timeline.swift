@@ -185,6 +185,7 @@ struct MessageActions {
 /// page leaves a message alone unless what it shows changed (10-27). [actions] and [fold] are left out of the
 /// comparison; they do the same each time. Cards that read the model (next step, task, plan) follow it themselves.
 struct TimelineItem: View, Equatable {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let model: AppModel
     let message: Message
     let role: TimelineRole
@@ -234,6 +235,7 @@ struct TimelineItem: View, Equatable {
             VStack(alignment: .leading, spacing: 0) {
                 if first {
                     ProcessHeader(group: group, open: open) {
+                        stage?.unfolds()
                         withAnimation(.easeOut(duration: 0.2)) { fold(group.key, !open) }
                     }
                 }
@@ -274,6 +276,7 @@ struct TimelineItem: View, Equatable {
 
 /// The fold's header: a light chevron and "处理过程 · N 步" (正在处理 while live, 需要你回答 while waiting).
 private struct ProcessHeader: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let group: ProcessGroup
     let open: Bool
     let toggle: () -> Void
@@ -292,7 +295,10 @@ private struct ProcessHeader: View {
     }
 
     var body: some View {
-        Button(action: toggle) {
+        Button {
+            guard stage?.tapsAllowed != false else { return }
+            toggle()
+        } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
@@ -315,6 +321,7 @@ private struct ProcessHeader: View {
 /// One step: a tool with its mark (✓ done, ◌ running, ∅ nothing found, · otherwise), 失败 when it failed and the
 /// files it changed; commentary, thinking and the lines a program put in as grey text.
 private struct ProcessStep: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let message: Message
     let diff: (String) -> Void
 
@@ -338,6 +345,7 @@ private struct ProcessStep: View {
                 ForEach(Array(message.details["changes"].array.enumerated()), id: \.offset) { _, change in
                     let ref = change["ref"].string()
                     Button {
+                        guard stage?.tapsAllowed != false else { return }
                         diff(ref)
                     } label: {
                         Text(LF("本轮差异：%@", change["path"].string()))
@@ -373,6 +381,7 @@ private struct ProcessStep: View {
 /// The user's message (web .bub.user): accent with white text on light; #1E1E1E with #EEEEEE text and a #333 edge
 /// on dark; 20 pt corners, 10 / 16 pt padding, at most 88% wide.
 struct UserBubble: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let message: Message
     let actions: MessageActions
     /// Pictures sent with it, from the computer's copies (web codex-ui.js renderImages).
@@ -386,30 +395,35 @@ struct UserBubble: View {
 
     private var bubble: some View {
         let dark = scheme == .dark
+        let ink: Color = newLook ? Look.ink : Palette.onBubble
+        let look: MarkdownLook = newLook
+            ? MarkdownLook(link: Palette.accent, code: Look.ink.opacity(0.07), onBubble: false)
+            : MarkdownLook(link: dark ? Palette.accent : .white, code: dark ? Palette.codeFill : .white.opacity(0.18), onBubble: true)
         // With its pictures shown, their marks go from the words: Claude's [图片] prefix and DeepSeek's [N 张图片]
         // suffix (11-26: a message may carry its own pictures too, handoff §3.2).
         let words = pictures.isEmpty ? message.text : wordsWithoutPictureMarks(message.text)
         return TrailingFraction(fraction: 0.88) {
             let content = VStack(alignment: .leading, spacing: 8) {
                 if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    MarkdownView(source: words,
-                                 look: MarkdownLook(link: dark ? Palette.accent : .white, code: dark ? Palette.codeFill : .white.opacity(0.18), onBubble: true),
-                                 fill: false)
-                        .foregroundStyle(Palette.onBubble)
+                    MarkdownView(source: words, look: look, fill: false)
+                        .foregroundStyle(ink)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !pictures.isEmpty {
-                    SentPictureGrid(pictures: pictures, load: actions.picture)
+                    SentPictureGrid(pictures: pictures, load: actions.picture, ink: ink)
                 }
                 // A long message the page cut short: 展开全文 inside the bubble (web .bub.user .message-actions).
                 if message.truncated {
-                    Button { actions.expand(message) } label: {
+                    Button {
+                        guard stage?.tapsAllowed != false else { return }
+                        actions.expand(message)
+                    } label: {
                         Text(message.length > 0 ? LF("展开全文（%lld 字）", message.length) : L("展开全文"))
                             .captionFont()
-                            .foregroundStyle(Palette.onBubble)
+                            .foregroundStyle(ink)
                             .padding(.horizontal, 10)
                             .frame(minHeight: 44)
-                            .background(Palette.onBubble.opacity(0.18), in: Capsule())
+                            .background(ink.opacity(0.18), in: Capsule())
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -419,15 +433,15 @@ struct UserBubble: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Palette.bubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Palette.bubbleEdge, lineWidth: 1))
+            .background(newLook ? Look.mine : Palette.bubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             if newLook {
-                content.holdToSay { _ in
+                content.holdToSay(after: Look.readTime) { _ in
                     HoldTarget(id: message.id + "|me", what: nil, name: String(words.prefix(20)),
                                actions: actions.held(message), radius: 20)
                 }
             } else {
                 content
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Palette.bubbleEdge, lineWidth: 1))
                     .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .contextMenu { MessageMenu(message: message, actions: actions, shown: { $0 }) }
             }
@@ -439,6 +453,7 @@ struct UserBubble: View {
 /// SentBubble). When nobody knows whether the computer got it, what can be done about that is there too; nothing is sent again
 /// by itself.
 struct SentBubble: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let model: AppModel
     let record: Submission
     let actions: MessageActions
@@ -481,18 +496,27 @@ struct SentBubble: View {
         let note = chat.checkNotes[record.request].map(checkResultSentence) ?? (unknown ? L("电脑查不到这条的记录，可能没收到。") : "")
         if !note.isEmpty { aside(note) }
         HStack(spacing: 2) {
-            Button(LK(checking ? "正在核对…" : "核对")) { chat.check(record) }
-                .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .disabled(chat.submitting || checking)
-                .accessibilityLabel(Text("核对电脑收到这条没有"))
-            if unknown {
-                Button("恢复草稿") { chat.restoreAndRemove(record) }
-                    .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                    .disabled(chat.submitting || !free)
+            Button(LK(checking ? "正在核对…" : "核对")) {
+                guard stage?.tapsAllowed != false else { return }
+                chat.check(record)
             }
-            Button("移除") { removing = true }
+            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+            .disabled(chat.submitting || checking)
+            .accessibilityLabel(Text("核对电脑收到这条没有"))
+            if unknown {
+                Button("恢复草稿") {
+                    guard stage?.tapsAllowed != false else { return }
+                    chat.restoreAndRemove(record)
+                }
                 .buttonStyle(PillStyle(kind: .text, minHeight: 36))
-                .accessibilityLabel(Text("移除这条待确认的记录"))
+                .disabled(chat.submitting || !free)
+            }
+            Button("移除") {
+                guard stage?.tapsAllowed != false else { return }
+                removing = true
+            }
+            .buttonStyle(PillStyle(kind: .text, minHeight: 36))
+            .accessibilityLabel(Text("移除这条待确认的记录"))
         }
         if unknown, !free { aside(L("输入框里有字，先清空才能恢复")) }
     }
@@ -511,6 +535,7 @@ struct SentBubble: View {
 private struct SentPictureGrid: View {
     let pictures: [SentPicture]
     let load: (SentPicture, Bool) async -> URL?
+    let ink: Color
     @State private var looking: URL?
 
     var body: some View {
@@ -519,7 +544,7 @@ private struct SentPictureGrid: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 8) {
                     ForEach(row) { picture in
-                        SentPictureTile(picture: picture, load: load) { looking = $0 }
+                        SentPictureTile(picture: picture, load: load, ink: ink) { looking = $0 }
                     }
                 }
             }
@@ -529,14 +554,17 @@ private struct SentPictureGrid: View {
 }
 
 private struct SentPictureTile: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let picture: SentPicture
     let load: (SentPicture, Bool) async -> URL?
+    let ink: Color
     let open: (URL) -> Void
     @State private var image: UIImage?
     @State private var opening = false
 
     var body: some View {
         Button {
+            guard stage?.tapsAllowed != false else { return }
             guard !opening else { return }
             opening = true
             Task {
@@ -555,16 +583,16 @@ private struct SentPictureTile: View {
                     } else {
                         Image(systemName: "photo")
                             .font(.system(size: 20))
-                            .foregroundStyle(Palette.onBubble.opacity(0.7))
+                            .foregroundStyle(ink.opacity(0.7))
                     }
                 }
                 .overlay {
                     if opening {
                         ProgressView()
-                            .tint(Palette.onBubble)
+                            .tint(ink)
                     }
                 }
-                .background(Palette.onBubble.opacity(0.18))
+                .background(ink.opacity(0.18))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -580,6 +608,7 @@ private struct SentPictureTile: View {
 
 /// An answer: open text, no card (web .bub.assistant). Its long-press preview shows only the first lines.
 private struct AnswerBlock: View {
+    @Environment(HoldStage.self) private var stage: HoldStage?
     let message: Message
     let actions: MessageActions
     let strip: Bool
@@ -610,7 +639,7 @@ private struct AnswerBlock: View {
                              thumb: actions.thumb, openPicture: openPicture, passages: passages)
                     .contentShape(Rectangle())
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-                    .holdToSay { point in target(point) }
+                    .holdToSay(after: Look.readTime) { point in target(point) }
             } else {
                 MarkdownView(source: message.text, files: message.files, notes: message.fileNotes,
                              thumb: actions.thumb, openPicture: openPicture)
@@ -635,7 +664,10 @@ private struct AnswerBlock: View {
             // A conversation the reply made (web remote.html renderAssistantText): a button each under the text.
             ForEach(Array(MarkdownReader.createdThreads(message.text).enumerated()), id: \.offset) { _, thread in
                 if thread.ready {
-                    Button { actions.thread(thread.id) } label: {
+                    Button {
+                        guard stage?.tapsAllowed != false else { return }
+                        actions.thread(thread.id)
+                    } label: {
                         Label("打开新建对话", systemImage: "bubble.left.and.bubble.right")
                             .buttonFont()
                             .foregroundStyle(Palette.selectedInk)
@@ -655,13 +687,19 @@ private struct AnswerBlock: View {
             }
             // The files DeepSeek presented as the turn's result (Android 1.0.2), to open or save.
             if message.kind == "deliverables" {
-                Button("查看成果文件", systemImage: "doc.on.doc") { actions.files(message.id) }
-                    .buttonStyle(PillStyle(kind: .text))
+                Button("查看成果文件", systemImage: "doc.on.doc") {
+                    guard stage?.tapsAllowed != false else { return }
+                    actions.files(message.id)
+                }
+                .buttonStyle(PillStyle(kind: .text))
             }
             if message.truncated {
-                Button(message.length > 0 ? LF("展开全文（%lld 字）", message.length) : L("展开全文")) { actions.expand(message) }
-                    .buttonStyle(PillStyle(kind: .text))
-                    .disabled(actions.busy)
+                Button(message.length > 0 ? LF("展开全文（%lld 字）", message.length) : L("展开全文")) {
+                    guard stage?.tapsAllowed != false else { return }
+                    actions.expand(message)
+                }
+                .buttonStyle(PillStyle(kind: .text))
+                .disabled(actions.busy)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
