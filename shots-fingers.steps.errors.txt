@@ -1,0 +1,12 @@
+1616:** TEST EXECUTE FAILED **
+973:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:262: error: -[TeleplyUITests.DeskTour testFingerRows] : failed - A pulled row does not go back the way it came
+1014:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:274: error: -[TeleplyUITests.DeskTour testFingerRows] : Failed to get matching snapshot: No matches found for first query match sequence: `Descendants matching type Any` -> `Elements matching predicate '"home.thing.deepseek:rent" IN identifiers'`, given input App element pid: 30340
+1206:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:321: error: -[TeleplyUITests.DeskTour testFingerSideways] : failed - A swipe to the right does not go back from All
+817:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:351: error: -[TeleplyUITests.DeskTour testFingerQuestion] : failed - The finger went 60.0 down, the rows 227.33333333333337
+1275:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:510: error: -[TeleplyUITests.DeskTour testFingerStay] : failed - Something came to its end and moved the list under the eyes by -48.0
+112:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:528: error: -[TeleplyUITests.DeskTour testFingerBack] : failed - Back from All, the question stayed folded
+614:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:599: error: -[TeleplyUITests.DeskTour testFingerOld] : failed - Missing Archive
+1000:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:599: error: -[TeleplyUITests.DeskTour testFingerRows] : failed - Missing Put Away
+1074:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:599: error: -[TeleplyUITests.DeskTour testFingerSideways] : failed - Missing home.capsule.1
+698:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:613: error: -[TeleplyUITests.DeskTour testFingerPage] : failed - Cannot tap say.stop
+1561:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:613: error: -[TeleplyUITests.DeskTour testFingerWork] : failed - Cannot tap say.stop

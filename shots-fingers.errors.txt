@@ -1,0 +1,11 @@
+1090:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=262::    testFingerRows, failed - A pulled row does not go back the way it came
+1092:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=274::    testFingerRows, Failed to get matching snapshot: No matches found for first query match sequence: `Descendants matching type Any` -> `Elements matching predicate '"home.thing.deepseek:rent" IN identifiers'`, given input App element pid: 30340
+1094:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=321::    testFingerSideways, failed - A swipe to the right does not go back from All
+1089:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=351::    testFingerQuestion, failed - The finger went 60.0 down, the rows 227.33333333333337
+1095:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=510::    testFingerStay, failed - Something came to its end and moved the list under the eyes by -48.0
+1081:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=528::    testFingerBack, failed - Back from All, the question stayed folded
+1086:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=599::    testFingerOld, failed - Missing Archive
+1091:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=599::    testFingerRows, failed - Missing Put Away
+1093:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=599::    testFingerSideways, failed - Missing home.capsule.1
+1087:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=613::    testFingerPage, failed - Cannot tap say.stop
+1098:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=613::    testFingerWork, failed - Cannot tap say.stop
