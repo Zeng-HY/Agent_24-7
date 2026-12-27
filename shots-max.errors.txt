@@ -1,0 +1,3 @@
+50:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=55::    testHome, failed - Put away, the row is still there
+48:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=812::    testHold, failed - Missing hold.menu.*
+49:::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=812::    testHome, failed - Missing Take Back

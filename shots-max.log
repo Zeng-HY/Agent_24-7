@@ -1,0 +1,60 @@
+⚙️  Generating plists...
+⚙️  Generating project...
+⚙️  Writing project...
+Created project at /Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/Teleply.xcodeproj
+Xcode 26.6
+Build version 17F113
+
+----- xcbeautify -----
+Version: 3.2.1
+----------------------
+
+[36;1mResolving Package Graph[0m
+[32;1mResolved source packages[0m
+[36;1mnote: [0mBuilding targets in dependency order
+[36;1mnote: [0mTarget dependency graph (21 targets)
+[[36mSwiftMath_SwiftMath[0m] [1mProcessing[0m empty-SwiftMath_SwiftMath.plist
+[[36mTeleplyIslandWidget[0m] [1mProcessing[0m Info.plist
+[[36mTeleply[0m] [1mCompile XCStrings[0m Localizable.xcstrings
+[[36mTeleply[0m] [1mCopying[0m Localizable.strings
+[[36mTeleply[0m] [1mCopying[0m Localizable.strings
+[[36mTeleply[0m] [1mCopy[0m TeleplyIslandWidget.appex -> TeleplyIslandWidget.appex
+[[36mTeleply[0m] [1mCopy[0m SwiftMath_SwiftMath.bundle -> SwiftMath_SwiftMath.bundle
+[[36mTeleply[0m] [1mProcessing[0m Info.plist
+[1mSigning[0m Teleply.debug.dylib (in target 'Teleply' from project 'Teleply')
+[1mSigning[0m __preview.dylib (in target 'Teleply' from project 'Teleply')
+[1mSigning[0m Teleply.app (in target 'Teleply' from project 'Teleply')
+[[36mTeleply[0m] [1mValidate Embedded Binary[0m TeleplyIslandWidget.appex
+[[36mTeleply[0m] [1mValidate[0m Teleply.app
+[[36mTeleplyUITests[0m] [1mProcessing[0m empty-TeleplyUITests.plist
+[32;1mTest Build Succeeded[0m
+iPhone simulators on iOS-26-5: iPhone 17, iPhone 17 Pro, iPhone 17 Pro Max, iPhone 17e, iPhone Air
+iPhone types iOS-26-5 supports: iPhone 17, iPhone 16, iPhone 15, iPhone 14, iPhone 13, iPhone 12, iPhone 11, iPhone 17 Pro, iPhone 17 Pro Max, iPhone 17e, iPhone Air, iPhone 16 Pro, iPhone 16 Pro Max, iPhone 16e, iPhone 16 Plus, iPhone 15 Pro, iPhone 15 Pro Max, iPhone 15 Plus, iPhone 14 Pro, iPhone 14 Pro Max, iPhone 14 Plus, iPhone SE (3rd generation), iPhone 13 Pro, iPhone 13 Pro Max, iPhone 13 mini, iPhone 12 Pro, iPhone 12 Pro Max, iPhone 12 mini, iPhone SE (2nd generation), iPhone 11 Pro, iPhone 11 Pro Max
+Using simulator iPhone 17 Pro Max (5BE88E82-DDE6-4997-8300-42700B0FD914) on iOS-26-5: the preferred phone
+Monitoring boot status for iPhone 17 Pro Max (5BE88E82-DDE6-4997-8300-42700B0FD914).
+[2026-12-27 17:21:46 +0000] Status=4294967295, isTerminal=YES, Elapsed=00:26.
+	Finished
+
+
+----- xcbeautify -----
+Version: 3.2.1
+----------------------
+
+Test Suite 'Selected tests' started at 2026-12-27 17:23:23.761.
+Test Suite 'TeleplyUITests.xctest' started at 2026-12-27 17:23:23.761.
+Test Suite 'DeskTour' started at 2026-12-27 17:23:23.762.
+    [32m✔[0m testAll ([31m56.222[0m seconds)
+    [32m✔[0m testBar ([31m38.551[0m seconds)
+::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=812::    testHold, failed - Missing hold.menu.*
+::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=812::    testHome, failed - Missing Take Back
+::error file=/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift,line=55::    testHome, failed - Put away, the row is still there
+    [32m✔[0m testOpenUnreadPaper ([31m15.899[0m seconds)
+    [32m✔[0m testPage ([31m59.141[0m seconds)
+    [32m✔[0m testReadFileFromPaperAndMenu ([31m38.293[0m seconds)
+    [32m✔[0m testSampleHome ([31m10.830[0m seconds)
+Executed 8 tests, with 3 failures (0 unexpected) in 355.180 (355.190) seconds
+Test Suite 'TeleplyUITests.xctest' failed at 2026-12-27 17:29:18.952.
+Executed 8 tests, with 3 failures (0 unexpected) in 355.180 (355.190) seconds
+Executed 8 tests, with 3 failures (0 unexpected) in 355.180 (355.191) seconds
+[1mTest session results:[0m /Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/build/shots-iOS-26-5-iPhone-17-Pro-Max.xcresult
+[36;1mTesting started[0m

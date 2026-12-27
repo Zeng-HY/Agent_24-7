@@ -1,0 +1,4 @@
+1206:** TEST EXECUTE FAILED **
+701:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:55: error: -[TeleplyUITests.DeskTour testHome] : failed - Put away, the row is still there
+474:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testHold] : failed - Missing hold.menu.*
+687:/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/TeleplyUITests/DeskTour.swift:812: error: -[TeleplyUITests.DeskTour testHome] : failed - Missing Take Back
