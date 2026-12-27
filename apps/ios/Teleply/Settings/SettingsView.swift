@@ -258,7 +258,7 @@ private struct DisplaySettingsView: View {
     var body: some View {
         List {
             Section {
-                Toggle("将跨助手子对话折叠到主对话下", isOn: Binding(get: { model.groupDelegated }, set: model.setGroupDelegated))
+                Toggle("将跨助手子对话折叠到主对话下", isOn: Binding(get: { model.groupDelegated }, set: { model.setGroupDelegated($0) }))
                 Toggle("自动识别外部工具发起的子对话", isOn: Binding(get: { model.delegationInfer ?? false }, set: { enabled in
                     Task { await model.setDelegationInfer(enabled) }
                 }))

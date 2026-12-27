@@ -337,9 +337,12 @@ struct FilePage: View {
     /// Its relative pictures come from the file's own folder, where the computer can give them.
     private var markdownPage: MarkdownView {
         let workspace = model.workspace
-        let own: Bool = workspace.data["view"].string() == "markdown"
-        let loader: ((String) async -> Data?)? = own ? { await workspace.previewResource(for: workspace.data, path: $0) } : nil
-        return MarkdownView(source: workspace.fileText, resources: own, resource: loader, math: false)
+        let text = workspace.fileText
+        // Not "own ? { … } : nil" in one line: Xcode 26.6 and 27.1 both give up on that without saying why.
+        guard workspace.data["view"].string() == "markdown" else { return MarkdownView(source: text, math: false) }
+        return MarkdownView(source: text, resources: true, resource: {
+            await workspace.previewResource(for: workspace.data, path: $0)
+        }, math: false)
     }
 
     /// A file the page does not show: what it is, and Quick Look when the system can show it, else other apps.

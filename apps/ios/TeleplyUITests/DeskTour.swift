@@ -400,6 +400,26 @@ final class DeskTour: XCTestCase {
         w.stillHome("Unfolding")
     }
 
+    /// While the list is scrolled up its rows stay where they are, whatever comes to its end; back at the lower end it is all there.
+    @MainActor func testFingerStay() {
+        let w = launch()
+        guard let list = w.ready("home") else { return }
+        let row = w.element("home.thing.obj:move")
+        for _ in 0..<6 where !row.isHittable { list.swipeDown(velocity: .slow) }
+        guard w.hittable(row, "home.thing.obj:move") else { return }
+        Thread.sleep(forTimeInterval: 1)
+        let before = row.frame.minY
+        // The slide is done after 12 seconds, the customer list after 27: both capsules go, and both come to the lower end.
+        Thread.sleep(forTimeInterval: 30)
+        w.snap("finger-stay")
+        if abs(row.frame.minY - before) > 1 { XCTFail("Something came to its end and moved the list under the eyes by \(row.frame.minY - before)") }
+        for _ in 0..<6 where !w.element("home.question").exists { list.swipeUp(velocity: .slow) }
+        for id in ["home.thing.antigravity:ppt", "home.thing.codex:cust"] where !w.element(id).waitForExistence(timeout: 3) {
+            XCTFail("Back at the lower end, \(id) is missing")
+        }
+        w.snap("finger-stay-after")
+    }
+
     /// The finger that stops a gliding list is no hold. The machine may let the list come to rest first, so this is only looked at.
     @MainActor func testFingerGlide() {
         let w = launch(voice: "这句不该出现")
