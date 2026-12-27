@@ -1,0 +1,95 @@
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild test-without-building -xctestrun build/dd/Build/Products/Teleply_iphonesimulator26.5-x86_64.xctestrun -destination id=004EC76F-660A-4276-A3B8-4DC5C456E966 "-only-testing:TeleplyUITests/DeskTour/testPad" -collect-test-diagnostics never -resultBundlePath "build/shots-iOS-26-5-iPad-mini-(A17-Pro).xcresult"
+
+2026-12-27 17:57:38.658 xcodebuild[80256:241680] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+Writing result bundle at path:
+	/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/build/shots-iOS-26-5-iPad-mini-(A17-Pro).xcresult
+
+2026-12-27 17:57:38.697 xcodebuild[80256:241680] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+2026-12-27 17:57:44.704 xcodebuild[80256:241680] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+2026-12-27 17:59:24.982049+0000 TeleplyUITests-Runner[83649:251077] [Default] Running tests...
+2026-12-27 17:59:25.250923+0000 TeleplyUITests-Runner[83649:251077] [UIKit App Config] Update the Info.plist: Launch screens will soon be required.
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'Selected tests' started at 2026-12-27 17:59:57.986.
+Test Suite 'TeleplyUITests.xctest' started at 2026-12-27 17:59:57.989.
+Test Suite 'DeskTour' started at 2026-12-27 17:59:57.990.
+Test Case '-[TeleplyUITests.DeskTour testPad]' started.
+    t =     0.02s Start Test at 2026-12-27 17:59:58.010
+    t =     0.79s Set Up
+    t =     0.81s Open com.pocketagentdesk.teleply
+    t =     0.81s     Launch com.pocketagentdesk.teleply
+2026-12-27 18:00:01.903 xcodebuild[80256:241680] [MT] IDELaunchParametersSnapshot: The operation couldn’t be completed. (DebuggerLLDB.DebuggerVersionStore.StoreError error 0.)
+2026-12-27 18:00:01.903 xcodebuild[80256:241680] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =    21.40s         Setting up automation session
+    t =    29.83s         Wait for com.pocketagentdesk.teleply to idle
+    t =    89.86s             App event loop idle notification not received, will attempt to continue.
+    t =    90.88s Checking existence of `"进入示例" Button`
+    t =   121.90s Checking existence of `"进入示例" Button` (retry 1)
+    t =   134.59s Waiting 5.0s for "进入示例" Button to exist
+    t =   135.67s     Checking `Expect predicate `existsNoRetry == 1` for object "进入示例" Button`
+    t =   135.67s         Checking existence of `"进入示例" Button`
+    t =   136.43s Find the "进入示例" Button
+    t =   136.90s Tap "进入示例" Button
+    t =   136.90s     Wait for com.pocketagentdesk.teleply to idle
+    t =   136.92s     Find the "进入示例" Button
+    t =   137.38s     Check for interrupting elements affecting "进入示例" Button
+    t =   137.76s         Wait for com.apple.springboard to idle
+    t =   138.14s     Synthesize event
+    t =   138.63s     Wait for com.pocketagentdesk.teleply to idle
+    t =   139.15s Checking existence of `Button (First Match)`
+    t =   140.02s Waiting 2.0s for Button (First Match) to exist
+    t =   141.07s     Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =   141.07s         Checking existence of `Button (First Match)`
+    t =   141.33s Checking existence of `Button (First Match)`
+    t =   141.65s Find the Button (First Match)
+    t =   142.06s Tap "连接家里的电脑" Button
+    t =   142.06s     Wait for com.pocketagentdesk.teleply to idle
+    t =   142.07s     Find the "连接家里的电脑" Button
+    t =   142.30s     Check for interrupting elements affecting "连接家里的电脑" Button
+    t =   142.68s         Wait for com.apple.springboard to idle
+    t =   142.80s     Synthesize event
+    t =   143.16s     Wait for com.pocketagentdesk.teleply to idle
+    t =   145.21s Checking existence of `"home" Any`
+    t =   146.26s Checking existence of `"home.thing.obj:paper" Any`
+    t =   148.05s Added attachment named 'desk-pad-columns-pad-iOS26.5'
+    t =   148.06s Checking existence of `"home.thing.obj:paper" Any`
+    t =   151.18s Find the "home.thing.obj:paper" Any
+    t =   152.16s Tap "home.thing.obj:paper" Button
+    t =   152.16s     Wait for com.pocketagentdesk.teleply to idle
+    t =   152.17s     Find the "home.thing.obj:paper" Button
+    t =   153.27s     Check for interrupting elements affecting "home.thing.obj:paper" Button
+    t =   153.89s         Wait for com.apple.springboard to idle
+    t =   155.21s     Synthesize event
+    t =   155.62s     Wait for com.pocketagentdesk.teleply to idle
+    t =   193.47s Checking existence of `"page.title" Any`
+    t =   203.08s Added attachment named 'desk-pad-reading-pad-iOS26.5'
+    t =   203.09s Checking existence of `"home.thing.deepseek:rent" Any`
+    t =   205.82s Find the "home.thing.deepseek:rent" Any
+    t =   209.93s Press "home.thing.deepseek:rent" Button for 2.5 seconds
+    t =   209.93s     Wait for com.pocketagentdesk.teleply to idle
+    t =   210.04s     Find the "home.thing.deepseek:rent" Button
+    t =   211.97s Added attachment named 'desk-pad-hold-pad-iOS26.5'
+    t =   214.08s     Check for interrupting elements affecting "home.thing.deepseek:rent" Button
+    t =   217.47s         Wait for com.apple.springboard to idle
+    t =   218.00s     Synthesize event
+    t =   220.79s     Wait for com.pocketagentdesk.teleply to idle
+    t =   221.40s Checking existence of `"say.stop" Any`
+    t =   223.66s Added attachment named 'desk-pad-speaking-pad-iOS26.5'
+    t =   223.67s Tear Down
+Test Case '-[TeleplyUITests.DeskTour testPad]' passed (234.284 seconds).
+Test Suite 'DeskTour' passed at 2026-12-27 18:03:52.293.
+	 Executed 1 test, with 0 failures (0 unexpected) in 234.284 (234.304) seconds
+Test Suite 'TeleplyUITests.xctest' passed at 2026-12-27 18:03:52.295.
+	 Executed 1 test, with 0 failures (0 unexpected) in 234.284 (234.306) seconds
+Test Suite 'Selected tests' passed at 2026-12-27 18:03:52.296.
+	 Executed 1 test, with 0 failures (0 unexpected) in 234.284 (234.310) seconds
+2026-12-27 18:03:55.657 xcodebuild[80256:241680] [MT] IDETestOperationsObserverDebug: 370.922 elapsed -- Testing started completed.
+2026-12-27 18:03:55.657 xcodebuild[80256:241680] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-27 18:03:55.657 xcodebuild[80256:241680] [MT] IDETestOperationsObserverDebug: 370.922 sec, +370.922 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/Agent_24-7/Agent_24-7/apps/ios/build/shots-iOS-26-5-iPad-mini-(A17-Pro).xcresult
+
+** TEST EXECUTE SUCCEEDED **
+
+Testing started
