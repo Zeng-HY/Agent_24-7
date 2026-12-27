@@ -13,6 +13,8 @@ final class TalkScript {
     enum Low { case bar, card }
 
     var pieces: [Piece] = []
+    /// A new number is a new page: its scroll view has never been scrolled.
+    var round = 0
     /// The messages were read: the page goes to its end.
     var loaded = 0
     var revision = 0
@@ -80,6 +82,20 @@ final class TalkScript {
             await step("short: text comes" + time, 1.2, tapped: "s1") { text(5) }
             await step("short: its steps fold" + time, tapped: "s1") { fold("s1") }
         }
+        // A long one that was only just opened, and its last steps are tapped at once.
+        pieces = []
+        round += 1
+        await wait(0.5)
+        await step("a long one is read") {
+            pieces = (0..<24).map { Piece(id: "m\($0)", lines: 2 + $0 % 5, steps: $0 % 4 == 3 ? 12 : 0) }
+            loaded += 1
+        }
+        await step("just opened: its steps unfold", tapped: "m23") { fold("m23") }
+        await step("just opened: text comes", 1.2, tapped: "m23") { text(5) }
+        await step("just opened: its steps fold", tapped: "m23") { fold("m23") }
+        pieces = []
+        round += 1
+        await wait(0.5)
         form = .before
         await step("the messages are read") {
             pieces = (0..<24).map { Piece(id: "m\($0)", lines: 2 + $0 % 5, steps: $0 % 4 == 3 ? 12 : 0) }
@@ -136,6 +152,18 @@ final class TalkScript {
         await wait(0.6)
         await step("its steps unfold, after the pill", tapped: "last") { fold("last") }
         await step("its steps fold, after the pill", tapped: "last") { fold("last") }
+        // Sent, and the box gives its place back to the bar in the same breath: first as one change, then as in the app.
+        for time in ["at once", "the bubble later"] {
+            low = .card
+            await wait(0.6)
+            await step("sent, and the bar is back · \(time)", 1.4) {
+                low = .bar
+                sent += 1
+                if time == "at once" { come(1) } else { Task { await wait(0.05); come(1) } }
+            }
+            await step("its steps unfold after that · \(time)", tapped: "last") { fold("last") }
+            await step("its steps fold after that · \(time)", tapped: "last") { fold("last") }
+        }
         // Sent while the end lies a little further down.
         pieces.append(Piece(id: "again", lines: 5, steps: 1))
         revision += 1
@@ -184,7 +212,7 @@ struct TalkPage: View {
     @State private var talk = TalkScript()
 
     var body: some View {
-        TalkScroll(talk: talk)
+        ZStack { TalkScroll(talk: talk).id(talk.round) }
             .task { await talk.play() }
     }
 }
