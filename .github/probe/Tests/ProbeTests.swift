@@ -119,6 +119,74 @@ final class ProbeTests: XCTestCase {
     @MainActor func testFinger4() { finger(4) }
     @MainActor func testFinger5() { finger(5) }
 
+    // MARK: The list as it goes into the app
+
+    @MainActor private func final(_ title: String) -> XCUIApplication {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchArguments = ["-page", "final", "-title", title]
+        if let folder { app.launchEnvironment["SHOTS_DIR"] = folder.path }
+        app.launch()
+        _ = app.staticTexts["note"].waitForExistence(timeout: 10)
+        Thread.sleep(forTimeInterval: 1)
+        return app
+    }
+
+    /// Starts one of its series and waits until it is over.
+    @MainActor private func play(_ app: XCUIApplication, _ name: String, _ seconds: TimeInterval = 90) {
+        app.buttons["do." + name].tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        let note = app.staticTexts["note"], end = Date().addingTimeInterval(seconds)
+        while !note.label.hasPrefix("end"), Date() < end { Thread.sleep(forTimeInterval: 0.5) }
+        XCTAssert(note.label.hasPrefix("end"), "\(name) did not come to its end")
+    }
+
+    @MainActor func testFinalLive() { play(final("live"), "live") }
+
+    @MainActor func testFinalHeld() {
+        let app = final("held")
+        away(app, 260, 2)
+        play(app, "held")
+        shot("final-held")
+        // Back to its end by hand: what waited comes in.
+        for _ in 0..<4 { app.swipeUp(velocity: .fast) }
+        Thread.sleep(forTimeInterval: 1.5)
+        play(app, "rest")
+        shot("final-end")
+    }
+
+    @MainActor func testFinalUnfold() { play(final("unfold at the end"), "unfold") }
+    @MainActor func testFinalUnfoldNear() {
+        let app = final("unfold near the end")
+        away(app, 74)
+        play(app, "unfold")
+    }
+    @MainActor func testFinalUnfoldMiddle() {
+        let app = final("unfold in the middle")
+        away(app, 260, 2)
+        play(app, "unfold")
+    }
+
+    @MainActor func testFinalCover() { play(final("cover at the end"), "cover") }
+    @MainActor func testFinalCoverHeld() {
+        let app = final("cover while held")
+        away(app, 130)
+        play(app, "cover")
+    }
+
+    /// The question and a new row come while a finger holds the list a little above its end, and at its end.
+    @MainActor func testFinalFinger() {
+        for far in [CGFloat(0), 24, 90, 300] {
+            let app = final("finger \(Int(far))")
+            app.buttons["do.later"].tap()
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: far + 12)), withVelocity: .slow, thenHoldForDuration: 5.5)
+            Thread.sleep(forTimeInterval: 1.5)
+            play(app, "rest")
+            shot("final-finger-\(Int(far))")
+        }
+    }
+
     /// Rows under the clock when no capsule stands at the top.
     @MainActor func testEdges() {
         for edge in [0, 1, 8, 16] {

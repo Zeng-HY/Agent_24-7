@@ -11,6 +11,7 @@ struct ProbeApp: App {
             switch UserDefaults.standard.string(forKey: "page") {
             case "chat": ChatPage()
             case "dark": DarkStart()
+            case "final": FinalPage()
             default: HomePage()
             }
         }
