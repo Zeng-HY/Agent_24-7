@@ -31,6 +31,33 @@ struct SayBoxTests {
         #expect(box.sent == nil)
     }
 
+    @Test func theWordsWaitForAFingerOnTheGlass() async {
+        let box = box()
+        var given: [String] = []
+        var finger = true
+        box.deliver = { given.append($0.text); return nil }
+        box.touched = { finger }
+        box.propose(target, "first", open: false)
+        await time.advance(3_000)
+        await time.advance(400)
+        #expect(given.isEmpty && box.words?.stage == .counting)
+        #expect(box.take()?.text == "first")
+        box.propose(target, "second", open: false)
+        await time.advance(3_000)
+        await time.advance(100)
+        finger = false
+        await time.advance(100)
+        #expect(given == ["second"])
+        // A thumb that only lies there keeps them three seconds, not longer.
+        finger = true
+        box.propose(target, "third", open: false)
+        await time.advance(3_000)
+        for _ in 0..<29 { await time.advance(100) }
+        #expect(given == ["second"])
+        await time.advance(100)
+        #expect(given == ["second", "third"])
+    }
+
     @Test func transcriptionAndPatience() async {
         let box = box()
         var given: [String] = []

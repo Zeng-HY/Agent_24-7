@@ -73,6 +73,8 @@ enum Look {
     static let rowRadius: CGFloat = 22
     /// How long a finger rests before it is a hold, and how far it may wander meanwhile.
     static let holdTime: TimeInterval = 0.33
+    /// The same on words one reads, where a thumb often rests while the eyes are still at it.
+    static let readTime: TimeInterval = 0.5
     static let holdSlack: CGFloat = 10
 
     // MARK: Motion

@@ -57,6 +57,8 @@ public final class SayBox {
     @ObservationIgnored var keep: (Words) -> Void = { _ in }
     @ObservationIgnored var here: () -> (scope: String, device: String)? = { nil }
     @ObservationIgnored var forget: (Words) -> Void = { _ in }
+    /// A finger lies on the glass (HoldStage.touched): it may be on its way to 不发, so the words do not go from under it.
+    @ObservationIgnored public var touched: () -> Bool = { false }
     private(set) var places: [String: (scope: String, device: String)] = [:]
     @ObservationIgnored private var proposed: Int64 = 0
     @ObservationIgnored private var timer: Task<Void, Never>?
@@ -100,6 +102,12 @@ public final class SayBox {
             let left = deadline - now()
             if left > 0 {
                 do { try await pacer.wait(.milliseconds(left)) } catch { return }
+            }
+            // Three seconds more at most: a thumb that only lies there does not keep them for good.
+            var rests = current.open ? 0 : 30
+            while rests > 0, self?.touched() == true {
+                do { try await pacer.wait(.milliseconds(100)) } catch { return }
+                rests -= 1
             }
             guard !Task.isCancelled, let self, self.words?.id == current.id else { return }
             if current.open { self.settle() } else { self.go() }

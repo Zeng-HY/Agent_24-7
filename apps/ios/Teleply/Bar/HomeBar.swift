@@ -120,7 +120,7 @@ struct HomeBar: View {
     private func drag(_ ask: HomeAsk?) -> some Gesture {
         DragGesture(minimumDistance: 12).onEnded { value in
             let dy = value.translation.height
-            guard stage.tapsAllowed, abs(dy) > abs(value.translation.width) else { return }
+            guard stage.free, abs(dy) > abs(value.translation.width) else { return }
             // A scroll through matches or a transcript is not a request to leave them.
             guard speaking == nil else { return }
             let scrolls = ask != nil && questionHeight > boundary + 1

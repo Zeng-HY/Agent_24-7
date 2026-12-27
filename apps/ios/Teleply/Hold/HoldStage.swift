@@ -108,6 +108,14 @@ final class HoldStage {
     var busy = false {
         didSet { if oldValue, !busy { ended = Date() } }
     }
+    /// A finger lies on the glass; and it has already done something that is no tap: it went somewhere, stopped a gliding list, or its
+    /// long press put the keyboard away. [FingerWatch] looks at every finger of the window for this.
+    @ObservationIgnored private(set) var touched = false
+    @ObservationIgnored private var spent = false
+    @ObservationIgnored private var lifted = Date.distantPast
+    @ObservationIgnored private var hushed = Date.distantPast
+    /// Somebody speaks into the conversation's own box, which sets this: there is one microphone, so nothing is held meanwhile.
+    @ObservationIgnored var dictating = false
     /// The id of what is held, from the first moment until it is let go and its small menu has closed; nil: nothing. Only the hold
     /// sets it.
     private(set) var holding: String?
@@ -190,13 +198,18 @@ final class HoldStage {
             && (model.screen == .chats || model.screen == .reading)
     }
 
+    /// Asked before a hold begins. Refused, the touch stays with what lies there, and the list can still be scrolled with it.
+    func mayHold() -> Bool {
+        guard !busy, held == nil, !spent, !dictating, let model, model.screen == .chats || model.screen == .reading else { return false }
+        guard keyboard else { return true }
+        // With the keyboard up a long press puts it away, and that is all it does.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        spend()
+        return false
+    }
+
     func begin(_ target: HoldTarget, frame: CGRect, start: CGPoint) -> UUID? {
         guard !busy, held == nil, let model, model.screen == .chats || model.screen == .reading else { return nil }
-        if keyboard {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            return nil
-        }
-
         permission?.cancel()
         note = nil
         finding = nil
@@ -421,10 +434,34 @@ final class HoldStage {
         dismiss()
     }
 
-    /// The lift that ends a hold or a pull is not a tap on what lies under it.
-    var tapsAllowed: Bool { !busy && Date().timeIntervalSince(ended) > 0.3 }
+    // MARK: One finger does one thing (design §2.7)
 
-    /// [action] unless the tap ended a hold or a pull.
+    func fingerDown() {
+        touched = true
+        spent = false
+    }
+
+    /// Wherever the finger on the glass is lifted now, that is no tap any more.
+    func spend() { spent = true }
+
+    func fingerUp() {
+        touched = false
+        lifted = Date()
+    }
+
+    /// Another page has just come under the finger: for a moment taps were still meant for the one before.
+    func hush() { hushed = Date() }
+
+    /// Nothing is held or pulled aside, and nothing was until this very lift. For what a movement does; a tap asks [tapsAllowed].
+    var free: Bool { !busy && Date().timeIntervalSince(ended) > 0.3 }
+
+    /// The lift that ends a hold, a pull or a scroll is not a tap on what lies under it.
+    var tapsAllowed: Bool {
+        guard free, Date().timeIntervalSince(hushed) > DeskAnswers.deaf else { return false }
+        return !spent || (!touched && Date().timeIntervalSince(lifted) > 0.3)
+    }
+
+    /// [action] unless the tap was the end of something else.
     func tap(_ action: @escaping () -> Void) -> () -> Void {
         return { if self.tapsAllowed { action() } }
     }

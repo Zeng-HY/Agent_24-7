@@ -12,14 +12,17 @@ struct HoldLayer: View {
 
     var body: some View {
         surface
+            .background { FingerWatch(stage: stage).allowsHitTesting(false).accessibilityHidden(true) }
             .onAppear {
                 stage.model = model
                 stage.background = scenePhase == .background
+                model.sayBox.touched = { [weak stage] in stage?.touched == true }
             }
             .onDisappear {
                 stage.reset()
                 stage.model = nil
                 stage.keyboard = false
+                model.sayBox.touched = { false }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in stage.keyboard = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in stage.keyboard = false }

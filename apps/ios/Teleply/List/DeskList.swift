@@ -160,6 +160,7 @@ struct DeskAnswers: View {
     var moved: () -> Date = { .distantPast }
     /// The key of the answer.
     let answer: (String) -> Void
+    @TapGuard private var tap
     @State private var born = Date()
     @State private var sure = ""
 
@@ -182,7 +183,7 @@ struct DeskAnswers: View {
             let going = card.sending == option.key
             Button {
                 guard Date().timeIntervalSince(max(born, moved())) > Self.deaf else { return }
-                if option.danger, sure != option.key { sure = option.key } else { answer(option.key) }
+                tap { if option.danger, sure != option.key { sure = option.key } else { answer(option.key) } }()
             } label: {
                 HStack(spacing: 8) {
                     if going { DeskRing(size: 12, color: Palette.muted) }
@@ -201,12 +202,13 @@ struct DeskSkip: View {
     let card: DeskCard
     var moved: () -> Date = { .distantPast }
     let answer: (String) -> Void
+    @TapGuard private var tap
     @State private var born = Date()
 
     var body: some View {
         if !card.skip.isEmpty {
             Button(LK(card.skip)) {
-                if Date().timeIntervalSince(max(born, moved())) > DeskAnswers.deaf { answer("skip") }
+                if Date().timeIntervalSince(max(born, moved())) > DeskAnswers.deaf { tap { answer("skip") }() }
             }
             .buttonStyle(PillStyle(kind: .text))
             .disabled(!card.sending.isEmpty)
@@ -351,9 +353,7 @@ struct DeskRowView: View {
     }
 
     private var unfold: some View {
-        Button {
-            shelf.toggle(row, model)
-        } label: {
+        Button(action: chrome.tap { shelf.toggle(row, model) }) {
             Text(verbatim: open ? L("收起 ▴") : LF("一共 %lld 件 ▾", row.count))
                 .noteFont(.medium)
                 .foregroundStyle(Palette.accent)

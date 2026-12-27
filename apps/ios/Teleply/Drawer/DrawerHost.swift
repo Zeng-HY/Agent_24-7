@@ -1,5 +1,6 @@
 import SwiftUI
 import TeleplyState
+import UIKit
 
 /// The sidebar over the workspace (spec 4.2): from the left, the smaller of 320 pt and 88% of the width, right
 /// corners 20 pt, the panel colour, opaque; the page behind dims and stays put. ☰ brings it 24 pt in with a fade
@@ -65,11 +66,8 @@ struct DrawerHost<Content: View>: View {
             // its gesture with it, and the drag would then never end (what left the drawer stuck in 0.3.0).
             .simultaneousGesture(swipe(width), including: enabled || chrome.drawer ? .all : .subviews)
             // Ended or taken away: taps count again a moment later.
-            .onChange(of: pull) {
-                if pull == .idle, chrome.pulling {
-                    chrome.pulling = false
-                    chrome.pulledAt = Date()
-                }
+            .onChange(of: pull) { before, now in
+                if now == .idle, case .moving = before { chrome.pulledAt = Date() }
             }
             .animation(reduceMotion ? .easeOut(duration: 0.08) : .drawer(), value: chrome.drawer)
         }
@@ -79,6 +77,19 @@ struct DrawerHost<Content: View>: View {
     private var offset: CGFloat? {
         if case .moving(let x) = pull { return x }
         return settle
+    }
+
+    /// A row of the list stands aside from its 归档: the finger that goes right puts it back, and the sidebar stays where it is.
+    private func rowOpen(at point: CGPoint) -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for window in scenes.compactMap({ $0.keyWindow }) {
+            var view = window.hitTest(point, with: nil)
+            while let one = view {
+                if let list = one as? UICollectionView { return list.visibleCells.contains { $0.configurationState.isSwiped } }
+                view = one.superview
+            }
+        }
+        return false
     }
 
     /// A tap on the dim always ends it, whatever a drag left behind.
@@ -97,12 +108,13 @@ struct DrawerHost<Content: View>: View {
                 if pull == .idle {
                     let across = abs(dx) > abs(value.translation.height) * 1.2
                     let opening = !chrome.drawer
-                    let moving = opening ? across && dx > 0 && !chrome.noPull.contains(value.startLocation) : across && dx < 0
+                    let moving = opening ? across && dx > 0 && !chrome.noPull.contains(value.startLocation) && !rowOpen(at: value.startLocation)
+                        : across && dx < 0
                     decided.opening = moving ? opening : nil
                     pull = moving ? .moving(opening ? -width : 0) : .ignored
                 }
                 guard case .moving = pull, let opening = decided.opening else { return }
-                chrome.pulling = true
+                chrome.pulledAt = Date()
                 pull = .moving(opening ? min(0, max(-width, dx - width)) : min(0, dx))
             }
             .onEnded { value in

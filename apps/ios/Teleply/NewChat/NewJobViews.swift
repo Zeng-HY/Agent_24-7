@@ -7,15 +7,14 @@ import TeleplyState
 /// wrong.
 struct NewJobDock: View {
     let model: AppModel
+    @Environment(Chrome.self) private var chrome
 
     var body: some View {
         let jobs = model.dockJobs
         if !jobs.isEmpty {
             VStack(spacing: 8) {
                 ForEach(jobs) { job in
-                    Button {
-                        model.openJob(job)
-                    } label: {
+                    Button(action: chrome.tap { model.openJob(job) }) {
                         Text(newJobDock(job, catalog: model.catalog))
                             .noteFont()
                             .foregroundStyle(job.problem ? Palette.danger : Palette.muted)

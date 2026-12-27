@@ -246,10 +246,10 @@ struct ChatListView: View {
     }
 
     private var newGroup: some View {
-        Button("＋ 新建分组") {
+        Button("＋ 新建分组", action: chrome.tap {
             name = ""
             naming = NameRequest(group: nil, moving: nil)
-        }.foregroundStyle(Palette.accent).disabled(model.layoutBusy)
+        }).foregroundStyle(Palette.accent).disabled(model.layoutBusy)
     }
 
     /// 归档 behind a row (see [row]).
@@ -284,7 +284,7 @@ struct ChatListView: View {
                     .plainRow()
             }
             if model.listMore {
-                Button("加载更多对话", action: model.moreChats)
+                Button("加载更多对话", action: chrome.tap { model.moreChats() })
                     .buttonStyle(PillStyle())
                     .disabled(model.listPageBusy)
                     .frame(maxWidth: .infinity)
@@ -320,7 +320,7 @@ struct ChatListView: View {
             .padding(.leading, 8).padding(.top, 16).padding(.bottom, 4)
             .contentShape(Rectangle())
             if folded != nil {
-                Button { layoutFolds.toggle(id) } label: { label }
+                Button(action: chrome.tap { layoutFolds.toggle(id) }) { label }
                     .buttonStyle(.plain)
                     .contextMenu {
                         if let group { groupTools(group) }
@@ -394,9 +394,7 @@ struct ChatListView: View {
                 }
             }
         case .more(let parent, let left, let depth):
-            Button {
-                model.moreChildren(parent)
-            } label: {
+            Button(action: chrome.tap { model.moreChildren(parent) }) {
                 Text("再显示 \(min(50, left)) 个（共 \(parent.childCount) 个）")
                     .noteFont()
                     .foregroundStyle(Palette.accent)
@@ -628,10 +626,11 @@ private struct SourceChips: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(options, id: \.0) { value, label in
-                            SourceChip(label: label, selected: value == "all" ? model.listSource == "all" : listSourceIDs(model.listSource).contains(value)) {
+                            SourceChip(label: label, selected: value == "all" ? model.listSource == "all" : listSourceIDs(model.listSource).contains(value),
+                                       action: chrome.tap {
                                 model.listDisplay(source: toggledListSource(current: model.listSource, tapped: value, known: known ?? [], multi: model.multiList))
                                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(value) }
-                            }
+                            })
                             .disabled(model.listPageBusy)
                             .id(value)
                         }

@@ -1,9 +1,10 @@
 # Compiles the native iPhone app (apps/ios), runs its tests and draws its pages on GitHub's own machines, which cost nothing for a
 # public repository. Only a push to ios-desk-check starts it, and it never signs, uploads or publishes an app. What it found goes to
 # branches named ios-desk-results-*, so that it can be read with git alone.
-# Macs are scarce at GitHub: a job that gets none within 15 minutes is dropped. So the core is tested on Linux, and only two Macs are
-# asked for, of two kinds that wait in lines of their own: xcode-27 compiles with what the TestFlight build uses and walks through
-# iOS 27, macos-26 does it for iOS 26. Each one compiles the app itself and hands over after every walk.
+# Macs are scarce at GitHub: a job that gets none within 15 minutes is dropped. xcode-27 has what the TestFlight build uses, but its
+# iOS 27 simulators hang as soon as a test touches them, even with a page of plain rows (12-27): it only compiles. All walks are iOS 26's.
+# Marks in the commit message: none: the core and the compiler. "[fingers]": also the simulated finger. "[shots]": the finger and all
+# pictures. "[core]": only the Linux job. "[probe]": only the page of plain rows.
 name: iPhone check
 on:
   push:
@@ -11,14 +12,13 @@ on:
 permissions:
   contents: write
 concurrency:
-  # "[core]" in the commit message: only the Linux job, "[26]": only the iOS 26 Mac, "[probe]": only the page of plain rows; none of them
-  # stops the Macs of the push before it.
-  group: ios-check-${{ (contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[26]') || contains(github.event.head_commit.message, '[probe]')) && github.run_id || 'all' }}
+  # "[core]" and "[probe]" do not stop the Macs of the push before them.
+  group: ios-check-${{ (contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[probe]')) && github.run_id || 'all' }}
   cancel-in-progress: true
 jobs:
   core:
     name: TeleplyCore and its tests (Linux)
-    if: "!contains(github.event.head_commit.message, '[26]') && !contains(github.event.head_commit.message, '[probe]')"
+    if: "!contains(github.event.head_commit.message, '[probe]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -27,6 +27,8 @@ jobs:
           persist-credentials: false
       - name: Build and test
         id: core
+        if: always()
+        timeout-minutes: 25
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/results/core"
@@ -35,18 +37,17 @@ jobs:
           python3 apps/ios/scripts/check-strings.py 2>&1 | tee -a "$log" || true
           swift build --package-path apps/ios/TeleplyCore --build-tests 2>&1 | tee -a "$log"
           swift test --package-path apps/ios/TeleplyCore --skip-build 2>&1 | tee -a "$log"
-      - name: Hand over what it found
-        if: always()
+      - name: Hand over what core found
+        if: always() && steps.core.outcome != 'skipped'
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: core, ENDED: "${{ steps.core.outcome }}" }
         run: bash .github/hand-over.sh
 
   app:
-    name: iOS 27, the large phone and the iPad
-    if: "!contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[26]') && !contains(github.event.head_commit.message, '[probe]')"
+    name: Compiled with the Xcode of the TestFlight build
+    if: "!contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[probe]')"
     runs-on: xcode-27
-    timeout-minutes: 120
-    env: { SHOT_RUNTIMES: iOS-27-0 }
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -56,56 +57,165 @@ jobs:
         shell: bash
         env: { WHAT: app }
         run: bash .github/compile.sh
-      - name: Hand over what the compiler said
-        if: always()
+      - name: Hand over what app found
+        if: always() && steps.build.outcome != 'skipped'
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: app, ENDED: "${{ steps.build.outcome }}" }
         run: bash .github/hand-over.sh
-      - name: One finger does one thing, on the iPhone 18 Pro Max
+
+  fingers:
+    name: One finger does one thing
+    if: contains(github.event.head_commit.message, '[fingers]') || contains(github.event.head_commit.message, '[shots]')
+    runs-on: macos-26
+    timeout-minutes: 90
+    env: { SHOT_RUNTIMES: iOS-26-5 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compile
+        id: build
+        shell: bash
+        env: { WHAT: app-26 }
+        run: bash .github/compile.sh
+      - name: Hand over what app-26 found
+        if: always() && steps.build.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: app-26, ENDED: "${{ steps.build.outcome }}" }
+        run: bash .github/hand-over.sh
+      - name: The simulated finger on the iPhone 17 Pro Max
         id: fingers
-        if: contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
-        timeout-minutes: 30
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 60
         shell: bash
         env:
           WHAT: shots-fingers
-          SHOT_DEVICES: "iPhone 18 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerBack DeskTour/testFingerGlide DeskTour/testFingerOld"
+          SHOT_DEVICES: "iPhone 17 Pro Max"
+          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerSideways DeskTour/testFingerFolder DeskTour/testFingerQuestion DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerBack DeskTour/testFingerGlide DeskTour/testFingerOld"
         run: bash .github/walk.sh
-      - name: Hand over what the finger met
+      - name: Hand over what shots-fingers found
         if: always() && steps.fingers.outcome != 'skipped'
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: shots-fingers, ENDED: "${{ steps.fingers.outcome }}" }
         run: bash .github/hand-over.sh
-      - name: Walk through it on the iPhone 18 Pro Max
-        id: max
-        if: always() && contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
+
+  looks:
+    name: Dark, English, large text, landscape, the small phone
+    if: contains(github.event.head_commit.message, '[shots]')
+    runs-on: macos-26
+    timeout-minutes: 120
+    env: { SHOT_RUNTIMES: iOS-26-5 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compile
+        id: build
+        shell: bash
+        env: { WHAT: app-looks }
+        run: bash .github/compile.sh
+      - name: Hand over what app-looks found
+        if: always() && steps.build.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: app-looks, ENDED: "${{ steps.build.outcome }}" }
+        run: bash .github/hand-over.sh
+      - name: Walk through it on the iPhone 17
+        id: looks
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 60
+        shell: bash
+        env:
+          WHAT: shots-looks
+          SHOT_DEVICES: "iPhone 17"
+          SHOT_ONLY: "DeskTour/testHomeDark DeskTour/testHomeEnglish DeskTour/testHomeLargestText DeskTour/testHomeLandscape DeskTour/testPageDark DeskTour/testPageEnglish"
+        run: bash .github/walk.sh
+      - name: Hand over what shots-looks found
+        if: always() && steps.looks.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-looks, ENDED: "${{ steps.looks.outcome }}" }
+        run: bash .github/hand-over.sh
+      - name: Walk through it on the iPhone SE
+        id: small
+        if: always() && steps.build.outcome == 'success'
         timeout-minutes: 45
         shell: bash
         env:
-          WHAT: shots-max
-          SHOT_DEVICES: "iPhone 18 Pro Max"
-          SHOT_ONLY: "DeskTour/testHome DeskTour/testBar DeskTour/testHold DeskTour/testPage DeskTour/testAll"
+          WHAT: shots-small
+          SHOT_DEVICES: "iPhone SE (3rd generation)"
+          SHOT_ONLY: "DeskTour/testHome DeskTour/testBar DeskTour/testPage"
         run: bash .github/walk.sh
-      - name: Hand over the large phone's pictures
-        if: always() && steps.max.outcome != 'skipped'
+      - name: Hand over what shots-small found
+        if: always() && steps.small.outcome != 'skipped'
         shell: bash
-        env: { TOKEN: "${{ github.token }}", WHAT: shots-max, ENDED: "${{ steps.max.outcome }}" }
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-small, ENDED: "${{ steps.small.outcome }}" }
+        run: bash .github/hand-over.sh
+      - name: The core's tests on a Mac
+        id: mac
+        if: always()
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/results/core-mac"
+          log="$RUNNER_TEMP/results/core-mac/core-mac.log"
+          swift test --package-path apps/ios/TeleplyCore 2>&1 | tee "$log"
+      - name: Hand over what core-mac found
+        if: always() && steps.mac.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: core-mac, ENDED: "${{ steps.mac.outcome }}" }
+        run: bash .github/hand-over.sh
+
+  large:
+    name: The large phone, a film of the movements, the iPad
+    if: contains(github.event.head_commit.message, '[shots]')
+    runs-on: macos-26
+    timeout-minutes: 120
+    env: { SHOT_RUNTIMES: iOS-26-5 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compile
+        id: build
+        shell: bash
+        env: { WHAT: app-large }
+        run: bash .github/compile.sh
+      - name: Hand over what app-large found
+        if: always() && steps.build.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: app-large, ENDED: "${{ steps.build.outcome }}" }
         run: bash .github/hand-over.sh
       - name: Film the movements
         id: motion
-        if: always() && contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success'
         timeout-minutes: 30
         shell: bash
-        env: { WHAT: shots-motion, SHOT_DEVICES: "iPhone 18 Pro Max" }
+        env:
+          WHAT: shots-motion
+          SHOT_DEVICES: "iPhone 17 Pro Max"
         run: bash .github/motion.sh
-      - name: Hand over the pictures of the film
+      - name: Hand over what shots-motion found
         if: always() && steps.motion.outcome != 'skipped'
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: shots-motion, ENDED: "${{ steps.motion.outcome }}" }
         run: bash .github/hand-over.sh
+      - name: Walk through it on the iPhone 17 Pro Max
+        id: max
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 45
+        shell: bash
+        env:
+          WHAT: shots-max
+          SHOT_DEVICES: "iPhone 17 Pro Max"
+          SHOT_ONLY: "DeskTour/testHome DeskTour/testBar DeskTour/testHold DeskTour/testPage DeskTour/testAll"
+        run: bash .github/walk.sh
+      - name: Hand over what shots-max found
+        if: always() && steps.max.outcome != 'skipped'
+        shell: bash
+        env: { TOKEN: "${{ github.token }}", WHAT: shots-max, ENDED: "${{ steps.max.outcome }}" }
+        run: bash .github/hand-over.sh
       - name: Walk through it on the iPad mini
         id: pad
-        if: always() && contains(github.event.head_commit.message, '[shots]') && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success'
         timeout-minutes: 30
         shell: bash
         env:
@@ -113,7 +223,7 @@ jobs:
           SHOT_DEVICES: "iPad mini (A17 Pro)"
           SHOT_ONLY: "DeskTour/testPad"
         run: bash .github/walk.sh
-      - name: Hand over the iPad's pictures
+      - name: Hand over what shots-pad found
         if: always() && steps.pad.outcome != 'skipped'
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: shots-pad, ENDED: "${{ steps.pad.outcome }}" }
@@ -134,87 +244,8 @@ jobs:
         shell: bash
         env: { WHAT: probe }
         run: bash .github/probe.sh
-      - name: Hand over what was measured
-        if: always()
+      - name: Hand over what probe found
+        if: always() && steps.probe.outcome != 'skipped'
         shell: bash
         env: { TOKEN: "${{ github.token }}", WHAT: probe, ENDED: "${{ steps.probe.outcome }}" }
-        run: bash .github/hand-over.sh
-
-  more:
-    name: iOS 26, dark, English, large text, the small phone
-    if: contains(github.event.head_commit.message, '[shots]') && !contains(github.event.head_commit.message, '[core]') && !contains(github.event.head_commit.message, '[probe]')
-    runs-on: macos-26
-    timeout-minutes: 120
-    env: { SHOT_RUNTIMES: iOS-26-5 }
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Compile
-        id: build
-        shell: bash
-        env: { WHAT: app-26 }
-        run: bash .github/compile.sh
-      - name: Hand over what the compiler said
-        if: always()
-        shell: bash
-        env: { TOKEN: "${{ github.token }}", WHAT: app-26, ENDED: "${{ steps.build.outcome }}" }
-        run: bash .github/hand-over.sh
-      - name: One finger does one thing, on the iPhone 17 Pro Max
-        id: fingers
-        timeout-minutes: 45
-        shell: bash
-        env:
-          WHAT: shots-fingers-26
-          SHOT_DEVICES: "iPhone 17 Pro Max"
-          SHOT_ONLY: "DeskTour/testFingerBar DeskTour/testFingerRows DeskTour/testFingerPage DeskTour/testFingerWork DeskTour/testFingerCard DeskTour/testFingerTwice DeskTour/testFingerUnfold DeskTour/testFingerStay DeskTour/testFingerBack DeskTour/testFingerGlide DeskTour/testFingerOld"
-        run: bash .github/walk.sh
-      - name: Hand over what the finger met
-        if: always() && steps.fingers.outcome != 'skipped'
-        shell: bash
-        env: { TOKEN: "${{ github.token }}", WHAT: shots-fingers-26, ENDED: "${{ steps.fingers.outcome }}" }
-        run: bash .github/hand-over.sh
-      - name: Walk through it on the iPhone 17
-        id: looks
-        if: always() && steps.build.outcome == 'success'
-        timeout-minutes: 60
-        shell: bash
-        env:
-          WHAT: shots-looks
-          SHOT_DEVICES: "iPhone 17"
-          SHOT_ONLY: "DeskTour/testHomeDark DeskTour/testHomeEnglish DeskTour/testHomeLargestText DeskTour/testHomeLandscape DeskTour/testPageDark DeskTour/testPageEnglish"
-        run: bash .github/walk.sh
-      - name: Hand over these pictures
-        if: always() && steps.looks.outcome != 'skipped'
-        shell: bash
-        env: { TOKEN: "${{ github.token }}", WHAT: shots-looks, ENDED: "${{ steps.looks.outcome }}" }
-        run: bash .github/hand-over.sh
-      - name: Walk through it on the iPhone SE
-        id: small
-        if: always() && steps.build.outcome == 'success'
-        timeout-minutes: 45
-        shell: bash
-        env:
-          WHAT: shots-small
-          SHOT_DEVICES: "iPhone SE (3rd generation)"
-          SHOT_ONLY: "DeskTour/testHome DeskTour/testBar DeskTour/testPage"
-        run: bash .github/walk.sh
-      - name: Hand over the small phone's pictures
-        if: always() && steps.small.outcome != 'skipped'
-        shell: bash
-        env: { TOKEN: "${{ github.token }}", WHAT: shots-small, ENDED: "${{ steps.small.outcome }}" }
-        run: bash .github/hand-over.sh
-      # What the TestFlight build does first; a failure that only a Mac shows must turn up here, where it costs nothing.
-      - name: The core's tests on a Mac
-        id: mac
-        if: always()
-        timeout-minutes: 20
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/results/core-mac"
-          swift test --package-path apps/ios/TeleplyCore 2>&1 | tee "$RUNNER_TEMP/results/core-mac/core-mac.log"
-      - name: Hand over the tests
-        if: always()
-        shell: bash
-        env: { TOKEN: "${{ github.token }}", WHAT: core-mac, ENDED: "${{ steps.mac.outcome }}" }
         run: bash .github/hand-over.sh

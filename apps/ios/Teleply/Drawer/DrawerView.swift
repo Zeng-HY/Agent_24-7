@@ -159,19 +159,19 @@ struct DrawerView: View {
                     model.open(chat)
                 })
                 if chat.branchCount > 0 {
-                    Button(LF(expanded ? "▾ %lld" : "▸ %lld", chat.branchCount)) {
+                    Button(LF(expanded ? "▾ %lld" : "▸ %lld", chat.branchCount), action: chrome.tap {
                         expandedBranches[row.id] = !expanded
-                    }
+                    })
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                 }
             }
             if expanded {
                 ForEach(chat.branches) { child in
-                    Button {
+                    Button(action: chrome.tap {
                         close()
                         model.openChild(child, parent: chat)
-                    } label: {
+                    }) {
                         HStack {
                             Circle().fill(statusColor(child.status)).frame(width: 7, height: 7)
                             Text(L(child.branchLabel ?? "子会话")).font(.caption)

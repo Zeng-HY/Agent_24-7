@@ -347,7 +347,7 @@ for runtime in $RUNTIMES; do
     TEST_RUNNER_SHOTS_DIR="$IOS_DIR/build/shots" xcodebuild test-without-building \
       -xctestrun "$XCTESTRUN" -destination "id=$udid" \
       "${tests[@]}" -collect-test-diagnostics never \
-      -resultBundlePath "build/shots-$runtime-$slug.xcresult" | xcbeautify
+      -resultBundlePath "build/shots-$runtime-$slug.xcresult" 2>&1 | tee -a "build/shots/walk.log" | xcbeautify
     xcrun simctl shutdown "$udid" || true
   done
 done

@@ -4,17 +4,20 @@ import UIKit
 /// UIKit lets the pan or the edge swipe win while this recognizer is still possible.
 private struct HoldGesture: UIGestureRecognizerRepresentable {
     let stage: HoldStage
+    let after: TimeInterval
     let size: CGSize
     let target: (CGPoint) -> HoldTarget?
 
     @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        let stage: HoldStage
         let converter: UIGestureRecognizerRepresentableCoordinateSpaceConverter
         var target: (CGPoint) -> HoldTarget? = { _ in nil }
         var item: HoldTarget?
         // A second finger, or a press that found no target, cannot release somebody else's hold.
         var token: UUID?
 
-        init(converter: UIGestureRecognizerRepresentableCoordinateSpaceConverter) {
+        init(stage: HoldStage, converter: UIGestureRecognizerRepresentableCoordinateSpaceConverter) {
+            self.stage = stage
             self.converter = converter
         }
 
@@ -31,7 +34,7 @@ private struct HoldGesture: UIGestureRecognizerRepresentable {
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             // Nothing to hold here: the touch stays with whatever lies there.
             item = target(converter.localLocation)
-            return item != nil
+            return item != nil && stage.mayHold()
         }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -41,12 +44,12 @@ private struct HoldGesture: UIGestureRecognizerRepresentable {
     }
 
     func makeCoordinator(converter: UIGestureRecognizerRepresentableCoordinateSpaceConverter) -> Coordinator {
-        Coordinator(converter: converter)
+        Coordinator(stage: stage, converter: converter)
     }
 
     func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
         let press = UILongPressGestureRecognizer(target: nil, action: nil)
-        press.minimumPressDuration = Look.holdTime
+        press.minimumPressDuration = after
         press.allowableMovement = Look.holdSlack
         context.coordinator.target = target
         press.delegate = context.coordinator
@@ -54,6 +57,7 @@ private struct HoldGesture: UIGestureRecognizerRepresentable {
     }
 
     func updateUIGestureRecognizer(_ press: UILongPressGestureRecognizer, context: Context) {
+        if press.minimumPressDuration != after { press.minimumPressDuration = after }
         context.coordinator.target = target
     }
 
@@ -86,13 +90,14 @@ private struct HoldModifier: ViewModifier {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switches
     @State private var size: CGSize = .zero
+    let after: TimeInterval
     let target: (CGPoint) -> HoldTarget?
 
     func body(content: Content) -> some View {
         if let stage {
             let view = content
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                .gesture(HoldGesture(stage: stage, size: size, target: target))
+                .gesture(HoldGesture(stage: stage, after: after, size: size, target: target))
             if (voiceOver || switches), size != .zero, let item = target(CGPoint(x: size.width / 2, y: size.height / 2)) {
                 actions(on: view, item: item, stage: stage)
             } else {
@@ -115,8 +120,8 @@ private struct HoldModifier: ViewModifier {
 
 extension View {
     /// Hold it and speak. If [target] returns nil at the finger's position, the gesture never begins.
-    /// A long press inside a text field or text view belongs to the system.
-    func holdToSay(_ target: @escaping (CGPoint) -> HoldTarget?) -> some View {
-        modifier(HoldModifier(target: target))
+    /// A long press inside a text field or text view belongs to the system. [after]: Look.readTime on what one reads.
+    func holdToSay(after: TimeInterval = Look.holdTime, _ target: @escaping (CGPoint) -> HoldTarget?) -> some View {
+        modifier(HoldModifier(after: after, target: target))
     }
 }

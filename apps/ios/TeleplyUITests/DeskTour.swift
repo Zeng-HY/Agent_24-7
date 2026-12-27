@@ -42,8 +42,9 @@ final class DeskTour: XCTestCase {
         w.snap("home-thesis")
         w.tap("home.unfold.obj:paper")
         w.putAway()
-        w.tapLabel("撤回")
-        _ = w.ready("home.thing.deepseek:rent")
+        if !w.element("home.thing.deepseek:rent").waitForNonExistence(timeout: 3) { XCTFail("Put away, the row is still there") }
+        w.putAway("home.thing.obj:paper", shots: false, takeBack: true)
+        _ = w.ready("home.thing.obj:paper")
         w.snap("home-restored")
     }
 
@@ -75,7 +76,7 @@ final class DeskTour: XCTestCase {
         let w = launch(voice: "第四天早上改成十点再出门")
         w.trip()
         w.pressAndSnap("all.tile.ask|claude:trip", "hold-speaking")
-        _ = w.ready("say.line", timeout: 2)
+        _ = w.ready("say.stop", timeout: 2)
         w.snap("hold-countdown")
         w.tap("say.change")
         _ = w.ready("home.field")
@@ -84,7 +85,7 @@ final class DeskTour: XCTestCase {
         let hand = launch(voice: "第四天早上改成十点再出门")
         hand.trip()
         hand.dragToAssistant()
-        _ = hand.ready("say.line", timeout: 2)
+        _ = hand.ready("say.stop", timeout: 2)
         hand.snap("hold-handed")
 
         let quiet = launch()
@@ -135,7 +136,7 @@ final class DeskTour: XCTestCase {
         w.tap("home.thing.obj:paper")
         let bar = w.element("page.bar.text")
         if w.hittable(bar, "page.bar.text") { bar.press(forDuration: 1.6) }
-        _ = w.ready("say.line", timeout: 2)
+        _ = w.ready("say.stop", timeout: 2)
         w.snap("page-countdown")
         if let stop = w.ready("page.stop") {
             w.snap("page-follow-up")
@@ -221,6 +222,13 @@ final class DeskTour: XCTestCase {
             if w.element("home.all.page").exists { w.tap("home.all") }
             if !w.element("home.answer.1200").waitForExistence(timeout: 3) { XCTFail("Pulling the bar up also gave the answer") }
         }
+        // Too short to be a pull: nothing at all, and certainly no answer.
+        for far in [-34, -20, 20] as [CGFloat] {
+            guard w.element("home.answer.1200").exists else { break }
+            w.pull(w.element("home.answer.1200"), dy: far)
+            if !w.element("home.answer.1200").exists { XCTFail("Pulled by \(far), the answer was given") }
+            w.stillHome("Pulling an answer by \(far)")
+        }
         let text = w.element("home.bar.text")
         if w.hittable(text, "home.bar.text") {
             w.pull(text, dy: -52)
@@ -254,9 +262,17 @@ final class DeskTour: XCTestCase {
             if away.exists && away.isHittable { XCTFail("A pulled row does not go back the way it came") }
         }
         w.stillHome("Pulling a row back")
+        // The same with the finger on the button that has come out.
+        w.pull(row, dx: -110)
+        if w.wait(away, "Put Away", timeout: 2) {
+            w.pull(away, dx: 110)
+            if !row.exists { XCTFail("Pushed back by its button, the row was put away") }
+            if away.exists && away.isHittable { XCTFail("Pushed back by its button, the row stays open") }
+        }
+        w.stillHome("Pushing a row back by its button")
         // Held and let go: said, and not opened as well.
         row.press(forDuration: 1.6)
-        _ = w.ready("say.line", timeout: 2)
+        _ = w.ready("say.stop", timeout: 2)
         w.stillHome("A hold on a row")
         w.tap("say.stop")
         // With the keyboard up a long press puts it away, and that is all it does.
@@ -266,9 +282,81 @@ final class DeskTour: XCTestCase {
             w.settle()
             w.noKeyboard("A long press on a row")
             w.stillHome("A long press that puts the keyboard away")
-            if w.element("say.line").exists { XCTFail("A long press that puts the keyboard away also spoke") }
+            if w.element("say.stop").exists { XCTFail("A long press that puts the keyboard away also spoke") }
         }
         w.snap("finger-rows")
+    }
+
+    /// A finger that goes sideways does not tap what it started on.
+    @MainActor func testFingerSideways() {
+        let w = launch()
+        let capsule = w.element("home.capsule.1")
+        if w.hittable(capsule, "home.capsule.1") {
+            for far in [70, -70] as [CGFloat] {
+                w.pull(capsule, dx: far)
+                w.stillHome("A swipe of \(far) on a capsule")
+            }
+        }
+        let answer = w.element("home.answer.1200")
+        if w.hittable(answer, "home.answer.1200") {
+            w.pull(answer, dx: 60)
+            if !answer.exists { XCTFail("A swipe on an answer gave it") }
+        }
+        w.tap("home.unfold.obj:paper")
+        let line = w.element("home.line.claude:paper")
+        if w.hittable(line, "home.line.claude:paper") {
+            for far in [90, -90] as [CGFloat] {
+                w.pull(line, dx: far)
+                w.stillHome("A swipe of \(far) on an unfolded conversation")
+            }
+        }
+        w.snap("finger-sideways")
+        w.trip()
+        let tile = w.element("all.tile.ask|claude:trip")
+        guard w.hittable(tile, "all.tile.ask|claude:trip") else { return }
+        w.pull(tile, dx: -40)
+        if w.element("page.title").exists { XCTFail("A swipe to the left on a picture also opened it"); return }
+        w.pull(tile, dx: 120)
+        if w.element("page.title").exists { XCTFail("A swipe to the right on a picture also opened it"); return }
+        if !w.element("home.question").waitForExistence(timeout: 3) { XCTFail("A swipe to the right does not go back from All") }
+        w.snap("finger-sideways-after")
+    }
+
+    /// The menu of folders takes the keyboard's place for a moment; that is not leaving the text box.
+    @MainActor func testFingerFolder() {
+        let w = launch()
+        w.tap("home.bar.text")
+        guard w.wait(w.app.keyboards.firstMatch, "keyboard") else { return }
+        w.tap("home.folder")
+        Thread.sleep(forTimeInterval: 1)
+        w.snap("finger-folder-menu")
+        let other = w.app.buttons["无项目"].firstMatch
+        if other.exists { other.tap() } else { XCTFail("The menu of folders closed by itself") }
+        Thread.sleep(forTimeInterval: 0.8)
+        if !w.element("home.field").exists { XCTFail("Choosing a folder closed the text box") }
+        w.snap("finger-folder-after")
+    }
+
+    /// The rows go exactly as far as the finger, also while the question folds away under them; back at the lower end it opens again.
+    @MainActor func testFingerQuestion() {
+        let w = launch()
+        guard w.ready("home.question") != nil else { return }
+        let row = w.element("home.thing.obj:paper")
+        guard w.hittable(row, "home.thing.obj:paper") else { return }
+        var from = row.frame.minY
+        for far in [60, 120, 160] as [CGFloat] {
+            w.drag(from: w.at(0.5, 0.3), dy: far)
+            let moved = row.frame.minY - from
+            // A list begins to follow after about ten points.
+            if moved < far - 20 || moved > far + 6 { XCTFail("The finger went \(far) down, the rows \(moved)") }
+            from = row.frame.minY
+            w.snap("finger-question-\(Int(far))")
+        }
+        if w.element("home.question").exists { XCTFail("Scrolled up, the question did not fold") }
+        for _ in 0..<6 where !w.element("home.question").exists { w.drag(from: w.at(0.5, 0.65), dy: -220) }
+        if !w.element("home.question").waitForExistence(timeout: 2) { XCTFail("Back at the lower end, the question stayed folded") }
+        if !row.isHittable { XCTFail("Back at the lower end, the last row is hidden") }
+        w.snap("finger-question-after")
     }
 
     @MainActor func testFingerPage() {
@@ -276,7 +364,7 @@ final class DeskTour: XCTestCase {
         w.tap("home.thing.obj:paper")
         let card = w.element("page.made.0")
         if w.hittable(card, "page.made.0") { card.press(forDuration: 1.6) }
-        _ = w.ready("say.line", timeout: 2)
+        _ = w.ready("say.stop", timeout: 2)
         if !w.element("page.bar").exists { XCTFail("A hold on a file also opened it") }
         w.tap("say.stop")
         // Far to the right while it is held, as to another assistant: the page must not go back with the finger.
@@ -286,7 +374,7 @@ final class DeskTour: XCTestCase {
             w.duringHold("finger-page-slide", duration: 2.4, delay: 1.7)
             from.press(forDuration: 0.8, thenDragTo: from.withOffset(CGVector(dx: 210, dy: 0)), withVelocity: .default, thenHoldForDuration: 1)
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-            _ = w.ready("say.line", timeout: 2)
+            _ = w.ready("say.stop", timeout: 2)
             if !w.element("page.title").exists { XCTFail("Sliding to an assistant also went back") }
             w.tap("say.stop")
         }
@@ -303,7 +391,7 @@ final class DeskTour: XCTestCase {
         w.tap("home.thing.obj:paper")
         let bar = w.element("page.bar.text")
         if w.hittable(bar, "page.bar.text") { bar.press(forDuration: 1.6) }
-        _ = w.ready("say.line", timeout: 2)
+        _ = w.ready("say.stop", timeout: 2)
         guard w.ready("page.stop", timeout: 6) != nil else { return }
         let words = w.app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "47 条都改好了")).firstMatch
         if w.hittable(words, "the answer") {
@@ -312,7 +400,7 @@ final class DeskTour: XCTestCase {
             words.press(forDuration: 13)
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
         }
-        _ = w.ready("say.line", timeout: 3)
+        _ = w.ready("say.stop", timeout: 3)
         w.tap("say.stop")
         w.snap("finger-work-after")
         w.tap("page.made.0")
@@ -335,7 +423,8 @@ final class DeskTour: XCTestCase {
             Thread.sleep(forTimeInterval: 0.8)
             if !menu.exists { XCTFail("Choosing in a menu closed the card") }
         }
-        w.app.scrollViews.firstMatch.swipeDown()
+        // Down over the messages and on over the keyboard, which goes with the finger.
+        w.drag(from: w.at(0.5, 0.25), dy: w.app.frame.height * 0.7)
         if !w.element("page.bar.text").waitForExistence(timeout: 3) { XCTFail("Left empty, the card stayed") }
         w.noKeyboard("Leaving the card")
         w.snap("finger-card-after")
@@ -354,14 +443,20 @@ final class DeskTour: XCTestCase {
         let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "只读问题记录")).firstMatch
         guard w.wait(row, "row", timeout: 10) else { return }
         for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-        w.pull(row, dx: -140)
+        w.snap("finger-old")
+        w.drag(from: row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)), dx: -120)
+        w.snap("finger-old-open")
         let archive = app.buttons["归档"].firstMatch
         guard w.wait(archive, "Archive", timeout: 3) else { return }
-        w.snap("finger-old-open")
         w.pull(row, dx: 160)
         if app.staticTexts["电脑遥控"].waitForExistence(timeout: 1.5) { XCTFail("Putting a row back also pulled the sidebar out") }
         if archive.exists && archive.isHittable { XCTFail("The row did not go back") }
         w.snap("finger-old-closed")
+        // With every row in its place the same swipe brings the sidebar, as ever, and opens no conversation.
+        guard row.isHittable else { return }
+        w.pull(row, dx: 200)
+        if !app.staticTexts["电脑遥控"].waitForExistence(timeout: 3) { XCTFail("A swipe to the right no longer brings the sidebar") }
+        w.snap("finger-old-sidebar")
     }
 
     /// The second of two quick taps meets something that has only just come.
@@ -477,7 +572,7 @@ final class DeskTour: XCTestCase {
         _ = w.ready("page.title")
         w.snap("pad-reading")
         w.pressAndSnap("home.thing.deepseek:rent", "pad-hold")
-        _ = w.ready("say.line", timeout: 2)
+        _ = w.ready("say.stop", timeout: 2)
         w.snap("pad-speaking")
     }
 }
@@ -539,6 +634,15 @@ final class DeskTour: XCTestCase {
         settle()
     }
 
+    /// Slowly over the glass and still at the end, so that nothing glides on.
+    func drag(from start: XCUICoordinate, dx: CGFloat = 0, dy: CGFloat = 0) {
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        settle()
+    }
+
+    /// A place in the window, both from 0 to 1.
+    func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+
     /// A quick pull that begins in the middle of [target].
     func pull(_ target: XCUIElement, dx: CGFloat = 0, dy: CGFloat = 0) {
         let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -546,10 +650,18 @@ final class DeskTour: XCTestCase {
         settle()
     }
 
-    /// [what] was not meant to open anything.
+    /// [what] was not meant to open anything. What it opened is left again, so that the rest can still be looked at.
     func stillHome(_ what: String) {
-        if element("page.title").exists { XCTFail("\(what) also opened a conversation") }
-        if element("home.all.page").exists { XCTFail("\(what) also opened All") }
+        if element("page.title").exists {
+            XCTFail("\(what) also opened a conversation")
+            app.navigationBars.buttons.firstMatch.tap()
+            settle()
+        }
+        if element("home.all.page").exists {
+            XCTFail("\(what) also opened All")
+            element("home.all").tap()
+            settle()
+        }
         if app.sheets.firstMatch.exists || app.alerts.firstMatch.exists { XCTFail("\(what) also opened a panel") }
     }
 
@@ -557,16 +669,20 @@ final class DeskTour: XCTestCase {
         if app.keyboards.firstMatch.exists { XCTFail("\(what) left the keyboard on the screen") }
     }
 
-    func putAway(shots: Bool = true) {
-        let row = element("home.thing.deepseek:rent")
-        guard hittable(row, "lease") else { return }
+    /// [takeBack]: 撤回 at once, for it stands there for four seconds only and a picture takes one of them.
+    func putAway(_ id: String = "home.thing.deepseek:rent", shots: Bool = true, takeBack: Bool = false) {
+        let row = element(id)
+        guard hittable(row, id) else { return }
         let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
         let to = row.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5))
         from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.25)
         settle()
         if shots { snap("home-swipe") }
         tapLabel("收起来")
-        _ = wait(app.buttons["撤回"].firstMatch, "Take Back", timeout: 2)
+        let back = app.buttons["撤回"].firstMatch
+        guard wait(back, "Take Back", timeout: 2) else { return }
+        if takeBack { back.tap() }
+        settle()
         if shots { snap("home-away") }
     }
 

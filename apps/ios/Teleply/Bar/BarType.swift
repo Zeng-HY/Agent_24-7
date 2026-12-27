@@ -246,5 +246,6 @@ private struct FreshPicker: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuOrder(.fixed)
+        .accessibilityIdentifier("home.folder")
     }
 }
