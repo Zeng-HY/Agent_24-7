@@ -33,8 +33,8 @@ struct HomeTests {
         let third = try row("other", ["claude:c"])
         let jobs = board([pair, third], [running("codex:b", 9), running("codex:a", 3), running("claude:c", 0)]).going
         #expect(jobs.map(\.id) == ["codex:a", "claude:c"])
-        #expect(jobs.map(\.name) == ["pair", "other"]
-        #expect(jobs.first?.others == 1))
+        #expect(jobs.map(\.name) == ["pair", "other"])
+        #expect(jobs.first?.others == 1)
         #expect(jobs.allSatisfy { $0.done == 1 && $0.total == 3 && $0.line == "Draft" })
         let tied = board([pair], [running("codex:b", 1), running("codex:a", 1)])
         #expect(tied.going.map(\.id) == ["codex:a"])
