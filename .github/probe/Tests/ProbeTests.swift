@@ -90,6 +90,35 @@ final class ProbeTests: XCTestCase {
     @MainActor func testMore2() { more(2) }
     @MainActor func testMore3() { more(3) }
 
+    @MainActor func testPaths4() { paths(4) }
+    @MainActor func testPaths5() { paths(5) }
+    @MainActor func testMore4() { more(4) }
+    @MainActor func testMore5() { more(5) }
+
+    /// Something is done; and the question comes while a finger holds the list a little above its end.
+    @MainActor private func finger(_ way: Int) {
+        let end = launch(["-way", String(way)])
+        for name in ["done", "done"] { say(end, "way\(way) end", name) }
+        let note = end.staticTexts["note"]
+        for far in [CGFloat(24), 90] {
+            let before = note.label
+            end.buttons["do.later"].tap()
+            let from = end.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: far)), withVelocity: .slow, thenHoldForDuration: 4)
+            let limit = Date().addingTimeInterval(3)
+            while note.label == before, Date() < limit { Thread.sleep(forTimeInterval: 0.2) }
+            write("way\(way) finger \(Int(far))|\(note.label)")
+            Thread.sleep(forTimeInterval: 1.2)
+            say(end, "way\(way) finger \(Int(far)) let go", "rest")
+            shot("finger-\(way)-\(Int(far))")
+            say(end, "way\(way) finger \(Int(far))", "ask")
+        }
+    }
+
+    @MainActor func testFinger3() { finger(3) }
+    @MainActor func testFinger4() { finger(4) }
+    @MainActor func testFinger5() { finger(5) }
+
     /// Rows under the clock when no capsule stands at the top.
     @MainActor func testEdges() {
         for edge in [0, 1, 8, 16] {

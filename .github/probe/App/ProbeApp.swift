@@ -103,9 +103,13 @@ nonisolated struct Box: Equatable {
 final class Bench {
     /// 0: as the app has it: the lower end keeps its place at the lower end. 1 and 2: the upper place is kept always; when the end has moved
     /// away, the list goes after it, 1 by its edge, 2 by numbers. 3: at the lower end it sticks to the bar, but while rows change places the
-    /// upper place is kept and the list goes after its end, as in 1.
+    /// upper place is kept and the list goes after its end, as in 1. 4 and 5: at the lower end it always sticks to the bar, unless a finger is
+    /// on it or something was unfolded; what rows do is animated together with the place of the list, 4 by an animation around the whole
+    /// scroll view, 5 by a change made inside withAnimation.
     let way = UserDefaults.standard.integer(forKey: "way")
     var rows = (0..<(UserDefaults.standard.object(forKey: "rows") == nil ? 24 : UserDefaults.standard.integer(forKey: "rows"))).map { "r\($0)" }
+    /// Ways 4 and 5: a finger moves the list, or it still glides on.
+    var finger = false
     /// Way 3: rows are changing places right now.
     var moving = false
     var open: [String: Int] = [:]
@@ -131,8 +135,12 @@ final class Bench {
     var anchor: UnitPoint {
         if way == 0 { return scrolledAway || staysTop ? .top : .bottom }
         if way == 3 { return !older && (scrolledAway || staysTop || moving) ? .top : .bottom }
+        if way >= 4 { return scrolledAway || staysTop || finger ? .top : .bottom }
         return older ? .bottom : .top
     }
+
+    /// Rows come, go or change places.
+    func shift(_ change: () -> Void) { if way == 5 { withAnimation(move) { change() } } else { change() } }
 
     var facts: String { "gap \(Int(box.gap)) y \(Int(box.y)) h \(Int(box.height))" }
 
@@ -226,8 +234,10 @@ final class Bench {
                 ask = true
                 scrolledAway = false
                 staysTop = false
-                if way == 0 { position.scrollTo(edge: .bottom) }
+                if way == 0 || way == 4 { position.scrollTo(edge: .bottom) }
             }
+            // As it is when the bar opens the question by itself, and the list only hears of it.
+            if way == 5 { DispatchQueue.main.async { withAnimation(move) { self.position.scrollTo(edge: .bottom) } } }
         }
     }
 
@@ -240,13 +250,22 @@ final class Bench {
         box = new
         if old.gap >= 8 && new.gap < 8 { staysTop = false }
         if moving, old.height != new.height { moving = false }
+        if way >= 4 {
+            if lift != nil, old.height != new.height { follow(new) }
+        }
         guard phase == .interacting || phase == .decelerating else {
-            if way > 0, old.height != new.height || old.inset != new.inset { follow(new) }
+            if way > 0, way < 4, old.height != new.height || old.inset != new.inset { follow(new) }
             return
         }
         guard old.inset == new.inset, old.height == new.height else { return }
         if new.y < old.y && new.gap > 36 { scrolledAway = true }
         if new.y > old.y && new.gap < 8 { scrolledAway = false }
+    }
+
+    /// The finger is gone and the list lies still.
+    func landed() {
+        guard way >= 4, !scrolledAway, !staysTop, box.gap > 1 else { return }
+        withAnimation(move) { position.scrollTo(edge: .bottom) }
     }
 
     /// The list knows its new size now.
@@ -261,6 +280,16 @@ final class Bench {
         withAnimation(move) {
             if way == 1 { position.scrollTo(edge: .bottom) } else { position.scrollTo(y: new.top + new.gap) }
         }
+    }
+}
+
+/// The animation of the rows, on the rows or around the scroll view.
+struct RowsMove: ViewModifier {
+    let on: Bool
+    let value: Int
+
+    func body(content: Content) -> some View {
+        if on { content.animation(move, value: value) } else { content }
     }
 }
 
@@ -283,7 +312,7 @@ struct HomePage: View {
                 }
             }
             .scrollTargetLayout()
-            .animation(move, value: bench.way == 0 ? bench.rows.count * 1000 + bench.changes : bench.changes)
+            .modifier(RowsMove(on: bench.way < 4, value: bench.way == 0 ? bench.rows.count * 1000 + bench.changes : bench.changes))
             .coordinateSpace(.named("papers"))
             .padding(.horizontal, 6)
             .frame(maxWidth: 560)
@@ -295,7 +324,14 @@ struct HomePage: View {
         .scrollIndicators(.hidden)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .onScrollGeometryChange(for: Box.self) { Box($0) } action: { old, new in bench.scrolled(old, new) }
-        .onScrollPhaseChange { _, next in bench.phase = next }
+        .onScrollPhaseChange { _, next in
+            bench.phase = next
+            guard bench.way >= 4 else { return }
+            let finger = next == .tracking || next == .interacting || next == .decelerating
+            if bench.finger != finger { bench.finger = finger }
+            if next == .idle { bench.landed() }
+        }
+        .modifier(RowsMove(on: bench.way == 4, value: bench.changes))
         .accessibilityIdentifier("list")
         .safeAreaBar(edge: .top, spacing: 0) {
             Color.gray.opacity(bench.capsules == 0 ? 0 : 0.3).frame(height: max(bench.edge, CGFloat(bench.capsules) * 56))
@@ -324,8 +360,10 @@ struct HomePage: View {
                         bench.moving = true
                         let drop = max(0, 68 - max(0, bench.box.gap))
                         if bench.way == 2, drop > 0 { withAnimation(move) { bench.position.scrollTo(y: bench.box.top - drop) } }
-                        bench.changes += 1
-                        bench.rows.removeAll { $0 == id }
+                        bench.shift {
+                            bench.changes += 1
+                            bench.rows.removeAll { $0 == id }
+                        }
                     }
                 }
                 button("above") {
@@ -338,8 +376,11 @@ struct HomePage: View {
                 button("both") {
                     bench.act("older rows and a new one", bench.near(bench.middle(0.5))) {
                         bench.older = true
-                        bench.rows.insert(contentsOf: (0..<10).map { "b\($0)" }, at: 0)
-                        bench.rows.append("bn")
+                        bench.shift {
+                            if bench.way >= 4 { bench.changes += 1 }
+                            bench.rows.insert(contentsOf: (0..<10).map { "b\($0)" }, at: 0)
+                            bench.rows.append("bn")
+                        }
                     }
                 }
                 button("fill") {
@@ -352,8 +393,10 @@ struct HomePage: View {
                     bench.act("a new row", bench.near(bench.shown.last ?? "")) {
                         bench.older = false
                         bench.moving = true
-                        bench.changes += 1
-                        bench.rows.append("n\(bench.changes)")
+                        bench.shift {
+                            bench.changes += 1
+                            bench.rows.append("n\(bench.changes)")
+                        }
                     }
                 }
                 button("swap") {
@@ -361,11 +404,33 @@ struct HomePage: View {
                     bench.act("swap \(id)", bench.near(id)) {
                         bench.older = false
                         bench.moving = true
-                        bench.changes += 1
-                        bench.rows.removeAll { $0 == id }
-                        bench.rows.append(id)
+                        bench.shift {
+                            bench.changes += 1
+                            bench.rows.removeAll { $0 == id }
+                            bench.rows.append(id)
+                        }
                     }
                 }
+                // Something is done: a capsule goes and a row comes, both at once.
+                button("done") {
+                    bench.act("done", bench.near(bench.shown.last ?? "")) {
+                        bench.older = false
+                        bench.moving = true
+                        withAnimation(move) { bench.capsules = bench.capsules == 2 ? 1 : 2 }
+                        bench.shift {
+                            bench.changes += 1
+                            bench.rows.append("d\(bench.changes)")
+                        }
+                    }
+                }
+                // The question comes while a finger is on the list.
+                button("later") {
+                    Task {
+                        try? await Task.sleep(for: .seconds(2.2))
+                        bench.question()
+                    }
+                }
+                button("rest") { bench.act("nothing", bench.near(bench.middle(0.5))) {} }
                 button("ask") { bench.question() }
                 button("home") { bench.home() }
                 button("cap") {

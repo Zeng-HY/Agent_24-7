@@ -16,8 +16,11 @@ xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl bootstatus "$udid" -b | tail -1
 xcrun simctl status_bar "$udid" override --time 9:41 || true
 status=0
+# PROBE_ONLY: the names of the tests that are wanted; nothing: all of them.
+only=()
+for name in $PROBE_ONLY; do only+=("-only-testing:ProbeTests/ProbeTests/$name"); done
 TEST_RUNNER_SHOTS_DIR="$out" xcodebuild test -project .github/probe/Probe.xcodeproj -scheme Probe -destination "platform=iOS Simulator,id=$udid" \
   -derivedDataPath "$RUNNER_TEMP/probe" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
-  -collect-test-diagnostics never COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$out/$WHAT.log" | grep -E "error:|PROBE|\*\* " || status=$?
+  -collect-test-diagnostics never ${only[@]+"${only[@]}"} COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$out/$WHAT.log" | grep -E "error:|PROBE|\*\* " || status=$?
 grep -E "PROBE" "$out/$WHAT.log" > "$out/$WHAT.txt" || true
 grep -q "TEST SUCCEEDED" "$out/$WHAT.log"
