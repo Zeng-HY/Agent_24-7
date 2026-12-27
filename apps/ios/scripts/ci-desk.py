@@ -16,7 +16,7 @@ IOS = Path(__file__).resolve().parents[1]
 CASES = {
     "home": ("testSampleHome", "sample-home", "sample-chat"),
     "stop": ("testStopRunningTurn", "stop-before", "stop-after"),
-    "deny": ("testDenyDiskApproval", "deny-before", "deny-after"),
+    "deny": ("testDenyDiskApproval", "deny-before", "deny-receipt", "deny-after"),
     "paper": ("testOpenUnreadPaper", "paper-document", "paper-actions"),
     "plan": ("testPlanFromHome", "plan-added", "plan-sent"),
 }

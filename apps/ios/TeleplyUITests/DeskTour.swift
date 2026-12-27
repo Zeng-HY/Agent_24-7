@@ -354,9 +354,10 @@ final class DeskTour: XCTestCase {
         w.backToHome()
         let row = w.homeRow("codex:disk")
         XCTAssertTrue(row.label.contains(receipt), "Unexpected disk outcome: \(row.label)")
-        XCTAssertFalse(w.capsule("C 盘").exists)
+        // An allowed cleanup would run for three more seconds. Observe that window even on a fast phone.
+        XCTAssertFalse(w.capsule("C 盘").waitForExistence(timeout: 4), "Disk cleanup resumed after denial")
+        XCTAssertTrue(row.label.contains(receipt), "Disk outcome changed after denial: \(row.label)")
         w.snap("deny-after")
-        // A mistakenly resumed job would have finished its remaining three-second step by now.
         w.tapElement(row, "reopen C drive")
         _ = w.ready("page.bar.text")
         _ = w.wait(w.words(receipt), "denial in reloaded history")
@@ -416,9 +417,12 @@ final class DeskTour: XCTestCase {
         w.tap("plan.confirm")
         XCTAssertTrue(w.element("plan.confirm").waitForNonExistence(timeout: 8))
         _ = w.ready("page.bar", timeout: 15)
-        _ = w.wait(w.words("分工建议"), "planned message")
-        _ = w.wait(w.words(extra), "saved step sent to the lead")
-        _ = w.wait(w.words("好了，先做了一版。"), "DemoDesk completed the plan", timeout: 20)
+        _ = w.wait(w.words("分工建议（主助手 Codex"), "planned message for the selected lead")
+        _ = w.wait(w.words("[Codex] \(extra)"), "saved step sent to the lead")
+        let answer = w.words("好了，先做了一版。")
+        guard w.wait(answer, "DemoDesk completed the plan", timeout: 20) else { return }
+        XCTAssertTrue(w.app.frame.intersects(answer.frame), "The reply must be visible on the open page")
+        XCTAssertTrue(w.element("page.stop").waitForNonExistence(timeout: 5))
         w.snap("plan-sent")
     }
 
@@ -557,17 +561,20 @@ final class DeskTour: XCTestCase {
 
     /// The rows go exactly as far as the finger, also while the question folds away under them; back at the lower end it opens again.
     @MainActor func testFingerQuestion() {
-        let w = launch()
+        // Keep the two demo jobs running during measurement. A completion at the bottom
+        // adds a result row between the frame query and the drag. testFingerStay covers arrivals.
+        let w = launch(unhurried: true)
         guard w.ready("home.question") != nil else { return }
         let row = w.element("home.thing.obj:paper")
         guard w.hittable(row, "home.thing.obj:paper") else { return }
         var from = row.frame.minY
         for far in [60, 120, 160] as [CGFloat] {
             w.drag(from: w.at(0.5, 0.3), dy: far)
-            let moved = row.frame.minY - from
+            let to = row.frame.minY
+            let moved = to - from
             // A list begins to follow after about ten points.
             if moved < far - 20 || moved > far + 6 { XCTFail("The finger went \(far) down, the rows \(moved)") }
-            from = row.frame.minY
+            from = to
             w.snap("finger-question-\(Int(far))")
         }
         if w.element("home.question").exists { XCTFail("Scrolled up, the question did not fold") }

@@ -439,8 +439,22 @@ public final class ChatModel {
     /// Reads the source's state once, e.g. after a question was answered or a setting changed. Not [fresh]: what the
     /// computer has at hand will do, and only for a conversation in front.
     public func refreshControl(fresh: Bool = true) {
-        guard let key, let client, fresh || foreground && !synthetic else { return }
+        guard let key, let client, fresh || foreground else { return }
         let t = token
+        if synthetic && !fresh {
+            // DeskLink.turned reports completion, but the sample has no /api/events. Read the actual
+            // messages (not the desk summary) and merge them through the open page's normal path.
+            guard !DemoLive.on, let done = deskRecord(key), done.state == "done" else { return }
+            refreshing = Task { [weak self] in
+                guard let page = try? await client.history(device: key.device, app: key.app, chat: key.chat),
+                      let self, self.token == t, self.key == key, let current = self.deskRecord(key),
+                      current.turn == done.turn, current.state == "done", page.items.last?.role == "assistant" else { return }
+                self.onFrame(LiveFrame(seq: done.v, snapshot: true, messages: page.items, control: nil,
+                                       hasMore: page.hasMore, nextCursor: page.cursor), key)
+                self.revision += 1
+            }
+            return
+        }
         let catalog = catalog
         refreshing = Task { [weak self] in
             guard let state = try? await client.control(device: key.device, app: key.app, chat: key.chat, fresh: fresh, catalog: catalog), let self, t == self.token else { return }

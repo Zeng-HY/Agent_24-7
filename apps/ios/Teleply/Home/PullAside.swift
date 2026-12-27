@@ -7,6 +7,7 @@ import UIKit
 /// would already have taken those touches away.
 struct SidePan: UIGestureRecognizerRepresentable {
     let stage: HoldStage
+    var closingRow = false
     /// Initial horizontal velocity, positive to the right.
     let begins: (CGFloat) -> Bool
     let change: (CGFloat) -> Void
@@ -15,10 +16,24 @@ struct SidePan: UIGestureRecognizerRepresentable {
     @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let stage: HoldStage
         var begins: (CGFloat) -> Bool
+        private var downX: CGFloat?
 
         init(stage: HoldStage, begins: @escaping (CGFloat) -> Bool) {
             self.stage = stage
             self.begins = begins
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            downX = touch.location(in: nil).x
+            return true
+        }
+
+        // Only about 49 pt separate the button centre from the screen edge. Count the
+        // distance travelled while UIKit was still deciding whether this was a pan.
+        func includeLeadIn(_ pan: UIPanGestureRecognizer) {
+            guard let downX else { return }
+            let dx = pan.location(in: nil).x - downX
+            if dx > 0 { pan.setTranslation(CGPoint(x: dx, y: 0), in: nil) }
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -44,6 +59,7 @@ struct SidePan: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        if recognizer.state == .began, closingRow { context.coordinator.includeLeadIn(recognizer) }
         let x = recognizer.translation(in: nil).x
         switch recognizer.state {
         case .began:
@@ -89,7 +105,7 @@ struct PullAside: ViewModifier {
             .animation(still || start != nil ? nil : Look.move, value: open)
             .contentShape(Rectangle())
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .gesture(SidePan(stage: stage, begins: { $0 < 0 || open },
+            .gesture(SidePan(stage: stage, closingRow: open, begins: { $0 < 0 || open },
                              change: { change(-$0) }, finish: { x, _, cancelled in finish(-x, cancelled) }))
             .onDisappear {
                 if start != nil, !leaving { finish(0, true) }
