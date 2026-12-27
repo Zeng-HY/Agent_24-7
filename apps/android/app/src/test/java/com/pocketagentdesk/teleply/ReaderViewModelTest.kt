@@ -277,7 +277,13 @@ class ReaderViewModelTest {
         // The same phone after 退出登录: 登录 on the same service, nothing of the account or of where it was.
         val other=TestApi();val otherStore=TestStore();val out=ready(other,otherStore) { gone++ };out.open(out.state.value.chats.first());advanceUntilIdle()
         out.logout();advanceUntilIdle();assertEquals(1,gone)
-        assertEquals(out.state.value,vm.state.value.copy(accountNote=null, rememberedLogin=out.state.value.rememberedLogin));assertEquals(Screen.Login,vm.state.value.screen);assertNull(vm.state.value.account)
+        // Selection IDs isolate visits even across accounts. Neither signed-out state may retain a device visit.
+        assertNull(out.state.value.visit)
+        assertNull(vm.state.value.visit)
+        assertNotEquals(out.state.value.selectionId, vm.state.value.selectionId)
+        assertEquals(out.state.value,vm.state.value.copy(accountNote=null, rememberedLogin=out.state.value.rememberedLogin,
+            selectionId=out.state.value.selectionId))
+        assertEquals(Screen.Login,vm.state.value.screen);assertNull(vm.state.value.account)
         assertEquals(otherStore.prefs.copy(scope=""),store.prefs.copy(scope=""))
     }
     @Test fun aSignInThatRanOutGoesToLoginInsteadOfDeleting()=runTest(dispatcher) {
