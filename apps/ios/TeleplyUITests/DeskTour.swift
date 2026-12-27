@@ -583,8 +583,12 @@ final class DeskTour: XCTestCase {
         let tile = w.element("all.tile.ask|claude:trip")
         guard w.hittable(tile, "Japan trip") else { return }
         let center = CGVector(dx: 0.5, dy: 0.5)
-        let start = tile.coordinate(withNormalizedOffset: center)
-        start.press(forDuration: 0.8, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -20)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        // In the first column the cross lies next to the finger. Twenty points towards it are still a drift.
+        let gift = w.element("all.tile.ask|deepseek:gift")
+        guard w.hittable(gift, "birthday") else { return }
+        let up = gift.frame.minY > 232
+        let start = gift.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.1 : 0.9))
+        start.press(forDuration: 0.8, thenDragTo: start.withOffset(CGVector(dx: 0, dy: up ? -20 : 20)), withVelocity: .slow, thenHoldForDuration: 0.5)
         guard w.ready("say.stop", timeout: 3) != nil else { return }
         w.tap("say.stop")
         guard w.element("say.stop").waitForNonExistence(timeout: 2) else { return XCTFail("The first message stayed") }
@@ -596,7 +600,9 @@ final class DeskTour: XCTestCase {
             let size = w.app.frame.size
             let from = tile.coordinate(withNormalizedOffset: center)
             let end = w.at(45 / size.width, y / size.height)
-            from.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+            w.whileHeld(last: extra == 0 ? "finger-choose-cross" : "finger-choose-beyond") {
+                from.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 3)
+            }
             if w.element("say.stop").waitForExistence(timeout: 1.5) { XCTFail("A message survived the cross at \(extra) points beyond it") }
             if extra == 0 { w.snap("finger-choose-drop") }
         }
@@ -644,6 +650,8 @@ final class DeskTour: XCTestCase {
             }
             return found
         }
+        // The bar has only just grown.
+        w.settle()
         let before = try answers()
         guard let original = before["home.answer.always"], w.hittable(always, "Always allow") else {
             return XCTFail("Missing the dangerous option")

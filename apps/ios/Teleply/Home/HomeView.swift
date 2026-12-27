@@ -105,6 +105,7 @@ struct HomeView: View {
             stir(busy ? 0.3 : 0.2)
         }
         .onChange(of: state.scrolledAway) { _, folded in
+            keeper.folded = folded
             guard !folded else { return }
             if keeper.phase == .decelerating {
                 // It still glides on from a flick and would fold the question again. Sent one point down it stands still; asked for the very
@@ -328,7 +329,11 @@ struct HomeView: View {
     /// The list never moves by itself (design §3.1). At its lower end it sticks to the bar and takes in what is new. Anywhere else no row
     /// comes, goes or changes its height, and what stands above keeps its place, until a finger brings the list back to its end.
     private func scrolled(_ old: PaperScroll, _ new: PaperScroll) {
+        // While a bar grows iOS first says that the glass is lower, and only a moment later that the bar is higher (measured).
         let same = old.height == new.height && old.inset == new.inset && old.head == new.head
+            && abs(old.tall - new.tall) < 0.5
+        // Its disc has just been tapped, and this page has not heard of it yet: the last words of a flick do not fold the question again.
+        let opens = keeper.folded && !state.scrolledAway
         keeper.scroll = new
         // The bar has grown, or a capsule went: something else lies under the finger now.
         if abs(old.inset - new.inset) > 0.5 || abs(old.head - new.head) > 0.5 { state.moved = Date() }
@@ -347,7 +352,7 @@ struct HomeView: View {
             // Nothing comes in before it lies still.
             keeper.works = true
             keeper.away = gap >= 8
-            if new.y < old.y && gap > 36 + state.questionHeight { state.scrolledAway = true }
+            if new.y < old.y && gap > 36 + state.questionHeight && !opens { state.scrolledAway = true }
         } else if !keeper.dragged {
             keeper.glides = true
             // Not while heights change: how high the papers are and where the glass ends is not said in one word.
@@ -436,6 +441,7 @@ struct HomeView: View {
     private func tell(_ less: CGFloat, _ then: @escaping () -> Void) {
         guard abs(cut - less) > 0.3 else { return then() }
         keeper.next = then
+        keeper.undrawn = true
         cut = less
         stir(0.12)
     }
@@ -572,6 +578,8 @@ private nonisolated struct PaperScroll: Equatable {
     /// How much of the glass the capsules cover, and the bar.
     var head: CGFloat = 0
     var inset: CGFloat = 0
+    /// How high the glass is, with all that covers it.
+    var tall: CGFloat = 0
     /// What is seen between them, in the papers' own measure.
     var top: CGFloat = 0
     var end: CGFloat = 0
@@ -582,6 +590,7 @@ private nonisolated struct PaperScroll: Equatable {
         height = geometry.contentSize.height
         head = geometry.contentInsets.top
         inset = geometry.contentInsets.bottom
+        tall = geometry.visibleRect.height
         // What is shorter than the glass hangs on the bar, though iOS counts from the top of the glass then (measured).
         let lift = max(0, geometry.visibleRect.height - head - inset - height)
         top = geometry.visibleRect.minY + head - lift
@@ -619,6 +628,8 @@ private final class BoardKeeper {
     var next: (() -> Void)?
     /// Where it is to go has not been drawn yet.
     var undrawn = false
+    /// The question is folded away, as the page last heard of it.
+    var folded = false
     /// How often it was sent to its end and did not get there.
     var tries = 0
     /// It has been scrolled for the first time.

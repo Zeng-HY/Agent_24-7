@@ -582,6 +582,8 @@ struct ConversationView: View {
     private func restore() {
         unfolding?.cancel()
         unfolding = nil
+        // What came for the conversation before this one is none of its business.
+        behind = held
         guard !model.messages.isEmpty else { return }
         model.folds(of: model.conversation.key).arrive()
         if let anchor = model.anchor, model.messages.contains(where: { $0.id == anchor.message }) {

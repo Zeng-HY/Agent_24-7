@@ -141,6 +141,8 @@ struct BarFind: View {
         .task(id: key) { await finder.search(model, request: key) }
         .onDisappear { if opened { opened = false; clear() } }
         .onChange(of: text) { opened = false }
+        // Turned back before it covered this page: what is written stays.
+        .onChange(of: model.screen) { _, now in if now != .reading { opened = false } }
     }
 }
 

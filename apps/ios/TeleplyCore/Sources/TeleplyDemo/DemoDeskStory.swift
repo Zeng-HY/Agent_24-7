@@ -184,7 +184,7 @@ struct DemoDeskStory: Sendable {
             options = [("1000", word("还是一千", "Keep it at ¥1,000")), ("1200", word("一千二", "¥1,200")), ("1500", word("一千五", "¥1,500"))]
         default:
             title = word("允许删除这两个旧游戏文件夹吗？", "Delete these two old game folders?")
-            options = [("once", word("允许一次", "Allow once")), ("deny", word("不允许", "Don’t allow")), ("always", word("以后都允许", "Always allow"))]
+            options = [("once", word("允许一次", "Allow once")), ("always", word("这个对话里都允许", "Allow in this conversation")), ("deny", word("不允许", "Don’t allow"))]
         }
         let approval = chat.id == "disk"
         let choices: [JSONValue] = options.map { ["key": .string($0.0), "label": .string($0.1), "danger": .bool($0.0 == "always")] }

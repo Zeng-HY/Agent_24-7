@@ -14,6 +14,7 @@ struct TypeBox: View {
     var close: (() -> Void)?
     var rowStart: ((CGFloat) -> Void)?
     @FocusState private var focused: Bool
+    @State private var uncovered: Task<Void, Never>?
     @Environment(BarButtons.self) private var buttons
 
     private var covered: Bool { model.screen == .reading && !model.sideBySide }
@@ -38,7 +39,19 @@ struct TypeBox: View {
         .onAppear { focused = true }
         .onChange(of: focused) { _, active in if !active, !covered { rest() } }
         // A conversation that slides over this page takes the keyboard away too: then the box stands until nothing of it is seen any more.
-        .onDisappear { if covered { rest() } }
+        .onDisappear {
+            uncovered?.cancel()
+            if covered { rest() }
+        }
+        // Turned back before it quite covered this page: then nobody says that the keyboard is gone.
+        .onChange(of: covered) { _, now in
+            uncovered?.cancel()
+            guard !now else { return }
+            uncovered = Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled, !covered, !focused { rest() }
+            }
+        }
     }
 
     @ViewBuilder private var recipients: some View {
