@@ -13,7 +13,9 @@ final class DeskTour: XCTestCase {
         var arguments = ["-TeleplyDemo", "-TeleplyAppearance", variant == "dark" ? "dark" : "light",
                          "-AppleLanguages", english ? "(en)" : "(zh-Hans)", "-AppleLocale", english ? "en_US" : "zh_CN",
                          "-teleply.home.sort", "state"]
-        if let voice { arguments += ["-TeleplyFakeVoice", voice] }
+        if let voice {
+            arguments += voice.isEmpty ? ["-TeleplyDemoSilentHold"] : ["-TeleplyFakeVoice", voice]
+        }
         if unhurried { arguments.append("-TeleplyUnhurried") }
         if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
         app.launchArguments = arguments
@@ -133,7 +135,8 @@ final class DeskTour: XCTestCase {
 
     @MainActor func testReadFileFromPaperAndMenu() {
         for menu in [false, true] {
-            let w = launch(unhurried: true)
+            // The menu requires a silent hold. A first-use permission alert consumes the gesture.
+            let w = launch(voice: menu ? "" : nil, unhurried: true)
             w.tap("home.thing.obj:paper")
             _ = w.ready("page.made.0")
             if !w.element("home.thing.obj:paper").isHittable {
@@ -141,8 +144,12 @@ final class DeskTour: XCTestCase {
             }
             w.settle()
             if menu {
-                w.ready("home.thing.obj:paper")?.press(forDuration: 1)
-                w.tap("hold.menu.file0")
+                let row = w.element("home.thing.obj:paper")
+                guard w.hittable(row, "home.thing.obj:paper") else { return }
+                row.press(forDuration: 1)
+                guard let file = w.ready("hold.menu.file0") else { return }
+                XCTAssertTrue(file.label.contains("第三章 参考文献.docx"), file.label)
+                w.tapElement(file, "hold.menu.file0")
             } else {
                 w.tap("home.paper.obj:paper")
             }

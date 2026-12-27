@@ -57,6 +57,17 @@ struct HoldNote: Equatable, Identifiable {
     let text: String
 }
 
+/// The same bar can stay mounted while a notification opens a different conversation.
+struct HoldPage: Equatable {
+    let screen: AppModel.Screen
+    let chat: String?
+
+    init(_ model: AppModel) {
+        screen = model.screen
+        chat = model.chat.map { rowKey($0) }
+    }
+}
+
 struct Held {
     enum Choice: Equatable {
         case drop, app(String), type
@@ -65,6 +76,7 @@ struct Held {
     enum Phase: Equatable { case speaking, waiting, menu }
 
     let token = UUID()
+    let page: HoldPage
     let target: HoldTarget
     let frame: CGRect
     let start: CGPoint
@@ -134,7 +146,7 @@ final class HoldStage {
     private(set) var voice = VoiceInput()
     private(set) var held: Held?
     @ObservationIgnored var keyboard = false
-    @ObservationIgnored var background = false
+    @ObservationIgnored var active = false
     @ObservationIgnored private var recording: HoldRecording?
     @ObservationIgnored private var proposed: HoldRecording?
     @ObservationIgnored private var finding: HoldRecording?
@@ -198,9 +210,16 @@ final class HoldStage {
             && (model.screen == .chats || model.screen == .reading)
     }
 
+    // Check synchronously too: the lift or the final transcript can precede SwiftUI's onChange.
+    private func currentModel(for item: Held) -> AppModel? {
+        guard active, UIApplication.shared.applicationState == .active, let model, sameOwner(model),
+              item.page == HoldPage(model) else { return nil }
+        return model
+    }
+
     /// Asked before a hold begins. Refused, the touch stays with what lies there, and the list can still be scrolled with it.
     func mayHold() -> Bool {
-        guard !busy, held == nil, !spent, !dictating, let model, model.screen == .chats || model.screen == .reading else { return false }
+        guard active, !busy, held == nil, !spent, !dictating, let model, model.screen == .chats || model.screen == .reading else { return false }
         guard keyboard else { return true }
         // With the keyboard up a long press puts it away, and that is all it does.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -209,7 +228,7 @@ final class HoldStage {
     }
 
     func begin(_ target: HoldTarget, frame: CGRect, start: CGPoint) -> UUID? {
-        guard !busy, held == nil, let model, model.screen == .chats || model.screen == .reading else { return nil }
+        guard active, !busy, held == nil, !spent, let model, model.screen == .chats || model.screen == .reading else { return nil }
         // Whatever ends this hold, also iOS asking for the microphone with the finger still down: its lift is no tap.
         spend()
         permission?.cancel()
@@ -219,7 +238,7 @@ final class HoldStage {
         busy = true
         holding = target.id
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        let item = Held(target: target, frame: frame, start: start, choices: choices(target, model))
+        let item = Held(page: HoldPage(model), target: target, frame: frame, start: start, choices: choices(target, model))
         held = item
         if target.what == nil && target.heard == nil {
             held?.phase = .menu
@@ -298,7 +317,7 @@ final class HoldStage {
     func move(_ point: CGPoint) {
         guard var item = held, item.phase == .speaking else { return }
         let distance = hypot(point.x - item.start.x, point.y - item.start.y)
-        let index = distance > 12 ? plan(for: item).slot(at: point) : nil
+        let index = distance > 30 ? plan(for: item).slot(at: point) : nil
         let next = index.map { item.choices[$0] }
         guard next != item.choice else { return }
         item.choice = next
@@ -306,18 +325,11 @@ final class HoldStage {
         feedback.selectionChanged()
     }
 
-    func release(interrupted: Bool = false) {
-        guard var item = held else { return }
-        guard let model, sameOwner(model) else { dismiss(); return }
-        if item.phase == .menu {
-            if interrupted { dismiss() }
-            return
-        }
+    /// Only the owning finger's normal lift can commit a recording. Interruptions call dismiss().
+    func release() {
+        guard let item = held, item.phase == .speaking else { return }
+        guard currentModel(for: item) != nil else { dismiss(); return }
         let words = heard.trimmingCharacters(in: .whitespacesAndNewlines)
-        if interrupted {
-            guard !words.isEmpty else { dismiss(); return }
-            item.choice = nil
-        }
         if item.choice == .drop {
             dismiss()
             if !words.isEmpty { show(L("没发")) }
@@ -328,7 +340,7 @@ final class HoldStage {
             recording?.input.finish()
             // A recognizer without a live request may have placed its final words synchronously.
             let final = recording?.spoken.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            send(final.isEmpty ? words : final, item, model)
+            send(final.isEmpty ? words : final, item)
         } else if levels.filter({ $0 > 0.25 }).count >= 3 {
             holding = nil
             held?.phase = .waiting
@@ -353,12 +365,14 @@ final class HoldStage {
 
     /// The last computer chunk can arrive before the final transcript is placed.
     func heardWhileWaiting() {
-        guard let item = held, item.phase == .waiting, let model, sameOwner(model) else { return }
+        guard let item = held, item.phase == .waiting else { return }
         let text = heard.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { send(text, item, model) }
+        if !text.isEmpty { send(text, item) }
     }
 
-    private func send(_ text: String, _ item: Held, _ model: AppModel) {
+    private func send(_ text: String, _ item: Held) {
+        guard held?.token == item.token else { return }
+        guard let model = currentModel(for: item) else { dismiss(); return }
         let line = recording
         let open = line?.input.pending == true
         line?.last = text
@@ -371,7 +385,7 @@ final class HoldStage {
         } else if let to = item.destination {
             let box = model.sayBox
             let previous = box.words?.id
-            box.propose(to, text, open: open, wait: !background)
+            box.propose(to, text, open: open)
             if box.words?.id != previous { line?.proposal = box.words?.id }
             proposed = (open && line?.matches(box) == true) ? line : nil
         }
@@ -446,6 +460,8 @@ final class HoldStage {
 
     /// Wherever the finger on the glass is lifted now, that is no tap any more.
     func spend() { spent = true }
+
+    var stayed: Bool { !spent }
 
     func fingerUp() {
         touched = false

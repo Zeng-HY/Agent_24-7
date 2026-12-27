@@ -68,6 +68,8 @@ enum LaunchOptions {
     /// -TeleplyFakeVoice "<words>": holding something down hears these words instead of the microphone (DeskTour).
     static var fakeVoice: String? {
         #if DEBUG
+        // An empty simulated transcript has no levels. nil would request the real microphone.
+        if usesDemo && flag("-TeleplyDemoSilentHold") { return "" }
         return UserDefaults.standard.string(forKey: "TeleplyFakeVoice").flatMap { $0.isEmpty ? nil : $0 }
         #else
         return nil

@@ -47,8 +47,20 @@ final class HomeState {
 
     // MARK: The page
 
-    /// The rows unfolded in place: at first the conversations the row itself carries, then all of them.
-    private(set) var open: [String: [DeskItem]] = [:]
+    /// A row unfolded in place: at first the conversations the row itself carries, then all of them ([whole]).
+    struct Unfolded: Equatable {
+        let request = UUID()
+        var items: [DeskItem]
+        var whole: Bool
+    }
+    private(set) var open: [String: Unfolded] = [:]
+    /// A row is about to grow: the first page remembers where it stands, so that the list knows how far to go up for it.
+    @ObservationIgnored var arrange: ((DeskRow) -> Void)?
+
+    /// How many lines a row unfolds into, before the computer has sent them.
+    static func lines(_ row: DeskRow) -> Int { row.count > 12 ? 13 : row.count }
+
+    @ObservationIgnored var still = false
     var naming: DeskRow?
     var name = ""
     /// The row that is pulled aside.
@@ -59,12 +71,18 @@ final class HomeState {
 
     func toggle(_ row: DeskRow, _ model: AppModel) {
         let folding = open[row.id] != nil
-        withAnimation(Look.move) { open[row.id] = folding ? nil : row.items }
-        guard !folding, row.count > row.items.count else { return }
+        let whole = row.count <= row.items.count
+        moved = Date()
+        if !folding { arrange?(row) }
+        withAnimation(still ? nil : Look.move) { open[row.id] = folding ? nil : Unfolded(items: row.items, whole: whole) }
+        guard !folding, !whole else { return }
+        let request = open[row.id]?.request
+        let owner = model.homePlace
         Task {
             let all = await model.conversations(of: row)
-            guard open[row.id] != nil else { return }
-            withAnimation(Look.move) { open[row.id] = all }
+            guard model.homePlace == owner, open[row.id]?.request == request else { return }
+            moved = Date()
+            withAnimation(still ? nil : .easeInOut(duration: 0.2)) { open[row.id] = Unfolded(items: all, whole: true) }
         }
     }
 

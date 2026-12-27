@@ -12,6 +12,8 @@ struct AllThings: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(HoldStage.self) private var stage
     @State private var limit = 120
+    @State private var aside: CGFloat = 0
+    @State private var sliding = false
 
     var body: some View {
         let groups = homeGroups(board, by: state.sort, projects: model.projectNames)
@@ -21,9 +23,14 @@ struct AllThings: View {
             let columns = width < 360 ? 3 : (width > 520 ? 5 : 4)
             ScrollView {
                 grid(visible(groups), columns: columns)
+                    .frame(minHeight: proxy.size.height, alignment: .top)
+                    .contentShape(Rectangle())
+                    .offset(x: aside)
+                    .gesture(SidePan(stage: stage, begins: { $0 > 0 }, change: change, finish: finish))
             }
             .defaultScrollAnchor(.top)
             .scrollDisabled(stage.busy)
+            .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.hidden)
             .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
             .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -31,11 +38,8 @@ struct AllThings: View {
             } action: { _, near in
                 if near && limit < count { limit += 80 }
             }
-            .onScrollPhaseChange { _, next in
-                if next == .interacting { rest() }
-            }
             .contentShape(Rectangle())
-            .onTapGesture { rest() }
+            .onTapGesture { if stage.tapsAllowed { rest() } }
             .accessibilityIdentifier("home.all.page")
             .safeAreaBar(edge: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -52,10 +56,35 @@ struct AllThings: View {
             model.desk.show(400)
             model.loadProjects()
         }
+        .onDisappear {
+            if sliding { finish(0, 0, true) }
+        }
+        .onChange(of: groups.map { $0.tiles.map(\.id) }, initial: true) { state.moved = Date() }
         .onChange(of: model.desk.on) { _, on in
             // A visit can begin on remembered paper, before show can raise the feed's limit.
             if on && model.desk.asking < 400 { model.desk.show(400) }
         }
+    }
+
+    private func change(_ x: CGFloat) {
+        if !sliding {
+            sliding = true
+            stage.busy = true
+        }
+        aside = max(0, x) * 0.5
+    }
+
+    private func finish(_ x: CGFloat, _ speed: CGFloat, _ cancelled: Bool) {
+        // A reversed drag can be back at zero and still own the touch.
+        guard sliding else { return }
+        sliding = false
+        if !cancelled && (x > 60 || speed > 500) {
+            state.moved = Date()
+            state.turn(toAll: false)
+        } else {
+            withAnimation(still ? nil : Look.move) { aside = 0 }
+        }
+        stage.busy = false
     }
 
     private func rest() {
@@ -154,6 +183,7 @@ private struct TileButton: View {
 
     private var main: some View {
         Button(action: stage.tap {
+            guard state.settled else { return }
             if let item = tile.item { model.open(item) }
             else if let going = tile.going { model.open(going) }
         }) {
@@ -261,6 +291,7 @@ private struct ComputerMenu: View {
 
 struct HomeSortBar: View {
     let state: HomeState
+    @Environment(HoldStage.self) private var stage
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -282,9 +313,9 @@ struct HomeSortBar: View {
         let selected = state.sort == sort
         let fill = scheme == .dark ? Look.onBlack : Look.black
         let ink = scheme == .dark ? Look.black : Look.onBlack
-        return Button {
+        return Button(action: stage.tap {
             withAnimation(still ? .easeInOut(duration: 0.2) : Look.move) { state.sort = sort }
-        } label: {
+        }) {
             Text(LK(name))
                 .scaledFont(15, selected ? .semibold : .regular, relativeTo: .subheadline)
                 .foregroundStyle(selected ? ink : Look.ink2)

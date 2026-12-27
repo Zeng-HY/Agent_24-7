@@ -76,6 +76,8 @@ struct FingerWatch: UIViewRepresentable {
                 starts[ObjectIdentifier(touch)] = touch.location(in: nil)
                 if stops.contains(ObjectIdentifier(touch)) { stage.spend() }
             }
+            // Two fingers already down before the shade appeared cannot start a hold or tap its menu.
+            if starts.count > 1 { stage.spend() }
             stops = []
         }
 

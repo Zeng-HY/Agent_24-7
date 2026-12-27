@@ -5,25 +5,31 @@ import UIKit
 
 /// The scroll view must get a vertical drag from the start. A SwiftUI drag that decides after it begins
 /// would already have taken those touches away.
-private struct LeftPan: UIGestureRecognizerRepresentable {
+struct SidePan: UIGestureRecognizerRepresentable {
     let stage: HoldStage
+    /// Initial horizontal velocity, positive to the right.
+    let begins: (CGFloat) -> Bool
     let change: (CGFloat) -> Void
-    let finish: (CGFloat, Bool) -> Void
+    let finish: (CGFloat, CGFloat, Bool) -> Void
 
     @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let stage: HoldStage
+        var begins: (CGFloat) -> Bool
 
-        init(stage: HoldStage) { self.stage = stage }
+        init(stage: HoldStage, begins: @escaping (CGFloat) -> Bool) {
+            self.stage = stage
+            self.begins = begins
+        }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard !stage.busy, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
             let speed = pan.velocity(in: nil)
-            return speed.x < 0 && abs(speed.x) > abs(speed.y) * 1.3
+            return abs(speed.x) > abs(speed.y) * 1.3 && begins(speed.x)
         }
     }
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-        Coordinator(stage: stage)
+        Coordinator(stage: stage, begins: begins)
     }
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
@@ -33,12 +39,19 @@ private struct LeftPan: UIGestureRecognizerRepresentable {
         return pan
     }
 
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.begins = begins
+    }
+
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        let distance = -recognizer.translation(in: nil).x
+        let x = recognizer.translation(in: nil).x
         switch recognizer.state {
-        case .began, .changed: change(distance)
-        case .ended: finish(distance, false)
-        case .cancelled, .failed: finish(distance, true)
+        case .began:
+            stage.spend()
+            change(x)
+        case .changed: change(x)
+        case .ended: finish(x, recognizer.velocity(in: nil).x, false)
+        case .cancelled, .failed: finish(x, 0, true)
         default: break
         }
     }
@@ -54,6 +67,7 @@ struct PullAside: ViewModifier {
     @State private var width: CGFloat = 0
     @State private var start: CGFloat?
     @State private var distance: CGFloat = 0
+    @State private var leaving = false
 
     private var open: Bool { state.pulled == row.place }
     private var reveal: CGFloat { start == nil ? (open ? 86 : 0) : distance }
@@ -71,19 +85,21 @@ struct PullAside: ViewModifier {
                 }
             }
             .clipShape(Rectangle().inset(by: reveal > 0 ? 0 : -40))
+            // A tap elsewhere, scrolling or pulling another row also closes this one.
+            .animation(still || start != nil ? nil : Look.move, value: open)
             .contentShape(Rectangle())
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .gesture(LeftPan(stage: stage, change: change, finish: finish))
+            .gesture(SidePan(stage: stage, begins: { $0 < 0 || open },
+                             change: { change(-$0) }, finish: { x, _, cancelled in finish(-x, cancelled) }))
             .onDisappear {
-                if start != nil { finish(0, true) }
+                if start != nil, !leaving { finish(0, true) }
             }
     }
 
     private var away: some View {
         Button(action: stage.tap {
-            guard state.settled else { return }
-            state.pulled = nil
-            model.putAway(row)
+            guard open, start == nil, state.settled else { return }
+            leave()
         }) {
             VStack(spacing: 3) {
                 Image(systemName: "archivebox").resizable().scaledToFit().frame(width: 18, height: 18)
@@ -99,26 +115,42 @@ struct PullAside: ViewModifier {
     }
 
     private func change(_ travel: CGFloat) {
-        if start == nil {
+        if start == nil || leaving {
+            leaving = false
             start = open ? 86 : 0
             stage.busy = true
             state.pulled = nil
-            if state.typing { state.rest() }
         }
         let x = max(0, (start ?? 0) + travel)
         distance = x > 86 ? 86 + (x - 86) * 0.6 : x
     }
 
     private func finish(_ travel: CGFloat, _ cancelled: Bool) {
-        guard let initial = start else { return }
+        guard let initial = start, !leaving else { return }
         let x = initial + travel
-        let put = !cancelled && width > 0 && x > width * 0.36
+        stage.busy = false
+        // Dismissing the keyboard while dragging would move the list under the finger.
+        if state.typing { state.rest() }
+        if !cancelled && width > 0 && x > width * 0.36 { return leave() }
         withAnimation(still ? nil : Look.move) {
-            state.pulled = !cancelled && !put && x >= 42 ? row.place : nil
+            state.pulled = !cancelled && x >= 42 ? row.place : nil
             start = nil
             distance = 0
         }
-        stage.busy = false
-        if put { model.putAway(row) }
+    }
+
+    /// Keep the current offset through the fade, including when the button was tapped.
+    private func leave() {
+        if start == nil { (start, distance) = (86, 86) }
+        state.pulled = nil
+        leaving = true
+        model.putAway(row)
+        Task {
+            // The computer may have refused, leaving this row on screen.
+            try? await Task.sleep(for: .milliseconds(500))
+            guard leaving else { return }
+            leaving = false
+            withAnimation(still ? nil : Look.move) { (start, distance) = (nil, 0) }
+        }
     }
 }

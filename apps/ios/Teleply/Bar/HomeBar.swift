@@ -12,7 +12,7 @@ struct HomeBar: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var buttons = BarButtons()
     @State private var boundary: CGFloat = 0
-    @State private var questionHeight: CGFloat = 0
+    @State private var answerContentHeight: CGFloat = 0
     @State private var held: [HomeAsk]?
     @State private var confirmation: (key: SayBox.Address, target: SayTarget, text: String)?
 
@@ -51,6 +51,10 @@ struct HomeBar: View {
         .animation(still ? nil : Look.grow, value: stage.holding == "bar")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.bar")
+        // Only the visible panel disappears. A long answer can scroll inside that panel.
+        .onChange(of: ask == nil ? 0 : boundary, initial: true) { _, height in
+            state.questionHeight = max(0, height)
+        }
         .onChange(of: stage.busy) { _, busy in held = busy ? asks : nil }
         .onChange(of: model.homePlace) { held = nil; confirmation = nil }
         .alert(L("上一条可能已执行，仍要发送修改后的内容吗？"),
@@ -89,7 +93,7 @@ struct HomeBar: View {
         return BlackBar {
             if let ask {
                 BarAnswers(model: model, ask: ask, others: others)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { answerContentHeight = $0 }
             } else if state.all, !state.find.isEmpty {
                 BarFind(model: model, text: state.find, searchOnly: true) { state.find = "" }
             }
@@ -150,7 +154,7 @@ struct HomeBar: View {
             guard stage.free, abs(dy) > abs(value.translation.width) else { return }
             // A scroll through matches or a transcript is not a request to leave them.
             guard speaking == nil else { return }
-            let scrolls = ask != nil && questionHeight > boundary + 1
+            let scrolls = ask != nil && answerContentHeight > boundary + 1
             if state.all || state.typing || scrolls, value.startLocation.y < boundary { return }
             if dy <= -44, !state.all {
                 state.turn(toAll: true)

@@ -1,9 +1,21 @@
 import SwiftUI
 import UIKit
 
+/// SwiftUI can remove the pressed view without delivering a final recognizer action.
+@MainActor private final class HoldHand {
+    var token: UUID?
+
+    func finish(_ stage: HoldStage, lifted: Bool) {
+        defer { token = nil }
+        guard let token, token == stage.held?.token else { return }
+        if lifted { stage.release() } else { stage.dismiss() }
+    }
+}
+
 /// UIKit lets the pan or the edge swipe win while this recognizer is still possible.
 private struct HoldGesture: UIGestureRecognizerRepresentable {
     let stage: HoldStage
+    let hand: HoldHand
     let after: TimeInterval
     let size: CGSize
     let target: (CGPoint) -> HoldTarget?
@@ -13,8 +25,6 @@ private struct HoldGesture: UIGestureRecognizerRepresentable {
         let converter: UIGestureRecognizerRepresentableCoordinateSpaceConverter
         var target: (CGPoint) -> HoldTarget? = { _ in nil }
         var item: HoldTarget?
-        // A second finger, or a press that found no target, cannot release somebody else's hold.
-        var token: UUID?
 
         init(stage: HoldStage, converter: UIGestureRecognizerRepresentableCoordinateSpaceConverter) {
             self.stage = stage
@@ -22,6 +32,7 @@ private struct HoldGesture: UIGestureRecognizerRepresentable {
         }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard stage.held == nil else { return false }
             // A long press in a text box is the system's: the loupe, choosing words, pasting.
             var view = touch.view
             while let one = view {
@@ -65,21 +76,21 @@ private struct HoldGesture: UIGestureRecognizerRepresentable {
         let owner = context.coordinator
         switch press.state {
         case .began:
-            owner.token = nil
+            hand.token = nil
             guard let item = owner.item else { return }
             owner.item = nil
             let local = context.converter.localLocation
             let point = context.converter.location(in: .global)
             let part = item.part ?? CGRect(origin: .zero, size: size)
             let frame = part.offsetBy(dx: point.x - local.x, dy: point.y - local.y)
-            owner.token = stage.begin(item, frame: frame, start: point)
+            hand.token = stage.begin(item, frame: frame, start: point)
         case .changed:
-            guard let token = owner.token, token == stage.held?.token else { return }
+            guard let token = hand.token, token == stage.held?.token else { return }
             stage.move(context.converter.location(in: .global))
-        case .ended, .cancelled, .failed:
-            defer { owner.token = nil }
-            guard let token = owner.token, token == stage.held?.token else { return }
-            stage.release(interrupted: press.state != .ended)
+        case .ended:
+            hand.finish(stage, lifted: true)
+        case .cancelled, .failed:
+            hand.finish(stage, lifted: false)
         default: break
         }
     }
@@ -90,6 +101,7 @@ private struct HoldModifier: ViewModifier {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switches
     @State private var size: CGSize = .zero
+    @State private var hand = HoldHand()
     let after: TimeInterval
     let target: (CGPoint) -> HoldTarget?
 
@@ -97,7 +109,8 @@ private struct HoldModifier: ViewModifier {
         if let stage {
             let view = content
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                .gesture(HoldGesture(stage: stage, after: after, size: size, target: target))
+                .gesture(HoldGesture(stage: stage, hand: hand, after: after, size: size, target: target))
+                .onDisappear { hand.finish(stage, lifted: false) }
             if (voiceOver || switches), size != .zero, let item = target(CGPoint(x: size.width / 2, y: size.height / 2)) {
                 actions(on: view, item: item, stage: stage)
             } else {

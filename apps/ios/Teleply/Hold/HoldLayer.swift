@@ -1,3 +1,4 @@
+import AVFAudio
 import Combine
 import SwiftUI
 import TeleplyModel
@@ -15,11 +16,12 @@ struct HoldLayer: View {
             .background { FingerWatch(stage: stage).allowsHitTesting(false).accessibilityHidden(true) }
             .onAppear {
                 stage.model = model
-                stage.background = scenePhase == .background
+                stage.active = scenePhase == .active
                 model.sayBox.touched = { [weak stage] in stage?.touched == true }
                 if LaunchOptions.unhurried { model.sayBox.stay = 12_000 }
             }
             .onDisappear {
+                stage.active = false
                 stage.reset()
                 stage.model = nil
                 stage.keyboard = false
@@ -27,6 +29,15 @@ struct HoldLayer: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in stage.keyboard = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in stage.keyboard = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                stage.dismiss()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notice in
+                guard let type = notice.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      type == AVAudioSession.InterruptionType.began.rawValue else { return }
+                stage.dismiss()
+            }
+            .onChange(of: HoldPage(model)) { stage.dismiss() }
             .task(id: model.device?.id) { await stage.ears.check(model) }
             .onChange(of: model.device?.id) { stage.reset() }
             .onChange(of: model.scope) {
@@ -36,8 +47,8 @@ struct HoldLayer: View {
             .onChange(of: model.account?.email) { stage.reset() }
             .onChange(of: model.cloudVoiceAvailable) { Task { await stage.ears.check(model) } }
             .onChange(of: scenePhase) {
-                stage.background = scenePhase == .background
-                if scenePhase == .background { stage.release(interrupted: true) }
+                stage.active = scenePhase == .active
+                if !stage.active { stage.dismiss() }
                 if scenePhase == .active && stage.ears.route != nil { stage.ears.refresh(model) }
             }
     }
@@ -60,7 +71,7 @@ struct HoldLayer: View {
             }
             .ignoresSafeArea()
         }
-        .allowsHitTesting(stage.held?.phase == .menu || stage.held?.phase == .waiting)
+        .allowsHitTesting(stage.held != nil)
     }
 
     private func safeFrame(_ proxy: GeometryProxy) -> CGRect {
@@ -83,10 +94,13 @@ private struct HoldOverlay: View {
         ZStack(alignment: .topLeading) {
             shade
                 .contentShape(Rectangle())
-                .onTapGesture { stage.dismiss() }
+                .gesture(DragGesture(minimumDistance: 0).onEnded { _ in
+                    guard held.phase != .speaking, stage.held?.token == held.token else { return }
+                    stage.dismiss()
+                })
                 .accessibilityHidden(true)
             if held.phase == .menu {
-                HoldMenu(held: held, safe: safe, window: window, close: stage.dismiss)
+                HoldMenu(stage: stage, held: held, safe: safe, window: window, close: stage.dismiss)
                     .transition(appearance)
             } else {
                 speaking(stage.plan(for: held))
@@ -288,10 +302,12 @@ private struct HoldStrip: View {
 }
 
 private struct HoldMenu: View {
+    let stage: HoldStage
     let held: Held
     let safe: CGRect
     let window: CGRect
     let close: () -> Void
+    @State private var born = Date()
 
     var body: some View {
         let actions = held.target.actions
@@ -323,6 +339,7 @@ private struct HoldMenu: View {
 
     private func row(_ action: HoldAction) -> some View {
         Button {
+            guard stage.held?.token == held.token, stage.stayed, Date().timeIntervalSince(born) > DeskAnswers.deaf else { return }
             action.run()
             close()
         } label: {
