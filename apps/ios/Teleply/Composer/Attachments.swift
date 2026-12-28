@@ -98,17 +98,22 @@ nonisolated func shrunkForUpload(_ file: URL) -> URL {
     return output
 }
 
+// The coordinator's callback captures the reference, not a noncopyable Mutex.
+nonisolated private final class DocumentReadResult: Sendable {
+    let value = Mutex<Result<URL, any Error>?>(nil)
+}
+
 /// Document providers may need to download a cloud item before a coordinated read.
 nonisolated private func stageDocument(_ url: URL) throws -> URL {
     let access = url.startAccessingSecurityScopedResource()
     defer { if access { url.stopAccessingSecurityScopedResource() } }
     var problem: NSError?
-    let result = Mutex<Result<URL, any Error>?>(nil)
+    let result = DocumentReadResult()
     NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &problem) { local in
         let copy = Result { try AttachmentCopy.stage(local, name: url.lastPathComponent) }
-        result.withLock { $0 = copy }
+        result.value.withLock { $0 = copy }
     }
-    guard let answer = result.withLock({ $0 }) else { throw ReadFailure("无法读取所选文件，请重新选择") }
+    guard let answer = result.value.withLock({ $0 }) else { throw ReadFailure("无法读取所选文件，请重新选择") }
     return try answer.get()
 }
 
