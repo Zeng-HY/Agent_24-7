@@ -5,6 +5,16 @@ results="$RUNNER_TEMP/results/$WHAT"
 mkdir -p "$results"
 # The phone of the walk before this one, when a failed test left it running, would take half of the machine's memory.
 xcrun simctl shutdown all 2>/dev/null || true
+# Single tests go twice: the first round falls into the minutes after the start of the simulated phone, when everything waits.
+if [ "$WHAT" = again ]; then
+  python3 - apps/ios/scripts/ci-check.sh <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); t = p.read_text()
+old = '"${tests[@]}" -collect-test-diagnostics never'
+assert t.count(old) == 1
+p.write_text(t.replace(old, '"${tests[@]}" -test-iterations 2 -collect-test-diagnostics never'))
+PY
+fi
 status=0
 CHECKED_ELSEWHERE=1 bash apps/ios/scripts/ci-check.sh shots 2>&1 | tee "$results/$WHAT.log" || status=$?
 # On a tired machine the tester itself may not come up. Nothing was looked at then: once more, with the app that is built already.
