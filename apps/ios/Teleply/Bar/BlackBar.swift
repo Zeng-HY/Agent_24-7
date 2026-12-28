@@ -93,12 +93,16 @@ private struct BarButtonPlace: ViewModifier {
     @Environment(\.barWords) private var words
     @Environment(\.barPanel) private var panel
     @State private var id = UUID()
+    @State private var last: CGRect?
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("black.bar")) } action: {
+                last = $0
                 buttons?.stand(id, words ? nil : $0, panel: panel)
             }
+            // Back from a file's page it stands where it stood, and nothing above tells the place again.
+            .onAppear { if let last, !words { buttons?.stand(id, last, panel: panel) } }
             .onDisappear { buttons?.stand(id, nil, panel: panel) }
     }
 }
