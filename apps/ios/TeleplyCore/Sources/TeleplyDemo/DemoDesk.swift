@@ -271,6 +271,14 @@ private struct ComputerState: Sendable {
         self.story = story
         files = story.files
         chats = Dictionary(uniqueKeysWithValues: story.chats.map { ($0.key, $0) })
+        #if DEBUG
+        // Conversations under others, for the walks through the list (WalkCase).
+        if ProcessInfo.processInfo.arguments.contains("-TeleplyDemoFamily") {
+            for (row, head) in [("obj:paper", "claude:paper"), ("obj:move", "codex:list")] {
+                for (key, chat) in chats where chat.row == row && key != head { chats[key]?.parent = head }
+            }
+        }
+        #endif
         for (key, chat) in chats where chat.state == "running" {
             chats[key]?.due += chat.interval * (pace - 1)
             chats[key]?.interval *= pace

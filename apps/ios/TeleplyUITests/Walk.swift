@@ -1,0 +1,264 @@
+import UIKit
+import XCTest
+
+/// The walks through the sample computer begin here. Only the login, the system's own menus and the text boxes are looked for by
+/// their words; everything else goes by the names in the views.
+class WalkCase: XCTestCase {
+    /// [voice]: a hold hears these words; empty, it hears nothing at all.
+    /// [unhurried]: the sample's tasks keep running while a slow simulator is being looked at.
+    /// [family]: some conversations of the sample stand under others.
+    /// [living]: the dust of the gold bar moves. It rests otherwise, so that the finger need not wait and pictures can be compared.
+    @MainActor func launch(_ variant: String = "light", voice: String? = nil, unhurried: Bool = false, failFast: Bool = false,
+                           family: Bool = false, living: Bool = false) -> Walk {
+        continueAfterFailure = !failFast
+        let app = XCUIApplication()
+        let english = variant == "en"
+        var arguments = ["-TeleplyDemo", "-TeleplyAppearance", variant.hasPrefix("dark") ? "dark" : "light",
+                         "-AppleLanguages", english ? "(en)" : "(zh-Hans)", "-AppleLocale", english ? "en_US" : "zh_CN"]
+        if let voice {
+            arguments += voice.isEmpty ? ["-TeleplyDemoSilentHold"] : ["-TeleplyFakeVoice", voice]
+        }
+        if unhurried { arguments.append("-TeleplyUnhurried") }
+        if family { arguments.append("-TeleplyDemoFamily") }
+        if !living { arguments.append("-TeleplyStillDust") }
+        if variant == "inbox" { arguments.append("-TeleplyTestInbox") }
+        if variant == "pdf" { arguments.append("-TeleplyTestPDF") }
+        if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        app.launchArguments = arguments
+        app.launch()
+        let walk = Walk(self, app, variant)
+        let enter = english ? "Open Sample" : "进入示例"
+        let login = app.buttons[enter].firstMatch
+        guard walk.wait(login, enter, timeout: 20) else { return walk }
+        walk.tapElement(login, enter)
+        let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", english ? "Home PC" : "家里的电脑")).firstMatch
+        if !walk.element("home").exists && (computer.exists || computer.waitForExistence(timeout: 12)) {
+            walk.tapElement(computer, "computer")
+        }
+        _ = walk.ready("home", timeout: 15)
+        _ = walk.ready("main.suggestion.0", timeout: 12)
+        walk.settle()
+        return walk
+    }
+}
+
+@MainActor final class Walk {
+    let test: XCTestCase
+    let app: XCUIApplication
+    let variant: String
+
+    init(_ test: XCTestCase, _ app: XCUIApplication, _ variant: String) {
+        self.test = test
+        self.app = app
+        self.variant = variant
+    }
+
+    func element(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    func words(_ text: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    func labelled(_ label: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    func settle() { Thread.sleep(forTimeInterval: 0.45) }
+
+    func wait(_ target: XCUIElement, _ name: String, timeout: TimeInterval = 5) -> Bool {
+        // Looked at first: waiting takes a second even for what is there already.
+        guard target.exists || target.waitForExistence(timeout: timeout) else {
+            XCTFail("Missing \(name)")
+            return false
+        }
+        return true
+    }
+
+    func ready(_ id: String, timeout: TimeInterval = 5) -> XCUIElement? {
+        let target = element(id)
+        return wait(target, id, timeout: timeout) ? target : nil
+    }
+
+    func gone(_ id: String, _ what: String, timeout: TimeInterval = 5) {
+        let target = element(id)
+        if target.exists && !target.waitForNonExistence(timeout: timeout) { XCTFail(what) }
+    }
+
+    func hittable(_ target: XCUIElement, _ name: String) -> Bool {
+        guard wait(target, name) else { return false }
+        guard target.isHittable || target.wait(for: \.isHittable, toEqual: true, timeout: 3) else {
+            XCTFail("Cannot tap \(name)")
+            return false
+        }
+        return true
+    }
+
+    func tapElement(_ target: XCUIElement, _ name: String) {
+        guard hittable(target, name) else { return }
+        target.tap()
+        settle()
+    }
+
+    func tap(_ id: String) { tapElement(element(id), id) }
+    func tapLabel(_ label: String) { tapElement(app.buttons[label].firstMatch, label) }
+
+    func type(_ text: String, in box: XCUIElement) {
+        guard hittable(box, "text field") else { return }
+        box.tap()
+        let tip = app.buttons["Continue"].firstMatch
+        if tip.exists && tip.isHittable { tip.tap() }
+        box.typeText(text)
+        settle()
+    }
+
+    /// Slowly over the glass and still at the end, so that nothing glides on.
+    func drag(from start: XCUICoordinate, dx: CGFloat = 0, dy: CGFloat = 0) {
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        settle()
+    }
+
+    /// A place in the window, both from 0 to 1.
+    func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+
+    /// A place in the window, in points.
+    func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { at(0, 0).withOffset(CGVector(dx: x, dy: y)) }
+
+    /// A quick pull that begins in the middle of [target].
+    func pull(_ target: XCUIElement, dx: CGFloat = 0, dy: CGFloat = 0) {
+        let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)))
+        settle()
+    }
+
+    // MARK: The gold bar
+
+    /// Where the bar [id] draws its stop [index] of [count]: the knob's middle stands 18 points inside either end.
+    private func stop(_ id: String, _ index: Int, of count: Int) -> XCUICoordinate? {
+        guard let bar = ready(id) else { return nil }
+        let frame = bar.frame
+        return point(frame.minX + 18 + (frame.width - 36) * CGFloat(index) / CGFloat(max(1, count - 1)), frame.midY)
+    }
+
+    func tapStop(_ id: String, _ index: Int, of count: Int) {
+        stop(id, index, of: count)?.tap()
+        settle()
+    }
+
+    func slide(_ id: String, from: Int, to: Int, of count: Int) {
+        guard let start = stop(id, from, of: count), let end = stop(id, to, of: count) else { return }
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        settle()
+    }
+
+    /// The model row and the bar under it say the same.
+    func shows(_ place: String, _ model: String, _ level: String, bar: String? = nil, _ what: String) {
+        let label = "模型与推理强度：\(model) \(level)"
+        let row = element(place + ".model")
+        guard wait(row, place + ".model") else { return }
+        if row.label != label && !row.wait(for: \.label, toEqual: label, timeout: 3) {
+            XCTFail("\(what): “\(row.label)” instead of “\(label)”")
+        }
+        let rail = element(place + ".effort")
+        guard wait(rail, place + ".effort") else { return }
+        let value = rail.value as? String ?? ""
+        if value != (bar ?? level) { XCTFail("\(what): the bar says “\(value)” instead of “\(bar ?? level)”") }
+    }
+
+    // MARK: The panel of a new conversation
+
+    /// The panel's own button, never the main page's behind it.
+    func onPanel(_ label: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND NOT identifier BEGINSWITH %@", label, "main.")).firstMatch
+    }
+
+    /// In the table of models. [open]: the table stands there already.
+    func pickModel(_ name: String, open: Bool = false) {
+        if !open { tap("new.model") }
+        tapLabel(name)
+        let row = app.buttons["自动"].firstMatch
+        if row.exists && !row.waitForNonExistence(timeout: 3) { XCTFail("The table of models stayed after \(name)") }
+        settle()
+    }
+
+    func closePanel() {
+        let source = element("new.source.codex")
+        for _ in 0..<3 where source.exists {
+            point(app.frame.midX, source.frame.minY - 16).press(forDuration: 0.05, thenDragTo: at(0.5, 0.96))
+            settle()
+            if source.waitForNonExistence(timeout: 2) { break }
+        }
+        if source.exists { XCTFail("The panel did not close") }
+        settle()
+    }
+
+    // MARK: The pages
+
+    /// From an open conversation back to the main page, by the pencil.
+    func backToMain() {
+        tap("page.new")
+        _ = ready("main.box", timeout: 8)
+        gone("page.title", "The conversation is still there")
+        settle()
+    }
+
+    /// From an open conversation to the list on the left, and the row of [key] in 最近.
+    func row(_ key: String) -> XCUIElement {
+        if !element("directory.recent").exists || !element("directory.recent").isHittable {
+            tap(element("page.directory").exists ? "page.directory" : "home.directory")
+        }
+        let row = element("directory.recent." + key)
+        _ = hittable(row, key)
+        return row
+    }
+
+    /// [what] was not meant to open anything. What it opened is left again, so that the rest can still be looked at.
+    func stillMain(_ what: String) {
+        if element("page.title").exists {
+            XCTFail("\(what) also opened a conversation")
+            backToMain()
+        }
+        if app.sheets.firstMatch.exists || app.alerts.firstMatch.exists { XCTFail("\(what) also opened a panel") }
+    }
+
+    func noKeyboard(_ what: String) {
+        if app.keyboards.firstMatch.exists { XCTFail("\(what) left the keyboard on the screen") }
+    }
+
+    // MARK: Pictures
+
+    func pressAndSnap(_ target: XCUIElement, _ name: String, _ page: String) {
+        guard hittable(target, name) else { return }
+        duringHold(page, duration: 2.5, delay: 1.2)
+        target.press(forDuration: 2.5)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+    }
+
+    func duringHold(_ page: String, duration: TimeInterval, delay: TimeInterval) {
+        let start = Date()
+        // The timer must run during the synchronous gesture. Only the screen and attachment belong to the main actor.
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
+            DispatchQueue.main.async { [self] in
+                let shot = XCUIScreen.main.screenshot()
+                if Date().timeIntervalSince(start) >= duration { XCTFail("Late hold screenshot: \(page)") }
+                save(shot, page)
+            }
+        }
+    }
+
+    func snap(_ page: String) { save(XCUIScreen.main.screenshot(), page) }
+
+    private func save(_ shot: XCUIScreenshot, _ page: String) {
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        let name = "desk-\(page)-\(variant)-iOS\(system.majorVersion).\(system.minorVersion)"
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        test.add(attachment)
+        if let folder = ProcessInfo.processInfo.environment["SHOTS_DIR"], !folder.isEmpty {
+            do { try shot.pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png")) }
+            catch { XCTFail("Could not save \(name): \(error)") }
+        }
+    }
+}

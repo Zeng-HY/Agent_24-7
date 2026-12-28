@@ -8,27 +8,6 @@ concurrency:
   group: ios-gilt28-${{ github.sha }}
   cancel-in-progress: false
 jobs:
-  iphone:
-    name: Compile iOS and its walks for the simulator
-    runs-on: macos-26
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    timeout-minutes: 72
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Compile Teleply for simulator
-        env: { WHAT: app }
-        shell: bash
-        run: bash .github/compile.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: iphone-validation
-          path: ${{ runner.temp }}/results
-          retention-days: 3
-          if-no-files-found: warn
   release:
     name: Rehearse the release archive
     runs-on: xcode-27
@@ -46,6 +25,120 @@ jobs:
         if: always()
         with:
           name: release-rehearsal
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
+  walk:
+    name: Walk · ${{ matrix.what }}
+    if: contains(github.event.head_commit.message, '[ui]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: choices
+            machine: macos-26
+            xcode: "26.6"
+            device: "iPhone 17 Pro Max"
+            runtime: iOS-26-5
+            media: "0"
+            tests: >-
+              GoldTour/testLevelOnTheMainPage
+              GoldTour/testModelsKeepTheLevel
+              GoldTour/testSendsWhatItShows
+              GoldTour/testPlusBesideTheMicrophone
+              GoldTour/testQuoteAConversation
+              GoldTour/testMicrophoneOfTheMainPage
+              GoldTour/testDraftStandsOnTheMainPage
+              GoldTour/testLivingDust
+          - what: list
+            machine: macos-26
+            xcode: "26.6"
+            device: "iPhone 17 Pro Max"
+            runtime: iOS-26-5
+            media: "0"
+            tests: >-
+              GoldTour/testList
+              GoldTour/testFilter
+              GoldTour/testNumberUnfolds
+              GoldTour/testSearch
+              GoldTour/testRoundTrip
+              GoldTour/testHold
+              GoldTour/testDark
+              GoldTour/testEnglish
+              GoldTour/testLargestText
+              GoldTour/testLandscape
+          - what: chat
+            machine: macos-26
+            xcode: "26.6"
+            device: "iPhone 17 Pro Max"
+            runtime: iOS-26-5
+            media: "1"
+            tests: >-
+              DeskTour/testInboxRequiresADestination
+              DeskTour/testResultPDFWithoutAListing
+              DeskTour/testPage
+              DeskTour/testPageDark
+              DeskTour/testTitleAndDrawer
+              DeskTour/testProgressFollowsTheFold
+              DeskTour/testDraftStaysWithItsConversation
+              DeskTour/testStopRunningTurn
+              DeskTour/testDenyDiskApproval
+              DeskTour/testAnswerAQuestion
+              DeskTour/testPlan
+              DeskTour/testFingerPage
+              DeskTour/testFingerCard
+              GiltPhotoTests/testPhotosGoIntoANewConversation
+              GiltPhotoTests/testOrderedMultiSelectionStaysPresentedUntilAdd
+              GiltPhotoTests/testEmptyEditorSurvivesPickingThenCancelAndReopen
+          - what: phone27
+            machine: xcode-27
+            xcode: "27.1"
+            device: "iPhone 18 Pro Max"
+            runtime: iOS-27-2
+            media: "0"
+            tests: >-
+              GoldTour/testModelsKeepTheLevel
+              GoldTour/testLevelOnTheMainPage
+              GoldTour/testPlusBesideTheMicrophone
+              GoldTour/testSendsWhatItShows
+              GoldTour/testList
+              GoldTour/testFilter
+              GoldTour/testNumberUnfolds
+              GoldTour/testRoundTrip
+              GoldTour/testHold
+              GoldTour/testDark
+              GoldTour/testDraftStandsOnTheMainPage
+          - what: pad
+            machine: macos-26
+            xcode: "26.6"
+            device: "iPad mini (A17 Pro)"
+            runtime: iOS-26-5
+            media: "0"
+            tests: >-
+              GoldTour/testPad
+    runs-on: ${{ matrix.machine }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Walk through the sample computer
+        shell: bash
+        env:
+          WHAT: ${{ matrix.what }}
+          SHOT_DEVICES: ${{ matrix.device }}
+          SHOT_RUNTIMES: ${{ matrix.runtime }}
+          SHOT_ONLY: ${{ matrix.tests }}
+          TELEPLY_CI_MEDIA: ${{ matrix.media }}
+        run: |
+          xcrun simctl list runtimes
+          bash .github/walk.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-${{ matrix.what }}
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn

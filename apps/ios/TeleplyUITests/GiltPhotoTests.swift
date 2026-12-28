@@ -6,10 +6,16 @@ final class GiltPhotoTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", "手机照片", ["手机照片", "照片和视频"])).firstMatch
     }
 
-    @MainActor private func emptyEditor() -> XCUIApplication {
+    /// The plus of the text box in front, never the main page's behind the panel.
+    @MainActor private func plus(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "添加附件或引用", "main.add")).firstMatch
+    }
+
+    /// The text box of the thesis, or with [new] the panel of a new conversation.
+    @MainActor private func emptyEditor(new: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-TeleplyDemo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["-TeleplyDemo", "-TeleplyStillDust", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
         func tap(_ element: XCUIElement) {
@@ -19,27 +25,35 @@ final class GiltPhotoTests: XCTestCase {
         tap(button("进入示例"))
         let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "家里的电脑")).firstMatch
         if computer.waitForExistence(timeout: 3) { computer.tap() }
-        let page = app.descendants(matching: .any)["home.thing.obj:paper"].firstMatch
-        tap(page)
+        let all = app.descendants(matching: .any)
+        if new {
+            tap(all["main.box"].firstMatch)
+            XCTAssertTrue(all["new.source.codex"].firstMatch.waitForExistence(timeout: 8))
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(plus(app).waitForExistence(timeout: 5))
+            return app
+        }
+        tap(all["home.directory"].firstMatch)
+        Thread.sleep(forTimeInterval: 0.6)
+        tap(all["directory.recent.claude:paper"].firstMatch)
         let input = button("page.bar.text")
         XCTAssertTrue(input.waitForExistence(timeout: 12))
         Thread.sleep(forTimeInterval: 0.6)
         input.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "输入消息"))
             .firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(button("添加附件或引用").waitForExistence(timeout: 5))
+        XCTAssertTrue(plus(app).waitForExistence(timeout: 5))
         return app
     }
 
     @MainActor func testEmptyEditorSurvivesPickingThenCancelAndReopen() {
         let app = emptyEditor()
-        func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
         func tap(_ element: XCUIElement) {
             XCTAssertTrue(element.waitForExistence(timeout: 12))
             element.tap()
         }
         for i in 0..<2 {
-            tap(button("添加附件或引用"))
+            tap(plus(app))
             if i == 0 {
                 Thread.sleep(forTimeInterval: 0.6)
                 captureForInbox()
@@ -57,7 +71,7 @@ final class GiltPhotoTests: XCTestCase {
             }) else { snapshot("missing-cancel"); XCTFail("No visible picker exit"); return }
             cancel.tap()
             XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
-            XCTAssertTrue(button("添加附件或引用").waitForExistence(timeout: 5))
+            XCTAssertTrue(plus(app).waitForExistence(timeout: 5))
         }
     }
 
@@ -78,16 +92,21 @@ final class GiltPhotoTests: XCTestCase {
         catch { XCTFail("Could not save the attachment menu") }
     }
 
-    @MainActor func testOrderedMultiSelectionStaysPresentedUntilAdd() throws {
+    @MainActor func testOrderedMultiSelectionStaysPresentedUntilAdd() throws { try pickTwo(new: false) }
+
+    /// The plus right of the microphone, in the panel of a new conversation.
+    @MainActor func testPhotosGoIntoANewConversation() throws { try pickTwo(new: true) }
+
+    @MainActor private func pickTwo(new: Bool) throws {
         // Only the CI simulator is seeded. No access to anyone's own Photo Library.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["GILT_SAMPLE_PHOTOS"] == "1")
-        let app = emptyEditor()
-        app.buttons["添加附件或引用"].firstMatch.tap()
+        let app = emptyEditor(new: new), place = new ? "new-" : ""
+        plus(app).tap()
         let photos = photoMenu(app)
         XCTAssertTrue(photos.waitForExistence(timeout: 6))
         photos.tap()
         let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
-        defer { snapshot("end") }
+        defer { snapshot(place + "end") }
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         // PhotosUI's remote grid exposes Photos as accessibility images, not necessarily cells.
         // Inspect a single immutable snapshot per pass: grid indices change as thumbnails load.
@@ -112,24 +131,24 @@ final class GiltPhotoTests: XCTestCase {
                 if points.count == 2 { break }
             }
         }
-        snapshot("opening")
+        snapshot(place + "opening")
         print("Seeded simulator picker:", app.debugDescription.suffix(9000))
         XCTAssertEqual(points.count, 2, "Expected two distinct photo thumbnails")
         let origin = app.coordinate(withNormalizedOffset: .zero)
         for point in points {
             origin.withOffset(CGVector(dx: point.x - screen.minX, dy: point.y - screen.minY)).tap()
             Thread.sleep(forTimeInterval: 2)
-            snapshot("picking")
+            snapshot(place + "picking")
             XCTAssertTrue(cancel.exists && cancel.isHittable)
         }
-        snapshot("selected")
+        snapshot(place + "selected")
         let add = app.buttons.matching(NSPredicate(format: "label IN %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
                                                    ["添加", "Add", "完成", "Done"], "Add (", "添加 (")).firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 6))
         XCTAssertTrue(add.isEnabled)
         add.tap()
         Thread.sleep(forTimeInterval: 2)
-        snapshot("imported")
+        snapshot(place + "imported")
         print("Mock draft:", app.debugDescription.suffix(5500))
         let all = app.descendants(matching: .any)
         XCTAssertTrue(all["composer.attachment.1"].firstMatch.waitForExistence(timeout: 14))
