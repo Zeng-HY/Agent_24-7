@@ -1,0 +1,81 @@
+workflows:
+  ios-sideload:
+    name: Agent Remote iPhone IPA for Sideloadly (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      node: 24.14.0
+      xcode: 26.2
+    scripts:
+      - name: Build unsigned device IPA
+        script: bash mobile/scripts/build-ios.sh device
+    artifacts:
+      - mobile/build/AgentRemote-unsigned.ipa
+      - mobile/build/Package.resolved
+  ios-simulator:
+    name: Agent Remote iOS simulator (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      node: 24.14.0
+      xcode: 26.2
+    scripts:
+      - name: Build isolated mobile project
+        script: bash mobile/scripts/build-ios.sh
+    artifacts:
+      - mobile/build/AgentRemote-simulator.zip
+      - mobile/build/Package.resolved
+  # Native SwiftUI app (apps/ios). Started from apps/ios/scripts/codemagic.ps1; CHECK_MODE compile or shots.
+  ios-native-check:
+    name: Teleply iOS native check (compile or screenshots)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: 27.1
+      vars:
+        CHECK_MODE: compile
+    scripts:
+      - name: Check the native iOS app
+        script: bash apps/ios/scripts/ci-check.sh "$CHECK_MODE"
+    artifacts:
+      - apps/ios/build/shots.zip
+      - apps/ios/build/video.zip
+      - apps/ios/build/*.xcresult.zip
+  ios-native-testflight:
+    name: Teleply iOS native TestFlight (internal testing)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    integrations:
+      app_store_connect: "Teleply Codemagic"
+    environment:
+      xcode: 27.1
+      # Code signing identities in the Codemagic team: the Apple Distribution certificate and the App Store
+      # profiles "Teleply App Store" for com.pocketagentdesk.teleply and "Teleply Island App Store" for its widget
+      # extension com.pocketagentdesk.teleply.island (team CPSVJ7235A). xcode-project use-profiles gives each its own.
+      ios_signing:
+        certificates:
+          - teleply_distribution
+        provisioning_profiles:
+          - teleply_appstore
+          - teleply_island_appstore
+    scripts:
+      - name: Archive with the next build number and check the IPA
+        script: bash apps/ios/scripts/ci-testflight.sh
+    artifacts:
+      - apps/ios/build/ios/ipa/*.ipa
+      - apps/ios/build/dsyms.zip
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+
+  ios-testflight-status:
+    name: Teleply iOS TestFlight status (read only)
+    instance_type: mac_mini_m2
+    max_build_duration: 5
+    integrations:
+      app_store_connect: "Teleply Codemagic"
+    scripts:
+      - name: Read TestFlight status
+        script: python3 apps/ios/scripts/ci-testflight-status.py

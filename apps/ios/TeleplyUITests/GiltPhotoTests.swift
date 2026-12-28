@@ -1,0 +1,119 @@
+import XCTest
+
+/// Run against the sample computer. Never send the draft to a connected assistant.
+final class GiltPhotoTests: XCTestCase {
+    @MainActor private func emptyEditor() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-TeleplyDemo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+        func tap(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 12))
+            element.tap()
+        }
+        tap(button("进入示例"))
+        let computer = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "家里的电脑")).firstMatch
+        if computer.waitForExistence(timeout: 3) { computer.tap() }
+        let page = app.descendants(matching: .any)["home.thing.obj:paper"].firstMatch
+        tap(page)
+        let input = button("page.bar.text")
+        XCTAssertTrue(input.waitForExistence(timeout: 12))
+        Thread.sleep(forTimeInterval: 0.6)
+        input.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "输入消息"))
+            .firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(button("添加附件或引用").waitForExistence(timeout: 5))
+        return app
+    }
+
+    @MainActor func testEmptyEditorSurvivesPickingThenCancelAndReopen() {
+        let app = emptyEditor()
+        func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+        func tap(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 12))
+            element.tap()
+        }
+        for _ in 0..<2 {
+            tap(button("添加附件或引用"))
+            Thread.sleep(forTimeInterval: 0.8)
+            tap(button("手机照片"))
+            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+            Thread.sleep(forTimeInterval: 10)
+            XCTAssertTrue(cancel.isHittable)
+            cancel.tap()
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(button("添加附件或引用").waitForExistence(timeout: 5))
+        }
+    }
+
+    #if targetEnvironment(simulator)
+    @MainActor private func snapshot(_ name: String) {
+        let env = ProcessInfo.processInfo.environment
+        guard env["GILT_SAMPLE_PHOTOS"] == "1", let dir = env["SHOTS_DIR"], !dir.isEmpty else { return }
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("desk-photos-" + name + ".png")
+        do { try XCUIScreen.main.screenshot().pngRepresentation.write(to: url) }
+        catch { XCTFail("Could not save simulator evidence: \(error)") }
+    }
+
+    @MainActor func testOrderedMultiSelectionStaysPresentedUntilAdd() throws {
+        // Only the CI simulator is seeded. No access to anyone's own Photo Library.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["GILT_SAMPLE_PHOTOS"] == "1")
+        let app = emptyEditor()
+        app.buttons["添加附件或引用"].firstMatch.tap()
+        let photos = app.buttons["手机照片"].firstMatch
+        XCTAssertTrue(photos.waitForExistence(timeout: 6))
+        photos.tap()
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
+        defer { snapshot("end") }
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        // PhotosUI's remote grid exposes Photos as accessibility images, not necessarily cells.
+        // Inspect a single immutable snapshot per pass: grid indices change as thumbnails load.
+        let screen = app.frame
+        var points: [CGPoint] = []
+        let deadline = Date().addingTimeInterval(45)
+        while points.count < 2 && Date() < deadline {
+            Thread.sleep(forTimeInterval: 1)
+            guard let root = try? app.snapshot() else { continue }
+            var pending = [root]
+            points.removeAll()
+            while let element = pending.popLast() {
+                pending.append(contentsOf: element.children.reversed())
+                guard element.elementType == .image || element.elementType == .cell ||
+                        element.elementType == .button || element.elementType == .other else { continue }
+                let rect = element.frame
+                guard rect.width >= screen.width * 0.18, rect.width <= screen.width * 0.53,
+                      abs(rect.width - rect.height) < 12, rect.midY > 150,
+                      screen.contains(CGPoint(x: rect.midX, y: rect.midY)),
+                      !points.contains(where: { rect.contains($0) }) else { continue }
+                points.append(CGPoint(x: rect.midX, y: rect.midY))
+                if points.count == 2 { break }
+            }
+        }
+        snapshot("opening")
+        print("Seeded simulator picker:", app.debugDescription.suffix(9000))
+        XCTAssertEqual(points.count, 2, "Expected two distinct photo thumbnails")
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for point in points {
+            origin.withOffset(CGVector(dx: point.x - screen.minX, dy: point.y - screen.minY)).tap()
+            Thread.sleep(forTimeInterval: 2)
+            snapshot("picking")
+            XCTAssertTrue(cancel.exists && cancel.isHittable)
+        }
+        snapshot("selected")
+        let add = app.buttons.matching(NSPredicate(format: "label IN %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+                                                   ["添加", "Add", "完成", "Done"], "Add (", "添加 (")).firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        XCTAssertTrue(add.isEnabled)
+        add.tap()
+        Thread.sleep(forTimeInterval: 2)
+        snapshot("imported")
+        print("Mock draft:", app.debugDescription.suffix(5500))
+        let all = app.descendants(matching: .any)
+        XCTAssertTrue(all["composer.attachment.1"].firstMatch.waitForExistence(timeout: 14))
+        XCTAssertTrue(all["composer.attachment.0"].firstMatch.exists)
+        XCTAssertFalse(all["composer.attachment.2"].firstMatch.exists)
+    }
+    #endif
+}
