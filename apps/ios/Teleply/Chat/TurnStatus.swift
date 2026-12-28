@@ -75,6 +75,7 @@ struct TurnDisc: View {
 struct TurnStatus: View {
     let model: AppModel
     let rec: DeskRecord
+    var hideStep = false
     @State private var expanded = false
     @Environment(AttachmentSession.self) private var attachments
     @Environment(\.accessibilityReduceMotion) private var still
@@ -105,32 +106,48 @@ struct TurnStatus: View {
                     .accessibilityIdentifier("page.resume")
                 }
             } else if rec.state == "running" {
-                TimelineView(.periodic(from: .now, by: 30)) { _ in
-                    let duration = rec.started > 0 ? DeskWords.span(model.desk.clock - rec.started) : ""
-                    if !duration.isEmpty { Label(duration, systemImage: "clock").font(.subheadline).foregroundStyle(.secondary) }
-                }
+                let file = ProcessReading.currentFile(model.messages, rec)
                 if let plan = rec.plan, !plan.items.isEmpty {
                     Button {
                         withAnimation(still ? nil : Gilt.motion) { expanded.toggle() }
                     } label: {
-                        if expanded {
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(Array(plan.items.enumerated()), id: \.offset) { _, step in
-                                    line(step.text, state: stepState(step.state))
-                                }
+                        HStack(spacing: 8) {
+                            if expanded || hideStep {
+                                Image(systemName: "clock").foregroundStyle(.secondary)
+                                Text(verbatim: plan.count.short).monospacedDigit()
+                            } else {
+                                current(file)
                             }
-                        } else {
-                            HStack { line(DeskWords.line(rec), state: "now"); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
+                            Spacer(minLength: 0)
+                            duration
+                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(expanded ? 90 : 0))
                         }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                     }
                     .accessibilityHint(Text(expanded ? "收起步骤" : "展开步骤"))
                     .accessibilityIdentifier("page.steps")
-                } else { line(DeskWords.line(rec), state: "now") }
+                    if expanded {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(plan.items.enumerated()), id: \.offset) { index, step in
+                                line(step).accessibilityIdentifier("page.step." + String(index))
+                            }
+                        }
+                    }
+                } else {
+                    HStack {
+                        if !hideStep || file != nil { current(file) }
+                        Spacer(minLength: 0)
+                        duration
+                    }.frame(minHeight: 44)
+                }
             }
         }
         .buttonStyle(.plain)
         .multilineTextAlignment(.leading)
         .padding(.top, 14)
+        .onChange(of: rec.turn) { expanded = false }
+        .onChange(of: rec.key) { expanded = false }
     }
 
     private var verbatimCheck: String {
@@ -140,19 +157,63 @@ struct TurnStatus: View {
         return time.formatted(date: .omitted, time: .shortened) + L(" 之后没有消息")
     }
 
-    private func line(_ text: String, state: String) -> some View {
-        let active = state == "now"
-        let symbol = ["done": "checkmark", "failed": "xmark", "skipped": "minus", "now": "chevron.right"][state] ?? "circle.fill"
-        return HStack(spacing: 10) {
-            HStack(spacing: 0) {
-                Image(systemName: symbol).font(state == "todo" ? .system(size: 6) : .body.bold())
-                if active { Capsule().fill(Gilt.gold).frame(width: 12, height: 5).rotationEffect(.degrees(-12)) }
-            }.frame(width: 26)
-            Text(verbatim: text).fontWeight(active && expanded ? .semibold : .regular)
+    private var duration: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            let elapsed = rec.started > 0 ? DeskWords.span(model.desk.clock - rec.started) : ""
+            if !elapsed.isEmpty { Text(verbatim: elapsed).font(.subheadline).monospacedDigit().foregroundStyle(.secondary) }
         }
-        .foregroundStyle(active ? Color.primary : Color.secondary)
+    }
+
+    private func current(_ file: String?) -> some View {
+        HStack(spacing: 8) {
+            ProcessPointer().frame(width: 24)
+            if !hideStep { Text(verbatim: DeskWords.line(rec)).font(.body) }
+            if let file {
+                Text(verbatim: file).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
+
+    private func line(_ step: DeskStep) -> some View {
+        let state = stepState(step.state)
+        let active = state == "now"
+        let stamp = step.reportedAt > 0 ? Date(timeIntervalSince1970: Double(step.reportedAt) / 1000) : nil
+        return HStack(spacing: 10) {
+            Group {
+                if active { ProcessPointer() }
+                else {
+                    let symbol = ["done": "checkmark", "failed": "xmark", "skipped": "minus"][state] ?? "circle.fill"
+                    Image(systemName: symbol).font(state == "todo" ? .system(size: 6) : .body)
+                        .foregroundStyle(state == "failed" ? Palette.danger : Palette.muted)
+                }
+            }
+            .frame(width: 24).accessibilityHidden(true)
+            Text(verbatim: step.text).fontWeight(active ? .semibold : .regular)
+                .foregroundStyle(state == "todo" || state == "skipped" ? Color.secondary : Color.primary)
+            Spacer(minLength: 0)
+            if let stamp {
+                Text(stamp, format: .dateTime.hour().minute()).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
         .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(Text(verbatim: stepWord(state)))
+    }
+}
+
+/// Only the small gold stroke breathes. The shape remains distinct with Reduce Motion.
+struct ProcessPointer: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .heavy))
+            TimelineView(.animation(minimumInterval: 1.0 / 15, paused: still)) { timeline in
+                let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4)
+                Capsule().fill(Gilt.gold).frame(width: 10, height: 4).rotationEffect(.degrees(-12))
+                    .opacity(still ? 1 : 0.82 + 0.18 * cos(phase * .pi / 1.2))
+            }.frame(width: 10, height: 10)
+        }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: text + DeskWords.colon + stepWord(state)))
     }
 }

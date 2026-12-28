@@ -224,6 +224,34 @@ struct AccountFlowTests {
                         groupingDefaults: UserDefaults(suiteName: UUID().uuidString)!)
     }
 
+    @Test func deviceListRecoversWithoutLeavingTheConversation() async throws {
+        let relay = MailRelay()
+        let model = app(relay)
+        model.start()
+        await model.settle()
+        model.login(name: "账号", password: "密码")
+        await model.settle()
+        let current = try #require(model.account)
+        let online = current.devices.filter { $0.connectable }
+        try #require(online.count >= 2)
+        var stale = current
+        stale.devices = current.devices.map { Computer(id: $0.id, label: $0.label, connectable: false) }
+        model.device = stale.devices.first { $0.id == online[0].id }
+        model.account = stale
+        model.screen = .reading
+        model.live()
+        #expect(model.devicePoll != nil)
+        let other = try #require(stale.devices.first { $0.id == online[1].id })
+        #expect(model.lastOnline(other) != nil)
+        await model.refreshDevicePresence()
+        #expect(model.account?.devices == current.devices)
+        #expect(model.device == online[0])
+        #expect(model.lastOnline(online[1]) == nil)
+        #expect(model.screen == .reading)
+        model.setForeground(false)
+        #expect(model.devicePoll == nil)
+    }
+
     /// Waits for 重新发送, which runs beside the page's own work.
     func resent(_ model: AppModel) async {
         for _ in 0..<500 where model.forms.resending { try? await Task.sleep(for: .milliseconds(10)) }

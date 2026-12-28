@@ -859,10 +859,10 @@ struct ComposerCard: View {
         } label: {
             Image(systemName: "arrow.up")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(enabled ? (newLook ? Color(uiColor: .systemBackground) : Palette.onAccent) : Palette.muted)
+                .foregroundStyle(enabled && !model.conversation.submitting ? Gilt.gold : Palette.muted)
                 .opacity(model.conversation.submitting ? 0.5 : 1)
                 .frame(width: 40, height: 40)
-                .background(enabled ? (newLook ? Color.primary : Palette.accent) : Palette.controlFill, in: Circle())
+                .background(enabled && !model.conversation.submitting ? Color.black : Palette.controlFill, in: Circle())
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }

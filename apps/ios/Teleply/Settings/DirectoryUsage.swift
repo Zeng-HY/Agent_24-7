@@ -4,8 +4,15 @@ import TeleplyState
 
 struct DirectoryUsage: View {
     let model: AppModel
+    let maxHeight: CGFloat
+    @ScaledMetric(relativeTo: .caption) private var line: CGFloat = 32
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var apps: [String] { (model.knownApps ?? []).filter { model.showsUsage($0) } }
+
+    init(model: AppModel, maxHeight: CGFloat = 220) {
+        self.model = model
+        self.maxHeight = maxHeight
+    }
 
     var body: some View {
         let quota = model.directoryQuota
@@ -18,17 +25,23 @@ struct DirectoryUsage: View {
                     if model.device?.connectable == false { Image(systemName: "wifi.slash") }
                 }
                 .foregroundStyle(HomeInk.dim)
-                ViewThatFits(in: .vertical) {
-                    meters.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { meters }.scrollIndicators(.hidden)
+                if !apps.isEmpty {
+                    let rows = apps.reduce(0) { partial, app in
+                        partial + max(1, ((quota.values[app]?.windows.count ?? 0) + 1) / 2)
+                    }
+                    let room = max(31, maxHeight - 32 - ((voice?.cap ?? 0) > 0 ? line : 0))
+                    ViewThatFits(in: .vertical) {
+                        meters.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { meters }
+                    }
+                    .frame(height: min(room, CGFloat(rows) * line), alignment: .top)
                 }
-                .frame(maxHeight: 164, alignment: .bottom)
+                voiceMeter
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 5)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("directory.usage")
-        .task(id: model.homePlace) { await model.refreshDevicePresence() }
         .task(id: apps) {
             while !Task.isCancelled {
                 quota.refresh(model)
@@ -67,7 +80,7 @@ struct DirectoryUsage: View {
                             }
                         }
                     }
-                    if model.directoryQuota.failed.contains(app) {
+                    if model.directoryQuota.failed.contains(app) || isOld(value) {
                         Image(systemName: value == nil ? "icloud.slash" : "clock")
                             .font(.caption2).foregroundStyle(HomeInk.dim)
                             .accessibilityLabel(value == nil ? Text("暂时不可用") : Text("上次读取"))
@@ -75,17 +88,27 @@ struct DirectoryUsage: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            if let voice = model.account?.voice, voice.cap > 0 {
-                let left = max(0, voice.cap - voice.used)
-                let percent = Int((Double(left) / Double(voice.cap) * 100).rounded())
-                let minutes = left > 0 && left < 60 ? "<1" : "\(left / 60)"
-                HStack(spacing: 10) {
-                    Image(systemName: "mic").frame(width: 20)
-                    meter("\(minutes) / \(max(1, voice.cap / 60)) " + L("分钟"), percent, "\(percent)%")
-                }
-                .accessibilityElement(children: .combine)
-            }
         }.font(.caption).foregroundStyle(HomeInk.text)
+    }
+
+    private func isOld(_ value: AgentUsage?) -> Bool {
+        guard let value, value.asOf > 0 else { return false }
+        let seconds = value.asOf > 100_000_000_000 ? Double(value.asOf) / 1000 : Double(value.asOf)
+        return Date().timeIntervalSince1970 - seconds > 300
+    }
+
+    @ViewBuilder private var voiceMeter: some View {
+        if let voice = model.account?.voice, voice.cap > 0 {
+            let left = max(0, voice.cap - voice.used)
+            let percent = Int((Double(left) / Double(voice.cap) * 100).rounded())
+            let minutes = left > 0 && left < 60 ? "<1" : "\(left / 60)"
+            HStack(spacing: 10) {
+                Image(systemName: "mic").frame(width: 20)
+                meter("\(minutes) / \(max(1, voice.cap / 60)) " + L("分钟"), percent, "\(percent)%")
+            }
+            .font(.caption).foregroundStyle(HomeInk.text)
+            .accessibilityElement(children: .combine)
+        }
     }
 
     private func meter(_ label: String, _ percent: Int, _ amount: String) -> some View {

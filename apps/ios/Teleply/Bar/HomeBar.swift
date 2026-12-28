@@ -197,6 +197,8 @@ private struct HomeDock: View {
     @Environment(HoldStage.self) private var stage
     @Environment(\.homeBeside) private var beside
 
+    @State private var ordering = false
+
     private var sortText: String {
         switch state.order {
         case .newest: L("最新在上")
@@ -229,7 +231,15 @@ private struct HomeDock: View {
                         .padding(.horizontal, 16).frame(minHeight: 44).glassEffect(.regular, in: Capsule())
                 }.buttonStyle(.plain).accessibilityIdentifier("home.bar.text")
             }
-            if state.tuning { sourceChoices }
+            if state.tuning {
+                HStack(spacing: 4) {
+                    sourceChoices
+                    if state.sources(model).count > 1 {
+                        HomeTool(symbol: "arrow.up.arrow.down", label: L("助手顺序")) { ordering = true }
+                            .accessibilityIdentifier("home.sources.order")
+                    }
+                }
+            }
             HStack(spacing: 4) {
                 HStack(spacing: 0) {
                     if state.tuning {
@@ -275,6 +285,10 @@ private struct HomeDock: View {
         }
         .padding(.horizontal, 18).padding(.vertical, 5)
         .accessibilityAction(.escape) { state.tuning = false }
+        .sheet(isPresented: $ordering) {
+            AssistantOrderSheet(model: model, state: state)
+        }
+        .onChange(of: model.homePlace) { ordering = false }
     }
 
     private var layout: some View {
@@ -343,5 +357,63 @@ private struct HomeDock: View {
             state.tuning = false
             state.quick = .settings
         }.accessibilityIdentifier("home.settings")
+    }
+}
+
+private struct AssistantOrderSheet: View {
+    let model: AppModel
+    let state: HomeState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let apps = state.sources(model)
+        NavigationStack {
+            List(apps, id: \.self) { app in
+                HStack(spacing: 4) {
+                    SourceMark(app: app, size: 20).padding(.trailing, 6)
+                    Text(verbatim: model.catalog.name(app)).font(.body).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    moveButton(app, up: true, disabled: app == apps.first)
+                    moveButton(app, up: false, disabled: app == apps.last)
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 10))
+            }
+            .listStyle(.plain)
+            .navigationTitle(L("助手顺序"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { state.resetAssistantOrder() } label: {
+                        Image(systemName: "arrow.counterclockwise").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .disabled(state.assistantOrder.ids.isEmpty)
+                    .accessibilityLabel(Text(verbatim: L("恢复默认顺序")))
+                    .accessibilityIdentifier("home.sources.order.reset")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "checkmark").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(Text("完成"))
+                    .accessibilityIdentifier("home.sources.order.done")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func moveButton(_ app: String, up: Bool, disabled: Bool) -> some View {
+        Button {
+            state.moveAssistant(app, by: up ? -1 : 1, model: model)
+        } label: {
+            Image(systemName: up ? "arrow.up" : "arrow.down")
+                .font(.body.weight(.medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(Text(verbatim: LF(up ? "上移 %@" : "下移 %@", model.catalog.name(app))))
+        .accessibilityIdentifier("home.sources.order." + (up ? "up." : "down.") + app)
     }
 }

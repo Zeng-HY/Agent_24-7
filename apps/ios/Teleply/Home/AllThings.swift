@@ -35,7 +35,7 @@ struct HomeCollection: View {
                 ForEach(Array(active.enumerated()), id: \.element.id) { index, topic in
                     HomeTopicRow(model: model, topic: topic, grid: grid, activeIndex: index)
                 }
-                ForEach(grid ? data.grid : data.list) { section in
+                ForEach(state.sections(grid ? data.grid : data.list, model: model)) { section in
                     let topics = section.topics.filter { state.shows($0) }
                     if !topics.isEmpty && (grid || state.sort != .state) { heading(section.id) }
                     if grid {

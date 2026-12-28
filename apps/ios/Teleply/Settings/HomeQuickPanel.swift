@@ -95,7 +95,16 @@ private struct QuickPreferences: View {
                         Text(verbatim: computer.label).lineLimit(2)
                         Spacer()
                         if selected { Image(systemName: "checkmark") }
-                        if !computer.connectable { Text("离线").font(.footnote) }
+                        if !computer.connectable {
+                            if let seen = model.lastOnline(computer) {
+                                VStack(alignment: .trailing, spacing: 1) {
+                                    Text("离线")
+                                    Text(seen, format: .dateTime.hour().minute())
+                                        .monospacedDigit()
+                                        .accessibilityLabel(Text(verbatim: L("上次在线") + seen.formatted()))
+                                }.font(.caption)
+                            } else { Text("离线").font(.footnote) }
+                        }
                     }
                     .frame(minHeight: 50).contentShape(Rectangle())
                 }

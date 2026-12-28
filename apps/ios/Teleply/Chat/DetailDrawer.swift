@@ -25,12 +25,6 @@ struct DetailDrawer: ViewModifier {
             .slideSurface(edges, radius: 46 * shift / max(1, span), fill: HomeInk.paper)
             .accessibilityHidden(open)
             .allowsHitTesting(!open)
-            .overlay {
-                if open {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { settle(false) }
-                        .accessibilityHidden(true)
-                }
-            }
             .shadow(color: .black.opacity(shift > 0 ? 0.10 : 0), radius: 24, x: 8)
             .offset(x: -shift)
             .background(alignment: .trailing) {
@@ -48,6 +42,19 @@ struct DetailDrawer: ViewModifier {
             .background(HomeInk.under.ignoresSafeArea(.container))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .contentShape(Rectangle())
+            // Keep the dismiss target in screen coordinates, outside the translated,
+            // clipped and disabled conversation. The entire visible strip is tappable.
+            .overlay(alignment: .leading) {
+                if open && travel == nil {
+                    Button { settle(false) } label: {
+                        Color.clear.frame(width: max(0, width - span))
+                            .frame(maxHeight: .infinity).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("返回"))
+                    .accessibilityIdentifier("page.details.dismiss")
+                }
+            }
             .gesture(DetailPan(begins: { velocity, point in
                 guard !voiceOver, !stage.busy, !stage.dictating, !isNewPage(model.chat?.id) else { return false }
                 return open ? velocity > 0 && !controls.contains(point) : velocity < 0
@@ -141,7 +148,7 @@ private struct ConversationDetails: View {
         let rec = model.desk.record(of: model.conversation.key)
         let row = item.flatMap { model.row(of: $0.key) }
         let title = [rec?.title, item?.title, model.chat?.title, row?.name].compactMap { $0 }.first { !$0.isEmpty } ?? L("对话")
-        let chat: Chat? = item.flatMap { model.chatsByKey[$0.key] } ?? model.chat
+        let chat = relatedParent(current: model.chat, listed: item.flatMap { model.chatsByKey[$0.key] }, app: model.app)
         let folder = [rec?.folder, chat?.folder, rec?.cwd].compactMap { $0 }.first { !$0.isEmpty }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -166,17 +173,8 @@ private struct ConversationDetails: View {
                             Label(span(rec), systemImage: "clock").monospacedDigit()
                         }
                     }
-                    let count = max(chat?.childCount ?? 0, chat?.children.count ?? 0)
-                    if count > 0 || (row?.count ?? 0) > 1 || chat?.branches.isEmpty == false {
-                        let total = max(count, chat?.branches.count ?? 0, (row?.count ?? 1) - 1)
-                        Button { showing = true } label: {
-                            Label(String(total), systemImage: "arrow.triangle.branch").frame(minHeight: 44)
-                        }
-                        .accessibilityLabel(Text("子任务和相关对话，\(total)"))
-                        .accessibilityIdentifier("page.children")
-                        .sheet(isPresented: $showing) {
-                            RelatedConversations(model: model, row: row, parent: chat) { showing = false; close() }
-                        }
+                    if let chat {
+                        RelatedButton(model: model, parent: chat, row: row, showing: $showing, close: close)
                     }
                     Button { model.workspace.panel("files") } label: {
                         let made = rec?.made.count ?? 0
@@ -242,57 +240,250 @@ private struct ConversationDetails: View {
     }
 }
 
+// The open page may have fresher branch metadata than the project list. The list
+// can in turn have the first page of children that the open page doesn't carry.
+private func relatedParent(current: Chat?, listed: Chat?, app: String) -> Chat? {
+    guard var parent = current ?? listed else { return nil }
+    if parent.app.isEmpty { parent.app = app }
+    if let listed, listed.id == parent.id, listed.app == parent.app {
+        if !listed.children.isEmpty { parent.children = listed.children }
+        if parent.branches.isEmpty { parent.branches = listed.branches }
+        parent.childCount = max(parent.childCount, listed.childCount)
+        parent.branchCount = max(parent.branchCount, listed.branchCount)
+    }
+    return parent
+}
+
+private struct RelatedEntry: Identifiable {
+    let id: String
+    let child: Chat?
+    let item: DeskItem?
+
+    var app: String { child?.app ?? item?.app ?? "" }
+
+    func time(_ record: DeskRecord?) -> Int64 {
+        let activity = max(child?.updated ?? 0, item?.at ?? 0, record?.started ?? 0, record?.ended ?? 0)
+        return activity > 0 ? activity : max(child?.created ?? 0, item?.created ?? 0)
+    }
+
+    func name(_ record: DeskRecord?) -> String {
+        [record?.title, item?.title, child?.title, item?.matter].compactMap { $0 }.first { !$0.isEmpty }
+            ?? child?.id ?? item?.chat ?? ""
+    }
+
+    func summary(_ record: DeskRecord?) -> String {
+        let line = DeskWords.line(record, item)
+        if !line.isEmpty { return line }
+        if let child, !child.step.isEmpty, child.status == "running" { return child.step }
+        return child?.preview ?? ""
+    }
+}
+
+private struct RelatedSnapshot {
+    let total: Int
+    let entries: [RelatedEntry]
+    let moreChildren: Bool
+    let partial: Bool
+
+    init(parent: Chat, row: DeskRow?, full: [DeskItem], more: [Chat], hidden: Set<String>) {
+        let root = rowKey(parent)
+        var known: [String: Chat] = [:]
+        var keys: [String] = []
+        func add(_ raw: Chat) {
+            var chat = raw
+            if chat.app.isEmpty { chat.app = parent.app }
+            let key = rowKey(chat)
+            guard !chat.id.isEmpty, key != root, known[key] == nil else { return }
+            known[key] = chat
+            keys.append(key)
+        }
+        (parent.children + more).forEach(add)
+        moreChildren = known.count < max(parent.childCount, parent.branchCount)
+        parent.branches.forEach(add)
+        var items: [String: DeskItem] = [:]
+        for item in (row?.items ?? []) + full where items[item.key] == nil {
+            items[item.key] = item
+            if item.key != root && known[item.key] == nil { keys.append(item.key) }
+        }
+        partial = items.count < (row?.count ?? 0)
+        let visible = keys.filter { !hidden.contains($0) }
+        let reported = max(parent.childCount, parent.branchCount, (row?.count ?? 1) - 1)
+        total = max(keys.count, reported) - (keys.count - visible.count)
+        entries = visible.map { RelatedEntry(id: $0, child: known[$0], item: items[$0]) }
+    }
+}
+
+private struct RelatedButton: View {
+    let model: AppModel
+    let parent: Chat
+    let row: DeskRow?
+    @Binding var showing: Bool
+    let close: () -> Void
+
+    var body: some View {
+        let list = RelatedSnapshot(parent: parent, row: row, full: [],
+                                   more: model.moreKids[rowKey(parent)] ?? [], hidden: model.hidden)
+        if list.total > 0 {
+            Button { showing = true } label: {
+                HStack {
+                    Label(String(list.total), systemImage: "arrow.triangle.branch").monospacedDigit()
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text("子任务和相关对话，\(list.total)"))
+            .accessibilityIdentifier("page.children")
+            .sheet(isPresented: $showing) {
+                RelatedConversations(model: model, row: row, parent: parent) { showing = false; close() }
+            }
+        }
+    }
+}
+
 private struct RelatedConversations: View {
     let model: AppModel
     let row: DeskRow?
-    let parent: Chat?
+    let parent: Chat
     let close: () -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var all: [DeskItem]?
     @State private var filter = ""
+    @State private var retry = 0
 
-    private var children: [Chat] {
-        guard let parent else { return [] }
-        var keys: Set<String> = []
-        let more = model.moreKids[rowKey(parent)] ?? []
-        return (parent.children + more + parent.branches).filter { keys.insert(rowKey($0)).inserted }
+    private func matches(_ entry: RelatedEntry) -> Bool {
+        let words = filter.split(whereSeparator: \.isWhitespace)
+        if words.isEmpty { return true }
+        let record = model.desk.record(entry.id)
+        let fields = [entry.name(record), entry.summary(record), entry.app] + (entry.item?.oldNames ?? [])
+        return words.allSatisfy { word in fields.contains { $0.localizedCaseInsensitiveContains(String(word)) } }
+    }
+
+    private func open(_ entry: RelatedEntry) {
+        guard model.openItem?.key == rowKey(parent), !model.hidden.contains(entry.id) else { return }
+        close()
+        if let child = entry.child { model.openChild(child, parent: parent) }
+        else if let item = entry.item { model.open(item) }
     }
 
     var body: some View {
-        let known = Set(children.map { rowKey($0) })
-        let rows = (all ?? row?.items ?? []).filter { !known.contains($0.key) && $0.key != model.openItem?.key }
+        let snapshot = RelatedSnapshot(parent: parent, row: row, full: all ?? [],
+                                       more: model.moreKids[rowKey(parent)] ?? [], hidden: model.hidden)
+        let entries = snapshot.entries.filter(matches).sorted {
+            $0.time(model.desk.record($0.id)) > $1.time(model.desk.record($1.id))
+        }
         NavigationStack {
             List {
-                ForEach(children.filter { matches($0.title, $0.preview) }, id: \.self) { child in
-                    Button { close(); model.openChild(child, parent: parent) } label: {
-                        line(child.title, child.preview, app: child.app.isEmpty ? model.app : child.app)
+                ForEach(entries) { entry in
+                    Button { open(entry) } label: {
+                        RelatedLine(entry: entry, record: model.desk.record(entry.id), down: model.desk.down,
+                                    assistant: Labels.sourceName(entry.app, catalog: model.catalog))
                     }
+                    .buttonStyle(.plain)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 16))
                 }
-                ForEach(rows.filter { matches($0.title, $0.line) }) { item in
-                    Button { close(); model.open(item) } label: { line(item.title, item.line, app: item.app) }
-                }
-                if let parent, parent.childCount > parent.children.count + (model.moreKids[rowKey(parent)]?.count ?? 0) {
-                    Button("显示更多") { model.moreChildren(parent) }
+                if snapshot.partial && all == nil {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+                } else if snapshot.total > snapshot.entries.count {
+                    Button {
+                        if snapshot.moreChildren { model.moreChildren(parent) }
+                        if snapshot.partial { retry += 1 }
+                    } label: {
+                        Text("显示更多").frame(maxWidth: .infinity, minHeight: 44)
+                    }
                 }
             }
             .listStyle(.plain)
             .navigationTitle("子任务和相关对话")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $filter)
-            .task { if let row { all = await model.conversations(of: row) } }
-        }
-    }
-
-    private func matches(_ title: String, _ preview: String) -> Bool {
-        filter.isEmpty || title.localizedCaseInsensitiveContains(filter) || preview.localizedCaseInsensitiveContains(filter)
-    }
-
-    private func line(_ title: String, _ preview: String, app: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                SourceMark(app: app, size: 16)
-                Text(verbatim: title).font(.headline).lineLimit(1)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.backward").frame(width: 44, height: 44)
+                    }.accessibilityLabel(Text("返回"))
+                }
+                ToolbarItem(placement: .principal) {
+                    Label(String(snapshot.total), systemImage: "arrow.triangle.branch")
+                        .labelStyle(.titleAndIcon).font(.headline).monospacedDigit()
+                        .accessibilityLabel(Text("子任务和相关对话，\(snapshot.total)"))
+                        .accessibilityAddTraits(.isHeader)
+                }
             }
-            if !preview.isEmpty { Text(verbatim: preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+            .searchable(text: $filter)
+            .task(id: "\(row?.id ?? "")|\(row?.count ?? 0)|\(retry)") {
+                guard let row, row.count > row.items.count else { return }
+                all = nil
+                let items = await model.conversations(of: row)
+                if !Task.isCancelled { all = items }
+            }
         }
+    }
+}
+
+private struct RelatedLine: View {
+    let entry: RelatedEntry
+    let record: DeskRecord?
+    let down: Bool
+    let assistant: String
+    @Environment(\.dynamicTypeSize) private var size
+
+    private var status: String { record?.state ?? entry.child?.status ?? "" }
+    private var uncertain: Bool {
+        record?.unverified == true || record?.stopUnconfirmed == true || (down && ["running", "waiting"].contains(status))
+    }
+    private var marker: (symbol: String, label: String)? {
+        if uncertain { return ("clock", Labels.pick("待核实", english: "Unconfirmed")) }
+        if record?.stopping == true { return ("stop.circle", Labels.pick("正在停下", english: "Stopping")) }
+        switch status {
+        case "running": return ("play.circle.fill", Labels.pick("正在做", english: "Running"))
+        case "waiting": return ("questionmark.circle.fill", Labels.status(status))
+        case "failed": return ("exclamationmark.triangle", Labels.status(status))
+        case "stopped": return ("stop.circle", Labels.status(status))
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        let name = entry.name(record)
+        let summary = uncertain ? (marker?.label ?? "") : entry.summary(record)
+        let at = entry.time(record)
+        let date = Date(timeIntervalSince1970: Double(at) / 1_000)
+        let today = Calendar.current.isDateInToday(date)
+        let stamp = at > 0 ? date.formatted(date: today ? .omitted : .numeric, time: .shortened) : ""
+        let below = !today || size >= .xxLarge
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    SourceMark(app: entry.app, size: 18)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                    Text(verbatim: name).font(.body.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if let marker {
+                        Image(systemName: marker.symbol)
+                            .foregroundStyle(marker.symbol == "play.circle.fill" ? Gilt.gold : Color.secondary)
+                    }
+                    if !below && !stamp.isEmpty {
+                        Text(verbatim: stamp).font(.subheadline).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                    }
+                }
+                if below && !stamp.isEmpty {
+                    Text(verbatim: stamp).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                }
+                if !summary.isEmpty && summary != name {
+                    Text(verbatim: summary).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(size.isAccessibilitySize ? 3 : 2)
+                }
+            }
+            Image(systemName: "chevron.right").font(.caption.weight(.medium)).foregroundStyle(.tertiary)
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: [assistant, name, marker?.label ?? "", stamp, summary]
+            .filter { !$0.isEmpty }.joined(separator: ", ")))
     }
 }

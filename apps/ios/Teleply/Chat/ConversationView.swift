@@ -72,8 +72,8 @@ struct ConversationView: View {
         let folds: StepFolds = model.folds(of: model.conversation.key)
         let timeline = memo.update(messages: model.messages, app: model.app, cardsApp: model.conversation.key?.app ?? model.app,
                                    raw: state, running: works, asking: asks, approving: approving, catalog: model.catalog, folds: folds)
-        // The steps under way: read above the end of the page they do not close when the assistant is through with them.
-        let under: String = timeline.under, aside: Bool = !reading.following
+        let progress = ProcessReading.progress(model.messages, rec: rec, running: works && !asks && !model.newerAvailable)
+        let progressOpen = progress.index.map { timeline.roles[$0].isOpen(folds) } ?? false
         let firstAsk: String? = rec?.cards.first?.qid ?? timeline.cards.first?.id
         let askPlace: String = rec == nil ? "interactions" : "desk-card"
         let saysNotice = rec != nil && (!wide || column.collapsed)
@@ -106,7 +106,6 @@ struct ConversationView: View {
             // long demo 200; how that scrolls on a phone is T04.
             VStack(alignment: .leading, spacing: 0) {
                 historyTools
-                    .onChange(of: under + (aside ? "|" : ""), initial: true) { if !under.isEmpty { folds.reading(under, aside) } }
                 newFirst
                 ForEach(Array(zip(model.messages, timeline.roles)), id: \.0.id) { message, role in
                     if message.id != above {
@@ -159,8 +158,11 @@ struct ConversationView: View {
                 // 0.6.4: where the answer will appear, like the GPT app's 正在思考, with the turn's own timer.
                 // 0.6.6: 正在压缩上下文 while the source compacts, with the compaction's own start when it says. With a record of
                 // the computer's, what runs stands above the input instead.
+                if let index = progress.visibleIndex(open: progressOpen) {
+                    ProcessParagraph(message: model.messages[index], actions: actions)
+                }
                 if newLook, let rec, rec.needsCheck(model.desk) || rec.stopping || rec.state == "stopped" || rec.state == "running" {
-                    TurnStatus(model: model, rec: rec)
+                    TurnStatus(model: model, rec: rec, hideStep: progress.replacesStep)
                         .id("turn|" + rec.key + "|" + rec.turn)
                 } else if control.compacting {
                     ThinkingRow(step: "compact", started: control.compactStarted > 0 ? control.compactStarted : model.turnStarted)

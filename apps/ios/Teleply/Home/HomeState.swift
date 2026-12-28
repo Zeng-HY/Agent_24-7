@@ -17,6 +17,7 @@ final class HomeState {
     private(set) var included: Set<String> = []
     private(set) var owner: ChatKey?
     private var sourceKey: String?
+    private(set) var assistantOrder = HomeAssistantOrder()
     private(set) var binding = -1
     var tuning = false
 
@@ -26,6 +27,7 @@ final class HomeState {
         guard !model.fixture, !place.scope.isEmpty else { return }
         let key = "teleply.home.sources.\(place.scope).\(place.device)"
         sourceKey = key
+        assistantOrder = HomeAssistantOrder(UserDefaults.standard.stringArray(forKey: key + ".order") ?? [])
         included = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
     }
 
@@ -34,9 +36,26 @@ final class HomeState {
         available.formUnion(directory.topics.values.map { $0.item.app })
         available.formUnion(directory.jobs.map(\.app))
         let catalog = model.catalog.agents.map(\.id)
-        if available.isEmpty { return catalog }
-        let ordered = catalog.filter { available.contains($0) }
-        return ordered + available.subtracting(ordered).sorted()
+        return assistantOrder.visible(available.isEmpty ? Set(catalog) : available, catalog: catalog)
+    }
+
+    func moveAssistant(_ app: String, by step: Int, model: AppModel) {
+        guard owner == model.homePlace else { return }
+        let visible = sources(model)
+        assistantOrder.move(app, by: step, visible: visible)
+        if let sourceKey { UserDefaults.standard.set(assistantOrder.ids, forKey: sourceKey + ".order") }
+    }
+
+    func resetAssistantOrder() {
+        assistantOrder = HomeAssistantOrder()
+        if let sourceKey { UserDefaults.standard.removeObject(forKey: sourceKey + ".order") }
+    }
+
+    // Leave the desktop's urgency/pin order and each section's time ordering intact.
+    func sections(_ input: [HomeSection], model: AppModel) -> [HomeSection] {
+        guard sort == .who else { return input }
+        let rank = Dictionary(uniqueKeysWithValues: sources(model).enumerated().map { ($0.element, $0.offset) })
+        return input.sorted { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
     }
 
     func select(_ app: String?, from apps: [String]) {
@@ -226,6 +245,7 @@ final class HomeState {
         resetPages()
         owner = nil
         sourceKey = nil
+        assistantOrder = HomeAssistantOrder()
         binding = -1
         included = []
         extra = [:]

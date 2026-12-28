@@ -62,6 +62,9 @@ final class DeskTour: XCTestCase {
         _ = w.ready("new.effort")
         w.tap("new.fast")
         w.snap("gilt-new")
+        let first = w.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "首条消息")).firstMatch
+        w.type("Summarize the latest changes", in: first)
+        w.snap("gilt-new-send")
     }
 
     @MainActor func testGiltNavigationAndSourceFilter() {
@@ -73,6 +76,7 @@ final class DeskTour: XCTestCase {
         w.tap("home.source.deepseek")
         XCTAssertFalse(source.isSelected)
         XCTAssertTrue(w.element("home.source.claude").isSelected)
+        w.snap("gilt-sources")
         w.tap("home.tune.done")
         XCTAssertTrue(w.element("home.thing.deepseek:rent").waitForNonExistence(timeout: 4))
         w.tap("home.all")
@@ -92,6 +96,8 @@ final class DeskTour: XCTestCase {
         w.snap("gilt-title-details")
         w.at(0.05, 0.5).tap()
         w.settle()
+        w.snap("gilt-reading")
+        XCTAssertTrue(w.element("page.details.open").waitForNonExistence(timeout: 4))
         w.tap("page.details")
         _ = w.ready("page.details.open")
         w.drag(from: w.at(0.25, 0.75), dx: w.app.frame.width * 0.6)
@@ -105,6 +111,28 @@ final class DeskTour: XCTestCase {
         XCTAssertTrue(w.ready("new.source.claude")?.isSelected == true)
     }
 
+    @MainActor func testGiltProgressFollowsTheFold() {
+        let w = launch(unhurried: true, failFast: true)
+        w.tapElement(w.capsule("客户表"), "customer list")
+        _ = w.ready("page.stop")
+        let progress = w.element("page.progress")
+        XCTAssertTrue(progress.waitForExistence(timeout: 8))
+        w.snap("gilt-progress")
+        let rows = w.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "page.process."))
+        guard rows.firstMatch.waitForExistence(timeout: 4), let row = rows.allElementsBoundByIndex.last else {
+            XCTFail("No activity header"); return
+        }
+        w.tapElement(row, "expand activity")
+        XCTAssertTrue(progress.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(w.element("page.stop").exists)
+        w.snap("gilt-expanded")
+        w.tapElement(row, "collapse activity")
+        XCTAssertTrue(progress.waitForExistence(timeout: 4))
+        w.tap("page.steps")
+        _ = w.ready("page.step.0")
+        w.snap("gilt-steps")
+    }
+
     @MainActor func testGiltNewLeavesDraftWithOriginalChat() {
         let w = launch(unhurried: true, failFast: true)
         w.tap("home.thing.obj:paper")
@@ -112,6 +140,7 @@ final class DeskTour: XCTestCase {
         let input = w.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "输入消息")).firstMatch
         let draft = "Draft-271"
         w.type(draft, in: input)
+        w.snap("gilt-send")
         w.tap("page.new")
         guard let source = w.ready("new.source.claude") else { return }
         XCTAssertTrue(source.isSelected)

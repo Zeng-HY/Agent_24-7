@@ -101,6 +101,41 @@ struct DirectoryHost<Content: View>: View {
     }
 }
 
+/// The paper meets the content surface at its trailing edge. Only the fill extends
+/// above and below the row, leaving the ScrollView and button hit testing unchanged.
+private struct DirectorySelection: Shape {
+    func path(in rect: CGRect) -> Path {
+        let r = min(rect.height / 2, rect.width / 2)
+        let join = min(CGFloat(14), rect.width / 2)
+        let left = rect.minX, right = rect.maxX
+        let top = rect.minY, bottom = rect.maxY
+        var path = Path()
+        path.move(to: CGPoint(x: right, y: top - join))
+        path.addArc(tangent1End: CGPoint(x: right, y: top),
+                    tangent2End: CGPoint(x: right - join, y: top), radius: join)
+        path.addLine(to: CGPoint(x: left + r, y: top))
+        path.addArc(tangent1End: CGPoint(x: left, y: top),
+                    tangent2End: CGPoint(x: left, y: top + r), radius: r)
+        path.addArc(tangent1End: CGPoint(x: left, y: bottom),
+                    tangent2End: CGPoint(x: left + r, y: bottom), radius: r)
+        path.addLine(to: CGPoint(x: right - join, y: bottom))
+        path.addArc(tangent1End: CGPoint(x: right, y: bottom),
+                    tangent2End: CGPoint(x: right, y: bottom + join), radius: join)
+        path.closeSubpath()
+        return path
+    }
+}
+
+private extension View {
+    func directorySelection(_ selected: Bool) -> some View {
+        background {
+            if selected {
+                DirectorySelection().fill(HomeInk.paper).allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 private struct DirectoryView: View {
     let model: AppModel
     let inset: CGFloat
@@ -119,8 +154,11 @@ private struct DirectoryView: View {
 
     var body: some View {
         let data = page.directory
+        let folders = page.sections(data.folders, model: model)
         let current = selected.flatMap { data.roots[$0] } ?? selected
-        let project = current.flatMap { data.topics[$0]?.project } ?? ""
+        let currentGroup = current.flatMap { data.topics[$0] }.map {
+            page.sort == .who ? $0.item.app : $0.project
+        }
         VStack(spacing: 0) {
             ComputerMenu(model: model)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -140,19 +178,20 @@ private struct DirectoryView: View {
                         if pinned {
                             ForEach(data.pins) { topic in line(topic, selected: false, pin: true) }
                         }
-                        ForEach(data.folders) { section in
+                        ForEach(folders) { section in
                             let open = expanded.contains(section.id)
                             Button {
                                 if open { expanded.remove(section.id) } else { expanded.insert(section.id) }
                             } label: {
-                                label(open ? "folder.open" : "folder", homeHeading(section.id, page.sort, model))
+                                label(open ? "folder.open" : "folder", homeHeading(section.id, page.sort, model),
+                                      app: page.sort == .who ? section.id : nil)
                                     .fontWeight(.semibold)
                             }
                             .accessibilityValue(Text(open ? "已展开" : "已折叠"))
                             .contextMenu {
                                 if page.sort != .who {
                                     let sources = Set(section.topics.map { $0.item.app })
-                                    ForEach(model.freshApps.filter { sources.contains($0) }, id: \.self) { app in
+                                    ForEach(page.sources(model).filter { sources.contains($0) && model.freshApps.contains($0) }, id: \.self) { app in
                                         Button {
                                             chrome.closeDrawer()
                                             model.startNew(app: app, folder: section.id, projectless: section.id.isEmpty)
@@ -175,14 +214,16 @@ private struct DirectoryView: View {
                                 Text(verbatim: chat.title).lineLimit(1).bold()
                             }
                             .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .background(HomeInk.paper, in: Capsule())
+                            .directorySelection(true)
+                            .padding(.leading, 32)
+                            .accessibilityAddTraits(.isSelected)
                         }
                         MoreHomeRows(model: model)
                     }
                     .buttonStyle(.plain)
                 }
                 .scrollIndicators(.hidden)
-                .onChange(of: [String(chrome.drawerOpenings), current ?? "", project, page.sort.rawValue, String(data.folders.count)], initial: true) {
+                .onChange(of: [String(chrome.drawerOpenings), current ?? "", currentGroup ?? "", page.sort.rawValue, String(folders.count)], initial: true) {
                     guard chrome.drawer, let current, let topic = data.topics[current] else { return }
                     expanded.insert(page.sort == .who ? topic.item.app : topic.project)
                     Task { @MainActor in
@@ -193,11 +234,17 @@ private struct DirectoryView: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            DirectoryUsage(model: model)
+            DirectoryUsage(model: model, maxHeight: min(228, max(76, height * 0.32)))
                 .frame(maxWidth: .infinity)
-                .frame(height: min(132, max(44, height * 0.22)), alignment: .bottom)
-                .clipped().contentShape(Rectangle())
-                .accessibilityIdentifier("directory.usage")
+                .task(id: chrome.drawer) {
+                    if chrome.drawer {
+                        model.directoryQuota.refresh(model)
+                        while !Task.isCancelled {
+                            await model.refreshDevicePresence()
+                            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                        }
+                    }
+                }
             HStack {
                 GiltDisc(symbol: "archivebox", label: L("归档"), size: 50) { archive = true }
                     .accessibilityIdentifier("directory.archive")
@@ -220,9 +267,10 @@ private struct DirectoryView: View {
         .onChange(of: model.homePlace) { expanded = []; pinned = false; unfolded = [] }
     }
 
-    private func label(_ symbol: String, _ title: String) -> some View {
+    private func label(_ symbol: String, _ title: String, app: String? = nil) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).frame(width: 22)
+            if let app { SourceMark(app: app, size: 18).frame(width: 22) }
+            else { Image(systemName: symbol).frame(width: 22) }
             Text(verbatim: title).lineLimit(1).truncationMode(.middle)
         }
         .padding(.horizontal, 24)
@@ -266,7 +314,7 @@ private struct DirectoryView: View {
                 }
             }
             .padding(.leading, 10).padding(.trailing, 6)
-            .background(highlight ? HomeInk.paper : .clear, in: Capsule())
+            .directorySelection(highlight)
             if show {
                 ForEach(children) { child in
                     childLine(child, key: key)
@@ -283,9 +331,10 @@ private struct DirectoryView: View {
     }
 
     private func childLine(_ child: HomeTopic, key: String) -> some View {
-        destination(child, selected: selected == child.id, id: "directory.child." + key + "." + child.id)
+        let highlight = !key.hasPrefix("pin.") && selected == child.id
+        return destination(child, selected: highlight, id: "directory.child." + key + "." + child.id)
             .padding(.leading, 10).padding(.trailing, 8)
-            .background(selected == child.id ? HomeInk.paper : .clear, in: Capsule())
+            .directorySelection(highlight)
             .padding(.leading, 20)
     }
 

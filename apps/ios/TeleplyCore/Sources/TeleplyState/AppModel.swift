@@ -103,6 +103,11 @@ public final class AppModel {
     public internal(set) var theme = "system"
     public internal(set) var account: Account? {
         didSet {
+            if oldValue?.email != account?.email || account == nil {
+                lastReachable.removeAll()
+                lastPresenceRead = nil
+            }
+            if let account { recordReachable(account) }
             if oldValue?.email != account?.email || account == nil { resetVoicePass() }
             if oldValue != account && cloudVoiceAvailable { requestVoiceRenewal() }
         }
@@ -279,6 +284,7 @@ public final class AppModel {
     @ObservationIgnored var renewedSinceBackground = false
     @ObservationIgnored var devicePoll: Task<Void, Never>?
     @ObservationIgnored var lastPresenceRead: Date?
+    @ObservationIgnored private var lastReachable: [String: Date] = [:]
     @ObservationIgnored var readingPresence = false
     public let directoryQuota = DirectoryQuota()
     @ObservationIgnored var listPoll: Task<Void, Never>?
@@ -1005,6 +1011,18 @@ public final class AppModel {
         }
     }
 
+    // The relay supplies reachability, not a disconnect timestamp. Keep only the last
+    // affirmative observation in this login, never the time an offline reply arrived.
+    private func recordReachable(_ latest: Account) {
+        let read = Date()
+        lastReachable = lastReachable.filter { key, _ in latest.devices.contains { $0.id == key } }
+        for computer in latest.devices where computer.connectable { lastReachable[computer.id] = read }
+    }
+
+    public func lastOnline(_ computer: Computer) -> Date? {
+        computer.connectable ? nil : lastReachable[computer.id]
+    }
+
     /// Both the switcher and the current chat use these values. Never change the selected
     /// computer or reset a conversation because a network read failed.
     public func refreshDevicePresence() async {
@@ -1017,7 +1035,7 @@ public final class AppModel {
               !expired, !fixture, origin == site, scope == owner, clientGeneration == generation,
               latest.email == previous.email, account == previous else { return }
         lastPresenceRead = Date()
-        if previous != latest { account = latest }
+        if previous != latest { account = latest } else { recordReachable(latest) }
         if var selected = device {
             if let current = latest.devices.first(where: { $0.id == selected.id }) {
                 if current != selected { device = current }
@@ -1065,6 +1083,7 @@ public final class AppModel {
         if active { recording?.resume() } else { recording?.background() }
         if active && !foreground {
             willComeToFront()
+            Task { [weak self] in await self?.refreshDevicePresence() }
             // 12-10: back at the front, a missing assistant list is asked for at once, not after the 30 s wait; an ask
             // left from before going away (its connection just flushed) does not hold the new one up.
             agentsAskedAt = nil
