@@ -231,3 +231,54 @@ jobs:
           path: ${{ runner.temp }}/results
           retention-days: 3
           if-no-files-found: warn
+  walk-27:
+    name: iOS 27 · ${{ matrix.what }}
+    if: contains(github.event.head_commit.message, '[27]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: phone27
+            machine: xcode-27
+            xcode: "27.1"
+            device: "iPhone 18 Pro Max"
+            runtime: iOS-27-2
+            media: "0"
+            tests: >-
+              GoldTour/testModelsKeepTheLevel
+              GoldTour/testLevelOnTheMainPage
+              GoldTour/testPlusBesideTheMicrophone
+              GoldTour/testSendsWhatItShows
+              GoldTour/testList
+              GoldTour/testFilter
+              GoldTour/testNumberUnfolds
+              GoldTour/testRoundTrip
+              GoldTour/testHold
+              GoldTour/testDark
+              GoldTour/testDraftStandsOnTheMainPage
+    runs-on: ${{ matrix.machine }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Walk through the sample computer
+        shell: bash
+        env:
+          WHAT: ${{ matrix.what }}
+          SHOT_DEVICES: ${{ matrix.device }}
+          SHOT_RUNTIMES: ${{ matrix.runtime }}
+          SHOT_ONLY: ${{ matrix.tests }}
+          TELEPLY_CI_MEDIA: ${{ matrix.media }}
+        run: |
+          xcrun simctl list runtimes
+          bash .github/walk.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-27-${{ matrix.what }}
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn
