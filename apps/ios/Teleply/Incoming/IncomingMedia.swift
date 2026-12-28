@@ -2,6 +2,9 @@ import SwiftUI
 import Observation
 import TeleplyModel
 import TeleplyState
+#if DEBUG
+import AVFoundation
+#endif
 
 /// Only the user can choose the destination. No selected computer or account is
 /// passed to the share extension. The app checks the target again before import.
@@ -11,9 +14,45 @@ final class IncomingMedia {
     var issue: String?
     private(set) var busy = false
 
+    #if DEBUG
+    private var preview: MediaInbox?
+    var isDemo: Bool { preview != nil }
+    /// The sample account gets its own throwaway container. It must never read
+    /// a real recording from the app group or ask for microphone permission.
+    func prepareFixture() throws {
+        guard LaunchOptions.usesDemo, ProcessInfo.processInfo.arguments.contains("-TeleplyTestInbox"),
+              preview == nil else { return }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let local = try MediaInbox(container: folder)
+        let url = folder.appendingPathComponent("会议录音.wav")
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16000) else { return }
+        buffer.frameLength = 16000
+        buffer.floatChannelData?[0].update(repeating: 0, count: 16000)
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            try file.write(from: buffer)
+        }
+        let batch = try local.begin(count: 1)
+        try local.copy(url, name: url.lastPathComponent, to: batch, index: 0)
+        try local.finish(batch, count: 1)
+        try FileManager.default.removeItem(at: url)
+        preview = local
+    }
+    #else
+    var isDemo: Bool { false }
+    #endif
+
+    private func store() throws -> MediaInbox {
+        #if DEBUG
+        if let preview { return preview }
+        #endif
+        return try MediaInbox.open()
+    }
+
     func scan() {
         guard !busy else { return }
-        do { first = try MediaInbox.open().next() }
+        do { first = try store().next() }
         catch { first = nil }
     }
 
@@ -56,14 +95,14 @@ final class IncomingMedia {
     }
 
     func attach(_ batch: MediaInbox.Batch, to owner: ChatKey, model: AppModel) {
-        guard !busy, first == batch, model.workspace.ready, !model.fixture, !model.expired,
+        guard !busy, first == batch, model.workspace.ready, isDemo == model.fixture, !model.expired,
               owner == model.workspace.key, owner.device == model.device?.id, owner.scope == model.scope else { return }
         busy = true
         Task {
             defer { busy = false; scan() }
             do {
                 try await model.importLocalAttachments(batch.files, for: owner)
-                try MediaInbox.open().discard(batch.folder)
+                try store().discard(batch.folder)
                 first = nil
             } catch { issue = describe(error) }
         }
@@ -71,7 +110,7 @@ final class IncomingMedia {
 
     func discard(_ batch: MediaInbox.Batch) {
         guard first == batch, !busy else { return }
-        try? MediaInbox.open().discard(batch.folder)
+        try? store().discard(batch.folder)
         first = nil
         scan()
     }
@@ -85,7 +124,7 @@ struct IncomingStrip: View {
 
     private var destination: ChatKey? {
         guard model.workspace.ready, !model.workspace.busy, !model.busy,
-              !model.expired, !model.fixture, let key = model.workspace.key, key.app == model.app,
+              !model.expired, model.fixture == inbox.isDemo, let key = model.workspace.key, key.app == model.app,
               key.device == model.device?.id, key.scope == model.scope else { return nil }
         guard model.canAttachFiles(to: key), !model.workspace.importingAttachments else { return nil }
         if newChat { return key.chat == "@new" && model.workspace.pane == "new" ? key : nil }
@@ -94,7 +133,7 @@ struct IncomingStrip: View {
     }
 
     var body: some View {
-        if !model.fixture, !model.expired, let batch = inbox.first {
+        if model.fixture == inbox.isDemo, !model.expired, let batch = inbox.first {
             HStack(spacing: 10) {
                 Image(systemName: "paperclip")
                 VStack(alignment: .leading, spacing: 2) {

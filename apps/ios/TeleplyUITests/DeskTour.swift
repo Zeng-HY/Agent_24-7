@@ -17,6 +17,7 @@ final class DeskTour: XCTestCase {
             arguments += voice.isEmpty ? ["-TeleplyDemoSilentHold"] : ["-TeleplyFakeVoice", voice]
         }
         if unhurried { arguments.append("-TeleplyUnhurried") }
+        if variant == "inbox" { arguments.append("-TeleplyTestInbox") }
         if variant == "large" { arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
         app.launchArguments = arguments
         app.launch()
@@ -36,6 +37,18 @@ final class DeskTour: XCTestCase {
     }
 
     /// Switch layouts in place, visit the directory, then open a draft without posting.
+    @MainActor func testGiltInboxRequiresADestination() {
+        let w = launch("inbox", unhurried: true, failFast: true)
+        _ = w.ready("incoming.files")
+        XCTAssertFalse(w.element("incoming.attach").exists)
+        w.tap("home.thing.obj:paper")
+        _ = w.ready("incoming.attach")
+        w.snap("gilt-inbox")
+        w.tap("incoming.attach")
+        XCTAssertTrue(w.element("incoming.files").waitForNonExistence(timeout: 8))
+        w.snap("gilt-inbox-attached")
+    }
+
     @MainActor func testGiltFlow() {
         let w = launch(unhurried: true, failFast: true)
         w.snap("gilt-list")

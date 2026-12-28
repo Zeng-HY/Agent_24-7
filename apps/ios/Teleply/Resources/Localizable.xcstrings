@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "会议录音.wav": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting.wav"
+          }
+        }
+      }
+    },
     "无法读取附件，请从文件重新选择。": {
       "localizations": {
         "en": {

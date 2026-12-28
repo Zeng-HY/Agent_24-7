@@ -138,7 +138,15 @@ struct RootView: View {
                 .preferredColorScheme(colorScheme)
         }
         .environment(incoming)
-        .task { incoming.scan() }
+        .task {
+            #if DEBUG
+            if LaunchOptions.usesDemo {
+                try? incoming.prepareFixture()
+                guard incoming.isDemo else { return }
+            }
+            #endif
+            incoming.scan()
+        }
         .dynamicTypeSize(adjustedType)
         .preferredColorScheme(colorScheme)
         // Only a real move to the background stops the live connection; Control Center pulled down for a
