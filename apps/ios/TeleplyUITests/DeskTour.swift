@@ -47,7 +47,6 @@ final class DeskTour: XCTestCase {
         w.snap("gilt-return")
         w.tap("home.directory")
         w.snap("gilt-sidebar")
-        if !w.element("directory.settings").exists { print(w.app.debugDescription.prefix(12000)) }
         _ = w.ready("directory.settings")
         w.tap("directory.settings")
         _ = w.ready("home.settings.full")

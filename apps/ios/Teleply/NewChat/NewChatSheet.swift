@@ -100,6 +100,7 @@ struct NewChatSheet: View {
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(46)
+        .presentationBackground(Look.pair(0xF6F5F2, 0x1D1D1F))
         // Install a presenter on this stable sheet, not the selected model's changing row.
         // Keep the entire batch with this draft, including the interval before its first upload.
         .modifier(AttachmentPresenter(model: model, session: attachments))
