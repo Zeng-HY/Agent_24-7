@@ -68,17 +68,38 @@ final class GiltPhotoTests: XCTestCase {
         let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel", "关闭", "Close"])).firstMatch
         defer { snapshot("end") }
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
-        let cells = app.collectionViews.cells
-        XCTAssertTrue(cells.element(boundBy: 1).waitForExistence(timeout: 8))
-        for i in 0...1 {
-            cells.element(boundBy: i).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        snapshot("opening")
+        print("Seeded simulator picker:", app.debugDescription.prefix(10000))
+        // PhotosUI's remote grid exposes Photos as accessibility images, not necessarily cells.
+        // Restrict hits to the two separate, square, currently hittable thumbnails.
+        let screen = app.frame
+        var points: [CGPoint] = []
+        for kind in [XCUIElement.ElementType.image, .cell, .button, .other] {
+            if points.count == 2 { break }
+            for element in app.descendants(matching: kind).allElementsBoundByIndex.prefix(30) {
+                let rect = element.frame
+                guard rect.width > 56, rect.width < screen.width * 0.53,
+                      abs(rect.width - rect.height) < 11, screen.contains(rect),
+                      !points.contains(where: { rect.contains($0) }), element.isHittable else { continue }
+                points.append(CGPoint(x: rect.midX, y: rect.midY))
+                if points.count == 2 { break }
+            }
+        }
+        XCTAssertEqual(points.count, 2, "Expected two distinct photo thumbnails")
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for point in points {
+            origin.withOffset(CGVector(dx: point.x - screen.minX, dy: point.y - screen.minY)).tap()
             Thread.sleep(forTimeInterval: 2)
             XCTAssertTrue(cancel.exists && cancel.isHittable)
         }
         snapshot("selected")
-        let add = app.buttons.matching(NSPredicate(format: "label IN %@", ["添加", "Add", "完成", "Done"])).firstMatch
+        let add = app.buttons.matching(NSPredicate(format: "label IN %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+                                                   ["添加", "Add", "完成", "Done"], "Add (", "添加 (")).firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 6))
         add.tap()
+        Thread.sleep(forTimeInterval: 2)
+        snapshot("imported")
         let all = app.descendants(matching: .any)
         XCTAssertTrue(all["composer.attachment.1"].firstMatch.waitForExistence(timeout: 14))
         XCTAssertTrue(all["composer.attachment.0"].firstMatch.exists)

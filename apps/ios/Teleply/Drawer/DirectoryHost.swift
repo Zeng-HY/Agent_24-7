@@ -191,6 +191,7 @@ private struct DirectoryView: View {
         }
         .sheet(isPresented: $archive) { NavigationStack { ArchivedView(model: model) } }
         .sheet(isPresented: $usage) { NavigationStack { UsageView(model: model) } }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("drawer")
         .accessibilityAction(.escape) { chrome.closeDrawer() }
         .onChange(of: model.homePlace) { expanded = []; pinned = false }
