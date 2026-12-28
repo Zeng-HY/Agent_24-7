@@ -1,11 +1,16 @@
 workflows:
-  teleply-share-identifier:
-    name: Teleply share extension identifier
+  ios-share-profiles:
+    name: Teleply shared inbox provisioning only
     instance_type: mac_mini_m2
-    max_build_duration: 5
+    max_build_duration: 6
     integrations:
       app_store_connect: "Teleply Codemagic"
+    environment:
+      ios_signing:
+        certificates:
+          - teleply_distribution
+        provisioning_profiles:
+          - teleply_island_appstore
     scripts:
-      - name: Verify the Teleply team and provision the share extension identifier
-        script: python3 share-identity.py
-
+      - name: Verify existing identity and prepare App Store profiles
+        script: TELEPLY_CREATE_PROFILES=1 python3 ci-share-profiles.py
