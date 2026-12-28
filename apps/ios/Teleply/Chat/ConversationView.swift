@@ -16,6 +16,8 @@ struct ConversationView: View {
     let wide: Bool
     /// 对话列表收起 (11-27), kept by the window (RootView); the title bar's button toggles it.
     @Binding var listCollapsed: Bool
+    @Environment(Chrome.self) private var chrome
+    @Environment(HoldStage.self) private var holdStage: HoldStage?
     @Environment(\.newLook) private var newLook
     @Environment(\.colorScheme) private var phoneScheme
     @State private var typing = false
@@ -264,8 +266,11 @@ struct ConversationView: View {
         transcript
         .modifier(PageLook(model: model, typing: $typing, details: $details))
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { confirmation.touched($0.location) })
-        .onChange(of: details) { confirmation.clear() }
-        .onDisappear { confirmation.clear() }
+        .onChange(of: details, initial: true) {
+            confirmation.clear()
+            chrome.conversationDetails = details
+        }
+        .onDisappear { confirmation.clear(); chrome.conversationDetails = false }
         .onChange(of: model.conversation.key) { confirmation.clear(); details = false; attachments.cancel() }
         .onChange(of: model.screen) {
             confirmation.clear()
@@ -344,7 +349,7 @@ struct ConversationView: View {
         HStack(spacing: 8) {
             GiltDisc(symbol: "text.alignleft", label: L("目录")) {
                 if wide { listCollapsed.toggle() }
-                else { NotificationCenter.default.post(name: Notification.Name("TeleplyOpenDirectory"), object: nil) }
+                else if holdStage?.busy != true, model.workspace.pane == nil, !details { chrome.openDrawer() }
             }
             .keyboardShortcut("s", modifiers: [.command, .control])
             .accessibilityIdentifier("page.directory")

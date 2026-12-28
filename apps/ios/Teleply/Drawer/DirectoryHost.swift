@@ -44,7 +44,8 @@ struct DirectoryHost<Content: View>: View {
             .clipped()
             .animation(still || travel != nil ? nil : Gilt.motion, value: chrome.drawer)
             .gesture(SidePan(stage: stage, begins: { velocity in
-                guard !voiceOver, model.workspace.pane == nil, page.quick == nil, !stage.dictating else { return false }
+                guard !voiceOver, model.workspace.pane == nil, page.quick == nil,
+                      !stage.dictating, !chrome.conversationDetails else { return false }
                 if chrome.drawer { return velocity < 0 }
                 guard velocity > 0 else { return false } // The conversation owns a leftward drag.
                 return model.screen == .reading || (!page.all && !page.typing && !page.searching)

@@ -6,6 +6,8 @@ import SwiftUI
 final class Chrome {
     var settings = false
     private(set) var drawer = false
+    /// A rightward pan first closes the current conversation's inspector.
+    var conversationDetails = false
     /// Goes up each time the sidebar opens, so its sources arrive again (web lbrRowIn).
     private(set) var drawerOpenings = 0
     /// Where the source chips are on screen while they scroll sideways: a swipe there moves them, not the sidebar.

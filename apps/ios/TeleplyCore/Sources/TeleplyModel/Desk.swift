@@ -379,6 +379,11 @@ public struct DeskItem: Sendable, Equatable, Identifiable {
     public var app: String
     public var title = ""
     public var matter = ""
+    public var created: Int64 = 0
+    public var folder = ""
+    public var model = ""
+    public var effort = ""
+    public var oldNames: [String] = []
     public var at: Int64 = 0
     public var line = ""
     /// The conversation of the same row it stands under, "" for none; who began it; side_chat, fork … or "".
@@ -403,6 +408,11 @@ public struct DeskItem: Sendable, Equatable, Identifiable {
         self.init(key: key, title: json["title"].string(), at: json["at"].int64(), line: json["line"].string())
         if !json["app"].string().isEmpty { app = json["app"].string() }
         matter = json["matter"].string()
+        created = json["created"].int64()
+        folder = json["folder"].string()
+        model = json["model"].string()
+        effort = json["effort"].string()
+        oldNames = json["old_names"].strings
         parent = json["parent"].string()
         if !json["by"].string().isEmpty { by = json["by"].string() }
         kind = json["kind"].string()

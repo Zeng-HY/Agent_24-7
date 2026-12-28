@@ -128,10 +128,6 @@ struct RootView: View {
         .animation(.easeOut(duration: 0.2), value: page)
         .overlay(alignment: .top) { SpeedToast() }
         .environment(chrome)
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("TeleplyOpenDirectory"))) { _ in
-            guard page == .workspace, newLook, !hold.busy, model.workspace.pane == nil else { return }
-            chrome.openDrawer()
-        }
         .sheet(isPresented: $chrome.settings) {
             SettingsView(model: model)
                 .environment(chrome)

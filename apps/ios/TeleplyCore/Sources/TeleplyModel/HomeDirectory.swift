@@ -33,13 +33,13 @@ public struct HomeTopic: Identifiable, Equatable, Sendable {
         let names = [item.title, record?.title ?? "", chat?.title ?? "", row?.name ?? "", item.matter]
         let title = names.first { !$0.isEmpty } ?? item.chat
         self.title = title
-        project = [record?.folder, chat?.folder, record?.cwd].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        project = [record?.folder, item.folder, chat?.folder, record?.cwd].compactMap { $0 }.first { !$0.isEmpty } ?? ""
         // Only the new thread format guarantees exactly one main conversation per server row.
         let thread = row?.id == "thread:" + item.key
         let advertised = thread ? max(0, (row?.count ?? 1) - 1) : 0
         childCount = max(advertised, chat?.childCount ?? 0, chat?.children.count ?? 0)
-        created = chat?.created ?? 0
-        at = max(item.at, record?.ended ?? 0, chat?.updated ?? 0, record?.started ?? 0, thread ? row?.at ?? 0 : 0)
+        created = item.created > 0 ? item.created : chat?.created ?? 0
+        at = max(item.at, record?.ended ?? 0, thread ? 0 : chat?.updated ?? 0, record?.started ?? 0, thread ? row?.at ?? 0 : 0)
         let pending = record?.stopUnconfirmed == true
         if pending || record?.unverified == true || (down && record?.active == true) {
             status = .checking
@@ -59,10 +59,11 @@ public struct HomeTopic: Identifiable, Equatable, Sendable {
         }
         let picks = ["model", "effort"].flatMap { key in [record?.have[key], record?.want[key]].compactMap { $0 } }
         var seen = Set<String>()
-        models = picks.map { $0.label.isEmpty ? $0.value : $0.label }
+        models = (picks.map { $0.label.isEmpty ? $0.value : $0.label } + [item.model, item.effort])
             .filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: " ")
         seen = [title]
-        aliases = (previous + Array(names.prefix(3))).filter { !$0.isEmpty && seen.insert($0).inserted }
+        let historical = previous + item.oldNames + (record?.previousNames ?? [])
+        aliases = (historical + Array(names.prefix(3))).filter { !$0.isEmpty && seen.insert($0).inserted }
         var words = names + aliases
         words += [line, item.line, item.app, project, models]
         words += picks.map(\.value)

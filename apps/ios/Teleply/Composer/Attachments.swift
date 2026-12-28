@@ -298,7 +298,7 @@ struct AttachButton: View {
     @State private var local = AttachmentSession()
 
     var body: some View {
-        if !onNew, let shared {
+        if let shared {
             menu(shared)
         } else {
             menu(local).modifier(AttachmentPresenter(model: model, session: local))
@@ -402,7 +402,7 @@ struct AttachmentTiles: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(Array(uploads.enumerated()), id: \.offset) { _, row in
+                        ForEach(Array(uploads.enumerated()), id: \.offset) { index, row in
                             let status = row["status"].string()
                             let failed = status != "ready" && status != "uploading" && status != "checking"
                             let preview = row["preview"].string().isEmpty ? nil : WorkspaceModel.photoFolder.appendingPathComponent(row["preview"].string())
@@ -415,6 +415,7 @@ struct AttachmentTiles: View {
                                  preview: preview, look: { looking = $0 }) {
                                 workspace.removeUpload(row["local"].string())
                             }
+                            .accessibilityIdentifier("composer.attachment.\(index)")
                         }
                         ForEach(Array(references.enumerated()), id: \.offset) { _, reference in
                             let kind = reference["kind"].string()

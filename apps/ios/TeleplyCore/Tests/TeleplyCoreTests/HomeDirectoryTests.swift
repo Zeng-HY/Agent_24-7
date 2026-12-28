@@ -52,6 +52,16 @@ struct HomeDirectoryTests {
         #expect(ambiguous.last?.parent == "")
     }
 
+    @Test func offlineThreadMetadataIsSearchableWithoutACurrentTurn() throws {
+        let row = try self.row("thread:a:release", [["key": "a:release", "title": "Release",
+            "created": 100, "at": 200, "folder": "App", "effort": "ultra",
+            "model": "Sample", "old_names": ["Design review"]]])
+        let directory = HomeDirectory(book: book([row]), record: { _ in nil })
+        let item = try #require(directory.quiet.first)
+        #expect(item.created == 100 && item.project == "App")
+        #expect(item.matches(["Ultra", "review", "sample"]))
+    }
+
     @Test func sortsAndGroupsKeepPinsAndWaitingAhead() throws {
         let rows = try [
             row("one:a:old", [["key": "a:old", "at": 10]]),

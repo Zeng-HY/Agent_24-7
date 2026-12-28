@@ -364,8 +364,12 @@ public final class DeskLink {
     /// Ask the computer to verify state, never replay a stop or answer as a refresh.
     public func recheck(_ key: String) {
         guard on, front else { return }
-        quietly("look", ["key": .string(key)])
-        if down { connect() }
+        if let item = record(key), item.stopUnconfirmed {
+            quietly("look", ["key": .string(key), "turn": .string(item.turn), "verify_stop": true])
+        } else {
+            quietly("look", ["key": .string(key)])
+        }
+        if down || uncertainStops[key] != nil { connect() }
     }
 
     /// It ended while somebody was looking at it: that is seen, everywhere.
@@ -571,7 +575,7 @@ public final class DeskLink {
         stopping[key] = mine
         func back(_ link: DeskLink) { if link.clicks.halted[key] == mine { link.clicks.halted[key] = nil } }
         clicks.halted[key] = mine
-        let reply = await post("stop", ["key": .string(key)])
+        let reply = await post("stop", ["key": .string(key), "turn": .string(rec.turn)])
         guard owner == bindingID else { return DeskOutcome(false) }
         if stopping[key] == mine { stopping[key] = nil }
         if let reply, reply.ok {

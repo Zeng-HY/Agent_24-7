@@ -319,7 +319,7 @@ final class DeskTour: XCTestCase {
         let w = launch(unhurried: true, failFast: true)
         w.tapElement(w.capsule("客户表"), "customer list")
         _ = w.ready("page.stop")
-        w.tap("page.bar.text")
+        w.tap("page.steps")
         // PageSteps combines the text and its status into a single accessibility element.
         let step = w.app.descendants(matching: .any).matching(NSPredicate(
             format: "label BEGINSWITH %@ AND label ENDSWITH %@", "看一遍有哪些列", "做完了")).firstMatch

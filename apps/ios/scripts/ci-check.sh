@@ -325,6 +325,12 @@ for runtime in $RUNTIMES; do
     udid=$(pick_device "$runtime" "$device")
     xcrun simctl boot "$udid" 2>/dev/null || true  # already booted is fine
     xcrun simctl bootstatus "$udid" -b
+    if [[ "${TELEPLY_CI_MEDIA:-}" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
+      # The throw-away simulator has no account. Give the real system picker two offline fixtures.
+      xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/fixture-screen.png"
+      xcrun simctl addmedia "$udid" "$IOS_DIR/Teleply/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" "$RUNNER_TEMP/fixture-screen.png"
+      export TEST_RUNNER_GILT_SAMPLE_PHOTOS=1
+    fi
     xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 || true
     # An iPad gets its own two pictures of the wide and the narrow layout; an iPhone runs the tour it always ran.
     tests=()

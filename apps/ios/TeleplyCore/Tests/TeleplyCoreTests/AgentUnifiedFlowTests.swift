@@ -212,10 +212,19 @@ struct AgentUnifiedFlowTests {
         await model.workspace.settle()
         model.workspace.chooseFolder("D:/fixture/测试项目", projectless: false)
         model.workspace.edit("first_message", "写一个测试")
+        // Observe the actual hand-off. A fast acceptance can already have replaced
+        // the preview and retired the job by the time both settle() calls return.
+        var handed: [NewJob] = []
+        let deliver = model.workspace.created
+        model.workspace.created = { job in
+            handed.append(job)
+            deliver(job)
+        }
         model.workspace.create()
         await model.workspace.settle()
         await model.settle()
-        let job = try #require(model.jobs.jobs.first)
+        #expect(handed.count == 1)
+        let job = try #require(handed.first, "First send failed: \(model.workspace.error ?? "no client error"); current picks: \(model.workspace.newOptions.issue ?? "valid")")
         #expect(job.app == "testing" && job.folder == "D:/fixture/测试项目")
         #expect(job.body["projectless"].isNull && job.body["settings"]["model"].string() == "sample")
         #expect(job.body["settings"]["effort"].string() == "high")
@@ -229,7 +238,7 @@ struct AgentUnifiedFlowTests {
             await model.settle()
         }
         let creates = await watched.log.items.filter { $0.url.path.hasSuffix("/api/agents/testing/create") }
-        #expect(creates.count >= 1)
+        #expect(creates.count == 1)
         let body = try JSONValue.parse(try #require(creates.first?.body))
         #expect(body["attachments"].array.count == 1 && body["references"].array.count == 1)
         #expect(body["folder"].string() == "D:/fixture/测试项目" && body["text"].string() == "写一个测试")

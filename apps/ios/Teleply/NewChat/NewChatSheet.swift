@@ -29,6 +29,7 @@ enum RecentFolders {
 /// An asynchronous source list must not rebind a draft while a system picker is open.
 struct NewChatSheet: View {
     let model: AppModel
+    @State private var attachments = AttachmentSession()
     @State private var voice = VoiceInput()
     @State private var searching = false
     @State private var folderEntry = false
@@ -46,7 +47,9 @@ struct NewChatSheet: View {
     private var ready: Bool {
         workspace.key?.app == app && workspace.key?.chat == "@new" && workspace.ready && workspace.pane == "new"
     }
-    private var available: Bool { ready && !workspace.busy && !voice.active && model.sideChatApps.contains(app) }
+    private var available: Bool {
+        ready && !workspace.busy && !voice.active && !attachments.busy && model.sideChatApps.contains(app)
+    }
     private var saved: JSONValue { ready ? workspace.saved : ["first_message": .string(model.pendingNew?.text ?? "")] }
     private var options: NewChatOptions { workspace.newOptions }
     private var folder: String { saved["folder"].string() }
@@ -97,7 +100,10 @@ struct NewChatSheet: View {
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(46)
-        .interactiveDismissDisabled(workspace.busy)
+        // Install a presenter on this stable sheet, not the selected model's changing row.
+        // Keep the entire batch with this draft, including the interval before its first upload.
+        .modifier(AttachmentPresenter(model: model, session: attachments))
+        .interactiveDismissDisabled(workspace.busy || attachments.busy)
         .onChange(of: workspace.key) { confirming = nil; folderEntry = false }
         .onChange(of: workspace.newData) { confirming = nil }
         .onDisappear { confirming = nil }
@@ -161,7 +167,7 @@ struct NewChatSheet: View {
                 .accessibilityIdentifier("new.source.\(source)")
             }
         }
-        .disabled(!ready || voice.active || folderEntry)
+        .disabled(!ready || voice.active || folderEntry || attachments.busy)
         .padding(3)
         .background(.secondary.opacity(0.12), in: Capsule())
         .animation(reduced ? nil : Gilt.motion, value: app)
