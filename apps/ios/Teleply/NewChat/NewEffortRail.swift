@@ -12,7 +12,7 @@ struct NewEffortRail: View {
 
     var body: some View {
         let at = tracking.flatMap { pick.names.indices.contains($0) ? $0 : nil } ?? pick.selected
-        ChampagneRail(label: L("推理强度"), names: pick.names, selected: pick.selected, ultra: pick.ultra(at: at),
+        ChampagneRail(label: L("推理强度"), names: pick.names, selected: pick.selected, peak: max(0, pick.levels - 1),
                       fast: pick.fast, goal: pick.goal(at: at), pull: pull, preview: { tracking = $0 }) { index in
             workspace.pickNewLevel(index)
         }

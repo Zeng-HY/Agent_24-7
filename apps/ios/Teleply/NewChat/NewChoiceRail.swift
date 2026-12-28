@@ -170,7 +170,8 @@ struct ChampagneRail: View {
     let label: String
     let names: [String]
     let selected: Int?
-    let ultra: Bool
+    /// From this stop on the bar is at its top: the highest level, and 一直做 behind it.
+    let peak: Int
     let fast: Bool
     let goal: Bool
     var pending = false
@@ -203,7 +204,7 @@ struct ChampagneRail: View {
                                          startPoint: .top, endPoint: .bottom))
                     .overlay {
                         if live != nil {
-                            ChampagneSurface(ultra: ultra || goal)
+                            ChampagneSurface(ultra: (live ?? 0) >= peak)
                                 .mask(alignment: .leading) {
                                     Rectangle().frame(width: x + RailScale.thickness / 2)
                                 }

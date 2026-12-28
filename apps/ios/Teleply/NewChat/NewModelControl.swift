@@ -57,7 +57,7 @@ struct NewModelControl: View {
             }
             if !levels.isEmpty {
                 ChampagneRail(label: L("推理强度"), names: names, selected: selected,
-                              ultra: level.lowercased() == "ultra", fast: options.fast, goal: atGoal,
+                              peak: max(0, levels.count - 1), fast: options.fast, goal: atGoal,
                               preview: { tracking = $0 }) { i in
                     if levels.indices.contains(i) { workspace.selectNewEffort(levels[i]) }
                     else if !goal { workspace.toggleNewMode("goal") }

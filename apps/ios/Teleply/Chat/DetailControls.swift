@@ -117,7 +117,7 @@ private struct ChoiceTrack: View {
             if gold {
                 let value = dragging.map { values.indices.contains($0) ? values[$0].value : current.value } ?? current.value
                 ChampagneRail(label: title, names: values.map(\.label), selected: armed == nil ? index : displayed,
-                              ultra: value.lowercased() == "ultra", fast: fast, goal: value == "persistent",
+                              peak: max(0, (values.lastIndex { $0.value != "persistent" } ?? 0)), fast: fast, goal: value == "persistent",
                               pending: armed != nil, confirm: confirm, preview: { target in
                     dragging = target
                     preview(target.flatMap { values.indices.contains($0) ? values[$0].label : nil })

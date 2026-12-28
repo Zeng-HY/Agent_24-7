@@ -80,6 +80,9 @@ enum LaunchOptions {
     /// taken back for twelve seconds, and what the sample's computer is doing at the start takes four times as long.
     nonisolated static var unhurried: Bool { flag("-TeleplyUnhurried") }
 
+    /// -TeleplyStillDust: the gold bar and its dust draw one frame and rest, as with 减弱动态效果, for the simulated finger.
+    nonisolated static var stillDust: Bool { flag("-TeleplyStillDust") }
+
     /// -TeleplyForceNarrow: the iPad screenshot tour's narrow window, drawn as a phone-wide column on an iPad.
     static var forceNarrow: Bool { flag("-TeleplyForceNarrow") }
 

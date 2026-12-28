@@ -46,7 +46,6 @@ public struct NewPick: Equatable, Sendable {
     }
 
     public func goal(at index: Int? = nil) -> Bool { names.count > levels && (index ?? selected) == names.count - 1 }
-    public func ultra(at index: Int? = nil) -> Bool { level(at: index).lowercased() == "ultra" }
 }
 
 extension WorkspaceModel {

@@ -8,8 +8,6 @@ final class GoldPull {
     /// 0 … 1: under the finger while it is held, else where the chosen level stands.
     var value: CGFloat = 0
     var held = false
-    /// How many stops the bar has; from the last but some on it is at its top.
-    var stops = 0
     /// A finger lies on the bar, from its first touch on.
     @ObservationIgnored var touched = false
 }
