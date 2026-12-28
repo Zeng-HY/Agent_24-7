@@ -1,0 +1,38 @@
+name: Teleply iPhone verification
+on:
+  push:
+    branches: [ios-gilt28-check]
+permissions:
+  contents: read
+concurrency:
+  group: ios-gilt28-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  iphone:
+    name: Compile iOS and run simulator checks
+    runs-on: macos-26
+    timeout-minutes: 53
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile Teleply for simulator
+        env: { WHAT: app }
+        shell: bash
+        run: bash .github/compile.sh
+      - name: Verify gestures and capture screens
+        if: success() && contains(github.event.head_commit.message, '[ui]')
+        env:
+          WHAT: phone
+          SHOT_DEVICES: "iPhone 17 Pro Max"
+          SHOT_ONLY: "DeskTour/testGiltFlow"
+        run: |
+          export SHOT_RUNTIMES="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print(next((i["identifier"].split(".")[-1] for i in reversed(json.load(sys.stdin)["runtimes"]) if i["isAvailable"] and "iOS-26-" in i["identifier"]), "iOS-26-5"))')"
+          bash .github/walk.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-validation
+          path: ${{ runner.temp }}/results
+          retention-days: 3
+          if-no-files-found: warn

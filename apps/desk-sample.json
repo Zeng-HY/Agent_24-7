@@ -1,0 +1,1145 @@
+{
+ "frames": [
+  {
+   "event": "snapshot",
+   "data": {
+    "run": "b96cd9466fbe",
+    "seq": 5,
+    "now": 1797997985345,
+    "live": [],
+    "rows": [
+     {
+      "id": "one:deepseek:c4",
+      "kind": "one",
+      "name": "读一下这份说明",
+      "pinned": true,
+      "rank": 1,
+      "at": 1797907985342,
+      "count": 1,
+      "items": [
+       {
+        "key": "deepseek:c4",
+        "app": "deepseek",
+        "title": "读一下这份说明",
+        "matter": "",
+        "at": 1797907985342,
+        "line": "读完了，一共三页。"
+       }
+      ]
+     },
+     {
+      "id": "obj:支付模块",
+      "kind": "object",
+      "name": "支付模块",
+      "pinned": false,
+      "rank": 2,
+      "at": 1797997925341,
+      "count": 2,
+      "items": [
+       {
+        "key": "codex:c1",
+        "app": "codex",
+        "title": "支付模块 · 删旧订单表",
+        "matter": "删旧订单表",
+        "at": 1797997925341,
+        "line": ""
+       },
+       {
+        "key": "codex:c2",
+        "app": "codex",
+        "title": "支付模块 · 退款失败重试",
+        "matter": "退款失败重试",
+        "at": 1797990785341,
+        "line": "加了三次重试。"
+       }
+      ]
+     },
+     {
+      "id": "obj:登录页",
+      "kind": "object",
+      "name": "登录页",
+      "pinned": false,
+      "rank": 2,
+      "at": 1797997385342,
+      "count": 1,
+      "items": [
+       {
+        "key": "claude:c3",
+        "app": "claude",
+        "title": "登录页 · 微信扫码登录",
+        "matter": "微信扫码登录",
+        "at": 1797997385342,
+        "line": ""
+       }
+      ]
+     }
+    ],
+    "order": [
+     "one:deepseek:c4",
+     "obj:支付模块",
+     "obj:登录页"
+    ],
+    "more": false
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 7,
+    "now": 1797997985347,
+    "put": [
+     {
+      "key": "claude:c3",
+      "app": "claude",
+      "id": "c3",
+      "v": 1,
+      "root": "claude:c3",
+      "by": "person",
+      "title": "登录页 · 微信扫码登录",
+      "object": "登录页",
+      "matter": "微信扫码登录",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t3",
+      "state": "waiting",
+      "started": 1797997985342,
+      "ended": 0,
+      "step": "在看文件",
+      "plan": null,
+      "latest": "",
+      "cards": [
+       {
+        "id": "p_0000000000000005",
+        "app": "claude",
+        "kind": "question",
+        "title": "有问题要问你",
+        "body": "先改脚本再删，还是先留着？",
+        "detail": "",
+        "cwd": "",
+        "nav": [],
+        "progress": "",
+        "free_text_where": "here",
+        "answerable": true,
+        "questions": [
+         {
+          "id": "q",
+          "header": "",
+          "text": "先改脚本再删，还是先留着？",
+          "multi": false,
+          "allow_free_text": true,
+          "secret": false,
+          "options": [
+           {
+            "key": "1",
+            "label": "先改脚本再删",
+            "description": "",
+            "danger": false,
+            "remembers": false,
+            "selected": false
+           },
+           {
+            "key": "2",
+            "label": "先留着",
+            "description": "",
+            "danger": false,
+            "remembers": false,
+            "selected": false
+           }
+          ]
+         }
+        ],
+        "qid": "claude:c3:q-1",
+        "since": 1797997985346
+       }
+      ],
+      "can_stop": true,
+      "stopping": false,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "high",
+        "label": "高"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": []
+     },
+     {
+      "key": "codex:c1",
+      "app": "codex",
+      "id": "c1",
+      "v": 1,
+      "root": "codex:c1",
+      "by": "person",
+      "title": "支付模块 · 删旧订单表",
+      "object": "支付模块",
+      "matter": "删旧订单表",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t1",
+      "state": "running",
+      "started": 1797997985342,
+      "ended": 0,
+      "step": "看代码",
+      "plan": {
+       "done": 0,
+       "total": 3,
+       "items": [
+        {
+         "text": "看代码",
+         "state": "now"
+        },
+        {
+         "text": "改代码",
+         "state": "todo"
+        },
+        {
+         "text": "跑测试",
+         "state": "todo"
+        }
+       ]
+      },
+      "latest": "",
+      "cards": [],
+      "can_stop": true,
+      "stopping": false,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "high",
+        "label": "高"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": []
+     }
+    ],
+    "rows": [
+     {
+      "id": "obj:登录页",
+      "kind": "object",
+      "name": "登录页",
+      "pinned": false,
+      "rank": 0,
+      "at": 1797997985342,
+      "count": 1,
+      "items": [
+       {
+        "key": "claude:c3",
+        "app": "claude",
+        "title": "登录页 · 微信扫码登录",
+        "matter": "微信扫码登录",
+        "at": 1797997985342,
+        "line": ""
+       }
+      ]
+     },
+     {
+      "id": "obj:支付模块",
+      "kind": "object",
+      "name": "支付模块",
+      "pinned": false,
+      "rank": 2,
+      "at": 1797997985342,
+      "count": 2,
+      "items": [
+       {
+        "key": "codex:c1",
+        "app": "codex",
+        "title": "支付模块 · 删旧订单表",
+        "matter": "删旧订单表",
+        "at": 1797997985342,
+        "line": ""
+       },
+       {
+        "key": "codex:c2",
+        "app": "codex",
+        "title": "支付模块 · 退款失败重试",
+        "matter": "退款失败重试",
+        "at": 1797990785341,
+        "line": "加了三次重试。"
+       }
+      ]
+     }
+    ],
+    "order": [
+     "obj:登录页",
+     "one:deepseek:c4",
+     "obj:支付模块"
+    ]
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 8,
+    "now": 1797997985461,
+    "put": [
+     {
+      "key": "codex:c1",
+      "app": "codex",
+      "id": "c1",
+      "v": 2,
+      "root": "codex:c1",
+      "by": "person",
+      "title": "支付模块 · 删旧订单表",
+      "object": "支付模块",
+      "matter": "删旧订单表",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t1",
+      "state": "running",
+      "started": 1797997985342,
+      "ended": 0,
+      "step": "改代码",
+      "plan": {
+       "done": 1,
+       "total": 3,
+       "items": [
+        {
+         "text": "看代码",
+         "state": "done"
+        },
+        {
+         "text": "改代码",
+         "state": "now"
+        },
+        {
+         "text": "跑测试",
+         "state": "todo"
+        }
+       ]
+      },
+      "latest": "",
+      "cards": [],
+      "can_stop": true,
+      "stopping": false,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "high",
+        "label": "高"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": []
+     }
+    ]
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 9,
+    "now": 1797997985570,
+    "put": [
+     {
+      "key": "codex:c1",
+      "app": "codex",
+      "id": "c1",
+      "v": 3,
+      "root": "codex:c1",
+      "by": "person",
+      "title": "支付模块 · 删旧订单表",
+      "object": "支付模块",
+      "matter": "删旧订单表",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t1",
+      "state": "running",
+      "started": 1797997985342,
+      "ended": 0,
+      "step": "改代码",
+      "plan": {
+       "done": 1,
+       "total": 3,
+       "items": [
+        {
+         "text": "看代码",
+         "state": "done"
+        },
+        {
+         "text": "改代码",
+         "state": "now"
+        },
+        {
+         "text": "跑测试",
+         "state": "todo"
+        }
+       ]
+      },
+      "latest": "",
+      "cards": [],
+      "can_stop": true,
+      "stopping": false,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "high",
+        "label": "高"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": [
+       {
+        "id": "m8",
+        "rid": "",
+        "text": "顺便把旧表的备份也留一份",
+        "when": "after",
+        "can": [
+         "now",
+         "drop"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 10,
+    "now": 1797997985575,
+    "put": [
+     {
+      "key": "codex:c1",
+      "app": "codex",
+      "id": "c1",
+      "v": 4,
+      "root": "codex:c1",
+      "by": "person",
+      "title": "支付模块 · 删旧订单表",
+      "object": "支付模块",
+      "matter": "删旧订单表",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t1",
+      "state": "running",
+      "started": 1797997985342,
+      "ended": 0,
+      "step": "改代码",
+      "plan": {
+       "done": 1,
+       "total": 3,
+       "items": [
+        {
+         "text": "看代码",
+         "state": "done"
+        },
+        {
+         "text": "改代码",
+         "state": "now"
+        },
+        {
+         "text": "跑测试",
+         "state": "todo"
+        }
+       ]
+      },
+      "latest": "",
+      "cards": [],
+      "can_stop": true,
+      "stopping": false,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "high",
+        "label": "高"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {
+       "effort": {
+        "value": "low",
+        "label": "低",
+        "when": "step"
+       }
+      },
+      "queue": [
+       {
+        "id": "m8",
+        "rid": "",
+        "text": "顺便把旧表的备份也留一份",
+        "when": "after",
+        "can": [
+         "now",
+         "drop"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 11,
+    "now": 1797997985578,
+    "put": [
+     {
+      "key": "claude:c3",
+      "app": "claude",
+      "id": "c3",
+      "v": 2,
+      "root": "claude:c3",
+      "by": "person",
+      "title": "登录页 · 微信扫码登录",
+      "object": "登录页",
+      "matter": "微信扫码登录",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t3",
+      "state": "running",
+      "started": 1797997985342,
+      "ended": 0,
+      "step": "",
+      "plan": null,
+      "latest": "",
+      "cards": [],
+      "can_stop": true,
+      "stopping": false,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "high",
+        "label": "高"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": []
+     }
+    ],
+    "rows": [
+     {
+      "id": "obj:登录页",
+      "kind": "object",
+      "name": "登录页",
+      "pinned": false,
+      "rank": 2,
+      "at": 1797997985342,
+      "count": 1,
+      "items": [
+       {
+        "key": "claude:c3",
+        "app": "claude",
+        "title": "登录页 · 微信扫码登录",
+        "matter": "微信扫码登录",
+        "at": 1797997985342,
+        "line": ""
+       }
+      ]
+     }
+    ],
+    "order": [
+     "one:deepseek:c4",
+     "obj:支付模块",
+     "obj:登录页"
+    ]
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 12,
+    "now": 1797997985579,
+    "put": [
+     {
+      "key": "claude:c3",
+      "app": "claude",
+      "id": "c3",
+      "v": 3,
+      "root": "claude:c3",
+      "by": "person",
+      "title": "登录页 · 微信扫码登录",
+      "object": "登录页",
+      "matter": "微信扫码登录",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t3",
+      "state": "running",
+      "started": 1797997985342,
+      "ended": 0,
+      "step": "在看文件",
+      "plan": null,
+      "latest": "",
+      "cards": [],
+      "can_stop": true,
+      "stopping": false,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "high",
+        "label": "高"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": []
+     }
+    ]
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 13,
+    "now": 1797997985680,
+    "put": [
+     {
+      "key": "codex:c1",
+      "app": "codex",
+      "id": "c1",
+      "v": 5,
+      "root": "codex:c1",
+      "by": "person",
+      "title": "支付模块 · 删旧订单表",
+      "object": "支付模块",
+      "matter": "删旧订单表",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t1",
+      "state": "done",
+      "started": 1797997985342,
+      "ended": 1797997985581,
+      "step": "",
+      "plan": {
+       "done": 1,
+       "total": 3,
+       "items": [
+        {
+         "text": "看代码",
+         "state": "done"
+        },
+        {
+         "text": "改代码",
+         "state": "now"
+        },
+        {
+         "text": "跑测试",
+         "state": "todo"
+        }
+       ]
+      },
+      "latest": "旧表删掉了，备份在桌面上。",
+      "cards": [],
+      "can_stop": true,
+      "stopping": false,
+      "seen": false,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "low",
+        "label": "低"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": [
+       {
+        "id": "m8",
+        "rid": "",
+        "text": "顺便把旧表的备份也留一份",
+        "when": "after",
+        "can": [
+         "now",
+         "drop"
+        ]
+       }
+      ]
+     }
+    ],
+    "rows": [
+     {
+      "id": "obj:支付模块",
+      "kind": "object",
+      "name": "支付模块",
+      "pinned": false,
+      "rank": 2,
+      "at": 1797997985581,
+      "count": 2,
+      "items": [
+       {
+        "key": "codex:c1",
+        "app": "codex",
+        "title": "支付模块 · 删旧订单表",
+        "matter": "删旧订单表",
+        "at": 1797997985581,
+        "line": "旧表删掉了，备份在桌面上。"
+       },
+       {
+        "key": "codex:c2",
+        "app": "codex",
+        "title": "支付模块 · 退款失败重试",
+        "matter": "退款失败重试",
+        "at": 1797990785341,
+        "line": "加了三次重试。"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 14,
+    "now": 1797997985685,
+    "put": [
+     {
+      "key": "codex:c1",
+      "app": "codex",
+      "id": "c1",
+      "v": 6,
+      "root": "codex:c1",
+      "by": "person",
+      "title": "支付模块 · 删旧订单表",
+      "object": "支付模块",
+      "matter": "删旧订单表",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t1",
+      "state": "done",
+      "started": 1797997985342,
+      "ended": 1797997985581,
+      "step": "",
+      "plan": {
+       "done": 1,
+       "total": 3,
+       "items": [
+        {
+         "text": "看代码",
+         "state": "done"
+        },
+        {
+         "text": "改代码",
+         "state": "now"
+        },
+        {
+         "text": "跑测试",
+         "state": "todo"
+        }
+       ]
+      },
+      "latest": "旧表删掉了，备份在桌面上。",
+      "cards": [],
+      "can_stop": true,
+      "stopping": false,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "low",
+        "label": "低"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": [
+       {
+        "id": "m8",
+        "rid": "",
+        "text": "顺便把旧表的备份也留一份",
+        "when": "after",
+        "can": [
+         "now",
+         "drop"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 15,
+    "now": 1797997985688,
+    "put": [
+     {
+      "key": "claude:c3",
+      "app": "claude",
+      "id": "c3",
+      "v": 4,
+      "root": "claude:c3",
+      "by": "person",
+      "title": "登录页 · 微信扫码登录",
+      "object": "登录页",
+      "matter": "微信扫码登录",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t3",
+      "state": "running",
+      "started": 1797997985342,
+      "ended": 0,
+      "step": "在看文件",
+      "plan": null,
+      "latest": "",
+      "cards": [],
+      "can_stop": true,
+      "stopping": true,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "high",
+        "label": "高"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": []
+     }
+    ]
+   }
+  },
+  {
+   "event": "change",
+   "data": {
+    "seq": 16,
+    "now": 1797997985895,
+    "put": [
+     {
+      "key": "claude:c3",
+      "app": "claude",
+      "id": "c3",
+      "v": 5,
+      "root": "claude:c3",
+      "by": "person",
+      "title": "登录页 · 微信扫码登录",
+      "object": "登录页",
+      "matter": "微信扫码登录",
+      "cwd": "D:\\demo",
+      "folder": "",
+      "turn": "t3",
+      "state": "stopped",
+      "started": 1797997985342,
+      "ended": 1797997985800,
+      "step": "",
+      "plan": null,
+      "latest": "",
+      "cards": [],
+      "can_stop": true,
+      "stopping": false,
+      "seen": true,
+      "set": {
+       "model": {
+        "value": "m-big",
+        "label": "大模型 6"
+       },
+       "effort": {
+        "value": "high",
+        "label": "高"
+       },
+       "permission": {
+        "value": "ask",
+        "label": "先问我"
+       }
+      },
+      "want": {},
+      "queue": []
+     }
+    ],
+    "rows": [
+     {
+      "id": "obj:登录页",
+      "kind": "object",
+      "name": "登录页",
+      "pinned": false,
+      "rank": 2,
+      "at": 1797997985800,
+      "count": 1,
+      "items": [
+       {
+        "key": "claude:c3",
+        "app": "claude",
+        "title": "登录页 · 微信扫码登录",
+        "matter": "微信扫码登录",
+        "at": 1797997985800,
+        "line": ""
+       }
+      ]
+     }
+    ],
+    "order": [
+     "one:deepseek:c4",
+     "obj:登录页",
+     "obj:支付模块"
+    ]
+   }
+  },
+  {
+   "event": "beat",
+   "data": {
+    "seq": 16,
+    "now": 1797997990945
+   }
+  }
+ ],
+ "replies": {
+  "choices": {
+   "status": 200,
+   "data": {
+    "app": "codex",
+    "key": "codex:c1",
+    "model": {
+     "options": [
+      {
+       "value": "m-big",
+       "label": "大模型 6",
+       "hint": "最强",
+       "efforts": [
+        {
+         "value": "low",
+         "label": "低"
+        },
+        {
+         "value": "medium",
+         "label": "中"
+        },
+        {
+         "value": "high",
+         "label": "高"
+        }
+       ],
+       "effort": "medium",
+       "speeds": [
+        {
+         "value": "standard",
+         "label": "标准"
+        },
+        {
+         "value": "fast",
+         "label": "Fast",
+         "hint": "回答更快，用量也花得更多"
+        }
+       ]
+      },
+      {
+       "value": "m-fast",
+       "label": "快模型 6",
+       "hint": "快",
+       "efforts": [
+        {
+         "value": "low",
+         "label": "低"
+        },
+        {
+         "value": "medium",
+         "label": "中"
+        }
+       ],
+       "effort": "low"
+      },
+      {
+       "value": "m-plain",
+       "label": "老模型",
+       "hint": "",
+       "efforts": []
+      }
+     ]
+    },
+    "permission": {
+     "options": [
+      {
+       "value": "ask",
+       "label": "先问我",
+       "hint": "改文件、跑命令都先问"
+      },
+      {
+       "value": "edit",
+       "label": "改文件不用问",
+       "hint": ""
+      },
+      {
+       "value": "all",
+       "label": "全自动",
+       "hint": "什么都不再问你",
+       "danger": true
+      }
+     ]
+    },
+    "when": {
+     "model": "step",
+     "effort": "step",
+     "speed": "step",
+     "permission": "now"
+    },
+    "stop": "now",
+    "steer": "step",
+    "missing": []
+   }
+  },
+  "set": {
+   "status": 200,
+   "data": {
+    "ok": true,
+    "when": "step",
+    "set": {
+     "effort": {
+      "value": "low",
+      "label": "低",
+      "when": "step"
+     }
+    }
+   }
+  },
+  "changed": {
+   "status": 409,
+   "data": {
+    "error": "这张卡片已经变了，请看最新的再答",
+    "reason_code": "pending_changed",
+    "card": {
+     "id": "p_0000000000000005",
+     "app": "claude",
+     "kind": "question",
+     "title": "有问题要问你",
+     "body": "先改脚本再删，还是先留着？",
+     "detail": "",
+     "cwd": "",
+     "nav": [],
+     "progress": "",
+     "free_text_where": "here",
+     "answerable": true,
+     "questions": [
+      {
+       "id": "q",
+       "header": "",
+       "text": "先改脚本再删，还是先留着？",
+       "multi": false,
+       "allow_free_text": true,
+       "secret": false,
+       "options": [
+        {
+         "key": "1",
+         "label": "先改脚本再删",
+         "description": "",
+         "danger": false,
+         "remembers": false,
+         "selected": false
+        },
+        {
+         "key": "2",
+         "label": "先留着",
+         "description": "",
+         "danger": false,
+         "remembers": false,
+         "selected": false
+        }
+       ]
+      }
+     ],
+     "qid": "claude:c3:q-1",
+     "since": 1797997985346
+    }
+   }
+  },
+  "answer": {
+   "status": 200,
+   "data": {
+    "ok": true,
+    "text": "已提交"
+   }
+  },
+  "gone": {
+   "status": 409,
+   "data": {
+    "error": "这个问题已经处理过了",
+    "reason_code": "pending_gone"
+   }
+  },
+  "seen": {
+   "status": 200,
+   "data": {
+    "ok": true
+   }
+  },
+  "stop": {
+   "status": 200,
+   "data": {
+    "ok": true,
+    "how": "now"
+   }
+  },
+  "missing": {
+   "status": 404,
+   "data": {
+    "error": "没有这个地址"
+   }
+  }
+ }
+}

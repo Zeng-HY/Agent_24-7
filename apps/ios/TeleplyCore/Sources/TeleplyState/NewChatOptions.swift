@@ -1,0 +1,221 @@
+import Foundation
+import TeleplyModel
+
+/// Selection and validation share the exact same options snapshot. Cached names are useful
+/// while opening the sheet, but a cached teleply_new must never enable an extended request.
+public struct NewChatOptions {
+    public let app: String
+    public let options: JSONValue
+    public let permissions: JSONValue
+    public let saved: JSONValue
+    let caps: AgentCapabilities
+    let current: Bool
+
+    init(app: String, data: JSONValue, saved: JSONValue, caps: AgentCapabilities, current: Bool) {
+        self.app = app
+        options = data["models"]
+        permissions = app == "deepseek" ? data["permissions"] : data["models"]["permissions"]
+        self.saved = saved
+        self.caps = caps
+        self.current = current
+    }
+
+    public func offers(_ name: String) -> Bool {
+        current && options["teleply_new"][name] == .bool(true)
+    }
+
+    public var models: [JSONValue] {
+        guard caps.settings.contains("model") else { return [] }
+        return options["models"].array.filter { !$0["id"].string().isEmpty }
+    }
+
+    public var model: JSONValue {
+        let explicit = saved["new_model"].string()
+        let id = explicit.isEmpty ? options["default_model_id"].string() : explicit
+        if id.isEmpty, models.count == 1 { return models[0] }
+        return models.first { $0["id"].string() == id } ?? .null
+    }
+
+    public var efforts: [JSONValue] {
+        model["efforts"].array.filter {
+            let id = $0["id"].string().lowercased()
+            return !id.isEmpty && id != "persistent"
+        }
+    }
+
+    public var effort: String {
+        let explicit = saved["new_effort"].string()
+        if !explicit.isEmpty { return explicit }
+        let desktop = options["default_effort_id"].string()
+        if saved["new_model"].string().isEmpty, efforts.contains(where: { $0["id"].string() == desktop }) {
+            return desktop
+        }
+        return model["default_effort"].string()
+    }
+
+    public var mode: String { saved["new_mode"].string() }
+    public var fast: Bool { saved["new_speed"].string() == "fast" }
+
+    public var offersFast: Bool {
+        guard offers("fast"), model.isObject else { return false }
+        let names = ["id", "label", "model_id", "name"].map { model[$0].string().lowercased() }
+        if names.contains(where: { $0.range(of: #"opus[\s._-]*5[._-]6(?!\d)"#, options: .regularExpression) != nil }) { return false }
+        if model.has("supports_fast") { return model["supports_fast"] == .bool(true) }
+        return model["service_tiers"].array.contains {
+            ["fast", "priority"].contains($0["id"].string(or: $0.string()).lowercased())
+        }
+    }
+
+    public var permissionRows: [JSONValue] {
+        guard caps.offersNewPermission(app) else { return [] }
+        return permissions["options"].array.filter {
+            let value = $0["value"].string()
+            return !value.isEmpty && value != "plan"
+        }
+    }
+
+    public static func dangerous(_ row: JSONValue) -> Bool {
+        row["confirm"].bool() || row["danger"].bool()
+    }
+
+    public static func folderIssue(_ name: String) -> String? {
+        guard !name.isEmpty, name == name.trimmingCharacters(in: .whitespacesAndNewlines),
+              name.utf16.count <= 255, !name.hasSuffix("."),
+              name.rangeOfCharacter(from: CharacterSet(charactersIn: "\\/:*?\"<>|").union(.controlCharacters)) == nil else {
+            return Labels.pick("请输入单个文件夹名称，不能含路径、首尾空格或结尾的点", english: "Enter one folder name without a path, surrounding spaces or a final period.")
+        }
+        let stem = String(name.prefix { $0 != "." }).trimmingCharacters(in: .whitespaces).uppercased()
+        if stem.range(of: #"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])$"#, options: .regularExpression) != nil {
+            return Labels.pick("这是 Windows 保留名，请换一个名称", english: "Choose a different name. Windows reserves this one.")
+        }
+        return nil
+    }
+
+    /// A removed choice stays visible as a problem until the user changes it.
+    public var issue: String? {
+        let folder = saved["new_folder"].string()
+        if !folder.isEmpty {
+            if !offers("create_folder") { return Labels.pick("请重新选择项目，电脑未确认可以新建文件夹", english: "Choose a project again. Folder creation isn’t confirmed.") }
+            if let error = Self.folderIssue(folder) { return error }
+        }
+        if !saved["new_model"].string().isEmpty && model.isNull {
+            return Labels.pick("之前选的模型不可用，请重新选择", english: "Select an available model.")
+        }
+        let level = saved["new_effort"].string()
+        if !level.isEmpty && !efforts.contains(where: { $0["id"].string() == level }) {
+            return Labels.pick("请重新选择推理强度", english: "Choose an available reasoning level.")
+        }
+        if !mode.isEmpty && (!["plan", "goal", "managed"].contains(mode) || !offers(mode)) {
+            return Labels.pick("电脑未确认所选执行方式，请重新选择", english: "The computer hasn’t confirmed this mode. Choose again.")
+        }
+        let speed = saved["new_speed"].string()
+        if !speed.isEmpty && (!offersFast || !["fast", "standard"].contains(speed)) {
+            return Labels.pick("当前模型未开放速度设置，请重新选择", english: "Speed settings aren’t available for this model.")
+        }
+        let value = saved["new_permission"].string()
+        if !value.isEmpty {
+            guard let row = permissionRows.first(where: { $0["value"].string() == value }),
+                  !Self.dangerous(row) || saved["permission_confirmed"] == .bool(true) else {
+                return Labels.pick("请重新选择并确认权限", english: "Choose and confirm permissions again.")
+            }
+        }
+        return nil
+    }
+
+    func apply(to body: inout [String: JSONValue]) throws {
+        if let issue { throw ReadFailure(issue) }
+        if !saved["new_folder"].string().isEmpty {
+            body["folder"] = ""
+            body["projectless"] = nil
+            body["new_folder"] = saved["new_folder"]
+        }
+        var settings: [String: JSONValue] = [:]
+        let speed = saved["new_speed"].string()
+        // A speed/effort chosen on the desktop default belongs to that specific model.
+        if !saved["new_model"].string().isEmpty || !saved["new_effort"].string().isEmpty || !speed.isEmpty {
+            settings["model"] = model["id"]
+            settings["effort"] = saved["new_effort"].string().isEmpty ? .null : saved["new_effort"]
+        }
+        switch mode {
+        case "plan": settings["mode"] = "plan"
+        case "managed": settings["managed"] = true
+        case "goal":
+            guard !saved["first_message"].string().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ReadFailure(Labels.pick("请输入目标", english: "Enter a goal."))
+            }
+            settings["goal"] = true
+        default: break
+        }
+        if !speed.isEmpty { settings["speed"] = .string(speed) }
+        if !settings.isEmpty { body["settings"] = .object(settings) }
+        if !saved["new_permission"].string().isEmpty {
+            body["permission"] = saved["new_permission"]
+            body["permission_confirmed"] = .bool(saved["permission_confirmed"].bool())
+        }
+    }
+}
+
+extension WorkspaceModel {
+    public var newOptions: NewChatOptions {
+        let app = key?.app ?? ""
+        return NewChatOptions(app: app, data: newData, saved: saved, caps: catalog.caps(app), current: newOptionsCurrent)
+    }
+
+    private func updateNew(_ change: (inout [String: JSONValue]) -> Void) {
+        guard let key, key.chat == "@new", ready, !busy else { return }
+        var next = current(key).object
+        change(&next)
+        keep(key, .object(next))
+        error = nil
+    }
+
+    public func resetNewChoices() {
+        updateNew { fields in
+            for field in ["new_model", "new_model_label", "new_effort", "new_speed", "new_mode", "new_folder",
+                          "new_permission", "new_permission_name", "permission_confirmed"] { fields[field] = nil }
+        }
+    }
+
+    public func selectNewModel(_ row: JSONValue) {
+        updateNew { fields in
+            fields["new_model"] = row["id"]
+            fields["new_model_label"] = row["label"]
+            fields["new_effort"] = nil
+            fields["new_speed"] = nil
+        }
+    }
+
+    public func selectNewEffort(_ row: JSONValue) {
+        let options = newOptions
+        guard options.efforts.contains(row) else { return }
+        updateNew { fields in
+            fields["new_model"] = options.model["id"]
+            fields["new_model_label"] = options.model["label"]
+            fields["new_effort"] = .string(row["id"].string())
+            if options.mode == "goal" { fields["new_mode"] = nil }
+        }
+    }
+
+    public func toggleNewFast() {
+        let options = newOptions
+        guard options.offersFast else { return }
+        updateNew { fields in
+            fields["new_model"] = options.model["id"]
+            fields["new_model_label"] = options.model["label"]
+            fields["new_speed"] = options.fast ? "standard" : "fast"
+        }
+    }
+
+    public func toggleNewMode(_ mode: String) {
+        let options = newOptions
+        guard ["plan", "managed", "goal"].contains(mode), options.offers(mode) else { return }
+        updateNew { fields in
+            fields["new_mode"] = options.mode == mode ? nil : .string(mode)
+            if mode == "plan" && options.app == "claude" {
+                fields["new_permission"] = nil
+                fields["new_permission_name"] = nil
+                fields["permission_confirmed"] = nil
+            }
+        }
+    }
+}

@@ -1,0 +1,167 @@
+import Foundation
+
+/// A first message sent (spec 4.4; Android NewJob, web new-chat-ui.js jobs). The sheet is free again at once; the
+/// job is followed on its own page while that is open, as a row above the list otherwise. [pending] is the
+/// computer's latest word on it (chat/new and chat/new/state); [note] why it could not be asked just now.
+/// [created] is milliseconds.
+public struct NewJob: Codable, Sendable, Equatable, Identifiable {
+    public var request: String
+    public var app: String
+    public var folder: String
+    public var projectless: Bool
+    public var label: String
+    public var text: String
+    public var references: JSONValue
+    public var images: JSONValue
+    public var body: JSONValue
+    public var pending: JSONValue
+    public var created: Int64
+    public var note: String
+
+    public init(request: String, app: String, folder: String, projectless: Bool, label: String, text: String,
+                references: JSONValue = [], images: JSONValue = [], body: JSONValue, pending: JSONValue, created: Int64, note: String = "") {
+        self.request = request
+        self.app = app
+        self.folder = folder
+        self.projectless = projectless
+        self.label = label
+        self.text = text
+        self.references = references
+        self.images = images
+        self.body = body
+        self.pending = pending
+        self.created = created
+        self.note = note
+    }
+
+    public var id: String { request }
+    /// The page shown for it until the conversation exists (web preview_id).
+    public var preview: String { "new:" + request }
+    public var state: String { pending["state"].string() }
+    public var problem: Bool { state == "failed" || state == "unconfirmed" }
+    public var createdID: String { pending["id"].string() }
+    public var accepted: Bool { state == "accepted" && !createdID.isEmpty }
+    /// A POST may return before the computer has applied anything. Keep its actual
+    /// settings across sparse state polls, never copy requested values into a receipt.
+    public mutating func receive(_ reply: JSONValue, fromState: Bool) {
+        let echoed = reply["request_id"].string()
+        let source = reply["app"].string()
+        let id = reply["id"].string()
+        guard (echoed.isEmpty || echoed == request), (source.isEmpty || source == app),
+              (id.isEmpty || createdID.isEmpty || id == createdID) else {
+            note = "回执身份不匹配，请核对结果"
+            if createdID.isEmpty { pending = ["state": "unconfirmed"] }
+            return
+        }
+        note = ""
+        var fields = reply.object
+        let state = reply["state"].string()
+        if state == "failed" {
+            pending = reply
+            return
+        }
+        if state == "draft" && createdID.isEmpty {
+            pending = ["state": "unconfirmed", "can_submit": true, "message": "还没有发送记录。点「继续发送」不会重复创建对话。"]
+            return
+        }
+        if !createdID.isEmpty {
+            fields["id"] = .string(createdID)
+            fields["can_submit"] = false
+        }
+        let wanted = body["settings"]
+        let keys = ["mode", "managed", "goal", "speed"].filter { wanted.has($0) }
+        let folderName = body["new_folder"].string()
+        let extended = !keys.isEmpty || !folderName.isEmpty
+        if extended {
+            var actual = pending["settings"].object
+            for key in keys {
+                if let value = reply["settings"].object[key] ?? fields[key] { actual[key] = value }
+            }
+            fields["settings"] = .object(actual)
+            if reply["folder"].string().isEmpty { fields["folder"] = pending["folder"] }
+            if state == "accepted" {
+                let actualFolder = fields["folder"]?.string().split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+                let confirmed = keys.allSatisfy { actual[$0] == wanted[$0] }
+                    && (folderName.isEmpty || actualFolder.caseInsensitiveCompare(folderName) == .orderedSame)
+                if !fromState || !confirmed {
+                    fields["state"] = fromState ? "unconfirmed" : "dispatching"
+                    fields["can_submit"] = false
+                    if fromState {
+                        fields["message"] = .string(Labels.pick("电脑已接收首句，但未确认所选设置或文件夹。请打开对话核对，勿重复发送。",
+                                                               english: "Message received, but the settings or folder aren’t confirmed. Check the conversation before sending again."))
+                    }
+                }
+            }
+        }
+        if state.isEmpty || state == "draft" || (state == "accepted" && id.isEmpty && createdID.isEmpty) {
+            fields["state"] = "unconfirmed"
+            fields["can_submit"] = false
+            fields["message"] = "回执不完整，请核对结果"
+        }
+        pending = .object(fields)
+    }
+
+    /// 继续发送 may go: the computer has no submission (can_submit), or one that failed before it was sent.
+    public var retryable: Bool {
+        pending["can_submit"].bool() || state == "failed" && pending["not_submitted"].bool() && pending["can_retry"].bool(or: true)
+    }
+}
+
+/// A conversation's page before it exists (web preview id new:…).
+public func isNewPage(_ chat: String?) -> Bool {
+    chat?.hasPrefix("new:") == true
+}
+
+/// The first message's words in one line, at most [limit] characters.
+public func oneLine(_ text: String, limit: Int) -> String {
+    String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(limit))
+}
+
+/// A conversation's unsent words as the list shows them after a red [草稿] (WeChat): one line, at most 100
+/// characters; empty when there is nothing but spaces.
+public func draftPreview(_ text: String) -> String {
+    oneLine(text, limit: 100)
+}
+
+/// Where a job stands, in the web's words (stateText).
+public func newJobState(_ job: NewJob) -> String {
+    switch job.state {
+    case "accepted": return "新对话已就绪"
+    case "failed": return "没发出去"
+    case "unconfirmed": return "尚未确认发送"
+    case "dispatching": return "发送中…"
+    default: return "对话创建中…"
+    }
+}
+
+/// The line under the first message on its page (web inlineText): a problem says it can be tapped.
+public func newJobInline(_ job: NewJob) -> String {
+    if !job.note.isEmpty { return job.note }
+    switch job.state {
+    case "failed": return "没发出去 · 点击处理"
+    case "unconfirmed": return job.createdID.isEmpty ? "尚未确认发送 · 点击核对" : "首发设置尚未确认 · 点击核对"
+    case "accepted": return ""
+    default: return newJobState(job)
+    }
+}
+
+/// The job sheet's line (web progressText): the step the computer is at, or what went wrong.
+public func newJobProgress(_ job: NewJob) -> String {
+    if !job.note.isEmpty { return job.note }
+    if job.problem {
+        let message = job.pending["message"].string()
+        return message.isEmpty ? newJobState(job) : message
+    }
+    if job.state == "accepted" { return "首条消息已送达" }
+    let stage = job.pending["timing"]["active"]["name"].string()
+    if ["claude_record", "receipt", "send_ack", "late_receipt"].contains(stage) { return "正在确认首条消息" }
+    if stage.hasPrefix("send_") || ["claude_fill", "claude_images", "claude_verify", "claude_invoke"].contains(stage) { return "正在发送首条消息" }
+    if stage.hasPrefix("desktop_") { return "正在连接电脑端" }
+    return "正在创建对话"
+}
+
+/// A row above the list for a job not on screen (web dockText).
+public func newJobDock(_ job: NewJob, catalog: AgentCatalogSnapshot = .current) -> String {
+    let words = oneLine(job.text, limit: 60)
+    return Labels.sourceName(job.app, catalog: catalog) + " · " + newJobState(job) + " · " + (words.isEmpty ? "新对话" : words)
+}
