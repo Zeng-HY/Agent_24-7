@@ -269,6 +269,22 @@ final class DeskTour: WalkCase {
         w.snap("finger-page-after")
     }
 
+    /// A button of the bar stays a button however long it is pressed, also after a file was looked at: nobody listens.
+    @MainActor func testPlusAfterAFile() {
+        let w = launch(voice: "这句不该被听见", unhurried: true)
+        thesis(in: w)
+        w.tap("page.made.0")
+        guard w.wait(w.app.buttons["文件菜单"].firstMatch, "the file", timeout: 20) else { return }
+        w.settle()
+        w.tapElement(w.app.navigationBars.buttons.firstMatch, "back from the file")
+        _ = w.ready("page.made.0", timeout: 15)
+        w.settle()
+        let plus = w.app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "添加附件或引用", "main.add")).firstMatch
+        w.pressAndSnap(plus, "the plus of the bar", "plus-held")
+        XCTAssertFalse(w.element("say.stop").waitForExistence(timeout: 4), "Held, the plus began to listen")
+        w.snap("plus-after")
+    }
+
     /// Opening a menu of the input card is not leaving the card; leaving it empty brings the bar back.
     @MainActor func testFingerCard() {
         let w = launch()
